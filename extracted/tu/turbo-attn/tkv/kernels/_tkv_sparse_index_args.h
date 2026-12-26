@@ -224,3 +224,24 @@ struct TqIndexKeyStoreArgs {
     int ratio;
     int slots_is_i64;
 };
+
+// Union page builder for multi-token speculative verify: merges M <= 16
+// sorted per-row selected block lists into one sorted union page list plus a
+// per-page 16-bit token mask, appending the frontier pages containing the M
+// verify tokens in ascending order so causal packed verify is exact.
+struct TqBuildUnionPagesArgs {
+    const int64_t* selected_ids;  // (M, K) int64 ascending per row, -1 padded
+    int64_t sel_s0;
+    const int* block_table;       // (1, W) int32
+    const int* seq_len;           // (1,) int32
+    int* union_pages;             // (max_union,) int32
+    uint16_t* page_token_mask;    // (max_union,) uint16/int16
+    int* indptr;                  // (2,) int32 -> [0, num_union]
+    int* last_page_len;           // (1,) int32
+    int* num_union;               // (1,) int32
+    int m;
+    int k;
+    int width;
+    int page_size;
+    int max_union;
+};

@@ -5,9 +5,10 @@ import logging
 from datetime import UTC, datetime
 from uuid import uuid4
 
-from muxtower.errors import Conflict, NotFound
+from muxtower.errors import Conflict, NotFound, Unavailable
 from muxtower.runtimes.spec import Runtime
 from muxtower.sessions.models import UnsentInput
+from muxtower.sessions.owner_prompt import check_pane
 from muxtower.sessions.pane_threads import note_of
 from muxtower.sessions.ports import SessionRecord
 from muxtower.terminal.typed import Look, Typed
@@ -33,6 +34,14 @@ class GivenUp(TypedMessages):
 
     # --- before the next message -----------------------------------------------------------------------------
 
+    def _can_retry(self, record: SessionRecord, runtime: Runtime) -> bool:
+        """Stored messages have no sender. An exact box match alone cannot authorize an automatic Enter."""
+        try:
+            check_pane(self.sessions, record, runtime)
+        except (Conflict, Unavailable):
+            return False
+        return True
+
     def push(self, record: SessionRecord, runtime: Runtime) -> bool:
         """Blocking, `PUSH_SECONDS` at most; the caller is about to type into this pane. Its box holds text: when that
         is a message of muxtower's own given up on (`Session.unsent`), its Enter is pressed again, the box read afresh
@@ -55,7 +64,7 @@ class GivenUp(TypedMessages):
         for wait in PUSH_WAITS:
             if self._look(record.id, typed, runtime, self._box(runtime, record.pane)) is not Look.HELD:
                 break
-            if self.monitor.guarded(record):
+            if self.monitor.guarded(record) or not self._can_retry(record, runtime):
                 return False
             if not pressed:
                 pressed, typed.pushes = True, typed.pushes + 1

@@ -32,8 +32,9 @@ or more, counted from the moment it was made. A ready directory the user gave ha
 RENEWAL. The age is that of the generation a launch is about to place (`generated_utc`). Up to RENEW_AFTER_S (24 hours) nothing is asked. Older, a daemon thread runs the same work as
 `update_security_state` and the launch does not wait: what it makes enters the cache by a rename and serves the next launch. Older than RENEW_IN_LINE_AFTER_S (5 days) the launch waits
 for it, so that a program that only ever runs for a few seconds is renewed too: it waits at most RENEW_ANSWER_S for the changes feed to answer and at most RENEW_TOTAL_S in all, and
-then starts with what there is while the thread goes on. A renewal that fails, or that a launch stopped waiting for, is remembered in the process and in the root (FAILURE_NAME): for
-RENEW_RETRY_S no launch of the machine starts or waits for another, and it is said once per process. With nothing newer on the server, a generation older than 24 hours is generated again from the
+then starts with what there is while the thread goes on. A renewal that fails, or that a launch stopped waiting for, is remembered in the root (FAILURE_NAME): for
+RENEW_RETRY_S no launch of the machine starts or waits for another, and it is said once per process. Where the cache cannot be written (an image mounted read-only) a renewal could keep
+nothing, not even its failure: none is started, nobody is asked and no launch waits. With nothing newer on the server, a generation older than 24 hours is generated again from the
 data the server just confirmed current. One renewal at a time in a process and, by the lock, on a machine: while another process holds the lock nothing is downloaded. Where no lock can be taken (a root that cannot be written, a filesystem with no locks) the work goes on without one.
 
 THE ROADS:
@@ -48,7 +49,8 @@ THE ROADS:
     downloaded or generated.
 
 The requests of the core are made by this Python process with its own HTTP client (the system proxy settings of the environment apply), not by the browser and not through the
-proxy of a launch.
+proxy of a launch. A launch with a proxy does not hand the sync to the browser either (`place_and_date`, `proxied`): where the machine has no direct road to Mozilla's
+servers the lists do not renew by themselves, and they are prepared with `invisible-playwright fetch` where there is a network, or with `STEALTHFOX_SECURITY_STATE`.
 """
 from __future__ import annotations
 
@@ -82,6 +84,7 @@ from ._security_state_generate import (
     engine_id_of,
     generate,
     place_in_profile,
+    _stamp_of as _date_of,
 )
 from .constants import (
     CRLITE_COLLECTION_ID,
@@ -92,6 +95,7 @@ from .constants import (
     ONECRL_FILE_NAME,
     SECURITY_STATE_BUCKET,
     SECURITY_STATE_DIR_NAME,
+    SECURITY_STATE_GENERATED_AT_PREF,
     SECURITY_STATE_LATEST_URL,
     SECURITY_STATE_RESULT_NAME,
 )
@@ -252,6 +256,21 @@ def _finish_generating() -> None:
     _EXITING.set()
     if _GENERATING.acquire(timeout=GENERATE_TIMEOUT_S + 10):
         _GENERATING.release()
+
+
+def _can_be_written(root: Path) -> bool:
+    """Whether what a renewal makes can be put in place: it is built beside the root and renamed into it. A directory is made and removed in each
+    of the two, because `os.access` answers yes on Windows for a directory that refuses every write."""
+    for each in (root, root.parent):
+        probe = each / (".write-probe.%d.%d" % (os.getpid(), threading.get_ident()))
+        try:
+            probe.mkdir()
+            probe.rmdir()
+        except FileExistsError:
+            pass
+        except OSError:
+            return False
+    return True
 
 
 def _older_than(updated_utc: Optional[str], now: datetime, limit_s: float) -> bool:
@@ -627,7 +646,7 @@ def _renewal(root: Path, eng: _Engine, now: datetime, answered: threading.Event)
 def _renew_if_old(root: Path, eng: _Engine, ready: Ready, now: datetime) -> Ready:
     """What a launch places, after the renewal its age asks for (see RENEWAL at the top): `ready` itself unless the launch waited and a newer one is in the cache."""
     global _RENEWAL
-    if not _older_than(ready.updated_utc, now, RENEW_AFTER_S) or _failed_lately(root, now):
+    if not _older_than(ready.updated_utc, now, RENEW_AFTER_S) or _failed_lately(root, now) or not _can_be_written(root):
         return ready
     with _RENEWAL_LOCK:
         if _RENEWAL is None or not _RENEWAL[0].is_alive():
@@ -738,14 +757,35 @@ def place_security_state(profile_dir: "str | os.PathLike[str]", *, engine: "Opti
     nothing ready, or nothing to copy (a ready directory with no data), the profile is not touched. A copy that fails is removed whole and said once: half a `cert_storage` is worse
     than none. `now` is the clock of the decision; None is the real clock, and only here."""
     moment = _now() if now is None else now
+    return _place(profile_dir, engine, engine_argv, moment) is not None
+
+
+def place_and_date(profile_dir: "str | os.PathLike[str]", *, engine: "Optional[str | os.PathLike[str]]" = None, engine_argv: Optional[Sequence[str]] = None,
+                   now: Optional[datetime] = None, proxied: bool = False) -> Dict[str, int]:
+    """`place_security_state`, answering the pref of the profile that dates the state (`SECURITY_STATE_GENERATED_AT_PREF`), in seconds since the epoch: the moment the
+    copied generation was made; for a ready directory the user gave, the moment of the launch; 0 when nothing was copied, or the generation records no date that can be read.
+
+    A PROXIED LAUNCH (`proxied`) NEVER HANDS THE SYNC TO THE BROWSER: its date is the moment of the launch, whatever was copied. On 0, or on a date older than seven
+    days, the engine runs Mozilla's whole sync, about 32 MB, at every launch of a fresh profile, and it would go through the user's proxy, where a retail profile
+    pays it once. Behind a proxy the state is renewed by the core alone."""
+    moment = _now() if now is None else now
+    ready = _place(profile_dir, engine, engine_argv, moment)
+    made = moment if proxied else None
+    if ready is not None and not proxied:
+        made = moment if os.environ.get(environment.SECURITY_STATE) else _date_of(ready.updated_utc)
+    return {SECURITY_STATE_GENERATED_AT_PREF: 0 if made is None else int(made.timestamp())}
+
+
+def _place(profile_dir: "str | os.PathLike[str]", engine: "Optional[str | os.PathLike[str]]", engine_argv: Optional[Sequence[str]], moment: datetime) -> Optional[Ready]:
+    """The copy of `place_security_state`; the state that was copied, None when nothing was."""
     ready = ensure_security_state(engine=engine, engine_argv=engine_argv, now=moment)
     if ready is None:
-        return False
+        return None
     try:
         copied = place_in_profile(ready.path, Path(profile_dir))
     except Exception as exc:
         shutil.rmtree(Path(profile_dir) / SECURITY_STATE_DIR_NAME, ignore_errors=True)
         _warn_once("the security state could not be copied into the profile (%s); the browser starts like a retail one with a new profile" % (exc,))
-        return False
+        return None
     _age_warn_once(ready, moment)
-    return copied
+    return ready if copied else None

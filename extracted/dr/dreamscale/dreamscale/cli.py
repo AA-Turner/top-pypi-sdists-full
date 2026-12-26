@@ -1191,7 +1191,7 @@ _RTC_HELP = (
 )
 
 
-def _declared_by(flag: str, text) -> str:
+def _declared_by(flag: str, text, *, predicate=None) -> str:
     """What each listed deployment base whose create fields declare ``flag`` takes, for help
     text: ``text(field)`` of the field it writes, the bases taking the same named together ("A:
     x; B and C: y"). An unlisted base is never named."""
@@ -1203,7 +1203,8 @@ def _declared_by(flag: str, text) -> str:
         if not base.listed_as:
             continue
         for field in create_flags.fields(base) or ():
-            if field.flag is not None and field.flag.name == flag:
+            if (field.flag is not None and field.flag.name == flag
+                    and (predicate is None or predicate(field))):
                 labels.setdefault(text(field), []).append(base.label)
     return "; ".join(f"{_one_of(names, 'and')}: {said}" for said, names in labels.items())
 
@@ -1214,13 +1215,16 @@ _CAMERA_FORMS = {
     "camera_key_slot": "key=slot ({slot})",
     "camera_key_feature": "key=feature, the checkpoint camera it fills",
     "camera_key_role": "key=role ({role})",
+    "camera_key_view": "key=view, the checkpoint camera view it fills",
     "camera_key_view_crop": "key=view or key=view:top,left,height,width ({view})",
 }
 
 
 def _camera_form(field) -> str:
-    return _CAMERA_FORMS[field.flag.parse].format(
-        **{item.key: ", ".join(item.choices) for item in field.items})
+    choices = {item.key: ", ".join(item.choices) for item in field.items if item.choices}
+    if field.flag.parse == "camera_key_feature" and "feature" in choices:
+        return f"key=feature ({choices['feature']})"
+    return _CAMERA_FORMS[field.flag.parse].format(**choices)
 
 
 def _joint_unit_form(field) -> str:
@@ -1233,7 +1237,11 @@ _CAMERA_OPTION = typer.Option(
 )
 _ARM_OPTION = typer.Option(
     None, "--arm",
-    help=_declared_by("--arm", lambda _: "repeat side:joints for each arm, left before right")
+    help=_declared_by(
+        "--arm",
+        lambda _: "repeat side:joints for each arm, left before right",
+        predicate=lambda field: field.flag.parse == "arm_side_joints",
+    )
     + ". For bases with an arm selector, use right or both (default both).",
 )
 
@@ -1254,8 +1262,9 @@ def deployments_create(
         None,
         "--preset",
         help="π0.5: bimanual_yam, so101, arx5 or custom; FLUX 3 Action: bimanual_xarm7; ABC-VLA "
-        "and Xiaomi-Robotics-1: bimanual_yam or custom; GR00T N1.7: bimanual_yam, "
-        "so101 or custom; MolmoAct2: so101, bimanual_yam, droid or custom.",
+        "and Xiaomi-Robotics-1: bimanual_yam or custom; Verne V0.5: bimanual_yam; GR00T N1.7 "
+        "and Isaac 0.5: bimanual_yam, so101 or custom; MolmoAct2: so101, bimanual_yam, droid "
+        "or custom.",
     ),
     camera: list[str] | None = _CAMERA_OPTION,
     image_size: str | None = typer.Option(
@@ -1308,13 +1317,15 @@ def deployments_create(
         "to the state), or none."
     ),
     rtc: str | None = typer.Option(
-        None, "--rtc", help="π0.5: off, test-time or trained; ABC-VLA, Xiaomi-Robotics-1 and "
-        "MolmoAct2: off or trained; GR00T N1.7 and Praxis-1: off (default: detected)."
+        None, "--rtc", help="π0.5 and Isaac 0.5: off, test-time or trained; ABC-VLA, "
+        "Xiaomi-Robotics-1, Verne V0.5 and MolmoAct2: off or trained; GR00T N1.7 and Praxis-1: "
+        "off (default: detected)."
     ),
     rtc_prefix: int | None = typer.Option(
-        None, "--rtc-prefix", help="ABC-VLA, Xiaomi-Robotics-1 and MolmoAct2: with trained RTC, "
-        "at most this many planned actions pinned per request, within what the checkpoint was "
-        "trained on (default: all of them, at most 4 for ABC-VLA)."
+        None, "--rtc-prefix", help="Isaac 0.5, ABC-VLA, Xiaomi-Robotics-1, Verne V0.5 and "
+        "MolmoAct2: with trained RTC, at most this many planned actions pinned per request, "
+        "within what the checkpoint was trained on (default: all of them, at most 4 for "
+        "ABC-VLA)."
     ),
     steps: int | None = typer.Option(
         None, "--steps", help="ABC-VLA: denoising steps (default 10, as upstream).",
@@ -1877,7 +1888,10 @@ def train_create(
         None, "--base", callback=_check_base,
         help="Start from pi0.5 (π0.5 base), flux-3-action-base (FLUX 3 Action), "
         "xiaomi-robotics-1 (Xiaomi-Robotics-1), gr00t-n1.7 (GR00T N1.7), praxis-1-base "
-        "(Praxis-1; any robot), abc-vla-base (ABC-VLA) or pi0.5-rtc-yam (π0.5 RTC YAM, our "
+        "(Praxis-1; any robot), cosmos3-nano-policy (Cosmos 3 Nano Policy), abc-vla-base "
+        "(ABC-VLA), molmoact2-base (MolmoAct2), isaac05-base (Isaac 0.5; alias isaac0.5), "
+        "isaac-0.5-yam (Isaac 0.5 YAM), isaac-0.5-so101 (Isaac 0.5 SO-101) or pi0.5-rtc-yam "
+        "(π0.5 RTC YAM, our "
         "checkpoint trained on bimanual YAM; any robot) where your organization has them, one of "
         "your runs (tr_…: its latest checkpoint, or --base-step), or one of your deployments: one "
         "made from a run, or a π0.5, FLUX 3 Action or Xiaomi-Robotics-1 checkpoint you imported "
@@ -1905,13 +1919,38 @@ def train_create(
     no_rtc: bool = typer.Option(
         False, "--no-rtc", help="Train without real-time chunking (RTC; on by default for pi0.5)."
     ),
-    name: str | None = typer.Option(None, "--name", help="Display name (default: the dataset)."),
+    name: str | None = typer.Option(
+        None, "--name", help="Display name (default: <model> · <dataset>)."
+    ),
+    notes: str | None = typer.Option(
+        None, "--notes", help="Optional notes attached to the run (e.g. sweep or eval context)."
+    ),
     hf_token: str | None = typer.Option(None, "--hf-token", help=_HF_TOKEN_HELP),
     yes: bool = typer.Option(False, "--yes", "-y", help="Accept the quote without asking."),
     quote: bool = typer.Option(
         False, "--quote", help="Show the quote and stop: nothing is started, even with --yes."
     ),
-    no_wait: bool = typer.Option(False, "--no-wait", help="Return once the run starts."),
+    wait: bool = typer.Option(
+        True, "--wait/--no-wait",
+        help="Wait for the run to finish (use --no-wait to return once it starts).",
+    ),
+    deploy: bool = typer.Option(
+        False, "--deploy",
+        help="Wait for training to reach ready, then deploy the latest checkpoint.",
+    ),
+    region: str | None = typer.Option(
+        None, "--region",
+        help="With --deploy: where the deployment serves (e.g. us-west, japan, or auto for "
+        "nearest).",
+    ),
+    into: str | None = typer.Option(
+        None, "--into",
+        help="With --deploy: promote into an existing deployment (<account>/<slug>, slug, or "
+        "ckpt_…) instead of creating a new one.",
+    ),
+    deploy_note: str | None = typer.Option(
+        None, "--deploy-note", help="With --deploy --into: short revision label.",
+    ),
     json_output: bool = typer.Option(
         False, "--json", help="Print the run (with --quote: the quote) as JSON."
     ),
@@ -1978,6 +2017,10 @@ def train_create(
         False, "--no-trim-idle", help="Keep idle starts and ends of episodes while still running "
         "auto-clean."
     ),
+    no_preflight: bool = typer.Option(
+        False, "--no-preflight", help="Skip the pre-run structural dataset health check before "
+        "confirming (structural checks still run free before training starts)."
+    ),
     state: str | None = typer.Option(
         None, "--state", help="The state's columns, joined in order (a+b). Default: "
         "observation.state."
@@ -2018,13 +2061,24 @@ def train_create(
         "diffusion and flow-matching policies (it often rises while the policy improves): try "
         "checkpoints on the robot.",
     ),
+    auto_deploy: bool = typer.Option(
+        False, "--auto-deploy",
+        help="Auto-deploy the first usable mid-run checkpoint into one versioned deployment so "
+        "you can test early while training continues.",
+    ),
+    auto_pause_on_guardrail: bool = typer.Option(
+        False, "--auto-pause-on-guardrail",
+        help="Automatically pause training (paying only for completed steps) if a silent-failure "
+        "guardrail detects flatlined or diverging loss.",
+    ),
 ) -> None:
     """Quote and fine-tune a base model on a dataset (one confirm)."""
     from dreamscale_core.training_inputs import TrainingOptions
 
     from dreamscale import errors
+    from dreamscale.checkpoints_cmd import parse_region
     from dreamscale.train_cmd import run_create
-    from dreamscale.trainings import parse_inputs, parse_mapping, upload_first
+    from dreamscale.trainings import ACTIVE, parse_inputs, parse_mapping, upload_first
 
     if positional:
         # The form before --dataset: a folder uploads first; a name moves to the flag.
@@ -2044,6 +2098,38 @@ def train_create(
     if not dataset:
         typer.echo(errors.catalog("dataset_required").render())
         raise typer.Exit(code=1)
+    if not deploy:
+        if region is not None:
+            raise typer.BadParameter("--region requires --deploy", param_hint="'--region'")
+        if into is not None:
+            raise typer.BadParameter("--into requires --deploy", param_hint="'--into'")
+        if deploy_note is not None:
+            raise typer.BadParameter(
+                "--deploy-note requires --deploy --into", param_hint="'--deploy-note'"
+            )
+    else:
+        if not wait:
+            raise typer.BadParameter(
+                "--deploy waits for training to finish before deploying; omit --no-wait",
+                param_hint="'--deploy'",
+            )
+        if into is not None:
+            into = into.strip()
+            if not into:
+                raise typer.BadParameter("--into cannot be empty", param_hint="'--into'")
+        if deploy_note is not None and into is None:
+            raise typer.BadParameter("--deploy-note requires --into", param_hint="'--deploy-note'")
+        if region is not None and into is not None:
+            raise typer.BadParameter(
+                "--region cannot be combined with --into (an existing deployment keeps its own "
+                "region; move it with `dreamscale deployments region`)",
+                param_hint="'--region'",
+            )
+        if region is not None:
+            try:
+                region = parse_region(region)
+            except ValueError as error:
+                raise typer.BadParameter(str(error), param_hint="'--region'") from None
     if steps is not None and max_usd is not None:
         raise typer.BadParameter("pass --steps or --max-usd, not both (neither: Auto)")
     if base_step is not None and not (base or "").startswith("tr_"):
@@ -2076,10 +2162,12 @@ def train_create(
         run_create, dataset=dataset[0] if len(dataset) == 1 else dataset, base=base,
         steps=steps, max_usd=max_usd,
         rtc=_rtc_choice(rtc, no_rtc),
-        name=name, hf_token=hf_token, learning_rate=learning_rate, prompt=prompt,
+        name=name, notes=notes, hf_token=hf_token, learning_rate=learning_rate, prompt=prompt,
         hardware_check=not no_hardware_check, trim_idle=not no_trim_idle,
         allow_high_drop_rate=allow_high_drop_rate, yes=yes,
-        wait=not no_wait, json_output=json_output, quote_only=quote, eval_fraction=eval_fraction,
+        wait=wait, deploy=deploy, region=region, into=into, deploy_note=deploy_note,
+        json_output=json_output, quote_only=quote, preflight=not no_preflight,
+        eval_fraction=eval_fraction,
         mapping=_run_train(
             parse_mapping, state=state, action=action, cameras=camera, weight=sample_weight,
             loss_mask=loss_mask, ee_state=ee_state, ee_action=ee_action, ee_rotation=ee_rotation,
@@ -2088,10 +2176,26 @@ def train_create(
         base_step=base_step, normalization=normalization, batch_size=batch_size,
         warmup_steps=warmup_steps, lr_schedule=schedule, checkpoint_every=checkpoint_every,
         image_cache=image_cache.value,
+        auto_deploy=auto_deploy,
+        auto_pause_on_guardrail=auto_pause_on_guardrail,
         **({"training_options": training_options} if training_options else {}),
     )
     if run.get("status") == "failed":
         raise typer.Exit(code=1)
+    if deploy and not quote and run:
+        deploy_error = run.get("deploy_error")
+        if run.get("status") in ACTIVE or (
+            isinstance(deploy_error, dict) and deploy_error.get("code") == "interrupted"
+        ):
+            raise typer.Exit(code=130)
+        deployment = run.get("deployment")
+        if (
+            run.get("status") != "ready"
+            or deploy_error is not None
+            or not isinstance(deployment, dict)
+            or deployment.get("status") == "failed"
+        ):
+            raise typer.Exit(code=1)
 
 
 @datasets_app.command("check")
@@ -2227,6 +2331,7 @@ def train_list(
 
 
 @train_app.command("show")
+@train_app.command("status", hidden=True)
 def train_show(
     run_id: str = typer.Argument(..., help="Training run ID (tr_…)."),
     json_output: bool = typer.Option(False, "--json", help="Print raw JSON."),
@@ -2237,6 +2342,67 @@ def train_show(
     run = _run_train(run_show, run_id=run_id, json_output=json_output)
     if run.get("status") == "failed":
         raise typer.Exit(code=1)
+
+
+@train_app.command("note")
+def train_note(
+    run_id: str = typer.Argument(..., help="Training run ID (tr_…)."),
+    text: str | None = typer.Argument(None, help="Notes to attach to the run."),
+    clear: bool = typer.Option(False, "--clear", help="Clear existing notes."),
+    name: str | None = typer.Option(None, "--name", help="Also rename the run."),
+    json_output: bool = typer.Option(False, "--json", help="Print the updated run as JSON."),
+) -> None:
+    """Attach, update, or clear notes (and optionally rename) a training run."""
+    from dreamscale.train_cmd import run_note
+
+    if clear and text is not None:
+        raise typer.BadParameter("pass notes text or --clear, not both")
+    if not clear and text is None and name is None:
+        raise typer.BadParameter("pass notes text, --clear, or --name")
+    _run_train(
+        run_note, run_id=run_id, notes=text, clear=clear, name=name, json_output=json_output
+    )
+
+
+@train_app.command("star")
+def train_star(
+    run_id: str = typer.Argument(..., help="Training run ID (tr_…)."),
+    step: int = typer.Option(..., "--step", min=1, help="Saved checkpoint step (1-based)."),
+    label: str | None = typer.Option(
+        None, "--label", help='Short label for the checkpoint (e.g. "best on real robot").'
+    ),
+    clear_label: bool = typer.Option(False, "--clear-label", help="Clear the checkpoint's label."),
+    unstar: bool = typer.Option(False, "--unstar", help="Remove the star from this checkpoint."),
+    label_only: bool = typer.Option(
+        False, "--label-only", help="Update only the label without changing starred state."
+    ),
+    json_output: bool = typer.Option(False, "--json", help="Print the updated run as JSON."),
+) -> None:
+    """Star/unstar and/or label a saved checkpoint on a training run."""
+    from dreamscale.train_cmd import run_star
+
+    if label is not None and clear_label:
+        raise typer.BadParameter("pass --label or --clear-label, not both")
+    if unstar and label_only:
+        raise typer.BadParameter("pass --unstar or --label-only, not both")
+    if label_only and label is None and not clear_label:
+        raise typer.BadParameter("--label-only requires --label or --clear-label")
+    starred: bool | None
+    if unstar:
+        starred = False
+    elif label_only or (clear_label and label is None):
+        starred = None
+    else:
+        starred = True
+    _run_train(
+        run_star,
+        run_id=run_id,
+        step=step,
+        starred=starred,
+        label=label,
+        clear_label=clear_label,
+        json_output=json_output,
+    )
 
 
 @train_app.command("stop")
@@ -2264,11 +2430,153 @@ def train_cancel(
 @train_app.command("checkpoint")
 def train_checkpoint(
     run_id: str = typer.Argument(..., help="Training run ID (tr_…)."),
+    deploy: bool = typer.Option(
+        False, "--deploy",
+        help="Deploy the saved checkpoint once written (promoting into the run's single "
+        "deployment, never spawning duplicates).",
+    ),
+    into: str | None = typer.Option(
+        None, "--into",
+        help="Existing deployment (<account>/<slug>, slug, or ckpt_…) to promote into when "
+        "--deploy is set.",
+    ),
+    region: str | None = typer.Option(
+        None, "--region",
+        help="Serving region for the first deployment when --deploy is set.",
+    ),
+    note: str | None = typer.Option(
+        None, "--note", help="Short revision note when promoting with --deploy.",
+    ),
 ) -> None:
     """Save a deployable checkpoint now; the run keeps training."""
     from dreamscale.train_cmd import run_checkpoint
 
-    _run_train(run_checkpoint, run_id=run_id)
+    if not deploy and (into is not None or region is not None or note is not None):
+        raise typer.BadParameter("--into, --region, and --note require --deploy")
+    _run_train(
+        run_checkpoint,
+        run_id=run_id,
+        deploy=deploy,
+        into=into,
+        region=region,
+        note=note,
+    )
+
+
+@train_app.command("auto-deploy")
+def train_auto_deploy(
+    run_id: str = typer.Argument(..., help="Training run ID (tr_…)."),
+    mode: str = typer.Option(
+        "first", "--mode",
+        help="'first' (auto-deploy first usable checkpoint) or 'latest' (promote every new "
+        "checkpoint as a new revision of ONE deployment).",
+    ),
+    into: str | None = typer.Option(
+        None, "--into",
+        help="Existing deployment (<account>/<slug>, slug, or ckpt_…) to promote into.",
+    ),
+    region: str | None = typer.Option(
+        None, "--region", help="Serving region if a new deployment is created.",
+    ),
+    note: str | None = typer.Option(None, "--note", help="Short revision note."),
+    off: bool = typer.Option(False, "--off", help="Turn off mid-run auto-deploy."),
+) -> None:
+    """Enable or disable mid-run auto-deploy into one versioned deployment."""
+    from dreamscale.train_cmd import run_auto_deploy
+
+    if mode not in ("first", "latest"):
+        raise typer.BadParameter("--mode must be 'first' or 'latest'", param_hint="'--mode'")
+    _run_train(
+        run_auto_deploy,
+        run_id=run_id,
+        enabled=not off,
+        mode=mode,
+        into=into,
+        region=region,
+        note=note,
+    )
+
+
+@train_app.command("guardrails")
+def train_guardrails(
+    run_id: str = typer.Argument(..., help="Training run ID (tr_…)."),
+    auto_pause: bool | None = typer.Option(
+        None, "--auto-pause/--no-auto-pause",
+        help="Automatically pause training if a silent-failure guardrail triggers.",
+    ),
+    dismiss: bool = typer.Option(
+        False, "--dismiss", help="Dismiss the active guardrail warning on this run.",
+    ),
+) -> None:
+    """Configure silent-failure guardrails on a training run."""
+    from dreamscale.train_cmd import run_guardrails
+
+    if auto_pause is None and not dismiss:
+        raise typer.BadParameter("Pass --auto-pause, --no-auto-pause, or --dismiss.")
+    _run_train(
+        run_guardrails,
+        run_id=run_id,
+        auto_pause=auto_pause,
+        dismiss=True if dismiss else None,
+    )
+
+
+@train_app.command("extend")
+def train_extend(
+    run_id: str = typer.Argument(..., help="Finished or stopped training run ID (tr_…)."),
+    steps: int | None = typer.Option(
+        None, "--steps", min=10, max=60_000, help="Additional training steps to run.",
+    ),
+    max_usd: float | None = typer.Option(
+        None, "--max-usd", help="Incremental USD budget (instead of --steps).",
+    ),
+    step: int | None = typer.Option(
+        None, "--step", min=1, help="Parent checkpoint step to continue from (default: latest).",
+    ),
+    learning_rate: float | None = typer.Option(
+        None, "--learning-rate", help="Optional learning rate override.",
+    ),
+    normalization: str | None = typer.Option(
+        None, "--normalization", help="Normalization mode: auto, inherit, or recompute.",
+    ),
+    name: str | None = typer.Option(None, "--name", help="Optional name for the extension run."),
+    auto_deploy: bool = typer.Option(
+        False, "--auto-deploy", help="Auto-deploy the first usable checkpoint of the extension.",
+    ),
+    auto_pause_on_guardrail: bool = typer.Option(
+        False, "--auto-pause-on-guardrail",
+        help="Auto-pause the extension if silent-failure guardrails trigger.",
+    ),
+    quote: bool = typer.Option(False, "--quote", help="Show the locked quote without starting."),
+    yes: bool = typer.Option(False, "--yes", "-y", help="Accept the locked quote without asking."),
+    no_wait: bool = typer.Option(False, "--no-wait", help="Return once the extension starts."),
+    json_output: bool = typer.Option(False, "--json", help="Print raw JSON."),
+) -> None:
+    """Extend a finished or stopped training run from its latest checkpoint."""
+    from dreamscale.train_cmd import run_extend
+
+    if steps is not None and max_usd is not None:
+        raise typer.BadParameter("Pass --steps or --max-usd, not both.")
+    if normalization not in (None, "auto", "inherit", "recompute"):
+        raise typer.BadParameter("--normalization must be auto, inherit, or recompute.")
+    run = _run_train(
+        run_extend,
+        run_id=run_id,
+        additional_steps=steps,
+        max_usd=max_usd,
+        base_step=step,
+        learning_rate=learning_rate,
+        normalization=normalization,
+        name=name,
+        auto_deploy=auto_deploy,
+        auto_pause_on_guardrail=auto_pause_on_guardrail,
+        yes=yes,
+        wait=not no_wait,
+        quote_only=quote,
+        json_output=json_output,
+    )
+    if run.get("status") == "failed":
+        raise typer.Exit(code=1)
 
 
 @train_app.command("resume")

@@ -629,9 +629,9 @@ def agent_session_headers(env: Mapping[str, str] | None = None) -> dict[str, str
 #: batches must not drag pydantic in), and the enum is a `StrEnum` whose members
 #: serialize to exactly these strings. `agent/tests/test_authorship_default.py`
 #: pins the spellings against the generated enum so they cannot drift.
-#: `agent` is an agent's chosen words (kept from generation); `composed` is a
-#: placeholder Probe or a library made up (a `ComposedName`), which generation
-#: may replace and which never overwrites a chosen name (409 `NAME_IS_KEPT`).
+#: `agent` is an agent's chosen words; `composed` is a placeholder Probe or a
+#: library made up (a `ComposedName`), which anyone may replace and which never
+#: overwrites a chosen name (409 `NAME_IS_KEPT`).
 AUTHORSHIP_AGENT = "agent"
 AUTHORSHIP_HUMAN = "human"
 AUTHORSHIP_COMPOSED = "composed"
@@ -642,7 +642,7 @@ DAEMON_SESSION_ENV = "PROBE_DAEMON_SESSION"
 
 class ComposedName(str):
     """A run name Probe composed itself (a fallback, a trial number), so its run declares ``"composed"``
-    and generation may improve it. Mark it last: ``str()`` returns a plain str and drops the mark."""
+    and an agent may rename it. Mark it last: ``str()`` returns a plain str and drops the mark."""
 
 
 def default_authorship(
@@ -653,8 +653,8 @@ def default_authorship(
     A NEW RUN'S NAME IS ``None`` UNDER AN AGENT TOO (``is_new_run_name``). The name a
     script gives its run is an identifier code reads (a pane finds ``baseline`` by it),
     and who typed it into the script is exactly what the environment cannot tell. Left
-    undeclared, the server keeps it (`authorship_locked`), so neither the daemon nor
-    the title kind renames it. Names Probe makes up are `ComposedName` and declare.
+    undeclared, the server keeps it (`authorship_locked`), so the daemon never
+    renames it. Names Probe makes up are `ComposedName` and declare.
 
     THE ONE HEURISTIC IN THE AUTHORSHIP PATH, and it answers the only question
     the environment can answer. Whether a PROGRAM is running the command is
@@ -681,7 +681,7 @@ def default_authorship(
     environment (`daemon/agent/tools/tools.py::_base_env`) that carries no coding-agent
     marker, only `PROBE_DAEMON_SESSION`. Without this check every name and
     description the daemon wrote arrived undeclared and was locked as a
-    person's choice -- the generated title could never replace it.
+    person's choice, and no agent could change it again.
     """
     e = _env(env)
     if e.get(DAEMON_SESSION_ENV):

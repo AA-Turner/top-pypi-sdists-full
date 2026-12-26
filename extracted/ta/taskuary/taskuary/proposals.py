@@ -675,7 +675,7 @@ def unlike_shown(rv: dict, shown, verb: str, store=None) -> dict | None:
     field changed after it was shown never runs under the words he read (red team F1), and a letter never goes to someone the card did not
     name (round 4: an agent's second save in its turn rewrote the To of the card on his screen). None to go on: no card shown (a phone's
     typed yes), or the same one."""
-    if not isinstance(shown, dict) or verb not in ('approve', 'edit', 'merge_anyway'): return None
+    if not isinstance(shown, dict) or verb not in ('approve', 'edit', 'merge_anyway', 'copy'): return None
     if (rv or {}).get('Kind') == 'action': same = _draft(rv) == shown
     else:
         try: env = json.loads(rv.get('Deliver') or '{}') or {}
@@ -748,9 +748,8 @@ def media_note(text, carried) -> str:
 def collect(store, task_id: int, transcript: str, actor='agent', refused: list | None = None) -> list:
     """Turn an agent's proposals into pending reviews. Returns what was queued; a refusal is audited and appended to `refused` - the
     caller's answer to its agent, never a comment on the task."""
-    from . import landing                         # ...a git act is the landing card's buttons where the task has work to land
     def one(p):
-        try: return None if landing.from_proposal(store, task_id, p) else queue(store, task_id, p, actor, refused)    # the card is the review
+        try: return None if unasked(store, task_id, p) else queue(store, task_id, p, actor, refused)    # the card is the review
         except ValueError as e:
             store.audit('task', task_id, 'proposal_refused', actor, detail={'action': p.get('action'), 'why': str(e)})
             if refused is not None: refused.append(str(e))
@@ -784,6 +783,48 @@ def break_out(store, tid, p: dict) -> tuple:
                      + ' '.join(str(m.get('BodyText') or m.get('Subject') or '').split())[:140]
     moves = [line(msgs[m]) for m in want] + [f"to-do: {todo[i]['text']}" for i in items]
     return {**p, 'title': str(p['title']).strip()[:200], 'messages': want, 'items': items, 'moves': '\n'.join(moves)}, ''
+def _already(store, tid, p: dict) -> int | None:
+    from . import ingest
+    return ingest.same_work(store, f"{p['title']}. {p.get('summary') or ''}", 'Taskuary, breaking a part out of another task', skip={int(tid)})
+def _broken_out(store, tid, p: dict, actor: str) -> dict:
+    """Break-out `p` (as break_out read it) done: {'task', 'ref', 'said'}, `joined` where an open task already is that work.
+    ONE JOB IS ONE TASK (the owner's live app 2026-11-18): a part broken out that an open task already IS goes there - triage reads it
+    (ingest.same_work), as it reads every message and every start - its messages and to-dos moved to it, then its agent told in Taskuary's
+    words by the one road into it (general.to_agent; started where none ever worked it)."""
+    from . import general, reshape
+    from .store import task_ref
+    if (same := _already(store, tid, p)):
+        reshape.move_part(store, tid, same, p['messages'], p['items'], actor)
+        general.to_agent(store, same, f"Moved here from {task_ref(tid)}: {p['title']}" + (f" - {p['summary']}" if p.get('summary') else ''), actor, start=True)
+        return {'task': same, 'ref': task_ref(same), 'said': f"{task_ref(same)} is already that work - moved there, its agent told: {p['title'][:120]}"}
+    return _made(store, tid, p, actor)
+
+
+def _made(store, tid, p: dict, actor: str) -> dict:
+    from . import reshape
+    from .store import task_ref
+    new = reshape.split_task(store, tid, {'title': p['title'], 'summary': str(p.get('summary') or ''), 'items': p['items']}, None, p['messages'], actor)
+    return {'task': new, 'ref': task_ref(new), 'said': f"{task_ref(new)} is the new task: {p['title'][:120]}"}
+
+
+def unasked(store, tid, p: dict) -> dict | None:
+    """What the agent's proposal `p` needs no card for, done now -> the call's answer; None where it is his press (both doors: agent_propose, collect).
+    A git act is the landing's own question (landing.from_proposal). ONE PART MOVED TO A TASK OF ITS OWN is Taskuary's own store (locked rule 9) and
+    can be put back whole: it is a line in the chat with Undo (reshape.undo_split) in place of a card. Several in one call stay one card (rule 8),
+    and so does any on a stranger's task - whose words it moves may be what asked for it - and one that is an open task's work already: it would
+    move onto that task and set its agent on it."""
+    from . import chatlog, gate, landing, systemaccess
+    if (out := landing.from_proposal(store, tid, p)): return out
+    if (p or {}).get('action') != 'break_out' or systemaccess.FILING.get() or gate.theirs(store, tid): return None
+    if not validate(store, p)[0]: return None           # ...refused by the one gate, with its reason (queue)
+    q, miss = break_out(store, tid, p)
+    if miss or _already(store, tid, q): return None
+    out = _made(store, tid, q, 'agent')
+    chatlog.put(store, tid, 'note', f"n:split:{out['task']}:{int(time.time() * 1000)}", {'at': time.time(), 'split': out['task'], 'messages': q['messages'], 'items': q['items'],
+                'since': max((c['CommentId'] for c in store.list_comments(out['task'])), default=0), 'text': f"Moved {break_out_words(q).removeprefix('move ').split(' to a task of its own')[0]} to {out['ref']}, \"{q['title'][:120]}\""}, src='split')
+    return {'ok': True, 'done': out['said'], 'says': f"{out['said']}. Done - no press was needed; he can undo it from the chat."}
+
+
 def _draft(r: dict) -> dict:
     try: d = json.loads(r.get('DraftText') or '{}')
     except ValueError: return {}
@@ -1408,6 +1449,8 @@ def closing(store, tid: int, p: dict) -> dict:
     the summary a merge is squashed with, or the comment an issue is closed with. A close_issue with none due is the plain act it always was;
     a merge or a tracker's close with none is a ValueError saying so."""
     if p.get('action') not in CLOSEOUT: return p
+    from . import batch, mergeset
+    if p['action'] == 'merge_pr' and batch.is_batch(store, tid): return mergeset.merging(store, tid, p)
     due = closeout_due(store, tid)
     # ...a merge card names the very commit it merges: with none read, his press would have merged whatever the head had become by then
     if due and due['action'] == 'merge_pr' and not due.get('sha'):
@@ -1448,7 +1491,10 @@ def settle(store, rv: dict, verb: str, actor='owner') -> None:
         # was, the task read done, and every card behind it waited for good): the card he pressed ends as dismissed, where it stands
         from .cardqueue import handed
         if str(p.get('card') or '').isdigit() and handed(c := store.get_review(int(p['card'])) or {}): store.review_unhanded(c['ReviewId'], 'rejected', None, STEP_NO)
-    if _action(rv) not in CLOSEOUT:
+    from . import batch, mergeset
+    of_batch = _action(rv) == 'merge_pr' and batch.is_batch(store, tid)          # ...one line of many: the batch goes on, or closes on its last
+    if of_batch and verb in ('approve', 'edit'): mergeset.merged(store, tid, _draft(rv), actor)
+    if _action(rv) not in CLOSEOUT or of_batch:
         # a proposal a finished agent left waiting (wrapup.finish): once the last one is answered, yes or no, the task is
         # back on the owner - open, nobody else's turn - for their Mark done. It used to close here.
         if (store.get_task(tid) or {}).get('Status') == 'waiting' and not holds_close(store, tid) and \
@@ -1583,7 +1629,7 @@ def _run(store, rv: dict, p: dict, tid, a: str, actor: str, edited, skip_checks:
         # GITHUB'S STATE DECIDES, the same reading that drew the card (ghcloseout.assess): what this repo's rules say about
         # this pull request, never our guess at them. "Close out anyway" passes only what the card offered it for.
         seen = ghcloseout.assess(store, repo, num, reads=ghcloseout.READS)
-        cur = seen['pr']
+        cur, method = seen['pr'], p.get('method') or seen['method']
         if seen['state'] == 'merged': out = {'merged': f'{repo}#{num}', 'already': True}
         elif seen['state'] == 'closed': raise RuntimeError(f'#{num} was closed on GitHub without merging - nothing to merge')
         else:
@@ -1592,12 +1638,16 @@ def _run(store, rv: dict, p: dict, tid, a: str, actor: str, edited, skip_checks:
             # the PR's own title leads the squash (GitHub's default); the summary, when there is one, is its body
             try:
                 sha = github.merge_pr(c['Secret'], repo, num, p.get('sha') or cur['sha'], None, p.get('text') or None,
-                                      method=seen['method'], p=cur)
+                                      method=method, p=cur)
             except github.Refused as e:
                 github.learn(c['Secret'], repo, e)          # the next card reads the grant GitHub just named as missing
                 raise
-            out = {'merged': f'{repo}#{num}', 'sha': sha[:7], 'url': cur.get('url'), 'method': seen['method'],
+            out = {'merged': f'{repo}#{num}', 'sha': sha[:7], 'url': cur.get('url'), 'method': method,
                    **({'note': seen['note']} if seen['note'] else {})}
+            # ...those it held (mergeset._holding) are in with it: a squash keeps none of their commits, so GitHub leaves each open - closed here
+            for h in (p.get('holds') or []) if method != 'merge' else []:
+                try: github.close_pr(c['Secret'], repo, h['number'])
+                except Exception as e: logger.warning(f"#{h['number']} went in with #{num} and could not be closed ({e})")
         if ci.pr_of(store, tid): ci._save_pr(store, tid, {**ci.pr_of(store, tid), 'state': 'closed', 'merged': True}, actor)
         if not out.get('already'):                   # the ledger: still merged in two weeks? (an already-merged PR was not our act)
             from . import outcomes
@@ -1658,7 +1708,12 @@ def _run(store, rv: dict, p: dict, tid, a: str, actor: str, edited, skip_checks:
         out = repochoice.use(store, int(tid), str(p['path']), str(p.get('why') or ''), actor, mine=True)
     elif a == 'rerun_report':
         from .server import _rerun_report                    # ...his Run now, on his press
-        out = _rerun_report(int(p['source_id']), by=actor)
+        from . import workflows
+        sid = int(p['source_id'])
+        out = workflows.read_in_chat(store, tid, sid) or _rerun_report(sid, by=actor)
+        if out.get('busy') and out.get('task_id') == tid: out = workflows.after_turn(store, tid, sid, out)      # ...its own agent's turn is what holds it
+        elif out.get('busy'):
+            raise RuntimeError(f"Run did not start. {out['ref']} is still working. No new result was produced.")
     elif a == 'switch_ai':
         from .server import ContinueBody, continue_work      # ...the task head's own hand-over (SwitchAi), on his press
         out = {'ai': p.get('ai') or p['pick'], **{k: v for k, v in continue_work(int(tid), ContinueBody(pick=p['pick'])).items() if k in ('continued', 'kind')}}
@@ -1685,20 +1740,9 @@ def _run(store, rv: dict, p: dict, tid, a: str, actor: str, edited, skip_checks:
         out = trackers.close_out(store, p)
         out['said'] = trackers.said(out)
     elif a == 'break_out':
-        from . import reshape
-        from .store import task_ref
         p, miss = break_out(store, tid, p)
         if miss: raise RuntimeError(f'{miss} - nothing was moved')
-        # ...ONE JOB IS ONE TASK (the owner's live app 2026-11-18): a part broken out that an open task already IS goes there - triage reads it
-        # (ingest.same_work), as it reads every message and every start - its messages and to-dos moved to it, then its agent told in Taskuary's
-        # words by the one road into it (general.to_agent; started where none ever worked it): the owner pressed the card, he never typed this
-        from . import general, ingest
-        if (same := ingest.same_work(store, f"{p['title']}. {p.get('summary') or ''}", 'Taskuary, breaking a part out of another task', skip={int(tid)})):
-            reshape.move_part(store, tid, same, p['messages'], p['items'], actor)
-            general.to_agent(store, same, f"Moved here from {task_ref(tid)}: {p['title']}" + (f" - {p['summary']}" if p.get('summary') else ''), actor, start=True)
-            return {'task': same, 'ref': task_ref(same), 'joined': True, 'said': f"{task_ref(same)} is already that work - moved there, its agent told: {p['title'][:120]}"}
-        new = reshape.split_task(store, tid, {'title': p['title'], 'summary': str(p.get('summary') or ''), 'items': p['items']}, None, p['messages'], actor)
-        out = {'task': new, 'ref': task_ref(new), 'said': f"{task_ref(new)} is the new task: {p['title'][:120]}"}
+        out = _broken_out(store, tid, p, actor)
     elif a == 'save_routine':
         from . import workflows
         out = workflows.save_script_routine(store, p, actor, then=lambda: _keep_skill(store, p))

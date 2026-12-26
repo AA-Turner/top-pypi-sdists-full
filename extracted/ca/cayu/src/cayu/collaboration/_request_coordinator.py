@@ -18,6 +18,7 @@ from cayu.collaboration._clarification_commands import (
 )
 from cayu.collaboration._clarification_state import ClarificationQuestionState
 from cayu.collaboration._contracts import (
+    MAX_ENVELOPE_BYTES,
     CollaborationConflict,
     CollaborationContractError,
     ContractValue,
@@ -31,7 +32,7 @@ from cayu.collaboration._contracts import (
     OperationRef,
 )
 from cayu.collaboration._coordinator import ParticipantCoordinator
-from cayu.collaboration._diagnostics import safe_failure
+from cayu.collaboration._diagnostics import STORE_BUSY, is_store_contention, safe_failure
 from cayu.collaboration._mandate_validation import (
     MandateInput,
     MandateUse,
@@ -44,6 +45,7 @@ from cayu.collaboration._request_arbitration import (
     outcome_in_transaction,
     progress_in_transaction,
     register_observation_in_transaction,
+    unstarted_responsibility_is_local,
 )
 from cayu.collaboration._request_store import (
     accept_in_transaction,
@@ -53,6 +55,7 @@ from cayu.collaboration._request_store import (
     require_request_event,
     retained_request,
 )
+from cayu.collaboration._request_text import read_text
 from cayu.collaboration.access import (
     CollaborationAccessContext,
     CollaborationAccessDenied,
@@ -60,6 +63,11 @@ from cayu.collaboration.access import (
 )
 from cayu.collaboration.base import REQUEST_FAMILY, _key, _Repository, _stored_mode
 from cayu.collaboration.clarifications import MAX_CLARIFICATION_POLICIES, ClarificationPolicy
+from cayu.collaboration.exports import (
+    RequestExportCapacityExceeded,
+    SessionExportCapacityExceeded,
+    SessionExportContended,
+)
 from cayu.collaboration.lifecycle import (
     CollaborationHistoryUnavailable,
     CollaborationNamespaceRetired,
@@ -75,6 +83,7 @@ from cayu.collaboration.mandates import (
 from cayu.collaboration.participants import (
     CollaborationCapacityExceeded,
     CollaborationNotInitialized,
+    CollaborationStoreBusy,
     CollaborationUnavailable,
     ParticipantAlias,
     ParticipantRef,
@@ -106,7 +115,10 @@ from cayu.collaboration.requests import (
     RequestProgressReceipt,
     RequestReceipt,
     RequestSnapshot,
+    RequestTooLarge,
+    require_request_text,
 )
+from cayu.sessions._external_content import ExternalContentRef
 from cayu.vaults.redaction import SecretRedactor
 
 if TYPE_CHECKING:
@@ -173,7 +185,10 @@ class _Submission(ContractValue):
         | RequestAdmissionCommand
     )
     context: MandateAccessContext
+    # Only the submitted request's own text can need this much.
+    max_input_bytes = MAX_ENVELOPE_BYTES + CollaborationRequest.max_input_bytes
     observation: RequestObservation | None = None
+    content: ExternalContentRef | None = None
     allow_retention: bool = False
     clarification: ClarificationOpenCommand | ClarificationCloseCommand | None = None
 
@@ -236,10 +251,11 @@ class RequestCoordinator:
         self._registration = registration
         self._redactor = redactor
         # Share the store's mutation ownership through an application-scoped view:
-        # closing this application's requests must not close the shared store.
+        # closing this application's requests must not close the shared store. Without
+        # a request registration it still covers participant and wait operations.
         self._owners: _MutationOwners | _MutationScope = (
-            participants._store._owners.scope()
-            if registration is not None and participants._store is not None
+            participants._store._owners.scope(participants._registration.observation_timeout_s)
+            if participants._store is not None and participants._registration is not None
             else _MutationOwners()
         )
         self._resource_owners = {}
@@ -330,9 +346,18 @@ class RequestCoordinator:
                 planning_policy_commitment(policy, redactor=redactor)
                 from cayu.artifacts.resources import LocalArtifactResourceOwner
                 from cayu.collaboration.planning import RequestPlanningFork, RequestPlanningFresh
+                from cayu.collaboration.recipient_preparation import ForkRecipientPreparation
 
                 for proposal in (policy.default, *(rule.proposal for rule in policy.rules)):
                     if isinstance(proposal, (RequestPlanningFresh, RequestPlanningFork)):
+                        base = proposal.preparation
+                        if isinstance(base, ForkRecipientPreparation):
+                            base = base.base
+                        if type(base.request_json) is not str:
+                            # Only a plan's own copy names a prompt kept beside its request.
+                            raise CollaborationContractError(
+                                "A registered planning policy requires its complete prompts."
+                            )
                         for resource in proposal.resources:
                             source = self._resource_owners.get(resource.acquisition.source)
                             destination = self._resource_owners.get(resource.transfer.destination)
@@ -466,6 +491,18 @@ class RequestCoordinator:
         except MandateDenied as error:
             failure = CollaborationAccessDenied("Request authority was denied.")
             failure.__cause__ = _safe_request_failure(error, self._redactor)
+        except SessionExportCapacityExceeded as error:
+            failure = RequestExportCapacityExceeded(error.reason)
+            failure.__cause__ = _safe_request_failure(error, self._redactor)
+        except SessionExportContended as error:
+            failure = SessionExportContended()
+            failure.__cause__ = _safe_request_failure(error, self._redactor)
+        except CollaborationStoreBusy as error:
+            failure = CollaborationStoreBusy(STORE_BUSY)
+            failure.__cause__ = _safe_request_failure(error, self._redactor)
+        except RequestTooLarge as error:
+            failure = RequestTooLarge(error.reason, size=error.size, limit=error.limit)
+            failure.__cause__ = _safe_request_failure(error, self._redactor)
         except _REQUEST_ERRORS as error:
             kind = next(kind for kind in _REQUEST_ERRORS if isinstance(error, kind))
             failure = kind("Request owner refused the operation; reconcile exact state.")
@@ -481,7 +518,11 @@ class RequestCoordinator:
             failure = CollaborationUnavailable("Request dependency failed; reconcile exact state.")
             failure.__cause__ = _safe_request_failure(error, self._redactor)
         except Exception as error:
-            failure = CollaborationUnavailable("Request dependency failed; reconcile exact state.")
+            failure = (
+                CollaborationStoreBusy(STORE_BUSY)
+                if is_store_contention(error)
+                else CollaborationUnavailable("Request dependency failed; reconcile exact state.")
+            )
             failure.__cause__ = _safe_request_failure(error, self._redactor)
         else:
             if type(result) is PreparationReadFailure:
@@ -625,6 +666,8 @@ class RequestCoordinator:
     async def accept(
         self, request: CollaborationRequest, *, context: MandateAccessContext
     ) -> RequestReceipt:
+        if type(request) is CollaborationRequest:
+            require_request_text(request.content)
         value = prepare_contract(
             _Submission, {"request": request, "context": context}, redactor=self._redactor
         )
@@ -645,6 +688,31 @@ class RequestCoordinator:
         result = await self._run(value, mode="inspect", wait_for_settlement=wait_for_settlement)
         assert result is None or isinstance(result, RequestSnapshot)
         return result
+
+    async def read_text(
+        self,
+        expected: RequestCommand,
+        *,
+        context: MandateAccessContext,
+        content: ExternalContentRef | None = None,
+    ) -> str:
+        """The request's complete text, or one its plans name, under inspection's checks."""
+        value = prepare_contract(
+            _Submission,
+            {"request": expected, "context": context, "content": content},
+            redactor=self._redactor,
+        )
+        if not isinstance(value.request, RequestCommand):
+            raise CollaborationContractError("Expected the complete accepted command.")
+        result = await self._run(value, mode="read_text")
+        assert type(result) is str
+        return result
+
+    async def planning_text(self, expected: RequestCommand, content: ExternalContentRef) -> str:
+        """Private read for a native owner that already holds its planning authority."""
+        store, initialized = self._participants._ready()
+        async with store._transaction(initialized.binding.application_scope, write=False) as tx:
+            return await read_text(tx, expected.operation, content, redactor=self._redactor)
 
     async def close_clarification(
         self, command: ClarificationCloseCommand, *, context: MandateAccessContext
@@ -1077,6 +1145,10 @@ class RequestCoordinator:
         async with store._transaction(initialized.binding.application_scope, write=False) as tx:
             if await tx.get("operations", key) is not None:
                 return await operation(store, tx, initialized, command, redactor=self._redactor)
+        if isinstance(command, RequestOutcomeCommand) and command.outcome == "declined":
+            declined = await self._decline_unstarted(command, context=context, operation=operation)
+            if declined is not None:
+                return declined
         # Only new work needs the currently registered receiver. A deployment
         # change cannot reinterpret or prevent replay of exact committed evidence.
         if receiver is None or self._receiving_ref is None:
@@ -1168,6 +1240,85 @@ class RequestCoordinator:
                         redactor=self._redactor,
                     )
                 return await operation(store, tx, initialized, command, redactor=self._redactor)
+
+    async def _decline_unstarted(
+        self, command: RequestOutcomeCommand, *, context: MandateAccessContext, operation
+    ) -> RequestOutcomeReceipt | None:
+        """Decline under the recipient's own mandate, or None when work was started.
+
+        Nothing was started, so there is no producer evidence for a receiving
+        owner to authenticate. The recipient needs the access grant and mandate
+        that a planned decline needs.
+        """
+        registration, resolver_ref = self._registration, self._resolver_ref
+        assert registration is not None and resolver_ref is not None
+        store, initialized = self._participants._ready()
+        scope = initialized.binding.application_scope
+        async with store._transaction(scope, write=False) as tx:
+            prior = await retained_request(
+                store,
+                tx,
+                initialized,
+                command.expected.intent.request,
+                command.expected.initiator,
+                self._redactor,
+            )
+            if prior is None:
+                raise CollaborationUnavailable("Request acceptance is unavailable.")
+            if prior.state != "open":
+                raise CollaborationConflict("Request is already terminal or unavailable.")
+            if prior.revision != command.expected_revision:
+                raise CollaborationConflict("Request outcome revision changed.")
+            if not await unstarted_responsibility_is_local(
+                store, tx, initialized, prior, redactor=self._redactor
+            ):
+                return None
+        # Readback authority alone must not close a request.
+        selected = command.expected.intent.selection
+        _, grant = self._participants._authorize(
+            CollaborationAccessContext(principal=context.principal), "request_accept"
+        )
+        self._participants._require_refs(
+            grant, (selected.sender.reference, selected.recipient.reference)
+        )
+        require_exact_contract(
+            resolver_ref,
+            prepare_contract(ObjectRef, registration.mandates.ref, redactor=self._redactor),
+            redactor=self._redactor,
+        )
+        async with registration.mandates.acquire(context) as raw:
+            resolution = prepare_contract(MandateResolution, raw, redactor=self._redactor)
+            async with store._transaction(scope, write=False) as tx:
+                now = await tx.now_ms()
+            validate_mandate_resolution(
+                resolution,
+                context=context,
+                resolver=resolver_ref,
+                use=MandateUse(
+                    audience=initialized.owner,
+                    scope=scope,
+                    actions=("readback", "prepare"),
+                    resources=(),
+                    inputs=(),
+                ),
+                now_ms=now,
+                resource_owners=self._resource_owners,
+                redactor=self._redactor,
+            )
+            self._participants._capability(store, initialized, mutation=True, family=REQUEST_FAMILY)
+            async with store._transaction(scope, write=True) as tx:
+                if await tx.now_ms() >= min(
+                    resolution.principal.expires_at_ms,
+                    *(entry.expires_at_ms for entry in resolution.chain.entries),
+                ):
+                    raise CollaborationAccessDenied(
+                        "Receiving authority expired before publication."
+                    )
+                # The transaction compares the revision again, so an admission or
+                # control that committed meanwhile wins.
+                return await operation(store, tx, initialized, command, redactor=self._redactor)
+        # A resolver that suppresses a failure cannot manufacture a decline.
+        raise CollaborationUnavailable("Request decline did not settle.")
 
     async def _run(self, value: _Submission, *, mode: str, wait_for_settlement=False):
         if self._registration is None:
@@ -1433,6 +1584,21 @@ class RequestCoordinator:
                     require_exact_contract(command, found.receipt.expected, redactor=self._redactor)
                 if mode in ("inspect", "accept"):
                     return found
+                if mode == "read_text":
+                    content = value.content or found.receipt.expected.intent.request.content
+                    if not isinstance(content, ExternalContentRef):
+                        return content
+                    async with store._transaction(
+                        initialized.binding.application_scope, write=False
+                    ) as tx:
+                        text = await read_text(
+                            tx, request.operation, content, redactor=self._redactor
+                        )
+                        if await tx.now_ms() >= permission_deadline:
+                            raise CollaborationAccessDenied("Read authority expired during read.")
+                    return text
+            elif mode == "read_text":
+                raise CollaborationUnavailable("Request acceptance is unavailable.")
             elif mode == "inspect":
                 assert command is not None
                 assert selected is not None
@@ -1614,6 +1780,9 @@ class RequestCoordinator:
                 self._participants._require_refs(
                     grant, (chosen.sender.reference, chosen.recipient.reference)
                 )
+                if found.state != "open":
+                    # A closed request needs no receiving owner to refuse this.
+                    raise CollaborationConflict("Request already closed or revision changed.")
                 if found.admission != "undecided" or found.delivery != "pending":
                     from cayu.collaboration._planning_control import local_planning_quiescence
 

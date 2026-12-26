@@ -15,12 +15,17 @@ import pytest
 from shipmill import command_marks
 from shipmill.agent_marker import marked
 from shipmill.agents import Mode
+from shipmill.domain.gate.change_check import Marker, Pull
+from shipmill.domain.gate.gate_records import Hand, Handed, Head, WaitedItem
+from shipmill.domain.gate.gate_session import GateSession
+from shipmill.domain.gate.watch_row import WatchRow as Finding
 from shipmill.errors import ReleaseError
-from shipmill.findings import Finding
-from shipmill.gate import Action, StateRead, WatchState, state_dir
-from shipmill.gitrepo import Git
+from shipmill.forge.change_check import waited_items, waits, waits_on
+from shipmill.gate import Action, state_dir, watch_state
+from shipmill.host.git import Git
 from shipmill.model import ItemRef
-from shipmill.walk import HANDED, Hand, Handed, Head, Marker, Pull, WaitedItem, waited_items, waits, waits_on
+from shipmill.reconcile.state_read import StateRead
+from shipmill.store.gate_records import HANDED, save_handed
 
 from .test_gate import checkout
 from .test_gate_walk import NOW, REPO, Source, cfg, handed, tick
@@ -37,8 +42,8 @@ PRS = Finding("PRS_OPEN", REPO, "#3", False, ((3, SHA),), "land")
 
 
 def seed(git: Git, idle: bool = False) -> None:
-    hands = {"PRS_OPEN #3": Hand("s0", BEFORE, HEAD, idle=idle)}  # an interactive gate's: no end
-    Handed(hands).save(state_dir(git) / HANDED)
+    hands = {"PRS_OPEN #3": Hand(GateSession("s0"), BEFORE, HEAD, idle=idle)}  # an interactive gate's: no end
+    save_handed(state_dir(git) / HANDED, Handed(hands))
 
 
 def unchanged() -> dict[int, Pull]:
@@ -68,7 +73,10 @@ def test_s089_12_a_subject_whose_waited_item_didnt_change_stays_idle(checkout: G
 
 
 def test_s089_12_a_subject_within_retry_reads_no_marker(checkout: Git) -> None:
-    Handed({"PRS_OPEN #3": Hand("s0", NOW - dt.timedelta(hours=1), HEAD)}).save(state_dir(checkout) / HANDED)
+    save_handed(
+        state_dir(checkout) / HANDED,
+        Handed({"PRS_OPEN #3": Hand(GateSession("s0"), NOW - dt.timedelta(hours=1), HEAD)}),
+    )
     source = Source({3: [PRS]}, pulls=unchanged())
     tick(checkout, source, NOW, cfg(Mode.INTERACTIVE))
     assert not any(r.startswith("waited") for r in source.reads)
@@ -152,7 +160,7 @@ def test_s089_12_a_gate_without_an_apps_bot_reads_no_marker(checkout: Git) -> No
     def gh(cmd: list[str], workspace: Path) -> str:
         raise AssertionError("no bot: no marker counts, so nothing is read")
 
-    assert WatchState(REPO, checkout.root, StateRead(), state_dir(checkout), NOW, gh).waited([3]) == {}
+    assert watch_state(REPO, checkout.root, StateRead(), state_dir(checkout), NOW, gh).waited([3]) == {}
 
 
 def test_s089_12_a_marker_naming_an_item_the_token_cant_read_wakes_nothing_and_fails_no_tick(checkout: Git) -> None:
@@ -169,5 +177,5 @@ def test_s089_12_a_marker_naming_an_item_the_token_cant_read_wakes_nothing_and_f
         return json.dumps({"data": {"w0": None}})
 
     read = StateRead(bot_login=BOT)
-    found = WatchState(REPO, checkout.root, read, state_dir(checkout), NOW, gh).waited([3])
+    found = watch_state(REPO, checkout.root, read, state_dir(checkout), NOW, gh).waited([3])
     assert found == {3: Marker(ItemRef("other/private", 12), None)}  # named, but nothing read: no wake

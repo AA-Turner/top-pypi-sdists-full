@@ -42,6 +42,7 @@ class PanesMixin:
         *,
         title: str | None = None,
         position: int | None = None,
+        color: str | None = None,
         width: str | None = None,
         shows_on: str | None = None,
         can_queue: bool = False,
@@ -56,7 +57,7 @@ class PanesMixin:
         the HTML broke (a newer server's ``detail["violations"]`` lists every one, with its line); ``ConflictError`` (409 ``too_many_panes``) for a new slug on a page that already shows 2. A newer server's answer
         also says ``replaced`` (with ``previous_updated_at``) when the slug was saved before.
         ``can_queue``: a save Probe does not answer is queued (`Client.write`) and None returned (outbox T9.14)."""
-        body = _build_pane_body(html, recipe, title, position, width=width, shows_on=shows_on)
+        body = _build_pane_body(html, recipe, title, position, color=color, width=width, shows_on=shows_on)
         if width is not None or shows_on is not None:
             self._require_pane_layout()
         scope_id = self._resolve_pane_scope(scope)
@@ -77,13 +78,14 @@ class PanesMixin:
         *,
         title: str | None = None,
         position: int | None = None,
+        color: str | None = None,
         width: str | None = None,
         shows_on: str | None = None,
     ) -> dict:
         """``POST .../panes/{slug}/check``: the checks a save runs, with nothing saved; every problem at
         once, ``{violations: [{line, rule, text}], ...}``. A server without the route (404 or 405)
         raises ``CapabilityUnavailable``, never a PUT in its place: that would save the pane."""
-        body = _build_pane_body(html, recipe, title, position, width=width, shows_on=shows_on)
+        body = _build_pane_body(html, recipe, title, position, color=color, width=width, shows_on=shows_on)
         if width is not None or shows_on is not None:
             self._require_pane_layout()
         scope_id = self._resolve_pane_scope(scope)
@@ -198,11 +200,14 @@ def _build_pane_body(
     title: str | None,
     position: int | None,
     *,
+    color: str | None = None,
     width: str | None = None,
     shows_on: str | None = None,
 ) -> dict[str, Any]:
     """What a save and a check send: the HTML and recipe, the title, place, width and page when named."""
     body: dict[str, Any] = {"html": html, "recipe": dict(recipe)}
+    if color is not None:
+        body["color"] = color
     if title is not None:
         body["title"] = title
     if position is not None:

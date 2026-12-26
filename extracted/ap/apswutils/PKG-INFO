@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: apswutils
-Version: 0.1.7
+Version: 0.1.8
 Summary: A fork of sqlite-minutils for apsw
 Author-email: "Daniel and Audrey Roy Greenfeld, and Jeremy Howard" <info@fast.ai>
 License-Expression: Apache-2.0
@@ -17,7 +17,7 @@ Description-Content-Type: text/markdown
 License-File: LICENSE
 Requires-Dist: fastcore
 Requires-Dist: apsw
-Requires-Dist: sqlite-minutils>=4.0.7
+Requires-Dist: sqlite-minutils>=4.0.8
 Dynamic: license-file
 
 # apswutils

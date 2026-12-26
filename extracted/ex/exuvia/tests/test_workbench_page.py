@@ -1,7 +1,8 @@
 """Finding your way in the workbench, and not losing what you typed there: a
 node's unsaved edits outlive its editor (#698), Back returns to where you were
 and an address opened in the page is followed (#699), and a node picked in
-Ctrl+K comes into view on the canvas (#702). A project with nothing in it opens
+Ctrl+K comes into view on the canvas (#702). The gear opens the settings, and
+closing them goes back. A project with nothing in it opens
 on one question instead of an empty workbench. The first Markdown shown waits
 for its renderer as plain text, and nothing around it goes (#775). A notebook
 opened on a cell, or taken to one picked elsewhere, keeps it in view while the
@@ -151,6 +152,87 @@ def test_a_node_picked_in_the_menu_comes_into_view(page):
     at(page, "#data")
     pick(page, "n01")
     wait_for(page, in_view % "n01")
+
+
+@pytest.mark.parametrize("width, height, shown", [(1600, 900, True), (760, 760, False)])
+def test_what_floats_on_a_small_canvas_is_in_nobodys_way(chrome, workbench, monkeypatch, width, height, shown):  # noqa: F811 - the fixture
+    """The map lies on the nodes of a small canvas and takes their clicks (#822): it shows where there is room."""
+    monkeypatch.setattr(render, "CONNECT_TIMEOUT", PATIENCE)
+    with Browser(chrome) as b:
+        p = render._Page(b, width, height, 1)
+        try:
+            p.cmd("Page.navigate", {"url": workbench})
+            wait_for(p, "document.querySelectorAll('.react-flow__node-card').length > 0")
+            wait_for(p, f"!!document.querySelector('.react-flow__minimap') === {json.dumps(shown)}")
+        finally:
+            p.close()
+
+
+def test_on_a_phone_contents_and_activity_take_turns(chrome, workbench, monkeypatch):  # noqa: F811 - the fixture
+    """Activity's button lay on Contents' way to close: the open one has a slim canvas to itself, and fits in it."""
+    monkeypatch.setattr(render, "CONNECT_TIMEOUT", PATIENCE)
+    with Browser(chrome) as b:
+        p = render._Page(b, 390, 844, 1)
+        try:
+            p.cmd("Page.navigate", {"url": workbench})
+            button = "[...document.querySelectorAll('.react-flow button')].find(b => b.textContent.trim() === '{}')".format
+            wait_for(p, f"!!{button('Contents')} && !!{button('Activity')}")
+            p.eval(f"{button('Contents')}.click()")
+            wait_for(p, f"!{button('Contents')} && !{button('Activity')}")
+            assert p.eval(
+                "(() => { const c = document.querySelector('.react-flow').getBoundingClientRect(),"
+                " p = document.querySelector('.react-flow__panel.top.left').getBoundingClientRect();"
+                " return p.bottom <= c.bottom; })()"
+            )
+        finally:
+            p.close()
+
+
+def test_the_gear_opens_the_settings_and_closing_them_goes_back(page):
+    """Settings is a page of its own, opened from the app bar; Schedule leads back to it, and closing it to where you were."""
+    labelled = "document.querySelector('button[aria-label=\"%s\"]')"
+    tab(page, "Data")
+    at(page, "#data")
+    page.eval("document.querySelector('header')?.querySelector('button[aria-label=\"Settings\"]').click()")
+    at(page, "#settings")
+    wait_for(page, f"!!{button('Manage packages')} && !!{button('Manage variables')} && !!{button('Open storage')}")
+    page.eval(f"{button('Open schedule')}.click()")
+    at(page, "#schedule")
+    wait_for(page, f"!!{labelled % 'Back to the settings'}")
+    page.eval(f"{labelled % 'Back to the settings'}.click()")
+    at(page, "#settings")
+    wait_for(page, f"!!{labelled % 'Close the settings'}")
+    page.eval(f"{labelled % 'Close the settings'}.click()")
+    at(page, "#data")
+
+
+def test_the_settings_say_what_the_project_is(page):
+    """Its name, description and tags are edited on the Settings page and saved together."""
+    field = "[...document.querySelectorAll('label')].find((l) => l.innerText.trim().startsWith(%s)).control"
+    page.eval("location.hash = '#settings'")
+    wait_for(page, f"!!{button('Save')}")
+    for name, text in (("Name", "Put selling"), ("Description", "Limits for the desk"), ("Tags", "#Risk")):
+        page.eval(f"{field % json.dumps(name)}.focus()")
+        page.cmd("Input.insertText", {"text": text})
+    wait_for(page, f"!{button('Save')}.ariaDisabled")
+    page.eval(f"{button('Save')}.click()")  # a tag still being typed is saved too
+    wait_for(page, "fetch('api/project').then((r) => r.json()).then((p) => p.name === 'Put selling')")
+    got = page.eval("fetch('api/project').then((r) => r.json()).then((p) => JSON.stringify([p.description, p.tags]))")
+    assert json.loads(got) == ["Limits for the desk", ["risk"]]
+    wait_for(page, f"document.querySelector('header').innerText.includes('Put selling') && {button('Save')}.ariaDisabled === 'true'")
+
+
+def test_the_gear_counts_what_waits_for_a_person(page):
+    """What an agent asks for is answered on the Settings page, so the gear says how much of it waits there."""
+    gear = "document.querySelector('header button[aria-label^=\"Settings\"]')"
+    wait_for(page, f"{gear}?.innerText.trim() === ''")
+    page.eval("""fetch('api/tools/request_secret', {method: 'POST', headers: {'content-type': 'application/json'},
+        body: JSON.stringify({name: 'FRED_API_KEY', reason: 'rates'})}).then((r) => r.ok)""")
+    wait_for(page, f"{gear}?.innerText.trim() === '1' && {gear}.ariaLabel === 'Settings: 1 request waits for you'")
+    page.eval(f"{gear}.click()")
+    wait_for(page, f"!!{button('Set it')}")
+    page.eval(f"{button('Dismiss')}.click()")
+    wait_for(page, f"{gear}?.innerText.trim() === '' && !{button('Set it')}")
 
 
 def button(name: str) -> str:

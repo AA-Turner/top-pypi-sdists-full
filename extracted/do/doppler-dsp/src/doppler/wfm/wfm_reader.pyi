@@ -27,6 +27,26 @@ FC_SOURCE: tuple[str, ...]
 class Reader:
     """Open a capture, auto-detecting its file type from its content.
 
+    This is the constructor the Python `Reader` calls: it opens exactly as
+    ::dp_wfm_reader_create does, then installs `dp_interrupted` as the stop
+    predicate (::dp_wfm_reader_set_stop_fn), so Ctrl-C ends a following read.
+    Without a predicate a follow read has no escape at all, because both
+    budgets default to "forever" on purpose. A C consumer that wants a
+    different predicate, or none, keeps ::dp_wfm_reader_create. The link cost
+    is nil: this object already links `dp_interrupt_guard_core`, and only a
+    caller of this function pulls `dp_interrupted` out of an archive.
+
+    Detection order, first match wins: the BLUE magic at byte 0; a first line
+    that scans as `I,Q`; otherwise headerless raw. Two suffixes are decided by
+    name instead, because neither has content that identifies it — `.det`, a
+    detached payload described by its header sibling, and `.sigmf-data`, half
+    of a pair whose other half carries the datatype.
+
+    Nothing is refused for looking unfamiliar: an unrecognised file opens as
+    raw at the caller's sample_type, because a truncated or partial recording
+    is a real thing and a reader that rejects it is useless. What you get
+    instead of a refusal is ::dp_wfm_reader_get_trailing_bytes.
+
     Parameters
     ----------
     path : str | os.PathLike
@@ -238,7 +258,7 @@ class Reader:
         NDArray[np.complex64]
             samples written (at most min(n, max_out)), or 0 when the capture
             ended -- then ::dp_wfm_reader_get_ending says why. Also 0, with
-            ending ::WFM_FOLLOW_NONE, if n or max_out is 0.
+            ending ::DP_WFM_FOLLOW_NONE, if n or max_out is 0.
 
         Examples
         --------

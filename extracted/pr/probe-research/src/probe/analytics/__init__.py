@@ -152,6 +152,7 @@ _HOMES = {
     "EVENT_SERVICE_STATE": "events",
     "EVENT_SERVICE_STOPPED": "events",
     "EVENT_LIFEBOAT_ACTED": "events",
+    "EVENT_CLI_COMMANDS_COUNTED": "events",
     "EVENT_UPDATES_PRIVATE_UV": "events",
     "SERVICE_EVENTS": "events",
     "EVENT_MCP_TOOL_SERVED": "events",

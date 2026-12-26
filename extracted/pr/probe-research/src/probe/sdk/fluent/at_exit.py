@@ -69,12 +69,16 @@ def _finish_at_exit() -> None:
         # A forked child inherits this registration AND the parent's binding;
         # its exit must not close the parent's run.
         return
-    binding = _binding(required=False)
-    if binding is not None and binding.owner[0] == os.getpid():
-        # A forked child that opened its own run with create_new is still
-        # BOUND to the parent's run it inherited; its exit must not close it.
-        _close_bound_at_exit(binding)
-    _finish_unbound_at_exit()
+    _record_unhooked()
+    try:
+        binding = _binding(required=False)
+        if binding is not None and binding.owner[0] == os.getpid():
+            # A forked child that opened its own run with create_new is still
+            # BOUND to the parent's run it inherited; its exit must not close it.
+            _close_bound_at_exit(binding)
+        _finish_unbound_at_exit()
+    finally:
+        _put_back_interrupt()
 
 
 def _warn_not_closed_at_exit(run: "Run", exc: BaseException) -> None:
@@ -132,6 +136,8 @@ from probe.sdk.fluent.exit import (  # noqa: E402 -- pieces need each other; the
     _close_bound_at_exit,
     _finish_unbound_at_exit,
     _in_hooks_process,
+    _put_back_interrupt,
     _record_exit,
+    _record_unhooked,
 )
 from probe.sdk.fluent.reinit import _binding  # noqa: E402 -- pieces need each other; the front door loads this one first

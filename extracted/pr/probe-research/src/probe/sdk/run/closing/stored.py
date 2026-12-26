@@ -46,6 +46,7 @@ def wait_for_stored_data(
     write_epoch: int | None,
     deadline: float | None = None,
     stall_seconds: float | None = None,
+    cap_deadline: Callable[[float | None], float | None] | None = None,
     on_progress: Callable[[str], None] | None = None,
     sleep: Callable[[float], None] = time.sleep,
     clock: Callable[[], float] = time.monotonic,
@@ -62,7 +63,8 @@ def wait_for_stored_data(
     nothing stored for that long (neither the applied watermark nor the stored point count above what any read
     showed), or once no read answered for that long; a failed read never counts as stored. Each end says why. Raises
     `DeliveryIncomplete` (`DATA_REFUSED`) for refusals on ``write_epoch``: at catch-up, at the limit and at a
-    stall alike (the last row's)."""
+    stall alike (the last row's). ``cap_deadline``: asked at each poll, as the delivery waiter asks it, it brings the
+    deadline forward once a SIGTERM is ending the process: another run open here needs what is left of its grace."""
     say = on_progress or _print_progress
     started = said = clock()
     try:
@@ -70,8 +72,9 @@ def wait_for_stored_data(
             raise row
         while not isinstance(row, dict):  # the read failed: the store is unknown, not done
             now = clock()
+            deadline, stall_seconds = cap_limits(cap_deadline, deadline, stall_seconds)
             if deadline is not None and now >= deadline:
-                say(_render_unconfirmed_line(run_ref, is_set=stall_seconds is None))
+                say(_render_unconfirmed_line(run_ref, _get_limit_name(deadline, stall_seconds, cap_deadline)))
                 return row
             if stall_seconds is not None and now - started >= stall_seconds:
                 say(_render_unread_line(run_ref, None, stall_seconds))
@@ -88,9 +91,10 @@ def wait_for_stored_data(
         is_answered = True  # the last read answered: what it shows of the store is current
         while not has_reached(ingest, target):
             now = clock()
+            deadline, stall_seconds = cap_limits(cap_deadline, deadline, stall_seconds)
             if deadline is not None and now >= deadline:
-                # With the stall rule on, the caller set no limit: this one is D28's, a throwaway disk's
-                say(_render_line(run_ref, ingest, now - started, has_stopped=True, is_set=stall_seconds is None))
+                say(_render_line(run_ref, ingest, now - started,
+                                 stopped_by=_get_limit_name(deadline, stall_seconds, cap_deadline)))
                 _raise_for_refusals(ingest, run_ref, write_epoch)  # already reported: the limit never drops them
                 return row
             if stall_seconds is not None and is_answered and now - moved_at >= stall_seconds:
@@ -123,6 +127,22 @@ def wait_for_stored_data(
         return row
     _raise_for_refusals(ingest, run_ref, write_epoch)
     return row
+
+
+def cap_limits(
+    cap_deadline: Callable[[float | None], float | None] | None, deadline: float | None, stall_seconds: float | None,
+) -> tuple[float | None, float | None]:
+    """A wait's two limits, ``deadline`` brought forward by ``cap_deadline``. One it moved is a limit that was set, as
+    in a close the SIGTERM started: no stall rule beside it."""
+    capped = deadline if cap_deadline is None else cap_deadline(deadline)
+    return (deadline, stall_seconds) if capped == deadline else (capped, None)
+
+
+def _get_limit_name(deadline, stall_seconds: float | None, cap_deadline) -> str:
+    """Whose limit ended the wait. With the stall rule on the caller set none: it is D28's, a throwaway disk's."""
+    if cap_deadline is not None and cap_deadline(None) == deadline:
+        return "this job is being stopped"
+    return "the limit you set" if stall_seconds is None else "the most a close waits with its queue on a throwaway disk"
 
 
 def _poll_seconds(clock: Callable[[], float], deadline: float | None) -> float:
@@ -215,14 +235,14 @@ def _say_seconds(seconds: float) -> str:
     return f"{seconds / 3600:.1f} h"
 
 
-def _render_line(run_ref: str, ingest: dict, waited: float, *, has_stopped: bool = False, is_set: bool = True) -> str:
+def _render_line(run_ref: str, ingest: dict, waited: float, *, stopped_by: str | None = None) -> str:
     amount = _say_amount(ingest)
     why = describe_storing(ingest)
     why = f" ({why})" if why else ""
-    if has_stopped:
+    if stopped_by is not None:
         return (
             f"probe: run {run_ref}: stopped waiting after {round(waited)} s "
-            f"({'the limit you set' if is_set else 'the most a close waits with its queue on a throwaway disk'}); the "
+            f"({stopped_by}); the "
             f"server is still storing {amount}{why} and does so without this process"
         )
     return (
@@ -231,11 +251,10 @@ def _render_line(run_ref: str, ingest: dict, waited: float, *, has_stopped: bool
     )
 
 
-def _render_unconfirmed_line(run_ref: str, *, is_set: bool = True) -> str:
+def _render_unconfirmed_line(run_ref: str, stopped_by: str) -> str:
     """A limit ended the wait before any read answered (smoke S1.1 run C: it used to end silently)."""
-    why = "the limit you set" if is_set else "the most a close waits with its queue on a throwaway disk"
     return (
-        f"probe: run {run_ref}: stopped waiting ({why}) before the server confirmed it stored the run's data; "
+        f"probe: run {run_ref}: stopped waiting ({stopped_by}) before the server confirmed it stored the run's data; "
         f"the server keeps the data and the close and stores them without this process; "
         f"probe run check {run_ref} shows what it stores or refuses"
     )

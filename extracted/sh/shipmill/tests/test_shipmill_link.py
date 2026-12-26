@@ -12,8 +12,10 @@ from typing import Any
 
 import pytest
 
+from shipmill.domain.gate import walk_order
 from shipmill.domain.items import triage_rows
 from shipmill.errors import ReleaseError
+from shipmill.forge.change_check import CONNECTIONS
 from shipmill.model import ItemRef
 from shipmill.status import Row, parked
 
@@ -124,13 +126,12 @@ def test_s041_21_after_with_person_and_to_merge_and_an_agents_draft_is_held(ws: 
 
 
 def test_s041_21_the_gates_change_check_reads_each_pull_requests_body() -> None:
-    from shipmill import walk
     from shipmill.state import triage
 
     from . import watch_out as watch
 
     # S-160-23: what binds its body's reading, and its comments, from which it passes depends
-    assert triage.PULL_DEPENDS in walk.CONNECTIONS["pulls"][1]
+    assert triage.PULL_DEPENDS in CONNECTIONS["pulls"][1]
     assert "body" not in watch.PR_FIELDS.split(",") and "depends" in watch.KNOWN_PR_FIELDS
 
 
@@ -277,11 +278,11 @@ def test_s041_23_the_script_reads_a_hold_comment_on_an_issue_and_on_a_pull_reque
 
 
 def test_s041_23_the_watch_status_and_gate_count_it_as_a_triage_action(ws: ModuleType) -> None:
-    from shipmill import triage_states, walk
+    from shipmill import triage_states
 
     assert "HOLD_UNLINKED" in ws.TRIAGE_ACTION
     assert triage_states.issue_bucket("HOLD_UNLINKED") == "to triage"
-    assert any("HOLD_UNLINKED" in str(states) for states in walk.TIERS.values())
+    assert any("HOLD_UNLINKED" in str(states) for states in walk_order.KINDS.values())
 
 
 # -- S-041-24: the docs ---------------------------------------------------------------------------

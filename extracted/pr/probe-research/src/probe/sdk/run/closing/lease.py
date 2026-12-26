@@ -158,6 +158,8 @@ class WriterLeaseMixin:
         self._promote_uploads_before_close(
             strict=(not self._client.fail_open) if strict is None else bool(strict)
         )
+        self._sent_close = (ended_at, summary, is_end_named)
+        dropped_before = int(getattr(self._client, "dropped_writes", 0) or 0)
         data = None
         # The run's own fields (end time, headline scalars) come from a writer
         # whose verdict the run carries: an owner or a launcher. A job that
@@ -185,6 +187,8 @@ class WriterLeaseMixin:
             )
         resp = self._send_release(status, sync=sync, strict=strict)
         self._closed_status = status
+        dropped = int(getattr(self._client, "dropped_writes", 0) or 0)
+        self._was_verdict_dropped = not isinstance(resp, dict) and dropped > dropped_before
         _daemon_channel.run_ended(self.id, status)
         if not isinstance(resp, dict):
             # Journaled (fail-open) or queued: the release lands on the next

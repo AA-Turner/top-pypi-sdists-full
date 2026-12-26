@@ -34,7 +34,7 @@ HOME_MARK_KEYS = (HOME_SOURCE_KEY, HOME_WAIT_KEY)
 HOME_WAIT_S = 90.0
 HOME_POLL_S = 0.5
 #: What the waiting run asks the session's daemon writer (`probe ask --writer`'s file format).
-HOME_REQUEST_TEXT = "A run is starting and needs this session's project: set it now with `probe session home set`."
+HOME_REQUEST_TEXT = "A run is starting and needs this session's project: set it now with `probe session project set`."
 #: How an `id:` ref is spelled: only ever the id (`Client._project_named`).
 ID_PREFIX = "id:"
 
@@ -59,7 +59,7 @@ class HomeSource(StrEnum):
 
     EXPLICIT = "explicit"  # project= / experiment= (--project / --experiment), or resolve(project=)
     ENV = "env"  # PROBE_PROJECT
-    SESSION = "session"  # this session's project (`probe session home set`: the daemon's, or an inline chat's agent's)
+    SESSION = "session"  # this session's project (`probe session project set`), the daemon's or an inline chat's agent's
     CONTEXT = "context"  # this computer's active project (`probe project use`)
     PICKED = "picked"  # typed by the person at this terminal when nothing named one (`ProjectPicker`)
 
@@ -78,7 +78,7 @@ _NOTICE_REASONS = {
 #: no one, so the notice claims no one.
 _SESSION_SETTERS = {
     session_marker.HOME_SET_BY_DAEMON: "set by the Probe daemon",
-    session_marker.HOME_SET_BY_CHAT: "set in this chat with `probe session home set`",
+    session_marker.HOME_SET_BY_CHAT: "set in this chat with `probe session project set`",
     session_marker.HOME_SET_BY_EXAMPLE: "set by `probe example start`",
 }
 
@@ -112,24 +112,25 @@ MISSING_HOME_FIXES = {
     MissingHome.HAND_RUN: "probe: this run needs a project. " + _HAND_RUN_FIX,
     MissingHome.JOB: (
         "probe: this run needs a project. If a launcher submitted this job, it passed none on: in the launcher, add "
-        "probe.job_env() to the job's environment before submitting (it stops there when no project is set), or set "
-        "PROBE_PROJECT=<slug> in the job. If you started it on this machine: " + _HAND_RUN_FIX),
+        "probe.job_env() to the job's environment before submitting (probe.job_env(has_own_token=True) when the job's "
+        "spec brings its own token; it stops there when no project is set), or set PROBE_PROJECT=<slug> in the job. "
+        "If you started it on this machine: " + _HAND_RUN_FIX),
     MissingHome.NOT_DAEMON: (
         "probe: this run needs a project. The Probe daemon does not record this session, so nothing "
-        "will set this session's project (`probe session home show`). Type `/probe on` for the Probe daemon to "
+        "will set this session's project (`probe session project show`). Type `/probe on` for the Probe daemon to "
         "file this chat's runs, or name one: " + _NAME_ONE),
     MissingHome.DAEMON_DOWN: (
         "probe: this run needs a project. This session's Probe daemon is not running, so nothing will "
         "set this session's project; `probe doctor` says why. " + _NAME_ONE),
     MissingHome.DAEMON_ITSELF: (
         "probe: this run needs a project, and the Probe daemon picks this session's project itself: "
-        "pass --project, or set the session's project first (`probe session home set <project>`)."),
+        "pass --project, or set the session's project first (`probe session project set <project>`)."),
     MissingHome.ELSEWHERE: (
         "probe: this run needs a project. This session's project is set on another Probe server or "
-        "team than this run's credential (`probe session home show`). " + _NAME_ONE),
+        "team than this run's credential (`probe session project show`). " + _NAME_ONE),
     MissingHome.DAEMON_SLOW: (
         f"probe: this run needs a project. The Probe daemon did not set this session's project within "
-        f"{int(HOME_WAIT_S)} s (`probe session home show` prints it once set). " + _NAME_ONE),
+        f"{int(HOME_WAIT_S)} s (`probe session project show` prints it once set). " + _NAME_ONE),
 }
 
 
@@ -329,7 +330,7 @@ def _is_home_elsewhere(settings: Settings, env: Mapping[str, str] | None) -> boo
 
 
 #: A run in a chat with a filer that cannot wait in the outbox (an `on_conflict` only Probe can settle).
-HOME_NOT_SET_YET = ("probe: this run needs a project, and this chat's project is not set yet (`probe session home "
+HOME_NOT_SET_YET = ("probe: this run needs a project, and this chat's project is not set yet (`probe session project "
                     "show` prints it once set). " + _NAME_ONE)
 
 
@@ -376,11 +377,11 @@ HAND_OFF_NOT_LAUNCHED = "Nothing was launched: a job that runs elsewhere needs i
 HAND_OFF_DAEMON_DOWN = (
     "probe: this run needs a project, and the Probe daemon is {reason}, so it can't set this chat's project. "
     + HAND_OFF_NOT_LAUNCHED + " Fix: {fix}. Or type `/probe inline` and set the chat's project "
-    "(`probe session home set <project>`), or set PROBE_PROJECT=<slug> or pass --project.")
+    "(`probe session project set <project>`), or set PROBE_PROJECT=<slug> or pass --project.")
 HAND_OFF_SLOW_TAIL = " " + HAND_OFF_NOT_LAUNCHED + " Or type `/probe inline` and set the chat's project yourself."
 HAND_OFF_INLINE = (
     "probe: this run needs a project. " + HAND_OFF_NOT_LAUNCHED + " Set this chat's project first "
-    "(`probe session home set <project>`), or set PROBE_PROJECT=<slug> or pass --project.")
+    "(`probe session project set <project>`), or set PROBE_PROJECT=<slug> or pass --project.")
 
 
 def _wait_for_hand_off_home(client: Any, env: Mapping[str, str] | None, session_id: str, home: RunHome) -> RunHome:
@@ -495,7 +496,7 @@ def explain_missing_home(home: RunHome) -> Iterator[None]:
             raise
         named = errors.ProjectNotFound(
             f"this session's project {home.name} was not found with this credential ({exc}). "
-            "`probe session home show` prints it; pass project= or --project to file this run elsewhere.",
+            "`probe session project show` prints it; pass project= or --project to file this run elsewhere.",
             status=exc.status,
             detail=exc.detail,
         )

@@ -30,6 +30,7 @@ from langchain_core.tools import BaseTool
 from langgraph.graph.state import CompiledStateGraph
 from uipath.agent.models.agent import AgentContextResourceConfig
 
+from .._simulated_query import answer_query
 from ..base_uipath_structured_tool import BaseUiPathStructuredTool
 from ..datafabric_tool.datafabric_tool import BASE_SYSTEM_PROMPT
 from ..datafabric_tool.models import DataFabricQueryInput
@@ -68,12 +69,16 @@ class DataFabricOntologyQueryHandler:
         resource_description: str = "",
         base_system_prompt: str = "",
         requires_feature_flag: bool = True,
+        simulation_name: str = "query_datafabric_ontology",
+        simulation_description: str = "",
     ) -> None:
         self._ontology_id = ontology_id
         self._llm = llm
         self._resource_description = resource_description
         self._base_system_prompt = base_system_prompt
         self._requires_feature_flag = requires_feature_flag
+        self._simulation_name = simulation_name
+        self._simulation_description = simulation_description
         self._compiled: CompiledStateGraph[Any] | None = None
         self._init_lock = asyncio.Lock()
 
@@ -151,7 +156,15 @@ class DataFabricOntologyQueryHandler:
 
     async def __call__(self, user_query: str) -> str:
         logger.debug("query_datafabric_ontology called with: %s", user_query)
+        return await answer_query(
+            self._simulation_name,
+            self._simulation_description,
+            user_query,
+            DataFabricQueryInput,
+            self._run_query,
+        )
 
+    async def _run_query(self, user_query: str) -> str:
         compiled_graph = await self._ensure_graph()
         result_state = await compiled_graph.ainvoke(
             {"messages": [HumanMessage(content=user_query)]}
@@ -232,23 +245,21 @@ def create_datafabric_ontology_tool(
             first.name,
         )
     ontology_name = (first.name if first else None) or resource.name
+    description = (
+        f"Query the business data described by the ontology '{ontology_name}' "
+        "with natural language. Describe the data you need; the tool grounds on "
+        "the ontology's business objects and relationships, translates your "
+        "request to SQL, runs it on the Ontology service, and returns the rows."
+    )
     handler = DataFabricOntologyQueryHandler(
         ontology_id=getattr(first, "id", None) if first else None,
         llm=llm,
         resource_description=resource.description or "",
         base_system_prompt=config.get(BASE_SYSTEM_PROMPT, ""),
+        simulation_name=resource.name,
+        simulation_description=description,
     )
-
-    return _build_ontology_tool(
-        handler,
-        name=tool_name,
-        description=(
-            f"Query the business data described by the ontology '{ontology_name}' "
-            "with natural language. Describe the data you need; the tool grounds on "
-            "the ontology's business objects and relationships, translates your "
-            "request to SQL, runs it on the Ontology service, and returns the rows."
-        ),
-    )
+    return _build_ontology_tool(handler, name=tool_name, description=description)
 
 
 def create_ontology_tool(
@@ -283,6 +294,8 @@ def create_ontology_tool(
         resource_description=description,
         base_system_prompt=base_system_prompt,
         requires_feature_flag=False,
+        simulation_name=name,
+        simulation_description=description,
     )
     return _build_ontology_tool(handler, name=name, description=description)
 

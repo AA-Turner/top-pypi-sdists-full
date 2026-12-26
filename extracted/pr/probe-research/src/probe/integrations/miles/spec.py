@@ -137,7 +137,7 @@ def build_run_spec(args, external_id: str) -> dict[str, Any]:
                 "an evaluation run; from the next release this will raise. Set "
                 "PROBE_PARENT_RELATION to one of fork|resume|retry|branch. If this "
                 "run CONSUMED the parent's output rather than re-attempting it, it "
-                "is a lineage edge, not parentage: `probe edge add --relation "
+                "is a lineage edge, not parentage: `probe lineage add --relation "
                 "consumes` (or evaluates_on / derived_from)."
             )
             relation = "fork"

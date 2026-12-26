@@ -3,26 +3,35 @@ row that shows what the item was before. A command is found by its module, not b
 without a run here fails, and so does one that doesn't follow its writes"""
 
 import dataclasses
+import datetime as dt
 import importlib
 import os
 from collections.abc import Callable
 from pathlib import Path
+from typing import Any
 
 import pytest
 
 from shipmill import commands, ops
 from shipmill.commands import frame
 from shipmill.commands.decide_classify import Reads
+from shipmill.commands.gh import Place
 from shipmill.domain.items.item import ItemFacts
 from shipmill.domain.items.kind import Kind
 from shipmill.domain.reference import ItemRef
 from shipmill.forge.writer import Writer
 from shipmill.github import GhCli
 
+from . import revert_world as red_repo
 from . import test_relay_commands as relays
+from . import test_revert as revert
 from . import test_s171_project_check as check
+from . import test_spec_adopt as adopt
+from . import test_spec_open as spec
+from . import text_runs
+from .gh_main import runs_of
 from .replay_runs import args_of, kept, replays, world_of
-from .write_world import CACHED_AT, REPO, World
+from .write_world import CACHED_AT, NUMBER, REPO, World
 
 NOT_ON_ITEMS = {
     "claim": "writes a claim's ref, which is no row's fact (spec 158 section 11)",
@@ -76,20 +85,74 @@ def relayed(name: str) -> Callable[[Path], Run]:
     return make
 
 
+def pooled(run_name: str, number: int = 12) -> Callable[[Path], Run]:
+    """A run of the pool's recording, at the time it was made, after the runs before it; the record issue is #12"""
+
+    def make(tmp_path: Path) -> Run:
+        held = kept("pool")
+        for run, replay in replays(held):
+            place = tmp_path if run["name"] == run_name else tmp_path / "before"  # a cache of their own
+            place.mkdir(exist_ok=True)
+            world = world_of(held, place, replay)
+            world.now = dt.datetime.fromisoformat(run["at"])
+            if run["name"] == run_name:
+                replay.state["writes"].clear()
+                return world, tuple(run["args"]), ItemRef(REPO, number)
+            assert world.run(*run["args"]).code == run["code"], run["name"]
+        raise AssertionError(f"no run {run_name!r}")
+
+    return make
+
+
 def checked(tmp_path: Path) -> Run:
     return check.world(tmp_path, check.head()), tuple(check.argv(tmp_path)), ItemRef(REPO, 7)
+
+
+def spec_opened(tmp_path: Path) -> Run:
+    argv = ("spec", "open", spec.SPEC, "--issue", str(NUMBER), "--session", "none")
+    return spec.on_origin(tmp_path), argv, ItemRef(REPO, NUMBER)
+
+
+def spec_adopted(tmp_path: Path) -> Run:
+    return adopt.pull_world(tmp_path), ("spec", "adopt", str(adopt.PULL)), ItemRef(REPO, adopt.PULL)
+
+
+def reverted(tmp_path: Path) -> Run:
+    red = revert.Red(tmp_path)
+    return red.world, ("revert", "open", "12", "--run", red_repo.RUN), ItemRef(red_repo.REPO, 7)  # an issue it reopens
+
+
+def through_gh(tmp_path: Path) -> Run:
+    """A comment typed as gh's own words"""
+    world = text_runs.world(tmp_path)
+    environ = {"PATH": str(world.replay.install(tmp_path / "bin"))}
+    given: dict[str, Any] = {
+        "environ": environ,
+        "home": world.home,
+        "private_home": world.home,
+        "runs": runs_of(world.replay),
+    }
+    world.given["gh"] = {"place": Place(**given)}
+    return world, ("gh", "issue", "comment", str(NUMBER), "--body", "Fixed in the parser."), ItemRef(REPO, NUMBER)
 
 
 RUNS: dict[str, Callable[[Path], Run]] = {
     **{name.replace("-", "__").replace(" ", "_"): relayed(name) for name in relays.RELAYS},
     **{name: recorded(name) for name in ("decision_ask", "decision_decide", "link", "progress", "triage_verdict")},
     **{name: recorded(name) for name in ("unlink", "wait")},
+    "gh": through_gh,
+    "pool_propose_cluster": pooled("propose"),
+    "pool_review": pooled("review"),
+    "pool_take": pooled("take a duplicate", number=8),
     "pr_open": recorded("pr_open", number=1),  # the pull request it opens
     "project_check": checked,
     "readings_record": recorded("readings_record", number=2496),
+    "revert_open": reverted,
     "review_record": recorded("review_record", number=3548),
     "script_chains_link": recorded("link", "script", "chains", "link"),
     "script_chains_unlink": recorded("unlink", "script", "chains", "unlink"),
+    "spec_adopt": spec_adopted,
+    "spec_open": spec_opened,
 }
 
 

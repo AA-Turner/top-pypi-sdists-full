@@ -1,6 +1,5 @@
 import logging
-import importlib
-from warnings import warn
+import warnings
 from typing import Any, List, Optional, Tuple, Type, Union
 
 import numpy as np
@@ -8,6 +7,7 @@ from numpy import ndarray
 from skfem.assembly.dofs import Dofs
 from skfem.element import (DiscreteField, Element, ElementComposite,
                            ElementVector)
+from skfem.element.block_array import BlockArray
 from skfem.mapping import Mapping
 from skfem.mesh import Mesh
 from skfem.quadrature import get_quadrature
@@ -26,6 +26,8 @@ class AbstractBasis:
     - :class:`~skfem.assembly.FacetBasis`, basis functions on boundary
     - :class:`~skfem.assembly.InteriorFacetBasis`, basis functions on facets
       inside the domain
+    - :class:`~skfem.assembly.EdgeBasis`, basis functions on edges of a 3D
+      mesh
 
     """
 
@@ -55,13 +57,19 @@ class AbstractBasis:
         if mesh.refdom != elem.refdom:
             raise ValueError("Incompatible Mesh and Element.")
 
-        self.mapping = mesh._mapping() if mapping is None else mapping
+        self.mapping = mesh.mapping() if mapping is None else mapping
         self.dofs = Dofs(mesh, elem) if dofs is None else dofs
 
         # global degree-of-freedom location
         if not disable_doflocs:
             try:
-                doflocs = self.mapping.F(elem.doflocs.T)
+                src = elem._dof_sources(mesh)
+                if src is None:
+                    doflocs = self.mapping.F(elem.doflocs.T)
+                else:
+                    # the DOFs of reoriented entities are reordered
+                    doflocs = self.mapping.F(
+                        elem.doflocs[src].transpose(2, 1, 0))
                 self.doflocs = np.zeros((doflocs.shape[0], self.N))
 
                 # match mapped dofs and global dof numbering
@@ -117,8 +125,11 @@ class AbstractBasis:
         return self._element_dofs
 
     def complement_dofs(self, *D):
-        if type(D[0]) is dict:
-            # if a dict of Dofs objects are given, flatten all
+        if isinstance(D[0], dict):
+            warnings.warn("Passing dict to complement_dofs is deprecated and "
+                          "will be removed in scikit-fem 14.0.0. Pass the "
+                          "DOFs as separate arguments instead.",
+                          DeprecationWarning, stacklevel=2)
             D = tuple(D[0][key].all() for key in D[0])
         return np.setdiff1d(np.arange(self.N), np.concatenate(D))
 
@@ -126,7 +137,8 @@ class AbstractBasis:
                  facets: Optional[Any] = None,
                  elements: Optional[Any] = None,
                  nodes: Optional[Any] = None,
-                 skip: Optional[List[str]] = None) -> Any:
+                 skip: Optional[List[str]] = None,
+                 edges: Optional[Any] = None) -> Any:
         """Find global DOF numbers.
 
         Accepts an array of facet/element indices.  However, various argument
@@ -192,6 +204,17 @@ class AbstractBasis:
         ...                skip=['u_x', 'u_y']).nodal.keys()
         dict_keys(['u', 'u_xx', 'u_xy', 'u_yy'])
 
+        Get DOFs via named paths of a 3D mesh:
+
+        >>> import numpy as np
+        >>> from skfem import MeshTet, Basis, ElementTetP2
+        >>> m = (MeshTet()
+        ...      .with_paths({'axis': lambda x: (np.isclose(x[0], 0)
+        ...                                      & np.isclose(x[1], 0))}))
+        >>> basis = Basis(m, ElementTetP2())
+        >>> basis.get_dofs(edges='axis').flatten()
+        array([0, 1, 8], dtype=int32)
+
         Combine several boundaries into one call:
 
         >>> import numpy as np
@@ -217,19 +240,19 @@ class AbstractBasis:
             An array of node indices.
         skip
             List of dofnames to skip.
+        edges
+            An array of edge indices of a 3D mesh, or anything accepted by
+            :meth:`~skfem.mesh.Mesh.normalize_edges`, e.g., the name of a
+            path in ``self.mesh.paths``.  The DOFs of the edges and their
+            vertices are returned.
 
         """
         if isinstance(facets, dict):
-            warn("Passing dict to get_dofs is deprecated.", DeprecationWarning)
-
-            def to_indices(f):
-                if callable(f):
-                    return self.mesh.facets_satisfying(f)
-                return f
-
-            return {k: self.dofs.get_facet_dofs(to_indices(facets[k]),
-                                                skip_dofnames=skip)
-                    for k in facets}
+            warnings.warn("Passing dict to get_dofs is deprecated and will "
+                          "be removed in scikit-fem 14.0.0. Call get_dofs "
+                          "separately for each boundary instead.",
+                          DeprecationWarning, stacklevel=2)
+            return {k: self.get_dofs(facets[k], skip=skip) for k in facets}
 
         if elements is not None:
             elements = self.mesh.normalize_elements(elements)
@@ -241,6 +264,11 @@ class AbstractBasis:
             return self.dofs.get_vertex_dofs(nodes,
                                              skip_dofnames=skip,
                                              doflocs=self.doflocs)
+        elif edges is not None:
+            edges = self.mesh.normalize_edges(edges)
+            return self.dofs.get_edge_dofs(edges,
+                                           skip_dofnames=skip,
+                                           doflocs=self.doflocs)
 
         facets = self.mesh.normalize_facets(facets)
         return self.dofs.get_facet_dofs(facets,
@@ -284,27 +312,29 @@ class AbstractBasis:
         if w.shape[0] != self.N:
             raise ValueError("Input array has wrong size.")
 
-        if isinstance(self.elem, ElementVector):
-            # ElementVector shouldn't get split here: workaround
-            refs: List[Tuple[ndarray, 'AbstractBasis']] = [(np.array([]),
-                                                            self)]
-        else:
-            refs = self.split(w)
+        # gather the local DOF values only once
+        values = w[self.element_dofs][..., None]
         dfs: List[DiscreteField] = []
 
         # loop over solution components
-        for c in range(len(refs)):
-            ref = refs[c][1].basis[0][0].astuple
+        for c in range(len(self.basis[0])):
+            ref = self.basis[0][c].astuple
 
             def linear_combination(n):
                 """Global discrete function at quadrature points."""
-                out = 0. * np.einsum('...,...j->...j',
-                                     w[self.element_dofs[0]],
-                                     self.basis[0][c].get(n))
+                out = None
                 for i in range(self.Nbfun):
-                    values = w[self.element_dofs[i]]
-                    out += np.einsum('...,...j->...j', values,
-                                     self.basis[i][c].get(n))
+                    phi = self.basis[i][c].get(n)
+                    if out is None:
+                        out = np.zeros(phi.shape,
+                                       dtype=np.result_type(w.dtype,
+                                                            phi.dtype))
+                    if isinstance(phi, BlockArray):
+                        # skip the structurally zero components
+                        for k, block in phi.blocks.items():
+                            out[k] += values[i] * block
+                    else:
+                        out += values[i] * phi
                 return out
 
             # interpolate DiscreteField
@@ -320,6 +350,37 @@ class AbstractBasis:
         if len(dfs) > 1:
             return tuple(dfs)
         return dfs[0]
+
+    def interpolate_multiple(self, w: ndarray) -> Union[ndarray,
+                                                        Tuple[ndarray, ...]]:
+        """Interpolate multiple solution vectors to quadrature points.
+
+        Parameters
+        ----------
+        w
+            An array of shape ``(N, nfields)`` whose columns are solution
+            vectors.
+
+        Returns
+        -------
+        ndarray or tuple of ndarray
+            Values of a scalar element have shape ``(nelems, nqp, nfields)``.
+            Vector or tensor component axes precede these axes.  A tuple is
+            returned for a composite element.
+
+        """
+        if w.ndim != 2 or w.shape[0] != self.N:
+            raise ValueError("Input array must have shape (N, nfields).")
+
+        values = w[self.element_dofs]
+        out = [
+            np.einsum('ief,i...eq->...eqf',
+                      values,
+                      np.asarray([b[c].get(0) for b in self.basis]),
+                      optimize=True)
+            for c in range(len(self.basis[0]))
+        ]
+        return tuple(out) if len(out) > 1 else out[0]
 
     def split_indices(self) -> List[ndarray]:
         """Return indices for the solution components."""
@@ -440,24 +501,48 @@ class AbstractBasis:
         """
         raise NotImplementedError
 
-    def plot(self, x, visuals='matplotlib', **kwargs):
-        """Convenience wrapper for skfem.visuals."""
-        mod = importlib.import_module('skfem.visuals.{}'.format(visuals))
-        return mod.plot(self, x, **kwargs)
+    def plot(self, x, visuals=None, **kwargs):
+        """Convenience wrapper for :mod:`skfem.visuals`.
 
-    def plot3(self, x, visuals='matplotlib', **kwargs):
-        """Convenience wrapper for skfem.visuals."""
-        if not isinstance(visuals, str):
-            logger.warning("Second argument, 'visuals', must be a string.")
-        mod = importlib.import_module('skfem.visuals.{}'.format(visuals))
-        return mod.plot3(self, x, **kwargs)
+        Parameters
+        ----------
+        x
+            The field(s) to plot; see :func:`skfem.visuals.data.sample`.
+        visuals
+            The backend, e.g. ``'matplotlib'``, ``'svg'`` or ``'web'``.
+            Defaults to :func:`skfem.visuals.get_default_backend`.
 
-    def draw(self, visuals='matplotlib', **kwargs):
-        """Convenience wrapper for skfem.visuals."""
-        if not isinstance(visuals, str):
-            logger.warning("First argument, 'visuals', must be a string.")
-        mod = importlib.import_module('skfem.visuals.{}'.format(visuals))
-        return mod.draw(self, **kwargs)
+        """
+        from skfem.visuals import get_backend
+        return get_backend(visuals).plot(self, x, **kwargs)
+
+    def plot3(self, x, visuals=None, **kwargs):
+        """Convenience wrapper for :mod:`skfem.visuals`.
+
+        Parameters
+        ----------
+        x
+            The field(s) to plot; see :func:`skfem.visuals.data.sample`.
+        visuals
+            The backend, e.g. ``'matplotlib'``, ``'svg'`` or ``'web'``.
+            Defaults to :func:`skfem.visuals.get_default_backend`.
+
+        """
+        from skfem.visuals import get_backend
+        return get_backend(visuals).plot3(self, x, **kwargs)
+
+    def draw(self, visuals=None, **kwargs):
+        """Convenience wrapper for :mod:`skfem.visuals`.
+
+        Parameters
+        ----------
+        visuals
+            The backend, e.g. ``'matplotlib'``, ``'svg'`` or ``'web'``.
+            Defaults to :func:`skfem.visuals.get_default_backend`.
+
+        """
+        from skfem.visuals import get_backend
+        return get_backend(visuals).draw(self, **kwargs)
 
     def __matmul__(self, other):
         from .composite_basis import CompositeBasis

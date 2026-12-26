@@ -14,16 +14,18 @@ import pytest
 
 from shipmill.agents import AgentsConfig
 from shipmill.autonomy import Hold
-from shipmill.catch_up import CatchUp, How
 from shipmill.cli import _gate_exit
 from shipmill.config import Table
+from shipmill.domain.gate.gate_records import CatchUp, How
+from shipmill.domain.gate.session_waits import Waiting
+from shipmill.domain.gate.worktrees import Judged
 from shipmill.errors import ReleaseError
-from shipmill.gate import Action, Decision, Waiting, gate, state_dir, tick_lines, tick_record
-from shipmill.gitrepo import Git
-from shipmill.worktrees import Judged
+from shipmill.gate import Action, Decision, state_dir, tick_lines, tick_record
+from shipmill.host.git import Git
 
 from .test_gate import ISSUES, FakeClaude, cfg, host, on_hold
 from .test_worktrees import run
+from .tick_cases import gate
 
 REPO = "romamo/demo"
 GATE = "tmp/shipmill-gate"
@@ -46,6 +48,7 @@ class Repo:
     def commit(self, where: Path, name: str, text: str) -> str:
         (where / name).write_text(text, encoding="utf-8")
         git = self.git(where)
+        git.env |= dict.fromkeys(("GIT_AUTHOR_DATE", "GIT_COMMITTER_DATE"), "2026-10-01T00:00:00Z")  # the same commit
         git.run("add", "--", name)
         git.run("commit", "-q", "-m", f"Write {name}")
         return git.sha()

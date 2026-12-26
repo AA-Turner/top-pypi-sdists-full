@@ -114,7 +114,7 @@ def _lineage_link(
 def _among_link(edge: dict) -> dict:
     """One link among an experiment's runs and files, compact: both ends as
     typed ids (the edges route names neither), the relation, how it is known,
-    and a stored link's `edge_id` (what `probe edge remove` takes)."""
+    and a stored link's `edge_id` (what `probe lineage remove` takes)."""
     out: dict[str, Any] = {
         "from": f"{edge.get('source_type')}:{edge.get('source_id')}",
         "relation": edge.get("relation"),
@@ -158,7 +158,7 @@ class LineageViewsMixin:
 
         The filtered genealogy edges are not dropped: `run_ancestry.links` lists
         each one touching this run (its parents and its children) with its
-        `edge_id`, the only handle `probe edge remove` takes, so a wrong parent
+        `edge_id`, the only handle `probe lineage remove` takes, so a wrong parent
         can be removed and the right one added.
         """
         run_id = str(entity["id"])

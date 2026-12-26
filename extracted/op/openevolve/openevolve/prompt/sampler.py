@@ -3,6 +3,7 @@ Prompt sampling for OpenEvolve
 """
 
 import logging
+import math
 import random
 from typing import Any, Dict, List, Optional, Tuple, Union
 
@@ -10,9 +11,9 @@ from openevolve.config import PromptConfig
 from openevolve.prompt.templates import TemplateManager
 from openevolve.utils.format_utils import format_metrics_safe
 from openevolve.utils.metrics_utils import (
-    safe_numeric_average,
-    get_fitness_score,
     format_feature_coordinates,
+    get_fitness_score,
+    safe_numeric_average,
 )
 
 logger = logging.getLogger(__name__)
@@ -64,6 +65,7 @@ class PromptSampler:
         feature_dimensions: Optional[List[str]] = None,
         current_changes_description: Optional[str] = None,
         island_id: Optional[int] = None,
+        lineage_parent_metrics: Optional[Dict[str, Any]] = None,
         **kwargs: Any,
     ) -> Dict[str, str]:
         """
@@ -82,6 +84,7 @@ class PromptSampler:
             template_key: Optional override for template key
             program_artifacts: Optional artifacts from program evaluation
             island_id: Island receiving the child program
+            lineage_parent_metrics: Parent metrics recorded for the last mutation, if available
             **kwargs: Additional keys to replace in the user prompt
 
         Returns:
@@ -136,12 +139,30 @@ class PromptSampler:
 
         # Identify areas for improvement
         improvement_areas = self._identify_improvement_areas(
-            current_program, parent_program, program_metrics, previous_programs, feature_dimensions
+            current_program, program_metrics, lineage_parent_metrics, feature_dimensions
         )
 
-        # Format evolution history
+        # Only the built-in evolution prompts guarantee a separate, complete
+        # Current Program section. Custom templates may rely on the history alone.
+        can_reference_current = (
+            user_template_key in ("diff_user", "full_rewrite_user")
+            and not self.config.programs_as_changes_description
+            and not (
+                self.config.use_template_stochasticity
+                and self.config.template_variations.get("current_program")
+            )
+            and all(
+                self.template_manager.is_default(key)
+                for key in (user_template_key, "evolution_history", "top_program")
+            )
+        )
         evolution_history = self._format_evolution_history(
-            previous_programs, top_programs, inspirations, language, feature_dimensions
+            previous_programs,
+            top_programs,
+            inspirations,
+            language,
+            feature_dimensions,
+            current_program=current_program if can_reference_current else None,
         )
 
         # Format artifacts section if enabled and available
@@ -169,6 +190,7 @@ class PromptSampler:
             current_program=current_program,
             language=language,
             artifacts=artifacts_section,
+            lineage_parent_metrics=lineage_parent_metrics,
             **kwargs,
         )
 
@@ -190,7 +212,7 @@ class PromptSampler:
         # Use safe formatting to handle mixed numeric and string values
         formatted_parts = []
         for name, value in metrics.items():
-            if isinstance(value, (int, float)):
+            if isinstance(value, (int, float)) and not isinstance(value, bool):
                 try:
                     formatted_parts.append(f"- {name}: {value:.4f}")
                 except (ValueError, TypeError):
@@ -202,9 +224,8 @@ class PromptSampler:
     def _identify_improvement_areas(
         self,
         current_program: str,
-        parent_program: str,
         metrics: Dict[str, float],
-        previous_programs: List[Dict[str, Any]],
+        lineage_parent_metrics: Optional[Dict[str, Any]],
         feature_dimensions: Optional[List[str]] = None,
     ) -> str:
         """Identify improvement areas with proper fitness/feature separation"""
@@ -212,13 +233,9 @@ class PromptSampler:
         improvement_areas = []
         feature_dimensions = feature_dimensions or []
 
-        # Calculate fitness (excluding feature dimensions)
-        current_fitness = get_fitness_score(metrics, feature_dimensions)
-
-        # Track fitness changes (not individual metrics)
-        if previous_programs:
-            prev_metrics = previous_programs[-1].get("metrics", {})
-            prev_fitness = get_fitness_score(prev_metrics, feature_dimensions)
+        if metrics and lineage_parent_metrics:
+            current_fitness = get_fitness_score(metrics, feature_dimensions)
+            prev_fitness = get_fitness_score(lineage_parent_metrics, feature_dimensions)
 
             if current_fitness > prev_fitness:
                 msg = self.template_manager.get_fragment(
@@ -266,6 +283,7 @@ class PromptSampler:
         inspirations: List[Dict[str, Any]],
         language: str,
         feature_dimensions: Optional[List[str]] = None,
+        current_program: Optional[str] = None,
     ) -> str:
         """Format the evolution history for the prompt"""
         # Get templates
@@ -273,9 +291,17 @@ class PromptSampler:
         previous_attempt_template = self.template_manager.get_template("previous_attempt")
         top_program_template = self.template_manager.get_template("top_program")
 
+        def template_for(code: str) -> str:
+            if current_program and code == current_program:
+                return self.template_manager.get_template("current_program_reference")
+            return top_program_template
+
         # Format previous attempts (most recent first)
         previous_attempts_str = ""
-        selected_previous = previous_programs[-min(3, len(previous_programs)) :]
+        limit = self.config.num_previous_attempts
+        if limit is None:
+            limit = 3
+        selected_previous = previous_programs[-limit:] if limit else []
 
         for i, program in enumerate(reversed(selected_previous)):
             attempt_number = len(previous_programs) - i
@@ -283,10 +309,14 @@ class PromptSampler:
                 "changes", self.template_manager.get_fragment("attempt_unknown_changes")
             )
 
-            # Format performance metrics using safe formatting
+            # Format performance metrics using safe formatting:
+            # Booleans are flags, not numeric scores; format as literal 'True' / 'False'
+            # rather than floating point numbers (e.g., avoid 'valid: 1.0000').
             performance_parts = []
             for name, value in program.get("metrics", {}).items():
-                if isinstance(value, (int, float)):
+                if isinstance(value, bool):
+                    performance_parts.append(f"{name}: {value}")
+                elif isinstance(value, (int, float)):
                     try:
                         performance_parts.append(f"{name}: {value:.4f}")
                     except (ValueError, TypeError):
@@ -296,8 +326,7 @@ class PromptSampler:
             performance_str = ", ".join(performance_parts)
 
             # Determine outcome based on comparison with parent (only numeric metrics)
-            parent_metrics = program.get("metadata", {}).get("parent_metrics", {})
-            outcome = self.template_manager.get_fragment("attempt_mixed_metrics")
+            parent_metrics = program.get("metadata", {}).get("parent_metrics") or {}
 
             # Safely compare only numeric metrics
             program_metrics = program.get("metrics", {})
@@ -308,25 +337,42 @@ class PromptSampler:
 
             for m in program_metrics:
                 prog_value = program_metrics.get(m, 0)
-                parent_value = parent_metrics.get(m, 0)
+                parent_value = parent_metrics.get(m)
 
-                # Only compare if both values are numeric
-                if isinstance(prog_value, (int, float)) and isinstance(parent_value, (int, float)):
-                    if prog_value > parent_value:
-                        numeric_comparisons_improved.append(True)
-                    else:
-                        numeric_comparisons_improved.append(False)
+                # Only compare genuine numeric metrics. Boolean flags (which subclass int
+                # in Python) such as valid=False -> valid=True must not be treated as
+                # numeric improvements (+1.0), and NaN values must not distort comparisons.
+                if (
+                    isinstance(prog_value, (int, float))
+                    and not isinstance(prog_value, bool)
+                    and isinstance(parent_value, (int, float))
+                    and not isinstance(parent_value, bool)
+                ):
+                    try:
+                        prog_float = float(prog_value)
+                        parent_float = float(parent_value)
+                        if not math.isnan(prog_float) and not math.isnan(parent_float):
+                            if prog_float > parent_float:
+                                numeric_comparisons_improved.append(True)
+                            else:
+                                numeric_comparisons_improved.append(False)
 
-                    if prog_value < parent_value:
-                        numeric_comparisons_regressed.append(True)
-                    else:
-                        numeric_comparisons_regressed.append(False)
+                            if prog_float < parent_float:
+                                numeric_comparisons_regressed.append(True)
+                            else:
+                                numeric_comparisons_regressed.append(False)
+                    except (ValueError, TypeError, OverflowError):
+                        continue
 
             # Determine outcome based on numeric comparisons
             if numeric_comparisons_improved and all(numeric_comparisons_improved):
                 outcome = self.template_manager.get_fragment("attempt_all_metrics_improved")
             elif numeric_comparisons_regressed and all(numeric_comparisons_regressed):
                 outcome = self.template_manager.get_fragment("attempt_all_metrics_regressed")
+            elif numeric_comparisons_improved:
+                outcome = self.template_manager.get_fragment("attempt_mixed_metrics")
+            else:
+                outcome = self.template_manager.get_fragment("attempt_no_comparable_metrics")
 
             previous_attempts_str += (
                 previous_attempt_template.format(
@@ -358,7 +404,7 @@ class PromptSampler:
             if not key_features:
                 key_features = []
                 for name, value in program.get("metrics", {}).items():
-                    if isinstance(value, (int, float)):
+                    if isinstance(value, (int, float)) and not isinstance(value, bool):
                         try:
                             key_features.append(
                                 self.template_manager.get_fragment("top_program_metrics_prefix")
@@ -378,7 +424,7 @@ class PromptSampler:
             key_features_str = ", ".join(key_features)
 
             top_programs_str += (
-                top_program_template.format(
+                template_for(program_code).format(
                     program_number=i + 1,
                     score=f"{score:.4f}",
                     language=("text" if self.config.programs_as_changes_description else language),
@@ -437,7 +483,7 @@ class PromptSampler:
                     key_features_str = ", ".join(key_features)
 
                     diverse_programs_str += (
-                        top_program_template.format(
+                        template_for(program_code).format(
                             program_number=f"D{i + 1}",
                             score=f"{score:.4f}",
                             language=(
@@ -462,7 +508,7 @@ class PromptSampler:
 
         # Format inspirations section
         inspirations_section_str = self._format_inspirations_section(
-            deduped_inspirations, language, feature_dimensions
+            deduped_inspirations[: self.config.num_inspirations], language, feature_dimensions
         )
 
         # Combine into full history
@@ -583,23 +629,31 @@ class PromptSampler:
                 and self.config.include_changes_under_chars
                 and len(changes) < self.config.include_changes_under_chars
             ):
+                # The features share one line, but a summary has a line for each edit
                 features.append(
-                    self.template_manager.get_fragment("inspiration_changes_prefix").format(
-                        changes=changes
-                    )
+                    self.template_manager.get_fragment("inspiration_changes_prefix")
+                    + f" {' '.join(changes.split())}"
                 )
 
         # Analyze metrics for standout characteristics
         metrics = program.get("metrics", {})
         for metric_name, value in metrics.items():
-            if isinstance(value, (int, float)):
+            if (
+                isinstance(value, (int, float))
+                and not isinstance(value, bool)
+                and not math.isnan(float(value))
+            ):
                 if value >= 0.9:
                     features.append(
-                        f"{self.template_manager.get_fragment('inspiration_metrics_excellent').format(metric_name=metric_name, value=value)}"
+                        self.template_manager.get_fragment(
+                            "inspiration_metrics_excellent", metric_name=metric_name, value=value
+                        )
                     )
                 elif value <= 0.3:
                     features.append(
-                        f"{self.template_manager.get_fragment('inspiration_metrics_alternative').format(metric_name=metric_name)}"
+                        self.template_manager.get_fragment(
+                            "inspiration_metrics_alternative", metric_name=metric_name
+                        )
                     )
 
         # Code-based features (simple heuristics)
@@ -633,9 +687,8 @@ class PromptSampler:
         if not features:
             program_type = self._determine_program_type(program)
             features.append(
-                self.template_manager.get_fragment("inspiration_no_features_postfix").format(
-                    program_type=program_type
-                )
+                f"{program_type} "
+                + self.template_manager.get_fragment("inspiration_no_features_postfix")
             )
 
         # Use num_top_programs as limit for features (similar to how we limit programs)
@@ -734,10 +787,24 @@ class PromptSampler:
         # Named "redaction_patterns" rather than "secret_*" so SAST tools do not
         # misread this redaction table as a hardcoded secret.
         redaction_patterns = [
-            (r"[A-Za-z0-9]{32,}", "<REDACTED_TOKEN>"),  # Long alphanumeric tokens
-            (r"sk-[A-Za-z0-9]{48}", "<REDACTED_API_KEY>"),  # OpenAI-style API keys
+            (r"\bsk-[A-Za-z0-9_-]{20,}\b", "<REDACTED_API_KEY>"),  # OpenAI-style API keys
+            # Require both letters and digits so long compiler identifiers are preserved.
+            # Hexadecimal digests such as Git commit SHAs are ordinary diagnostic data.
+            (
+                r"(?![0-9A-Fa-f]{32,}(?![A-Za-z0-9]))"
+                r"(?=[A-Za-z0-9]*[A-Za-z])(?=[A-Za-z0-9]*[0-9])"
+                r"[A-Za-z0-9]{32,}",
+                "<REDACTED_TOKEN>",
+            ),
             (r"password[=:]\s*[^\s]+", "password=<REDACTED>"),  # Password assignments
-            (r"token[=:]\s*[^\s]+", "token=<REDACTED>"),  # Token assignments
+            # Leave parser diagnostics and short quoted tokens such as
+            # "unexpected token: '}'" untouched.
+            (
+                r"(?<![A-Za-z0-9_])(?<!unexpected )(?<!expected )"
+                r"([A-Za-z0-9_-]*token)\s*[=:]\s*"
+                r"(?!['\"](?:[^\sA-Za-z0-9]+|[^\s]{1,2})['\"])\S+",
+                r"\1=<REDACTED>",
+            ),
         ]
 
         for pattern, replacement in redaction_patterns:

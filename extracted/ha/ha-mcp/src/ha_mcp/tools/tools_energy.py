@@ -6,7 +6,6 @@ energy/validate only examines persisted preferences.
 """
 
 import logging
-from collections import Counter
 from typing import Annotated, Any, Literal
 
 from pydantic import Field
@@ -14,6 +13,7 @@ from pydantic import Field
 from ha_mcp._vendor.fastmcp.exceptions import ToolError
 from ha_mcp._vendor.fastmcp.tools import tool
 
+from ..client.exceptions import HomeAssistantCommandError
 from ..errors import ErrorCode, create_error_response
 from ..utils.config_hash import compute_config_hash
 from .coercion import JSON_STRING_COERCION
@@ -22,6 +22,7 @@ from .core_contract import (
     include_core_contract,
     validate_energy_proposal,
 )
+from .core_refusals import raise_core_refusal
 from .energy_preferences import (
     compute_per_key_hashes,
     get_energy_prefs,
@@ -31,55 +32,13 @@ from .energy_preferences import (
 from .helpers import (
     exception_to_structured_error,
     log_tool_usage,
-    raise_core_refusal,
     raise_tool_error,
+    read_or_warn,
     register_tool_methods,
 )
 from .tool_hints import write_hints
 
 logger = logging.getLogger(__name__)
-
-
-def _device_uses(entries: list[Any], field: str) -> Counter[Any]:
-    return Counter(
-        entry[field]
-        for entry in entries
-        if isinstance(entry, dict)
-        and "stat_consumption" in entry
-        and isinstance(entry.get(field), str)  # Core refuses anything else
-    )
-
-
-def _new_device_repeats(config: dict[str, Any], current: dict[str, Any]) -> list[str]:
-    """Meters or power sensors a submitted device list uses twice where the
-    saved list did not. An HA-MCP policy: Core saves such a list, but the
-    Energy panel's device editors leave out what another device of the list
-    already uses, so the panel never builds one."""
-    return [
-        f"{key}: {value}"
-        for key, entries in config.items()
-        if isinstance(entries, list)
-        for field in ("stat_consumption", "stat_rate")
-        for value, n in _device_uses(entries, field).items()
-        if n > 1 and n > _device_uses(current.get(key) or [], field)[value]
-    ]
-
-
-def _refuse_new_repeats(
-    config: dict[str, Any], current: dict[str, Any], *, dry_run: bool
-) -> None:
-    if repeats := _new_device_repeats(config, current):
-        raise_tool_error(
-            create_error_response(
-                ErrorCode.VALIDATION_INVALID_PARAMETER,
-                "A device list would use the same meter or power sensor "
-                f"twice: {', '.join(repeats)}",
-                context={"mode": "set", "dry_run": dry_run, "repeats": repeats},
-                suggestions=[
-                    "Each device of a list has its own meter and power sensor, as in Settings > Energy",
-                ],
-            )
-        )
 
 
 def _flatten_validation_errors(raw: Any) -> list[dict[str, Any]]:
@@ -168,7 +127,7 @@ class EnergyTools:
                 description=(
                     "If True, preview without saving. With the component, validates "
                     "the complete proposal through Core's registered save schema. "
-                    "Without that capability, explicitly reports proposal validation "
+                    "Without the component, explicitly reports proposal validation "
                     "unavailable. Semantic energy/validate checks persisted state only."
                 ),
                 default=False,
@@ -286,13 +245,11 @@ class EnergyTools:
 
     async def _dry_run(self, config: dict[str, Any]) -> dict[str, Any]:
         """Preview the actual native schema and label persisted-state checks separately."""
-        try:
-            current_prefs = (await get_energy_prefs(self._client))["config"]
-        except ToolError:
-            current_prefs = {}  # nothing Core can read back is saved to repeat
-        _refuse_new_repeats(config, current_prefs, dry_run=True)
         validation = await validate_energy_proposal(self._client, config)
-        current_errors, failure, native_validation = await self._post_save_validate()
+        unread: list[str] = []
+        current_errors, native_validation = await self._validate_stored(
+            unread, after_write=False
+        )
         result: dict[str, Any] = {
             "success": True,
             "mode": "set",
@@ -305,11 +262,9 @@ class EnergyTools:
         if validation["status"] != "validated":
             result["partial"] = True
             result["warnings"] = [validation["reason"]]
-        if failure:
+        if unread:
             result["partial"] = True
-            result.setdefault("warnings", []).append(
-                f"Current-state validation failed: {failure}"
-            )
+            result.setdefault("warnings", []).extend(unread)
         return result
 
     async def _set_prefs(
@@ -329,23 +284,21 @@ class EnergyTools:
                 "config"
             ]
             self._check_config_hash(config, config_hash, current_prefs)
-            _refuse_new_repeats(config, current_prefs, dry_run=False)
-
-            save_result = await self._client.send_websocket_message(save_payload)
-            if not save_result.get("success"):
-                raise_core_refusal(
-                    "Failed to save energy prefs", save_result, context={"mode": "set"}
-                )
-
-            (
-                post_save_errors,
-                post_save_validate_error,
-                native_validation,
-            ) = await self._post_save_validate()
 
             # Core returns its full normalized preferences, including defaults
             # and coercions. Never predict the persisted state from the request.
-            new_prefs = save_result.get("result")
+            try:
+                new_prefs = await self._client.run_ws_command(save_payload)
+            except HomeAssistantCommandError as refusal:
+                raise_core_refusal(
+                    "Failed to save energy prefs", refusal, context={"mode": "set"}
+                )
+
+            unread: list[str] = []
+            post_save_errors, native_validation = await self._validate_stored(
+                unread, after_write=True
+            )
+
             if not isinstance(new_prefs, dict):
                 new_prefs = (await get_energy_prefs(self._client))["config"]
 
@@ -360,18 +313,9 @@ class EnergyTools:
             }
             if post_save_errors:
                 response["post_save_validation_errors"] = post_save_errors
-                response.setdefault("warnings", []).append(
-                    f"Save succeeded, but the persisted config has "
-                    f"{len(post_save_errors)} validation error(s). Review "
-                    "and re-write if any relate to this change."
-                )
-            elif post_save_validate_error is not None:
+            if unread:
                 response["partial"] = True
-                response.setdefault("warnings", []).append(
-                    f"Save succeeded, but post-save energy/validate "
-                    f"failed: {post_save_validate_error}. The persisted "
-                    "config has not been re-validated."
-                )
+                response["warnings"] = unread
             return response
 
         except ToolError:
@@ -383,7 +327,7 @@ class EnergyTools:
                 context={"mode": "set"},
                 suggestions=[
                     "Check Home Assistant connection",
-                    "Re-read prefs and retry with a fresh config_hash",
+                    "Re-read prefs before retrying: the save may already have applied",
                 ],
             )
             return None  # unreachable: exception_to_structured_error always raises
@@ -411,9 +355,11 @@ class EnergyTools:
                         "key when using per-key config_hash",
                         context={"mode": "set"},
                         suggestions=[
-                            "Include the top-level key(s) you want to "
-                            "save in 'config' alongside their per-key "
-                            "hashes in 'config_hash'",
+                            (
+                                "Include the top-level key(s) you want to "
+                                "save in 'config' alongside their per-key "
+                                "hashes in 'config_hash'"
+                            ),
                         ],
                     )
                 )
@@ -481,35 +427,19 @@ class EnergyTools:
                     )
                 )
 
-    async def _post_save_validate(self) -> tuple[list[dict[str, Any]], str | None, Any]:
-        """Call ``energy/validate`` and return ``(errors, failure, native result)``.
-
-        A failed validate is non-fatal — a save it follows already succeeded —
-        so the failure comes back as a message rather than raised.
-        """
-        post_save_errors: list[dict[str, Any]] = []
-        native_validation: Any = None
-        post_save_validate_error: str | None = None
-        try:
-            validate_result = await self._client.send_websocket_message(
-                {"type": "energy/validate"}
-            )
-            if validate_result.get("success"):
-                native_validation = validate_result.get("result")
-                post_save_errors = _flatten_validation_errors(native_validation)
-            else:
-                post_save_validate_error = (
-                    validate_result.get("error") or "unknown error"
-                )
-                logger.warning(
-                    f"energy/validate (post-save) failed: {post_save_validate_error}"
-                )
-        except Exception as e:
-            # Post-save validate failure is non-fatal — the save itself
-            # succeeded. Log and continue.
-            logger.warning("Post-save energy/validate failed", exc_info=True)
-            post_save_validate_error = str(e)
-        return post_save_errors, post_save_validate_error, native_validation
+    async def _validate_stored(
+        self, warnings: list[str], *, after_write: bool
+    ) -> tuple[list[dict[str, Any]], Any]:
+        """The errors in Core's ``energy/validate`` answer, and the answer whole.
+        A failed read warns; ``after_write``: it follows a save that succeeded."""
+        native = await read_or_warn(
+            self._client.run_ws_command({"type": "energy/validate"}),
+            None,
+            warnings,
+            "energy/validate",
+            after_write=after_write,
+        )
+        return _flatten_validation_errors(native) if native else [], native
 
 
 def register_energy_tools(mcp: Any, client: Any, **kwargs: Any) -> None:

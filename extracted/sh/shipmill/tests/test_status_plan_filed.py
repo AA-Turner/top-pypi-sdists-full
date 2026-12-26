@@ -11,13 +11,13 @@ from typing import Any
 import pytest
 
 from shipmill.domain.items import plan_rows
-from shipmill.gate import Action, decide, parse_findings
-from shipmill.state import intake as intake_module
+from shipmill.gate import Action, decide
 from shipmill.status import Row
 
 from . import watch_out
 from .test_status_picture import REPO
 from .test_status_plan_waits import BOT, intake_lines
+from .watch_lines import parse_findings
 
 NOW = dt.datetime(2026, 10, 20, 12, tzinfo=dt.UTC)
 UNANSWERED = "triaged as plan: waits on the maintainer's answer to the plan"
@@ -28,11 +28,6 @@ ELSEWHERE = "nothing to file; another parent: #212, #213"
 @pytest.fixture(scope="module")
 def ws() -> ModuleType:
     return watch_out
-
-
-@pytest.fixture(scope="module")
-def ist() -> ModuleType:
-    return intake_module
 
 
 def plan_line(number: int, state: str, note: str, author: str = BOT, **kw: Any) -> str:

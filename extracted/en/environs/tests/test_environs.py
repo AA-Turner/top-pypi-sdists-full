@@ -139,6 +139,29 @@ class TestCasting:
         set_env({"LIST": " 1,  2,3"})
         assert env.list("LIST", subcast=int) == [1, 2, 3]
 
+    # https://github.com/sloria/environs/issues/528
+    @pytest.mark.parametrize(
+        ("value", "delimiter"),
+        [
+            ("a, b,c", ","),
+            (" a ,	b , c ", ","),
+            ("a; b ;c", ";"),
+        ],
+    )
+    def test_list_strips_whitespace_around_items(
+        self, set_env, env: environs.Env, value, delimiter
+    ):
+        set_env({"LIST": value})
+        assert env.list("LIST", delimiter=delimiter) == ["a", "b", "c"]
+        assert env.list("LIST", subcast=str, delimiter=delimiter) == ["a", "b", "c"]
+
+    def test_list_preserves_whitespace_within_items(self, set_env, env: environs.Env):
+        set_env({"LIST": "foo bar, baz"})
+        assert env.list("LIST") == ["foo bar", "baz"]
+
+    def test_list_default_is_not_stripped(self, env: environs.Env):
+        assert env.list("LIST", [" a", "b "]) == [" a", "b "]
+
     def test_list_with_spaces_as_delimiter(self, set_env, env: environs.Env):
         set_env({"LIST": "a b c"})
         assert env.list("LIST", delimiter=" ") == ["a", "b", "c"]
@@ -842,6 +865,14 @@ class TestNestedPrefix:
                 assert env("NOT_FOUND", "mydefault") == "mydefault"
             assert env.str("STR") == "foo"
             assert env("NOT_FOUND", "mydefault") == "mydefault"
+
+    def test_nested_prefixed_exception_restores_outer_prefix(self, env: environs.Env):
+        with env.prefixed("APP_"):
+            with pytest.raises(environs.EnvError, match="APP_NESTED_MISSING"):
+                with env.prefixed("NESTED_"):
+                    env.str("MISSING")
+            # The outer prefix must survive the inner block's exception.
+            assert env.str("STR") == "foo"
 
     def test_dump_with_nested_prefixed(self, env: environs.Env):
         with env.prefixed("APP_"):

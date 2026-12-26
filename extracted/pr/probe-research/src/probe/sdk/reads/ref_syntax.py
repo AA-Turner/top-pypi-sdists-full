@@ -1,13 +1,15 @@
 """Turning what a person typed into the id an endpoint will accept.
 
-ONE RULE: **a bare ref is the slug. An id is written ``id:<uuid>``.**
+ONE RULE: **a bare ref is the slug, and a slug always wins. ``id:<uuid>`` is only
+ever the id, ``slug:<text>`` only ever the slug.**
 
     probe project delete folding            # the slug
     probe project delete id:6fa49e87-...    # the id
+    probe project delete 6fa49e87-...       # the slug, or the id when Probe says there is no such slug
 
-Nothing is ever tried two ways, so a ref cannot mean two things -- not on any
-command, not for any entity, not depending on what happens to exist. That is the
-whole design, and everything below is a consequence of it.
+A bare project or experiment ref is read as an id in one case (cli-slim T7c): it is id-shaped, and Probe
+clearly answered that nothing has it as its slug. An error, or no answer, is not that answer: it is raised.
+So a ref still never means a second entity while the first one exists.
 
 Why the rule, and not a smarter resolver
 ----------------------------------------
@@ -23,10 +25,9 @@ Observed 2026-08-04 with two live projects:
 ``probe project delete 6fa49e87-...``, meaning B by slug, deleted A. Exit 0, a
 ``deleted`` line echoing the ref, nothing to restore.
 
-The fix after that incident detected the collision and refused. This replaces it:
-a collision cannot be *expressed* now, so there is no case to detect, no ranking
-rule, and no error to read. Refusing is a good answer to an ambiguous question;
-not asking one is better.
+The fix after that incident detected the collision and refused. Then a bare id was refused outright, with
+the edit to make; agents typed one all the same, and were told it was an id by a tool that had just looked it
+up. Slug first closes the incident by order: in it, the slug matched, so B is what is deleted.
 
 Why a prefix and not a ``--uuid`` flag
 --------------------------------------
@@ -82,14 +83,14 @@ SLUG_KINDS = ("project", "experiment")
 #: the front of a slug backend-side, so it can never also be somebody's name.
 ID_PREFIX = "id:"
 
-#: Accepted and ignored. The bare form already means the slug, so this only ever
-#: says out loud what was true anyway -- useful in generated command lines where
-#: being explicit at both ends reads better than being explicit at one.
+#: "This is the slug, never an id": what a bare ref means first, without its second reading.
 SLUG_PREFIX = "slug:"
 
 #: The human-readable display NAME, which is not unique. Resolves only when it
 #: picks out exactly one row -- see :class:`AmbiguousName`.
 NAME_PREFIX = "name:"
+#: Before a run ref only: its kind, as `lineage show` prints it.
+RUN_PREFIX = "run:"
 
 
 @dataclass(frozen=True)
@@ -116,8 +117,9 @@ class AmbiguousName(Exception):
 
     def __init__(self, kind: str, name: str, rows: list[dict]) -> None:
         lines = "\n".join(f"  {describe(kind, row)}" for row in rows)
+        kinds = " and ".join(dict.fromkeys(f"{get_row_kind(kind, row)}s" for row in rows))
         super().__init__(
-            f"{len(rows)} {kind}s are named {name!r}:\n{lines}\n"
+            f"{len(rows)} {kinds} are named {name!r}:\n{lines}\n"
             f"names are not unique -- name one of them by its slug instead."
         )
 
@@ -138,26 +140,22 @@ class NameFilterUnsupported(Exception):
 
 
 class NotASlug(NotFoundError):
-    """A bare ref did not resolve, and it is id-shaped -- so it is probably an id.
+    """No project or experiment has this ref as its slug, nor, for a bare id-shaped one, as its id."""
 
-    The one migration cost of the slug-default rule, and it is paid loudly. A
-    caller who used to pass a bare UUID gets told the exact edit rather than a
-    bare "not found", and NEVER gets a different entity: the old reading does not
-    exist, so there is nothing for it to resolve to by mistake.
-    """
-
-    def __init__(self, kind: str, ref: str, *, is_an_id: bool) -> None:
-        if is_an_id:
-            message = (
-                f"{ref!r} is not a {kind} slug -- it is a {kind} ID. A bare ref is "
-                f"always the slug, so write it as {ID_PREFIX}{ref}"
-            )
+    def __init__(self, kind: str, ref: str, *, is_slug_only: bool = False) -> None:
+        if not is_uuid(ref):
+            message = f"no {kind} with slug {ref!r}"
+        elif is_slug_only:
+            message = f"no {kind} with slug {ref!r}. If it is an id, write it as {ID_PREFIX}{ref}"
         else:
-            message = (
-                f"no {kind} with slug {ref!r}. A bare ref is always the slug; "
-                f"if you meant an id, write {ID_PREFIX}{ref}"
-            )
+            message = f"no {kind} with slug or id {ref!r}"
         super().__init__(message)
+
+
+def get_row_kind(kind: str, row: dict) -> str:
+    """What to call `row`, read as a `kind`: a ``project`` ref can name an experiment (``/v1/projects`` serves
+    both), so the row's own kind wins there."""
+    return "experiment" if kind == "project" and row.get("kind") == "experiment" else kind
 
 
 def describe(kind: str, row: dict) -> str:
@@ -175,17 +173,17 @@ def describe(kind: str, row: dict) -> str:
     if handle and handle != name:
         parts.append(str(handle))
     parts.append(str(row.get("id", "?")))
-    return f"{kind} " + " - ".join(parts)
+    return f"{get_row_kind(kind, row)} " + " - ".join(parts)
 
 
 def is_uuid(ref: str) -> bool:
     """Whether ``ref`` is id-shaped.
 
     Deliberately permissive (``UUID()`` also takes the dashless, braced and
-    ``urn:`` spellings): its callers either make an ERROR more helpful (the
-    "write it as id:" hint) or route an id-shaped value as an id -- an ambient
+    ``urn:`` spellings): its callers look an id-shaped value up as an id after no slug
+    matched (``resolve``), or route it as an id -- an ambient
     project ref (``from_ambient``), an experiment's filing (``reads.filed_under``,
-    ``reads.active_project_id``) and an ``edge add`` run end that skips the petname
+    ``reads.active_project_id``) and an ``lineage add`` run end that skips the petname
     lookup. Tightening or loosening it changes all of them.
     """
     try:
@@ -216,10 +214,16 @@ def get_run_id(ref: str) -> str | None:
     return str(UUID(bare)) if (how == "id" or bare == ref) and is_uuid(bare) else None
 
 
+def strip_run_prefix(ref: str) -> str:
+    """A run ref without `run:`, which says only what kind of thing it names (twin: `strip_run_id_prefix`, app/runs)."""
+    return ref.removeprefix(RUN_PREFIX)
+
+
 def run_path_ref(ref: str) -> str:
     """A run ref for ``GET /v1/runs/{run_ref}``, which takes a bare id or petname: ``id:<uuid>`` is
     stripped so the uniform spelling reads the run too (a server before it 404s on the prefix).
     ``id:`` before anything else stays as typed, so it never reads a petname or another route."""
+    ref = strip_run_prefix(ref)
     bare, how = split_selector(ref)
     return bare if how == "id" and is_uuid(bare) else ref
 
@@ -252,7 +256,8 @@ def resolve(
 ) -> Ref:
     """Resolve a project/experiment ref to its id.
 
-    Bare -> slug. ``id:`` -> id. There is no third case and no guessing.
+    ``id:`` -> id. ``slug:`` -> slug. Bare -> slug, or, when Probe answered that no slug matches, the id
+    (`_find_by_bare_id`).
 
     ``verify=False`` skips confirming that an ``id:`` ref exists, for callers that
     were never a gate (the artifact anchors) and let the server answer a bad ref.
@@ -283,26 +288,53 @@ def resolve(
     # strict: a MISS is about to become an error, so it has to be a real miss and
     # not an older backend quietly ignoring ?slug=.
     resolver = getattr(client, f"resolve_{kind}")
-    if project_hint and kind == "experiment":
+    if project_hint and kind == "experiment" and not is_uuid(bare):  # that route reads an id as an id, never a slug
         try:
             hinted = resolver(bare, project_id=project_hint)
         except TypeError:
             hinted = None  # a stub, or a client predating the keyword
         if hinted is not None:
             return Ref(str(hinted["id"]), describe(kind, hinted), hinted)
+    is_certain = True
     try:
         row = resolver(bare, strict=True)
     except TypeError:
+        is_certain = False
         # A stub, or a client predating the keyword. Losing the unfiltered-listing
         # guard degrades to a possible false absence; refusing to look at all
         # would be worse.
         row = resolver(bare)
     if row is None:
-        raise NotASlug(kind, bare, is_an_id=_is_looks_like_an_id(client, kind, bare))
+        if is_certain and bare == ref:
+            row = _find_by_bare_id(client, kind, bare)
+        if row is None:
+            raise NotASlug(kind, bare, is_slug_only=bare != ref)
     return Ref(str(row["id"]), describe(kind, row), row)
 
 
-def _by_name(client, kind: str, name: str) -> Ref:
+def resolve_experiment_in(client, ref: str, project: Ref) -> Ref:
+    """The experiment ``ref`` names in ``project``, and no other (R23): a typed ``--project`` is where it is, never
+    a hint. Raises NotFoundError when it is not filed there."""
+    bare, how = split_selector(ref)
+    row = None
+    if how == "name":
+        row = _by_name(client, "experiment", bare, project_id=project.id).row
+    elif how == "slug":
+        # The project's own route reads an id-shaped word as an id only, so its slug is asked for team-wide.
+        row = client.resolve_experiment(bare, **({"strict": True} if is_uuid(bare) else {"project_id": project.id}))
+        if row is not None and str(row.get("project_id")) != project.id:
+            row = None  # another project's slug names nothing here
+    if row is None and (how == "id" or (bare == ref and is_uuid(bare))):
+        try:
+            row = client.get_experiment(bare)
+        except NotFoundError:
+            row = None
+    if row is None or str(row.get("project_id")) != project.id:
+        raise NotFoundError(f"no experiment {ref!r} in {project.label}")
+    return Ref(str(row["id"]), describe("experiment", row), row)
+
+
+def _by_name(client, kind: str, name: str, **where: str) -> Ref:
     """Resolve ``name:<text>`` -- exactly one match, or refuse.
 
     The server filter is exact and case-insensitive. Every returned row is checked
@@ -310,10 +342,10 @@ def _by_name(client, kind: str, name: str) -> Ref:
     backend that never declared ``?name=`` DROPS it and answers an unfiltered
     page, and acting on row one of that is how a ref hits an arbitrary entity.
     Here the drop is detectable exactly -- a genuine name response cannot contain
-    a row named something else.
+    a row named something else. ``where``: more of the list's own filters (``project_id``).
     """
     lister = getattr(client, f"list_{kind}s")
-    page = lister(name=name, limit=200)
+    page = lister(name=name, limit=200, **where)
     rows = list(page.items)
     if page.next_cursor:
         # "Exactly one match" cannot be proven from one page. Rather than page the
@@ -330,19 +362,17 @@ def _by_name(client, kind: str, name: str) -> Ref:
     return Ref(str(row["id"]), describe(kind, row), row)
 
 
-def _is_looks_like_an_id(client, kind: str, ref: str) -> bool:
-    """Only called on the failure path, to choose which error to print.
-
-    Costs one request, on a command that is already failing, to turn "not found"
-    into the exact edit. Never influences what resolves.
-    """
+def _find_by_bare_id(client, kind: str, ref: str) -> dict | None:
+    """The project or experiment whose id is ``ref``, asked only after no slug matched; None when there is none. Any
+    other failure is raised: it says nothing about the ref."""
     if not is_uuid(ref):
-        return False
+        return None
     try:
-        getattr(client, f"get_{kind}")(ref)
-    except Exception:  # noqa: BLE001 -- this only picks an error message
-        return False
-    return True
+        row = getattr(client, f"get_{kind}")(ref)
+    except NotFoundError:
+        return None
+    # `/v1/projects/{id}` serves an experiment too: its id names no project.
+    return row if get_row_kind(kind, row) == kind else None
 
 
 def resolve_workspace(client, ref: str) -> Ref:
@@ -391,7 +421,7 @@ def resolve_run(client, ref: str) -> Ref:
     comes back must be the run it names: `x/edges` answered a list (a crash
     further on) and `A/../B` answered run B while the command named A.
     """
-    bare, how = split_selector(ref)
+    bare, how = split_selector(strip_run_prefix(ref))
     if how == "name":
         return _by_name(client, "run", bare)
     missing = NotFoundError(f"no run with id or petname {bare!r}")

@@ -744,6 +744,23 @@ TOOL_SPECS: list[dict[str, Any]] = [
         },
     },
     {
+        "name": "describe_project",
+        "read_only": False,
+        "handler": "_tool_describe_project",
+        "description": (
+            "Set what the project is about, shown and searched in the hub's project list (only when asked). "
+            "Pass `description`, `tags` (the whole list) or both; empty removes."
+        ),
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "description": {"type": "string", "minLength": 0, "description": "a sentence or two, max 500 chars"},
+                "tags": {"type": "array", "items": {"type": "string"}, "description": "max 12, short, lower case"},
+            },
+            "additionalProperties": False,
+        },
+    },
+    {
         "name": "list_runs",
         "read_only": True,
         "handler": "_tool_list_runs",
@@ -1925,6 +1942,16 @@ class Agent:
             return False, str(e), {}
         return True, json.dumps({"id": ws.project.root.name, "name": ws.project.name, "was": before}), {}
 
+    def _tool_describe_project(self, name: str, args: dict[str, Any], origin: str) -> tuple[bool, str, dict[str, Any]]:
+        ws = self.ws
+        if "description" not in args and "tags" not in args:
+            return False, "pass `description`, `tags` or both", {}
+        try:
+            ws.set_settings(description=args.get("description"), tags=args.get("tags"))
+        except ValueError as e:
+            return False, str(e), {}
+        return True, json.dumps({"description": ws.project.description, "tags": ws.project.tags}), {}
+
     def _tool_read_timeline(self, name: str, args: dict[str, Any], origin: str) -> tuple[bool, str, dict[str, Any]]:
         ws = self.ws
         node = args.get("node")
@@ -2148,7 +2175,7 @@ class Agent:
             res["message"] = f"{res['name']} is already set: nodes read it with os.environ[{res['name']!r}]."
         else:
             res["message"] = (
-                f"Asked the user to set {res['name']}. It waits for them in the workbench's Settings tab, under Environment, "
+                f"Asked the user to set {res['name']}. It waits for them on the workbench's Settings page, under Environment, "
                 f"where they enter the value (it is stored encrypted and never shown to you). From a terminal "
                 f"they can run `exuvia env set {res['name']}` instead. Tell them, without asking for the value; "
                 "call list_env to see when it is set, then run the node."
@@ -2188,7 +2215,7 @@ class Agent:
         else:
             res["message"] = (
                 f"Proposed changing {var} ({shown}) to {res['value']!r}. Nothing changes until the user approves "
-                "it in the workbench's Settings tab, under Environment. Tell them; call request_env again with "
+                "it on the workbench's Settings page, under Environment. Tell them; call request_env again with "
                 "the same value to see whether they approved it, then run the node."
             )
         return True, json.dumps(res), {}
@@ -2283,7 +2310,7 @@ class Agent:
             return False, str(e)[-3000:], {}
         if res["status"] == "requested":
             text = (
-                f"Requested {', '.join(res['packages'])}. A person approves it in the workbench's Settings tab, under Packages; "
+                f"Requested {', '.join(res['packages'])}. A person approves it on the workbench's Settings page, under Packages; "
                 "tell the user it is waiting for them, and re-run the node once list_packages shows it installed."
             )
         else:
@@ -2531,6 +2558,9 @@ class Agent:
             async for ev in self._loop(provider, history, message, selected, toolbox, f"chat:{session_id}"):
                 _record(transcript, ev)
                 yield ev
+        except asyncio.CancelledError:
+            transcript.append({"type": "stopped"})  # an answer cut short says so after a reload too
+            raise
         finally:
             self.active -= 1
             if toolbox is not None:
@@ -2559,7 +2589,7 @@ class Agent:
                     self.ws.bus.publish({"type": "agent_event", "session_id": session_id, "event": ev})
                     queue.put_nowait(ev)
             except asyncio.CancelledError:
-                stopped = {"type": "error", "error": "Stopped."}
+                stopped = {"type": "stopped"}
                 self.ws.bus.publish({"type": "agent_event", "session_id": session_id, "event": stopped})
                 queue.put_nowait(stopped)
             except Exception as e:  # noqa: BLE001 - never leave a listener hanging
@@ -2640,6 +2670,7 @@ class Agent:
         return (
             f"## Project environment\n{self._packages_text()}\n{self._view_packages_text()}\n\n"
             f"## Run parameters\n{self._params_text()}"
+            + self._about_note()
             + (f"\n\n## Project notes\n{notes}" if notes else "")
             + self._run_identity_note()
             + self._integrations_note()
@@ -2763,6 +2794,13 @@ class Agent:
             "everything, run nodes, cancel runs and query outputs. When a change is asked for, say where the "
             "code comes from and describe the change to make there."
         )
+
+    def _about_note(self) -> str:
+        """What the project's settings say it is about."""
+        project = self.ws.project
+        about = [project.description, f"Tags: {', '.join(project.tags)}" if project.tags else ""]
+        text = "\n".join(a for a in about if a)
+        return f"\n\n## What this project is about\n{text}" if text else ""
 
     def _docs_note(self) -> str:
         """The project's README and the list of its documents, for the end of

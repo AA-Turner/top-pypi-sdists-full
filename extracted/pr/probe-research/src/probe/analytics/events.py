@@ -6,7 +6,7 @@ from collections.abc import Callable
 
 from probe.analytics.generated import Event, ProductSurface
 from probe.analytics.context import detached_context, outbox_context
-from probe.analytics.outcomes import InvokedBy, PrivateUvReason, Via
+from probe.analytics.outcomes import IdentityMode, InvokedBy, PrivateUvReason, Via
 from probe.analytics import sender  # call through the module: one binding for tests to patch
 from probe.analytics.throttle import _age_hours, _error_kind, stuck_report_due, stuck_status
 
@@ -59,6 +59,7 @@ EVENT_SERVICE_STARTED = Event.SERVICE_STARTED.value
 EVENT_SERVICE_STATE = Event.SERVICE_STATE.value
 EVENT_SERVICE_STOPPED = Event.SERVICE_STOPPED.value
 EVENT_LIFEBOAT_ACTED = Event.LIFEBOAT_ACTED.value
+EVENT_CLI_COMMANDS_COUNTED = Event.CLI_COMMANDS_COUNTED.value
 EVENT_UPDATES_PRIVATE_UV = Event.UPDATES_PRIVATE_UV.value
 EVENT_MCP_TOOL_SERVED = Event.MCP_TOOL_SERVED.value
 EVENT_EXCEPTION = Event.EXCEPTION.value
@@ -79,7 +80,7 @@ EVENT_SESSION_SWITCHED = Event.SESSION_SWITCHED.value
 EVENT_AGENT_IMPORTED_COPIES_REPLACED = Event.AGENT_IMPORTED_COPIES_REPLACED.value
 #: The only events `emit_service_event` sends (`agent_install.refused`: the refusal spool's, PR C).
 SERVICE_EVENTS = frozenset({EVENT_SERVICE_STARTED, EVENT_SERVICE_STATE, EVENT_SERVICE_STOPPED, EVENT_LIFEBOAT_ACTED,
-                            EVENT_AGENT_INSTALL_REFUSED})
+                            EVENT_AGENT_INSTALL_REFUSED, EVENT_CLI_COMMANDS_COUNTED})
 
 
 def emit_report_undeliverable(*, family: str, reason: str, base_url: str | None,
@@ -99,7 +100,8 @@ def emit_report_undeliverable(*, family: str, reason: str, base_url: str | None,
 
 
 def emit_service_event(event: str, props: dict, *, base_url: str | None,
-                       on_sent: Callable[[], None] | None = None, event_uuid: str | None = None) -> bool:
+                       on_sent: Callable[[], None] | None = None, event_uuid: str | None = None,
+                       timestamp: str | None = None) -> bool:
     """One of the Probe service's own events (`probe.service.watch.statepost`:
     `service.started`, `service.state`, `service.stopped`), with the
     properties `statepost.snapshot` built: its allow-list is the contract, and
@@ -107,14 +109,21 @@ def emit_service_event(event: str, props: dict, *, base_url: str | None,
     opt-out, and ``base_url`` a hosted backend; the caller has asked the
     machine's consent. True when it was handed to the sender; `on_sent` runs
     once it was sent (a spooled record is cleared only then), and `event_uuid`
-    keeps a resent record one event in PostHog. Never raises."""
+    keeps a resent record one event in PostHog (with its own `timestamp`, for one
+    about a past day). `cli.commands_counted` goes as the computer's, with no
+    person or team on it. Never raises."""
     try:
         if event not in SERVICE_EVENTS:
             return False
         context = detached_context(base_url, via=Via.SERVICE, surface=ProductSurface.SERVICE)
         if not context.enabled:
             return False
-        context.emit(event, on_sent=on_sent, event_uuid=event_uuid, **props)
+        identity_mode = None
+        if event == EVENT_CLI_COMMANDS_COUNTED:
+            context.pin_machine()
+            identity_mode = IdentityMode.ANONYMOUS
+        context.emit(event, identity_mode=identity_mode, on_sent=on_sent, event_uuid=event_uuid, timestamp=timestamp,
+                     **props)
         return True
     except Exception:
         return False  # observability must never become observable

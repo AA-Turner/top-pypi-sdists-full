@@ -13,10 +13,12 @@ from shipmill.agent_marker import PAIR
 from shipmill.commands import decide_classify
 from shipmill.commands.decide_classify import Reads
 from shipmill.domain.gate.pull_change import PullChange
+from shipmill.domain.gate.review_facts import GivenReview
 from shipmill.domain.marks import review_marks
 from shipmill.errors import ReleaseError
-from shipmill.gitrepo import Git
+from shipmill.host.git import Git
 from shipmill.ops.change_zones import Pulls
+from shipmill.ops.gate_review import record_of
 from shipmill.policy.private_file import PRIVATE_FILE
 
 from . import reviews
@@ -26,7 +28,6 @@ from .moved_commands import text as text_of
 from .test_area_record import FakeReads
 from .test_earned_landing import BOUNDS, FILES, LEVELS, Pull, Rules, one
 from .test_leaks import CLEAN, GITHUB_TOKEN, LEAKED, TERM
-from .test_pr_gate import gate
 from .write_world import BOT, REPO, Answered, World, app_env, landed
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -177,6 +178,10 @@ def test_s055_16_the_app_posts_a_comment_review_of_the_head(tmp_path: Path) -> N
 
 
 # proves: S-075-4, S-075-6, S-118-8
+def by_app(body: str) -> GivenReview:
+    return GivenReview("COMMENTED", BOT, True, "NONE", body, None, None)
+
+
 @pytest.mark.parametrize(
     ("verdict", "findings", "counts"),
     [
@@ -195,9 +200,9 @@ def test_s075_4_the_counts_follow_the_verdict_and_the_merge_gate_reads_both(
     assert record(world, verdict, findings, report=report).code == 0
     [text] = posted(world)
     assert text == body(verdict, counts, report=report.strip())
-    review = {"state": "COMMENTED", "body": text, "user": {"login": BOT}}
-    assert gate.record_of(review, BOT, gate) == verdict
-    assert gate.confirmed_of(review) == (None if counts is None else counts[0])
+    assert record_of(by_app(text), BOT) == verdict
+    found = review_marks.read(text)
+    assert found is not None and (found.findings and found.findings.confirmed) == (counts and counts[0])
 
 
 def test_s118_6_a_session_id_of_64_characters_in_any_case_is_kept_in_lowercase(tmp_path: Path) -> None:
@@ -214,9 +219,7 @@ def test_s171_31_a_stored_record_reads_as_the_release_read_it(kept: dict[str, An
     found = review_marks.read(kept["body"])
     counts = None if found is None or found.findings is None else [getattr(found.findings, k) for k in COUNTED]
     assert (None if found is None else [found.verdict, counts, found.writer]) == kept["read"]
-    assert gate.record_of({"state": "COMMENTED", "body": kept["body"], "user": {"login": BOT}}, BOT, gate) == (
-        None if found is None else found.verdict
-    )
+    assert record_of(by_app(kept["body"]), BOT) == (None if found is None else found.verdict)
 
 
 # --- a rerun ----------------------------------------------------------------------------------------
@@ -588,6 +591,25 @@ def test_s075_3_the_landing_session_verifies_a_refusal_before_recording_it() -> 
     assert "the verdict is REFUSE only when at least one finding is `confirmed`" in step
     assert 'followed by a "Second look" part, one line per `F-n`' in step
     assert "The handback names only confirmed findings, each with its failure scenario" in step
+
+
+def test_3654_a_headless_session_lands_while_its_reviewers_run_and_keeps_its_turn() -> None:
+    step = section(SKILLS / "github-pr-triage" / "SKILL.md", "### 2. Review")
+    assert "`run_in_background: false`" not in step
+    rule = step[step.index("- **Headless, keep landing while the reviewers run.**") :]
+    rule = rule[: rule.index(" - **Launch from the repo's root.**")]
+    assert "`run_in_background: true`" in rule
+    assert "Never end the turn while a reviewer runs" in rule and "(#246)" in rule
+    assert "Record each review when its notice arrives" in rule
+    assert "never rebase or push to a pull request whose reviewer still runs" in rule
+    # Each wait ends inside Bash's 10-minute limit, so the session reads its notices and still holds its turn
+    found = re.findall(r"(?:--wait --timeout |time\.sleep\()(\d+)", rule)
+    assert len(found) == 2 and all(int(seconds) < 600 for seconds in found)
+    assert "`timeout: 600000`" in rule
+    # What stalled or ended a literal reader's pass: a review's branch still held, a check that never runs
+    assert "`review-<N>-<session8>-2` as the branch in its brief" in rule
+    assert "a `no checks: none ran` line never clears by waiting" in rule
+    assert "skipping one under review" in rule and "start another wait when one did" in rule
 
 
 def test_s075_9_landing_records_the_counts_and_the_retro_reads_them() -> None:

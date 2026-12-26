@@ -8,6 +8,7 @@ import time
 from concurrent.futures import ThreadPoolExecutor, wait
 from typing import Any, Callable
 
+from .....foundation.signal_safe import get_caller_setup
 from .... import errors
 from ....delivery.transport.deadlines import deadline_scope
 from ...hashing import fingerprint
@@ -27,7 +28,7 @@ should_cut_mid_part: ContextVar[bool] = ContextVar("probe_multipart_cut_mid_part
 _last_start: ContextVar[float] = ContextVar("probe_multipart_last_start", default=float("inf"))
 
 _HASHING: dict[str, dict] = {}
-_HASHING_LOCK = threading.Lock()
+_HASHING_LOCK = threading.RLock()
 
 
 @contextmanager
@@ -129,7 +130,8 @@ def _send_parts(
                 )
             return True
 
-        pool = ThreadPoolExecutor(max_workers=PARALLEL_PARTS, thread_name_prefix="probe-part")
+        pool = ThreadPoolExecutor(max_workers=PARALLEL_PARTS, thread_name_prefix="probe-part",
+                                  initializer=get_caller_setup())
         try:
             outcomes = [pool.submit(put, part) for part in grant.get("parts") or ()]
             if cut_at is not None:

@@ -511,3 +511,73 @@ for path in ():
             return handle  # B023: 19, "handle"
 
         functions.append(read_later)
+
+
+# `re.sub` and `re.subn` call the replacement before they return
+import re
+import re as regex
+from re import sub as re_sub
+
+for value in ():
+    re.sub("a", lambda match: value, "abc")
+    re.subn("a", repl=lambda match: value, string="abc")
+    regex.sub("a", lambda match: value, "abc")
+    re_sub("a", lambda match: value, "abc")
+
+    # still errors: not a function from `re`, or the lambda is not called here
+    registry.sub("a", lambda match: value)  # B023: 36, "value"
+
+    def replace_later(text):
+        return re.sub("a", lambda match: value, text)  # B023: 41, "value"
+
+    functions.append(replace_later)
+
+
+def itertools_consumed_in_the_iteration(limits, values, handlers):
+    import itertools
+    from itertools import dropwhile
+
+    for limit in limits:
+        print(list(itertools.takewhile(lambda v: v < limit, values)))
+        print(next(dropwhile(lambda v: v < limit, values), None))
+        print(sum(itertools.starmap(lambda a, b: a * b * limit, values)))
+        print(max(itertools.accumulate(values, func=lambda a, b: a + b * limit)))
+
+        print(list(itertools.groupby(values, lambda v: v // limit)))
+
+        # the group that next() returns calls the key function when it is read
+        handlers.append(next(itertools.groupby(values, lambda v: v // limit)))  # B023: 70, "limit"
+        # the iterator can outlive the iteration
+        handlers.append(itertools.takewhile(lambda v: v < limit, values))  # B023: 58, "limit"
+        handlers.append(list(map(str, [lambda: limit])))  # B023: 47, "limit"
+        # the lambda itself is an item of the list
+        print(list(itertools.chain([lambda: limit])))  # B023: 44, "limit"
+
+
+def itertools_consumer_is_not_the_builtin(limits, values, list):
+    import itertools
+
+    for limit in limits:
+        list(itertools.takewhile(lambda v: v < limit, values))  # B023: 47, "limit"
+
+
+def raises_calls_the_function_in_the_iteration(self, values):
+    import pytest
+    from pytest import raises as pytest_raises
+
+    for value in values:
+        self.assertRaises(ValueError, lambda: int(value))
+        self.assertRaisesRegex(ValueError, "invalid", lambda: int(value))
+        self.assertWarns(UserWarning, lambda: int(value))
+        self.assertWarnsRegex(UserWarning, "invalid", lambda: int(value))
+        pytest.raises(ValueError, lambda: int(value))
+        pytest_raises(ValueError, lambda: int(value))
+
+        # still errors: this lambda is an argument of the function that is called,
+        # or it is kept by that function
+        self.assertRaises(ValueError, functions.append, lambda: value)  # B023: 64, "value"
+        self.assertRaises(ValueError, lambda: functions.append(lambda: value))  # B023: 71, "value"
+        # the result of the function is returned
+        functions.append(pytest.warns(UserWarning, lambda: lambda: value))  # B023: 67, "value"
+        # not a function from pytest
+        self.raises(ValueError, lambda: int(value))  # B023: 44, "value"

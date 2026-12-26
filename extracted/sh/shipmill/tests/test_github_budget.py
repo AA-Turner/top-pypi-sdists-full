@@ -17,9 +17,14 @@ from types import ModuleType
 
 import pytest
 
-from shipmill.cli import _GhBudget, _run_checked
+from shipmill.domain.gate.gate_records import End
+from shipmill.domain.gate.host_pause import HostPause, Rate
 from shipmill.errors import ReleaseError
-from shipmill.gate import session_end
+from shipmill.forge.budget import BudgetRecord
+from shipmill.forge.gh_run import admitted
+from shipmill.forge.host_rate import rate_of, rate_probe
+from shipmill.forge.tick_read import AS_APP, WITHOUT_APP, TickReads
+from shipmill.gate import bucket_held
 from shipmill.github_budget import (
     BUDGET_ENV,
     HOST,
@@ -43,26 +48,15 @@ from shipmill.github_budget import (
     spends,
     write_shim,
 )
-from shipmill.gitrepo import Git
-from shipmill.host_pause import (
-    HostPause,
-    HostSeams,
-    Rate,
-    bucket_held,
-    host_paused,
-    load_host_pause,
-    noted_host,
-    rate_of,
-    rate_probe,
-    save_host_pause,
-)
-from shipmill.sandbox import SandboxConfig, Where, write_scope
+from shipmill.host.git import Git
+from shipmill.host.sandbox import Where, write_scope
+from shipmill.policy.sandbox import SandboxConfig
+from shipmill.store.host_pause import HostSeams, host_paused, load_host_pause, noted_host, save_host_pause
+from shipmill.store.session_log import SessionLog
 from shipmill.store.watch_host import host_pauses
-from shipmill.tick_read import AS_APP, WITHOUT_APP, TickReads
-from shipmill.walk import End
 
 from .test_gate import checkout
-from .test_gate_ends import INIT, OK, SESSION, launch, logged
+from .test_gate_ends import INIT, OK, SESSION, logged
 from .test_gate_outside_ends import failed
 from .test_gate_precheck import Forge, Holds, at, first, tick
 from .test_gate_walk import Source
@@ -358,21 +352,17 @@ def test_s114_3_a_ticks_reads_put_the_shim_first_on_path_as_the_app_and_as_the_h
 
 def test_s114_3_shipmill_gh_runs_its_gh_through_the_budget_by_the_ledger_as_it_stands(tmp_path: Path) -> None:
     found = ledger(tmp_path)
-    budget = _GhBudget(found, APP)
-    ran: list[list[str]] = []
 
-    def runner(argv: Sequence[str], env: Mapping[str, str]) -> int:
-        ran.append(list(argv))
-        return 0
+    def admits(argv: list[str]) -> int | None:
+        return admitted(argv, {}, found.folder, APP)
 
-    assert _run_checked(runner, lambda a, e, s: 0, READ, {}, None, budget) == 0  # no record: nothing to hold
+    assert admits(READ) is None  # no record: nothing to hold
     found.save(rate_record(APP, 0, NOW.replace(year=2099)))
-    assert _run_checked(runner, lambda a, e, s: 0, READ, {}, None, budget) == REFUSED_EXIT
-    assert _run_checked(runner, lambda a, e, s: 0, WRITE, {}, None, budget) == REFUSED_EXIT  # none left at all
+    assert admits(READ) == REFUSED_EXIT
+    assert admits(WRITE) == REFUSED_EXIT  # none left at all
     found.save(rate_record(APP, 200, NOW.replace(year=2099)))  # under the session's 5%, over a write's 0
-    assert _run_checked(runner, lambda a, e, s: 0, READ, {}, None, budget) == REFUSED_EXIT
-    assert _run_checked(runner, lambda a, e, s: 0, WRITE, {}, None, budget) == 0
-    assert ran == [READ, WRITE]
+    assert admits(READ) == REFUSED_EXIT
+    assert admits(WRITE) is None
 
 
 def rate_record(bucket: Bucket, remaining: int, reset: dt.datetime, read_at: dt.datetime | None = None) -> Record:
@@ -451,7 +441,7 @@ def test_s114_5_a_session_whose_gh_the_budget_refused_ends_github_limit(
     gh = FakeGh([rate_text(0, 0, reset)])
     assert through(ledger(tmp_path), gh, WRITE, FakeClock()) == REFUSED_EXIT and gh.calls == []
     logged(tmp_path, INIT, failed(capsys.readouterr().err), OK)
-    assert session_end(tmp_path, launch(), SESSION) is End.GITHUB_LIMIT
+    assert SessionLog.of(tmp_path, SESSION).end(stopped=False) is End.GITHUB_LIMIT
 
 
 # -- S-114-6: GitHub's secondary and primary limits
@@ -589,7 +579,7 @@ def test_s114_9_a_bucket_at_the_ticks_reserve_reads_nothing_and_starts_nothing(c
     first(checkout, source, forge)
     folder = tmp_path / "host"
     seams = HostSeams(folder, Probes(), lambda _: 10**12)
-    seams.ledger.save(rate_record(HOST, 100, at(60), at(5)))
+    BudgetRecord(folder / "github").save(rate_record(HOST, 100, at(60), at(5)))
     forge.head = "h2"
     paused = tick(checkout, source, forge, at(5), holds, host_seams=seams)
     assert paused.action.value == "PAUSED" and "budget of host is at the tick's reserve" in paused.reason

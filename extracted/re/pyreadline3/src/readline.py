@@ -1,10 +1,9 @@
-# -*- coding: UTF-8 -*-
 # this file is needed in site-packages to emulate readline
 # necessary for rlcompleter since it relies on the existence
 # of a readline module
 
 
-from pyreadline3.rlmain import Readline
+from pyreadline3 import Readline
 
 # Backend identifier for CPython compatibility (used by cmd.py, pdb, etc.)
 backend = "pyreadline"
@@ -43,17 +42,17 @@ rl = Readline()
 
 if rl.disable_readline:
 
-    def dummy(completer=""):
+    def dummy(completer: object = "") -> None:
         pass
 
     for funk in __all__:
         globals()[funk] = dummy
 else:
 
-    def GetOutputFile():
+    def GetOutputFile() -> "console.Console":
         """Return the console object used by readline so that it can be
         used for printing in color."""
-        return rl.console
+        return rl.console  # type: ignore[no-any-return]
 
     __all__.append("GetOutputFile")
 
@@ -94,4 +93,3 @@ else:
 
 __all__.append("rl")
 __doc__ = "Importing this module enables command line editing using pyreadline3 for Widnows systems"
-# type: ignore

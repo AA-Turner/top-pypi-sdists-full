@@ -19,6 +19,7 @@ import re
 import sys
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
+from functools import partial
 from pathlib import Path
 from typing import Any
 
@@ -27,8 +28,6 @@ from shipmill.agent_as_person import NAME as AGENT_AS_PERSON
 from shipmill.agent_as_person import Flagged
 from shipmill.agent_as_person import read as read_agent_as_person
 from shipmill.app import Identity
-from shipmill.catch_up import Main as Main  # the gate's catch-up reads the branch the same way (#886)
-from shipmill.catch_up import read_main as read_main
 from shipmill.commands import arguments
 from shipmill.commands.state_triage import Asked as TriageAsked
 from shipmill.commands.state_triage import Triage
@@ -38,7 +37,8 @@ from shipmill.commands.state_watch import Config as WatchConfig
 from shipmill.commands.state_watch import Watched
 from shipmill.commands.state_watch import read as read_watch
 from shipmill.domain.errors import ShipmillError
-from shipmill.domain.gate.start_record import parse_start
+from shipmill.domain.gate.checkout import Main as Main  # the gate's catch-up reads the branch the same way (#886)
+from shipmill.domain.gate.start_record import start_of
 from shipmill.domain.gate.triage_line import TriageIssue, kept_of
 from shipmill.domain.gate.watch_row import WatchRow
 from shipmill.domain.grammar import LOGIN
@@ -55,7 +55,12 @@ from shipmill.forge.landing_branch import gh_read as gh_read
 from shipmill.forge.landing_branch import landing_branch
 from shipmill.forge.landing_branch import read_branch as read_branch
 from shipmill.forge.repo_gh import RepoGh
-from shipmill.gitrepo import Git
+from shipmill.host import checkout
+from shipmill.host.claude import inspect
+from shipmill.host.gate_checkout import read_main as read_main
+from shipmill.host.git import Git
+from shipmill.host.origin_head import state_folder
+from shipmill.host.repo_checkout import repo_of, top_of
 from shipmill.ops.host_checks import (
     CANT,
     CHECKOUT_MISSING,
@@ -98,7 +103,6 @@ from shipmill.policy.refused_key import RefusedKey
 from shipmill.policy.roles import GATE_MAINTAINER, LoginReader, ResolvedRole, resolve
 from shipmill.policy.table import CONFIG_PATH, raw
 from shipmill.policy.triage_settings import TriageSettings
-from shipmill.store import checkout
 from shipmill.store.gate_job import DECISION as DECISION
 from shipmill.store.gate_job import (
     gate_cli_of,
@@ -110,8 +114,6 @@ from shipmill.store.gate_job import parse_job as parse_job
 from shipmill.store.gate_job import parse_waketime as parse_waketime
 from shipmill.store.gate_records import PRUNE, load_prune
 from shipmill.store.gates import app_login
-from shipmill.store.origin_head import state_folder
-from shipmill.store.repo_checkout import repo_of, top_of
 from shipmill.upgrades import Offer, offers, pending
 
 NAME = "status"
@@ -460,7 +462,7 @@ def issue_of(row: TriageRow) -> Issue:
     waits on, and what an intake or a start record adds; its title is shown text, never compared"""
     parent = None if row.parent is None else ItemRef.parse(row.parent)
     parked = None if row.parked is None else dt.date.fromisoformat(row.parked)
-    start = None if row.start is None else parse_start({str(row.number): dict(row.start)})[0][1]
+    start = None if row.start is None else start_of(str(row.number), dict(row.start))
     holder = Holder(row.holder) if row.holder else None
     return Issue(
         row.number,
@@ -1091,7 +1093,17 @@ def host_gate(
     """The gate as the picture reads it: [agents] of the config at origin/HEAD, the job on this
     host, the App check, the gate's own CLI against the latest release (S-031-17), its last prune
     (S-045-11), tick and sweep (S-048-13); each part that can't be read is its check's error"""
-    gate = gate_of(repo, config.agents, config.mode_set, host.home, host.platform, host.run, check, host.uid)
+    gate = gate_of(
+        repo,
+        config.agents,
+        config.mode_set,
+        host.home,
+        host.platform,
+        host.run,
+        check,
+        host.uid,
+        partial(inspect, uid=host.uid),
+    )
     try:
         gate = dataclasses.replace(gate, cli=host.gate_cli(repo, state, host.home))
     except CHECK_FAILURES as exc:  # S-044-4: the shipmill check's error, not the report's end

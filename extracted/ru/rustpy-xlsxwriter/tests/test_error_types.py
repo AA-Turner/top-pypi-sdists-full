@@ -9,9 +9,9 @@ import io
 import os
 
 import pytest
+from test_notes_images import _png
 
 from rustpy_xlsxwriter import FastExcel, write_worksheet, write_worksheets
-from test_notes_images import _png
 
 ROWS = [{"a": 1}]
 PNG = _png()
@@ -92,7 +92,7 @@ def test_a_string_past_excels_limit_is_a_value_error_naming_the_cell(data, where
 
 def test_excel_errors_are_not_os_errors(tmp_path):
     """The class is what changed, not the message."""
-    with pytest.raises(Exception) as caught:
+    with pytest.raises(RuntimeError, match="sheet name 'S' has already been used") as caught:
         FastExcel(str(tmp_path / "dup.xlsx")).sheet("S", ROWS).sheet("S", ROWS).save()
     assert not isinstance(caught.value, OSError)
 
@@ -122,7 +122,7 @@ def _xlsx(target):
 @pytest.mark.parametrize("write", [_csv, _xlsx])
 def test_a_missing_directory_is_file_not_found(tmp_path, write):
     with pytest.raises(FileNotFoundError):
-        write(str(tmp_path / "missing" / "out.csv"))
+        write(str(tmp_path / "missing" / ("out.csv" if write is _csv else "out.xlsx")))
 
 
 @pytest.mark.skipif(hasattr(os, "geteuid") and os.geteuid() == 0, reason="root writes anyway")
@@ -168,7 +168,9 @@ def test_a_reused_sheet_name_is_shown_as_written():
 
 
 def test_a_name_reused_in_another_case_names_both():
-    with pytest.raises(RuntimeError, match="'sales' has already been used \\(as 'Sales'; .*ignoring case"):
+    with pytest.raises(
+        RuntimeError, match="'sales' has already been used \\(as 'Sales'; .*ignoring case"
+    ):
         FastExcel(io.BytesIO()).sheet("Sales", ROWS).sheet("sales", ROWS).save()
 
 
@@ -177,7 +179,8 @@ def test_a_chartsheet_reusing_a_data_sheet_name_is_shown_as_written():
 
     with pytest.raises(RuntimeError, match="'SALES' has already been used \\(as 'Sales'"):
         write_worksheets(
-            [("Sales", ROWS)], io.BytesIO(),
+            [("Sales", ROWS)],
+            io.BytesIO(),
             chartsheets={"SALES": {"source": "Sales", "type": "line", "series": ["a"]}},
         )
 
@@ -210,35 +213,50 @@ def test_bad_option_values_raise_value_error(kwargs, match):
 
 def test_autofilter_over_table_with_buttons_off_says_to_drop_autofilter():
     with pytest.raises(ValueError, match="drop autofilter$"):
-        write_worksheet(
-            [{"a": 1}], io.BytesIO(), table={"autofilter": False}, autofilter=True
-        )
+        write_worksheet([{"a": 1}], io.BytesIO(), table={"autofilter": False}, autofilter=True)
 
 
 @pytest.mark.parametrize(
-    "kwargs",
+    "kwargs, match",
     [
-        {"notes": {1: "x"}},
-        {"notes": {"a": {"text": "x", "visible": "y"}}},
-        {"note_columns": {1: "a"}},
-        {"sparklines": {1: {"from": "a", "to": "b"}}},
-        {"sparklines": {"a": {"from": "a", "to": "b", "markers": "y"}}},
-        {"charts": [{"type": "line", "series": ["a"], "title": 5}]},
-        {"textboxes": [{"text": 5}]},
-        {"images": [{"data": b"x", "alt_text": 5}]},
-        {"images": {"path": "p.png"}},
-        {"table": {"name": 5}},
-        {"header_row": -1},
-        {"freeze_row": 2_000_000},
-        {"conditional_formats": {"a": {"type": "formula", "value": "=SUM(A1"}}},
-        {"conditional_formats": {"a": {"type": "icon_set", "icons": "3_arrows", "thresholds": 5}}},
-        {"data_validations": {"a": {"type": "custom", "formula": "=LEN(A2"}}},
+        ({"notes": {1: "x"}}, "notes: keys must be strings"),
+        ({"notes": {"a": {"text": "x", "visible": "y"}}}, r"notes\['a'\]: 'visible'"),
+        ({"note_columns": {1: "a"}}, "note_columns: keys must be strings"),
+        ({"sparklines": {1: {"from": "a", "to": "b"}}}, "sparklines: keys must be strings"),
+        (
+            {"sparklines": {"a": {"from": "a", "to": "b", "markers": "y"}}},
+            r"sparklines\['a'\]: 'markers'",
+        ),
+        ({"charts": [{"type": "line", "series": ["a"], "title": 5}]}, r"charts\[0\]: 'title'"),
+        ({"textboxes": [{"text": 5}]}, r"textboxes\[0\]: 'text'"),
+        (
+            {"images": [{"data": PNG, "row": 1, "col": 0, "alt_text": 5}]},
+            r"images\[0\]: 'alt_text'",
+        ),
+        ({"images": {"path": "p.png"}}, "images must be a list"),
+        ({"table": {"name": 5}}, "table: 'name'"),
+        ({"header_row": -1}, "'header_row' is out of range"),
+        ({"freeze_row": 2_000_000}, "past Excel's last row"),
+        (
+            {"conditional_formats": {"a": {"type": "formula", "value": "=SUM(A1"}}},
+            "conditional_formats: the formula looks malformed",
+        ),
+        (
+            {
+                "conditional_formats": {
+                    "a": {"type": "icon_set", "icons": "3_arrows", "thresholds": 5}
+                }
+            },
+            "conditional_formats: 'thresholds'",
+        ),
+        (
+            {"data_validations": {"a": {"type": "custom", "formula": "=LEN(A2"}}},
+            "data_validations: the formula looks malformed",
+        ),
     ],
 )
-def test_round8_bad_options_raise_value_error(kwargs):
-    import io
-
-    with pytest.raises(ValueError):
+def test_round8_bad_options_raise_value_error(kwargs, match):
+    with pytest.raises(ValueError, match=match):
         write_worksheet([{"a": 1, "b": 2}], io.BytesIO(), **kwargs)
 
 
@@ -249,7 +267,7 @@ def test_round8_sheet_keyed_options_raise_value_error():
         write_worksheets([("S", [{"a": 1}])], io.BytesIO(), header_row={"S": -1})
     with pytest.raises(ValueError, match="chartsheets"):
         write_worksheets([("S", [{"a": 1}])], io.BytesIO(), chartsheets={1: {}})
-    with pytest.raises(ValueError, match="must be a dict"):
+    with pytest.raises(TypeError, match="must be a dict"):
         FastExcel(io.BytesIO()).chartsheet("C", "S", None)
 
 
@@ -265,18 +283,18 @@ def test_an_aware_property_past_the_calendar_raises_value_error():
 
 
 @pytest.mark.parametrize(
-    "kwargs",
+    "kwargs, match",
     [
-        {"charts": [{"type": "line", "series": {"values": "a"}}]},
-        {"charts": [{"type": "line", "series": ["a"], "style": 300}]},
-        {"images": [{"path": b"x.png"}]},
-        {"table": {"name": "A1"}},
-        {"table": {"name": ""}},
-        {"conditional_formats": {"a": {"type": "top", "value": 0}}},
+        ({"charts": [{"type": "line", "series": {"values": "a"}}]}, "'series' must be a list"),
+        ({"charts": [{"type": "line", "series": ["a"], "style": 300}]}, "'style' must be 1 to 48"),
+        ({"images": [{"path": b"x.png"}]}, "'path' must be a str or os.PathLike"),
+        ({"table": {"name": "A1"}}, "table: 'name' \"A1\" is invalid"),
+        ({"table": {"name": ""}}, "table: 'name' is empty"),
+        ({"conditional_formats": {"a": {"type": "top", "value": 0}}}, "value must be 1 to 1000"),
     ],
 )
-def test_round9_bad_options_raise_value_error(kwargs):
-    with pytest.raises(ValueError):
+def test_round9_bad_options_raise_value_error(kwargs, match):
+    with pytest.raises(ValueError, match=match):
         write_worksheet([{"a": 1}], io.BytesIO(), **kwargs)
 
 
@@ -299,10 +317,12 @@ def test_a_second_save_to_a_buffer_is_refused():
 
 @pytest.mark.parametrize(
     "formula",
-    ["=[@[Item '#]]*2", "=SUM(Table1[[#This Row],[Item '#]])", "=COUNTA([Screen 15\"])"],
+    ["=[@[Item '#]]*2", "=SUM(Table1[[#This Row],[Item '#]])", '=COUNTA([Screen 15"])'],
 )
 def test_structured_references_pass_the_formula_check(formula):
-    write_worksheet([{"Item #": 1, 'Screen 15"': 2}], io.BytesIO(), table=True, formula_columns={"c": formula})
+    write_worksheet(
+        [{"Item #": 1, 'Screen 15"': 2}], io.BytesIO(), table=True, formula_columns={"c": formula}
+    )
 
 
 def test_an_unknown_top_criteria_is_named_before_the_value():
@@ -317,23 +337,34 @@ def test_an_unknown_top_criteria_is_named_before_the_value():
 def test_a_polars_datetime_past_chrono_raises_value_error():
     import polars as pl
 
-    d = pl.Series("d", [2**62]).cast(pl.Datetime("ms")).dt.replace_time_zone("UTC").dt.convert_time_zone("Asia/Jakarta")
+    d = (
+        pl.Series("d", [2**62])
+        .cast(pl.Datetime("ms"))
+        .dt.replace_time_zone("UTC")
+        .dt.convert_time_zone("Asia/Jakarta")
+    )
     with pytest.raises(ValueError, match="column 'd'"):
         write_worksheet(pl.DataFrame([d]), io.BytesIO())
 
 
 @pytest.mark.parametrize(
-    "kwargs",
+    "kwargs, match",
     [
-        {"compression_level": 2**70},
-        {"conditional_formats": {"a": {"type": "text", "criteria": "contains", "value": "z" * 300}}},
-        {"sheet_view": {"tab_color": "nope"}},
-        {"freeze_row": 2_000_000},
-        {"totals_row": {"a": "sum"}, "totals_label": "Total"},
+        ({"compression_level": 2**70}, "compression_level must be between 1 and 9"),
+        (
+            {
+                "conditional_formats": {
+                    "a": {"type": "text", "criteria": "contains", "value": "z" * 300}
+                }
+            },
+            "past the 255 Excel allows",
+        ),
+        ({"sheet_view": {"tab_color": "nope"}}, "sheet_view: 'tab_color'"),
+        ({"totals_row": {"a": "sum"}, "totals_label": "Total"}, "totals_label would overwrite"),
     ],
 )
-def test_round10_bad_options_raise_value_error(kwargs):
-    with pytest.raises(ValueError):
+def test_round10_bad_options_raise_value_error(kwargs, match):
+    with pytest.raises(ValueError, match=match):
         write_worksheet([{"a": 1, "b": 2}], io.BytesIO(), **kwargs)
 
 

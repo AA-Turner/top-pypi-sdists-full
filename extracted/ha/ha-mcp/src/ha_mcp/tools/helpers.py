@@ -19,6 +19,7 @@ from ha_mcp._vendor.fastmcp.exceptions import ToolError
 from ..client.rest_client import (
     HomeAssistantAPIError,
     HomeAssistantAuthError,
+    HomeAssistantError,
 )
 from ..client.websocket_client import HomeAssistantWebSocketClient
 from ..client_error_responses import create_client_error_response
@@ -128,7 +129,7 @@ def ha_error_code_field(code: object) -> dict[str, str]:
     return {"ha_error_code": code} if isinstance(code, str) and code else {}
 
 
-def _structured_error_body(exc: ToolError) -> dict[str, Any] | None:
+def structured_error_body(exc: BaseException) -> dict[str, Any] | None:
     """The response a ToolError raised by :func:`raise_tool_error` carries."""
     try:
         payload = json.loads(str(exc))
@@ -137,6 +138,13 @@ def _structured_error_body(exc: ToolError) -> dict[str, Any] | None:
     if isinstance(payload, dict) and isinstance(payload.get("error"), dict):
         return payload
     return None
+
+
+def tool_error_code(exc: ToolError) -> str | None:
+    """The server's error code, distinct from Core's optional ha_error_code."""
+    body = structured_error_body(exc)
+    code = body["error"].get("code") if body else None
+    return code if isinstance(code, str) else None
 
 
 def tool_error_ha_code(exc: ToolError) -> str | None:
@@ -161,15 +169,10 @@ def extract_structured_error_reason(exc: BaseException) -> str | None:
     one-suggestion errors (the plural ``suggestions`` list needs two or
     more), so both keys are honored.
     """
-    try:
-        payload = json.loads(str(exc))
-    except TypeError, ValueError:
+    payload = structured_error_body(exc)
+    if payload is None:
         return None
-    if not isinstance(payload, dict):
-        return None
-    error = payload.get("error")
-    if not isinstance(error, dict):
-        return None
+    error = payload["error"]
     message = error.get("message")
     if not isinstance(message, str) or not message:
         return None
@@ -179,7 +182,7 @@ def extract_structured_error_reason(exc: BaseException) -> str | None:
         if isinstance(suggestions, list) and suggestions
         else error.get("suggestion")
     )
-    if isinstance(first, str) and first:
+    if isinstance(first, str) and first and first not in message:
         separator = " " if message[-1] in ".!?:" else ". "
         return f"{message}{separator}{first}"
     return message
@@ -317,7 +320,7 @@ def validate_identifier_not_empty(
 
 
 # Opens the error suggestion that carries the best-practice checker's warnings;
-# on gated write tools the visibility scan leaves that suggestion out, as it does
+# on config write tools the visibility scan leaves that suggestion out, as it does
 # the result's warnings.
 BP_WARNINGS_SUGGESTION_PREFIX = "Config had best-practice issues that may be related: "
 
@@ -513,7 +516,7 @@ def exception_to_structured_error(
         # Already a structured error with its own code (a component that is
         # outdated or failed, a validation refusal): a broad handler that
         # caught it must not recode it as an unexpected one.
-        body = _structured_error_body(error)
+        body = structured_error_body(error)
         if body is not None:
             if raise_error:
                 raise error
@@ -652,75 +655,56 @@ async def get_entity_state_or_none(
     return state
 
 
-def ws_failure_code(result: dict[str, Any]) -> ErrorCode:
-    """Map Core's WS error code: every ``invalid_<what>`` (``invalid_format``;
-    ``invalid_info``, a registry refusing an update such as a rename into
-    another domain; the recorder's ``invalid_start_time``),
-    ``service_validation_error`` and ``not_supported`` (e.g. ``todo/item/move``
-    on a list without reordering) refuse the caller's input; ``not_found`` and
-    every ``<what>_not_found`` (Matter's ``node_not_found``) mark an item Core does
-    not hold (e.g. a YAML-configured helper); ``unauthorized``
-    is Core refusing the token's user, e.g. an admin-only command on a non-admin
-    token."""
-    code = result.get("error_code")
-    if code in ("service_validation_error", "not_supported") or (
-        isinstance(code, str) and code.startswith("invalid_")
-    ):
-        return ErrorCode.VALIDATION_INVALID_PARAMETER
-    if code == "not_found" or (isinstance(code, str) and code.endswith("_not_found")):
-        return ErrorCode.RESOURCE_NOT_FOUND
-    if code == "unauthorized":
-        return ErrorCode.AUTH_INSUFFICIENT_PERMISSIONS
-    return ErrorCode.SERVICE_CALL_FAILED
-
-
-_CLIENT_REFUSAL_PREFIX = re.compile(
-    r"^(?:Command failed|subscribe_command\('[^']*'\) failed): "
-)
-
-
-def core_error_message(error: object) -> str:
-    """Core's error text without the prefix the WebSocket client puts on a
-    refused command or subscription (a result's ``error`` or the raised
-    ``HomeAssistantCommandError``)."""
-    return _CLIENT_REFUSAL_PREFIX.sub("", str(error), count=1)
-
-
-def raise_core_refusal(
+async def read_or_warn[T](
+    read: Awaitable[T],
+    default: T,
+    warnings: list[str],
     what: str,
-    result: dict[str, Any],
-    context: dict[str, Any] | None = None,
-    suggestions: list[str] | None = None,
-    suffix: str = "",
-) -> NoReturn:
-    """Raise a failed WebSocket command as ``{what}: <error>{suffix}``, the
-    error without the client's prefix, coded by :func:`ws_failure_code` with
-    Core's own code kept as ``ha_error_code``."""
-    raise_tool_error(
-        create_error_response(
-            ws_failure_code(result),
-            f"{what}: {core_error_message(result.get('error', 'Unknown error'))}{suffix}",
-            suggestions=suggestions,
-            context={**(context or {}), "ha_error_code": result.get("error_code")},
+    *,
+    after_write: bool = False,
+) -> T:
+    """Await ``read``; when it fails, add a warning with the error (and Core's
+    code) to ``warnings`` and return ``default``.
+
+    For a read the answer does without: the caller says so in its reply, not
+    by silently reading the refusal as an empty answer. A rejected token is
+    raised: every further read would send it again. ``after_write`` is for the
+    check of a write that landed, which stays a success whatever the check hit.
+    """
+    try:
+        return await read
+    except HomeAssistantError as err:
+        rejected = isinstance(err, HomeAssistantAuthError) or isinstance(
+            err.__cause__, HomeAssistantAuthError
         )
+        if rejected and not after_write:
+            raise
+        note_unread(warnings, what, err)
+        return default
+
+
+def note_unread(warnings: list[str], what: str, err: Exception) -> None:
+    """Add the error of a read the answer does without, as Home Assistant gave it."""
+    code = getattr(err, "code", None)
+    reason = extract_structured_error_reason(err) or str(err)
+    warnings.append(
+        f"Could not read {what}: {reason or type(err).__name__}"
+        + (f" (Core code: {code})" if code else "")
     )
 
 
-def raise_entity_refusal(
-    what: str,
-    result: dict[str, Any],
-    entity_id: str,
-    suggestions: list[str] | None = None,
-) -> NoReturn:
-    """:func:`raise_core_refusal` for a command on one entity; when Core does
-    not know the entity, the caller is also told how to find a valid id."""
-    unknown = result.get("error_code") == "not_found"
-    raise_core_refusal(
-        what,
-        result,
-        {"entity_id": entity_id},
-        ["Use ha_search() to find valid entity IDs"] if unknown else suggestions,
+def step_error(err: Exception) -> dict[str, Any]:
+    """The error of a step beside a write that landed, for a field of its reply."""
+    body = structured_error_body(err) or exception_to_structured_error(
+        err, raise_error=False
     )
+    # Core's code and translation fields sit beside the error in a response.
+    native = {
+        key: value
+        for key, value in body.items()
+        if key == "ha_error_code" or key.startswith("translation_")
+    }
+    return {**body["error"], **native}
 
 
 def refuse_blank_name(name: str | None, context: dict[str, Any]) -> None:

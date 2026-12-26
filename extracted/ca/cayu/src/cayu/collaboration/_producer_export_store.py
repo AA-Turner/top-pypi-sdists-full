@@ -4,7 +4,12 @@ from hashlib import sha256
 
 from cayu.collaboration._capacity import require_capacity
 from cayu.collaboration._contracts import MAX_ENVELOPE_BYTES, CollaborationConflict, OwnerRef
-from cayu.collaboration._preparation import contract_bytes, prepare_contract, require_exact_contract
+from cayu.collaboration._preparation import (
+    contract_bytes,
+    prepare_contract,
+    require_checked_contract,
+    require_exact_contract,
+)
 from cayu.collaboration._producer_contracts import (
     ProducerCompletionRecord,
     ProducerExportPublished,
@@ -13,6 +18,7 @@ from cayu.collaboration._producer_contracts import (
 )
 from cayu.collaboration._producer_store import completion_operation, read_output_registration
 from cayu.collaboration._request_store import operation_key, retained_request
+from cayu.collaboration._transaction_reads import find_record, read_record
 from cayu.collaboration.base import _Anchor
 from cayu.collaboration.participants import CollaborationUnavailable
 
@@ -28,10 +34,11 @@ def export_operation(destination, redactor):
 
 async def read_export(tx, command, destination, *, redactor):
     operation = export_operation(destination, redactor)
-    raw = await tx.get("operations", operation_key(operation))
-    if raw is None:
+    record = await find_record(
+        tx, ProducerExportRecord, "operations", operation_key(operation), redactor=redactor
+    )
+    if record is None:
         return None
-    record = prepare_contract(ProducerExportRecord, raw, redactor=redactor)
     if (record.operation, record.registration, record.destination) != (
         operation,
         command.operation,
@@ -40,12 +47,14 @@ async def read_export(tx, command, destination, *, redactor):
         raise CollaborationConflict("Producer export identity conflicts.")
     if record.completion != completion_operation(command, redactor):
         raise CollaborationConflict("Producer export completion identity conflicts.")
-    completion = prepare_contract(
+    completion = await read_record(
+        tx,
         ProducerCompletionRecord,
-        await tx.get("operations", operation_key(record.completion)),
+        "operations",
+        operation_key(record.completion),
         redactor=redactor,
     )
-    require_exact_contract(command, completion.output.registration, redactor=redactor)
+    require_checked_contract(command, completion.output.registration, redactor=redactor)
     prepared = command.admission.prepared
     assert prepared is not None
     request = record.request
@@ -74,9 +83,11 @@ async def read_export(tx, command, destination, *, redactor):
             update={"caller_key": record.operation.caller_key + ":published"}
         ):
             raise CollaborationConflict("Producer export publication identity conflicts.")
-        published = prepare_contract(
+        published = await read_record(
+            tx,
             ProducerExportPublished,
-            await tx.get("operations", operation_key(record.publication)),
+            "operations",
+            operation_key(record.publication),
             redactor=redactor,
         )
         if (
@@ -220,6 +231,27 @@ async def prepare_export(
     return record
 
 
+async def export_interest_ended(store, tx, initialized, command, destination, *, redactor):
+    """Whether no first export or delivery to this destination can start any more.
+
+    An exclusion, a closed request and a passed deadline are all final. The first write of
+    an export intent, of a native admission and of a delivery each check them again.
+    """
+    from cayu.collaboration._producer_destination_exclusion import read_destination_exclusion
+
+    if await read_destination_exclusion(tx, command, destination, redactor=redactor) is not None:
+        return True
+    request = command.admission.expected
+    snapshot = await retained_request(
+        store, tx, initialized, request.intent.request, request.initiator, redactor
+    )
+    if snapshot is None:
+        raise CollaborationUnavailable("Producer export request is unavailable.")
+    return snapshot.state not in {"open", "answered"} or await tx.now_ms() >= min(
+        command.limits.deadline_at_ms, destination.attempt.deadline_at_ms
+    )
+
+
 async def require_export_interest(
     store, tx, initialized, command, destination, expected, *, redactor
 ):
@@ -232,17 +264,43 @@ async def require_export_interest(
     if registration is None or retained is None or retained.operation not in registration.exports:
         raise CollaborationUnavailable("Producer export responsibility is unavailable.")
     require_exact_contract(retained.request, expected.request, redactor=redactor)
+    if await export_interest_ended(store, tx, initialized, command, destination, redactor=redactor):
+        raise CollaborationConflict("Producer export has no current request interest.")
+
+
+async def exportable_siblings(store, tx, initialized, command, destination, *, redactor):
+    """The other destinations that can still make their first native export.
+
+    Only these still need the reservation that launch qualified for them. A published or
+    rejected one holds its own. What leaves out any other is final (an exclusion, a passed
+    deadline or a closed request), and ``require_export_interest`` refuses it for the same
+    reasons. Native admission asks that after it reads the export root, and publishing a
+    stored answer changes the root. So an export that is left out here, even one that was
+    already dispatched, is never admitted after the answer that used its room.
+    """
+    from cayu.collaboration._producer_destination_exclusion import read_destination_exclusion
+
     request = command.admission.expected
     snapshot = await retained_request(
         store, tx, initialized, request.intent.request, request.initiator, redactor
     )
+    now = await tx.now_ms()
     if (
         snapshot is None
         or snapshot.state not in {"open", "answered"}
-        or await tx.now_ms()
-        >= min(command.limits.deadline_at_ms, destination.attempt.deadline_at_ms)
+        or now >= command.limits.deadline_at_ms
     ):
-        raise CollaborationConflict("Producer export has no current request interest.")
+        return ()
+    siblings = []
+    for item in command.destinations:
+        if item == destination or now >= item.attempt.deadline_at_ms:
+            continue
+        if await read_destination_exclusion(tx, command, item, redactor=redactor) is not None:
+            continue
+        retained = await read_export(tx, command, item, redactor=redactor)
+        if retained is None or (retained.state == "prepared" and retained.rejection is None):
+            siblings.append(item)
+    return tuple(siblings)
 
 
 async def acknowledge_export(

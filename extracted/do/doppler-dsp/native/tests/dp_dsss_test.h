@@ -32,11 +32,6 @@
  *
  * ## What stayed behind, and why
  *
- * `_best_ber` also appears in both files and is NOT here: their lag search
- * windows differ (+-20 against +-250), and the wide one carries a paragraph
- * explaining that the asynchronous receiver's settling delay grows as Es/N0
- * falls. That is a real difference with a stated reason.
- *
  * `CODE7`, the length-7 m-sequence, stays a `static const` in each of the
  * three files that use it. Measured rather than assumed: a `static const`
  * array in a header draws `-Wunused-const-variable` from every includer that
@@ -135,9 +130,9 @@ dp_dsss_gold_1023 (uint8_t code[1023])
  * cannot reach `native/tests/`.
  *
  * The data is the caller's `data_mode`, passed through: the synth's own
- * seeded PRBS (`WFM_DSSS_DATA_PRBS`, `bits` NULL), or `n_bits` 0/1 bits sent
- * once, one per symbol (`WFM_DSSS_DATA_BITS`), for a harness that must know
- * where the data transitions -- a lock measured mid-data, never in a
+ * seeded PRBS (`DP_WFM_DSSS_DATA_PRBS`, `bits` NULL), or `n_bits` 0/1 bits
+ * sent once, one per symbol (`DP_WFM_DSSS_DATA_BITS`), for a harness that must
+ * know where the data transitions -- a lock measured mid-data, never in a
  * data-free stretch. The mode is the caller's to name, not this helper's,
  * because a pattern sent once runs dry into silence (doppler#1718): the file
  * that chooses one must check `dp_wfm_synth_data_ended()` after its run, and
@@ -153,7 +148,7 @@ dp_dsss_gold_1023 (uint8_t code[1023])
  * @param chips_per_symbol  chip rate over symbol rate; non-integer is what
  *                          makes the data asynchronous to the code.
  * @param seed              the synth's seed (its PRBS, when it draws one).
- * @param data_mode         `WFM_DSSS_DATA_PRBS`, or `_BITS` with `bits`.
+ * @param data_mode         `DP_WFM_DSSS_DATA_PRBS`, or `_BITS` with `bits`.
  * @param bits              the data, 0/1 per symbol, or NULL for the PRBS.
  * @param n_bits            how many; the stream is silent after the last.
  * @return the synth, or NULL on a refused configuration. Caller destroys.
@@ -163,9 +158,9 @@ dp_dsss_cont_emitter (const uint8_t *code, size_t sf, size_t spc, double fs,
                       double freq_hz, double chips_per_symbol, uint32_t seed,
                       int data_mode, const uint8_t *bits, size_t n_bits)
 {
-  dp_wfm_synth_state_t *syn
-      = dp_wfm_synth_create (WFM_SYNTH_DSSS, fs, freq_hz, WFM_SYNTH_SNR_CLEAN,
-                             1, seed, (int)spc, 15, 0, 0, 0.0);
+  dp_wfm_synth_state_t *syn = dp_wfm_synth_create (
+      DP_WFM_SYNTH_DSSS, fs, freq_hz, DP_WFM_SYNTH_SNR_CLEAN, 1, seed,
+      (int)spc, 15, 0, 0, 0.0);
   if (syn
       && dp_wfm_synth_set_dsss_cont (syn, code, sf, chips_per_symbol,
                                      data_mode, bits, bits ? n_bits : 0)
@@ -218,7 +213,7 @@ dp_dsss_windowed_capture (const uint8_t *code, size_t sf, size_t spc,
 
   /* The data: random +-1, except the code-only window -- the first
      `w_sym` symbols of every `f_sym` are +1 (the synth's rule,
-     wfm_synth_cont_dsss_chip), which is what a block-coherent searcher
+     dp_wfm_synth_cont_dsss_chip), which is what a block-coherent searcher
      aligns its epochs inside. `f_sym` 0 is no window. */
   double  *data = malloc ((n_sym + 4) * sizeof *data);
   uint32_t st   = seed;
@@ -341,15 +336,16 @@ dp_dsss_dilated_capture (const uint8_t *code, size_t sf, size_t spc, double fs,
                    seed, &clean, &n, data_out);
   dp_doppler_channel_state_t *ch
       = dp_doppler_channel_create (fs, carrier_hz, ppm, ppm_s);
-  float _Complex *x   = malloc ((n + DOPPLER_CHANNEL_MAX_BLOCK) * sizeof *x);
+  float _Complex *x = malloc ((n + DP_DOPPLER_CHANNEL_MAX_BLOCK) * sizeof *x);
   size_t          out = 0;
-  for (size_t pos = 0; pos < n; pos += DOPPLER_CHANNEL_MAX_BLOCK)
+  for (size_t pos = 0; pos < n; pos += DP_DOPPLER_CHANNEL_MAX_BLOCK)
     {
-      size_t take = n - pos < DOPPLER_CHANNEL_MAX_BLOCK
+      size_t take = n - pos < DP_DOPPLER_CHANNEL_MAX_BLOCK
                         ? n - pos
-                        : DOPPLER_CHANNEL_MAX_BLOCK;
+                        : DP_DOPPLER_CHANNEL_MAX_BLOCK;
       out += dp_doppler_channel_execute (ch, clean + pos, take, x + out,
-                                         n + DOPPLER_CHANNEL_MAX_BLOCK - out);
+                                         n + DP_DOPPLER_CHANNEL_MAX_BLOCK
+                                             - out);
     }
   dp_doppler_channel_destroy (ch);
   free (clean);
@@ -360,6 +356,15 @@ dp_dsss_dilated_capture (const uint8_t *code, size_t sf, size_t spc, double fs,
   *x_out = x;
   *n_out = out;
 }
+
+/* The marker and the lags either side it is searched over: the BPSK length
+ * that 99 records in 100 are placed at over +-32 lags at 4 dB, as counted in
+ * the detection report's marker table. The least record holds that marker
+ * and that search and no more. test_dp_dsss.c counts the refusals there
+ * (doppler#3568). */
+#define DP_DSSS_SYNC_MARKER 105u
+#define DP_DSSS_SYNC_ROOM 32u
+#define DP_DSSS_SYNC_LEAST (DP_DSSS_SYNC_MARKER + 2u * DP_DSSS_SYNC_ROOM)
 
 /* The BER of the back half of the recovered symbols against the known data
  * (+-1 a symbol), MEASURED: aligned once by dp_ber_sync() on a marker of
@@ -377,7 +382,7 @@ dp_dsss_dilated_capture (const uint8_t *code, size_t sf, size_t spc, double fs,
  * placed at data index mlo + S + c, which reads syms[mlo + S - l'] for the
  * tile's offsets l' in [-S, S] -- always inside [mlo, mlo + 2S + n). mlo is
  * the back half's start (lo), or 0 for a record whose back half cannot hold
- * a 64-symbol marker and the detector's least search; S is the largest
+ * the marker and a search of DP_DSSS_SYNC_ROOM lags; S is the largest
  * that fits, at most 1023 (DP_BER_MAX_LAGS). A marker inside a constant run
  * is moved by dp_ber_marker_place() (the noiseless question: the data alone
  * can align there), later first and then earlier, as #3386's placement pins
@@ -389,29 +394,22 @@ dp_dsss_dilated_capture (const uint8_t *code, size_t sf, size_t spc, double fs,
  * one lag. None aligning (the link is not there, or the lag is past the
  * data), or two disagreeing (an ambiguous record), is NAN, which every
  * assertion on a rate reads as a failure: a best-lag search returned some
- * rate whatever it was handed, and that is what this replaces. The marker
- * is 64 symbols where the region holds it, else 32. */
+ * rate whatever it was handed, and that is what this replaces. So is a
+ * record under DP_DSSS_SYNC_LEAST symbols, where too many good records
+ * would be refused for a refusal to mean anything. */
 static inline double
 dp_dsss_sync_ber (const float _Complex *syms, size_t n_syms,
                   const double *data, size_t n_sym)
 {
   const size_t lo = n_syms / 2, back = n_syms - lo;
-  /* Where the marker may sit: the back half, unless it cannot hold a
-     64-symbol marker and the detector's least search. The detector needs 8
-     usable lags beyond its +-3 guard round the peak
-     (dp_ber_align_detect()): 2S + 1 - 7 >= 8, so S >= 7. A 32-symbol
-     marker over 15 lags is marginal at DP_BER_SYNC_PFA by construction (a
-     clean statistic near 8 against a threshold of 7.6, on a floor of 8
-     lags), so a record that short places its marker over the whole record:
-     the marker may then read the pull-in, and the rate is still the back
-     half's. */
-  const size_t mlo  = back >= 64 + 14 ? lo : 0;
+  const size_t mn = DP_DSSS_SYNC_MARKER;
+  /* Where the marker may sit: the back half, unless that leaves the search
+     too little room. A record that short places its marker over the whole
+     record: the marker may then read the pull-in, and the rate is still the
+     back half's. */
+  const size_t mlo  = back >= mn + 2 * DP_DSSS_SYNC_ROOM ? lo : 0;
   const size_t mreg = n_syms - mlo;
-  /* 64 symbols where the region holds them and the least search, else 32
-     (the issue's sizing, and what the 12 calls measure at: a fixed 32
-     loses the receivers' floor rows, sabotage (d) in #3396). */
-  const size_t mn = mreg >= 64 + 14 ? 64u : 32u;
-  if (mreg < mn + 14 || n_sym < mn)
+  if (mreg < DP_DSSS_SYNC_LEAST || n_sym < mn)
     return NAN;
   /* tile half-width: the marker's rx reach is 2S + mn inside the region */
   size_t S = (mreg - mn) / 2;

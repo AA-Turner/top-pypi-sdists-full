@@ -5,18 +5,11 @@ import logging
 from collections.abc import Mapping
 from typing import Any
 
-from ...utils.device_registry_semantics import (
-    build_device_registry_snapshot,
-    effective_entity_area_id,
-)
 from ...utils.entity_membership import normalize_member_entity_ids
 from ...utils.fuzzy_search import calculate_partial_ratio, calculate_ratio
-from ...visibility.resolver import (
-    core_device_list_reply,
-    device_registry_needed_for_visibility,
-    load_hidden_set,
-)
-from ..component_registries import registry_list_reply
+from ...visibility.resolver import load_hidden_set
+from ..component_devices import device_areas, device_list_rows, entity_area
+from ..component_registries import registry_list_rows
 from ..entity_registry_reads import GET_ENTRIES_CHUNK_SIZE
 from ..helpers import exception_to_structured_error
 from ..util_helpers import merge_visibility_warnings
@@ -162,13 +155,8 @@ class EntitySearchMixin(_SearchBase):
         Registry-list failure is tolerated: search continues without alias /
         hidden awareness rather than failing the whole call.
         """
-        registry_slim: dict[str, dict[str, Any]] = {}
-        if isinstance(reg_result, dict) and reg_result.get("success"):
-            for entry in reg_result.get("result", []):
-                eid = entry.get("entity_id")
-                if eid:
-                    registry_slim[eid] = entry
-        return registry_slim
+        rows = reg_result if isinstance(reg_result, list) else []
+        return {entry["entity_id"]: entry for entry in rows}
 
     @staticmethod
     def _filter_hidden_entities(
@@ -227,7 +215,7 @@ class EntitySearchMixin(_SearchBase):
         ]
         responses: list[Any] = await asyncio.gather(
             *(
-                self.client.send_websocket_message(
+                self.client.run_ws_command(
                     {
                         "type": "config/entity_registry/get_entries",
                         "entity_ids": chunk,
@@ -239,46 +227,25 @@ class EntitySearchMixin(_SearchBase):
         )
 
         failed_chunks = 0
-        for chunk, entries_resp in zip(chunks, responses, strict=True):
-            if isinstance(entries_resp, BaseException):
+        for chunk, entries in zip(chunks, responses, strict=True):
+            if isinstance(entries, BaseException):
                 failed_chunks += 1
                 logger.warning(
                     "alias_enrichment_failed: get_entries chunk of %d entities "
                     "raised (err=%r)",
                     len(chunk),
-                    entries_resp,
+                    entries,
                 )
                 continue
-            try:
-                if isinstance(entries_resp, dict) and entries_resp.get("success"):
-                    for eid, entry in (entries_resp.get("result", {}) or {}).items():
-                        if isinstance(entry, dict):
-                            # String entries only: HA serializes the
-                            # COMPUTED_NAME alias sentinel ("the computed
-                            # entity name is an alias") as null over the
-                            # websocket API; ingesting it would put None in
-                            # every downstream alias string op.
-                            aliases_map[eid] = [
-                                a
-                                for a in (entry.get("aliases") or [])
-                                if isinstance(a, str)
-                            ]
-                else:
-                    failed_chunks += 1
-                    logger.warning(
-                        "alias_enrichment_failed: get_entries returned non-success "
-                        "for a chunk of %d entities (resp=%r)",
-                        len(chunk),
-                        entries_resp,
-                    )
-            except (KeyError, TypeError, AttributeError) as alias_err:
-                failed_chunks += 1
-                logger.warning(
-                    "alias_enrichment_failed: malformed payload for a chunk of "
-                    "%d entities (err=%r)",
-                    len(chunk),
-                    alias_err,
-                )
+            for eid, entry in entries.items():
+                if entry is not None:
+                    # String entries only: HA serializes the COMPUTED_NAME
+                    # alias sentinel ("the computed entity name is an alias")
+                    # as null over the websocket API; ingesting it would put
+                    # None in every downstream alias string op.
+                    aliases_map[eid] = [
+                        a for a in entry["aliases"] if isinstance(a, str)
+                    ]
         warnings: list[str] = []
         if failed_chunks:
             warnings.append(
@@ -306,10 +273,8 @@ class EntitySearchMixin(_SearchBase):
         hidden_by. The domain filter runs *before* the alias fetch so the chunked
         alias WS calls only cover entities that survive it. states/registry may be
         pre-fetched and shared by the ha_search orchestrator (``None`` = fetch
-        here); the device registry is fetched only when a visibility area/label
-        dimension will consume it.
+        here).
         """
-        need_device = await device_registry_needed_for_visibility()
         fetch_coros: list[Any] = []
         fetch_slots: list[str] = []
         if prefetched_states is None:
@@ -317,14 +282,9 @@ class EntitySearchMixin(_SearchBase):
             fetch_slots.append("states")
         if prefetched_registry is None:
             fetch_coros.append(
-                self.client.send_websocket_message(
-                    {"type": "config/entity_registry/list"}
-                )
+                self.client.run_ws_command({"type": "config/entity_registry/list"})
             )
             fetch_slots.append("registry")
-        if need_device:
-            fetch_coros.append(core_device_list_reply(self.client))
-            fetch_slots.append("device")
         fetched = (
             await asyncio.gather(*fetch_coros, return_exceptions=True)
             if fetch_coros
@@ -339,7 +299,6 @@ class EntitySearchMixin(_SearchBase):
             if prefetched_registry is not None
             else slots.get("registry")
         )
-        device_result: Any = slots.get("device")
         # States-fetch failure is fatal — auth/connection errors must propagate
         # so the caller sees the real cause instead of a bogus "zero matches"
         # with success=True.
@@ -349,12 +308,10 @@ class EntitySearchMixin(_SearchBase):
 
         # Opt-in visibility filter. registry_result is the unprojected registry,
         # so entity_category/hidden_by/area_id/labels are present (the slim map
-        # below drops them); device_result is the device registry (``None`` when
-        # no area/label dimension needs it), which lets the area/label dimensions
-        # match a device-bound entity by its device's area/labels. Fails open; do
-        # NOT wrap in try/except or the failure mode inverts.
+        # below drops them). A config that cannot be loaded hides nothing; a
+        # failing component raises. Do NOT wrap in try/except.
         visibility_hidden, visibility_warnings = await load_hidden_set(
-            registry_result, states_result, self.client, device_result
+            registry_result, states_result, self.client
         )
         registry_slim = self._build_registry_slim(registry_result)
         if include_membership:
@@ -465,12 +422,10 @@ class EntitySearchMixin(_SearchBase):
             # Fetch all registries and states in parallel
             results = await asyncio.gather(
                 self.client.get_states(),
-                registry_list_reply(self.client, "area"),
-                self.client.send_websocket_message(
-                    {"type": "config/entity_registry/list"}
-                ),
-                core_device_list_reply(self.client),
-                registry_list_reply(self.client, "floor"),
+                registry_list_rows(self.client, "area"),
+                self.client.run_ws_command({"type": "config/entity_registry/list"}),
+                device_list_rows(self.client),
+                registry_list_rows(self.client, "floor"),
                 return_exceptions=True,
             )
 
@@ -481,12 +436,11 @@ class EntitySearchMixin(_SearchBase):
                 raise results[0]
             entities = results[0]
             # Opt-in visibility filter. results[2] is the unprojected entity
-            # registry, so entity_category/hidden_by/area_id/labels are present;
-            # results[3] is the device registry, so the area/label dimensions
-            # match a device-bound entity by its device's area/labels.
-            # Fails open (empty set on any error / non-dict payload).
+            # registry, so entity_category/hidden_by/area_id/labels are present.
+            # A config that cannot be loaded hides nothing; a failing component
+            # raises.
             visibility_hidden, visibility_warnings = await load_hidden_set(
-                results[2], results[0], self.client, results[3]
+                results[2], results[0], self.client
             )
             # Registry failures still fail open, but each names itself: an area
             # search that answers "no match found" because the area registry
@@ -621,9 +575,10 @@ class EntitySearchMixin(_SearchBase):
     def _parse_device_area_map(
         cls, result: Any, warnings: list[str] | None = None
     ) -> dict[str, str | None]:
-        """Parse devices into IDs mapped to direct-or-parent effective areas."""
-        device_rows = cls._extract_registry_list(result, "device registry", warnings)
-        return build_device_registry_snapshot(list(device_rows)).effective_area_by_id
+        """Map each device's id to its effective area."""
+        return device_areas(
+            cls._extract_registry_list(result, "device registry", warnings)
+        )
 
     @staticmethod
     def _match_exact_registry_ids(
@@ -691,10 +646,12 @@ class EntitySearchMixin(_SearchBase):
             # fetch warning names the outage; this one names what the outage
             # cost the caller, so "no match" is not read as "no such area".
             return set(), [
-                f"Floor data is unavailable, so '{area_query}' was matched only "
-                "against exact area IDs, names, and aliases; close-spelling "
-                "matching was skipped. Retry, or pass an exact area_id from "
-                "ha_list_floors_areas."
+                (
+                    f"Floor data is unavailable, so '{area_query}' was matched only "
+                    "against exact area IDs, names, and aliases; close-spelling "
+                    "matching was skipped. Retry, or pass an exact area_id from "
+                    "ha_list_floors_areas."
+                )
             ]
 
         fuzzy_floor_ids, floor_score = cls._match_fuzzy_registry_ids(
@@ -709,8 +666,10 @@ class EntitySearchMixin(_SearchBase):
                 for floor_id in fuzzy_floor_ids
             )
             return set(), [
-                f"'{area_query}' ambiguously matches multiple floors: "
-                f"{', '.join(floor_names)}. Use an exact floor name or ID."
+                (
+                    f"'{area_query}' ambiguously matches multiple floors: "
+                    f"{', '.join(floor_names)}. Use an exact floor name or ID."
+                )
             ]
         if len(fuzzy_floor_ids) == 1 and floor_score > area_score:
             area_ids, warning = cls._expand_floor_ids(
@@ -821,7 +780,7 @@ class EntitySearchMixin(_SearchBase):
         include_hidden: bool,
         visibility_hidden: set[str],
     ) -> tuple[dict[str, str], set[str]]:
-        """Map entity IDs to direct area, then device direct-or-parent effective area.
+        """Map entity IDs to their own area, else their device's.
 
         Hidden entities are filtered only when include_hidden is False;
         otherwise they pass through and downstream applies the score penalty so
@@ -838,7 +797,7 @@ class EntitySearchMixin(_SearchBase):
                 continue
             if is_hidden:
                 hidden_entity_ids.add(entity_id)
-            area_id = effective_entity_area_id(reg_info, device_area_map)
+            area_id = entity_area(reg_info, device_area_map)
             if area_id:
                 entity_area_resolved[entity_id] = area_id
         return entity_area_resolved, hidden_entity_ids

@@ -543,7 +543,9 @@ release:
   # this many days old, then a warning. 0 warns on any unreleased work.
   unreleased_warn_days: 7
 
-  # Destination mapping (OSS only).
+  # Destination mapping (OSS only). In a repo outside our org the shipped
+  # `binaries` is github-releases, and images and charts go to
+  # ghcr.io/<owner> (config.py, _defaults_outside_our_org).
   #
   # Set any artefact to `false` in a project's .hyperi-ci.yaml to opt out
   # of publishing it while keeping the rest -- e.g. a private Python service
@@ -707,6 +709,18 @@ iac:
   #     - paths: [docs/schema.json]
   #       command: "uv run scripts/gen-schema.py"
   generated: []
+
+# How long hyperi-ci waits, and how often it tries again. A repo can raise one,
+# to 10 times its value here, for a slow mirror, a slow host or a huge file. The
+# download ones cover hyperi-ci's own fetches, not the setup actions' that run
+# before it.
+limits:
+  download_retries: 7                 # Waits of 1, 2, 4 ... 64s ride out a GitHub 504 burst
+  download_connect_seconds: 10
+  download_retry_window_seconds: 600  # No retry starts later than this after the first try
+  apt_update_attempts: 4
+  pgo_setup_seconds: 3600             # One run of `pgo.workload_setup_cmd`
+  semgrep_rule_seconds: 30            # Per rule per file. 5 dropped rules on a 15K-line file
 
 # Files mirrored one way from another repo at a pinned ref, by
 # `hyperi-ci vendor sync`; the quality stage fails on a hand edit. Each entry:

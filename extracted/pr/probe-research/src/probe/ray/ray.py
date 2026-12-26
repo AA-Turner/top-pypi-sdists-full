@@ -59,7 +59,7 @@ def job_runtime_env(base: Mapping[str, Any] | None = None) -> dict[str, Any]:
         JobSubmissionClient(address).submit_job(
             entrypoint="python train.py", runtime_env=probe.ray.job_runtime_env({"working_dir": "."}))
 
-    with the submitting script under ``probe exec --detached-launcher -- python submit.py`` (a hand-off: the run
+    with the submitting script under ``probe exec --name "<title>" --detached-launcher -- python submit.py`` (a hand-off: the run
     and its own token, and the run stays open for the job).
 
     Raises ``RuntimeError`` when this process has no PROBE_RUN_ID (run it under `probe exec`), and
@@ -71,6 +71,6 @@ def job_runtime_env(base: Mapping[str, Any] | None = None) -> dict[str, Any]:
     if not run_id:
         raise RuntimeError(
             "probe.ray.job_runtime_env(): no PROBE_RUN_ID in this process's environment: run the submitting "
-            "script under `probe exec --detached-launcher -- python submit.py`"
+            "script under `probe exec --name \"<title>\" --detached-launcher -- python submit.py`"
         )
     return merge_runtime_env(base, build_run_env(os.environ, run_id))

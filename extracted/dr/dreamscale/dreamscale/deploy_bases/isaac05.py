@@ -254,8 +254,13 @@ def _create_options(*, given, preset, camera, hz, executed, steps, joint_unit, r
         raise cli.typer.BadParameter("--chunk is --executed's older name: pass one of them")
     try:
         region = parse_region(region)
-        if rtc is not None and rtc.strip().lower() not in ("off", "trained", "test_time"):
-            raise ValueError(f"--rtc is off, trained or test_time for Isaac 0.5, got {rtc!r}")
+        if preset is not None and preset not in ("bimanual_yam", "so101", "custom"):
+            raise ValueError(
+                f"--preset is bimanual_yam, so101 or custom for Isaac 0.5, got {preset!r}"
+            )
+        rtc_norm = None if rtc is None else rtc.strip().lower().replace("-", "_")
+        if rtc_norm not in (None, "off", "trained", "test_time"):
+            raise ValueError(f"--rtc is off, test-time or trained for Isaac 0.5, got {rtc!r}")
         cameras = parse_cameras(camera)
     except ValueError as error:
         raise cli.typer.BadParameter(str(error)) from None
@@ -266,7 +271,7 @@ def _create_options(*, given, preset, camera, hz, executed, steps, joint_unit, r
         "hz": hz,
         "executed": executed if executed is not None else given.get("chunk"),
         "context": given.get("context"),
-        "rtc": None if rtc is None else rtc.strip().lower(),
+        "rtc": rtc_norm,
         "rtc_prefix": rtc_prefix,
         "region": region,
     }

@@ -49,7 +49,11 @@ def release_profiling_kv(runner: Any) -> int:
 
 
 def install_profiling_kv_release(worker: Any) -> None:
-    "Idempotently wrap profiling to release TKV references when supported."
+    """Idempotently wrap CUDA-graph memory profiling to release TKV's references.
+
+    Optional: only that profile allocates the throwaway KV these references hold, so a
+    runner without ``profile_cudagraph_memory`` has nothing to release.
+    """
     runner = getattr(worker, "model_runner", None)
     if runner is None or getattr(runner, _INSTALLED_ATTR, False):
         return

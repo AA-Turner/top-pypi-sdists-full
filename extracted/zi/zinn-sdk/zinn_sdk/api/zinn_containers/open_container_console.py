@@ -80,8 +80,9 @@ def sync_detailed(
 
      Gated on `hosting.deploy.manage` (ZDQ-03 b) AND on the caller being an owner or admin (`owner`,
     `super_admin`, `manager`) of the app's org OR of a true reseller ancestor of it: anyone else gets
-    403 `CONSOLE_OWNERS_ONLY`, and an API key never opens a console. Role and running state are checked
-    again when the ticket is redeemed. The ticket is valid for 60 seconds and once; the browser opens
+    403 `CONSOLE_OWNERS_ONLY`, and an API key never opens a console. A running app with no ready pod yet
+    answers 409 `FILES_NOT_READY` (it names the app's port). Role and running state are checked again
+    when the ticket is redeemed. The ticket is valid for 60 seconds and once; the browser opens
     `wss://<api host><path>` and sends `{"type":"auth","ticket":…,"cols":…,"rows":…}` as its first
     message. The shell runs in the app's own container when its image has `/bin/sh`, otherwise in a
     tools shell with the app's user, opened in the app's files. The session is audit-logged when it
@@ -119,8 +120,9 @@ def sync(
 
      Gated on `hosting.deploy.manage` (ZDQ-03 b) AND on the caller being an owner or admin (`owner`,
     `super_admin`, `manager`) of the app's org OR of a true reseller ancestor of it: anyone else gets
-    403 `CONSOLE_OWNERS_ONLY`, and an API key never opens a console. Role and running state are checked
-    again when the ticket is redeemed. The ticket is valid for 60 seconds and once; the browser opens
+    403 `CONSOLE_OWNERS_ONLY`, and an API key never opens a console. A running app with no ready pod yet
+    answers 409 `FILES_NOT_READY` (it names the app's port). Role and running state are checked again
+    when the ticket is redeemed. The ticket is valid for 60 seconds and once; the browser opens
     `wss://<api host><path>` and sends `{"type":"auth","ticket":…,"cols":…,"rows":…}` as its first
     message. The shell runs in the app's own container when its image has `/bin/sh`, otherwise in a
     tools shell with the app's user, opened in the app's files. The session is audit-logged when it
@@ -153,8 +155,9 @@ async def asyncio_detailed(
 
      Gated on `hosting.deploy.manage` (ZDQ-03 b) AND on the caller being an owner or admin (`owner`,
     `super_admin`, `manager`) of the app's org OR of a true reseller ancestor of it: anyone else gets
-    403 `CONSOLE_OWNERS_ONLY`, and an API key never opens a console. Role and running state are checked
-    again when the ticket is redeemed. The ticket is valid for 60 seconds and once; the browser opens
+    403 `CONSOLE_OWNERS_ONLY`, and an API key never opens a console. A running app with no ready pod yet
+    answers 409 `FILES_NOT_READY` (it names the app's port). Role and running state are checked again
+    when the ticket is redeemed. The ticket is valid for 60 seconds and once; the browser opens
     `wss://<api host><path>` and sends `{"type":"auth","ticket":…,"cols":…,"rows":…}` as its first
     message. The shell runs in the app's own container when its image has `/bin/sh`, otherwise in a
     tools shell with the app's user, opened in the app's files. The session is audit-logged when it
@@ -190,8 +193,9 @@ async def asyncio(
 
      Gated on `hosting.deploy.manage` (ZDQ-03 b) AND on the caller being an owner or admin (`owner`,
     `super_admin`, `manager`) of the app's org OR of a true reseller ancestor of it: anyone else gets
-    403 `CONSOLE_OWNERS_ONLY`, and an API key never opens a console. Role and running state are checked
-    again when the ticket is redeemed. The ticket is valid for 60 seconds and once; the browser opens
+    403 `CONSOLE_OWNERS_ONLY`, and an API key never opens a console. A running app with no ready pod yet
+    answers 409 `FILES_NOT_READY` (it names the app's port). Role and running state are checked again
+    when the ticket is redeemed. The ticket is valid for 60 seconds and once; the browser opens
     `wss://<api host><path>` and sends `{"type":"auth","ticket":…,"cols":…,"rows":…}` as its first
     message. The shell runs in the app's own container when its image has `/bin/sh`, otherwise in a
     tools shell with the app's user, opened in the app's files. The session is audit-logged when it

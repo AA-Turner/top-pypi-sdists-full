@@ -67,6 +67,10 @@ use super::{Cx, LEAF_READING, a_bound_is_met, descending, spend, spend_at_once};
 /// and the one record is read where every reading declined
 /// ([`maps_meeting_in_nothing_beside_a_member`]).
 ///
+/// **A refinement of a map is read as its map, and only for an empty meet.** It is a
+/// subset of its base, so a meet empty at the bases is empty, and a value of the bases may
+/// be one the constraints refuse.
+///
 /// **The meet of a key's types is read under the caller's `visiting`.** It is a
 /// required position of the node being decided, so a reference already being
 /// resolved is read as the cycle it is, as the field of a single map reads it.
@@ -75,11 +79,21 @@ use super::{Cx, LEAF_READING, a_bound_is_met, descending, spend, spend_at_once};
 pub(super) fn keyed_map_meet_verdict(members: &[Schema], cx: &mut Cx<'_>) -> Verdict {
     #[cfg(test)]
     let _crossing = super::goal_tests::goals::crossing();
+    let mut refined = false;
     let maps: Vec<(&[Field], bool)> = members
         .iter()
-        .filter_map(|member| match member {
-            Schema::KeyedMap { fields, defaults } => Some((&fields[..], defaults.is_empty())),
-            _ => None,
+        .filter_map(|member| {
+            let map = match member {
+                Schema::Refine { base, .. } => {
+                    refined = true;
+                    base
+                }
+                member => member,
+            };
+            match map {
+                Schema::KeyedMap { fields, defaults } => Some((&fields[..], defaults.is_empty())),
+                _ => None,
+            }
         })
         .collect();
     if maps.len() < 2 {
@@ -119,7 +133,7 @@ pub(super) fn keyed_map_meet_verdict(members: &[Schema], cx: &mut Cx<'_>) -> Ver
         }
         required_hold = Verdict::every([required_hold, held].into_iter());
     }
-    if maps.len() < members.len() {
+    if refined || maps.len() < members.len() {
         Verdict::Unknown
     } else if maps.iter().all(|(_, closed)| *closed) {
         required_hold
@@ -1644,12 +1658,12 @@ impl Slot {
 
     /// `self ∖ theirs` in `T⊥`, the narrowing `R(ℓ) ∧ not(B(ℓ))` of
     /// [Cas23, (13)], absent where this allows it and that does not, since
-    /// `not` flips `⊥` [Cas23, §4.1].
-    fn without(&self, theirs: &Slot) -> Slot {
-        Slot {
-            ty: Schema::meet([self.ty.clone(), theirs.ty.clone().complement()]),
-            absent: self.absent && !theirs.absent,
-        }
+    /// `not` flips `⊥` [Cas23, §4.1], and whether it is that or holds more
+    /// ([`Cx::split_past`]).
+    fn without(&self, theirs: &Slot, cx: &Cx<'_>) -> (Slot, bool) {
+        let (ty, exact) = cx.split_past(&self.ty, &theirs.ty);
+        let absent = self.absent && !theirs.absent;
+        (Slot { ty, absent }, exact)
     }
 
     /// Whether the two slots share no value, absence included: their meet in
@@ -1818,7 +1832,7 @@ fn phi(subject: &Labels<'_>, branches: &[Branch<'_>], cx: &mut Cx<'_>) -> Relati
             if here == Relation::Holds {
                 continue;
             }
-            let narrowed = mine.without(&theirs);
+            let (narrowed, exact) = mine.without(&theirs, cx);
             // A required key narrowed to no value empties the record
             // [Cas23, (11)], which
             // every union covers; asked here, for the one slot that moved,
@@ -1829,6 +1843,7 @@ fn phi(subject: &Labels<'_>, branches: &[Branch<'_>], cx: &mut Cx<'_>) -> Relati
                 let narrowed = subject.with(name, narrowed);
                 descending(cx.budget, Relation::Unknown, || phi(&narrowed, rest, cx))
             };
+            let covered = if exact { covered } else { covered.proof_only() };
             match (here, covered) {
                 (_, Relation::Holds) => {}
                 (Relation::Fails, Relation::Fails) => break 'labels Relation::Fails,

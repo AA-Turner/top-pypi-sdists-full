@@ -193,12 +193,8 @@ class JobSearchTheirstackInput(TypedDict, total=False):
     """Number of results to skip. Required for offset-based pagination."""
     onlyJobsWithHiringManagers: NotRequired[bool]
     """Only return jobs with a hiring manager. If True, only return jobs with a hiring manager. If False, only return jobs without a hiring manager. If None, return all jobs."""
-    onlyJobsWithReportsTo: NotRequired[bool]
-    """The source no longer filters on who the hired person would report to, so `true` is refused, free of charge."""
     onlyYcCompanies: NotRequired[bool]
     """Only return YC companies"""
-    orderBy: NotRequired[list[str]]
-    """Jobs always come back newest first. Send `date_posted` or leave this out: any other order is refused, free of charge, because the source no longer sorts jobs another way."""
     page: NotRequired[int]
     """Page number. Required when using page-based pagination."""
     postedAtGte: NotRequired[str]
@@ -216,8 +212,6 @@ class JobSearchTheirstackInput(TypedDict, total=False):
     """Return jobs that have any of these fields not null. For example, if you pass ['final_url'], it will return jobs that have a final_url set. This field also support chaining of fields. For example, if you pass ['company_object.domain', 'company_object.linkedin_url'], it will return jobs that have a company domain or a company linkedin_url set."""
     remote: NotRequired[bool]
     """True: only show remote jobs. False: only show non-remote jobs. None: show all jobs."""
-    reportsToExists: NotRequired[bool]
-    """The source no longer filters on who the hired person would report to, so a request with this field is refused, free of charge."""
     scraperNamePatternOr: NotRequired[list[str]]
     """Regex patterns to match job sources. Case-insensitive."""
     source: NotRequired[list[str]]

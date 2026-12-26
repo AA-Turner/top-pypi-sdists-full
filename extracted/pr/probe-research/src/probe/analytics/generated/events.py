@@ -197,6 +197,12 @@ class Event(StrEnum):
     SERVICE_STATE = "service.state"
     SERVICE_STOPPED = "service.stopped"
     LIFEBOAT_ACTED = "lifeboat.acted"
+    #: How often each `probe` command ran on this computer on one finished day (UTC): `day` and
+    #: `commands`, a list of `command` (a known command's name, never an argument or a typed
+    #: mistake), `caller` (person, agent or daemon), `runs` and `misuses` (uses refused as a usage
+    #: error). About a computer (`machine_id`), never a person or a team, and no use of the product:
+    #: it goes to no Slack channel.
+    CLI_COMMANDS_COUNTED = "cli.commands_counted"
 
     # --- Updates ---
     #: An update found no `uv`, or only an older copy of Probe's own (a raised pinned version), and

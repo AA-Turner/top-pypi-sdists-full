@@ -205,7 +205,7 @@ def amend(
 
 def _drop_session_home(create: dict) -> None:
     """A project named at `probe sync --project` is the person's own (an explicit home, never recorded in metadata):
-    a chat's project `probe session home set` fixed in before (`waiting_creates.fix_session_home`) leaves no trace."""
+    a chat's project `probe session project set` fixed in before (`waiting_creates.fix_session_home`) leaves no trace."""
     from ...client import HOME_MARK_KEYS
 
     body = create.get("body")
@@ -217,7 +217,7 @@ def _drop_session_home(create: dict) -> None:
 def bind_offline_waiting_runs(session_id: str) -> None:
     """Fix the chat's project, if one is set now, into each of its offline waiting runs' queued creates
     (`bind_waiting_create`) and take each bound one off the chat's waiting list: it waits for `probe sync` now, not
-    for the chat. `probe session home set` calls it, and the producer after listing a new one (a project set between
+    for the chat. `probe session project set` calls it, and the producer after listing a new one (a project set between
     its queued create and its listing). Never raises."""
     from ... import session_marker
 
@@ -237,7 +237,7 @@ BIND_LOCK_WAIT_S = 2.0
 
 
 def bind_waiting_create(directory: str | os.PathLike, op_name: str, record: dict) -> bool:
-    """`probe session home set` for an offline run waiting for its chat's project (daemon-files-runs B4, D19): the
+    """`probe session project set` for an offline run waiting for its chat's project (daemon-files-runs B4, D19): the
     chat's project ``record`` is fixed into its queued create (``op_name`` in ``ops/``), written and fsynced, and
     nothing is sent: `probe sync` sends it there later, as an online run's first send binds the project set first.
     Only a project set on the server and team the run was recorded for (its manifest), and only a create no project

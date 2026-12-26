@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import json
 import threading
+from bisect import bisect_right
+from datetime import datetime, timezone
 from typing import Any
 
 from scrapy_ingest.export.items import _internal_job_pk, _job_id_query, search_job_pk
@@ -13,6 +15,14 @@ from scrapy_ingest.jobs.show import (
     fetch_job,
 )
 from scrapy_ingest.jobs.sql import jobs_from_clause, jobs_select_sql, spider_name_filter_clause
+from scrapy_ingest.utils.metrics import (
+    DUPLICATE_ERROR_LOGGERS,
+    ERROR_LEVELS,
+    SCRAPER_SPIDER_ERROR_MARKER,
+    sql_error_requests_clause,
+    sql_scraper_spider_error_logs_clause,
+    sql_standalone_log_errors_clause,
+)
 
 from .serializers import serialize_value
 
@@ -101,6 +111,82 @@ def _like_pattern(value: str, dialect: str) -> str:
     return f"%{escaped}%"
 
 
+def _sql_contains_fragment(
+    settings, expressions: tuple[str, ...], needle: str | None
+) -> tuple[str, list[Any]]:
+    text = (needle or "").strip()
+    if not text or not expressions:
+        return "", []
+    dialect = getattr(settings, "db_dialect", "postgres") or "postgres"
+    pat = _like_pattern(text, dialect)
+    if dialect == "postgres":
+        op = " ILIKE %s ESCAPE E'\\\\'"
+    else:
+        op = " LIKE %s"
+    inner = " OR ".join(f"{expr}{op}" for expr in expressions)
+    return f" AND ({inner})", [pat] * len(expressions)
+
+
+def _sql_item_search_fragment(settings, needle: str | None) -> tuple[str, list[Any]]:
+    dialect = getattr(settings, "db_dialect", "postgres") or "postgres"
+    if dialect == "postgres":
+        exprs = ("item::text",)
+    elif dialect == "sqlite":
+        exprs = ("CAST(item AS TEXT)",)
+    else:
+        exprs = ("CAST(item AS CHAR)",)
+    return _sql_contains_fragment(settings, exprs, needle)
+
+
+def _sql_log_search_fragment(settings, needle: str | None) -> tuple[str, list[Any]]:
+    return _sql_contains_fragment(
+        settings,
+        ("message", "COALESCE(exception, '')", "logger"),
+        needle,
+    )
+
+
+def _search_text_filter(needle: str | None, fields: tuple[str, ...]) -> dict | None:
+    text = (needle or "").strip()
+    if not text or not fields:
+        return None
+    from scrapy_ingest.database.search import SearchClient
+
+    return {
+        "bool": {
+            "should": [SearchClient._wildcard(field, text) for field in fields],
+            "minimum_should_match": 1,
+        }
+    }
+
+
+def _search_item_text_filter(needle: str | None) -> dict | None:
+    text = (needle or "").strip()
+    if not text:
+        return None
+    escaped = (
+        text.replace("\\", "\\\\")
+        .replace("*", "\\*")
+        .replace("?", "\\?")
+        .replace('"', '\\"')
+    )
+    return {
+        "query_string": {
+            "query": f"*{escaped}*",
+            "fields": ["item.*"],
+            "analyze_wildcard": True,
+            "lenient": True,
+            "default_operator": "AND",
+        }
+    }
+
+
+def _merge_search_query(base: dict, extra: dict | None) -> dict:
+    if not extra:
+        return base
+    return {"bool": {"must": [base, extra]}}
+
+
 def _dashboard_sql_list_filters(settings, status=None, spider=None):
     clauses, params = [], []
     if status:
@@ -145,6 +231,163 @@ def _page_payload(items, page, page_size, total):
         "total": total,
         "pages": pages,
     }
+
+
+# The activity chart splits a job's runtime into this many equal time slices.
+_ACTIVITY_SLICES = 240
+
+
+def _parse_activity_dt(raw: Any) -> datetime | None:
+    if raw is None:
+        return None
+    if isinstance(raw, datetime):
+        return raw if raw.tzinfo else raw.replace(tzinfo=timezone.utc)
+    text = str(raw).strip().replace("Z", "+00:00")
+    if " " in text and "T" not in text:
+        text = text.replace(" ", "T", 1)
+    try:
+        dt = datetime.fromisoformat(text)
+    except ValueError:
+        return None
+    return dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc)
+
+
+def _activity_window(job: dict[str, Any]) -> tuple[datetime | None, float]:
+    """Job start and runtime in seconds (measured up to now while the job runs)."""
+    t0 = _parse_activity_dt(job.get("started_at"))
+    if t0 is None:
+        return None, 0.0
+    running = (job.get("status") or "").lower() == "running"
+    t1 = None if running else _parse_activity_dt(job.get("finished_at"))
+    t1 = t1 or datetime.now(timezone.utc)
+    return t0, max(1.0, (t1 - t0).total_seconds())
+
+
+def _search_error_filters(job_query: dict) -> tuple[dict, dict, dict]:
+    """Search queries for the three kinds of row behind a job's ``errors_count``:
+    failed requests, standalone error logs, and spider-callback error logs."""
+    error_level = {"terms": {"level": sorted(ERROR_LEVELS)}}
+    scraper = {"terms": {"logger": sorted(DUPLICATE_ERROR_LOGGERS)}}
+    requests = {
+        "bool": {
+            "must": [job_query, {"term": {"success": False}}],
+            "must_not": [{"range": {"status_code": {"gte": 400, "lt": 500}}}],
+        }
+    }
+    logs = {"bool": {"must": [job_query, error_level], "must_not": [scraper]}}
+    callbacks = {
+        "bool": {
+            "must": [
+                job_query,
+                error_level,
+                scraper,
+                {"match_phrase": {"message": SCRAPER_SPIDER_ERROR_MARKER}},
+            ]
+        }
+    }
+    return requests, logs, callbacks
+
+
+def _search_activity_marks(
+    client, index, query, width: float, field: str = "created_at"
+) -> list[tuple[Any, int]]:
+    from opensearchpy.exceptions import NotFoundError, RequestError
+
+    from scrapy_ingest.database.search import _ignore_cluster_warnings
+
+    body = {
+        "size": 0,
+        "query": query,
+        "aggs": {
+            "slices": {
+                "date_histogram": {
+                    "field": field,
+                    "fixed_interval": f"{max(1, round(width * 1000))}ms",
+                    "min_doc_count": 1,
+                },
+                "aggs": {"last": {"max": {"field": field}}},
+            }
+        },
+    }
+    try:
+        with _ignore_cluster_warnings():
+            resp = client._client.search(index=index, body=body)
+    except NotFoundError:
+        return []
+    except RequestError as exc:
+        if "index_not_found" in str(exc).lower():
+            return []
+        raise
+    marks = []
+    for bucket in resp.get("aggregations", {}).get("slices", {}).get("buckets", []):
+        last_ms = (bucket.get("last") or {}).get("value")
+        if last_ms is not None:
+            last = datetime.fromtimestamp(last_ms / 1000, tz=timezone.utc)
+            marks.append((last, int(bucket.get("doc_count") or 0)))
+    return marks
+
+
+def _running_totals(
+    marks: list[tuple[Any, int]], t0: datetime, duration: float
+) -> tuple[list[float], list[int]]:
+    """Seconds from job start of each mark, and the rows stored up to it."""
+    steps = []
+    for raw, count in marks:
+        dt = _parse_activity_dt(raw)
+        if dt is None:
+            continue
+        sec = (dt - t0).total_seconds()
+        if sec >= 0:
+            # Rows flushed just after the job closed still belong on the chart's last point.
+            steps.append((min(sec, duration), count))
+    steps.sort()
+    times, totals, total = [], [], 0
+    for sec, count in steps:
+        total += count
+        times.append(sec)
+        totals.append(total)
+    return times, totals
+
+
+def _total_at(series: tuple[list[float], list[int]], sec: float) -> int:
+    times, totals = series
+    idx = bisect_right(times, sec)
+    return totals[idx - 1] if idx else 0
+
+
+def build_job_activity(
+    *,
+    t0: datetime | None,
+    duration: float,
+    totals: dict[str, int],
+    marks: dict[str, list[tuple[Any, int]]],
+) -> dict[str, Any]:
+    """Cumulative requests/items/errors at evenly spaced times across the job's runtime.
+
+    ``totals`` holds the job's counters and ``marks`` the rows behind each one.
+    Each mark is ``(timestamp, rows)``: the last write in one batch of rows and
+    how many rows that batch stored.
+    """
+    if t0 is None:
+        return {"duration_seconds": 0.0, "points": [{"t": 0.0, **totals}]}
+    series = {key: _running_totals(rows, t0, duration) for key, rows in marks.items()}
+    # No row timestamps to go on: draw a straight line up to the job's totals.
+    estimate = not any(times for times, _ in series.values())
+    points = []
+    for i in range(_ACTIVITY_SLICES + 1):
+        sec = duration * i / _ACTIVITY_SLICES
+        if estimate:
+            point = {key: round(total * i / _ACTIVITY_SLICES) for key, total in totals.items()}
+        else:
+            at = {key: _total_at(rows, sec) for key, rows in series.items()}
+            point = {key: at.get(key, 0) for key in totals}
+            # Same rule as the job's errors_count: a spider-callback error is logged
+            # and may also be stored on its request, so those two are not added up.
+            point["errors"] = at.get("error_logs", 0) + max(
+                at.get("error_requests", 0), at.get("error_callbacks", 0)
+            )
+        points.append({"t": sec, **point})
+    return {"duration_seconds": duration, "points": points}
 
 
 def _empty_dashboard():
@@ -469,9 +712,85 @@ class IngestReader:
         payload["crawl_settings"] = _parse_json_obj(crawl_settings_raw)
         return payload
 
-    def list_items(self, job_id: str, *, page=1, page_size=50):
+    def job_activity(self, job_id: str) -> dict[str, Any] | None:
+        """Chart series for one job; kept out of ``get_job`` because it reads every row."""
+        job = self.get_job(job_id)
+        if not job:
+            return None
+        t0, duration = _activity_window(job)
+        totals = {key: int(job.get(f"{key}_count") or 0) for key in ("requests", "items", "errors")}
+        marks: dict[str, list[tuple[Any, int]]] = {}
+        if t0 is not None:
+            marks = self._activity_marks(job_id, duration / _ACTIVITY_SLICES)
+        return build_job_activity(t0=t0, duration=duration, totals=totals, marks=marks)
+
+    def _activity_marks(self, job_id: str, width: float) -> dict[str, list[tuple[Any, int]]]:
+        """Row batches behind the chart: all requests and items, plus the three kinds
+        of error row (failed requests, standalone error logs, spider-callback logs)."""
+        s = self.settings
+        pk = self._internal_pk(job_id)
+        if self._db is None:
+            query = _job_id_query(job_id, pk)
+            bad_requests, bad_logs, bad_callbacks = _search_error_filters(query)
+
+            def marks(index, q, field="created_at"):
+                return _search_activity_marks(self._search, index, q, width, field)
+
+            return {
+                "requests": marks(s.db_requests_table, query),
+                "items": marks(s.db_items_table, query),
+                "error_requests": marks(s.db_requests_table, bad_requests),
+                "error_logs": marks(s.db_logs_table, bad_logs, "time"),
+                "error_callbacks": marks(s.db_logs_table, bad_callbacks, "time"),
+            }
+        if pk is None:
+            return {}
+        sqlite = getattr(s, "db_dialect", "") == "sqlite"
+        log_time = _logs_time_column(s)
+
+        def marks(table, extra="", time_col="created_at"):
+            return self._sql_activity_marks(table, pk, extra, time_col)
+
+        return {
+            "requests": marks(s.db_requests_table),
+            "items": marks(s.db_items_table),
+            "error_requests": marks(s.db_requests_table, sql_error_requests_clause(sqlite=sqlite)),
+            "error_logs": marks(s.db_logs_table, sql_standalone_log_errors_clause(), log_time),
+            "error_callbacks": marks(
+                s.db_logs_table, sql_scraper_spider_error_logs_clause(sqlite=sqlite), log_time
+            ),
+        }
+
+    def _sql_activity_marks(
+        self, table: str, pk: int, extra: str = "", time_col: str = "created_at"
+    ) -> list[tuple[Any, int]]:
+        """``(time of last row, rows)`` for each of about ``_ACTIVITY_SLICES`` row batches."""
+        # Rows are stored in id order, so they are counted in id ranges (from the
+        # job_id index alone when unfiltered) and only the last row of each range
+        # is read for its timestamp.
+        where = f"FROM {table} WHERE job_id = %s"
+        lo, hi = _fetchall(self._db, f"SELECT MIN(id), MAX(id) {where}", (pk,))[0]
+        if lo is None:
+            return []
+        step = (int(hi) - int(lo)) // _ACTIVITY_SLICES + 1
+        div = "DIV" if getattr(self.settings, "db_dialect", "") == "mysql" else "/"
+        batches = _fetchall(
+            self._db,
+            f"SELECT MAX(id), COUNT(*) {where} {extra} GROUP BY (id - {int(lo)}) {div} {step}",
+            (pk,),
+        )
+        rows = {int(last): int(count) for last, count in batches}
+        if not rows:
+            return []
+        stamps = _fetchall(
+            self._db,
+            f"SELECT id, {time_col} FROM {table} WHERE id IN ({','.join(map(str, rows))})",
+        )
+        return [(stamp, rows[int(i)]) for i, stamp in stamps if stamp is not None]
+
+    def list_items(self, job_id: str, *, page=1, page_size=50, q=None):
         page, page_size = _clamp_page(page, page_size, max_size=200)
-        return self._list_items(job_id, page, page_size)
+        return self._list_items(job_id, page, page_size, q)
 
     def list_requests(
         self, job_id: str, *, page=1, page_size=50, success=None, request_id=None
@@ -479,9 +798,9 @@ class IngestReader:
         page, page_size = _clamp_page(page, page_size, max_size=200)
         return self._list_requests(job_id, page, page_size, success, request_id)
 
-    def list_logs(self, job_id: str, *, page=1, page_size=25, level=None):
+    def list_logs(self, job_id: str, *, page=1, page_size=25, level=None, q=None):
         page, page_size = _clamp_page(page, page_size, max_size=500)
-        return self._list_logs(job_id, page, page_size, level)
+        return self._list_logs(job_id, page, page_size, level, q)
 
     def _internal_pk(self, external_job_id: str) -> int | None:
         if self._db is not None:
@@ -501,27 +820,28 @@ class IngestReader:
         )
         return rows[0] if rows else None
 
-    def _list_items(self, external_job_id, page, page_size):
+    def _list_items(self, external_job_id, page, page_size, q):
         if self._db is not None:
             pk = self._internal_pk(external_job_id)
             if pk is None:
                 return _page_payload([], page, page_size, 0)
             table = self.settings.db_items_table
+            search_sql, search_params = _sql_item_search_fragment(self.settings, q)
             total = int(
                 (
                     _fetchall(
                         self._db,
-                        f"SELECT COUNT(*) FROM {table} WHERE job_id = %s",
-                        (pk,),
+                        f"SELECT COUNT(*) FROM {table} WHERE job_id = %s{search_sql}",
+                        (pk, *search_params),
                     )
                     or [(0,)]
                 )[0][0]
             )
             rows = _fetchall(
                 self._db,
-                f"SELECT id, item, created_at FROM {table} WHERE job_id = %s "
+                f"SELECT id, item, created_at FROM {table} WHERE job_id = %s{search_sql} "
                 f"ORDER BY id LIMIT %s OFFSET %s",
-                (pk, page_size, (page - 1) * page_size),
+                (pk, *search_params, page_size, (page - 1) * page_size),
             )
             items = [
                 {
@@ -533,10 +853,13 @@ class IngestReader:
             ]
             return _page_payload(items, page, page_size, total)
         pk = self._internal_pk(external_job_id)
+        query = _merge_search_query(
+            _job_id_query(external_job_id, pk), _search_item_text_filter(q)
+        )
         rows, total = _search_page(
             self._search,
             self.settings.db_items_table,
-            _job_id_query(external_job_id, pk),
+            query,
             page,
             page_size,
             sort=[
@@ -602,16 +925,21 @@ class IngestReader:
             [self._request_doc(d) for d in rows], page, page_size, total
         )
 
-    def _list_logs(self, external_job_id, page, page_size, level):
+    def _list_logs(self, external_job_id, page, page_size, level, q):
         if self._db is not None:
             pk = self._internal_pk(external_job_id)
             if pk is None:
                 return _page_payload([], page, page_size, 0)
             table = self.settings.db_logs_table
             time_col = _logs_time_column(self.settings)
-            extra, params = ("", [pk])
+            params: list[Any] = [pk]
+            extra = ""
             if level:
-                extra, params = " AND level = %s", [pk, level]
+                extra += " AND level = %s"
+                params.append(level)
+            search_sql, search_params = _sql_log_search_fragment(self.settings, q)
+            extra += search_sql
+            params.extend(search_params)
             total = int(
                 (
                     _fetchall(
@@ -635,6 +963,9 @@ class IngestReader:
         query = _job_id_query(external_job_id, pk)
         if level:
             query = {"bool": {"must": [query, {"term": {"level": level}}]}}
+        query = _merge_search_query(
+            query, _search_text_filter(q, ("message", "exception", "logger"))
+        )
         rows, total = _search_page(
             self._search,
             self.settings.db_logs_table,

@@ -1,10 +1,4 @@
-"""
-Configuration management tools for Home Assistant helpers.
-
-This module provides tools for listing, creating, updating, and removing
-Home Assistant helper entities (input_button, input_boolean, input_select,
-input_number, input_text, input_datetime, counter, timer, schedule).
-"""
+"""List, describe, create and update storage and flow helpers."""
 
 import logging
 from typing import Annotated, Any, Literal
@@ -14,46 +8,22 @@ from pydantic import Field
 from ha_mcp._vendor.fastmcp.exceptions import ToolError
 from ha_mcp._vendor.fastmcp.tools import tool
 
-from ..client.rest_client import (
-    HomeAssistantCommandError,
-    HomeAssistantCommandTimeout,
-)
-from ..client.websocket_client import get_websocket_client
 from ..errors import ErrorCode, create_error_response
 from ..strict_bps import BestPracticeKeyParam
 from .auto_backup import with_auto_backup
 from .coercion import JSON_STRING_COERCION, parse_string_list_param
-from .component_api import (
-    component_supports,
-    get_component_caps,
-    invalidate_caps,
-    is_unknown_command,
-)
-from .config_entry_backup import helper_backup_id
+from .component_helper_collections import storage_helper_types
+from .config_entry_backup import flow_helper_entry_target, helper_backup_id
 from .config_helpers.core_payload import storage_fields
 from .config_helpers.create import _execute_create_simple_helper
 from .config_helpers.describe import describe_helper_response
 from .config_helpers.flow import _handle_flow_helper, _handle_set_config_subentry
-from .config_helpers.listing import (
-    _component_covers,
-    _paginate_helpers_response,
-    _raise_all_requires_component,
-    _raise_flow_requires_component,
-    _shape_component_helpers_response,
-    raise_if_helper_flows_degraded,
-    shape_all_helpers_response,
-)
+from .config_helpers.listing import helper_records, helpers_response
 from .config_helpers.registry import (
     _check_name_collision,
-    _enrich_helpers_with_current_registry,
-    _flatten_helper_list_result,
     validate_registry_ids,
 )
-from .config_helpers.schemas import (
-    SIMPLE_CONFIG_KEYS_DESCRIPTION,
-    SIMPLE_HELPER_TYPES,
-    StorageHelperType,
-)
+from .config_helpers.schemas import SIMPLE_CONFIG_KEYS_DESCRIPTION
 from .config_helpers.typed_config import _core_schema_context
 from .config_helpers.update import _execute_update_simple_helper
 from .config_helpers.validation import (
@@ -64,12 +34,8 @@ from .config_write_helpers import (
     augment_error_dict_with_skill_content,
     augment_tool_error_with_skill_content,
 )
-from .flow_catalog import (
-    helper_catalog,
-    refuse_category_without_catalog,
-    warn_ignored,
-)
-from .helper_flows import helper_flow_types, require_helper_type
+from .flow_catalog import helper_catalog, refuse_without_catalog
+from .helper_flows import require_helper_type
 from .helpers import (
     clear_or_keep,
     exception_to_structured_error,
@@ -77,9 +43,15 @@ from .helpers import (
     raise_tool_error,
     register_tool_methods,
 )
+from .response_helpers import warn_ignored
 from .tool_hints import read_only_hints, write_hints
 
 logger = logging.getLogger(__name__)
+
+
+def _paging(limit: int | None, offset: int) -> dict[str, int | None]:
+    """The paging parameters a call set."""
+    return {"limit": limit, "offset": offset or None}
 
 
 class HelperConfigTools:
@@ -97,25 +69,20 @@ class HelperConfigTools:
     async def ha_config_list_helpers(
         self,
         helper_type: Annotated[
-            StorageHelperType | Literal["all"] | str,
+            str,
             Field(
-                description=(
-                    "Helper type to list: a storage type (input_boolean, "
-                    "counter, timer, ...), a helper flow Home Assistant lists "
-                    "(template, group, utility_meter, ...), or 'all' for every "
-                    "type in one call."
-                )
+                description="A helper type, or 'all' for every helper. ha_config_list_helpers('all', catalog=True) lists the types."
             ),
         ],
         limit: Annotated[
-            int,
+            int | None,
             Field(
-                default=100,
+                default=None,
                 ge=1,
                 le=500,
-                description="Max helpers to return per page",
+                description="Max helpers to return per page (default 100)",
             ),
-        ] = 100,
+        ] = None,
         offset: Annotated[
             int,
             Field(
@@ -151,8 +118,8 @@ class HelperConfigTools:
             str | None,
             Field(
                 description=(
-                    "describe only: an existing helper (config entry id for "
-                    "flow helpers, entity_id or id otherwise). A flow helper "
+                    "describe only: an existing helper, by its storage id, its "
+                    "config entry id or the entity_id of one of its entities. A flow helper "
                     "returns its options flow's step, whose fields carry the "
                     "current values as `suggested_value`; a storage helper "
                     "adds its stored item under `stored`."
@@ -166,7 +133,8 @@ class HelperConfigTools:
                     "Instead of listing helpers, list the helper types that "
                     "can be created (Home Assistant's Create helper dialog), "
                     "each with its name, categories and whether it is set up "
-                    "by a config flow; helper_type 'all' or one type."
+                    "by a config flow; helper_type 'all' or one type. A "
+                    "storage type outside that dialog returns storage_helper: true."
                 )
             ),
         ] = False,
@@ -180,37 +148,36 @@ class HelperConfigTools:
         """List Home Assistant helpers of a specific type with their configurations.
 
         Returns one page of helpers; `total_count` and `has_more` report the full
-        set. Each record carries the configuration for its helper:
-        id (immutable storage key), entity_id (current — address the helper by
-        this, where available), name (current display name), original_name
-        (creation-time name), icon, type-specific settings, and area and label
-        assignments. A flow helper record carries entry_id and options instead of
-        id; a custom helper integration's options are withheld, marked
-        `options_withheld`.
+        set. A storage helper is the item Home Assistant's ``{type}/list`` sends
+        (its stored `id`, `name` and settings), with its entity-registry row
+        beside as `entity`, Home Assistant's own registry row (`entity_id`,
+        `name`, `area_id`, `labels`, ...; null when the registry holds none). A
+        rename through the entity registry (ha_set_entity) shows in `entity`, not
+        in the stored item. ha_config_set_helper takes `id` or
+        `entity.entity_id`. `person` adds its YAML persons, each record marked by
+        `source` ("storage" or "config").
 
-        For a helper renamed in the UI, id/original_name keep the storage values while
-        entity_id/name reflect the current entity registry (entity_id is the identifier
-        ha_config_set_helper resolves against, so prefer it over id for a renamed helper).
-        entity_id/original_name are present only for storage-collection helpers matched in
-        the entity registry — types with no backing entity (e.g. tag), and every record when
-        the registry read degrades, carry only id/name (a warning flags the degraded case).
+        A helper configured in YAML is listed as Home Assistant's Helpers page
+        lists it, by its `entity_id` and `name` with `editable: false`: change it
+        in YAML, not with ha_config_set_helper.
 
-        Storage types list what HA's ``{type}/list`` command returns: the
-        storage-backed helpers (created via UI/API), not the YAML-defined ones.
-        ``person`` is the exception — HA lists its YAML-configured persons
-        alongside the storage ones, so both appear here.
+        A flow helper is the config entry Home Assistant sends (`entry_id`,
+        `title`, `state`, `disabled_by`, ...), with its `options` and the
+        registry rows of its entities as `entities`; a custom helper
+        integration's options are withheld, marked `options_withheld`.
 
-        Listing flow types requires the ha_mcp_tools custom component (>= 1.1.0);
-        without it, such a listing returns a COMPONENT_NOT_INSTALLED error.
+        Without the ha_mcp_tools component, a storage type lists Home
+        Assistant's items without `entity` or YAML helpers, with a warning, and flow types and
+        "all" return COMPONENT_NOT_INSTALLED. With helper_type="all", each
+        record carries its own `helper_type`.
 
-        With helper_type="all", each record carries its own ``helper_type``.
-        This mode is component-only (there is no single built-in command that
-        lists all types): without the ha_mcp_tools component it returns a
-        COMPONENT_NOT_INSTALLED error rather than a partial or empty list.
+        Call describe=True before ha_config_set_helper; for a flow helper it
+        adds the later_forms Home Assistant declares.
 
-        describe=True returns Home Assistant's own description of what
-        ha_config_set_helper takes, plus the later_forms Home Assistant
-        declares for a flow helper. Call it before ha_config_set_helper.
+        WHEN NOT TO USE:
+        - A helper's current state: ha_get_state.
+        - Zones: ha_get_zone and ha_set_zone.
+        - Finding entities by name, area or label: ha_search.
 
         EXAMPLES:
         - List all counters: ha_config_list_helpers("counter")
@@ -225,57 +192,35 @@ class HelperConfigTools:
         """
         await require_helper_type(self._client, helper_type, "all")
         if catalog or category is not None:
-            return warn_ignored(
-                await _catalog_response(
-                    self._client, helper_type, category, catalog=catalog
-                ),
-                {
-                    "describe": describe,
-                    "menu_choice": menu_choice,
-                    "helper_id": helper_id,
-                },
+            found = await _catalog_response(
+                self._client, helper_type, category, catalog=catalog
             )
+            given = {
+                "describe": describe,
+                "menu_choice": menu_choice,
+                "helper_id": helper_id,
+                **_paging(limit, offset),
+            }
+            warn_ignored(
+                found,
+                [name for name, value in given.items() if value],
+                "catalog=True lists what can be set up, not what is configured",
+            )
+            return found
         if describe or menu_choice is not None or helper_id is not None:
-            return await describe_helper_response(
+            described = await describe_helper_response(
                 self._client, helper_type, menu_choice, helper_id, describe=describe
             )
-        # All-types mode: one merged component listing across every helper type.
-        # No legacy equivalent exists (no single WS command enumerates all
-        # types), so it is component-only — see ``_list_all_helpers``.
-        if helper_type == "all":
-            return _paginate_helpers_response(
-                await self._list_all_helpers(), offset, limit
+            warn_ignored(
+                described,
+                [name for name, value in _paging(limit, offset).items() if value],
+                "describe returns one form, not a list",
             )
-
-        # Flow-based helper types have no ``{type}/list`` command, so only the
-        # component's ``helpers_list`` can enumerate them: they are served
-        # exclusively through the component path (never the legacy body, never a
-        # silent empty). Storage/collection types keep the legacy fallback.
-        is_flow = helper_type not in SIMPLE_HELPER_TYPES
-
+            return described
         try:
-            # Prefer the custom component's in-process listing when it advertises
-            # the capability: one WS round-trip that joins the entity registry, so
-            # each record carries the current entity_id + display name (the #1794
-            # stale-id fix, shipped additively) instead of only the storage id.
-            # Fall back cleanly for storage types when the component is absent,
-            # downlevel, or errors — the taxonomy lives in
-            # ``_list_helpers_via_component``.
-            # Inside the ``try`` so an error the fallback re-raises reaches the
-            # structured-error handler below.
-            caps = await get_component_caps(self._client)
-            if component_supports(caps, "helpers_list"):
-                component_response = await self._list_helpers_via_component(
-                    helper_type, is_flow=is_flow
-                )
-                if component_response is not None:
-                    return _paginate_helpers_response(component_response, offset, limit)
-            if is_flow:
-                # No usable component path and the legacy body cannot serve flow
-                # helpers: hard error rather than an empty or misleading list.
-                _raise_flow_requires_component(helper_type)
-            return _paginate_helpers_response(
-                await self._legacy_helper_list(helper_type), offset, limit
+            helpers, warnings = await helper_records(self._client, helper_type)
+            return helpers_response(
+                helper_type, helpers, warnings, offset=offset, limit=limit or 100
             )
         except ToolError:
             raise
@@ -286,239 +231,11 @@ class HelperConfigTools:
                 context={"helper_type": helper_type},
                 suggestions=[
                     "Check Home Assistant connection",
-                    "Verify WebSocket connection is active",
-                    "Use ha_search(domain_filter='input_*') as alternative",
                 ],
             )
             return (
                 None  # exception_to_structured_error always raises; explicit for CodeQL
             )
-
-    async def _list_helpers_via_component(
-        self, helper_type: str, *, is_flow: bool
-    ) -> dict[str, Any] | None:
-        """Serve ha_config_list_helpers from the component; ``None`` ⇒ legacy.
-
-        Error taxonomy (component_api design § 4), with a flow-helper override
-        (a flow type has no legacy path, so any component failure is fatal):
-
-        - ``unknown_command`` (the cached positive caps went stale after a
-          component downgrade): invalidate the caps. For a storage type, return
-          ``None`` so the caller falls through to the byte-identical legacy
-          body, **silently**. For a flow type, raise the component-required
-          error.
-        - any other ``HomeAssistantCommandError`` (a component handler bug) or a
-          ``HomeAssistantCommandTimeout`` (the component WS list timed out):
-          for a storage type, serve the correct result from the legacy WS list,
-          append a ``warnings[]`` entry, and ``log.warning``. For a flow type,
-          raise the component-required error — no legacy fallback exists.
-        - ``HomeAssistantConnectionError`` (pooled-WS drop or a failed (re)connect
-          in ``get_websocket_client()``) or ``HomeAssistantAuthError`` (token rejected):
-          for a storage type, the legacy ``{helper_type}/list`` body is attempted,
-          with a ``warnings[]`` entry + ``log.warning``. It rides the
-          ``send_websocket_message`` bridge over the SAME pooled connection
-          (``WebSocketManager`` keys one client per url/token/verify_ssl), so it
-          recovers a component-side fault but not a dead socket — there the bridge
-          raises in turn (#1947) and the failure surfaces instead of being served
-          as a short list. For a flow type — which has no legacy body — the
-          transport failure re-raises to the tool's structured-error handler.
-
-        On a successful response the type must also be in the component's
-        ``covered_types`` (see :func:`_component_covers`): a type the response
-        could not authoritatively enumerate (``tag``, or any type on an older
-        component with no ``covered_types``) is handled like a component miss —
-        storage falls back to legacy silently, flow raises.
-        """
-        try:
-            raw = await self._send_component_helpers_list(helper_type, is_flow=is_flow)
-        except (HomeAssistantCommandError, HomeAssistantCommandTimeout) as exc:
-            unknown = is_unknown_command(exc)
-            if unknown:
-                invalidate_caps(self._client)
-            if is_flow:
-                logger.warning(
-                    "ha_mcp_tools/helpers_list failed for flow type %r: %r",
-                    helper_type,
-                    exc,
-                )
-                _raise_flow_requires_component(helper_type)
-            if unknown:
-                return None
-            legacy = await self._legacy_helper_list(helper_type)
-            legacy.setdefault("warnings", []).append(
-                f"component helpers_list path failed ({exc}); served via legacy path"
-            )
-            logger.warning(
-                "ha_mcp_tools/helpers_list failed; fell back to legacy: %r", exc
-            )
-            return legacy
-        except Exception as exc:
-            # Transport/establishment failure — a pooled-WS drop or a failed
-            # (re)connect (HomeAssistantConnectionError), a rejected token
-            # (HomeAssistantAuthError) or any other error. A storage type still
-            # attempts the legacy
-            # `{helper_type}/list` body: it rides the same pooled connection, so it
-            # recovers a component-side fault but not a dead socket, where the
-            # bridge raises in turn (#1947). A flow type has NO legacy body, so its
-            # transport failure re-raises to the tool's structured-error handler.
-            if is_flow:
-                raise
-            legacy = await self._legacy_helper_list(helper_type)
-            legacy.setdefault("warnings", []).append(
-                f"component helpers_list connection error ({exc}); "
-                "served via legacy path"
-            )
-            logger.warning(
-                "ha_mcp_tools/helpers_list connection error; fell back to legacy: %r",
-                exc,
-            )
-            return legacy
-        result = raw.get("result") or {}
-        if not _component_covers(result, helper_type):
-            # The component did not authoritatively enumerate this type (person
-            # and tag, whose <type>/list adds more than the stored items; or an
-            # older component sent no covered_types). Don't trust a partial/empty list: storage
-            # types fall back to the legacy path silently; a flow type raises,
-            # naming the failed loader read when the component reports one, else
-            # the component-required error, rather than emptying out.
-            if is_flow:
-                raise_if_helper_flows_degraded(result, [helper_type])
-                _raise_flow_requires_component(helper_type)
-            return None
-        return _shape_component_helpers_response(helper_type, result)
-
-    async def _send_component_helpers_list(
-        self, helper_type: str, *, is_flow: bool
-    ) -> dict[str, Any]:
-        """Send one ``ha_mcp_tools/helpers_list`` command over the per-client WS.
-
-        Requests only the single ``helper_type`` and sets
-        ``include_flow_helpers`` to match its universe — ``True`` for a
-        flow-based type (so the component returns its config-entry-backed
-        record), ``False`` for a storage/collection type.
-        """
-        ws = await get_websocket_client(
-            url=self._client.base_url,
-            token=self._client.token,
-            verify_ssl=getattr(self._client, "verify_ssl", None),
-        )
-        return await ws.send_command(
-            "ha_mcp_tools/helpers_list",
-            helper_types=[helper_type],
-            include_flow_helpers=is_flow,
-        )
-
-    async def _legacy_helper_list(self, helper_type: str) -> dict[str, Any]:
-        """A storage type's helpers from Core's ``{helper_type}/list``: the
-        listing without the component, and the fallback when the component's
-        listing fails (``_list_helpers_via_component``).
-
-        It flattens and joins the entity registry (issue #1945), so a renamed
-        helper carries its current entity_id/name; on the fallback the caller
-        also appends a ``warnings[]`` entry flagging that the component path was
-        used.
-        """
-        result = await self._client.send_websocket_message(
-            {"type": f"{helper_type}/list"}
-        )
-        if not result.get("success"):
-            raise_tool_error(
-                create_error_response(
-                    ErrorCode.SERVICE_CALL_FAILED,
-                    f"Failed to list helpers: {result.get('error', 'Unknown error')}",
-                    context={"helper_type": helper_type},
-                )
-            )
-        # Flatten: person/list returns {"storage": [...],
-        # "config": [...]} rather than a flat list, so a raw result["result"]
-        # would be a dict here — breaking count, the pagination slice and the
-        # all-types merge, which all expect a list of records.
-        items = _flatten_helper_list_result(result)
-        # Join the entity registry (issue #1945): without it a renamed helper
-        # keeps its stale storage id/name (#1794).
-        enrich_warnings = await _enrich_helpers_with_current_registry(
-            self._client, helper_type, items
-        )
-        response: dict[str, Any] = {
-            "success": True,
-            "helper_type": helper_type,
-            "count": len(items),
-            "helpers": items,
-            "message": f"Found {len(items)} {helper_type} helper(s)",
-        }
-        if enrich_warnings:
-            response["warnings"] = enrich_warnings
-        return response
-
-    async def _list_all_helpers(self) -> dict[str, Any]:
-        """Serve ``helper_type="all"``: one merged component listing, or a hard error.
-
-        All-types mode has no legacy equivalent, so it is component-only
-        (mirroring the flow-helper precedent). When the component advertises
-        ``helpers_list`` it serves the merged listing; otherwise — or if the
-        component call fails — this raises COMPONENT_NOT_INSTALLED via
-        :func:`_raise_all_requires_component` rather than returning an empty list.
-        A raw transport failure (e.g. the WS cannot connect right after an HA
-        restart) becomes the structured error the rest of the tool uses — never
-        an unclassified exception.
-        """
-        response: dict[str, Any] | None = None
-        try:
-            caps = await get_component_caps(self._client)
-            if component_supports(caps, "helpers_list"):
-                response = await self._all_helpers_via_component()
-        except ToolError:
-            raise
-        except Exception as e:  # noqa: BLE001
-            exception_to_structured_error(
-                e,
-                context={"helper_type": "all"},
-                suggestions=[
-                    "Home Assistant may be restarting or unreachable — retry shortly",
-                ],
-            )
-        if response is None:
-            _raise_all_requires_component()
-        return response
-
-    async def _all_helpers_via_component(self) -> dict[str, Any] | None:
-        """Serve all-types from the component; ``None`` ⇒ raise component-required.
-
-        There is no legacy all-types path, so — unlike single-type storage
-        listing — a failed component command resolves to the same hard error the
-        caller raises (mirroring the flow-helper taxonomy); a listing that misses
-        a helper flow Core lists raises in ``shape_all_helpers_response``.
-        ``unknown_command`` additionally invalidates the now-stale positive caps.
-        """
-        try:
-            raw = await self._send_component_all_helpers()
-        except (HomeAssistantCommandError, HomeAssistantCommandTimeout) as exc:
-            if is_unknown_command(exc):
-                invalidate_caps(self._client)
-            logger.warning("ha_mcp_tools/helpers_list (all) failed: %r", exc)
-            return None
-        return await shape_all_helpers_response(
-            raw.get("result") or {},
-            self._legacy_helper_list,
-            flow_types=await helper_flow_types(self._client, refresh=True),
-        )
-
-    async def _send_component_all_helpers(self) -> dict[str, Any]:
-        """Send one all-types ``ha_mcp_tools/helpers_list`` command (no type filter).
-
-        Omitting ``helper_types`` makes the component return every storage +
-        flow helper it can enumerate in a single round-trip
-        (``type_filter=None`` component-side).
-        """
-        ws = await get_websocket_client(
-            url=self._client.base_url,
-            token=self._client.token,
-            verify_ssl=getattr(self._client, "verify_ssl", None),
-        )
-        return await ws.send_command(
-            "ha_mcp_tools/helpers_list",
-            include_flow_helpers=True,
-        )
 
     @tool(
         name="ha_config_set_helper",
@@ -536,13 +253,16 @@ class HelperConfigTools:
         # Any other flow call can save, since Core runs the step when a flow
         # opens and on a re-read; an abort cannot.
         skip_fn=lambda kw: bool(kw.get("abort")),
+        id_resolver=flow_helper_entry_target,
     )
     @log_tool_usage
     async def ha_config_set_helper(
         self,
         helper_type: Annotated[
-            StorageHelperType | Literal["config_subentry"] | str,
-            Field(description="Type of helper to create or update."),
+            str,
+            Field(
+                description="A type from ha_config_list_helpers('all', catalog=True), or 'config_subentry'."
+            ),
         ],
         name: Annotated[
             str | None,
@@ -566,8 +286,8 @@ class HelperConfigTools:
                 description=(
                     "The helper's storage id ('my_button'), not the name of its "
                     "entity, or its full entity_id ('input_button.my_button'); "
-                    "for a FLOW helper its config entry id. Omit to create a "
-                    "new helper."
+                    "for a FLOW helper its config entry id or the entity_id of "
+                    "one of its entities. Omit to create a new helper."
                 ),
                 default=None,
             ),
@@ -605,7 +325,7 @@ class HelperConfigTools:
         icon: Annotated[
             str | None,
             Field(
-                description="Material Design Icon (e.g., 'mdi:bell'); '' or ' ' clears it, except a zone's stored icon, which Home Assistant keeps on update as the zone dialog does: it can be changed but not removed. A storage helper's icon goes into its stored config when Home Assistant's schema for the type has an icon field, as the helper's own dialog stores it, and the entity registry is left alone; otherwise (person, tag, or another type without the ha_mcp_tools component) it goes into the entity registry. An icon override in the entity registry is set or cleared with ha_set_entity. Restoring a storage helper's automatic backup also puts back its registry icon, unless the backup predates registry icons being recorded; a flow helper's backup holds no icon, so its restore does not set one",
+                description="Material Design Icon (e.g., 'mdi:bell'); '' or ' ' clears it. A storage helper's icon goes into its stored config when Home Assistant's schema for the type has an icon field, as the helper's own dialog stores it, and the entity registry is left alone; otherwise (person, tag, or another type without the ha_mcp_tools component) it goes into the entity registry. An icon override in the entity registry is set or cleared with ha_set_entity. Restoring a storage helper's automatic backup also puts back its registry icon, unless the backup predates registry icons being recorded; a flow helper's backup holds no icon, so its restore does not set one",
                 default=None,
             ),
         ] = None,
@@ -710,15 +430,13 @@ class HelperConfigTools:
         MUST call ha_get_skill_guide OR refer to your locally installed skills first.
         ``helper-selection.md`` ships under ``skill_content`` by default.
 
-        SIMPLE types, written in one call: input_boolean, input_button,
-        input_select, input_number, input_text, input_datetime, counter, timer, schedule,
-        zone, person, tag.
+        SIMPLE types use a storage collection and are written in one call.
 
         FLOW types: every helper flow Home Assistant lists, read from it at
         call time — template, group, utility_meter, derivative, min_max,
         threshold, integration, statistics, trend, ... and custom helper
         integrations. Creating one runs its config flow; `helper_id` (the
-        config entry id) runs its options flow instead.
+        config entry id, or an entity_id of the helper) runs its options flow instead.
         Do not create `otp` here although Home Assistant lists it: the user sets
         it up in the HA UI, since its secret is a credential they enroll in an
         authenticator app.
@@ -733,7 +451,7 @@ class HelperConfigTools:
         Assistant's selector, label and help text (`suggested_value` on an
         edit; `option_labels` / `field_labels` on a translated select or
         object selector); a menu lists menu_options. Answer with flow_id and
-        config (a form) or menu_choice (a menu); flow_id alone returns the step
+        config (a form) or menu_choice (a menu); without either it returns the step
         again, and flow_id with abort=True ends the flow.
         Without flow_id a new flow starts: menu_choice answers its opening
         menu and config the form after it, so a one-form helper is created or
@@ -748,6 +466,7 @@ class HelperConfigTools:
         retrying.
 
         WHEN NOT TO USE:
+        - A zone: ha_set_zone.
         - An integration that is not a helper: ha_set_integration.
         - Removing a helper: ha_remove_helpers_integrations.
         - Renaming a flow helper's entity, or its registry settings alone:
@@ -801,7 +520,7 @@ class HelperConfigTools:
                 "abort": abort or None,
             }
             async with _core_schema_context(self._client, helper_type, action):
-                if helper_type not in SIMPLE_HELPER_TYPES:
+                if helper_type not in await storage_helper_types(self._client):
                     return await _handle_flow_helper(
                         self._client,
                         helper_type,
@@ -913,7 +632,7 @@ async def _catalog_response(
     client: Any, helper_type: str, category: str | None, *, catalog: bool
 ) -> dict[str, Any]:
     if not catalog:
-        refuse_category_without_catalog()
+        refuse_without_catalog("category")
     try:
         catalog_response = await helper_catalog(client, helper_type, category)
     except ToolError:
@@ -930,5 +649,5 @@ def register_config_helper_tools(mcp: Any, client: Any, **kwargs: Any) -> None:
     from ..transforms.component_helpers import ComponentHelperSchemaTransform
 
     register_tool_methods(mcp, HelperConfigTools(client))
-    # Advertises Core's helper fields when the component serves helper writes.
+    # Shows Core's helper fields when the component serves helper writes.
     mcp.add_transform(ComponentHelperSchemaTransform(client))

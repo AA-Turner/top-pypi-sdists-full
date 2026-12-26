@@ -542,6 +542,11 @@ def test_start_hints_cover_status_results_and_stop(tmp_path, monkeypatch):
 
 
 def test_start_marks_run_stopped_when_background_launch_fails(tmp_path, monkeypatch):
+	monkeypatch.setattr(
+		"boss_agent_cli.crawler.service.uuid",
+		types.SimpleNamespace(uuid4=lambda: types.SimpleNamespace(hex="a1b2c3d4e5f6")),
+	)
+
 	def _fail(data_dir, run_id, **kwargs):
 		raise OSError("no such executable")
 
@@ -2305,6 +2310,7 @@ def test_export_directory_blocked_by_a_file_returns_local_io_error(tmp_path, mon
 	error = _envelope(result)["error"]
 	assert error["code"] == "LOCAL_IO_ERROR"
 	assert error["recoverable"] is False
-	assert str(output_dir) in error["message"]
+	assert str(output_dir.parent) in error["message"]
+	assert "FileExistsError" in error["message"]
 	with CacheStore(tmp_path / "cache" / "boss_agent.db") as cache:
 		assert cache.get_crawl_run(run_id)["status"] == "stopped"

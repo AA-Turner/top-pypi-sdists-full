@@ -44,7 +44,7 @@ CAPTION_MATCH = rc(
     DOTALL | VERBOSE,
 ).match
 T = TypeVar('T')
-FIND_ROWS = rc(rb'\|-(.*)').finditer
+FIND_ROWS = rc(rb'\R[\t \0]*+\|-(.*)').finditer
 
 
 HEAD_DIGITS = rc(rb'\s*+\d+').match
@@ -605,7 +605,7 @@ def _row_separator_increase(shadow: bytearray, pos: int) -> int:
     # pyrefly: ignore[missing-attribute]
     ncl = FIRST_NON_CAPTION_LINE(shadow, pos).start()
     lsp = _lstrip_increase(shadow, ncl)
-    while shadow[lsp : lsp + 2] == b'|-':  # type: ignore
+    while shadow[lsp : lsp + 2] == b'|-':
         # We are on a row separator line.
         pos = FIRST_LINEBREAK(shadow, lsp + 2).start()
         # pyrefly: ignore[missing-attribute]

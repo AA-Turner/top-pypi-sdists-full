@@ -469,6 +469,23 @@ end if; end process; end;
     EXPECT_LT(process.assignments[2].span.end.offset, process.assignments[3].span.start.offset);
 }
 
+TEST(VHDLParserTest, PreservesArchitectureSharedVariables) {
+    const auto parsed = vhdl::Parser::parse(R"(
+entity p is end;
+architecture rtl of p is
+    type words is array (0 to 1) of bit;
+    shared variable First, Second : words := (others => '0');
+begin end;
+)");
+    ASSERT_FALSE(parsed.hasErrors());
+    const auto& variables = parsed.syntax.architectures.front().sharedVariables;
+    ASSERT_EQ(variables.size(), 1);
+    ASSERT_EQ(variables.front().names.size(), 2);
+    EXPECT_EQ(variables.front().names.front().canonical, "first");
+    EXPECT_EQ(variables.front().type.name.canonical, "words");
+    EXPECT_TRUE(variables.front().initializer);
+}
+
 TEST(VHDLParserTest, RejectsUnsupportedProcessDeclarations) {
     for (const auto* declaration : {"shared variable v : bit;", "file v : text;"}) {
         const std::string source = std::string("entity p is end; architecture rtl of p is begin "
@@ -728,6 +745,21 @@ TEST(VHDLParserTest, RejectsMalformedConditionalGenerates) {
     }
 }
 
+TEST(VHDLParserTest, RejectsUnsupportedAndMalformedBlocks) {
+    for (const auto& [body, message] : {
+        std::pair{"region: block (true) begin end block;", "guarded block statements"},
+        std::pair{"region: block is generic (width : positive); begin end block;", "block generic and port clauses"},
+        std::pair{"region: block port (value : in bit); begin end block;", "block generic and port clauses"},
+        std::pair{"region: block end block;", "expected keyword 'begin'"},
+        std::pair{"region: block begin end block other;", "block end name mismatch"}}) {
+        SCOPED_TRACE(body);
+        const auto parsed = vhdl::Parser::parse(std::string("entity top is end; architecture rtl of top is begin ") +
+            body + " end;");
+        ASSERT_TRUE(parsed.hasErrors());
+        EXPECT_NE(parsed.diagnostics.front().message.find(message), std::string::npos);
+    }
+}
+
 TEST(VHDLParserTest, PreservesGenerateLocalDeclarations) {
     const auto parsed = vhdl::Parser::parse(R"(
 entity top is end;
@@ -820,21 +852,30 @@ end;
     EXPECT_EQ(parsed.syntax.architectures.front().generates.front().enumerationTypes.size(), 1u);
 }
 
-TEST(VHDLParserTest, PreservesNestedRecordSensitivityPaths) {
+TEST(VHDLParserTest, PreservesSensitivitySelectorsInOrder) {
     const auto parsed = vhdl::Parser::parse(R"(
 entity top is end; architecture rtl of top is begin
-process(packet.inner.data, packet.flag) begin y <= packet.inner.data; end process;
-process(clk, packet.inner.data) begin if rising_edge(clk) then q <= d; end if; y <= packet.inner.data; end process;
+process(packet(3).inner.data(2 downto 1), packet(1).flag) begin y <= d; end process;
+process(clk, packet.inner.data(2)) begin if rising_edge(clk) then q <= d; end if; y <= d; end process;
 end;
 )");
     ASSERT_FALSE(parsed.hasErrors());
     const auto& processes = parsed.syntax.architectures.front().processes;
     ASSERT_EQ(processes.size(), 2u);
-    EXPECT_EQ(processes[0].sensitivityList[0].canonical, "packet");
-    ASSERT_EQ(processes[0].sensitivityFields[0].size(), 2u);
-    EXPECT_EQ(processes[0].sensitivityFields[0][1].canonical, "data");
-    EXPECT_TRUE(processes[1].sensitivityFields[0].empty());
-    EXPECT_EQ(processes[1].sensitivityFields[1].size(), 2u);
+    ASSERT_EQ(processes[0].sensitivityList.size(), 2u);
+    const auto& entry = processes[0].sensitivityList[0];
+    EXPECT_EQ(entry.name.canonical, "packet");
+    ASSERT_EQ(entry.selectors.size(), 4u);
+    EXPECT_EQ(entry.selectors[0]->kind, vhdl::Expression::Kind::IntegerLiteral);
+    EXPECT_EQ(entry.selectors[0]->text, "3");
+    EXPECT_EQ(entry.selectors[1]->canonical, "inner");
+    EXPECT_EQ(entry.selectors[2]->canonical, "data");
+    EXPECT_EQ(entry.selectors[3]->kind, vhdl::Expression::Kind::Range);
+    EXPECT_EQ(entry.selectors[3]->text, "downto");
+    ASSERT_EQ(processes[1].sensitivityList.size(), 2u);
+    EXPECT_TRUE(processes[1].sensitivityList[0].selectors.empty());
+    ASSERT_EQ(processes[1].sensitivityList[1].selectors.size(), 3u);
+    EXPECT_EQ(processes[1].sensitivityList[1].selectors.back()->text, "2");
 }
 
 TEST(VHDLParserTest, DiagnosticExclusionRequiresSynthesisMode) {

@@ -77,27 +77,29 @@ extern "C"
  * Anchoring at a fixed error rate rather than a fixed Es/N0 asks "does the
  * receiver meet its bound" at the same place on the curve for every
  * constellation (per-M, 6.8 / 10.3 / 15.7 dB for BPSK / QPSK / 8PSK). */
-#define BER_TARGET_SER 1e-3
+#define DP_BER_TARGET_SER 1e-3
 
 /** @brief Default error target: ~7% relative standard error (`1/sqrt(r)`). */
-#define BER_TARGET_ERRORS 200u
+#define DP_BER_TARGET_ERRORS 200u
 
 /** @brief Default two-sided confidence level. */
-#define BER_CONF 0.99
+#define DP_BER_CONF 0.99
 
 /** @brief Default lag search half-width, symbols. Generous on purpose: group
  * delay varies a lot with pulse shape and front end (RRC on the complex path
  * needed -34), and a clipped search reported SER 0.48 on a perfect receiver. */
-#define BER_LAG_SPAN 200
+#define DP_BER_LAG_SPAN 200
 
 /** @brief Default marker length when aligning on a stretch of truth. */
-#define BER_SYNC_SYMS 256u
+#define DP_BER_SYNC_SYMS 256u
 
-/** @brief Default whole-search false-alarm probability for the align gate. */
-#define BER_SYNC_PFA 1e-6
+/** @brief False-alarm probability of the meter's checks: the whole search of
+ *  the align gate by default, and a report's "beats theory" verdict. One
+ *  budget, so that neither is the weaker. */
+#define DP_BER_SYNC_PFA 1e-6
 
 /** @brief Largest lag search the fixed-size scratch supports. */
-#define BER_MAX_LAGS 2048
+#define DP_BER_MAX_LAGS 2048
 
   /* ── records ──────────────────────────────────────────────────────────── */
 
@@ -120,7 +122,28 @@ extern "C"
     double conf;    /**< Confidence level used.                           */
     size_t errors;  /**< `r`.                                             */
     size_t symbols; /**< `N` (or bits, for a BER).                        */
-  } ber_interval_t;
+  } dp_ber_interval_t;
+
+  /** @brief Why an alignment was refused: dp_ber_align_t's @c refusal, and
+   * by name in Python, `BerMeter.align_refusal`. */
+  /* SSOT: enum=ber_align_refusal */
+  enum
+  {
+    DP_BER_REFUSAL_UNTRIED      = 0, /**< Nothing was aligned yet.          */
+    DP_BER_REFUSAL_NONE         = 1, /**< Not refused: aligned.             */
+    DP_BER_REFUSAL_TOO_SHORT    = 2, /**< Too little to judge a peak by:
+                                          symbols, marker or lags.       */
+    DP_BER_REFUSAL_NOT_DETECTED = 3, /**< The marker did not stand out: a
+                                          longer one, or more Es/N0.     */
+    DP_BER_REFUSAL_AT_EDGE      = 4, /**< The peak is on an end of the
+                                          search: a wider @c lag_span.   */
+    DP_BER_REFUSAL_AMBIGUOUS    = 5, /**< Another lag is within 3 dB: a
+                                          marker that repeats itself.    */
+    DP_BER_REFUSAL_NO_MARKER    = 6, /**< measure() found no stretch of the
+                                          truth that can fix a place.    */
+    DP_BER_REFUSAL_WRONG_TRUTH  = 7, /**< No truth is installed, or not the
+                                          one the alignment came from.   */
+  };
 
   /** @brief Where the recovered stream sits against truth, and how sure. */
   typedef struct
@@ -135,7 +158,25 @@ extern "C"
     size_t slips;       /**< Occurrences whose phase disagreed: slips.    */
     int    saturated;   /**< Peak on a search edge: lag_span too small.   */
     int    ok;          /**< Detected, unambiguous, unsaturated.          */
-  } ber_align_t;
+    int    refusal;     /**< Why not, a DP_BER_REFUSAL_* value.           */
+  } dp_ber_align_t;
+
+  /** @brief Es/N0 lost against the coherent bound, with its interval. */
+  typedef struct
+  {
+    double loss_db; /**< At the point estimate; NAN with no errors.       */
+    double lo;      /**< At the rate's lower limit; NAN with no errors.   */
+    double hi;      /**< At the rate's upper limit: the most lost.        */
+  } dp_ber_loss_t;
+
+  /** @brief When a link locked, and whether it then stayed locked. */
+  typedef struct
+  {
+    int64_t at;           /**< Index every flag is sustained from, or -1. */
+    size_t  which;        /**< The flag that decided @c at.               */
+    size_t  changes;      /**< Changes of any flag after @c at.           */
+    int64_t first_change; /**< Index of the first of them, or -1.         */
+  } dp_ber_lock_window_t;
 
   /* ── free functions: theory and windows ───────────────────────────────── */
 
@@ -143,6 +184,12 @@ extern "C"
    * @brief Gaussian tail `Q(x) = P(N(0,1) > x)`.
    * @param x  Threshold in standard deviations; any real value.
    * @return `0.5 * erfc(x / sqrt(2))`, between 0 and 1.
+   * @code
+   * >>> from doppler.ber import ber_qfunc
+   * >>> ber_qfunc(0.0), round(ber_qfunc(1.959964), 4)
+   * (0.5, 0.025)
+   *
+   * @endcode
    */
   double dp_ber_qfunc (double x);
 
@@ -213,6 +260,31 @@ extern "C"
    * 1e-3)` is 6.79 dB, the BPSK SER=1e-3 anchor.
    */
   double dp_ber_esn0_db_for_ser (int m, double ser);
+
+  /**
+   * @brief Implementation loss: the dB a receiver gives away against theory.
+   *
+   * `esn0_db - dp_ber_esn0_db_for_ser(m, ser)`: how much less Es/N0 the
+   * coherent bound needs for the rate measured. Positive is a loss. A loss
+   * in dB is comparable across constellations and operating points; a ratio
+   * of rates is not. BerMeter.loss() gives the same with its interval.
+   *
+   * @param m        Constellation order: 2, 4 or 8.
+   * @param esn0_db  Matched-filter Es/N0 of the measurement, dB.
+   * @param ser      Measured SYMBOL error rate. For BPSK it is the bit error
+   *                 rate too.
+   * @return The loss in dB, or NAN wherever dp_ber_esn0_db_for_ser() is: a
+   *         rate of 0 is not a loss of 0 dB, it is no measurement of one.
+   * @code
+   * >>> from doppler.ber import ber_loss_db, ber_theory_ser
+   * >>> round(ber_loss_db(4, 10.0, ber_theory_ser(4, 10 ** 0.9)), 6)
+   * 1.0
+   * >>> ber_loss_db(4, 10.0, 0.0)
+   * nan
+   *
+   * @endcode
+   */
+  double dp_ber_loss_db (int m, double esn0_db, double ser);
 
   /**
    * @brief EVM (dB) of an M-PSK constellation at a UNIFORMLY RANDOM rotation.
@@ -370,6 +442,49 @@ extern "C"
                            size_t limit, size_t *which);
 
   /**
+   * @brief When a link locked, and whether it stayed locked, in one call.
+   *
+   * dp_ber_lock_all() over a table of flags, then dp_ber_lock_transitions()
+   * of each flag from the window's start. Score from @c at; @c changes
+   * above 0 means the lock did not hold through the record.
+   *
+   * @param flags      The flags one after another, @p flags_len /
+   *                   @p n_flags entries each, nonzero = up. In Python, a
+   *                   2-D array with one row a flag, and its row count as
+   *                   @p n_flags.
+   * @param flags_len  Entries in all.
+   * @param n_flags    How many flags; 0 selects 1.
+   * @param limit      The last index the window may open at; 0 selects the
+   *                   whole record.
+   * @param sustain    Indices up in a row that open a sustained run; 0
+   *                   selects 200, as dp_ber_lock_symbol().
+   * @param min_frac   Fraction of the rest that must stay up; <= 0 selects
+   *                   0.9, as dp_ber_lock_symbol().
+   * @return The window. When the link did not lock, @c at is -1, @c which
+   *         is the first flag that never sustained or was late, and there
+   *         are no changes to count. A length that is not a whole number of
+   *         flags is refused the same way.
+   * @code
+   * >>> import numpy as np
+   * >>> from doppler.ber import ber_lock_window
+   * >>> flags = np.zeros((2, 1000), np.uint8)
+   * >>> flags[0, 100:] = 1                  # timing, up from 100
+   * >>> flags[1, 300:] = 1                  # carrier, up from 300
+   * >>> flags[1, 600:610] = 0               # and lost for ten symbols
+   * >>> w = ber_lock_window(flags, n_flags=2)
+   * >>> w.at, w.which, w.changes, w.first_change
+   * (300, 1, 2, 600)
+   * >>> ber_lock_window(flags, n_flags=2, limit=250).at
+   * -1
+   *
+   * @endcode
+   */
+  dp_ber_lock_window_t dp_ber_lock_window (const uint8_t *flags,
+                                           size_t flags_len, size_t n_flags,
+                                           size_t limit, size_t sustain,
+                                           double min_frac);
+
+  /**
    * @brief How often a lock flag changes after a point, and where it first
    *        does.
    *
@@ -480,7 +595,7 @@ extern "C"
                              int64_t carrier_lock);
 
   /**
-   * @brief Exact confidence interval for a run stopped on an ERROR count.
+   * @brief Confidence interval for a run stopped on an ERROR count.
    *
    * Both quantiles come from doppler's own inverse regularized incomplete gamma
    * rather than a second copy of one: `det_threshold_noncoherent(q, r)` returns
@@ -491,20 +606,35 @@ extern "C"
    * small error counts where a Wald interval is worst. Verified bit-identical
    * to SciPy's `chi2.ppf` at r = 1, 2, 20, 200 and 1000.
    *
-   * With `r = 0` there is no point estimate, but the exact one-sided upper
-   * limit `-ln(alpha)/N` still holds and is returned — the honest way to report
+   * With `r = 0` there is no point estimate, but the one-sided upper limit
+   * `-ln(alpha)/N` still holds and is returned — the honest way to report
    * "no errors in N symbols".
+   *
+   * The Gamma law is exact as errors become rare. Where they are not, as in a
+   * handful of frames, the interval is wider than it need be, and its upper
+   * limit is held at 1, which no rate exceeds (doppler#4120). For a rate over
+   * a FIXED number of trials use dp_det_rate_interval() instead.
    *
    * @param errors   Errors counted, r.
    * @param symbols  Trials counted, N (symbols, or bits for a BER).
    * @param conf     Two-sided confidence level in (0, 1); anything else
-   *                 selects #BER_CONF (0.99).
+   *                 selects #DP_BER_CONF (0.99).
    * @return The interval.  `p_hat` is `(r-1)/(N-1)` for r >= 2 and the naive
    *         `r/N` at r = 1; at r = 0 it is 0 with `lo` 0 and `hi` the
-   *         one-sided limit; with N = 0 it is NAN, `lo` 0 and `hi`/`rel`
-   *         infinite.  `rel` is `1/sqrt(r)` (infinite at r = 0).
+   *         one-sided limit; with N = 0 it is NAN, `lo` 0, `hi` 1 and `rel`
+   *         infinite.  `rel` is `1/sqrt(r)` (infinite at r = 0).  No limit
+   *         is above 1.
+   * @code
+   * >>> from doppler.ber import ber_confidence
+   * >>> r = ber_confidence(200, 100_000)
+   * >>> round(r.p_hat, 5), round(r.lo, 5), round(r.hi, 5)
+   * (0.00199, 0.00165, 0.00238)
+   * >>> ber_confidence(1, 3).hi
+   * 1.0
+   *
+   * @endcode
    */
-  ber_interval_t dp_ber_confidence (size_t errors, size_t symbols, double conf);
+  dp_ber_interval_t dp_ber_confidence (size_t errors, size_t symbols, double conf);
 
 #ifdef __cplusplus
 }

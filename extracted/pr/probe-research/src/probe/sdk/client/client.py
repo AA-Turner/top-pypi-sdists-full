@@ -415,7 +415,7 @@ class Client(
         of a replay, never of this first attempt: the transport does not
         re-send a write that may have landed, and a daemon retry's
         Idempotency-Key replays the stored answer, not a 409. Queued, a
-        duplicate `edge add` or a second genealogy parent drained as delivered
+        duplicate `lineage add` or a second genealogy parent drained as delivered
         and the CLI printed `null`, exit 0.
 
         A write that fails and falls back to the outbox (or is lost with it)

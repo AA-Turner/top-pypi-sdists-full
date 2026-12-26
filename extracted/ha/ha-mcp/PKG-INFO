@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: ha-mcp
-Version: 9.5.0
+Version: 10.0.0
 Summary: Configure and automate Home Assistant with Claude, ChatGPT, and other AI assistants.
 Keywords: mcp,home-assistant,ai,automation,smart-home
 Author: Julien
@@ -17,6 +17,7 @@ Requires-Dist: anyio>=4.10
 Requires-Dist: authlib>=1.9.5
 Requires-Dist: certifi>=2026.10.19
 Requires-Dist: cyclopts>=4.0.0
+Requires-Dist: email-validator>=2.0.0
 Requires-Dist: exceptiongroup>=1.2.2
 Requires-Dist: griffelib>=2.0.0
 Requires-Dist: httpx2>=2.10.0
@@ -43,55 +44,15 @@ Requires-Dist: typing-inspection>=0.4.1
 Requires-Dist: uncalled-for>=0.6.3
 Requires-Dist: uvicorn>=0.35 ; sys_platform != 'emscripten'
 Requires-Dist: watchfiles>=1.0.0
-Requires-Dist: httpx[socks]>=0.28.1,<0.29
-Requires-Dist: pydantic[email]>=2.13.4,<3
-Requires-Dist: python-dotenv>=1.2.4,<2
-Requires-Dist: truststore>=0.10.4,<0.11
-Requires-Dist: ulid-transform>=2.2.9,<3
-Requires-Dist: cryptography>=48.0.0,<51
+Requires-Dist: httpx[socks]>=0.28.1
+Requires-Dist: pydantic>=2.13.4
+Requires-Dist: python-dotenv>=1.2.4
+Requires-Dist: truststore>=0.10.4
+Requires-Dist: ulid-transform>=2.2.9
+Requires-Dist: cryptography>=48.0.0
 Requires-Dist: pydantic-monty==0.0.18
 Requires-Dist: tzdata>=2024.1
 Requires-Dist: packaging>=24.0
-Requires-Dist: annotated-types<=0.8.0
-Requires-Dist: authlib<=1.9.11
-Requires-Dist: cachetools<=7.3.6
-Requires-Dist: certifi<=2026.11.20
-Requires-Dist: click<=8.1.8 ; sys_platform != 'emscripten'
-Requires-Dist: colorama<=0.4.6 ; sys_platform == 'win32'
-Requires-Dist: dnspython<=2.9.2
-Requires-Dist: docstring-parser<=0.18.0
-Requires-Dist: idna<=3.21
-Requires-Dist: jaraco-classes<=3.4.0
-Requires-Dist: jaraco-context<=6.1.2
-Requires-Dist: jaraco-functools<=4.6.0
-Requires-Dist: jeepney<=0.9.0 ; sys_platform == 'linux'
-Requires-Dist: joserfc<=1.8.0
-Requires-Dist: jsonschema<=4.26.0
-Requires-Dist: jsonschema-specifications<=2025.9.1
-Requires-Dist: keyring<=25.7.0
-Requires-Dist: markdown-it-py<=4.3.0
-Requires-Dist: mdurl<=0.1.2
-Requires-Dist: more-itertools<=11.2.1
-Requires-Dist: opentelemetry-api<=1.46.1
-Requires-Dist: packaging<=26.4
-Requires-Dist: platformdirs<=4.14.9
-Requires-Dist: psutil<=7.2.2
-Requires-Dist: pycparser<=3.12 ; implementation_name != 'PyPy' and platform_python_implementation != 'PyPy'
-Requires-Dist: pydantic-settings<=2.16.4
-Requires-Dist: pygments<=2.21.0
-Requires-Dist: python-dotenv<=1.2.4
-Requires-Dist: python-multipart<=0.0.34
-Requires-Dist: referencing<=0.37.0
-Requires-Dist: rich<=15.0.0
-Requires-Dist: rpds-py<=2026.9.1
-Requires-Dist: secretstorage<=3.5.0 ; sys_platform == 'linux'
-Requires-Dist: socksio<=1.0.0
-Requires-Dist: sse-starlette<=3.7.1
-Requires-Dist: starlette<=1.10.0
-Requires-Dist: typing-extensions<=4.16.0
-Requires-Dist: typing-inspection<=0.4.5
-Requires-Dist: tzdata<=2026.6
-Requires-Dist: uvicorn<=0.56.0 ; sys_platform != 'emscripten'
 Requires-Python: >=3.14, <3.15
 Project-URL: Homepage, https://github.com/homeassistant-ai/ha-mcp
 Project-URL: Bug Tracker, https://github.com/homeassistant-ai/ha-mcp/issues
@@ -108,7 +69,7 @@ Description-Content-Type: text/markdown
   <!-- mcp-name: io.github.homeassistant-ai/ha-mcp -->
 
   <p align="center">
-    <img src="https://img.shields.io/badge/tools-87-blue" alt="87 Tools">
+    <img src="https://img.shields.io/badge/tools-85-blue" alt="85 Tools">
     <a href="https://github.com/homeassistant-ai/ha-mcp/releases"><img src="https://img.shields.io/github/v/release/homeassistant-ai/ha-mcp" alt="Release"></a>
     <a href="https://github.com/homeassistant-ai/ha-mcp/actions/workflows/e2e-tests.yml"><img src="https://img.shields.io/github/actions/workflow/status/homeassistant-ai/ha-mcp/e2e-tests.yml?branch=master&label=E2E%20Tests" alt="E2E Tests"></a>
     <a href="LICENSE"><img src="https://img.shields.io/github/license/homeassistant-ai/ha-mcp.svg" alt="License"></a>
@@ -198,6 +159,12 @@ Running the server on the same machine as your AI client? Unless another machine
 - **Local stdio (deprecated and unsupported):** the AI client launches HA-MCP directly. Existing users can [migrate their settings](https://homeassistant-ai.github.io/ha-mcp/setup/#migrate-local-stdio) to the integration (recommended) or to a standalone server.
 - **OIDC authentication:** gate remote access behind an external identity provider (Authentik, Keycloak, Auth0, etc.) instead of a secret URL — all authenticated users share the server's Home Assistant credentials. See [OIDC Mode](docs/oidc.md).
 
+### Server configuration
+
+| Setting | Default | Description |
+|---------|---------|-------------|
+| `HAMCP_INSTANCE_IDENTIFIER` | empty | Optional digit `0`-`9`. When set, exposed tool names change from `ha_<name>` to `ha<digit>_<name>` (for example `ha0_get_overview`) so several Home Assistant instances can stay connected. `PINNED_TOOLS`, `DISABLED_TOOLS`, and saved tool settings use the canonical `ha_*` names. An exposed `ha<digit>_*` name is accepted and stored as that canonical name. Also editable in the web settings UI. Restart required. |
+
 <details>
 <summary><b>🌐 Remote access (Nabu Casa / Webhook Proxy app / OpenAI Tunnel)</b></summary>
 
@@ -220,10 +187,6 @@ For other remote access methods (Cloudflare Tunnel, custom reverse proxy), see t
 [Webhook proxy documentation →](https://github.com/homeassistant-ai/ha-mcp/blob/master/homeassistant-addon-webhook-proxy/DOCS.md)
 
 </details>
-
-### Demo server (Windows / macOS / Linux)
-
-Try HA-MCP with the public demo Home Assistant before connecting your own. In the [Setup Wizard](https://homeassistant-ai.github.io/ha-mcp/setup/), choose **uvx (Python)** or **Docker**, enter `https://ha-mcp-demo-server.qc-h.net` as the Home Assistant URL and `demo` as the token, then follow the connection instructions for your client. Ask it to list the demo lights. [Demo details](https://homeassistant-ai.github.io/ha-mcp/faq/#demo)
 
 ### 🧙 Setup Wizard for 15+ clients
 
@@ -273,7 +236,7 @@ If the original entry has been deleted, restore recreates the helper and reports
 <details>
 <!-- TOOLS_TABLE_START -->
 
-<summary><b>Complete Tool List (87 tools)</b></summary>
+<summary><b>Complete Tool List (85 tools)</b></summary>
 
 | Category | Tools |
 |----------|-------|
@@ -286,7 +249,7 @@ If the original entry has been deleted, restore recreates the helper and reports
 | **Camera** | `ha_get_camera_image` |
 | **Dashboard** | `ha_get_dashboard_screenshot` *(beta)* |
 | **Dashboards** | `ha_config_delete_dashboard_resource`, `ha_config_delete_dashboard`, `ha_config_get_dashboard`, `ha_config_list_dashboard_resources`, `ha_config_set_dashboard_resource`, `ha_config_set_dashboard` |
-| **Developer** | `ha_dev_manage_server`, `ha_dev_manage_settings` |
+| **Developer** | `ha_dev_manage_mcp_server` |
 | **Device Registry** | `ha_get_device`, `ha_remove_device`, `ha_set_device` |
 | **Energy** | `ha_manage_energy_prefs` |
 | **Entity Registry** | `ha_get_entity`, `ha_remove_entity`, `ha_set_entity` |
@@ -301,7 +264,7 @@ If the original entry has been deleted, restore recreates the helper and reports
 | **Scenes** | `ha_config_get_scene`, `ha_config_remove_scene`, `ha_config_set_scene` |
 | **Scripts** | `ha_config_get_script`, `ha_config_remove_script`, `ha_config_set_script` |
 | **Search & Discovery** | `ha_get_overview`, `ha_get_state`, `ha_search` |
-| **Service & Device Control** | `ha_bulk_control`, `ha_call_event`, `ha_call_service`, `ha_get_operation_status`, `ha_list_services` |
+| **Service & Device Control** | `ha_call_assist`, `ha_call_event`, `ha_call_service`, `ha_list_services` |
 | **System** | `ha_config_get_yaml` *(beta)*, `ha_config_set_yaml` *(beta)*, `ha_manage_backup`, `ha_manage_custom_tool` *(beta)*, `ha_manage_security_policy`, `ha_manage_theme`, `ha_manage_updates`, `ha_reload_core`, `ha_restart` |
 | **Todo Lists** | `ha_get_todo`, `ha_remove_todo_item`, `ha_set_todo_item` |
 | **Utilities** | `ha_eval_template`, `ha_report_issue` |
@@ -313,6 +276,22 @@ If the original entry has been deleted, restore recreates the helper and reports
 When calling a service with `ha_call_service`, pass its domain and service name
 separately, for example `domain="light"` and `service="turn_on"`. Use the exact
 lowercase names returned by `ha_list_services`, including any hyphens.
+
+Strict best-practices mode, on by default, blocks `ha_call_service`,
+`ha_manage_pipeline` and the config write tools until the agent reads
+`ha_get_skill_guide` and passes the key it finds there as `BestPracticeKey`. The
+settings page lists these tools under **Strict best-practices mode**; untick one
+to use it without the key.
+
+Use `ha_get_system_health(include=["zha_network"])` for signal readings or
+`include=["zha_network_full"]` for complete device records. With `ha_mcp_tools`,
+the ZHA, Z-Wave (`zwave_network`) and Matter (`matter_network`) sections show
+the first enabled, non-ignored config entry as Home Assistant lists it, and read
+the radio only while that entry is loaded. An entry that is not loaded comes
+back with Home Assistant's state and reason. A home without such an entry
+(including a Zigbee2MQTT-only setup) gets an empty section. Without the
+component, the sections read Home Assistant's WebSocket API directly, and the
+ZHA section says that its entry is not checked.
 
 Z-Wave configuration values can be read through `ha_manage_radio` with
 `command="zwave_js/get_config_parameters"` or
@@ -347,6 +326,8 @@ ha-mcp is a standalone server built for **configuring, building, and debugging**
 
 The **HA-MCP integration** also powers a set of privileged tools that standard Home Assistant APIs can't provide: file system access and YAML config editing. (The same component runs the full server in-process — that's the recommended install in the **Get Started** section at the top.) Its **File & YAML services entry** (**HA-MCP File & YAML Tools**) enables the tools below.
 
+If an external server says the component is starting after a Home Assistant restart, try again within 60 seconds. If it reports a component of another version, update the integration in the Marketplace. See [component compatibility](docs/agents/custom-component.md#compatibility) for details.
+
 **Tools that require the component:**
 
 | Tool | Description |
@@ -357,7 +338,7 @@ The **HA-MCP integration** also powers a set of privileged tools that standard H
 | `ha_write_file` *(beta)* | Write files to allowed directories |
 | `ha_delete_file` *(beta)* | Delete files from allowed directories |
 
-Template helper edit backups and restores also require the component, using either its Server entry or File & YAML Tools entry. These five tools return an error with installation instructions if the component is missing.
+`ha_call_assist` and template helper edit backups and restores also require the component, using either its Server entry or File & YAML Tools entry. These tools return an error with installation instructions if the component is missing.
 
 When the server runs as the HA-MCP app, `ha_manage_app` reaches another app's web UI through Ingress only with the component: Supervisor opens Ingress sessions for Home Assistant, not for apps. Without it, the call returns the installation hint; an app's own exposed port (`port`) still works.
 
@@ -397,7 +378,7 @@ Skills can still be installed manually for clients that prefer local skill files
 
 ## 🔍 Tool Discovery for AI Agents
 
-By default, the full tool catalog (~87 tools) is listed to the client through the standard MCP `tools/list` response. Clients with deferred / on-demand tool loading (claude.ai, Claude Desktop, Claude Code) handle that fine — tools are pulled into context only when needed, so idle context cost is near-zero.
+By default, the full tool catalog (~85 tools) is listed to the client through the standard MCP `tools/list` response. Clients with deferred / on-demand tool loading (claude.ai, Claude Desktop, Claude Code) handle that fine — tools are pulled into context only when needed, so idle context cost is near-zero.
 
 For setups *without* deferred tool support — models like Claude Haiku, Gemini, OpenAI-compatible local models and smaller open-weights models, or clients that inline all tool schemas regardless of model (e.g. GitHub Copilot CLI) — listing the full tool catalog up front adds a lot of idle context and can overwhelm smaller models. To address that, the server ships with a **search-based discovery mode** built on top of FastMCP's BM25 search transform.
 
@@ -427,12 +408,12 @@ A `ha_manage_*` tool combines several operations, so it is reachable from more t
 |---------|---------|-------------|
 | `ENABLE_TOOL_SEARCH` | `false` | Replace full tool catalog with search-based discovery (tools deferred behind on-demand search). |
 | `TOOL_SEARCH_MAX_RESULTS` | `5` | Max hidden tools returned per `ha_search_tools` call (range 2–10); a pinned tool that ranks inside that top count is added as a name-only stub on top of it. |
-| `PINNED_TOOLS` | empty | Comma-separated tool names to keep always visible. The web settings UI is the primary way to manage this. |
+| `PINNED_TOOLS` | empty | Comma-separated canonical `ha_*` tool names to keep always visible. The web settings UI is the primary way to manage this. An exposed `ha<digit>_*` name is accepted and stored as the canonical name. |
 
 ### When to enable
 
 - **Claude Haiku, OpenAI-compatible local models, Gemini, or any model without native deferred tool support** — large idle-context savings. The same applies to clients that inline all tool schemas regardless of model (e.g. GitHub Copilot CLI, even when running Claude Sonnet/Opus).
-- MCP clients that cap total tool count (some cap at 100) — surfaces a minimal set (~10 tools) instead of 87.
+- MCP clients that cap total tool count (some cap at 100) — surfaces a minimal set (~10 tools) instead of 85.
 - **Cost-sensitive deployments** — fewer idle tokens per turn.
 
 Leave it off in clients with deferred tool loading (claude.ai, Claude Desktop, Claude Code); the full catalog has no idle cost there, direct calls skip the search step, and the client's built-in tool search is the better choice — there is no benefit to running ha-mcp's on top of it. Whether tools are deferred depends on the client and model combination: the same model can behave differently per client — GitHub Copilot CLI running Claude Sonnet/Opus inlines the full catalog and still benefits from tool search here. Some Codex models and ChatGPT include deferred tools too — check your client/model directly to confirm its features so you don't leave this enabled unnecessarily.
@@ -576,11 +557,83 @@ This project is licensed under the MIT License - see the [LICENSE](LICENSE) file
 - **[@cbowns](https://github.com/cbowns)** — Fixed inconsistent hyphen in setup.astro Codex CLI docs.
 - **[@Shaan-alpha](https://github.com/Shaan-alpha)** — Extended `ha_restart` known-good error patterns to cover 502/503 responses from reverse proxies.
 - **[@rebelancap](https://github.com/rebelancap)** — Fixed UTC-to-local timezone conversion in `add_timezone_metadata`.
-- **[@saevras](https://github.com/saevras)** — Fixed blueprint import E2E test to use local URL instead of host-to-container networking.
+- **[@avienor](https://github.com/avienor)** — Fixed blueprint import E2E test to use local URL instead of host-to-container networking.
 - **[@jasonjhofmann](https://github.com/jasonjhofmann)** — Recurring calendar events via `rrule` support in `ha_config_set_calendar_event`.
 - **[@vpciii](https://github.com/vpciii)** — Coerce JSON-encoded strings on dict/list tool params.
 - **[@pburtchaell](https://github.com/pburtchaell)** — Financial support via [GitHub Sponsors](https://github.com/sponsors/julienld). Thank you! ☕
 - **[@norpol](https://github.com/norpol)** — Built the [OpenAI Tunnel for HA-MCP](https://github.com/norpol/hass-codex-tunnel-mcp) companion integration, connecting ChatGPT to a firewalled Home Assistant MCP server (#1811).
+- **[@JohnBarton27](https://github.com/JohnBarton27)** — Added the Linux installer and setup guide.
+- **[@kbuck1](https://github.com/kbuck1)** — Clarified helper state restoration and the filesystem and YAML settings.
+- **[@loganrosen](https://github.com/loganrosen)** — Fixed nested helper options and upgrades from older embedded server versions.
+- **[@ghhamcp](https://github.com/ghhamcp)** — Automated Codex review requests for pull requests.
+- **[@FWSpider](https://github.com/FWSpider)** — Added an optional `/healthz` endpoint for uptime monitoring.
+- **[@SHAREN](https://github.com/SHAREN)** — Added settings UI localization, Russian translations and checks for translated tool placeholders.
+- **[@shbatm](https://github.com/shbatm)** — Added external OpenID Connect authentication for standalone deployments.
+- **[@nofuturekid](https://github.com/nofuturekid)** — Excluded inactive repair issues from `ha_get_overview`.
+- **[@whoamiTM](https://github.com/whoamiTM)** — Included a sample error when deep search fails to fetch individual items.
+- **[@Sanjays2402](https://github.com/Sanjays2402)** — Fixed overlapping results across overview pages.
+- **[@partymola](https://github.com/partymola)** — Documented the authentication package in the architecture overview.
+- **[@C3H3-AI](https://github.com/C3H3-AI)** — Added Simplified Chinese translations for the settings UI.
+- **[@cyphercodes](https://github.com/cyphercodes)** — Preserved defaults in required sections of integration setup forms.
+- **[@Locodice67](https://github.com/Locodice67)** — Added French translations.
+- **[@crs2007](https://github.com/crs2007)** — Added structured error log summaries and kept release notes within GitHub’s size limit.
+- **[@cnotin](https://github.com/cnotin)** — Added area ID validation to `ha_set_entity`.
+- **[@jeter-1](https://github.com/jeter-1)** — Fixed updates to existing dashboards with hyphenless URLs and added child device area support.
+- **[@LINEdev-ipc](https://github.com/LINEdev-ipc)** — Added support for reconfiguring existing integrations through Home Assistant’s own setup flow.
+- **[@swissmo](https://github.com/swissmo)** — Added group membership and floor filters to search, bulk selectors and faster feedback for unavailable targets.
+- **[@hyeok-yoo](https://github.com/hyeok-yoo)** — Added Korean translations.
+- **[@Elioooon](https://github.com/Elioooon)** — Limited Supervisor log fetch times, reduced tool metadata and improved private key redaction.
+- **[@grinco](https://github.com/grinco)** — Added concise tool descriptions for `ha_manage_backup` and `ha_report_issue`.
+- **[@justadityaraj](https://github.com/justadityaraj)** — Fixed custom sizing for dashboard screenshots.
+- **[@vishalhabib99](https://github.com/vishalhabib99)** — Documented missing `ha_call_service` parameters.
+- **[@MasterDevwi](https://github.com/MasterDevwi)** — Added concurrency limits and history query safeguards, and reduced work for partial overview requests.
+- **[@JasonPeng99](https://github.com/JasonPeng99)** — Added Traditional Chinese translations.
+- **[@ItsColby](https://github.com/ItsColby)** — Added backup and restore support for Template helper options.
+- **[@harbinresearcher](https://github.com/harbinresearcher)** — Consolidated pytest configuration in `pyproject.toml`.
+- **[@davidcoulson](https://github.com/davidcoulson)** — Added the `check_updates` action to refresh the Home Assistant app store.
+- **[@tarzan77cz](https://github.com/tarzan77cz)** — Added support for assigning labels to areas.
+- **[@jamalkamaladdin](https://github.com/jamalkamaladdin)** — Added Azerbaijani translations.
+- **[@Tethys0](https://github.com/Tethys0)** — Added support for enabling and disabling automations at runtime.
+- **[@lzyruc](https://github.com/lzyruc)** — Prevented unintended password autofill and validated direct access paths and webhook IDs.
+- **[@rmaher001](https://github.com/rmaher001)** — Limited oversized system log entries in compact responses.
+- **[@ziptbm](https://github.com/ziptbm)** — Added Z-Wave parameter reads for devices without configuration entities.
+- **[@matiasmacera](https://github.com/matiasmacera)** — Added object key matching to tool security policies.
+- **[@joshstewart](https://github.com/joshstewart)** — Preserved the caller’s context in service calls from the integration.
+- **[@plevart](https://github.com/plevart)** — Added snapshot size and retrieval time to camera image results.
+- **[@akshatshahh](https://github.com/akshatshahh)** — Made automation and script validation errors explain how to correct the request.
+- **[@levoniust](https://github.com/levoniust)** — Fixed false dashboard validation warnings for `custom:button-card` styles.
+- **[@MatScheifi](https://github.com/MatScheifi)** — Added the `custom_instructions` setting for server owners.
+- **[@Mattheinrichs](https://github.com/Mattheinrichs)** — Used native Home Assistant data for logs, services and traces, preserved YAML `!input` tags and improved container tests.
+- **[@jpav88](https://github.com/jpav88)** — Added safe mode restarts and blocked embedded restarts during database upgrades.
+- **[@zfz2005](https://github.com/zfz2005)** — Made backup diffs show changes to the final newline.
+- **[@janvt](https://github.com/janvt)** — Fixed visibility checks for hidden scripts, scenes and automations, and aligned pending approval cards.
+- **[@Nischay-Pro](https://github.com/Nischay-Pro)** — Added discovery of the WPE Screenshot Engine for dashboard screenshots.
+- **[@zollak](https://github.com/zollak)** — Restricted usage log permissions and blocked raw WebSocket commands that manage users or credentials.
+- **[@bulldoguk](https://github.com/bulldoguk)** — Removed the unavailable `/backup` directory from the embedded file tools’ root choices.
+- **[@felldo](https://github.com/felldo)** — Added exact search and replace for stored text files and inline dashboard resources.
+- **[@jlapenna](https://github.com/jlapenna)** — Added separate endpoint URLs for full and searchable tool catalogs.
+- **[@Apeksha9389](https://github.com/Apeksha9389)** — Switched webhook proxy liveness tests to real Home Assistant Core.
+- **[@viwe-monai](https://github.com/viwe-monai)** — Fixed the README license badge link.
+- **[@cpmarexel2f](https://github.com/cpmarexel2f)** — Added Serbian translations in Cyrillic and Latin scripts.
+- **[@FenjuFu](https://github.com/FenjuFu)** — Clarified how to leave missing translations for the automatic sync.
+- **[@benjamin-m-holden](https://github.com/benjamin-m-holden)** — Fixed time filtering for Supervisor and system service logs.
+- **[@Totopo27](https://github.com/Totopo27)** — Migrated server credential tests to real Home Assistant Core.
+- **[@cpruijsen](https://github.com/cpruijsen)** — Built `ha_get_system_health` on Home Assistant’s health, repair and configuration data.
+- **[@xunguangzlj-cloud](https://github.com/xunguangzlj-cloud)** — Fixed edit backups for long identifiers by limiting filename length.
+- **[@cyberthreed](https://github.com/cyberthreed)** — Added support for `image.*` entities to `ha_get_camera_image`.
+- **[@rwlove](https://github.com/rwlove)** — Marked the static tool catalog as publicly cacheable.
+- **[@Edenglish92](https://github.com/Edenglish92)** — Added shortcuts to settings tabs, individual approvals and the pending approvals list.
+- **[@Bsector](https://github.com/Bsector)** — Added Brazilian Portuguese translations.
+- **[@A1phaCat](https://github.com/A1phaCat)** — Added a read-only mode switch for the embedded server.
+- **[@Burakceliks](https://github.com/Burakceliks)** — Added Turkish translations.
+- **[@daswass](https://github.com/daswass)** — Added a hash-only option for reading automation configurations.
+- **[@GitDakky](https://github.com/GitDakky)** — Fixed tools rejecting `BestPracticeKey` when the key does not apply.
+- **[@rril](https://github.com/rril)** — Added Hebrew translations.
+- **[@SeLavi7](https://github.com/SeLavi7)** — Made long argument lists in pending approvals scrollable and accessible.
+- **[@AbsSadhu](https://github.com/AbsSadhu)** — Split backup adapters into dedicated modules and unified WebSocket error mapping.
+- **[@lumpen-mya](https://github.com/lumpen-mya)** — Excluded templated targets from automation reference lookups.
+- **[@moamen-ui](https://github.com/moamen-ui)** — Added Arabic translations.
+- **[@mariomaz87](https://github.com/mariomaz87)** — Financial support via [GitHub Sponsors](https://github.com/sponsors/julienld). Thank you! ☕
 ---
 
 ## 💬 Community

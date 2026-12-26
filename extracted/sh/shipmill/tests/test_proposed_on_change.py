@@ -12,24 +12,24 @@ from typing import Any
 
 import pytest
 
+from shipmill.domain.gate.change_check import Changes
+from shipmill.domain.gate.precheck import WHY_VERSION
+from shipmill.domain.gate.proposed import Proposes, WriteRuns
+from shipmill.domain.gate.watch_row import WatchRow as Finding
 from shipmill.errors import ReleaseError
-from shipmill.findings import Finding
 from shipmill.gate import (
-    PROPOSED,
     RECORD,
-    WHY_VERSION,
     Action,
-    ConfigDigest,
     Decision,
-    Proposed,
-    Proposes,
-    gate_side,
+    GateSide,
     state_dir,
 )
 from shipmill.github import UPGRADE_LABEL
-from shipmill.gitrepo import Git
+from shipmill.host.git import Git
+from shipmill.ops.upgrade_issue import digest_of
+from shipmill.reconcile.precheck import side_reason
+from shipmill.store.proposed import PROPOSED, load
 from shipmill.version import Version
-from shipmill.walk import Changes
 
 from .conftest import FakeGitHub
 from .test_gate import checkout
@@ -99,7 +99,7 @@ def test_s047_21_s060_16_a_gates_first_tick_runs_both_and_records_what_they_ran_
     first = gate.tick()
     assert gate.ran() == (1, 1)
     assert first.upgrades == "upgrades: 1 opened" and first.permissions == FILED
-    digest = ConfigDigest.of(tomllib.loads(PENDING)).value
+    digest = digest_of(tomllib.loads(PENDING)).value
     assert recorded(checkout) == {
         "upgrades": {"version": "1.0.0", "config": digest, "failed": False},
         "permissions": {"version": "1.0.0", "config": None, "failed": False},
@@ -146,7 +146,7 @@ def test_s047_21_s060_16_a_config_edit_runs_the_proposal_once_and_not_the_notice
     assert issue.number in gate.seams.github.closed  # the applied upgrade's issue closes (S-047-3)
     assert edited.upgrades == "upgrades: 1 closed, [autonomy] upgrade = observe"
     assert edited.permissions is None and gate.ran() == (1, 0)
-    assert recorded(checkout)["upgrades"]["config"] == ConfigDigest.of(tomllib.loads(OBSERVED)).value
+    assert recorded(checkout)["upgrades"]["config"] == digest_of(tomllib.loads(OBSERVED)).value
     gate.clear()
     later = gate.tick(LATER + dt.timedelta(minutes=15), sweep_now=True)
     assert later.upgrades is None and "config" in gate.source.reads and "as app" not in gate.source.reads
@@ -203,7 +203,7 @@ def test_s047_21_s060_16_an_unreadable_proposed_json_runs_both_again(checkout: G
     gate.tick()
     gate.clear()
     (state_dir(checkout) / PROPOSED).write_text("{not json", encoding="utf-8")
-    assert Proposed.load(state_dir(checkout) / PROPOSED) == Proposed()
+    assert load(state_dir(checkout) / PROPOSED) == WriteRuns()
     gate.tick(LATER)
     assert gate.ran() == (1, 1)
     assert recorded(checkout)["permissions"] == {"version": "1.0.0", "config": None, "failed": False}
@@ -221,7 +221,8 @@ def test_s047_21_the_pre_check_runs_the_change_check_at_a_new_version(checkout: 
     state = state_dir(checkout)
 
     def side(proposes: Proposes) -> str | None:
-        return gate_side(state, lambda: cfg(app_id=7), None, (), NOW, lambda now: False, REPO, None, proposes)
+        nothing = (lambda now: False, REPO, lambda pid: None)
+        return side_reason(GateSide(state, lambda: cfg(app_id=7), None, (), NOW, *nothing, proposes), NOW)
 
     assert side(Proposes(V1, True, True)) is None
     assert side(Proposes(V2, True, True)) == WHY_VERSION

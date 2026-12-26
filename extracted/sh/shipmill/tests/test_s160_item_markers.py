@@ -5,28 +5,24 @@ tests/test_s160_body_readers.py), `shipmill marker render item` prints a session
 `spec_for` is written by `shipmill spec open` alone"""
 
 import datetime as dt
-from collections.abc import Mapping, Sequence
 from pathlib import Path
 
 import pytest
 
-from shipmill import config_marks, item_marks, marker_text, model, revert
+from shipmill import config_marks, item_marks, marker_text, model
 from shipmill.agent_marker import marked
-from shipmill.app_gh import BodyEdit, hold_edit_by_operation, hold_malformed_markers, hold_record_by_operation
 from shipmill.commands import marker_render
 from shipmill.domain.items import intake_answers, intake_rows, item_rules, item_text, triage_text
-from shipmill.domain.items.origin import Origin
-from shipmill.domain.items.pull_text import spec_refs
+from shipmill.domain.items.pull_text import repairs_of, spec_refs
 from shipmill.forge import item_facts
 from shipmill.model import Association, Author, CommentRef, GoalRef, ItemRef, Marker, TextFacts
 from shipmill.operations import Code, Refused
 from shipmill.ops import spec_approval
-from shipmill.pr_plan import _gate
-from shipmill.state import intake
 
 from . import items
 from .moved_commands import pair_printed
 from .test_specs import on_main, repo, spec, specs
+from .text_rules import checked, edit
 
 REPO = "o/r"
 RUN = "https://github.com/o/r/actions/runs/42"
@@ -47,18 +43,6 @@ def test_s160_7_specs_split_opens_each_build_issue_with_its_builds_pair(tmp_path
     assert out.returncode == 0, out.stderr
     visible, line = marker_text.render(Marker.of(item_marks.KIND, REPO, builds="docs/specs/007-dry-run.md"))
     assert f"{visible}\n{line}\nBuilds part of spec S-007, `docs/specs/007-dry-run.md`" in out.stdout
-
-
-def test_s160_7_revert_open_opens_its_body_with_the_repairs_pair() -> None:
-    from shipmill.domain.items.origin import OriginLines, SessionId
-
-    gone = revert.Reverted(5, "t", "", "a" * 40, 0)
-    body = revert._body(
-        [gone], RUN, "ci", "main", "b" * 40, ["src/x.py"], "G-1", OriginLines(SessionId(None), Origin.HAND)
-    )
-    assert read(marked(body)).repairs == RUN
-    assert f"Repairs: {RUN}" in body and "Reverts #5" in body
-    assert _gate().repairs_of(marked(body)) == [RUN]
 
 
 def test_s160_7_permission_notice_opens_with_the_check_pair_above_its_marker() -> None:
@@ -158,11 +142,11 @@ def test_s160_7_shipmills_own_item_prose_counts_for_nothing(prose: str) -> None:
     assert goal_of(body) is None
     assert triage_text.evidence_refs(body, ItemRef(REPO, 9)) == ()
     assert triage_text.grouped_text(node, ("o", "r")) == []
-    assert not item_rules.is_check(node) and not intake.is_check(node)
+    assert not item_rules.is_check(node)
     assert intake_rows.evidence(body, "o", "r") == set() and intake_answers.served_goals(node, None) == []
     assert item_text.spec_for(body) is None
     assert spec_refs(body) == [] and spec_approval.spec_refs(body) == []
-    assert _gate().repairs_of(body) == []
+    assert repairs_of(body) == []
 
 
 def test_s160_7_shipmills_own_pair_is_what_the_readers_read() -> None:
@@ -170,7 +154,6 @@ def test_s160_7_shipmills_own_pair_is_what_the_readers_read() -> None:
     assert item_rules.has_check({"body": items.checked("run it")}, None)
     assert triage_text.build_spec({**node, "body": items.build("docs/specs/160-x.md")}) == "docs/specs/160-x.md"
     assert item_rules.is_check({**node, "body": items.checked("run it")})
-    assert intake.is_check({**node, "body": items.checked("run it")})
     opportunity = items.opportunity(("#4", "#9", "a/b#5"), ("G-2",))
     assert goal_of(opportunity) == GoalRef.parse("G-2")
     assert triage_text.grouped_text({**node, "body": opportunity}, ("o", "r")) == [4]
@@ -179,7 +162,7 @@ def test_s160_7_shipmills_own_pair_is_what_the_readers_read() -> None:
     ) == ["G-2"]
     assert item_text.spec_for(items.spec_pull("#3")) == (None, 3)
     assert spec_refs(items.spec_pull("#3")) == [(None, 3)] == spec_approval.spec_refs(items.spec_pull("#3"))
-    assert _gate().repairs_of(items.repair(RUN)) == [RUN]
+    assert repairs_of(items.repair(RUN)) == [RUN]
 
 
 # -- marker render and shipmill gh -------------------------------------------------------------
@@ -199,42 +182,24 @@ def test_s160_3_marker_render_refuses_spec_for_by_hand() -> None:
     assert "spec open" in (refused.value.refusals[0].fix or "")
 
 
-def test_s160_3_shipmill_gh_refuses_a_spec_for_pair_by_hand_but_not_spec_opens_own() -> None:
-    args = ["pr", "create", "--title", "t", "--body", f"{items.pair(spec_for='#3')}\nSpec for #3"]
+def test_s160_3_shipmill_gh_refuses_a_spec_for_pair_by_hand() -> None:
+    args = ["issue", "create", "--title", "t", "--body", f"{items.pair(spec_for='#3')}\nSpec for #3"]
     with pytest.raises(Refused) as refused:
-        hold_record_by_operation(args, False)
+        checked(args)
     assert refused.value.refusals[0].code is Code.SPEC_FOR_BY_OPERATION
-    hold_record_by_operation(args, True)  # spec open's own route
-    hold_record_by_operation(["pr", "create", "--title", "t", "--body", items.pair(repairs=RUN)], False)
+    checked(["issue", "create", "--title", "t", "--body", items.pair(repairs=RUN)])
 
 
 SPEC_PR = marked(f"{items.pair(spec_for='#5')}\n\nSpec for #5\n\nA spec.")
 
 
-def edit_of(body: str, path: str = "issues/12") -> BodyEdit:
-    return BodyEdit("gh api", REPO, path, body, (), (), (), True, True)
-
-
-def test_s160_3_edited_args_reads_the_current_body_before_it_checks_the_pair() -> None:
-    # the route `shipmill wait` and `shipmill link` take: `shipmill gh api -X PATCH .../issues/N -F body=@file`
-    import json
-
-    from shipmill.app_gh import edited_args
-
-    def gh(argv: Sequence[str], env: Mapping[str, str]) -> tuple[int, str]:
-        return 0, json.dumps({"body": SPEC_PR, "pull_request": {}})
-
-    kept = edit_of(f"{SPEC_PR}\n\nWaits on o/r#9.")
-    edited_args(kept, REPO, Path("gh"), {}, gh, composed_record=False)
-    changed = edit_of(marked(f"{items.pair(spec_for='#6')}\n\nSpec for #6"))
-    with pytest.raises(Refused):
-        edited_args(changed, REPO, Path("gh"), {}, gh, composed_record=False)
-    edited_args(changed, REPO, Path("gh"), {}, gh, composed_record=True)  # spec open's own route
+def edit_of(body: str, path: str = "issues/12") -> list[str]:
+    return edit(body, path)
 
 
 def test_s160_3_an_edit_that_keeps_spec_opens_pair_passes() -> None:
     # `shipmill wait` and `shipmill link` rewrite a spec pull request's body through `shipmill gh`
-    hold_edit_by_operation(edit_of(f"{SPEC_PR}\n\nWaits on o/r#9."), SPEC_PR)
+    checked(edit_of(f"{SPEC_PR}\n\nWaits on o/r#9."), was=SPEC_PR)
 
 
 @pytest.mark.parametrize(
@@ -247,7 +212,7 @@ def test_s160_3_an_edit_that_keeps_spec_opens_pair_passes() -> None:
 )
 def test_s160_3_an_edit_that_adds_or_changes_a_spec_for_pair_is_refused(current: str, body: str) -> None:
     with pytest.raises(Refused) as refused:
-        hold_edit_by_operation(edit_of(body), current)
+        checked(edit_of(body), was=current)
     assert refused.value.refusals[0].code is Code.SPEC_FOR_BY_OPERATION
 
 
@@ -256,10 +221,10 @@ def test_s150_12_an_edit_that_writes_an_implement_verdict_into_a_comment_is_refu
 
     implement = marked(f"{verdicts.pair(REPO, 'implement')}\n\nWill fix it.")
     with pytest.raises(Refused) as refused:
-        hold_edit_by_operation(edit_of(implement, "issues/comments/9"), marked("A note."))
+        checked(edit_of(implement, "issues/comments/9"), was=marked("A note."))
     assert refused.value.refusals[0].code is Code.VERDICT_BY_OPERATION
-    hold_edit_by_operation(edit_of(f"{implement}\nEdited.", "issues/comments/9"), implement)  # keeps it
-    hold_edit_by_operation(edit_of(verdicts.pair(REPO, "plan"), "issues/comments/9"), marked("A note."))
+    checked(edit_of(f"{implement}\nEdited.", "issues/comments/9"), was=implement)  # keeps it
+    checked(edit_of(verdicts.pair(REPO, "plan"), "issues/comments/9"), was=marked("A note."))
 
 
 @pytest.mark.parametrize(
@@ -272,6 +237,6 @@ def test_s150_12_an_edit_that_writes_an_implement_verdict_into_a_comment_is_refu
 )
 def test_s160_7_shipmill_gh_refuses_a_malformed_item_pair(body: str, why: str) -> None:
     with pytest.raises(Refused) as refused:
-        hold_malformed_markers(["issue", "create", "--title", "t", "--body", body])
+        checked(["issue", "create", "--title", "t", "--body", body])
     assert refused.value.refusals[0].code is Code.MARKER_MALFORMED
     assert why in refused.value.refusals[0].message

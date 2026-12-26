@@ -339,6 +339,16 @@ def parse_args():
         ),
     )
     ap.add_argument(
+        "--race",
+        action="store_true",
+        help=(
+            "With --served: also bake every uniform pair the bit-allocation race at the "
+            "declared TKV_BITS measures (tkv.runtime.smartmix.uniform_pairs: the same "
+            "bytes spread otherwise over keys and values). A model calibrated on its "
+            "first boot serves each of them once, whichever allocation wins."
+        ),
+    )
+    ap.add_argument(
         "--headless",
         action="store_true",
         help=(
@@ -359,6 +369,10 @@ def parse_args():
         ),
     )
     args = ap.parse_args()
+    if args.race and not args.served:
+        ap.error("--race widens --served")
+    if args.race:  # a race sweeps its decode arms on the card, so no published table narrows them
+        os.environ.pop("TKV_BAKE_DECODE_CELLS", None)
     if args.bypass and (args.from_store or args.store):
         ap.error("--bypass plans the uncalibrated runtime; it excludes --from-store and --store")
     if args.store:
@@ -396,6 +410,7 @@ def _resolve_bw_combos(args) -> list[BwCombo]:
             uniform_only=getattr(args, "uniform_only", False),
             vq_override=_vq_override(getattr(args, "vq", "auto")),
             served=getattr(args, "served", False),
+            race=getattr(args, "race", False),
             every_codec=getattr(args, "every_codec", False),
         )
     return resolve_bw_combos(args.k_bits, args.v_bits, _vq_override(getattr(args, "vq", "auto")))
@@ -728,9 +743,9 @@ def _compact_verify_entries(args, per_variant, combos):
     widths = verify_widths(args.num_spec_tokens, getattr(args, "verify_rows", ()))
     if (
         not tkv_flags().prefill_int8
-        or not {8, 16}.intersection(widths)
+        or not {2, 3, 4, 6, 8, 16}.intersection(widths)
         or BwCombo(4, 4, True, True) not in combos
-        or (8, 9) not in build_capabilities()
+        or not any(cap == (8, 9) or cap >= (12, 0) for cap in build_capabilities())
     ):
         return []
     from tkv.kernels.cuda.prefill.compact_launch import compile_compact

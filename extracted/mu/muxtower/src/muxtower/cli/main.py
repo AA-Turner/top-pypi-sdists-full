@@ -6,6 +6,7 @@ muxtower attach [NAME]   open a live session in this terminal (one a restart int
 muxtower pair            add a device with a one-time code (--join HUB: join a hub as a node)
 muxtower expose lan       add a LAN address alongside loopback
 muxtower expose tailscale HTTPS on your tailnet (tailscale serve), set as public_url
+muxtower playbook        read or edit one playbook part on the local hub
 muxtower trigger NAME    fire one of your triggers from a script (--data FILE|-, --key KEY; --list)
 muxtower setup           set up this machine: checks, background service, phone connection, pairing
 muxtower serve           run the daemon in the foreground (for systemd, Docker)
@@ -25,6 +26,7 @@ from muxtower.cli import mac_folders
 from muxtower.cli.client import Daemon, DaemonError, LocalDaemon
 from muxtower.cli.expose import add_expose_parser
 from muxtower.cli.pair import cmd_pair
+from muxtower.cli.playbook import add_playbook_parser
 from muxtower.cli.recover import offer, sessions_of, start_again
 from muxtower.cli.serve import add_serve_parser
 from muxtower.cli.setup import add_setup_parser, offer_first
@@ -88,6 +90,8 @@ def cmd_status(_: argparse.Namespace, daemon: Daemon) -> int:
             how = hub.get("update_how")  # none from a daemon older than this command, not restarted since
             said = UpdateByHand.model_validate(how).said() if how else "update muxtower with the tool that installed it"
             print(f"  the hub runs muxtower {hub['update']}: {said}")
+            if hub.get("update_error"):
+                print(f"  updating by itself failed: {hub['update_error']}")
     for node in daemon.request("GET", "/v1/nodes"):
         archived = f", {node['archived']} archived" if node.get("archived") else ""  # none from an older hub
         state = "online" if node["online"] else "offline"
@@ -267,6 +271,7 @@ def _main(argv: list[str] | None) -> None:
     add_expose_parser(sub)
 
     add_trigger_parser(sub)
+    add_playbook_parser(sub)
 
     add_serve_parser(sub)
 

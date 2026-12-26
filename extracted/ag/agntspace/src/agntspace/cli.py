@@ -596,9 +596,9 @@ def _prepare_server_exit(server: Any) -> None:
     the reason was lost; ``route_uvicorn_errors_to_files`` writes it to
     agntspace.log and errors.log. The exit watchdog ends a process whose
     teardown hangs after it decided to stop (see ``infra/exit_watchdog.py``).
-    The listener guard stops a server whose listening socket the event loop
-    closed after an accept failure, so the supervisor starts a fresh one
-    instead of leaving a live process with a dead port
+    The listener guard keeps the port open when a client hangs up before it is
+    accepted, and stops a server whose listening socket was closed anyway, so
+    the supervisor starts a fresh one instead of leaving a dead port
     (see ``infra/listener_guard.py``).
     """
     from agntspace.infra.exit_watchdog import arm_exit_watchdog
@@ -18295,6 +18295,41 @@ def runs_ci(
             console.print(f"  Slot {s.get('slot')}: {s.get('active')}{f' - running {cur}' if cur else ' - idle'}", markup=False)
     elif snap.get("local_error"):
         console.print(f"[yellow]{snap.get('local_error')}[/yellow]")
+
+
+@runs_app.command("ci-code")
+def runs_ci_code(
+    job: str = typer.Argument(..., help="GitHub job id, or the name of the runner the job is on"),
+    repo: str = typer.Option("", "--repo", help="Only this owner/name"),
+    lines: int = typer.Option(40, "--lines", min=1, max=200, help="Last lines of the runner's log to print"),
+    as_json: bool = typer.Option(False, "--json"),
+) -> None:
+    """What a running GitHub Actions job executes now: its step, that step's code and its runner's log."""
+    from urllib.parse import quote
+
+    data = _runs_call(_get, f"/api/agent-runs/ci/jobs/{quote(job, safe='')}/code", {"repo": repo})
+    if as_json:
+        console.print_json(data=data)
+        return
+    step = data.get("step") or {}
+    _print_verbatim(f"{data.get('repo')}  {data.get('job')}  on {data.get('runner') or '-'}  ({data.get('status')})")
+    _print_verbatim(f"Step {step.get('number')} of {len(data.get('steps') or [])}: {step.get('name')}" if step else "No step in progress.")
+    code = data.get("code")
+    if code:
+        _print_verbatim(f"\n{code.get('path')} line {code.get('line')}:\n{code.get('text')}")
+    else:
+        missing = data.get("code_missing") or {}
+        _print_verbatim(f"\nCode not shown: {missing.get('cause') or missing.get('reason')}")
+    log = data.get("log")
+    if not log:
+        missing = data.get("log_missing") or {}
+        _print_verbatim(f"\nRunner's log not shown: {missing.get('cause') or missing.get('reason')}")
+        return
+    shown = (log.get("lines") or [])[-lines:]
+    before = int(log.get("more") or 0) + len(log.get("lines") or []) - len(shown)
+    _print_verbatim(f"\nRunner's log, last written {log.get('written')}" + (f" ({before} earlier lines not shown)" if before else ""))
+    for line in [*(f"$ {row}" for row in (log.get("code") or "").splitlines()), *shown]:
+        _print_verbatim(line)
 
 
 @runs_app.command("lessons")

@@ -2,6 +2,7 @@
 # Copyright 2026 Arbi City (Dmitri Evseev <dmitri.evseev@arbi.city>)
 "vLLM plugin registration for TKV KV-cache compression."
 
+import importlib.metadata
 import logging
 import os
 import sys
@@ -22,6 +23,27 @@ try:
     logger = _init_logger(__name__)
 except Exception:
     logger = logging.getLogger(__name__)
+
+
+# The upstream vLLM release arbicity/vllm-turbo `main` is rebased onto.
+_VLLM_BASE = "v0.35.0"
+
+
+class StaleVllmForkError(TkvUnsupportedError):
+    """The installed vLLM lacks a fork hook this integration needs."""
+
+
+def _stale_vllm(hook: str) -> StaleVllmForkError:
+    "The refusal of a vLLM without ``hook``, naming the installed and the supported release."
+    try:
+        found = importlib.metadata.version("vllm")
+    except importlib.metadata.PackageNotFoundError:
+        found = "of unknown version"
+    return StaleVllmForkError(
+        f"The installed vLLM ({found}) does not take this TKV hook: {hook}. TKV supports "
+        f"vLLM {_VLLM_BASE} with the arbicity/vllm-turbo fork; use an image built from "
+        "docker/Dockerfile."
+    )
 
 
 def _adopt_bypass_cache_dtype(slot) -> None:
@@ -45,7 +67,11 @@ def _register_cache_dtype() -> None:
 
 
 def _patch_hf_validate_local_paths() -> None:
-    "Allow existing local paths through the Hugging Face repo-id validator."
+    """Allow existing local paths through the Hugging Face repo-id validator.
+
+    Optional: it patches huggingface_hub, not vLLM, and without it a local path is
+    refused by the validator itself, by name, before anything is served.
+    """
     try:
         import huggingface_hub.utils._validators as _hv
 
@@ -82,9 +108,8 @@ def _patch_attention_spec_per_layer() -> None:
 
     try:
         from vllm.model_executor.layers.attention.attention import Attention
-    except Exception as e:  # pragma: no cover - engine without this module
-        logger.warning("TKV: cannot patch Attention KV-cache spec hook (%s)", e)
-        return
+    except ImportError as e:
+        raise _stale_vllm("vllm.model_executor.layers.attention.attention.Attention") from e
 
     def _adopt(self, spec):
         from tkv.integrations.vllm.specs import adopt_layer_identity, to_tkv_spec
@@ -107,15 +132,8 @@ def _patch_attention_spec_per_layer() -> None:
             cfg = orig(self, vllm_config)
             if cfg is None:
                 return None
-            try:
-                spec = _adopt(self, cfg.spec)
-                return cfg if spec is cfg.spec else dataclasses.replace(cfg, spec=spec)
-            except Exception:
-                logger.exception(
-                    "TKV: per-layer spec adoption failed for %s; keeping max-bits spec",
-                    getattr(self, "layer_name", "?"),
-                )
-                return cfg
+            spec = _adopt(self, cfg.spec)
+            return cfg if spec is cfg.spec else dataclasses.replace(cfg, spec=spec)
 
         get_kv_cache_config._tkv_per_layer_spec = True
         get_kv_cache_config.__wrapped__ = orig
@@ -126,23 +144,14 @@ def _patch_attention_spec_per_layer() -> None:
         return
 
     if not hasattr(Attention, "get_kv_cache_spec"):
-        logger.warning("TKV: Attention has neither get_kv_cache_config nor get_kv_cache_spec")
-        return
+        raise _stale_vllm("Attention.get_kv_cache_config (or get_kv_cache_spec)")
 
     orig = Attention.get_kv_cache_spec
     if getattr(orig, "_tkv_per_layer_spec", False):
         return
 
     def get_kv_cache_spec(self, vllm_config):
-        spec = orig(self, vllm_config)
-        try:
-            return _adopt(self, spec)
-        except Exception:
-            logger.exception(
-                "TKV: per-layer spec adoption failed for %s; keeping max-bits spec",
-                getattr(self, "layer_name", "?"),
-            )
-            return spec
+        return _adopt(self, orig(self, vllm_config))
 
     get_kv_cache_spec._tkv_per_layer_spec = True
     get_kv_cache_spec.__wrapped__ = orig
@@ -213,10 +222,6 @@ def _preflight_validate() -> None:
             "\n"
             "See docker/GOTCHAS.md for details.\n"
         ) from e
-
-
-class StaleVllmForkError(TkvUnsupportedError):
-    """The installed vLLM lacks a fork hook this integration needs."""
 
 
 def _patch_backend_resolution() -> None:

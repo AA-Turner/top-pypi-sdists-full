@@ -1,6 +1,6 @@
 [project]
 name = "patool"
-version = "4.1.0"
+version = "5.0.0"
 requires-python = ">=3.12"
 dependencies = []
 # these values are set by setup.py
@@ -18,33 +18,33 @@ dev = [
   # for upgrading the version number
   "bump2version==1.0.1",
   # Sphinx plugin for markdown parsing
-  "myst-parser==5.1.0",
+  "myst-parser==5.2.1",
   # test optional functionality
   "patool[argcompletion]",
   # for testing
-  "pytest==9.1.1",
+  "pytest==9.2.0",
   # plugin to run tests in random order
-  "pytest-randomly==4.1.0",
+  "pytest-randomly==5.1.0",
   # plugin to run tests in parallel
-  "pytest-xdist[psutil]==3.8.0",
+  "pytest-xdist[psutil]==3.9.0",
   # check for new packages
-  "python-update-checker==0.9.0",
+  "python-update-checker==1.5.0",
   # for python code linting
-  "ruff==0.16.5",
+  "ruff==0.17.8",
   # Markdown style checking and formatting
-  "rumdl==0.2.62",
+  "rumdl==0.4.2",
   # for using setuptools.setup() in setup.py
-  "setuptools==84.0.0",
+  "setuptools==84.2.1",
   # for generating the web page
-  "sphinx==9.1.0",
+  "sphinx==9.1.1",
   # reformat toml files
-  "tombi==1.4.1",
+  "tombi==1.12.0",
   # for python type checking
-  "ty==0.0.75",
+  "ty==1.5.0",
   # for generating a Python .whl file
   "wheel==0.48.0",
   # for auditing github actions
-  "zizmor==1.29.0",
+  "zizmor==1.33.1",
 ]
 
 [build-system]
@@ -53,8 +53,8 @@ build-backend = "setuptools_reproducible"
 
 [tool.project]
 # pin versions of Python and uv for development
-python_version_dev = "3.14.7"
-uv_version_dev = "0.12.9"
+python_version_dev = "3.14.11"
+uv_version_dev = "0.14.0"
 
 [tool.ty.environment]
 # patool uses some imports and attributes that are only available on windows
@@ -62,3 +62,12 @@ uv_version_dev = "0.12.9"
 python-platform = "win32"
 # patool tries to import modules that are only available on Python >= 3.14
 python-version = "3.14"
+
+[tool.uv]
+constraint-dependencies = [
+  # Sphinx currently depends on "docutils>=0.21, <0.23"
+  # Ignore docutils updates in puc (python-update-checker) for now
+  "docutils<0.23",
+]
+# install only packages older than 7 days
+exclude-newer = "7 days"

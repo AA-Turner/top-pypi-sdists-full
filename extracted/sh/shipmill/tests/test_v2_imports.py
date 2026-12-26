@@ -10,7 +10,8 @@ needs another entry adds it with its reason and the phase that removes it"""
 
 import ast
 import dataclasses
-from collections.abc import Iterator, Sequence
+import re
+from collections.abc import Callable, Iterator, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -20,7 +21,7 @@ from shipmill import commands, domain, errors
 
 SRC = Path(__file__).resolve().parent.parent / "src" / "shipmill"
 
-LAYERS = ("domain", "ops", "policy", "forge", "store", "present", "commands", "views")
+LAYERS = ("domain", "ops", "policy", "forge", "store", "host", "reconcile", "present", "commands", "views")
 """The v2 layers, each a package"""
 
 ALLOWED: tuple[tuple[str, str, tuple[str, ...], str], ...] = (
@@ -61,13 +62,20 @@ ALLOWED: tuple[tuple[str, str, tuple[str, ...], str], ...] = (
         " form moves with setup's commands, 4.5",
     ),
     (
-        "shipmill.store.checkout",
+        "shipmill.host.git",
+        "shipmill.config",
+        ("branch_in",),
+        "the `branch` a config's text sets, read with no `requires` check (#694), which `config.policy_branch`"
+        " reads too. Removed by 4.4, when the releases' readers of one key move to `policy`",
+    ),
+    (
+        "shipmill.host.checkout",
         "shipmill.cli_command",
         (),
         "the same, for the checkout's own direction. Removed by 4.5",
     ),
     (
-        "shipmill.store.merge_base",
+        "shipmill.host.merge_base",
         "shipmill.cli_command",
         (),
         "the same, for the merge gate's stop on a broken direction. Removed by 4.5",
@@ -98,14 +106,26 @@ ALLOWED: tuple[tuple[str, str, tuple[str, ...], str], ...] = (
         for old, names in (
             ("agents", ("app_id_of",)),
             ("app", ("APP_KEY", "Api", "Openssl", "Signer", "UrllibApi")),
-            ("tick_read", ("TickReads", "no_state", "reads_line", "settle")),
         )
     ),
-    (
-        "shipmill.commands.states",
-        "shipmill.walk",
-        ("TIERS",),
-        "the walk's tiers, whose sixth lists the kinds `states` prints a row for (S-129-8). Removed by 4.3, the gate",
+    *(
+        (
+            "shipmill.forge.tick_read",
+            f"shipmill.{old}",
+            names,
+            "the read token of the gate's App (spec 093): the App's id, its key, its API and the minting, shared"
+            " with a session's own token. Removed when the App's module moves, 4.4 and 4.5",
+        )
+        for old, names in (
+            ("agents", ("app_id_of",)),
+            (
+                "app",
+                (
+                    *("Api", "OtherOwner", "ProductToken", "REUSE_FOR", "Signer", "TICK_CACHE", "contents"),
+                    *("default_key", "load_product_token", "mint_tick", "save_product_token"),
+                ),
+            ),
+        )
     ),
     (
         "shipmill.store.gates",
@@ -113,19 +133,6 @@ ALLOWED: tuple[tuple[str, str, tuple[str, ...], str], ...] = (
         ("SANDBOX_FLAG", "gate_repos", "loaded", "read_job"),
         "the host's gate jobs, read from their plists as `launchd install` writes them, and the flag that"
         " gives a job the sandbox; it imports no gate. Removed by 4.5, with setup's `launchd`",
-    ),
-    *(
-        (
-            "shipmill.store.gates",
-            "shipmill.claude_token",
-            names,
-            "the credential a gate job's sessions read (specs 035 and 100), which status and doctor show and the"
-            " tick reads; lifted from `gate` (spec 169, slice 20). Removed by 4.4, the gate's pass",
-        )
-        for names in (
-            ("HOST",),
-            ("KEY_FLAG", "ApiKey", "Credential", "KeySource", "TokenFs", "TokenRefused", "inspect", "job_source"),
-        )
     ),
     *(
         (
@@ -142,7 +149,6 @@ ALLOWED: tuple[tuple[str, str, tuple[str, ...], str], ...] = (
             ("planner", ("MilestoneMissing", "MilestoneOvertaken", "MilestoneReleased", "MilestoneWaiting")),
             ("planner", ("Planner",)),
             ("agents", ("app_id_of",)),
-            ("gitrepo", ("Git",)),
         )
     ),
     *(
@@ -170,14 +176,11 @@ ALLOWED: tuple[tuple[str, str, tuple[str, ...], str], ...] = (
                 " (#1034), imported inside the function that needs them",
                 "4.5, with setup's App commands",
             ),
-            ("catch_up", ("Main",), "the landing branch against GitHub's, as the gate's catch-up reads it", "4.3"),
-            ("catch_up", ("read_main",), "the same", "4.3"),
-            ("gitrepo", ("Git",), "git on the checkout, as `forge.push` reads it", "4.4, the releases"),
             ("plugin", ("GateCli",), "the version the gate last ran as, with its fix (S-031-17)", "4.4, the gate"),
             (
                 "upgrades",
-                ("Offer", "Proposals", "offers", "pending"),
-                "spec 014's pending config upgrades and the last sweep's proposal",
+                ("Offer", "offers", "pending"),
+                "spec 014's pending config upgrades",
                 "4.5, with `upgrade`",
             ),
             (
@@ -192,33 +195,7 @@ ALLOWED: tuple[tuple[str, str, tuple[str, ...], str], ...] = (
         (f"shipmill.{module}", f"shipmill.{old}", names, f"{why}. Removed by {phase}")
         for module, old, names, why, phase in (
             ("policy.gate_job", "app", ("Identity",), "the App check's identity (spec 005)", "4.5"),
-            (
-                "policy.gate_job",
-                "claude_token",
-                ("Credential",),
-                "the credential the gate's sessions read",
-                "4.4, the gate's pass",
-            ),
             ("policy.gate_job", "plugin", ("GateCli",), "the version the gate last ran as (S-031-17)", "4.4, the gate"),
-            ("policy.gate_job", "upgrades", ("Proposals",), "the last sweep's config-upgrade proposal", "4.5"),
-            (
-                "ops.host_checks",
-                "catch_up",
-                ("Main",),
-                "the landing branch against GitHub's, as the gate's catch-up reads it",
-                "4.3",
-            ),
-            ("ops.host_checks", "claude_auth", ("FIX",), "the fix a gate log's CLAUDE_AUTH line names", "4.4"),
-            ("ops.host_checks", "claude_auth", ("MISSING_FIX",), "the same", "4.4"),
-            ("ops.host_checks", "claude_token", ("FIX_SHAPE",), "the fixes a gate log's token lines name", "4.4"),
-            ("ops.host_checks", "claude_token", ("REJECTED",), "the same", "4.4"),
-            (
-                "ops.host_checks",
-                "claude_token",
-                ("KeySource", "shown"),
-                "the credential's kind and path, as the gate check shows them",
-                "4.4",
-            ),
             ("ops.host_checks", "launchd", ("label",), "the gate job's launchd label, which a fix names", "4.5"),
             ("ops.host_checks", "plugin", ("GateCli",), "the version the gate last ran as, with its fix", "4.4"),
             (
@@ -227,13 +204,6 @@ ALLOWED: tuple[tuple[str, str, tuple[str, ...], str], ...] = (
                 ("Identity", "default_key"),
                 "the App check's identity and the key it reads (spec 005)",
                 "4.5, with setup's App commands",
-            ),
-            (
-                "store.gate_job",
-                "claude_token",
-                ("HOST", "TokenFs"),
-                "the files the gate's credential is read from",
-                "4.4, the gate's pass",
             ),
             ("store.gate_job", "launchd", ("label",), "the gate job's label, which names its plist", "4.5"),
             (
@@ -251,53 +221,8 @@ ALLOWED: tuple[tuple[str, str, tuple[str, ...], str], ...] = (
                 "the gate's record of that version, imported inside the function that reads it",
                 "4.4, the gate's pass",
             ),
-            (
-                "store.gate_job",
-                "walk",
-                ("SWEEP", "Swept"),
-                "sweep.json's reader, the walk's, imported inside the function that reads it",
-                "4.3, the gate",
-            ),
-            (
-                "store.launches",
-                "claude_pause",
-                ("NAMED",),
-                "the pauses a session's end names, which a launch's record holds",
-                "4.3, the gate",
-            ),
-            ("store.launches", "gitrepo", ("Git",), "git on the checkout, as `forge.push` reads it", "4.4"),
-            ("store.repo_checkout", "gitrepo", ("Git",), "git on the checkout, as `forge.push` reads it", "4.4"),
             ("commands.factory", "cli_command", (), "the CLI's form a fix names (#236), the package root's", "4.5"),
-            (
-                "commands.factory",
-                "catch_up",
-                ("Main", "read_main"),
-                "the landing branch against GitHub's, as the gate's catch-up reads it",
-                "4.3",
-            ),
-            ("commands.factory", "gitrepo", ("Git",), "git on the checkout, as `forge.push` reads it", "4.4"),
             ("commands.factory", "plugin", ("GateCli",), "the version the gate last ran as, with its fix", "4.4"),
-            (
-                "commands.factory",
-                "worktrees",
-                ("Judged", "Verdict"),
-                "`shipmill worktrees`'s judging, which the worktrees check reads",
-                "4.3, the gate",
-            ),
-            (
-                "commands.factory",
-                "worktrees",
-                ("ClaudeSessions", "judge"),
-                "the same, imported inside the function that reads it",
-                "4.3, the gate",
-            ),
-            (
-                "commands.factory",
-                "github",
-                ("GhCli",),
-                "the pull requests the judging asks for, imported inside the function that needs it",
-                "4.3, the gate",
-            ),
         )
     ),
     (
@@ -308,58 +233,17 @@ ALLOWED: tuple[tuple[str, str, tuple[str, ...], str], ...] = (
         " Removed by 4.5, with setup's App commands",
     ),
     (
-        "shipmill.commands.states",
-        "shipmill.snapshot",
-        ("SNAPSHOT", "TIER_6_KEYS", "state_counts"),
-        "the readings the gate's snapshot.json keeps, one sample for a gate whose ticks kept no states (S-129-5),"
-        " imported inside the function that needs it. Removed by 4.3, with the gate's snapshot",
-    ),
-    (
-        "shipmill.forge.push",
-        "shipmill.gitrepo",
-        ("Git",),
-        "git on the checkout, which v2 has no module for yet; the release code is `Git`'s main caller. Removed by"
-        " 4.4, the releases",
-    ),
-    *(
-        (
-            module,
-            "shipmill.gitrepo",
-            ("Git",),
-            "git on the checkout, as `forge.push` reads it. Removed by 4.4, the releases",
-        )
-        for module in (
-            "shipmill.forge.vet",
-            "shipmill.forge.shipped_reads",
-            "shipmill.commands.leaks_check",
-            "shipmill.commands.leaks_push",
-            "shipmill.commands.script_landed",
-        )
-    ),
-    (
-        "shipmill.store.pull_branch",
-        "shipmill.gitrepo",
-        ("Git", "REMOTE"),
-        "git on the checkout, as `forge.push` reads it. Removed by 4.4, the releases",
+        "shipmill.host.spec_tree",
+        "shipmill.scripts",
+        ("specs",),
+        "a spec's format, as `specs.py check` reads it, and the module its checks run as in a child. Removed by 4.6,"
+        " with the old tree",
     ),
     (
         "shipmill.commands.marker_render",
         "shipmill.cli_command",
         (),
         "the CLI's form a refusal names (#236), the package root's, as `policy.agents` reads it. Removed by 4.5",
-    ),
-    (
-        "shipmill.ops.item_answer",
-        "shipmill.start",
-        (),
-        "the start predicate, whose record is `domain.gate.start_record`'s and whose clauses the gate's walk asks too"
-        " (spec 130). Removed by 4.3, the gate",
-    ),
-    (
-        "shipmill.ops.item_answer",
-        "shipmill.item_records",
-        ("note_waits",),
-        "what an issue's state note says it waits on, as the gate's walk reads it (S-094-3). Removed by 4.3, the gate",
     ),
     (
         "shipmill.ops.item_answer",
@@ -383,30 +267,35 @@ ALLOWED: tuple[tuple[str, str, tuple[str, ...], str], ...] = (
     ),
     (
         "shipmill.commands.items_show",
-        "shipmill.gitrepo",
-        ("Git",),
-        "git on the checkout, as `forge.push` reads it. Removed by 4.4, the releases",
-    ),
-    (
-        "shipmill.commands.items_show",
-        "shipmill.item_cache",
-        (),
-        "the item cache with the triage read's extraction of a text and its runners' kept answers, which the gate's"
-        " tick and the settling writes open too. Removed by 4.3, the gate",
-    ),
-    (
-        "shipmill.commands.items_show",
         "shipmill.state.triage",
         ("LiveWork", "roles_table"),
         "the reads that tell accepted work (spec 165) and the roles as the triage rules take them, imported inside the"
         " function that sets the rules. Removed by 4.6, with the old tree",
     ),
     (
-        "shipmill.commands.items_show",
-        "shipmill.plugin_pin",
-        ("shipmill_cli",),
-        "the CLI the plugin pins, a part of a verdict's key as `pr_gate.py` builds it (spec 159). Removed by 4.2, with"
-        " `script pr-gate`",
+        "shipmill.store.plugin_pin",
+        "shipmill.bundle",
+        ("skills_dir",),
+        "the shipped skills' folder, beside which the plugin's plugin.json names its release. Removed by 4.5, setup",
+    ),
+    (
+        "shipmill.host.pull_ci",
+        "shipmill.workflows",
+        ("events",),
+        "a workflow's events, as the release workflows' reader has them. Removed by 4.4, the releases",
+    ),
+    (
+        "shipmill.host.session_sandbox",
+        "shipmill.app",
+        ("APP_KEY",),
+        "the variable that names the App's key, which a sandboxed session may read. Removed by 4.5, with setup's App"
+        " commands",
+    ),
+    (
+        "shipmill.host.session_sandbox",
+        "shipmill.plugin",
+        ("session_project",),
+        "the project Claude Code loads a checkout as, whose memory the session writes. Removed by 4.5, setup",
     ),
     (
         "shipmill.commands.items_show",
@@ -424,6 +313,7 @@ ALLOWED: tuple[tuple[str, str, tuple[str, ...], str], ...] = (
         )
         for module in (
             "shipmill.ops.effect",
+            "shipmill.ops.permission_issue",
             "shipmill.ops.relay",
             "shipmill.ops.decision_answer",
             "shipmill.ops.decision_ask",
@@ -433,15 +323,65 @@ ALLOWED: tuple[tuple[str, str, tuple[str, ...], str], ...] = (
             "shipmill.ops.moves",
             "shipmill.ops.opportunity_moves",
             "shipmill.ops.project_moves",
+            "shipmill.ops.label_move",
+            "shipmill.ops.text_write",
             "shipmill.ops.progress",
             "shipmill.ops.claim",
             "shipmill.ops.readings",
             "shipmill.ops.pr_open",
+            "shipmill.ops.pull_rules",
+            "shipmill.ops.spec_open",
+            "shipmill.ops.spec_adopt",
             "shipmill.ops.link",
             "shipmill.ops.wait",
             "shipmill.ops.project_check",
+            "shipmill.ops.pool_record",
+            "shipmill.ops.pool_take",
+            "shipmill.ops.merge",
             "shipmill.forge.writer",
+            "shipmill.forge.gh_merge",
+            "shipmill.forge.gh_landing",
+            "shipmill.forge.gh_product",
+            "shipmill.commands.gh",
         )
+    ),
+    (
+        "shipmill.commands.gh",
+        "shipmill.UVX",
+        (),
+        "the pinned CLI a refused merge's fix names (S-154-2), the package root's. Removed by 4.5, with its form",
+    ),
+    (
+        "shipmill.commands.gh",
+        "shipmill.refused",
+        (),
+        "the config's refused keys, said once per command with those the old reader says. Removed by 4.6, with it",
+    ),
+    (
+        "shipmill.commands.gh",
+        "shipmill.github",
+        ("GhCli", "find_gh"),
+        "gh found on PATH, and the reads of the pull request a merge names and of who decided it. Removed by 4.4,"
+        " with the last caller of `GhCli`",
+    ),
+    (
+        "shipmill.forge.gh_product",
+        "shipmill.app",
+        (
+            "HELPERS",
+            "NotInstalled",
+            "cached_read_token",
+            "contents",
+            "mint_read",
+            "read_cache",
+            "require_key",
+            "resolve_gh",
+            "save_product_token",
+            "session_key",
+            "with_home",
+        ),
+        "the tokens over a product's repos (specs 038 and 065), and the gh behind the session's helper. Removed by"
+        " 4.5, with setup's App commands",
     ),
     *(
         ("shipmill.forge.writer", f"shipmill.{old}", names, f"{why}. Removed by {phase}")
@@ -455,6 +395,7 @@ ALLOWED: tuple[tuple[str, str, tuple[str, ...], str], ...] = (
             (
                 "app",
                 (
+                    "APP_KEY",
                     "CACHE",
                     "Api",
                     "NotInstalled",
@@ -463,6 +404,7 @@ ALLOWED: tuple[tuple[str, str, tuple[str, ...], str], ...] = (
                     "UrllibApi",
                     "app_login",
                     "app_token",
+                    "bot_id",
                     "product_cache",
                     "product_token",
                     "require_key",
@@ -479,7 +421,6 @@ ALLOWED: tuple[tuple[str, str, tuple[str, ...], str], ...] = (
                 "4.5, with `app-login`",
             ),
             ("app_login", ("Writer",), "the same", "4.5, with `app-login`"),
-            ("gitrepo", ("Git",), "git on the checkout, as `forge.push` reads it", "4.4, the releases"),
         )
     ),
     (
@@ -487,6 +428,12 @@ ALLOWED: tuple[tuple[str, str, tuple[str, ...], str], ...] = (
         "shipmill.github",
         ("comment_edited", "commented", "created", "item_closed", "write_answer"),
         "how GitHub's answer to a write reads, which `GhCli`'s own writes read too. Removed by 4.4, the releases",
+    ),
+    (
+        "shipmill.forge.pool_hub",
+        "shipmill.github",
+        ("item_closed",),
+        "how GitHub gives an issue's close, as `forge.item_hub` reads it. Removed by 4.4, the releases",
     ),
     (
         "shipmill.commands.entry",
@@ -502,47 +449,81 @@ ALLOWED: tuple[tuple[str, str, tuple[str, ...], str], ...] = (
         "the workflows' folder, as the release workflows' reader has it. Removed by 4.4, the releases",
     ),
     (
-        "shipmill.store.change_base",
+        "shipmill.host.change_base",
         "shipmill.cli_command",
         (),
         "the CLI's form the refusal of a broken REVIEW.md or a missing ref names. Removed when the hint's form"
         " moves with setup's commands, 4.5",
     ),
     (
-        "shipmill.store.change_base",
+        "shipmill.host.change_base",
         "shipmill.review",
         ("parse",),
         "whether a REVIEW.md parses, as the review commands say (D-28). Removed by 4.5",
     ),
     (
-        "shipmill.store.change_base",
+        "shipmill.host.change_base",
         "shipmill.workflows",
         ("is_workflow",),
         "which paths are workflows, as the release workflows' reader has it. Removed by 4.4, the releases",
     ),
     (
-        "shipmill.store.change_base",
-        "shipmill.gitrepo",
-        ("Git",),
-        "git on the checkout, as `forge.push` reads it. Removed by 4.4, the releases",
+        "shipmill.ops.upgrade_issue",
+        "shipmill.upgrades",
+        (
+            "CATALOGUE",
+            "WITHDRAWN",
+            "UpgradeId",
+            "ahead",
+            "body",
+            "issues_of",
+            "marked",
+            "offers",
+            "pending",
+            "renewed",
+            "title",
+        ),
+        "the config upgrades and what their issues say, which `upgrade` lists and applies (spec 014). Removed by 4.5,"
+        " with `upgrade`",
     ),
     (
-        "shipmill.store.release_tree",
-        "shipmill.gitrepo",
-        ("Git",),
-        "git on the checkout, as `forge.push` reads it. Removed by 4.4, the releases",
+        "shipmill.ops.upgrade_issue",
+        "shipmill.github",
+        ("Issue",),
+        "the upgrade issues as `GhCli` returns them. Removed by 4.5, with `upgrade`",
+    ),
+    (
+        "shipmill.ops.permission_issue",
+        "shipmill.app",
+        ("OPTIONAL_PERMISSIONS", "AppRecord", "Installation", "OptionalPermission", "missing"),
+        "the App's optional permissions and its installation (spec 060). Removed by 4.5, with setup's App commands",
+    ),
+    (
+        "shipmill.forge.installation_reads",
+        "shipmill.app",
+        (
+            "Api",
+            "AppRecord",
+            "Clock",
+            "Identity",
+            "Installation",
+            "Signer",
+            "app_record",
+            "check_key",
+            "contents",
+            "installed",
+            "jwt",
+            "mint_installation",
+            "utc_now",
+        ),
+        "the App's key, its installation and the token the permission notice reads it with (S-060-14). Removed by"
+        " 4.5, with setup's App commands",
     ),
     (
         "shipmill.ops.area_record",
         "shipmill.github",
         ("AuthoredIssue", "Deployment", "DeploymentState", "DeploymentStatus"),
         "the incident and deployment records `GhCli` returns. Removed by 4.4, with operate",
-    ),
-    (
-        "shipmill.ops.area_record",
-        "shipmill.gitrepo",
-        ("Tag",),
-        "the tag a release tree lists. Removed by 4.4, the releases",
     ),
     (
         "shipmill.ops.area_record",
@@ -587,35 +568,10 @@ ALLOWED: tuple[tuple[str, str, tuple[str, ...], str], ...] = (
         "the pull request's and the production record's reads. Removed by 4.4, with operate's",
     ),
     (
-        "shipmill.commands.decide_classify",
-        "shipmill.gitrepo",
-        ("Git",),
-        "git on the checkout, as `forge.push` reads it. Removed by 4.4, the releases",
-    ),
-    (
         "shipmill.commands.decide_record",
         "shipmill.github",
         ("GhCli",),
         "the incidents' and deployments' reads, which operate makes too. Removed by 4.4, with operate",
-    ),
-    (
-        "shipmill.commands.decide_record",
-        "shipmill.gitrepo",
-        ("Git",),
-        "git on the checkout, as `forge.push` reads it. Removed by 4.4, the releases",
-    ),
-    (
-        "shipmill.commands.usage",
-        "shipmill.claude_auth",
-        ("EnvAuthRunner", "run_auth_in"),
-        "the runner of `claude` with a chosen environment, the gate's. Removed by 4.4, the gate's pass",
-    ),
-    (
-        "shipmill.commands.usage",
-        "shipmill.claude_pause",
-        ("Fanout", "Window", "usage_text", "usage_windows"),
-        "the `/usage` probe and its windows, which the gate's credential pause reads (spec 089). Removed by 4.4,"
-        " the gate's pass",
     ),
     (
         "shipmill.forge.product_home",
@@ -647,20 +603,6 @@ ALLOWED: tuple[tuple[str, str, tuple[str, ...], str], ...] = (
         " 065). Removed by 4.5, setup and the rest",
     ),
     (
-        "shipmill.commands.state_upstream",
-        "shipmill.plugin_pin",
-        ("plugin_version",),
-        "the release the plugin pins, whose `gh --product` reads the product's listed repos (spec 038), imported"
-        " inside the function that needs it. Removed by 4.5, setup and the rest",
-    ),
-    (
-        "shipmill.commands.state_watch",
-        "shipmill.plugin_pin",
-        ("plugin_version",),
-        "the release the plugin pins, which the watch runs its three child commands at (spec 031), imported inside"
-        " the function that needs it. Removed by 4.5, setup and the rest",
-    ),
-    (
         "shipmill.commands.state_watch",
         "shipmill.bundle",
         ("skills_dir",),
@@ -690,9 +632,8 @@ ALLOWED: tuple[tuple[str, str, tuple[str, ...], str], ...] = (
     (
         "shipmill.commands.state_watch",
         "shipmill.scripts",
-        ("precheck", "specs"),
-        "`script specs`, which has not moved, and the pre-check that tells whether a snapshot is fresh."
-        " Removed as each moves, by 4.2 and 4.3",
+        ("specs",),
+        "`script specs`. Removed by 4.5, with the checks of a repo's own files",
     ),
     (
         "shipmill.forge.fleet_reads",
@@ -740,18 +681,19 @@ RE_ALLOWED: tuple[tuple[str, str], ...] = (
     ("shipmill.forge.chain_reads", "GitHub's error naming a relation its schema lacks, and gh's `HTTP 404`"),
     ("shipmill.ops.host_checks", "a gate log's lines, as the gate check reads them (spec 009)"),
     ("shipmill.store.gate_job", "a gate log's lines and launchd's (spec 009)"),
-    ("shipmill.store.repo_checkout", "the origin's URL against the repo named"),
-    ("shipmill.store.pull_branch", "the branch `git ls-remote --symref` names (#1091)"),
+    ("shipmill.host.repo_checkout", "the origin's URL against the repo named"),
+    ("shipmill.host.git", "git's own text: its errors, a subject's `(#N)`, the branch `git ls-remote --symref` names"),
+    ("shipmill.host.pull_branch", "the branch `git ls-remote --symref` names (#1091)"),
     (
         "shipmill.commands.status",
         "a row's `#N` and parked parts, a dropped flag's item (spec 009)",
     ),
     ("shipmill.forge.pinned_cli", "uv's error for a version its index doesn't list (#597)"),
-    ("shipmill.commands.evals_explain", "the eval runner's and its graders' error texts"),
     ("shipmill.domain.release.version", "version strings (spec 166 section 3)"),
-    ("shipmill.forge.gitleaks", "gitleaks' version line (S-081-7)"),
+    ("shipmill.host.gitleaks", "gitleaks' version line (S-081-7)"),
     ("shipmill.forge.triage_answers", "GitHub's GraphQL errors: a field its schema lacks, an alias that is gone"),
-    ("shipmill.forge.push", "git's patch hunks and remote URLs (S-081-9)"),
+    ("shipmill.host.sandbox", "a settings file's permission rules, an allowlist's entries"),
+    ("shipmill.host.push", "git's patch hunks and remote URLs (S-081-9)"),
     ("shipmill.policy.private_file", "a TOML key's first part, to name an unknown key's line (S-081-4)"),
     ("shipmill.store.files", "the cache's file name, its folder's path, `mount`'s lines (S-9)"),
     (
@@ -788,11 +730,13 @@ MAY_IMPORT: dict[str, frozenset[str]] = {
     "domain": frozenset({"domain"}),
     "policy": frozenset({"domain", "policy"}),
     "ops": frozenset({"domain", "policy", "ops"}),
-    "forge": frozenset({"domain", "policy", "forge"}),
+    "forge": frozenset({"domain", "policy", "forge", "host"}),
     "store": frozenset({"domain", "policy", "store"}),
+    "host": frozenset({"domain", "policy", "host"}),
+    "reconcile": frozenset({"domain", "ops", "policy", "reconcile"}),
     "views": frozenset({"domain", "ops", "commands", "views"}),
     "present": frozenset({"present", "views"}),
-    "commands": frozenset({"domain", "ops", "policy", "forge", "store", "commands"}),
+    "commands": frozenset({"domain", "ops", "policy", "forge", "store", "host", "commands"}),
 }
 """The v2 layers each layer may import (spec 166 section 3). `views` imports result types
 (`ops`'s, a command's, and the graph's `domain` types) and declares `View`; `present` imports only
@@ -850,6 +794,62 @@ name: as an import (`from os import environ`) or an attribute through any alias 
 
 CLOCK_AND_ENVIRONMENT_PREFIXES = ("os.exec", "os.spawn", "os.posix_spawn")
 """The families of process calls named by prefix (`os.execv`, `os.spawnl`)"""
+
+PROCESS_STARTS = frozenset(
+    {
+        "subprocess.run",
+        "subprocess.Popen",
+        "subprocess.call",
+        "subprocess.check_call",
+        "subprocess.check_output",
+        "subprocess.getoutput",
+        "subprocess.getstatusoutput",
+        "asyncio.create_subprocess_exec",
+        "asyncio.create_subprocess_shell",
+        "asyncio.subprocess.create_subprocess_exec",
+        "asyncio.subprocess.create_subprocess_shell",
+        "os.system",
+        "os.popen",
+        "os.fork",
+        "os.forkpty",
+    }
+)
+"""What starts a process, by its full dotted name, which no v2 module outside `host` does save the two
+lists below (D-237); the families of `CLOCK_AND_ENVIRONMENT_PREFIXES` count too"""
+
+GH_STARTS: tuple[tuple[str, str], ...] = (
+    ("shipmill.forge.budget", "probe"),
+    ("shipmill.forge.budget", "run_relayed"),
+    ("shipmill.forge.budget", "spawn"),
+    ("shipmill.forge.gh_call", "spawn"),
+    ("shipmill.forge.gh_run", "_spawn"),
+    ("shipmill.forge.gh_run", "feed_gh"),
+    ("shipmill.forge.gh_run", "run_gh"),
+    ("shipmill.forge.gh_run", "tee_gh"),
+)
+"""`(module, function)`: `forge`'s calls of gh (D-237), each with its reason in
+`tests/test_s166_forge_spawns.py`"""
+
+STARTS_ALLOWED: tuple[tuple[str, str, str], ...] = (
+    (
+        "shipmill.commands.state_watch",
+        "spawn",
+        "a child script whose gh calls go through `forge.gh_call`. Removed by 4.6, with the last of them",
+    ),
+    ("shipmill.forge.gate_gh", "tool_run", "`uvx shipmill` at a pinned version. Removed by 4.6, with the old tree"),
+    ("shipmill.store.files", "mounts", "`mount`, which tells a network disk. Removed by 4.3, the gate's state folder"),
+    ("shipmill.store.files", "state_folder", "git's common folder, where the state sits. Removed by 4.3, the same"),
+    ("shipmill.store.gate_job", "host_run", "launchctl and sysctl. Removed by 4.5, with setup's `launchd`"),
+    ("shipmill.store.gates", "origin_repo", "a gate checkout's origin. Removed by 4.5, with setup's `launchd`"),
+    ("shipmill.store.launches", "start_time", "`ps`, a session's start. Removed by 4.3, with the live sessions"),
+    ("shipmill.store.watch_host", "answer_version", "`<program> --version`. Removed by 4.5, setup"),
+    ("shipmill.store.watch_host", "launchctl_print", "launchctl. Removed by 4.5, with setup's `launchd`"),
+)
+"""`(module, function, reason)`: the v2 functions outside `host` that start a process other than gh. The
+list only shrinks: an entry whose function starts none fails (D-237)"""
+
+HOST_GIT = "shipmill.host.git"
+"""The module of `host` that imports no other of it, so a release job loads git alone (D-237)"""
 
 HELPER_MAY_IMPORT = ("domain", "policy")
 """The v2 layers a helper module of `commands/_<owner>/` imports beside its own package (spec 170
@@ -953,7 +953,56 @@ def is_clock_read(name: str) -> bool:
 
 
 def clock_reads(path: Path) -> Iterator[tuple[int, str]]:
-    """Each read of the clock or the environment in the module at `path`, as an import of the
+    """Each read of the clock or the environment in the module at `path`"""
+    return uses(path, is_clock_read)
+
+
+def is_process_start(name: str) -> bool:
+    """Whether the full dotted `name` starts a process"""
+    return name in PROCESS_STARTS or name.startswith(CLOCK_AND_ENVIRONMENT_PREFIXES)
+
+
+def function_at(path: Path, line: int) -> str:
+    """The name of the innermost function around `line` of the module at `path`; `<module>` for none"""
+    around = [
+        node
+        for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"), str(path)))
+        if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef) and node.lineno <= line <= (node.end_lineno or 0)
+    ]
+    return max(around, key=lambda node: node.lineno).name if around else "<module>"
+
+
+def host_faults(
+    root: Path,
+    gh_starts: Sequence[tuple[str, str]] = GH_STARTS,
+    starts_allowed: Sequence[tuple[str, str, str]] = STARTS_ALLOWED,
+) -> list[str]:
+    """S-173-4: every break of D-237's own rules under `root`, one line each: a process started outside
+    `host` by a function neither list names, an entry whose function starts none, and an import of
+    another module of `host` by `host.git`"""
+    found: list[str] = []
+    listed = {*gh_starts, *((module, function) for module, function, _ in starts_allowed)}
+    used: set[tuple[str, str]] = set()
+    for path in v2_files(root):
+        module = module_name(root, path)
+        if layer_of(module) == "host":
+            continue
+        for line, name in uses(path, is_process_start):
+            site = (module, function_at(path, line))
+            used.add(site)
+            if site not in listed:
+                found.append(f"{path.relative_to(root.parent)}:{line}: {'.'.join(site)} starts a process ({name})")
+    found += [f"{'.'.join(site)} is listed and starts no process" for site in sorted(listed - used)]
+    git = root / "host" / "git.py"
+    if git.is_file():
+        for imp in imports(root, git):
+            if under(imp.target, ("shipmill.host",)):
+                found.append(f"{git.relative_to(root.parent)}:{imp.line}: {HOST_GIT} imports {imp.target}")
+    return found
+
+
+def uses(path: Path, wanted: Callable[[str], bool]) -> Iterator[tuple[int, str]]:
+    """Each use in the module at `path` of a full dotted name `wanted` takes, as an import of the
     name or an attribute naming it, the attribute's first name resolved through the module's
     import aliases (one table for the whole module, which errs strict)"""
     nodes = list(ast.walk(ast.parse(path.read_text(encoding="utf-8"), str(path))))
@@ -970,14 +1019,14 @@ def clock_reads(path: Path) -> Iterator[tuple[int, str]]:
             for alias in node.names:
                 full = f"{node.module}.{alias.name}"
                 bound[alias.asname or alias.name] = full
-                if is_clock_read(full):
+                if wanted(full):
                     yield node.lineno, full
     for node in nodes:
         if isinstance(node, ast.Attribute):
             chain = dotted(node)
             if len(chain) >= 2:
                 full = ".".join((bound.get(chain[0], chain[0]), *chain[1:]))
-                if is_clock_read(full):
+                if wanted(full):
                     yield node.lineno, full
 
 
@@ -1388,6 +1437,12 @@ def test_s166_3_a_domain_module_importing_domain_passes(tmp_path: Path) -> None:
             "forge module shipmill.forge.reads imports shipmill.store",
         ),
         ("store/cache.py", "from shipmill import forge\n", "store module shipmill.store.cache imports shipmill.forge"),
+        ("store/cache.py", "from shipmill.host.git import Git\n", "store.cache imports shipmill.host.git (host)"),
+        ("ops/base.py", "from shipmill.host.git import Git\n", "ops.base imports shipmill.host.git (host)"),
+        ("policy/load.py", "from shipmill import host\n", "policy.load imports shipmill.host (host)"),
+        ("host/tree.py", "from shipmill.store import Kept\n", "host module shipmill.host.tree imports shipmill.store"),
+        ("host/tree.py", "from shipmill.forge import call\n", "host module shipmill.host.tree imports shipmill.forge"),
+        ("host/tree.py", "from shipmill.ops import Code\n", "host module shipmill.host.tree imports shipmill.ops"),
         (
             "store/cache.py",
             "from shipmill.ops.answer import run\n",
@@ -1434,8 +1489,8 @@ def test_s166_3_a_domain_module_importing_domain_passes(tmp_path: Path) -> None:
 )
 def test_s166_4_a_layer_importing_outside_its_rule_fails(tmp_path: Path, name: str, text: str, reason: str) -> None:
     """S-166-4: `ops` imports only `domain`, `policy` and itself; `forge` and `store` never
-    `ops` nor each other; `present` only its own `Result` and `views.View`; `views` only result
-    types"""
+    `ops` nor each other, and `host` none of the three (D-237); `present` only its own `Result`
+    and `views.View`; `views` only result types"""
     root = tree(
         tmp_path,
         {
@@ -1443,6 +1498,7 @@ def test_s166_4_a_layer_importing_outside_its_rule_fails(tmp_path: Path, name: s
             "ops/__init__.py": "",
             "forge/__init__.py": "",
             "store/__init__.py": "",
+            "host/__init__.py": "",
             "policy/__init__.py": "",
             "present/__init__.py": "",
             "views/__init__.py": "",
@@ -1464,11 +1520,14 @@ def test_s166_4_each_layer_importing_within_its_rule_passes(tmp_path: Path) -> N
             "ops/__init__.py": "from shipmill import domain, policy\nfrom shipmill.ops import base\n",
             "ops/base.py": "",
             "forge/__init__.py": "from shipmill.policy import x\nfrom shipmill.domain import y\n",
+            "forge/writer.py": "from shipmill.host import git\n",
+            "host/__init__.py": "from shipmill import domain, policy\nfrom shipmill.host.git import Git\n",
+            "host/git.py": "",
             "store/__init__.py": "from shipmill.policy import x\nfrom shipmill.domain import y\n",
             "views/__init__.py": "from shipmill.ops import Result\n",
             "present/__init__.py": "from shipmill.views import View\nfrom shipmill.present.result import Result\n",
             "present/result.py": "",
-            "commands/__init__.py": "from shipmill import ops, forge, store, policy, domain\n",
+            "commands/__init__.py": "from shipmill import ops, forge, store, host, policy, domain\n",
         },
     )
     assert violations(root, (), (), ()) == []
@@ -1621,11 +1680,11 @@ HELPERS = {f"{layer}/__init__.py": "" for layer in LAYERS} | {
     "commands/entry.py": "",
     "commands/history.py": "",
     "commands/states.py": "",
-    "commands/evals_check.py": "",
-    "commands/evals_compare.py": "",
+    "commands/plans_check.py": "",
+    "commands/plans_compare.py": "",
     "commands/_history/chart.py": "",
-    "commands/_evals/suite.py": "",
-    "commands/_evals/run.py": "",
+    "commands/_plans/suite.py": "",
+    "commands/_plans/run.py": "",
 }
 """A tree with three commands' helper packages, each module empty"""
 
@@ -1634,11 +1693,11 @@ def test_s170_5_moved_names_no_module_of_a_helper_package(tmp_path: Path) -> Non
     """S-170-5: `MOVED` reads the folder's own files, so a helper's module is never a command, on
     the real tree and on one built under `tmp_path`"""
     assert all("." not in name and not name.startswith("_") for name in commands.MOVED.values())
-    assert not {"chart", "counts", "suite", "run"} & set(commands.MOVED.values())
+    assert not {"chart", "counts"} & set(commands.MOVED.values())
     root = tree(tmp_path, HELPERS)
     assert dict(commands.modules(root / "commands")) == {
-        ("evals", "check"): "evals_check",
-        ("evals", "compare"): "evals_compare",
+        ("plans", "check"): "plans_check",
+        ("plans", "compare"): "plans_compare",
         ("history",): "history",
         ("states",): "states",
     }
@@ -1652,8 +1711,8 @@ def test_s170_5_moved_names_no_module_of_a_helper_package(tmp_path: Path) -> Non
         ("commands/_util.py", "commands/_util.py: a top-level module of commands/ named with a leading _"),
         ("commands/helpers/x.py", "commands/helpers: a subpackage of commands/ not named _<owner>"),
         ("commands/_hist/x.py", "commands/_hist: a subpackage of commands/ not named _<owner>"),
-        ("commands/_evals_che/x.py", "commands/_evals_che: a subpackage"),
-        ("commands/__evals/x.py", "commands/__evals: a subpackage"),
+        ("commands/_plans_che/x.py", "commands/_plans_che: a subpackage"),
+        ("commands/__plans/x.py", "commands/__plans: a subpackage"),
         ("commands/_/x.py", "commands/_: a subpackage"),
     ],
 )
@@ -1662,15 +1721,15 @@ def test_s170_5_a_leading_underscore_module_or_a_subpackage_no_owner_begins_fail
 ) -> None:
     """S-170-5: a top-level module of `commands/` whose name starts with `_`, `__init__.py` aside,
     fails, and so does a subpackage not named `_<owner>` for an owner that begins a command's module
-    name word for word (`_hist` begins no `history`, `_evals_che` no `evals_check`)"""
+    name word for word (`_hist` begins no `history`, `_plans_che` no `plans_check`)"""
     found = violations(tree(tmp_path, HELPERS | {name: ""}), (), (), ())
     assert len(found) == 1 and found[0].startswith(f"shipmill/{fault}"), found
 
 
 def test_s170_5_an_owner_of_a_whole_command_name_or_its_first_words_passes(tmp_path: Path) -> None:
-    """S-170-5: `_evals` begins `evals check` and `evals compare`, `_evals_check` is one command's
+    """S-170-5: `_plans` begins `plans check` and `plans compare`, `_plans_check` is one command's
     own name"""
-    files = HELPERS | {"commands/_evals_check/x.py": "", "commands/_states/counts.py": ""}
+    files = HELPERS | {"commands/_plans_check/x.py": "", "commands/_states/counts.py": ""}
     assert violations(tree(tmp_path, files), (), (), ()) == []
 
 
@@ -1682,11 +1741,11 @@ def test_s170_5_an_owner_of_a_whole_command_name_or_its_first_words_passes(tmp_p
             "from shipmill.commands._history.chart import svg\n",
             "commands module shipmill.commands.states imports the helper shipmill.commands._history",
         ),
-        ("commands/states.py", "from shipmill.commands import _evals\n", "imports the helper shipmill.commands._evals"),
+        ("commands/states.py", "from shipmill.commands import _plans\n", "imports the helper shipmill.commands._plans"),
         (
             "commands/history.py",
-            "import shipmill.commands._evals.suite\n",
-            "imports the helper shipmill.commands._evals",
+            "import shipmill.commands._plans.suite\n",
+            "imports the helper shipmill.commands._plans",
         ),
         ("commands/entry.py", "from shipmill.commands._history import chart\n", "imports the helper"),
         ("commands/__init__.py", "from shipmill.commands._history import chart\n", "imports the helper"),
@@ -1695,11 +1754,11 @@ def test_s170_5_an_owner_of_a_whole_command_name_or_its_first_words_passes(tmp_p
             "from shipmill.commands._history.chart import Gate\n",
             "views module shipmill.views.history imports the helper shipmill.commands._history",
         ),
-        ("domain/item.py", "from shipmill.commands._evals.suite import CasePath\n", "imports the helper"),
+        ("domain/item.py", "from shipmill.commands._plans.suite import CasePath\n", "imports the helper"),
         (
-            "commands/_evals/suite.py",
+            "commands/_plans/suite.py",
             "from shipmill.commands._history import chart\n",
-            "helper module shipmill.commands._evals.suite imports shipmill.commands._history, beyond domain, policy",
+            "helper module shipmill.commands._plans.suite imports shipmill.commands._history, beyond domain, policy",
         ),
         ("commands/_history/chart.py", "from shipmill.commands.history import Charted\n", "beyond domain, policy"),
         ("commands/_history/chart.py", "from shipmill.commands import arguments\n", "beyond domain, policy"),
@@ -1712,7 +1771,7 @@ def test_s170_5_an_owner_of_a_whole_command_name_or_its_first_words_passes(tmp_p
         ),
         ("commands/_history/chart.py", "from shipmill.forge import call\n", "imports shipmill.forge, beyond"),
         ("commands/_history/chart.py", "from shipmill.views import View\n", "imports shipmill.views, beyond"),
-        ("commands/_history/chart.py", "from shipmill import gitrepo\n", "imports shipmill.gitrepo, beyond"),
+        ("commands/_history/chart.py", "from shipmill import host\n", "imports shipmill.host, beyond"),
         ("commands/_history/chart.py", "import subprocess\n", "helper module shipmill.commands._history.chart imports"),
         ("commands/_history/chart.py", "import socket\n", "imports socket"),
         ("commands/_history/chart.py", "from urllib.request import urlopen\n", "imports urllib.request"),
@@ -1747,11 +1806,11 @@ def test_s170_6_an_owner_takes_its_helper_whole_and_a_helper_takes_domain_policy
             "from shipmill.commands._history import chart\nimport shipmill.commands._history.chart\n"
             "from shipmill.commands import _history, arguments\nfrom shipmill.commands._history.chart import svg\n"
         ),
-        "commands/evals_check.py": "from shipmill.commands._evals.suite import CASE, is_name, CasePath\n",
-        "commands/evals_compare.py": "from shipmill.commands._evals import run, suite\n",
-        "commands/_evals/run.py": (
-            "from shipmill.commands._evals.suite import CasePath\nfrom . import suite\n"
-            "from .suite import CasePath as C\nfrom shipmill.commands import _evals\n"
+        "commands/plans_check.py": "from shipmill.commands._plans.suite import CASE, is_name, CasePath\n",
+        "commands/plans_compare.py": "from shipmill.commands._plans import run, suite\n",
+        "commands/_plans/run.py": (
+            "from shipmill.commands._plans.suite import CasePath\nfrom . import suite\n"
+            "from .suite import CasePath as C\nfrom shipmill.commands import _plans\n"
             "from shipmill.domain.errors import ShipmillError\nfrom shipmill import domain, policy\nimport json\n"
         ),
         "commands/_history/chart.py": (
@@ -1759,9 +1818,9 @@ def test_s170_6_an_owner_takes_its_helper_whole_and_a_helper_takes_domain_policy
         ),
     }
     assert violations(tree(tmp_path, files), (), (), ()) == []
-    assert owns("shipmill.commands.evals_check", "evals") and owns("shipmill.commands.evals", "evals")
-    assert not owns("shipmill.commands.evalsx", "evals") and not owns("shipmill.commands", "evals")
-    assert not owns("shipmill.views.evals_check", "evals") and not owns("shipmill.commands._evals_x.a", "evals")
+    assert owns("shipmill.commands.plans_check", "plans") and owns("shipmill.commands.plans", "plans")
+    assert not owns("shipmill.commands.plansx", "plans") and not owns("shipmill.commands", "plans")
+    assert not owns("shipmill.views.plans_check", "plans") and not owns("shipmill.commands._plans_x.a", "plans")
 
 
 def test_s170_6_no_import_of_or_by_a_helper_is_a_cycle_edge(tmp_path: Path) -> None:
@@ -1898,3 +1957,59 @@ def test_s170_2_a_row_no_import_uses_fails(tmp_path: Path) -> None:
 def test_s171_10_policy_decide_takes_nothing_from_the_old_tree() -> None:
     """[decisions] has one parser, `policy.decide`, which stands on no old module"""
     assert [target for module, target, *_ in ALLOWED if module == "shipmill.policy.decide"] == []
+
+
+# proves: S-171-44
+def test_s171_44_no_entry_waits_on_the_operations_and_the_page_names_the_one_that_stays() -> None:
+    assert [entry[:2] for entry in ALLOWED if re.search(r"\b4\.2\b", entry[3])] == []
+    page = (Path(__file__).resolve().parent.parent / "docs" / "v2-architecture.md").read_text(encoding="utf-8")
+    section = page.split("### 4.2 Operations", 1)[1].split("### 4.3", 1)[0]
+    assert "`commands.state_watch` still imports `scripts.specs`" in section
+    size = page.split("## 5. Estimate and risks", 1)[1].split("### Risks", 1)[0]
+    assert "| 4.2 operations, spec 171 | 28 | 67,627 | 50,049 | 31,670 and 32,285 |" in size
+
+
+# -- S-173-4: `host`, D-237's rules -------------------------------------------------------------
+
+LIFTED = (
+    *("area_log", "change_base", "checkout", "git", "gitleaks", "merge_base", "origin_head", "pull_branch", "pull_ci"),
+    *("push", "release_tree", "repo_checkout", "revert_tree", "same_change", "spec_tree", "watch_checkout"),
+)
+
+
+# proves: S-173-4
+def test_s173_4_the_16_modules_are_in_host_and_no_old_one_is_left() -> None:
+    old = ("gitrepo.py", "forge/push.py", "forge/gitleaks.py", *(f"store/{name}.py" for name in LIFTED))
+    assert len(LIFTED) == 16
+    assert [name for name in LIFTED if not (SRC / "host" / f"{name}.py").is_file()] == []
+    assert [name for name in old if (SRC / name).exists()] == []
+
+
+# proves: S-173-4
+def test_s173_4_no_v2_module_outside_host_starts_a_process_but_those_listed() -> None:
+    assert host_faults(SRC) == []
+
+
+@pytest.mark.parametrize(
+    ("name", "text", "reason"),
+    [
+        ("store/a.py", "import subprocess\ndef f():\n    subprocess.run(['git'])\n", "store.a.f starts a process"),
+        ("ops/a.py", "import subprocess as s\nX = s.Popen\n", "ops.a.<module> starts a process (subprocess.Popen)"),
+        ("forge/a.py", "from subprocess import check_output\n", "forge.a.<module> starts a process"),
+        ("commands/a.py", "import os\ndef f():\n    os.execv('a', [])\n", "commands.a.f starts a process (os.execv)"),
+        ("host/git.py", "from shipmill.host import push\n", "shipmill.host.git imports shipmill.host"),
+        ("host/git.py", "def f():\n    from .push import Push\n", "shipmill.host.git imports shipmill.host.push"),
+    ],
+)
+def test_s173_4_a_break_of_the_hosts_own_rules_fails(tmp_path: Path, name: str, text: str, reason: str) -> None:
+    [found] = host_faults(tree(tmp_path, {name: text}), (), ())
+    assert reason in found
+
+
+def test_s173_4_a_listed_function_and_host_may_start_one_and_an_unused_entry_fails(tmp_path: Path) -> None:
+    start = "import subprocess\ndef f(done: subprocess.CompletedProcess[str]):\n    subprocess.run([])\n"
+    root = tree(tmp_path, {"store/a.py": start, "forge/a.py": start, "host/a.py": start})
+    gh, listed = ("shipmill.forge.a", "f"), ("shipmill.store.a", "f", "why")
+    assert host_faults(root, (gh,), (listed,)) == []
+    gone = ("shipmill.store.b", "f", "why")
+    assert host_faults(root, (gh,), (listed, gone)) == ["shipmill.store.b.f is listed and starts no process"]

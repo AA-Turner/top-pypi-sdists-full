@@ -371,6 +371,7 @@ namespace sogen
         NTSTATUS handle_NtDeleteValueKey(const syscall_context& c, handle key_handle,
                                          emulator_object<UNICODE_STRING<EmulatorTraits<Emu64>>> value_name);
         NTSTATUS handle_NtDeleteKey(const syscall_context& c, handle key_handle);
+        NTSTATUS handle_NtFlushKey(const syscall_context& c, handle key_handle);
         NTSTATUS handle_NtNotifyChangeKey(const syscall_context& c, handle key_handle, handle event, uint64_t apc_routine,
                                           uint64_t apc_context, uint64_t io_status_block, ULONG completion_filter, BOOLEAN watch_tree,
                                           uint64_t buffer, ULONG buffer_size, BOOLEAN asynchronous);
@@ -473,6 +474,8 @@ namespace sogen
         NTSTATUS handle_NtYieldExecution(const syscall_context& c);
         NTSTATUS handle_NtSetThreadExecutionState(const syscall_context& c, ULONG new_flags, emulator_object<ULONG> previous_flags);
         NTSTATUS handle_NtSuspendThread(const syscall_context& c, handle thread_handle, emulator_object<ULONG> previous_suspend_count);
+        NTSTATUS handle_NtSuspendProcess(const syscall_context& c, handle process_handle);
+        NTSTATUS handle_NtResumeProcess(const syscall_context& c, handle process_handle);
         NTSTATUS handle_NtCreateThreadStateChange(const syscall_context& c, emulator_object<handle> state_change_handle,
                                                   ACCESS_MASK desired_access, uint64_t object_attributes, handle thread_handle,
                                                   uint64_t reserved);
@@ -689,6 +692,7 @@ namespace sogen
                                                  DWORD flags, emulator_pointer wow);
         BOOL handle_NtUserUnregisterClass(const syscall_context& c, emulator_object<UNICODE_STRING<EmulatorTraits<Emu64>>> class_name,
                                           emulator_pointer instance, emulator_object<CLSMENUNAME<EmulatorTraits<Emu64>>> class_menu_name);
+        emulator_pointer handle_NtUserGetClassIcoCur(const syscall_context& c, handle hWnd, int index);
         uint16_t handle_NtUserGetClassInfoEx(const syscall_context& c, hinstance /*instance*/,
                                              emulator_object<UNICODE_STRING<EmulatorTraits<Emu64>>> class_name,
                                              emulator_object<EMU_WNDCLASSEX> wnd_class_ex, emulator_pointer menu_name, BOOL /*ansi*/);
@@ -738,6 +742,7 @@ namespace sogen
         DWORD handle_NtUserGetMessagePos(const syscall_context& c);
         BOOL handle_NtUserPeekMessage(const syscall_context& c, emulator_object<msg> message, hwnd hwnd, UINT msg_filter_min,
                                       UINT msg_filter_max, UINT remove_message);
+        DWORD handle_NtUserWaitForInputIdle(const syscall_context& c, uint32_t process_id, DWORD timeout, BOOL shared_wow);
         BOOL handle_NtUserWaitMessage(const syscall_context& c);
         BOOL handle_NtUserReplyMessage(const syscall_context& c, uint64_t result);
         BOOL completion_NtUserGetMessage(const syscall_context& c, emulator_object<msg> message, hwnd hwnd, UINT msg_filter_min,
@@ -801,6 +806,7 @@ namespace sogen
                                                            BOOL Ansi);
         emulator_pointer handle_NtUserSetClassLongPtr(const syscall_context& c, handle hWnd, int nIndex, emulator_pointer dwNewLong,
                                                       BOOL Ansi);
+        uint16_t handle_NtUserSetWindowWord(const syscall_context& c, handle window, int index, uint16_t value);
         uint32_t handle_NtUserSetWindowLong(const syscall_context& c, handle hWnd, int nIndex, uint32_t dwNewLong, BOOL Ansi);
         uint32_t completion_NtUserSetWindowLong(const syscall_context& c, handle hWnd, int nIndex, uint32_t dwNewLong, BOOL Ansi);
         uint64_t handle_NtUserGetAncestor(const syscall_context& c, hwnd child_hwnd, UINT flags);
@@ -881,7 +887,8 @@ namespace sogen
         hwnd handle_NtUserChildWindowFromPointEx(const syscall_context& c, hwnd parent, uint64_t point, uint32_t flags);
         BOOL handle_NtUserGetKeyboardState(const syscall_context& c, emulator_pointer key_state);
         uint32_t handle_NtUserGetDoubleClickTime();
-        uint32_t handle_NtUserGetCaretBlinkTime();
+        uint32_t handle_NtUserGetCaretBlinkTime(const syscall_context& c);
+        BOOL handle_NtUserSetCaretBlinkTime(const syscall_context& c, uint32_t milliseconds);
         BOOL handle_NtUserFlashWindowEx();
         BOOL handle_NtUserModifyWindowTouchCapability();
         BOOL handle_NtUserEnableMouseInPointer(const syscall_context&, BOOL enable);
@@ -960,6 +967,8 @@ namespace sogen
         uint32_t handle_NtGdiGetBoundsRect(const syscall_context& c, hdc dc, emulator_pointer rect, uint32_t flags);
         uint32_t handle_NtGdiComputeXformCoefficients(const syscall_context& c, hdc dc);
         BOOL handle_NtGdiFlush(const syscall_context& c);
+        BOOL handle_NtGdiBeginGdiRendering(const syscall_context& c, uint32_t bitmap, BOOL discard, uint32_t device);
+        BOOL handle_NtGdiEndGdiRendering(const syscall_context& c, uint32_t bitmap, BOOL discard, emulator_pointer output, uint32_t device);
         uint64_t handle_NtGdiCreateSolidBrush(const syscall_context& c, uint32_t color, uint64_t unused);
         uint64_t handle_NtGdiCreatePatternBrushInternal(const syscall_context& c, handle bitmap, uint32_t unused);
         uint64_t handle_NtGdiCreatePen(const syscall_context& c, uint32_t style, uint32_t width, uint32_t color);
@@ -1008,6 +1017,7 @@ namespace sogen
         BOOL handle_NtGdiGetDCDword(const syscall_context& c, hdc dc, uint32_t index, emulator_pointer result);
         BOOL handle_NtGdiGetDCPoint(const syscall_context& c, hdc dc, uint32_t index, emulator_pointer result);
         BOOL handle_NtGdiGetAndSetDCDword(const syscall_context& c, hdc dc, uint32_t method, uint32_t value, emulator_pointer result);
+        BOOL handle_NtGdiGetTransform(const syscall_context& c, hdc dc, uint32_t transform, emulator_pointer result);
         BOOL handle_NtGdiTransformPoints(const syscall_context& c, hdc dc, emulator_pointer source, emulator_pointer destination,
                                          int32_t count, uint32_t mode);
         BOOL handle_NtGdiScaleWindowExtEx(const syscall_context& c, hdc dc, int32_t x_numerator, int32_t x_denominator, int32_t y_numerator,
@@ -1050,6 +1060,7 @@ namespace sogen
         int32_t handle_NtGdiCombineRgn(const syscall_context& c, handle destination, handle first_source, handle second_source,
                                        int32_t mode);
         int32_t handle_NtGdiGetRandomRgn(const syscall_context& c, hdc dc, uint64_t region, LONG index);
+        int32_t handle_NtGdiGetRgnBox(const syscall_context& c, handle region, emulator_pointer output);
         uint32_t handle_NtGdiGetRegionData(const syscall_context& c, handle hrgn, ULONG buffer_size, emulator_pointer region_data);
         int32_t handle_NtGdiGetAppClipBox(const syscall_context& c, hdc dc, emulator_object<RECT> rect);
         int32_t handle_NtGdiExcludeClipRect(const syscall_context& c, hdc dc, LONG x_left, LONG y_top, LONG x_right, LONG y_bottom);
@@ -1062,6 +1073,8 @@ namespace sogen
         uint32_t handle_NtGdiGetGlyphIndicesW(const syscall_context& c, hdc dc, emulator_pointer text, int32_t char_count,
                                               emulator_pointer glyph_indices, uint32_t flags);
         BOOL handle_NtGdiPolyPolyDraw();
+        BOOL handle_NtGdiGradientFill(const syscall_context& c, hdc dc, emulator_pointer vertices, ULONG vertex_count,
+                                      emulator_pointer mesh, ULONG mesh_count, ULONG mode);
         BOOL handle_NtGdiPatBlt(const syscall_context& c, hdc dc, LONG x, LONG y, LONG width, LONG height, DWORD rop);
         COLORREF handle_NtGdiSetPixel(const syscall_context& c, hdc dc, int x, int y, COLORREF color);
         COLORREF handle_NtGdiGetPixel(const syscall_context& c, hdc dc, int x, int y);
@@ -1152,7 +1165,8 @@ namespace sogen
                                                       emulator_object<EMU_D3DKMT_OPENADAPTERFROMLUID> open_adapter);
         NTSTATUS handle_NtGdiDdDDIOpenAdapterFromHdc(const syscall_context& c, emulator_object<EMU_D3DKMT_OPENADAPTERFROMHDC> open_adapter);
         NTSTATUS handle_NtGdiDdDDIWaitForVerticalBlankEvent();
-        NTSTATUS handle_NtGdiDdDDIWaitForSynchronizationObjectFromGpu();
+        NTSTATUS handle_NtGdiDdDDIWaitForSynchronizationObjectFromGpu(
+            const syscall_context& c, emulator_object<EMU_D3DKMT_WAITFORSYNCHRONIZATIONOBJECTFROMGPU> wait_desc);
         NTSTATUS handle_NtGdiDdDDIWaitForSynchronizationObjectFromCpu(
             const syscall_context& c, emulator_object<EMU_D3DKMT_WAITFORSYNCHRONIZATIONOBJECTFROMCPU> wait_desc);
         NTSTATUS handle_NtGdiDdDDISignalSynchronizationObjectFromGpu();
@@ -1162,6 +1176,7 @@ namespace sogen
             const syscall_context& c, emulator_object<EMU_D3DKMT_SIGNALSYNCHRONIZATIONOBJECTFROMCPU> signal_desc);
 
         // syscalls/composition.cpp:
+        NTSTATUS handle_NtDCompositionGetFrameStatistics(const syscall_context& c, emulator_pointer statistics, emulator_pointer details);
         NTSTATUS handle_NtCreateCompositionSurfaceHandle(const syscall_context& c,
                                                          emulator_object<OBJECT_ATTRIBUTES<EmulatorTraits<Emu64>>> object_attributes,
                                                          ACCESS_MASK desired_access, emulator_object<handle> surface_handle);
@@ -1170,6 +1185,9 @@ namespace sogen
         NTSTATUS handle_NtUnBindCompositionSurface(const syscall_context& c, handle surface_handle, uint32_t flags);
         NTSTATUS handle_NtNotifyPresentToCompositionSurface(const syscall_context& c, handle surface_handle,
                                                             emulator_pointer present_history_token);
+        NTSTATUS handle_NtDCompositionCreateChannel(const syscall_context& c, emulator_pointer channel, emulator_object<uint32_t> size,
+                                                    emulator_pointer buffer);
+
         NTSTATUS handle_NtQueryCompositionSurfaceStatistics(const syscall_context& c, handle surface_handle, emulator_pointer statistics);
 
         // syscalls/trace.cpp:
@@ -1677,6 +1695,7 @@ namespace sogen
 
             if (c.proc.is_current_process_handle(process_handle))
             {
+                job->contains_current_process = true;
                 return STATUS_SUCCESS;
             }
 
@@ -1692,6 +1711,30 @@ namespace sogen
                 job->processes.push_back({.process = process->process.value, .process_id = process->id});
                 job->active_process_zero_reported = false;
                 c.proc.post_job_notification(*job, job_object_msg_new_process, process->id);
+            }
+
+            return STATUS_SUCCESS;
+        }
+
+        NTSTATUS handle_NtTerminateJobObject(const syscall_context& c, const handle job_handle, const NTSTATUS exit_status)
+        {
+            const auto* job = c.proc.jobs.get(job_handle);
+            if (!job)
+            {
+                return STATUS_INVALID_HANDLE;
+            }
+
+            if (auto* manager = c.win_emu.processes())
+            {
+                for (const auto& member : job->processes)
+                {
+                    (void)manager->terminate_process(managed_process{.value = member.process}, static_cast<uint32_t>(exit_status));
+                }
+            }
+
+            if (job->contains_current_process)
+            {
+                return handle_NtTerminateProcess(c, CURRENT_PROCESS, exit_status);
             }
 
             return STATUS_SUCCESS;
@@ -2038,6 +2081,8 @@ namespace sogen
         add_handler(NtGdiGetBoundsRect);
         add_handler(NtGdiComputeXformCoefficients);
         add_handler(NtGdiFlush);
+        add_handler(NtGdiBeginGdiRendering);
+        add_handler(NtGdiEndGdiRendering);
         add_handler(NtGdiCreateSolidBrush);
         add_handler(NtGdiCreatePatternBrushInternal);
         add_handler(NtGdiCreatePen);
@@ -2061,6 +2106,7 @@ namespace sogen
         add_handler(NtGdiGetDCDword);
         add_handler(NtGdiGetDCPoint);
         add_handler(NtGdiGetAndSetDCDword);
+        add_handler(NtGdiGetTransform);
         add_handler(NtGdiTransformPoints);
         add_handler(NtGdiScaleWindowExtEx);
         add_handler(NtGdiScaleViewportExtEx);
@@ -2085,6 +2131,7 @@ namespace sogen
         add_handler(NtGdiEqualRgn);
         add_handler(NtGdiCombineRgn);
         add_handler(NtGdiGetRandomRgn);
+        add_handler(NtGdiGetRgnBox);
         add_handler(NtGdiGetRegionData);
         add_handler(NtGdiGetAppClipBox);
         add_handler(NtGdiExcludeClipRect);
@@ -2095,6 +2142,7 @@ namespace sogen
         add_handler(NtGdiLineTo);
         add_handler(NtGdiRectangle);
         add_handler(NtGdiPolyPolyDraw);
+        add_handler(NtGdiGradientFill);
         add_handler(NtGdiPatBlt);
         add_handler(NtGdiBitBlt);
         add_handler(NtGdiStretchBlt);
@@ -2133,6 +2181,7 @@ namespace sogen
         add_handler(NtCreateJobObject);
         add_handler(NtSetInformationJobObject);
         add_handler(NtAssignProcessToJobObject);
+        add_handler(NtTerminateJobObject);
         add_handler(NtSetSystemInformation);
         add_handler(NtQueryInformationFile);
         add_handler(NtCreateThreadEx);
@@ -2160,6 +2209,7 @@ namespace sogen
         add_handler(NtSetValueKey);
         add_handler(NtDeleteValueKey);
         add_handler(NtDeleteKey);
+        add_handler(NtFlushKey);
         add_handler(NtNotifyChangeKey);
         add_handler(NtNotifyChangeMultipleKeys);
         add_handler(NtCreateRegistryTransaction);
@@ -2257,6 +2307,8 @@ namespace sogen
         add_handler(NtQueryDefaultLocale);
         add_handler(NtSetTimerResolution);
         add_handler(NtSuspendThread);
+        add_handler(NtSuspendProcess);
+        add_handler(NtResumeProcess);
         add_handler(NtCreateThreadStateChange);
         add_handler(NtChangeThreadState);
         add_handler(NtResumeThread);
@@ -2312,6 +2364,7 @@ namespace sogen
         add_handler(NtUserUpdateClientRect);
         add_handler(NtUserScrollWindowEx);
         add_handler(NtUserPeekMessage);
+        add_handler(NtUserWaitForInputIdle);
         add_handler(NtUserWaitMessage);
         add_handler(NtUserReplyMessage);
         add_handler(NtUserInvalidateRect);
@@ -2396,6 +2449,7 @@ namespace sogen
         add_handler(NtUserZapActiveAndFocus);
         add_handler(NtUserSetWindowLongPtr);
         add_handler(NtUserSetClassLongPtr);
+        add_handler(NtUserSetWindowWord);
         add_handler(NtUserSetWindowLong);
         add_handler(NtUserGetAncestor);
         add_handler(NtUserIsTopLevelWindow);
@@ -2414,6 +2468,7 @@ namespace sogen
         add_handler(NtUserGetSystemMenu);
         add_handler(NtCallbackReturn);
         add_handler(NtUserPostQuitMessage);
+        add_handler(NtUserGetClassIcoCur);
         add_handler(NtUserGetClassInfoEx);
         add_handler(NtUserGetClassName);
         add_handler(NtUserGetDisplayConfigBufferSizes);
@@ -2478,10 +2533,12 @@ namespace sogen
         add_handler(NtGdiDdDDISignalSynchronizationObjectFromGpu);
         add_handler(NtGdiDdDDISignalSynchronizationObjectFromGpu2);
         add_handler(NtGdiDdDDISignalSynchronizationObjectFromCpu);
+        add_handler(NtDCompositionGetFrameStatistics);
         add_handler(NtCreateCompositionSurfaceHandle);
         add_handler(NtBindCompositionSurface);
         add_handler(NtUnBindCompositionSurface);
         add_handler(NtNotifyPresentToCompositionSurface);
+        add_handler(NtDCompositionCreateChannel);
         add_handler(NtQueryCompositionSurfaceStatistics);
         add_handler(NtGdiSelectFont);
         add_handler(NtGdiFillRgn);
@@ -2554,6 +2611,7 @@ namespace sogen
         add_handler(NtUserSwapMouseButton);
         add_handler(NtUserGetDoubleClickTime);
         add_handler(NtUserGetCaretBlinkTime);
+        add_handler(NtUserSetCaretBlinkTime);
         add_handler(NtUserFlashWindowEx);
         add_handler(NtGdiSetIcmMode);
         add_handler(NtUserGetKeyboardState);

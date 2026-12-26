@@ -1,6 +1,6 @@
 [project]
 name = "rebulk"
-version = "6.0.6"
+version = "6.1.0"
 description = "Rebulk - Define simple search patterns in bulk to perform advanced matching on any string."
 readme = "README.md"
 requires-python = ">=3.10"
@@ -114,4 +114,4 @@ module = ["regex.*"]
 ignore_missing_imports = true
 
 [tool.pytest.ini_options]
-addopts = "--ignore=build --ignore=scripts --doctest-modules --doctest-glob='README.md'"
+addopts = "--ignore=build --ignore=scripts --doctest-modules --doctest-glob='README.md' --doctest-glob='docs/*.md'"

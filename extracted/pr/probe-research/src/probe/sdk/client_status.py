@@ -39,7 +39,7 @@ UNSUPPORTED = "unsupported"
 _UPGRADE_BY_SURFACE = {"sdk": "upgrade with `pip install -U probe-research`"}
 _CLI_UPGRADE = f"to upgrade, {UPDATE_HINT}"
 
-_lock = threading.Lock()
+_lock = threading.RLock()
 _noticed = False
 
 

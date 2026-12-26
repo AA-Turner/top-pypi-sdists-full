@@ -19,6 +19,8 @@ HELD_ISSUES = "ISSUES_OPEN"  # S-130-11: tier 6's row of the candidates triage r
 # S-130-9: tier 6's row of the agents' issues in progress under [agents] wip, `#N ...` or empty, no action
 IN_PROGRESS_ISSUES = "ISSUES_IN_PROGRESS"
 PRS_OPEN = "PRS_OPEN"  # the open pull requests: work unless [autonomy] land is observe (S-040-9)
+AGENT_DRAFT = "AGENT_DRAFT"  # D-67 (#914): the App's own draft with nothing open on it, a session's to resume
+LAND_DUE = "LAND_DUE"  # spec 056: the head of the land window's queue, due to land
 NEEDS_DECISION = "NEEDS_DECISION"  # the items waiting on a reply, `#N` only (S-005-9)
 FEEDBACK_DUE = "FEEDBACK_DUE"  # spec 074: handed-over requests
 BASE_RED = "BASE_RED"  # spec 079: the default branch read anything but GREEN by base_red.py
@@ -249,3 +251,23 @@ def row_text(state: str, subject: str, detail: str, fix: str | None) -> str:
     if fix is None or detail.endswith(fix):
         return line
     return f"{line}\n{FIX_INDENT}fix: {fix}"
+
+
+@dataclass(frozen=True)
+class GateRead:
+    """A --tier or --sweep read the gate made in this process (S-148-10): its rows in the order
+    the report prints them, and what the read had to say beside them, a line each, tier 6's patch
+    drift lines among it (S-103-21)"""
+
+    rows: list[WatchRow]
+    stderr: str
+
+
+class GateReadFailed(Exception):
+    """A gate read that raised (S-148-11): the exit code its process would have exited with, and
+    why, its traceback last for an uncaught error, as a failed child left them"""
+
+    def __init__(self, code: int, stderr: str) -> None:
+        super().__init__(f"exit {code}: {stderr.strip()[-500:]}")
+        self.code = code
+        self.stderr = stderr

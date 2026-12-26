@@ -44,9 +44,7 @@ def test_py_typed_marker_exists():
 
 def test_stub_covers_exactly_the_extension_exports():
     exported = {n for n in dir(ext) if not n.startswith("_")}
-    stubbed = set(_stub_functions()) | {
-        n.name for n in STUB.body if isinstance(n, ast.ClassDef)
-    }
+    stubbed = set(_stub_functions()) | {n.name for n in STUB.body if isinstance(n, ast.ClassDef)}
     assert stubbed == exported
 
 
@@ -68,9 +66,7 @@ def test_format_methods_match():
     assert stubbed == runtime
 
 
-@pytest.mark.parametrize(
-    "name", [n for n in dir(ext.Format) if not n.startswith("_")]
-)
+@pytest.mark.parametrize("name", [n for n in dir(ext.Format) if not n.startswith("_")])
 def test_format_setters_are_positional_only(name):
     """Arity and call style, not names.
 
@@ -86,9 +82,7 @@ def test_format_setters_are_positional_only(name):
     """
     runtime = inspect.signature(getattr(ext.Format, name)).parameters
     node = next(
-        n
-        for n in _stub_class("Format").body
-        if isinstance(n, ast.FunctionDef) and n.name == name
+        n for n in _stub_class("Format").body if isinstance(n, ast.FunctionDef) and n.name == name
     )
     assert len(node.args.posonlyargs) + len(node.args.args) == len(runtime)
     assert not node.args.args[1:], f"{name}: argument must be marked positional-only"
@@ -112,6 +106,48 @@ def test_column_formats_list_may_skip_a_column_with_none():
         for n in STUB.body
         if isinstance(n, ast.Assign) and getattr(n.targets[0], "id", None) == "ColumnFormats"
     )
-    assert "List[Optional['Format']]" in ast.unparse(alias.value)
-    hint = str(typing.get_type_hints(FastExcel.sheet)["column_formats"])
-    assert "List[Optional[" in hint.replace("typing.", "")
+    assert "Sequence[Optional['Format']]" in ast.unparse(alias.value)
+    hint = str(typing.get_type_hints(FastExcel.sheet)["column_formats"]).replace("typing.", "")
+    # Python 3.14 prints Optional[X] as X | None.
+    assert "Sequence[Optional[" in hint or "Sequence[Format | None]" in hint
+
+
+def test_option_shapes_resolve_at_runtime():
+    """``Format`` and ``RichText`` are real imports in ``_types``, not checker-only names."""
+    import typing
+
+    from rustpy_xlsxwriter import CellSpec, ConditionalRule, Format, RichText
+
+    assert typing.get_type_hints(ConditionalRule)["format"] is Format
+    assert RichText in typing.get_args(typing.get_type_hints(CellSpec)["value"])
+
+
+TYPED_USAGE = pathlib.Path(__file__).parent / "typecheck" / "usage.py"
+
+
+def test_package_and_typed_usage_pass_mypy_strict():
+    """The sample is documented usage with the options in variables, as a user writes it."""
+    api = pytest.importorskip("mypy.api")
+    stdout, stderr, status = api.run(
+        ["--strict", "--no-incremental", str(PKG_DIR), str(TYPED_USAGE)]
+    )
+    assert status == 0, stdout + stderr
+
+
+def test_typed_usage_sample_runs(tmp_path):
+    """What the sample type-checks, the writers also accept."""
+    import importlib.util
+
+    spec = importlib.util.spec_from_file_location("typed_usage", TYPED_USAGE)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    module.main(tmp_path)
+    assert (tmp_path / "builder.xlsx").stat().st_size > 0
+
+
+@pytest.mark.parametrize("name", ["write_worksheet", "write_worksheets", "write_csv"])
+def test_every_parameter_is_documented(name):
+    node = _stub_functions()[name]
+    doc = ast.get_docstring(node)
+    missing = [p for p in _stub_params(node) if f"\n    {p}: " not in doc]
+    assert missing == []

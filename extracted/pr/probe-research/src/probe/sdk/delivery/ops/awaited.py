@@ -49,7 +49,7 @@ SCOPE_BODY_FIELDS = (
     (re.compile(r"^/v1/(?:projects|workspaces)/[^/]+/best$"), ("experiment_id",)),
 )
 _FIELD_KINDS = {"to_project_id": PROJECT, "experiment_id": EXPERIMENT}
-#: `edge add`'s route: an end of type `project` may be a slug as typed (`_resolve_queued_edge_ends`).
+#: `lineage add`'s route: an end of type `project` may be a slug as typed (`_resolve_queued_edge_ends`).
 EDGES_PATH = "/v1/edges"
 _EDGE_ENDS = ("source", "target")
 #: `decision add`'s route: a target of type `experiment` is an id or a slug the route resolves.

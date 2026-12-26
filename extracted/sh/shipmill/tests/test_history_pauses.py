@@ -12,12 +12,13 @@ import pytest
 from shipmill import history
 from shipmill.commands._history import chart
 from shipmill.domain.gate import host_pauses
+from shipmill.domain.gate.gate_records import End
+from shipmill.domain.gate.host_pause import DISK_FLOOR, HostPause, Rate
 from shipmill.errors import ReleaseError
 from shipmill.github_budget import HOST, Bucket
-from shipmill.gitrepo import Git
-from shipmill.host_pause import DISK_FLOOR, HostPause, Rate, journal_pause
+from shipmill.host.git import Git
 from shipmill.store import host_pauses as pause_store
-from shipmill.walk import End
+from shipmill.store.host_pause import journal_pause
 
 from .host_commands import main, refused
 from .test_gate import checkout

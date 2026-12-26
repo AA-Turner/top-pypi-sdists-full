@@ -9,8 +9,6 @@ from pathlib import Path
 import re
 from typing import Any, Iterator
 
-from probe.generated.held_outputs import SWEEP_PREFIX
-
 
 class OpHeldHere(Exception):
     """This drainer must leave the op queued, untouched: not this process's to send, and
@@ -263,7 +261,7 @@ _WAITING_FOLDERS = ("ops", "held", "multipart/ops", "multipart/held")
 _FAILED_FOLDERS = ("failed", "multipart/failed")
 #: A queue file's name (`Journal._op_filename`: ``<seq>-<ns>-<op_id>.json``; a large file's has no ``<seq>-``),
 #: anywhere in it: a collision rename in ``discarded/`` puts ``<queue>-<n>-`` in front (`discards._move_discards`).
-_OP_FILE = re.compile(r"(?:\d{12}-)?\d{20}-(.+)\.json$")
+_OP_FILE = re.compile(r"(?:\d{12}-)?(\d{20})-(.+)\.json$")
 
 
 @dataclass
@@ -289,6 +287,10 @@ class QueueSnapshot:
     sweep_rows: set = field(default_factory=set)
     #: What was refused before: a refused op id that is not here is a loss since.
     _refused_before: set = field(default_factory=set)
+    #: When the newest of ``queued`` was queued, as its file's name says it: a large file's and a held write's too.
+    last_queued_at: str = ""
+    #: What the outbox's writes name their runs by, those of other runs too.
+    run_refs: set = field(default_factory=set)
 
     @classmethod
     def take(cls, journal: Any, run_ref: str | None = None) -> "QueueSnapshot":
@@ -306,19 +308,32 @@ class QueueSnapshot:
                 for path, op in queue._read_dir(queue.dir / folder):
                     op_id = _get_op_id(path.name)
                     snapshot._note_facts(op_id, op)
+                    snapshot._note_run_ref(op.get("run_ref"))
                     if run_ref is not None and op.get("run_ref") != run_ref:
                         continue
                     snapshot.queued.add(op_id)
+                    snapshot._note_queued_at(path.name)
                     snapshot._origins.add(get_origin(op))
                     if is_auto_retry(op):
                         snapshot.letters.add(op_id)
             for op in read_spilled(queue.dir)[0]:  # a pass moves a dead process's into ``ops/``
+                snapshot._note_run_ref(op.get("run_ref"))
                 if run_ref is None or op.get("run_ref") == run_ref:
                     snapshot.queued.add(op.get("op_id"))
-            for _, op_id, ref, *_ in queue._waiting_items():  # uploads not scanned for keys yet: they keep their id
+            for name, op_id, ref, *_ in queue._waiting_items():  # uploads not scanned for keys yet: they keep their id
+                snapshot._note_run_ref(ref)
                 if run_ref is None or ref == run_ref:
                     snapshot.queued.add(op_id)
+                    snapshot._note_queued_at(name)
         return snapshot
+
+    def _note_run_ref(self, run_ref: object) -> None:
+        if isinstance(run_ref, str):  # a broken write's may be anything
+            self.run_refs.add(run_ref)
+
+    def _note_queued_at(self, file_name: str) -> None:
+        if found := _OP_FILE.search(file_name):
+            self.last_queued_at = max(self.last_queued_at, found[1])
 
     def look(self, run_ref: str | None = None) -> "QueueLook":
         """What waits in the outbox now; with ``run_ref``, that run's alone."""
@@ -486,13 +501,18 @@ def _read_facts(op: Any) -> tuple[str | None, str | None]:
 
 def _is_sweep_row(op: Any) -> bool:
     body = op.get("body") if isinstance(op, dict) else None
-    return isinstance(body, dict) and str(body.get("name")).startswith(SWEEP_PREFIX)
+    name = body.get("name") if isinstance(body, dict) else None
+    if not isinstance(name, str):
+        return False
+    from probe.generated.held_outputs import SWEEP_PREFIX  # here: most processes that load the drain read no named row
+
+    return name.startswith(SWEEP_PREFIX)
 
 
 def _get_op_id(name: str) -> str:
     """The op id in a queue file's name; the whole stem for a name of no known shape."""
     match = _OP_FILE.search(name)
-    return match.group(1) if match else name.removesuffix(".json")
+    return match.group(2) if match else name.removesuffix(".json")
 
 
 class CredentialNotHere(OpHeldHere):

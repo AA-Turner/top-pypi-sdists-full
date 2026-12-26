@@ -150,10 +150,9 @@ class QueryBuilderEnvironment:
             self.qualified.schedules_table: config.schedules_table,
         }
         for table, policy in policies.items():
-            target_unlogged = policy == "UNLOGGED"
-            if live is not None and live.get(table) == target_unlogged:
-                continue
-            yield f"ALTER TABLE {table} SET {'LOGGED' if policy == '' else 'UNLOGGED'};"
+            unlogged = policy == "UNLOGGED"
+            if live is None or live.get(table) != unlogged:
+                yield f"ALTER TABLE {table} SET {'UNLOGGED' if unlogged else 'LOGGED'};"
 
     def build_unlogged_query(self) -> ComposedQuery:
         """Tell if each table is unlogged now, by the name that the ALTER statements use.
@@ -340,6 +339,8 @@ class QueryQueueBuilder:
             SELECT id, priority, entrypoint, payload, execute_after + NOW(),
                 dedupe_key, headers, 'queued'
             FROM input
+            -- One common key order: two calls that share dedupe keys cannot deadlock.
+            ORDER BY dedupe_key, ord
             {on_conflict_clause}
             RETURNING id, entrypoint, priority, dedupe_key
         ),
@@ -360,9 +361,14 @@ class QueryQueueBuilder:
         """
 
     def build_delete_from_queue_query(self) -> str:
-        return f"""WITH deleted AS (
-            DELETE FROM {self.qualified.queue_table}
+        return f"""WITH locked AS (
+            SELECT id FROM {self.qualified.queue_table}
             WHERE entrypoint = ANY($1)
+            ORDER BY id
+            FOR UPDATE
+        ), deleted AS (
+            DELETE FROM {self.qualified.queue_table}
+            WHERE id IN (SELECT id FROM locked)
             RETURNING id, entrypoint, priority
         )
         INSERT INTO {self.qualified.queue_table_log} (job_id, status, entrypoint, priority)
@@ -385,41 +391,54 @@ class QueryQueueBuilder:
     ORDER BY count, entrypoint, priority, status
     """
 
+    def build_request_cancel_query(self) -> str:
+        # Its own statement with no status predicate: a claim or a retry that holds the
+        # row lock cannot make it miss the row. READ COMMITTED rereads the newest version.
+        # The cancel, heartbeat, job log, requeue and clear statements lock their rows in id
+        # order. Without one common order, two of them on the same rows can deadlock.
+        return f"""WITH locked AS (
+            SELECT id FROM {self.qualified.queue_table}
+            WHERE id = ANY($1::bigint[])
+            ORDER BY id
+            FOR UPDATE
+        )
+        UPDATE {self.qualified.queue_table}
+        SET cancel_requested = NOW()
+        WHERE id IN (SELECT id FROM locked)"""
+
     def build_log_job_query(self) -> str:
         # Owner check is re-read under READ COMMITTED. A NULL owner (admin cancel) removes
-        # queued and failed rows only; a picked row stays for its worker and gets cancel_requested.
+        # queued and failed rows only; a picked row stays for its worker.
         return f"""WITH job_status AS (
             SELECT
                 UNNEST($1::bigint[])                            AS id,
                 UNNEST($2::{self.qualified.queue_status_type}[]) AS status,
                 UNNEST($3::JSONB[])                             AS traceback,
                 UNNEST($4::uuid[])                              AS queue_manager_id
+        ), locked AS (
+            SELECT q.id, js.status
+            FROM {self.qualified.queue_table} q
+            JOIN job_status js ON js.id = q.id
+            WHERE q.queue_manager_id = js.queue_manager_id
+                OR (
+                    js.queue_manager_id IS NULL
+                    AND (js.status = 'failed' OR q.status <> 'picked')
+                )
+            ORDER BY q.id
+            FOR UPDATE OF q
         ), deleted AS (
             DELETE FROM {self.qualified.queue_table} q
-            USING job_status js
-            WHERE q.id = js.id
-                AND js.status != 'failed'
-                AND (
-                    q.queue_manager_id = js.queue_manager_id
-                    OR (js.queue_manager_id IS NULL AND q.status <> 'picked')
-                )
+            USING locked
+            WHERE q.id = locked.id
+                AND locked.status != 'failed'
             RETURNING q.id, q.entrypoint, q.priority
         ), held AS (
             UPDATE {self.qualified.queue_table} q
             SET status = 'failed', updated = NOW(), queue_manager_id = NULL
-            FROM job_status js
-            WHERE q.id = js.id
-                AND js.status = 'failed'
-                AND (js.queue_manager_id IS NULL OR q.queue_manager_id = js.queue_manager_id)
+            FROM locked
+            WHERE q.id = locked.id
+                AND locked.status = 'failed'
             RETURNING q.id, q.entrypoint, q.priority
-        ), requested AS (
-            UPDATE {self.qualified.queue_table} job
-            SET cancel_requested = NOW()
-            FROM job_status
-            WHERE job.id = job_status.id
-                AND job_status.queue_manager_id IS NULL
-                AND job_status.status = 'canceled'
-                AND job.status = 'picked'
         ), all_resolved AS (
             SELECT id, entrypoint, priority FROM deleted
             UNION ALL
@@ -470,11 +489,17 @@ class QueryQueueBuilder:
         )
 
     def build_update_heartbeat_query(self) -> str:
-        return f"""UPDATE {self.qualified.queue_table}
+        return f"""WITH locked AS (
+            SELECT id FROM {self.qualified.queue_table}
+            WHERE id = ANY($1::bigint[])
+              AND status = 'picked'
+              AND ($2::uuid IS NULL OR queue_manager_id = $2::uuid)
+            ORDER BY id
+            FOR UPDATE
+        )
+        UPDATE {self.qualified.queue_table}
         SET heartbeat = NOW()
-        WHERE id = ANY($1::bigint[])
-          AND status = 'picked'
-          AND ($2::uuid IS NULL OR queue_manager_id = $2::uuid)
+        WHERE id IN (SELECT id FROM locked)
         """
 
     def build_truncate_log_query(self) -> str:
@@ -544,6 +569,8 @@ class QueryQueueBuilder:
                 queue_manager_id = NULL
             WHERE id = $1::bigint
                 AND ($4::uuid IS NULL OR queue_manager_id = $4::uuid)
+                -- A retry sent again after a lost reply must not requeue the next attempt.
+                AND attempts = $5::int
             RETURNING id, entrypoint, priority
         )
         INSERT INTO {self.qualified.queue_table_log} (job_id, status, entrypoint, priority, traceback)
@@ -552,11 +579,16 @@ class QueryQueueBuilder:
         """  # noqa: E501
 
     def build_requeue_jobs_query(self) -> str:
-        return f"""WITH requeued AS (
+        return f"""WITH locked AS (
+            SELECT id FROM {self.qualified.queue_table}
+            WHERE id = ANY($1::bigint[]) AND status = 'failed'
+            ORDER BY id
+            FOR UPDATE
+        ), requeued AS (
             UPDATE {self.qualified.queue_table}
             SET status = 'queued', execute_after = NOW(), updated = NOW(),
                 attempts = 0, queue_manager_id = NULL, cancel_requested = NULL
-            WHERE id = ANY($1::bigint[]) AND status = 'failed'
+            WHERE id IN (SELECT id FROM locked)
             RETURNING id, entrypoint, priority
         )
         INSERT INTO {self.qualified.queue_table_log} (job_id, status, entrypoint, priority)
@@ -657,10 +689,12 @@ class QueryQueueBuilder:
         """
 
     def build_job_status_query(self) -> str:
+        # By id, not created: created is when the statement began, and a statement that
+        # waited for a row lock writes after one that began later.
         return f"""SELECT DISTINCT ON (job_id) job_id, status
         FROM   {self.qualified.queue_table_log}
         WHERE  job_id = ANY($1)
-        ORDER  BY job_id, created DESC, id DESC;
+        ORDER  BY job_id, id DESC;
         """
 
     def build_next_deferred_eta_query(self) -> str:
@@ -742,10 +776,14 @@ class QueryQueueBuilder:
         return f"SELECT * FROM {self.qualified.queue_table} WHERE id = $1::bigint"
 
     def build_job_log_history_query(self) -> str:
-        return f"""SELECT * FROM {self.qualified.queue_table_log}
-        WHERE job_id = $1::bigint
+        # The newest rows, so a job with many retries still shows how it ended.
+        return f"""SELECT * FROM (
+            SELECT * FROM {self.qualified.queue_table_log}
+            WHERE job_id = $1::bigint
+            ORDER BY created DESC, id DESC
+            LIMIT $2
+        ) AS newest
         ORDER BY created ASC, id ASC
-        LIMIT $2
         """
 
     def build_unaggregated_log_count_query(self) -> str:

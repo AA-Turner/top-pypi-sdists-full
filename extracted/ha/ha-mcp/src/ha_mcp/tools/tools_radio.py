@@ -16,17 +16,19 @@ from pydantic import Field
 from ha_mcp._vendor.fastmcp.exceptions import ToolError
 from ha_mcp._vendor.fastmcp.tools import tool
 
+from ..client.exceptions import HomeAssistantCommandError
 from ..errors import ErrorCode, create_error_response
 from .coercion import JSON_STRING_COERCION
-from .component_config_entries import fetch_config_entries
+from .core_refusals import raise_core_refusal
 from .helpers import (
     exception_to_structured_error,
     log_tool_usage,
-    raise_core_refusal,
     raise_tool_error,
     register_tool_methods,
 )
 from .integration_ws_commands import list_ws_commands, send_integration_command
+from .no_component import no_component_only
+from .radio_entries import radio_entries
 from .tool_hints import write_hints
 from .util_helpers import router_without_credentials
 
@@ -41,26 +43,19 @@ _RADIO_DOMAINS: dict[str, tuple[str, ...]] = {
 
 async def _ws_read(client: Any, message: dict[str, Any]) -> Any:
     """One registry read over WebSocket; Core's refusal raises."""
-    result = await client.send_websocket_message(message)
-    if not result.get("success"):
+    try:
+        result = await client.run_ws_command(message)
+    except HomeAssistantCommandError as refusal:
         raise_core_refusal(
-            f"{message['type']} failed", result, {"ws_type": message["type"]}
+            f"{message['type']} failed", refusal, {"ws_type": message["type"]}
         )
-    return result.get("result")
+    return result
 
 
-async def _entries(client: Any, domain: str) -> list[dict[str, Any]]:
-    """The config entries of ``domain``, as Core serializes them.
-
-    Core filters by domain, through the component's ``config_entries`` read
-    or, without the component, ``config_entries/get``.
-    """
-    read = await fetch_config_entries(client, domain=domain)
-    rows = (
-        read.rows
-        if read is not None
-        else await _ws_read(client, {"type": "config_entries/get", "domain": domain})
-    )
+@no_component_only
+async def _public_entries(client: Any, domain: str) -> list[dict[str, Any]]:
+    """The listing's domain-scoped WebSocket read without the component."""
+    rows = await _ws_read(client, {"type": "config_entries/get", "domain": domain})
     return list(rows or [])
 
 
@@ -82,7 +77,13 @@ class RadioTools:
         }
         services = await _ws_read(self._client, {"type": "get_services"}) or {}
         for domain in _RADIO_DOMAINS[radio]:
-            out["entries"][domain] = await _entries(self._client, domain)
+            entries = await radio_entries(self._client, domain)
+            if entries is None:
+                out["entries"][domain] = await _public_entries(self._client, domain)
+            else:
+                out["entries"][domain] = entries.rows
+                if entries.warnings:
+                    out.setdefault("warnings", []).extend(entries.warnings)
             if domain in services:
                 out["services"][domain] = services[domain]
             listing = await list_ws_commands(self._client, domain)
@@ -92,7 +93,10 @@ class RadioTools:
                 if not listing["commands"]:
                     warnings = [f"Core has no {domain}/ commands registered"]
             else:
-                warnings = [f"{domain} commands not listed: {listing['reason']}"]
+                # The same for every domain.
+                warnings = [
+                    w for w in [listing["reason"]] if w not in out.get("warnings", [])
+                ]
             if warnings:
                 out.setdefault("warnings", []).extend(warnings)
         return out
@@ -175,11 +179,11 @@ class RadioTools:
             Field(
                 description=(
                     "Must be true for a command or service that removes a "
-                    "device from the network, removes a group, link, fabric or "
+                    "device from the network, removes a group, link or "
                     "dataset, writes a Zigbee cluster attribute or sends a "
                     "cluster command, resets or restores a controller, or moves "
                     "the network, e.g. 'zwave_js/remove_node', 'zha.remove', "
-                    "'matter/remove_matter_fabric', 'thread/delete_dataset'; "
+                    "'thread/delete_dataset'; "
                     "such a command is refused without it."
                 ),
                 default=False,
@@ -195,7 +199,7 @@ class RadioTools:
 
         Use it for node status, inclusion and exclusion, S2 key exchange,
         interview and reconfigure, configuration parameters, statistics,
-        groups and bindings, cluster reads and writes, commissioning, fabrics,
+        groups and bindings, cluster reads and writes, commissioning,
         network backup and channel, Thread datasets and border routers. A
         slash names a WebSocket command, a dot a service (zwave_js.ping,
         zha.remove). Core validates each call against the command's schema

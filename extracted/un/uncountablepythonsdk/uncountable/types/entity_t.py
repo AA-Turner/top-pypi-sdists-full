@@ -37,6 +37,7 @@ __all__: list[str] = [
         "agent_persona": "Agent Persona",
         "aggregated_data_view": "Aggregated Data View",
         "analytical_method": "Analytical Method",
+        "analytical_method_audit_log": "Analytical Method Audit Log",
         "analytical_method_category": "Analytical Method Category",
         "analytical_method_condition_parameter_value": "Analytical Method Condition Parameter Value",
         "analytics_chart": "Analytics Chart",
@@ -145,6 +146,7 @@ __all__: list[str] = [
         "environmental_map": "Environmental Map",
         "environmental_testing_location": "Environmental Testing Location",
         "equipment": "Equipment",
+        "equipment_audit_log": "Equipment Audit Log",
         "equipment_maintenance": "Action Record",
         "equipment_part": "Equipment Part",
         "equipment_type": "Equipment Type",
@@ -153,6 +155,7 @@ __all__: list[str] = [
         "experiment_group": "Experiment Group",
         "experiment_group_assay": "Experiment Group Assay",
         "experiment_group_assay_member": "Experiment Group Assay Member",
+        "experiment_group_audit_log": "Experiment Group Audit Log",
         "experiment_group_link": "Experiment Group Link",
         "experiment_group_member": "Experiment Group Member",
         "experiment_group_type": "Experiment Group Type",
@@ -181,6 +184,7 @@ __all__: list[str] = [
         "ingredient": "Ingredient",
         "ingredient_attribute": "Ingredient Attribute",
         "ingredient_attribute_annotation": "Ingredient Attribute Annotation",
+        "ingredient_attribute_audit_log": "Ingredient Attribute Audit Log",
         "ingredient_attribute_category": "Ingredient Attribute Category",
         "ingredient_attribute_material_family": "Ingredient Attribute Material Family",
         "ingredient_attribute_value": "Ingredient Attribute Value",
@@ -314,6 +318,7 @@ __all__: list[str] = [
         "product_split_template": "Product Split Template",
         "product_summary_entry": "Product Summary Entry",
         "project": "Project",
+        "project_field_audit_log": "Project Field Audit Log",
         "project_ingredient": "Project Ingredient",
         "project_output": "Project Output",
         "project_permission_view": "Project Permission View",
@@ -451,6 +456,7 @@ __all__: list[str] = [
         "symbolic_link": "Symbolic Link",
         "table_builder_config": "Table Builder Config",
         "task": "Task",
+        "task_audit_log": "Task Audit Log",
         "task_board": "Task Board",
         "task_dependency": "Task Dependency",
         "template": "Template",
@@ -549,6 +555,7 @@ class EntityType(StrEnum):
     AGENT_PERSONA = "agent_persona"
     AGGREGATED_DATA_VIEW = "aggregated_data_view"
     ANALYTICAL_METHOD = "analytical_method"
+    ANALYTICAL_METHOD_AUDIT_LOG = "analytical_method_audit_log"
     ANALYTICAL_METHOD_CATEGORY = "analytical_method_category"
     ANALYTICAL_METHOD_CONDITION_PARAMETER_VALUE = "analytical_method_condition_parameter_value"
     ANALYTICS_CHART = "analytics_chart"
@@ -657,6 +664,7 @@ class EntityType(StrEnum):
     ENVIRONMENTAL_MAP = "environmental_map"
     ENVIRONMENTAL_TESTING_LOCATION = "environmental_testing_location"
     EQUIPMENT = "equipment"
+    EQUIPMENT_AUDIT_LOG = "equipment_audit_log"
     EQUIPMENT_MAINTENANCE = "equipment_maintenance"
     EQUIPMENT_PART = "equipment_part"
     EQUIPMENT_TYPE = "equipment_type"
@@ -665,6 +673,7 @@ class EntityType(StrEnum):
     EXPERIMENT_GROUP = "experiment_group"
     EXPERIMENT_GROUP_ASSAY = "experiment_group_assay"
     EXPERIMENT_GROUP_ASSAY_MEMBER = "experiment_group_assay_member"
+    EXPERIMENT_GROUP_AUDIT_LOG = "experiment_group_audit_log"
     EXPERIMENT_GROUP_LINK = "experiment_group_link"
     EXPERIMENT_GROUP_MEMBER = "experiment_group_member"
     EXPERIMENT_GROUP_TYPE = "experiment_group_type"
@@ -693,6 +702,7 @@ class EntityType(StrEnum):
     INGREDIENT = "ingredient"
     INGREDIENT_ATTRIBUTE = "ingredient_attribute"
     INGREDIENT_ATTRIBUTE_ANNOTATION = "ingredient_attribute_annotation"
+    INGREDIENT_ATTRIBUTE_AUDIT_LOG = "ingredient_attribute_audit_log"
     INGREDIENT_ATTRIBUTE_CATEGORY = "ingredient_attribute_category"
     INGREDIENT_ATTRIBUTE_MATERIAL_FAMILY = "ingredient_attribute_material_family"
     INGREDIENT_ATTRIBUTE_VALUE = "ingredient_attribute_value"
@@ -826,6 +836,7 @@ class EntityType(StrEnum):
     PRODUCT_SPLIT_TEMPLATE = "product_split_template"
     PRODUCT_SUMMARY_ENTRY = "product_summary_entry"
     PROJECT = "project"
+    PROJECT_FIELD_AUDIT_LOG = "project_field_audit_log"
     PROJECT_INGREDIENT = "project_ingredient"
     PROJECT_OUTPUT = "project_output"
     PROJECT_PERMISSION_VIEW = "project_permission_view"
@@ -963,6 +974,7 @@ class EntityType(StrEnum):
     SYMBOLIC_LINK = "symbolic_link"
     TABLE_BUILDER_CONFIG = "table_builder_config"
     TASK = "task"
+    TASK_AUDIT_LOG = "task_audit_log"
     TASK_BOARD = "task_board"
     TASK_DEPENDENCY = "task_dependency"
     TEMPLATE = "template"

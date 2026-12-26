@@ -7,23 +7,19 @@ integrations (config entries) via the REST and WebSocket APIs.
 
 import asyncio
 import logging
-from typing import Annotated, Any, Literal, NoReturn
+from dataclasses import dataclass
+from typing import Annotated, Any, NoReturn
 
 from pydantic import Field
 
 from ha_mcp._vendor.fastmcp.exceptions import ToolError
 from ha_mcp._vendor.fastmcp.tools import tool
 
-from ..backup_manager import _is_flow_helper_domain
 from ..client.rest_client import (
     HomeAssistantAPIError,
-    HomeAssistantAuthError,
-    HomeAssistantConnectionError,
+    HomeAssistantCommandError,
 )
 from ..errors import ErrorCode, create_error_response
-from ..redaction import (
-    redaction_enabled,
-)
 from .auto_backup import with_auto_backup
 from .coercion import JSON_STRING_COERCION
 from .component_config_entries import (
@@ -31,7 +27,10 @@ from .component_config_entries import (
     ComponentEntries,
     fetch_config_entries,
 )
-from .component_helper_collections import removal_reply, stored_helper_target
+from .component_helper_collections import (
+    storage_helper_types,
+    stored_helper_target,
+)
 from .component_registry_lookup import resolve_entities_via_component
 from .config_entry_backup import (
     flow_helper_backup_domain,
@@ -39,7 +38,6 @@ from .config_entry_backup import (
     removal_backup_id,
     removal_helper_type,
     resolve_config_entry_backup_domain,
-    skip_unless_flow_helper,
 )
 from .config_entry_flow import refuse_component_entry
 from .config_entry_flow_errors import (
@@ -51,17 +49,14 @@ from .config_flows_in_progress import (
     flows_of_domain,
     read_flows_in_progress,
 )
+from .config_helpers.listing import yaml_helper_hint
 from .config_helpers.registry import _get_entities_for_config_entry
-from .config_helpers.schemas import SIMPLE_HELPER_TYPES, StorageHelperType
+from .core_refusals import raise_core_refusal, refusal_code
 from .diagnostics_helpers import fetch_integration_diagnostics, parse_diagnostics_fields
-from .flow_catalog import (
-    CATALOG_UNUSED,
-    integration_catalog_response,
-)
+from .flow_catalog import refuse_without_catalog, search_integrations
 from .flow_helper_lookup import (
-    get_entry_id_for_flow_helper,
+    flow_helper_entry_id,
     not_stored_reply,
-    raise_flow_helper_lookup_error,
     raise_unregistered_entity_error,
     resolve_helper_entity,
 )
@@ -73,21 +68,17 @@ from .helpers import (
     raise_tool_error,
     register_tool_methods,
     validate_identifier_not_empty,
-    ws_failure_code,
 )
-from .ignored_entries import normalize_ignored_entry
 from .integration_entry_extras import attach_entry_extras
 from .integration_entry_list import list_entries
 from .integration_entry_settings import set_entry_settings_or_ignore
 from .integration_entry_state import set_entry_enabled, set_log_level
+from .integration_get_params import given_params, warn_unused
 from .integration_schema import (
-    FlowPreview,
-    attach_flow_preview,
+    attach_options_form,
     options_from_form_flow,
     options_unread_warning,
-    options_withheld_warning,
-    redact_options_by_form,
-    withhold_component_options,
+    redact_component_options,
 )
 from .integration_set_flow import run_flow_mode, set_flow_target
 from .integration_ws_commands import (
@@ -97,8 +88,8 @@ from .integration_ws_commands import (
 )
 from .no_component import no_component_only
 from .tool_hints import read_only_hints, write_hints
-from .util_helpers import get_logger_levels, websocket_error_message
-from .ws_waiters import verify_entity_removed, wait_for_entity_removed
+from .util_helpers import add_log_level, get_logger_levels
+from .ws_waiters import verify_entity_removed
 
 logger = logging.getLogger(__name__)
 
@@ -107,43 +98,38 @@ REGISTRY_RETRY_BASE_DELAY = 0.5
 
 
 def _skip_removal_capture(kwargs: dict[str, Any]) -> bool:
-    """True when a later layer owns the snapshot: a FLOW type is captured by
-    _delete_resolved_flow_helper once Core resolves its entry, a type-less
-    entity_id by the resolved call (_remove_resolved_helper, which again
-    defers a FLOW type to _delete_resolved_flow_helper)."""
+    """Storage and flow deletions capture once the target is resolved."""
     helper_type = removal_helper_type(kwargs)
     if helper_type is None:
         return "." in str(kwargs.get("target", ""))
-    return _is_flow_helper_domain(f"helper_{helper_type}")
+    return helper_type != "config_subentry"
+
+
+@dataclass(frozen=True)
+class _HelperRegistryRead:
+    """What the entity registry says about a helper's entity."""
+
+    unique_id: str | None = None
+    # The registry holds an entry for it, with or without a unique_id.
+    registered: bool = False
+    # Core's refusal of the read, unless it was ``not_found``.
+    refusal: HomeAssistantCommandError | None = None
+    # One authoritative component lookup answered, not the retried Core read.
+    via_component: bool = False
 
 
 def _raise_registry_read_failure(
-    target: str, entity_id: str, result: dict[str, Any] | None
+    target: str, entity_id: str, refusal: HomeAssistantCommandError
 ) -> NoReturn:
     """Report a failed registry read as itself: anything but Core's
     ``not_found`` proves nothing about whether the entity is registered."""
-    failure = result or {}
-    detail = failure.get("error") or "unknown error" if result else "no response"
-    raise_tool_error(
-        create_error_response(
-            ws_failure_code(failure),
-            (
-                f"Reading the entity registry for {entity_id} failed: "
-                f"{detail}. Nothing was deleted."
-            ),
-            context={"target": target, "entity_id": entity_id},
-            # A proxy-blocked read carries its own guidance.
-            suggestions=failure.get("suggestions")
-            or [
-                "Retry; check the Home Assistant connection if it keeps failing.",
-            ],
-        )
+    raise_core_refusal(
+        f"Reading the entity registry for {entity_id} failed",
+        refusal,
+        {"target": target, "entity_id": entity_id},
+        ["Retry; check the Home Assistant connection if it keeps failing."],
+        suffix=". Nothing was deleted.",
     )
-
-
-# ha_remove_helpers_integrations.helper_type: a storage helper type,
-# "config_subentry", or one of Core's helper flows, checked at call time.
-HelperTypeLiteral = StorageHelperType | Literal["config_subentry"] | str
 
 
 @no_component_only
@@ -181,26 +167,6 @@ async def fetch_entry_options_with_status(
             await abort_probe_flow(client.abort_options_flow, flow_id, quiet=quiet)
 
 
-def _split_component_entry_row(
-    row: dict[str, Any],
-) -> tuple[dict[str, Any], list[dict[str, Any]]]:
-    """Split a component ``config_entries`` row into ``(entry, subentries)``.
-
-    The returned ``entry`` mirrors the legacy REST per-entry shape (plus
-    ``unique_id``): the row's Core fields and its already-materialized ``options`` (raw
-    persisted, secret-scrubbed), with the nested ``subentries`` list lifted out
-    so callers surface subentries at the top level exactly like the legacy
-    ``include_subentries`` branch — and never leak them onto ``entry`` when
-    subentries were not requested. ``options`` values may be ``"**redacted**"``
-    where the component scrubbed a resolved ``!secret``.
-    """
-    entry = dict(row)
-    subentries = entry.pop("subentries", None)
-    if not isinstance(subentries, list):
-        subentries = []
-    return entry, subentries
-
-
 def _reject_log_persistence_without_level(
     log_persistence: str | None, log_level: str | None
 ) -> None:
@@ -226,8 +192,6 @@ def _reject_stray_subentry_id(subentry_id: str | None) -> None:
                 suggestions=[
                     "Reconfigure a config subentry with ha_config_set_helper("
                     "helper_type='config_subentry', entry_id=..., "
-                    "subentry_type=..., subentry_id=...); preview its form with "
-                    "ha_get_integration(entry_id=..., include_flow='subentry', "
                     "subentry_type=..., subentry_id=...)."
                 ],
             )
@@ -265,15 +229,14 @@ class IntegrationTools:
         query: Annotated[
             str | None,
             Field(
-                description="When listing, search by domain or title.",
+                description="catalog only: text to search for.",
                 default=None,
             ),
         ] = None,
         domain: Annotated[
             str | None,
             Field(
-                description="Filter by integration domain (e.g. 'template', 'group'). "
-                "When set, includes the full options/configuration for each entry.",
+                description="Filter by integration domain.",
                 default=None,
             ),
         ] = None,
@@ -281,12 +244,8 @@ class IntegrationTools:
             str | None,
             Field(
                 description="When listing, keep only entries whose integration "
-                "has this type, matched by Home Assistant itself (the manifest's "
-                "integration_type, e.g. 'device', 'hub', 'service', 'helper'). "
-                "Home Assistant does not reject an unknown type: for any type but "
-                "'helper' it also keeps entries whose integration it cannot find "
-                "(e.g. a removed custom integration), so an unknown type returns "
-                "only those.",
+                "has this integration_type (a field of its manifest), matched by "
+                "Home Assistant itself, which does not reject an unknown type.",
                 default=None,
             ),
         ] = None,
@@ -294,34 +253,30 @@ class IntegrationTools:
             bool,
             Field(
                 description="Include the options object for each entry. "
-                "Automatically enabled when domain filter is set. "
-                "For UI-created flow-based helpers (template, group, "
-                "utility_meter, derivative, ...), the current config — "
-                "template body, group members, source entity, etc. — is "
-                "here. Read through the ha_mcp_tools custom component; without "
-                "it an entry that has an options flow comes back without options "
-                "and a warning, and only include_flow='options' on that entry "
-                "reads them.",
+                "Automatically enabled when domain filter is set, and always "
+                "on with entry_id. "
+                "A helper created through a flow keeps its config here. "
+                "Read through the ha_mcp_tools custom component; without "
+                "it entries come back without options, and a warning says so.",
                 default=False,
             ),
         ] = False,
-        include_flow: Annotated[
-            Literal["options", "reconfigure", "subentry"] | None,
+        include_options_form: Annotated[
+            bool,
             Field(
                 description=(
-                    "When entry_id is set, preview one of the entry's flows: "
-                    "start it, return Home Assistant's first step as "
-                    "flow_preview (a form's fields with the values it suggests, "
-                    "a menu's options, or an abort with its reason), and abort "
-                    "it. 'subentry' takes subentry_type, and subentry_id for "
-                    "an existing subentry's reconfigure flow. Starting a flow "
-                    "runs the integration's own flow code, and some "
-                    "integrations act there (Sonoff LAN signs in to its "
-                    "cloud); a read without include_flow starts none."
+                    "When entry_id is set, add options_form: the steps of the "
+                    "entry's options flow as the integration declares them, read "
+                    "without starting the flow; a warning says when only the "
+                    "running flow has them. A helper with a form per type (template) returns them "
+                    "all. A form that is built while the "
+                    "flow runs is marked fields_depend_on_answers; "
+                    "ha_set_integration(entry_id=...) without config shows it. "
+                    "Needs the ha_mcp_tools custom component."
                 ),
-                default=None,
+                default=False,
             ),
-        ] = None,
+        ] = False,
         include_subentries: Annotated[
             bool,
             Field(
@@ -332,36 +287,6 @@ class IntegrationTools:
                 default=False,
             ),
         ] = False,
-        subentry_type: Annotated[
-            str | None,
-            Field(
-                description=(
-                    "With include_flow='subentry': the integration-defined "
-                    "subentry type whose flow to preview."
-                ),
-                default=None,
-            ),
-        ] = None,
-        subentry_id: Annotated[
-            str | None,
-            Field(
-                description=(
-                    "With include_flow='subentry': the existing subentry whose "
-                    "reconfigure flow to preview."
-                ),
-                default=None,
-            ),
-        ] = None,
-        exact_match: Annotated[
-            bool,
-            Field(
-                description=(
-                    "Use exact substring matching for query filter. Set to False for fuzzy "
-                    "matching when the query may contain typos."
-                ),
-                default=True,
-            ),
-        ] = True,
         limit: Annotated[
             int,
             Field(
@@ -383,12 +308,12 @@ class IntegrationTools:
             bool,
             Field(
                 description=(
-                    "When entry_id is set, also fetch the integration's diagnostics dump — "
-                    "integration-defined JSON (commonly includes redacted config, device "
-                    "list, state snapshots; exact top-level keys vary by integration), the "
-                    "same artifact as the UI's 'Download diagnostics'. Payloads can be "
-                    "large (Hue ~290 KB, ZHA/MQTT/ESPHome several MB) — pair with "
-                    "diagnostics_fields or diagnostics_truncate_at_bytes."
+                    "When entry_id is set, also fetch the integration's diagnostics "
+                    "dump, the same JSON as the UI's 'Download diagnostics'. It can "
+                    "be several MB: pair with diagnostics_fields or "
+                    "diagnostics_truncate_at_bytes. When Home Assistant answers "
+                    "404, handlers says which of config_entry and device the "
+                    "integration can dump; without handlers, handlers_error says why."
                 ),
                 default=False,
             ),
@@ -493,12 +418,14 @@ class IntegrationTools:
             bool,
             Field(
                 description=(
-                    "Instead of configured entries, list the integrations that "
-                    "can be set up (Home Assistant's Add integration dialog), "
-                    "each with its domain, name and categories; query matches "
-                    "the domain or name, as in list mode. Set one up with "
-                    "ha_set_integration(domain=...). Helper types are listed by "
-                    "ha_config_list_helpers(catalog=True)."
+                    "Instead of configured entries, search what can be set up "
+                    "through a config flow, with Home Assistant's own search. "
+                    "Takes query, category and offset, and returns Home "
+                    "Assistant's answer. Set an integration up with "
+                    "ha_set_integration(domain=...), a helper with "
+                    "ha_config_set_helper(helper_type=...); "
+                    "ha_config_list_helpers('all', catalog=True) lists every "
+                    "helper type. Needs the ha_mcp_tools custom component."
                 ),
                 default=False,
             ),
@@ -507,9 +434,8 @@ class IntegrationTools:
             str | None,
             Field(
                 description=(
-                    "catalog only: keep the integrations in this Home Assistant "
-                    "category or its subcategories, e.g. 'energy', "
-                    "'local_services'."
+                    "catalog only: a Home Assistant integration category. Home "
+                    "Assistant validates it."
                 ),
                 default=None,
             ),
@@ -521,9 +447,8 @@ class IntegrationTools:
                     "When listing, also return flows_in_progress: the config "
                     "flows Home Assistant has open that no user started, such "
                     "as discovered devices and re-authentication requests "
-                    "(handler, step_id, context with source, entry_id and "
-                    "title_placeholders). domain filters them to that "
-                    "integration. A discovered flow continues with "
+                    "(always on with entry_id, for that entry). domain filters "
+                    "them to that integration. A discovered flow continues with "
                     "ha_set_integration(domain=<handler>, flow_id=...) or is "
                     "ignored with its ignore; a reauth flow continues with "
                     "entry_id=<context.entry_id> and flow_id."
@@ -536,9 +461,8 @@ class IntegrationTools:
             Field(
                 description=(
                     "When entry_id is set, add related: Home Assistant's "
-                    "search/related answer for the entry (its devices and "
-                    "entities, plus the areas, automations, scripts and other "
-                    "items that refer to them, as the entry's Related list shows)."
+                    "search/related answer for the entry, as its Related list "
+                    "shows."
                 ),
                 default=False,
             ),
@@ -548,10 +472,8 @@ class IntegrationTools:
             Field(
                 description=(
                     "When entry_id is set, add health: the entry's rating from "
-                    "the integration health dialog: "
-                    "its state, enabled entities that are unavailable, Repairs "
-                    "issues, log errors and warnings, flows needing attention "
-                    "and setup time. Rated by the installed frontend's own code, "
+                    "the integration health dialog. "
+                    "Rated by the installed frontend's own code, "
                     "which the HA-MCP component runs; without it a warning says so."
                 ),
                 default=False,
@@ -561,53 +483,43 @@ class IntegrationTools:
         """Get integration (config entry) information with pagination.
 
         Without an entry_id: Lists all configured integrations with optional filters.
-        With an entry_id: Returns detailed information including full
-        options/configuration, the integration's manifest, and
-        flows_in_progress: the flows Home Assistant opened for the entry,
-        such as a re-authentication request.
+        With an entry_id: Returns that entry and the integration's manifest.
 
         WHEN NOT TO USE:
-        - Changing an entry, or a setup form or a form behind a menu: use
-          ha_set_integration (without config it returns the step). Config
-          subentries are created and edited with
+        - Changing an entry: ha_set_integration without config starts the flow
+          and returns Home Assistant's step (the options form, or with
+          reconfigure=True the reconfigure form). Config subentries are
+          created and edited with
           ha_config_set_helper(helper_type="config_subentry").
 
         EXAMPLES:
-        - List / search: ha_get_integration(query="zigbee")
-        - An entry's options form: ha_get_integration(entry_id="abc123", include_flow="options")
         - Diagnostics dump, paged along a list-valued path: ha_get_integration(entry_id="abc123", include_diagnostics=True, diagnostics_data_path="<list-valued path>", diagnostics_data_limit=10, diagnostics_data_offset=20)
-        - A subentry's reconfigure form: ha_get_integration(entry_id="abc123", include_flow="subentry", subentry_type="conversation", subentry_id="sub123")
         - List template entries with their options: ha_get_integration(domain="template")
-        - Only service integrations: ha_get_integration(integration_type="service")
         - Integrations that can be set up: ha_get_integration(catalog=True, query="weather")
         - An entry's panel commands: ha_get_integration(entry_id="abc123", include_ws_commands=True)
 
-        OPTIONS: with the component, ``options`` are the stored mapping as-is,
-        so a field never set may be absent and a section's fields stay nested
-        under the section key (e.g. a template helper's ``additional_options``);
-        values that match a ``secrets.yaml`` entry are returned as
-        ``"**redacted**"``. Without it, include_flow="options" reads
-        ``options`` from the options form: unset fields at their schema
-        default, a section's fields at the top level. With redact_secrets on,
-        every option value of an entry that has an options flow is redacted
-        unless include_flow="options" reads the form that names the password
-        fields; an entry without an options flow has no such form, so its
-        option values come back as stored.
+        OPTIONS are the stored mapping as-is, so a field never set may be
+        absent and a section's fields stay nested under the section key; values
+        that match a ``secrets.yaml`` entry are returned as ``"**redacted**"``.
+        With redact_secrets on, a value is redacted when a form the integration
+        declares marks its field as a password. Where a form cannot be read
+        without starting a flow, options no other form names are redacted too,
+        and a warning says so; an entry with neither declared forms nor an
+        options flow is returned as stored.
 
-        Each entry carries ``log_level``: the canonical Python logger level name
-        (``DEBUG``/``INFO``/``WARNING``/``ERROR``/``CRITICAL``) when the
-        integration has a log-level override (set one with
-        ``ha_set_integration(log_level=...)``), or ``"DEFAULT"``
-        (uppercase sentinel) when no override is set; and ``log_level_raw``: the
-        original numeric level (e.g. ``10`` for DEBUG) when HA returned an int,
-        ``None`` otherwise. This is distinct from the app side, where
-        ``ha_get_app`` returns Supervisor's lowercase ``"default"`` literal — do
-        not cross-compare.
+        ``config_flow_loaded: false`` on an entry (a disabled one, for example)
+        means Home Assistant has not loaded the integration's config flow, so
+        ``supports_options``, ``supports_reconfigure`` and
+        ``supported_subentry_types`` are no answer.
+
+        ``log_level`` is the level Home Assistant reports for the integration,
+        with ``log_level_raw`` its number; both are absent when it reports
+        none. Set one with ``ha_set_integration(domain=..., log_level=...)``.
         """
+        given = given_params(self.ha_get_integration, locals())
         try:
             include_opts = include_options
             fields_list = parse_diagnostics_fields(diagnostics_fields)
-            data_offset_int = diagnostics_data_offset or 0
             # Type-guard ``diagnostics_data_path`` here so a bad caller (dict /
             # list) surfaces as ``VALIDATION_INVALID_PARAMETER`` instead of
             # leaking as ``INTERNAL_ERROR`` from the resolver's ``.strip()``
@@ -624,82 +536,51 @@ class IntegrationTools:
                     )
                 )
             # Auto-enable options when domain filter is set. A blank domain is no
-            # filter to Core, so it would list and probe every entry.
+            # filter to Core, so it would list every entry.
             if domain is not None:
                 validate_identifier_not_empty(domain, "domain")
                 include_opts = True
 
-            if catalog or category is not None:
-                return await integration_catalog_response(
-                    self._client,
-                    catalog=catalog,
-                    query=query,
-                    exact_match=exact_match,
-                    category=category,
-                    limit=limit,
-                    offset=offset,
-                    given={k: v for k, v in locals().items() if k in CATALOG_UNUSED},
+            if catalog:
+                found = await search_integrations(
+                    self._client, query=query, category=category, offset=offset
                 )
+                warn_unused(found, "catalog", given)
+                return found
+            if query is not None or category is not None:
+                refuse_without_catalog("category" if query is None else "query")
             # If entry_id provided, get specific config entry
             if entry_id is not None:
                 resp = await self._get_entry_detail_response(
                     entry_id,
-                    include_flow=include_flow,
+                    include_options_form=include_options_form,
                     include_subentries=include_subentries,
-                    subentry_type=subentry_type,
-                    subentry_id=subentry_id,
                     include_diagnostics=include_diagnostics,
                     include_ws_commands=include_ws_commands,
                     device_id=device_id,
                     fields_list=fields_list,
                     truncate_bytes=diagnostics_truncate_at_bytes,
                     diagnostics_data_path=diagnostics_data_path,
-                    data_offset_int=data_offset_int,
+                    data_offset_int=diagnostics_data_offset or 0,
                     data_limit_int=diagnostics_data_limit,
                     include_related=include_related,
                     include_health=include_health,
-                    list_only={
-                        "integration_type": integration_type is not None,
-                        "include_flows": include_flows,
-                    },
                 )
+                warn_unused(resp, "entry", given)
                 return resp
 
             # List mode - get all config entries
             result = await list_entries(
                 self._client,
                 domain,
-                query,
                 include_opts,
-                exact_match,
                 limit,
                 offset,
                 integration_type=integration_type,
             )
-            ignored_detail_params = self._ignored_diagnostics_detail_params(
-                include_diagnostics=include_diagnostics,
-                include_ws_commands=include_ws_commands,
-                device_id=device_id,
-                fields_list=fields_list,
-                truncate_bytes=diagnostics_truncate_at_bytes,
-                diagnostics_data_path=diagnostics_data_path,
-                data_offset_int=data_offset_int,
-                data_limit_int=diagnostics_data_limit,
-            ) + self._ignored_subentry_detail_params(
-                include_subentries=include_subentries,
-                include_flow=include_flow,
-                subentry_type=subentry_type,
-                subentry_id=subentry_id,
-                include_related=include_related,
-                include_health=include_health,
-            )
             if include_flows:
                 await self._attach_list_flows(result, domain)
-            if ignored_detail_params:
-                result.setdefault("warnings", []).append(
-                    f"{', '.join(ignored_detail_params)} "
-                    "ignored because entry_id was not set (list mode)"
-                )
+            warn_unused(result, "list", given)
             return result
 
         except ToolError:
@@ -709,8 +590,7 @@ class IntegrationTools:
             exception_to_structured_error(
                 e,
                 suggestions=[
-                    "Verify Home Assistant connection is working",
-                    "Check that the API is accessible",
+                    "Check the Home Assistant connection",
                     "Ensure your token has sufficient permissions",
                 ],
             )
@@ -720,10 +600,8 @@ class IntegrationTools:
         self,
         entry_id: str,
         *,
-        include_flow: FlowPreview | None,
+        include_options_form: bool,
         include_subentries: bool,
-        subentry_type: str | None,
-        subentry_id: str | None,
         include_diagnostics: bool,
         include_ws_commands: bool,
         device_id: str | None,
@@ -734,30 +612,24 @@ class IntegrationTools:
         data_limit_int: int | None,
         include_related: bool,
         include_health: bool,
-        list_only: dict[str, bool],
     ) -> dict[str, Any]:
         """Build the single-entry response, attaching diagnostics/commands when asked."""
         resp = await self._get_single_entry(
-            entry_id,
-            include_flow,
-            include_subentries=include_subentries,
-            subentry_type=subentry_type,
-            subentry_id=subentry_id,
+            entry_id, include_subentries=include_subentries
         )
+        if include_options_form:
+            await attach_options_form(self._client, resp)
         if include_diagnostics:
             resp["diagnostics"] = await fetch_integration_diagnostics(
                 self._client,
                 entry_id,
                 device_id,
+                domain=resp["entry"]["domain"],
                 fields=fields_list,
                 truncate_at_bytes=truncate_bytes,
                 data_path=diagnostics_data_path,
                 data_offset=data_offset_int,
                 data_limit=data_limit_int,
-            )
-        elif device_id is not None:
-            resp.setdefault("warnings", []).append(
-                "device_id was provided but ignored because include_diagnostics=False"
             )
         if include_ws_commands:
             await attach_ws_commands(self._client, resp)
@@ -768,10 +640,6 @@ class IntegrationTools:
             include_related=include_related,
             include_health=include_health,
         )
-        if ignored := [name for name, given in list_only.items() if given]:
-            resp.setdefault("warnings", []).append(
-                f"{', '.join(ignored)} ignored: they apply to the list (no entry_id)"
-            )
         return resp
 
     async def _attach_list_flows(
@@ -786,106 +654,25 @@ class IntegrationTools:
             flows, domain.strip().lower() if domain else None
         )
 
-    @staticmethod
-    def _ignored_diagnostics_detail_params(
-        *,
-        include_diagnostics: bool,
-        include_ws_commands: bool,
-        device_id: str | None,
-        fields_list: list[str] | None,
-        truncate_bytes: int | None,
-        diagnostics_data_path: str | None,
-        data_offset_int: int,
-        data_limit_int: int | None,
-    ) -> list[str]:
-        """Detail-only diagnostics/command params that are ignored in list mode."""
-        ignored_detail_params: list[str] = []
-        if include_diagnostics:
-            ignored_detail_params.append("include_diagnostics")
-        if include_ws_commands:
-            ignored_detail_params.append("include_ws_commands")
-        if device_id is not None:
-            ignored_detail_params.append("device_id")
-        if fields_list is not None:
-            ignored_detail_params.append("diagnostics_fields")
-        if truncate_bytes is not None:
-            ignored_detail_params.append("diagnostics_truncate_at_bytes")
-        if diagnostics_data_path is not None:
-            ignored_detail_params.append("diagnostics_data_path")
-        if data_offset_int > 0:
-            ignored_detail_params.append("diagnostics_data_offset")
-        if data_limit_int is not None:
-            ignored_detail_params.append("diagnostics_data_limit")
-        return ignored_detail_params
-
-    @staticmethod
-    def _ignored_subentry_detail_params(
-        *,
-        include_subentries: bool,
-        include_flow: FlowPreview | None,
-        subentry_type: str | None,
-        subentry_id: str | None,
-        include_related: bool,
-        include_health: bool,
-    ) -> list[str]:
-        """Detail-only subentry and entry params that are ignored in list mode."""
-        given = {
-            "include_subentries": include_subentries,
-            "include_flow": include_flow is not None,
-            "subentry_type": subentry_type is not None,
-            "subentry_id": subentry_id is not None,
-            "include_related": include_related,
-            "include_health": include_health,
-        }
-        return [name for name, value in given.items() if value]
-
     async def _get_single_entry(
-        self,
-        entry_id: str,
-        include_flow: FlowPreview | None,
-        *,
-        include_subentries: bool,
-        subentry_type: str | None,
-        subentry_id: str | None,
+        self, entry_id: str, *, include_subentries: bool
     ) -> dict[str, Any]:
         """Fetch one config entry: the component's row, which carries its stored
-        options and subentries, or Core's REST fragment without the component."""
+        options, or Core's REST fragment without the component."""
         try:
             read = await fetch_config_entries(self._client, entry_id=entry_id)
-            subentries: list[dict[str, Any]] | None = None
             if read is not None:
-                resp, subentries = self._component_entry(entry_id, read)
+                resp = self._component_entry(entry_id, read)
             else:
                 resp = {
                     "success": True,
                     "entry_id": entry_id,
                     "entry": await self._client.get_config_entry(entry_id),
                 }
-            normalize_ignored_entry(resp["entry"])
             await self._attach_log_level(resp)
-            step = None
-            if include_flow is not None:
-                step = await attach_flow_preview(
-                    self._client,
-                    resp,
-                    entry_id,
-                    include_flow,
-                    subentry_type=subentry_type,
-                    subentry_id=subentry_id,
-                )
-            if include_flow != "subentry" and (subentry_type or subentry_id):
-                resp.setdefault("warnings", []).append(
-                    "subentry_type and subentry_id were ignored: they apply "
-                    "with include_flow='subentry'"
-                )
-            self._read_options(
-                resp,
-                from_component=read is not None,
-                options_step=step if include_flow == "options" else None,
-            )
+            await self._read_options(resp, from_component=read is not None)
             if include_subentries:
-                if subentries is None:
-                    subentries = await self._fetch_config_subentries(entry_id)
+                subentries = await self._fetch_config_subentries(entry_id)
                 resp["subentry_count"] = len(subentries)
                 resp["subentries"] = subentries
                 if subentries:
@@ -905,96 +692,54 @@ class IntegrationTools:
             return None  # unreachable: exception_to_structured_error raises
 
     @staticmethod
-    def _component_entry(
-        entry_id: str, read: ComponentEntries
-    ) -> tuple[dict[str, Any], list[dict[str, Any]]]:
-        """The response and subentries from a component ``config_entries`` read:
-        the row's Core fields with its stored ``options`` (resolved ``!secret``
-        values scrubbed) and its subentry rows."""
+    def _component_entry(entry_id: str, read: ComponentEntries) -> dict[str, Any]:
+        """The response from a component ``config_entries`` read: the row's Core
+        fields with its stored ``options`` (resolved ``!secret`` values
+        scrubbed), without the row's subentries."""
         if not read.rows:
             # An authoritative not-found, as Core's REST read raises it.
             raise HomeAssistantAPIError(
                 f"Config entry not found: {entry_id}", status_code=404
             )
-        entry, subentries = _split_component_entry_row(read.rows[0])
-        entry.setdefault("options", {})
+        entry = {k: v for k, v in read.rows[0].items() if k != "subentries"}
         resp: dict[str, Any] = {"success": True, "entry_id": entry_id, "entry": entry}
         if read.secret_scrub_degraded:
             resp["warnings"] = [SCRUB_DEGRADED_WARNING]
-        return resp, subentries
+        return resp
 
     async def _attach_log_level(self, resp: dict[str, Any]) -> None:
-        """The integration's effective logger level, as the list rows carry it."""
-        level_warnings: list[str] = []
-        logger_levels = await get_logger_levels(self._client, level_warnings)
-        level_info = logger_levels.get(resp["entry"].get("domain") or "")
-        # UNKNOWN, not DEFAULT: an unreadable level is not evidence that the
-        # integration runs at the default one (#1947).
-        resp["log_level"] = (
-            "UNKNOWN"
-            if level_warnings
-            else (level_info["name"] if level_info else "DEFAULT")
-        )
-        resp["log_level_raw"] = level_info["raw"] if level_info else None
-        if level_warnings:
-            resp.setdefault("warnings", []).extend(level_warnings)
+        """The level Home Assistant reports, as the list rows carry it."""
+        warnings: list[str] = []
+        levels = await get_logger_levels(self._client, warnings)
+        add_log_level(resp, resp["entry"].get("domain"), levels)
+        if warnings:
+            resp.setdefault("warnings", []).extend(warnings)
 
-    @staticmethod
-    def _read_options(
-        resp: dict[str, Any],
-        *,
-        from_component: bool,
-        options_step: dict[str, Any] | None,
+    async def _read_options(
+        self, resp: dict[str, Any], *, from_component: bool
     ) -> None:
         """Settle ``entry["options"]``: the component's stored mapping, redacted
-        under redact_secrets by the previewed options form or withheld without
-        one (#2157); without the component, read from that form, as Core has no
-        other read of them (#2987: no flow is opened for this)."""
+        under redact_secrets (#2157); without the component Core has no read of
+        them, and none is tried through the options flow (#2987)."""
         entry, entry_id = resp["entry"], resp["entry_id"]
-        warnings: list[str] = []
         if from_component:
-            if redaction_enabled() and options_step is not None:
-                redact_options_by_form(entry, options_step, warnings)
-            elif redaction_enabled() and withhold_component_options(entry):
-                warnings.append(options_withheld_warning(entry_id))
-        elif not entry.get("supports_options"):
-            entry.setdefault("options", {})
-        elif options_step is None:
-            warnings.append(options_unread_warning(entry_id))
-        elif options_step.get("type") == "form":
-            entry["options"] = options_from_form_flow(options_step)
+            warnings = await redact_component_options(self._client, [entry], entry_id)
         else:
-            warnings.append(
-                f"options of {entry_id} not read: the options flow opens with "
-                f"a {options_step.get('type')!r} step, not a form"
-            )
+            warnings = [options_unread_warning(entry_id)]
         if warnings:
             resp.setdefault("warnings", []).extend(warnings)
 
     async def _fetch_config_subentries(self, entry_id: str) -> list[dict[str, Any]]:
         """Fetch config subentries for a detailed entry response."""
-        result = await self._client.list_config_subentries(entry_id)
-        if not isinstance(result, dict) or not result.get("success"):
-            error_msg = websocket_error_message(result.get("error", "Operation failed"))
-            raise_tool_error(
-                create_error_response(
-                    ErrorCode.SERVICE_CALL_FAILED,
-                    f"Failed to list config subentries: {error_msg}",
-                    context={"entry_id": entry_id},
-                )
+        try:
+            rows: list[dict[str, Any]] = await self._client.list_config_subentries(
+                entry_id
             )
-
-        subentries = result.get("result")
-        if not isinstance(subentries, list):
-            raise_tool_error(
-                create_error_response(
-                    ErrorCode.SERVICE_CALL_FAILED,
-                    "Unexpected config subentry list response",
-                    context={"entry_id": entry_id, "details": result},
-                )
+        except HomeAssistantCommandError as refusal:
+            raise_core_refusal(
+                "Failed to list config subentries", refusal, {"entry_id": entry_id}
             )
-
-        return [subentry for subentry in subentries if isinstance(subentry, dict)]
+        return rows
 
     @tool(
         name="ha_set_integration",
@@ -1210,7 +955,7 @@ class IntegrationTools:
                 default=False,
                 description=(
                     "Must be true for a ws_command that removes a device, group, "
-                    "link, fabric or dataset, resets or restores a controller, "
+                    "link or dataset, resets or restores a controller, "
                     "or moves the network (the list ha_manage_radio gates); "
                     "such a command is refused without it."
                 ),
@@ -1284,11 +1029,13 @@ class IntegrationTools:
           ha_config_set_helper(helper_type="config_subentry").
         - Removing an entry: use ha_remove_helpers_integrations.
         - ha-mcp's own ha_mcp_tools entries are refused: manage them in the HA
-          UI, or (server settings, developer mode on) ha_dev_manage_settings /
-          ha_dev_manage_server.
+          UI, or (server settings, developer mode on) with
+          ha_dev_manage_mcp_server.
 
         Use ha_get_integration() to find entry IDs; its supports_options and
-        supports_reconfigure say which flows an entry has, and
+        supports_reconfigure say which flows an entry has unless it carries
+        config_flow_loaded: false (none is started for an entry with source
+        "ignore"), and
         ha_get_integration(entry_id=..., include_ws_commands=True) lists the
         commands ws_command accepts with their schemas.
 
@@ -1481,11 +1228,11 @@ class IntegrationTools:
             ),
         ],
         helper_type: Annotated[
-            HelperTypeLiteral | None,
+            str | None,
             Field(
                 description=(
-                    "Helper type of target; ROUTING says which value takes "
-                    "which removal path."
+                    "A type from ha_config_list_helpers('all', catalog=True). "
+                    "Omit to resolve the target automatically."
                 ),
                 default=None,
             ),
@@ -1527,19 +1274,16 @@ class IntegrationTools:
         when an entity_id comes without one.
 
         WHEN NOT TO USE:
-        - Removing only an entity (without deleting its underlying helper or
-          config entry) — use `ha_remove_entity` instead.
+        - Only an entity, not its helper or config entry: `ha_remove_entity`.
+        - A zone: `ha_remove_zone`.
         - YAML-configured helpers — they have no storage backend. Edit the
           YAML file and reload the relevant integration.
         - ha-mcp's own ha_mcp_tools entries are refused: manage them in the HA
-          UI, or (server settings, developer mode on) ha_dev_manage_settings /
-          ha_dev_manage_server.
+          UI, or (server settings, developer mode on) with
+          ha_dev_manage_mcp_server.
 
         ROUTING:
-        - SIMPLE helper_type (input_button, input_boolean, input_select,
-          input_number, input_text, input_datetime, counter, timer, schedule,
-          zone, person, tag) + bare helper_id (its storage id) or entity_id →
-          websocket delete.
+        - SIMPLE helper_type + storage id or entity_id removes the stored item.
         - FLOW helper_type (any helper flow Home Assistant lists: template, group,
           utility_meter, derivative, ...; custom helper integrations too)
           + full entity_id → resolve entity_id to
@@ -1630,11 +1374,7 @@ class IntegrationTools:
         if helper_type is None and "." in target:
             # An entity_id alone: its registry entry names the helper, and the
             # resolved call runs the matching path with its own backup.
-            resolved_type, resolved_target = await self._resolve_helper_entity(target)
-            resolved: dict[str, Any] = await self._remove_resolved_helper(
-                target=resolved_target, helper_type=resolved_type, wait=wait_bool
-            )
-            return resolved
+            helper_type, target = await self._resolve_helper_entity(target)
 
         if helper_type is None:
             # Path 3: Direct config entry delete (any integration)
@@ -1653,41 +1393,19 @@ class IntegrationTools:
             )
             return await self._delete_config_subentry(target, subentry_id)
 
-        if helper_type in SIMPLE_HELPER_TYPES:
+        if helper_type in await storage_helper_types(self._client):
             # Path 1: SIMPLE helper via websocket delete
-            return await self._delete_simple_helper(helper_type, target, wait_bool)
+            removed: dict[str, Any] = await self._delete_simple_helper(
+                helper_type=helper_type, target=target, wait_bool=wait_bool
+            )
+            return removed
 
         # Path 2: FLOW helper via entity_id → config_entry_id lookup; a type
         # Home Assistant does not list as a helper flow is refused first.
         await require_helper_type(self._client, helper_type)
         return await self._delete_flow_helper(helper_type, target, wait_bool, warnings)
 
-    # Private helpers keep the ``_delete_*`` prefix because they wrap HA's
-    # own backend verb — the WebSocket API is ``<type>/delete`` and the
-    # REST API is HTTP DELETE. The public tool surface uses ``remove`` to
-    # join the ``ha_remove_*`` behavioural family; the prefix asymmetry is
-    # intentional and prevents future renames pulled by either side.
-
-    @with_auto_backup(
-        domain_fn=removal_backup_domain,
-        id_fn=removal_backup_id,
-        domain_resolver=resolve_config_entry_backup_domain,
-        skip_fn=_skip_removal_capture,
-    )
-    async def _remove_resolved_helper(
-        self, *, target: str, helper_type: HelperTypeLiteral, wait: bool
-    ) -> dict[str, Any]:
-        """Remove the helper an entity_id resolved to, under the tool's backup.
-
-        Not the public tool itself, so the removal logs a single tool call.
-        """
-        if helper_type in SIMPLE_HELPER_TYPES:
-            return await self._delete_simple_helper(helper_type, target, wait)
-        return await self._delete_flow_helper(helper_type, target, wait, [])
-
-    async def _resolve_helper_entity(
-        self, entity_id: str
-    ) -> tuple[HelperTypeLiteral, str]:
+    async def _resolve_helper_entity(self, entity_id: str) -> tuple[str, str]:
         """Map an entity_id to the (helper_type, target) that removes its helper."""
         try:
             return await resolve_helper_entity(self._client, entity_id)
@@ -1731,51 +1449,9 @@ class IntegrationTools:
                 "entry_id": entry_id,
                 "entity_ids": [],
                 "require_restart": require_restart,
-                "message": (
-                    "Config entry deleted successfully."
-                    if not require_restart
-                    else "Config entry deleted; Home Assistant restart required."
-                ),
             }
         except ToolError:
             raise
-        except HomeAssistantAPIError as e:
-            # A missing entry surfaces as HomeAssistantAPIError with
-            # status_code=404 from the own-entry lookup
-            # (RestClient.get_config_entry), before any DELETE is sent, or
-            # from the DELETE itself when the entry vanished in between
-            # (RestClient.delete_config_entry). Surface it as
-            # RESOURCE_NOT_FOUND so callers can distinguish an absent target
-            # from a real failure; the typo case (agent passed the wrong
-            # entry_id) is the failure mode that "absent → success" would
-            # silently mask. Non-404 API errors are real failures and bubble
-            # through exception_to_structured_error below.
-            if e.status_code == 404:
-                raise_tool_error(
-                    create_error_response(
-                        ErrorCode.RESOURCE_NOT_FOUND,
-                        (
-                            f"Config entry {entry_id} not found. May "
-                            "indicate it was already removed, never "
-                            "existed, or the identifier is a typo. "
-                            "Verify with ha_get_integration() before "
-                            "retrying."
-                        ),
-                        context={"entry_id": entry_id},
-                        suggestions=[
-                            "Use ha_get_integration() without entry_id "
-                            "to see all config entries",
-                        ],
-                    )
-                )
-            exception_to_structured_error(
-                e,
-                context={"entry_id": entry_id},
-                suggestions=[
-                    "Use ha_get_integration() without entry_id to "
-                    "see all config entries",
-                ],
-            )
         except Exception as e:  # noqa: BLE001
             exception_to_structured_error(
                 e,
@@ -1785,13 +1461,12 @@ class IntegrationTools:
                     "see all config entries",
                 ],
             )
-            return None  # unreachable: exception_to_structured_error raises
         return None  # py/mixed-returns: explicit terminal; error handlers above always raise (NoReturn), unreachable
 
     # === Path 2: FLOW helper delete via entity_id → entry_id lookup ===
     async def _delete_flow_helper(
         self,
-        helper_type: HelperTypeLiteral,
+        helper_type: str,
         target: str,
         wait_bool: bool,
         warnings: list[str],
@@ -1805,11 +1480,9 @@ class IntegrationTools:
         client = self._client
         try:
             # Step 1: resolve target → entry_id (typed reason on failure)
-            entry_id, reason = await get_entry_id_for_flow_helper(
-                client, helper_type, target
+            entry_id = await flow_helper_entry_id(
+                client, helper_type, target, entry_ids=False
             )
-            if entry_id is None:
-                raise_flow_helper_lookup_error(reason, helper_type, target)
 
             result: dict[str, Any] = await self._delete_resolved_flow_helper(
                 helper_type=helper_type,
@@ -1840,12 +1513,11 @@ class IntegrationTools:
     @with_auto_backup(
         domain_fn=flow_helper_backup_domain,
         id_fn=lambda kw: str(kw.get("entry_id") or ""),
-        skip_fn=skip_unless_flow_helper,
     )
     async def _delete_resolved_flow_helper(
         self,
         *,
-        helper_type: HelperTypeLiteral,
+        helper_type: str,
         target: str,
         entry_id: str,
         wait_bool: bool,
@@ -1883,85 +1555,20 @@ class IntegrationTools:
             ),
         }
         if wait_bool and entity_ids:
-            results = await asyncio.gather(
-                *[wait_for_entity_removed(client, eid) for eid in entity_ids],
-                return_exceptions=True,
+            await asyncio.gather(
+                *(verify_entity_removed(client, eid, response) for eid in entity_ids)
             )
-            # The entry is already gone: a failed check is a warning, as in the
-            # sibling delete tools, never an error for a delete that worked.
-            checks = dict(zip(entity_ids, results, strict=True))
-            failed = {
-                eid: res
-                for eid, res in checks.items()
-                if isinstance(res, BaseException)
-            }
-            for eid, exc in failed.items():
-                if not isinstance(
-                    exc, (HomeAssistantConnectionError, HomeAssistantAuthError)
-                ):
-                    logger.warning(
-                        f"Unexpected error verifying removal of {eid}: {exc}",
-                        exc_info=exc,
-                    )
-            if failed:
-                response.setdefault("warnings", []).append(
-                    "Deletion confirmed but removal verification failed: "
-                    + "; ".join(f"{eid}: {exc}" for eid, exc in sorted(failed.items()))
-                )
-            not_removed = [
-                eid
-                for eid, res in checks.items()
-                if res is not True and eid not in failed
-            ]
-            if not_removed:
-                response.setdefault("warnings", []).append(
-                    f"Deletion confirmed but the following entities "
-                    f"are still present after the wait window: "
-                    f"{not_removed}"
-                )
         if warnings:
             response.setdefault("warnings", []).extend(warnings)
         return response
 
     async def _delete_flow_config_entry(
-        self, entry_id: str, target: str, helper_type: HelperTypeLiteral
+        self, entry_id: str, target: str, helper_type: str
     ) -> Any:
-        """Delete the resolved config entry, mapping a delete-time 404 to NOT_FOUND.
-
-        TOCTOU window: entry_id resolved at step 1 may be gone before the DELETE
-        reaches HA. A 404 surfaces as RESOURCE_NOT_FOUND so a concurrent removal
-        is not masked as success; non-404 errors bubble through
-        exception_to_structured_error.
-        """
+        """Delete the resolved config entry; Core's refusal raises. An entry gone
+        since step 1 resolved it is Core's 404, not a success."""
         try:
             return await self._client.delete_config_entry(entry_id)
-        except HomeAssistantAPIError as e:
-            if e.status_code == 404:
-                raise_tool_error(
-                    create_error_response(
-                        ErrorCode.RESOURCE_NOT_FOUND,
-                        (
-                            f"Config entry {entry_id} for {target} "
-                            "not found at delete time (resolved by "
-                            "registry but absent when DELETE reached "
-                            "Home Assistant). May indicate a "
-                            "concurrent removal."
-                        ),
-                        context={
-                            "entry_id": entry_id,
-                            "target": target,
-                            "helper_type": helper_type,
-                        },
-                    )
-                )
-            exception_to_structured_error(
-                e,
-                context={
-                    "entry_id": entry_id,
-                    "target": target,
-                    "helper_type": helper_type,
-                },
-            )
         except Exception as e:  # noqa: BLE001
             exception_to_structured_error(
                 e,
@@ -1977,46 +1584,19 @@ class IntegrationTools:
         self, entry_id: str, subentry_id: str
     ) -> dict[str, Any]:
         """Delete one config subentry under a parent config entry."""
-        result = await self._client.delete_config_subentry(entry_id, subentry_id)
-        if not isinstance(result, dict) or not result.get("success"):
-            error = result.get("error", "Operation failed")
-            error_msg = websocket_error_message(error)
-            # Only Core's own ``not_found`` code means the subentry is absent:
-            # matching "not found" in the message would also catch unrelated
-            # failures ("repository not found"). The client reports the code
-            # beside the message; a dict error carries it inside.
-            error_code = result.get("error_code") or (
-                error.get("code") if isinstance(error, dict) else None
-            )
-            if error_code == "not_found":
-                # Subentry absent under the parent config entry. Surface
-                # as RESOURCE_NOT_FOUND so the caller learns the target
-                # didn't exist — silent success would mask a typo'd
-                # subentry_id (or wrong parent entry_id) until the user
-                # noticed nothing was removed.
-                raise_tool_error(
-                    create_error_response(
-                        ErrorCode.RESOURCE_NOT_FOUND,
-                        (
-                            f"Subentry {subentry_id} not found under "
-                            f"config entry {entry_id}. May indicate it "
-                            "was already removed, never existed, or one "
-                            "of the identifiers is a typo. Verify with "
-                            "ha_get_integration(entry_id=..., "
-                            "include_subentries=True) before retrying."
-                        ),
-                        context={
-                            "entry_id": entry_id,
-                            "subentry_id": subentry_id,
-                        },
-                    )
-                )
-            raise_tool_error(
-                create_error_response(
-                    ErrorCode.SERVICE_CALL_FAILED,
-                    f"Failed to delete config subentry: {error_msg}",
-                    context={"entry_id": entry_id, "subentry_id": subentry_id},
-                )
+        try:
+            await self._client.delete_config_subentry(entry_id, subentry_id)
+        except HomeAssistantCommandError as refusal:
+            # A missing subentry is an error too: a silent success would mask
+            # a typo in either id.
+            listing = "ha_get_integration(entry_id=..., include_subentries=True)"
+            raise_core_refusal(
+                f"Failed to delete config subentry {subentry_id} of {entry_id}",
+                refusal,
+                {"entry_id": entry_id, "subentry_id": subentry_id},
+                [f"List the entry's subentries with {listing}"]
+                if refusal.code == "not_found"
+                else None,
             )
         return {
             "success": True,
@@ -2029,9 +1609,11 @@ class IntegrationTools:
         }
 
     # === Path 1: SIMPLE helper delete via websocket ===
+    @with_auto_backup(domain_fn=removal_backup_domain, id_fn=removal_backup_id)
     async def _delete_simple_helper(
         self,
-        helper_type: HelperTypeLiteral,
+        *,
+        helper_type: str,
         target: str,
         wait_bool: bool,
     ) -> dict[str, Any]:
@@ -2050,26 +1632,20 @@ class IntegrationTools:
                 response = await self._delete_simple_via_unique_id(
                     helper_type, storage_id, target, entity, wait_bool
                 )
-                return removal_reply(response, entity, reason)
+                if reason:
+                    response.setdefault("warnings", []).append(reason)
+                return response
             # stored_helper_target refuses a bare id no stored helper has.
             entity_id = target
-            (
-                unique_id,
-                registry_result,
-                component_used,
-            ) = await self._resolve_helper_unique_id(entity_id)
+            read = await self._resolve_helper_unique_id(entity_id)
 
-            if not unique_id:
+            if not read.unique_id:
                 return await self._delete_simple_helper_fallback(
-                    helper_type,
-                    target,
-                    entity_id,
-                    registry_result,
-                    component_used,
+                    helper_type, target, entity_id, read
                 )
 
             return await self._delete_simple_via_unique_id(
-                helper_type, unique_id, target, entity_id, wait_bool
+                helper_type, read.unique_id, target, entity_id, wait_bool
             )
 
         except ToolError:
@@ -2081,18 +1657,13 @@ class IntegrationTools:
                 suggestions=[
                     "Check Home Assistant connection",
                     "Verify target exists using ha_search()",
-                    "Ensure helper is not used by automations or scripts",
                 ],
             )
             return None  # unreachable: exception_to_structured_error raises
 
-    async def _resolve_helper_unique_id(
-        self, entity_id: str
-    ) -> tuple[str | None, dict[str, Any] | None, bool]:
-        """Resolve a SIMPLE helper's unique_id from the entity registry.
-
-        Returns ``(unique_id, registry_result, component_used)``. When the
-        component advertises registry_lookup, ONE in-process read replaces the
+    async def _resolve_helper_unique_id(self, entity_id: str) -> _HelperRegistryRead:
+        """Resolve a SIMPLE helper's unique_id from the entity registry. When the
+        component answers, ONE in-process read replaces the
         3-attempt exponential-backoff loop. That loop absorbed the
         registry-registration LAG between a helper's creation and its entity
         landing in the registry index (not a WS-timing race — the legacy read
@@ -2100,48 +1671,26 @@ class IntegrationTools:
         equally subject to that lag, but a bare id is resolved by its storage
         id before this read, and a stale/missing resolve is classified, never
         turned into a delete by a guessed id.
-        On capability miss / component error the legacy retry loop runs
-        unchanged. ``component_used`` records which path served the read so the
-        exhausted-fallback detail can word the "3 attempts" text accurately.
+        Without the component, or with ``legacy_component_fallback`` on its error,
+        the legacy retry loop runs.
         """
         client = self._client
         component = await resolve_entities_via_component(client, [entity_id])
         if component is not None:
             found = component.get("entities") or []
-            if found:
-                # Shape a config/entity_registry/get-style ack so the
-                # exhausted-fallback err_detail below reads registry_result
-                # uniformly across both the component and legacy paths.
-                registry_result: dict[str, Any] = {"success": True, "result": found[0]}
-                unique_id = found[0].get("unique_id")
-                if unique_id:
-                    logger.info(f"Found unique_id: {unique_id} for {entity_id}")
-                return unique_id, registry_result, True
-            # Assignment form (not a dict literal in the return) keeps the
-            # no-return-success-false AST rule scoped to real tool returns:
-            # this is an internal registry-ack shape, not an MCP tool response.
-            miss_result: dict[str, Any] = {
-                "success": False,
-                "error": "not found in entity registry",
-            }
-            return None, miss_result, True
-        unique_id, legacy_result = await self._resolve_unique_id_via_registry_retry(
-            entity_id
-        )
-        return unique_id, legacy_result, False
+            unique_id = found[0].get("unique_id") if found else None
+            if unique_id:
+                logger.info(f"Found unique_id: {unique_id} for {entity_id}")
+            return _HelperRegistryRead(unique_id, bool(found), via_component=True)
+        return await self._resolve_unique_id_via_registry_retry(entity_id)
 
+    @no_component_only
     async def _resolve_unique_id_via_registry_retry(
         self, entity_id: str
-    ) -> tuple[str | None, dict[str, Any] | None]:
-        """Legacy 3-retry registry lookup for a helper's unique_id.
-
-        Returns ``(unique_id, registry_result)`` — ``registry_result`` is the
-        last WebSocket response (or None if none arrived), used by the caller's
-        exhausted-fallback detail.
-        """
+    ) -> _HelperRegistryRead:
+        """Legacy 3-retry registry lookup for a helper's unique_id."""
         client = self._client
-        unique_id = None
-        registry_result: dict[str, Any] | None = None
+        read = _HelperRegistryRead()
         max_retries = 3
         for attempt in range(max_retries):
             logger.info(
@@ -2173,37 +1722,30 @@ class IntegrationTools:
                 "entity_id": entity_id,
             }
             try:
-                registry_result = await client.send_websocket_message(registry_msg)
-                if (registry_result or {}).get("success"):
-                    entity_entry = (registry_result or {}).get("result") or {}
-                    unique_id = entity_entry.get("unique_id")
-                    if unique_id:
-                        logger.info(f"Found unique_id: {unique_id} for {entity_id}")
-                        break
-                if attempt < max_retries - 1:
-                    wait_time = REGISTRY_RETRY_BASE_DELAY * (2**attempt)
-                    logger.debug(
-                        f"Registry lookup failed for {entity_id}, "
-                        f"waiting {wait_time}s before retry..."
-                    )
-                    await asyncio.sleep(wait_time)
-            except HomeAssistantAPIError as e:
-                # APIError (e.g. 404) is informational and worth a retry.
-                # Auth/connection errors must propagate so they're not
-                # re-reported as ENTITY_NOT_FOUND in the fallback below.
-                logger.warning(f"Registry lookup attempt {attempt + 1} failed: {e}")
-                if attempt < max_retries - 1:
-                    wait_time = REGISTRY_RETRY_BASE_DELAY * (2**attempt)
-                    await asyncio.sleep(wait_time)
-        return unique_id, registry_result
+                entry = await client.run_ws_command(registry_msg)
+            except HomeAssistantCommandError as refusal:
+                absent = refusal.code == "not_found"
+                read = _HelperRegistryRead(refusal=None if absent else refusal)
+            else:
+                read = _HelperRegistryRead(entry.get("unique_id"), registered=True)
+                if read.unique_id:
+                    logger.info(f"Found unique_id: {read.unique_id} for {entity_id}")
+                    break
+            if attempt < max_retries - 1:
+                wait_time = REGISTRY_RETRY_BASE_DELAY * (2**attempt)
+                logger.debug(
+                    f"No unique_id for {entity_id}, "
+                    f"waiting {wait_time}s before retry..."
+                )
+                await asyncio.sleep(wait_time)
+        return read
 
     async def _delete_simple_helper_fallback(
         self,
-        helper_type: HelperTypeLiteral,
+        helper_type: str,
         target: str,
         entity_id: str,
-        registry_result: dict[str, Any] | None,
-        component_used: bool,
+        read: _HelperRegistryRead,
     ) -> dict[str, Any]:
         """Classify a SIMPLE-helper target that names no stored helper.
 
@@ -2282,22 +1824,19 @@ class IntegrationTools:
                 )
             )
 
+        if read.refusal is not None:
+            # The state shows the entity exists; report the read failure.
+            _raise_registry_read_failure(target, entity_id, read.refusal)
         # The state is present (an absent state raised above). If the
         # registry definitely has no entry — a component miss, or Core's
         # not_found — the entity is not registry-managed rather than missing.
-        registry_miss = not (registry_result or {}).get("success") and (
-            component_used or (registry_result or {}).get("error_code") == "not_found"
-        )
-        if registry_miss:
+        if not read.registered:
             raise_unregistered_entity_error(target, helper_type, entity_id)
-        if not (registry_result or {}).get("success"):
-            # The state shows the entity exists; report the read failure.
-            _raise_registry_read_failure(target, entity_id, registry_result)
 
         # The registry returned an entry, but without a unique_id. The
         # component path resolves via ONE authoritative in-process lookup (no
         # retry loop), so its text must not claim "3 attempts".
-        if component_used:
+        if read.via_component:
             not_found_detail = (
                 f"Component registry lookup found no unique_id for {entity_id}."
             )
@@ -2331,25 +1870,23 @@ class IntegrationTools:
         """Return True if ``entity_id`` still has an entity-registry entry.
 
         Only Core's ``not_found``, or its ``invalid_format`` for an id that
-        cannot name an entity, confirms absence. Any other failed read, and a
-        reply without an entry, is raised as the read failure, so a disabled
-        helper behind a blocked read is not reported as already removed.
+        cannot name an entity, confirms absence. Any other failed read is
+        raised as the read failure, so a disabled helper behind a blocked read
+        is not reported as already removed.
         """
-        reply = await self._client.send_websocket_message(
-            {"type": "config/entity_registry/get", "entity_id": entity_id}
-        )
-        if (reply or {}).get("success"):
-            if (reply.get("result") or {}).get("entity_id"):
-                return True
-            reply = {"error": "the reply carried no registry entry"}
-        elif (reply or {}).get("error_code") in ("not_found", "invalid_format"):
-            return False
-        _raise_registry_read_failure(target, entity_id, reply)
-        return None  # py/mixed-returns: explicit terminal; error handlers above always raise (NoReturn), unreachable
+        try:
+            await self._client.run_ws_command(
+                {"type": "config/entity_registry/get", "entity_id": entity_id}
+            )
+        except HomeAssistantCommandError as refusal:
+            if refusal.code in ("not_found", "invalid_format"):
+                return False
+            _raise_registry_read_failure(target, entity_id, refusal)
+        return True
 
     async def _delete_simple_via_unique_id(
         self,
-        helper_type: HelperTypeLiteral,
+        helper_type: str,
         unique_id: str,
         target: str,
         entity_id: str | None,
@@ -2363,65 +1900,56 @@ class IntegrationTools:
             f"{helper_type}_id": unique_id,
         }
         logger.info(f"Sending WebSocket delete: {delete_message}")
-        result = await client.send_websocket_message(delete_message)
-        logger.info(f"WebSocket delete response: {result}")
-
-        if result.get("success"):
-            response: dict[str, Any] = {
-                "success": True,
-                "action": "delete",
+        try:
+            await client.run_ws_command(delete_message)
+        except HomeAssistantCommandError as refusal:
+            context = {
                 "target": target,
-                "helper_type": helper_type,
-                "method": "websocket_delete",
-                "entry_id": None,
-                "entity_ids": [entity_id] if entity_id else [],
-                "require_restart": False,
+                "entity_id": entity_id,
                 "unique_id": unique_id,
-                "message": (
-                    f"Successfully deleted {helper_type}: {target} "
-                    f"(entity: {entity_id})."
-                ),
             }
-            if wait_bool and entity_id:
-                await verify_entity_removed(client, entity_id, response)
-            return response
-
-        # Core's storage collection holds only UI-created items; a YAML helper
-        # has a registry entry with a unique_id but no stored item to delete.
-        if ws_failure_code(result) is ErrorCode.RESOURCE_NOT_FOUND:
-            code, message, suggestion = not_stored_reply(helper_type, unique_id, target)
-            raise_tool_error(
-                create_error_response(
-                    code,
-                    message,
-                    context={
-                        "target": target,
-                        "entity_id": entity_id,
-                        "unique_id": unique_id,
-                    },
-                    suggestions=[suggestion],
+            # Core's storage collection holds only UI-created items; a YAML helper
+            # has a registry entry with a unique_id but no stored item to delete.
+            if refusal_code(refusal) is ErrorCode.RESOURCE_NOT_FOUND:
+                hint = await yaml_helper_hint(client, entity_id) if entity_id else []
+                code, message, suggestion = not_stored_reply(
+                    helper_type, unique_id, target
                 )
-            )
-
-        error_msg = result.get("error", "Unknown error")
-        if isinstance(error_msg, dict):
-            error_msg = error_msg.get("message", str(error_msg))
-        raise_tool_error(
-            create_error_response(
-                ws_failure_code(result),
-                f"Failed to delete helper: {error_msg}",
-                suggestions=[
+                raise_tool_error(
+                    create_error_response(
+                        code,
+                        message,
+                        context={**context, "ha_error_code": refusal.code},
+                        suggestions=[*hint, suggestion],
+                    )
+                )
+            raise_core_refusal(
+                "Failed to delete helper",
+                refusal,
+                context,
+                [
                     "Make sure the helper exists and is not being used "
                     "by automations or scripts",
                 ],
-                context={
-                    "target": target,
-                    "entity_id": entity_id,
-                    "unique_id": unique_id,
-                },
             )
-        )
-        return None  # py/mixed-returns: explicit terminal; error handlers above always raise (NoReturn), unreachable
+
+        response: dict[str, Any] = {
+            "success": True,
+            "action": "delete",
+            "target": target,
+            "helper_type": helper_type,
+            "method": "websocket_delete",
+            "entry_id": None,
+            "entity_ids": [entity_id] if entity_id else [],
+            "require_restart": False,
+            "unique_id": unique_id,
+            "message": (
+                f"Successfully deleted {helper_type}: {target} (entity: {entity_id})."
+            ),
+        }
+        if wait_bool and entity_id:
+            await verify_entity_removed(client, entity_id, response)
+        return response
 
 
 def register_integration_tools(mcp: Any, client: Any, **kwargs: Any) -> None:

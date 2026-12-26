@@ -231,7 +231,10 @@ def _visible_records(
         record
         for record in range(source.record_count)
         if all(field.positions[record] in (field.visible or ()) for field in hiding)
-        and all(p.start <= values[record] <= p.end for values, p in ranges)  # pyright: ignore[reportOperatorIssue]
+        and all(
+            isinstance(value := values[record], dt.datetime) and p.start <= value <= p.end
+            for values, p in ranges
+        )
     ]
     if not records:
         raise InvalidArgumentError("The items chosen leave no data to summarize.")
@@ -303,17 +306,18 @@ def _check_free(
 
 def _pivot_name(workbook: Workbook, name: str | None, copy_of_name: bool) -> str:
     """``copy_of_name`` allows the name of another PivotTable: Excel's sheet copies share one."""
-    existing = {pivot.name.casefold() for pivot in workbook_pivots(workbook)}
+    existing = {pivot.name.strip().casefold() for pivot in workbook_pivots(workbook)}
     if name is None:
         number = len(existing) + 1
         while f"pivottable{number}" in existing:
             number += 1
         return f"PivotTable{number}"
-    if not name.strip():
+    cleaned = name.strip()
+    if not cleaned:
         raise InvalidArgumentError("name cannot be empty.")
-    if name.casefold() in existing and not copy_of_name:
-        raise InvalidArgumentError(f"A PivotTable named {name!r} already exists.")
-    return name
+    if cleaned.casefold() in existing and not copy_of_name:
+        raise InvalidArgumentError(f"A PivotTable named {cleaned!r} already exists.")
+    return cleaned
 
 
 def _write(sheet: Worksheet, row: int, column: int, shown: Shown) -> None:

@@ -62,7 +62,7 @@ BurstDemodObj_init (BurstDemodObject *self, PyObject *args, PyObject *kwds)
           args, kwds, "OO|OdddO", kwlist, &data_code_obj, &frame_obj, &spc_obj,
           &chip_rate, &carrier_hz, &max_rate, &est_segments_obj))
     return -1;
-  const wfm_frame_desc_t *frame = NULL;
+  const dp_wfm_frame_desc_t *frame = NULL;
   if (frame_obj == Py_None || frame_obj == NULL)
     {
       PyErr_SetString (PyExc_TypeError,
@@ -90,7 +90,7 @@ BurstDemodObj_init (BurstDemodObject *self, PyObject *args, PyObject *kwds)
           return -1;
         }
     }
-  frame = (const wfm_frame_desc_t *)PyCapsule_GetPointer (
+  frame = (const dp_wfm_frame_desc_t *)PyCapsule_GetPointer (
       frame_cap, "doppler.wfm.frame_desc");
   Py_DECREF (frame_cap);
   if (!frame)
@@ -1346,6 +1346,22 @@ static PyTypeObject BurstDemodObjType = {
   .tp_doc
   = "Demodulate one captured burst's frame, feedforward and with no tracking\n"
     "loops.\n"
+    "\n"
+    "Give it the data spreading code and the frame description the "
+    "transmitter\n"
+    "spread; `demod(x)` then estimates the residual Doppler and Doppler rate\n"
+    "from the preamble, dechirps the burst, despreads it to soft BPSK "
+    "symbols,\n"
+    "frame-syncs against the description's first field and checks the "
+    "frame's\n"
+    "check field (e.g. a CRC-16). It is one-shot per burst, seeded from\n"
+    "acquisition. A description or parameter it cannot use raises "
+    "`ValueError`\n"
+    "naming the rules. C: this is dp_burst_demod_create_desc() without its "
+    "`why`\n"
+    "out-parameter, so a refusal is a NULL return; call the `_desc` form to "
+    "be\n"
+    "told why.\n"
     "\n"
     "Parameters\n"
     "----------\n"

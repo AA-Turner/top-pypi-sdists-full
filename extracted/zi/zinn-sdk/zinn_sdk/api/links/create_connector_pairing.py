@@ -78,7 +78,8 @@ def sync_detailed(
 
      Gated on `links.edit`. Install the Zinn® connector plugin on the WordPress site and paste this code
     into it; the plugin creates its own application password and connects the site, so nothing is copied
-    by hand. The code is single-use and expires in thirty minutes.
+    by hand. The code is single-use and expires in thirty minutes. Asking again returns your own unused
+    code while it has at least ten minutes left, and a new one after that.
 
     Args:
         org_id (UUID | Unset):
@@ -111,7 +112,8 @@ def sync(
 
      Gated on `links.edit`. Install the Zinn® connector plugin on the WordPress site and paste this code
     into it; the plugin creates its own application password and connects the site, so nothing is copied
-    by hand. The code is single-use and expires in thirty minutes.
+    by hand. The code is single-use and expires in thirty minutes. Asking again returns your own unused
+    code while it has at least ten minutes left, and a new one after that.
 
     Args:
         org_id (UUID | Unset):
@@ -139,7 +141,8 @@ async def asyncio_detailed(
 
      Gated on `links.edit`. Install the Zinn® connector plugin on the WordPress site and paste this code
     into it; the plugin creates its own application password and connects the site, so nothing is copied
-    by hand. The code is single-use and expires in thirty minutes.
+    by hand. The code is single-use and expires in thirty minutes. Asking again returns your own unused
+    code while it has at least ten minutes left, and a new one after that.
 
     Args:
         org_id (UUID | Unset):
@@ -170,7 +173,8 @@ async def asyncio(
 
      Gated on `links.edit`. Install the Zinn® connector plugin on the WordPress site and paste this code
     into it; the plugin creates its own application password and connects the site, so nothing is copied
-    by hand. The code is single-use and expires in thirty minutes.
+    by hand. The code is single-use and expires in thirty minutes. Asking again returns your own unused
+    code while it has at least ten minutes left, and a new one after that.
 
     Args:
         org_id (UUID | Unset):

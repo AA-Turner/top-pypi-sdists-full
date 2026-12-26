@@ -3,6 +3,7 @@ from enum import StrEnum
 
 class SeoAutopilotTeamTaskKind(StrEnum):
     CAPTCHA = "captcha"
+    CAPTCHA_SOLVE = "captcha_solve"
     MANUAL = "manual"
     PHONE_CODE = "phone_code"
     POSTCARD = "postcard"

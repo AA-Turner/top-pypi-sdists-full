@@ -1,3 +1,4 @@
+import weakref
 from typing import List, Any
 
 import numpy as np
@@ -59,6 +60,19 @@ class ElementComposite(Element):
     def dim(self):
         return self.elems[0].dim
 
+    def _dof_sources(self, mesh):
+        subs = [e._dof_sources(mesh) for e in self.elems]
+        if all(sub is None for sub in subs):
+            return None
+        nbfun = len(self.doflocs)
+        index = {self._deduce_bfun(i): i for i in range(nbfun)}
+        src = np.tile(np.arange(nbfun)[:, None], (1, mesh.t.shape[1]))
+        for i in range(nbfun):
+            n, ind = self._deduce_bfun(i)
+            if subs[n] is not None:
+                src[i] = [index[(n, k)] for k in subs[n][ind]]
+        return src
+
     def _deduce_bfun(self, i: int):
         """Deduce component and basis function for i'th index."""
         counts = np.sum(np.array([e._bfun_counts()
@@ -92,13 +106,35 @@ class ElementComposite(Element):
 
         return ns[i], inds[i]
 
+    def _zeros(self, mapping, X: ndarray, tind=None):
+        """For caching zero fields of the components."""
+        args = (mapping, X, tind)
+        cached = getattr(self, '_zeros_cache', None)
+        # weak references: do not keep the arguments alive
+        if (cached is None
+                or any(arg is not (None if ref is None else ref())
+                       for arg, ref in zip(args, cached[0]))):
+            zeros = [e.gbasis(mapping, X, 0, tind)[0].zeros()
+                     for e in self.elems]
+            refs = tuple(None if arg is None else weakref.ref(arg)
+                         for arg in args)
+            self._zeros_cache = cached = (refs, zeros)
+        return cached[1]
+
+    def __getstate__(self):
+        # weak references are not picklable
+        state = self.__dict__.copy()
+        state.pop('_zeros_cache', None)
+        return state
+
     def gbasis(self, mapping, X: ndarray, i: int, tind=None):
         """Call correct :meth:`Element.gbasis` based on ``i``."""
         n, ind = self._deduce_bfun(i)
+        zeros = self._zeros(mapping, X, tind)
         output: List[DiscreteField] = []
         for k, e in enumerate(self.elems):
             if n == k:
                 output.append(e.gbasis(mapping, X, ind, tind)[0])
             else:
-                output.append(e.gbasis(mapping, X, 0, tind)[0].zeros())
+                output.append(zeros[k])
         return tuple(output)

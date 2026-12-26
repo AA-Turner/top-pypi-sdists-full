@@ -499,7 +499,7 @@ def report_exception(run: Any, exc: BaseException | None, **kw: Any) -> None:
 #: Set on a run once its crash report is filed: a run has ONE crash, however many paths see it end.
 _CRASH_REPORTED_ATTR = "_crash_reported"
 #: The mark's check-and-set: a thread's `set_status("failed")` can race `__exit__` or the at-exit hook.
-_CRASH_MARK_LOCK = threading.Lock()
+_CRASH_MARK_LOCK = threading.RLock()
 
 
 def report_run_crash(run: Any, exc: BaseException | None) -> None:

@@ -47,7 +47,7 @@ _CONFIG_PATH = re.compile(r"(?:^|/)config(?:/|$)")
 _UNCHECKED_ROUTE = "/v1/feedback"
 _PANE_ROUTE = re.compile(r"/(?:panes|visuals)(?:/|$)")
 _KEPT_ONCE_ADVICE = "A config, pane or visual needs it again on each later save."
-_LOCK = threading.Lock()
+_LOCK = threading.RLock()
 _WARNED: set[tuple[str, str]] = set()
 
 

@@ -991,6 +991,11 @@ class CarlaDriverEntity(ExternallyDrivenEgo):
         config = self._config
         if config.lanelet2_path is not None or config.t4_scene:
             return False
+        if _driver_lanelet2_path(None) is not None and set(config.map_formats) <= {
+            "lanelet2"
+        }:
+            # The run's own map is the set's: nothing for roadgen to convert.
+            return False
         if importlib.util.find_spec("roadgen") is not None:
             return False
         global _WARNED_NO_ROADGEN
@@ -1010,6 +1015,8 @@ class CarlaDriverEntity(ExternallyDrivenEgo):
         assert self._map is not None
         from ..driver.hdmap_export import MAP_FORMATS, export_map  # noqa: PLC0415
 
+        lanelet2_path = _driver_lanelet2_path(self._config.lanelet2_path)
+        local_offset = _given_map_offset(lanelet2_path)
         if self._t4 is not None and self._config.t4_scene_map == "map_set":
             # The scenes go on the set's Lanelet2 map: write the set without
             # them first, then again with the map they reference.
@@ -1018,7 +1025,8 @@ class CarlaDriverEntity(ExternallyDrivenEgo):
                 str(self._map.name),
                 map_dir,
                 ("lanelet2",),
-                lanelet2_path=self._config.lanelet2_path,
+                lanelet2_path=lanelet2_path,
+                local_offset=local_offset,
             )
             self._t4.use_map(Path(map_dir) / plain / MAP_FORMATS["lanelet2"])
         resource = None if self._t4 is None else self._t4.map_resource
@@ -1027,14 +1035,14 @@ class CarlaDriverEntity(ExternallyDrivenEgo):
             str(self._map.name),
             map_dir,
             self._config.map_formats,
-            lanelet2_path=self._config.lanelet2_path,
+            lanelet2_path=lanelet2_path,
+            local_offset=local_offset,
             t4_map=(
                 None
                 if resource is None
                 else resource.SerializeToString(deterministic=True)
             ),
         )
-        _write_stop_lines(Path(map_dir) / map_id)
         return map_id
 
     def _remember_pose(
@@ -1744,32 +1752,6 @@ class CarlaDriverEntity(ExternallyDrivenEgo):
         }
 
 
-def _write_stop_lines(directory: Path) -> None:
-    """Write the run's stop lines no traffic light governs into the map set at
-    *directory* (:mod:`~..driver.stop_signs`), for the policy to stop at,
-    unless it holds them for this map and offset already.
-
-    Best effort: without a loaded map (no ``MapManager``), or on a map it
-    cannot read, the policy stops at none, which is said in the log; the run
-    goes on.
-    """
-    from ..coordinate.map_manager import MapManager  # noqa: PLC0415
-    from ..driver.hdmap_files import file_digest  # noqa: PLC0415
-    from ..driver.stop_signs import write_stop_lines  # noqa: PLC0415
-
-    try:
-        mm = MapManager.get_instance()
-        digest = file_digest(Path(mm.lanelet2_path)).hex()
-        write_stop_lines(directory, mm.features, mm.mgrs_offset, digest)
-    except Exception as exc:  # noqa: BLE001 -- the stop lines are an extra
-        logger.warning(
-            "could not write the stop lines for the driver policy to %s: %s; "
-            "it stops at no stop sign",
-            directory,
-            exc,
-        )
-
-
 def _route_lanelets(
     start: "CarlaWorldPose", stops: Sequence["Lanelet2Pose"]
 ) -> Optional[List[int]]:
@@ -1790,7 +1772,15 @@ def _route_lanelets(
     *via, goal = stops
     try:
         mm = MapManager.get_instance()
-        route = PlannedRoute(start=to_lanelet2(start), goal=goal, via=via)
+        origin = to_lanelet2(start)
+        try:
+            across = _across_at_once(origin, via[0] if via else goal, mm)
+        except Exception:  # noqa: BLE001 -- routed as before, the change made later
+            logger.debug("Could not route the ego across at once", exc_info=True)
+            across = None
+        if across is not None:
+            via = [across, *via]
+        route = PlannedRoute(start=origin, goal=goal, via=via)
         lanelets = route_lanelets(route, mm.lanelet_map, mm.routing_graph)
         return [int(lanelet.id) for lanelet in lanelets]
     except RouteError as error:
@@ -1824,6 +1814,60 @@ def _roads_of(lanelet_ids: List[int]) -> Optional[Set[str]]:
             exc_info=True,
         )
         return None
+
+
+#: How far ahead of the ego (metres) the route lanelet beside it is routed
+#: through, for an ego spawned beside its route (:func:`_across_at_once`).
+_ACROSS_AHEAD_M = 1.0
+
+
+def _across_at_once(
+    origin: "Lanelet2Pose", stop: "Lanelet2Pose", mm: Any
+) -> Optional["Lanelet2Pose"]:
+    """A stop to route through first, abreast of *origin* (the ego) on the lane
+    beside it: for an ego spawned beside its route (``route.ego_spawn_d_lane``),
+    whose first stop *stop* the lane beside it leads on to and its own lane
+    does not.
+
+    The shortest path changes lanes anywhere the lanes run side by side, as
+    likely at their far end as at the ego, and a route that moves across
+    further on is driven along as it bends, never signalled. Through this
+    stop it changes lanes at the start, which :func:`_from_the_route_lane`
+    shows the policy as the route's lane from the start: the policy sees
+    itself a lane off it, signals and moves across (#4166). ``None`` when
+    the ego is on its route's lane, or the map relates no such lane.
+    """
+    import lanelet2  # noqa: PLC0415
+
+    from ..coordinate import Lanelet2Pose  # noqa: PLC0415
+
+    layer = mm.lanelet_map.laneletLayer
+    graph = mm.routing_graph
+    here = layer[origin.lanelet_id]
+    target = int(stop.lanelet_id)
+
+    def leads_to(lanelet: Any) -> bool:
+        return int(lanelet.id) == target or any(
+            int(f.id) == target for f in graph.following(lanelet)
+        )
+
+    if leads_to(here):
+        return None
+    for beside in (graph.left(here), graph.right(here)):
+        if beside is None or not leads_to(beside):
+            continue
+        geometry = lanelet2.geometry
+        point = geometry.interpolatedPointAtDistance(
+            geometry.to2D(here.centerline), origin.s
+        )
+        s = geometry.toArcCoordinates(geometry.to2D(beside.centerline), point).length
+        s += _ACROSS_AHEAD_M
+        if int(beside.id) == target and s >= float(stop.s):
+            return None
+        if s >= _lanelet_length(beside):
+            return None
+        return Lanelet2Pose(lanelet_id=int(beside.id), s=max(s, 0.0))
+    return None
 
 
 #: How far (metres) before the end of a route's last lanelet the road ahead
@@ -2045,3 +2089,54 @@ def _live_t4_scene(
             for camera in (config.cameras if config.t4_scene_cameras else ())
         ],
     )
+
+
+def _driver_lanelet2_path(lanelet2_path: Optional[str]) -> Optional[str]:
+    """The Lanelet2 map the driver's map set holds: ``driver.lanelet2_path``
+    when given, else the run's own map (the file the ``MapManager`` read,
+    ``map.pack``'s or ``map.lanelet2_path``'s), so the policy reads the map the
+    scenario runs on -- its stop lines, crosswalks, junctions and barriers --
+    in the ``local`` frame (:func:`_given_map_offset`).  ``None`` for a run
+    with no Lanelet2 map of its own: the set's is then converted from the
+    OpenDRIVE."""
+    if lanelet2_path is not None:
+        return lanelet2_path
+    from ..coordinate.map_manager import MapManager  # noqa: PLC0415
+
+    try:
+        own = Path(MapManager.get_instance().lanelet2_path)
+    except RuntimeError:
+        return None
+    return str(own) if own.is_file() else None
+
+
+def _given_map_offset(
+    lanelet2_path: Optional[str],
+) -> Optional[Tuple[float, float, float]]:
+    """The offset to move the given Lanelet2 map (``driver.lanelet2_path``)
+    into the ``local`` frame by, for :func:`export_map`'s ``local_offset``.
+
+    Only the run's own map (the file the ``MapManager`` read, ``map.pack`` or
+    ``map.lanelet2_path``) is known to be in the map frame -- the run's MGRS
+    offset away from ``local``, which is how the ``MapManager`` reads it. Any
+    other file is taken to be in the ``local`` frame already (as
+    carla-ue5-maps' are) and copied as it is: ``None``.
+    """
+    if lanelet2_path is None:
+        return None
+    from ..coordinate.map_manager import MapManager  # noqa: PLC0415
+
+    manager = MapManager.get_instance()
+    try:
+        own = Path(manager.lanelet2_path)
+        offset = (*manager.mgrs_offset, manager.z_offset)
+    except RuntimeError:
+        return None
+    given = Path(lanelet2_path).expanduser()
+    try:
+        same = given.resolve() == own.resolve() or given.samefile(own)
+    except OSError:
+        same = False
+    if not same:
+        return None
+    return (float(offset[0]), float(offset[1]), float(offset[2]))

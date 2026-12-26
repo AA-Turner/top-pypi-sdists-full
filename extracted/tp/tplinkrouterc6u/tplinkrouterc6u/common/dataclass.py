@@ -341,7 +341,7 @@ class BlockedDevice:
 class AccessControlStatus:
     """Access Control switch (Archer C80 / C24, C6U / SG family)."""
     enable: bool
-    # 'blacklist' or 'whitelist'
+    # Firmware vocabulary: 'blacklist' or 'whitelist'
     mode: str
 
 
@@ -367,6 +367,47 @@ class DeviceIsolationStatus:
     """Security → Device Isolation (``iot_security``); not guest or AP isolation."""
     enable: bool | None
     devices: list[IsolatedDevice] = field(default_factory=list)
+
+
+@dataclass
+class ParentalControlDevice:
+    """A device assigned to a Parental Controls profile (``smart_network`` patrol forms)."""
+    _macaddr: EUI48
+    hostname: str = ''
+    client_type: str | None = None
+
+    @property
+    def macaddr(self):
+        return str(self._macaddr)
+
+    @property
+    def macaddress(self):
+        return self._macaddr
+
+
+@dataclass
+class ParentalControlProfile:
+    """A Parental Controls profile (Basic → Parental Controls, ``patrol_owner_list``).
+
+    Time values are minutes as the firmware stores them; a field the firmware
+    omitted or sent unreadable stays ``None``. Bedtime fields are the C6-style
+    workday/weekend minutes. Archer AX ``mon_time``…``sun_time`` hour masks are
+    not part of this object.
+    """
+    owner_id: str
+    name: str
+    internet_blocked: bool | None
+    devices: list[ParentalControlDevice] = field(default_factory=list)
+    workday_time_limit_enable: bool | None = None
+    workday_daily_time: int | None = None
+    weekend_time_limit_enable: bool | None = None
+    weekend_daily_time: int | None = None
+    workday_bed_time_enable: bool | None = None
+    workday_bed_time_begin: int | None = None
+    workday_bed_time_end: int | None = None
+    weekend_bed_time_enable: bool | None = None
+    weekend_bed_time_begin: int | None = None
+    weekend_bed_time_end: int | None = None
 
 
 @dataclass

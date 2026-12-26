@@ -1,7 +1,7 @@
 """Spec 054: land.yml's `land-environment` input, which hands the environment's App key to
 `shipmill land --app-key`, and `shipmill init --land-as-app`, which opts the caller in.
 
-land.yml is read with the eval suite's strict YAML reader, and its key and land steps run here
+land.yml is read with the tests' strict YAML reader, and its key and land steps run here
 as bash with the env GitHub gives them and a fake uvx, so their exits, files, and arguments
 are proved, not only their text. actionlint accepting the file is CI's lint job (S-054-1)."""
 
@@ -16,13 +16,13 @@ from typing import Any
 import pytest
 
 from shipmill.cli import main
-from shipmill.commands._evals.suite import Yaml
 from shipmill.doctor import CALLER, OPERATE_CALLER, doctor
 from shipmill.errors import ReleaseError
 from shipmill.landing import land_environment
 
 from .conftest import Repo
 from .test_runs_on import _jobs, _unscheduled
+from .workflow_yaml import Yaml
 
 ROOT = Path(__file__).resolve().parents[1]
 WORKFLOW = ROOT / ".github" / "workflows" / "land.yml"
@@ -119,7 +119,7 @@ def test_s054_3_shipmills_own_release_workflow_passes_its_land_job_the_secrets()
     """shipmill's own caller opts in, so its land job inherits the secrets, or land.yml reads
     an empty SHIPMILL_LAND_KEY and no release lands (#1180)"""
     caller = (ROOT / CALLER).read_text(encoding="utf-8")
-    assert land_environment(caller) == "shipmill-land"
+    assert land_environment(caller) == "shipmill-release"
     doc: Any = Yaml(caller, "release.yml").mapping()
     assert doc["jobs"]["land"]["secrets"] == "inherit"
 

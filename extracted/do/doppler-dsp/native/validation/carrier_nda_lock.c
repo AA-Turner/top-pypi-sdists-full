@@ -3,12 +3,12 @@
  * @brief Monte-Carlo characterisation: the H1 mean of the NDA carrier lock
  *        statistic vs Es/N0 and M, which is what sizes its lock detector.
  *
- * `carrier_nda_disc()`'s lock output is `Re((z/|z|)^M)`. Under H0 its law is
- * known exactly and is M-independent -- zero mean, variance 1/2, because the
- * limited sample's phase is uniform (carrier_nda_core.h). Under H1 the mean
- * is NOT known in closed form here: it is the coherent gain the M-th power
- * retains once noise has rotated the limited sample, and it falls with M and
- * with decreasing Es/N0.
+ * `dp_carrier_nda_disc()`'s lock output is `Re((z/|z|)^M)`. Under H0 its law
+ * is known exactly and is M-independent -- zero mean, variance 1/2, because
+ * the limited sample's phase is uniform (carrier_nda_core.h). Under H1 the
+ * mean is NOT known in closed form here: it is the coherent gain the M-th
+ * power retains once noise has rotated the limited sample, and it falls with M
+ * and with decreasing Es/N0.
  *
  * That H1 mean is the one input dp_det_dwell_gauss() /
  * dp_det_threshold_gauss() need and the one thing not already in the tree.
@@ -80,7 +80,7 @@ measure (int m, double esno_db, int signal, size_t n, uint64_t seed,
               z += (float)cos (th) + (float)sin (th) * I;
             }
           double pe, lk;
-          carrier_nda_disc (z, m, &pe, &lk);
+          dp_carrier_nda_disc (z, m, &pe, &lk);
           s1 += lk;
           s2 += lk * lk;
         }
@@ -101,7 +101,7 @@ main (int argc, char **argv)
     {
       int fail = 0;
       /* H0 is the analytic anchor: zero mean and variance 1/2 at EVERY M.
-         CARRIER_NDA_LOCK_NORM_SD is derived from that 1/2, so if this
+         DP_CARRIER_NDA_LOCK_NORM_SD is derived from that 1/2, so if this
          drifts the whole threshold chain is wrong. */
       for (int i = 0; i < 3; i++)
         {

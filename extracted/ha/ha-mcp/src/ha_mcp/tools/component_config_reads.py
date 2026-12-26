@@ -1,7 +1,8 @@
 """Config-resolution + reference reads over the ``ha_mcp_tools`` component gate.
 
-Two consumers in the automation/script/scene family read through the
-component:
+``ha_get_entity`` finds the entities with a ``unique_id`` through
+``entity_lookup``. In the automation/script/scene family two consumers read
+through the component:
 
 - Entity resolution maps storage keys to live registry entity IDs.
   ``entity_registration.resolve_entity_id_after_write`` polls after scene/script
@@ -28,17 +29,15 @@ component:
 This module owns the caps-gated fetches so the routing discipline — probe caps,
 send one frame, invalidate on ``unknown_command`` — lives in one place instead
 of being duplicated per consumer (the pattern ``component_devices`` established
-for the ``device_get`` / ``device_list`` capabilities).
-``fetch_entity_lookup_via_component`` returns ``None`` to mean "component
-unavailable — use the legacy path"; a component that answers authoritatively
+for ``device_get`` / ``device_list``).
+``fetch_entity_lookup_via_component`` returns ``None`` to mean "no component
+answers — use the legacy path"; a component that answers authoritatively
 returns its payload (an EMPTY ``matches`` list is authoritative — "no registry
-entry with that unique_id" — kept distinct from the ``None`` miss). It maps a
-transport failure (``HomeAssistantConnectionError`` off ``send_command`` or from
-a failed (re)build of the pooled socket, or ``HomeAssistantAuthError``) to
-``None`` too, NEVER propagating it: its consumers fall back to the legacy
-WebSocket registry bridge or REST state reads, which an escaping error would
-skip. The post-write resolver returns None when its budget ends and raises on
-a failed registry read; ``entity_registration.post_write_entity`` turns either
+entry with that unique_id" — kept distinct from the ``None`` miss). An outdated
+or failing component is the tool's error (``component_failed``) unless
+``legacy_component_fallback`` is on. The post-write resolver returns None when its
+budget ends and raises on a failed registry read;
+``entity_registration.post_write_entity`` turns either
 into a warning and skips the wait, category and activation steps, unless a
 script write by ``script.<x>`` whose key differs from ``<x>`` falls back to
 that entity. Removal resolvers retain their own error policies.
@@ -67,9 +66,9 @@ from ..client.rest_client import (
     HomeAssistantCommandTimeout,
 )
 from ..client.websocket_client import get_websocket_client
+from .component_advice import COMPONENT_INSTALL_HINT
 from .component_api import (
     component_failed,
-    component_outdated,
     component_supports,
     get_component_caps,
     invalidate_caps,
@@ -80,7 +79,6 @@ logger = logging.getLogger(__name__)
 
 WS_ENTITY_LOOKUP = "ha_mcp_tools/entity_lookup"
 WS_CONFIG_REFERENCES = "ha_mcp_tools/config_references"
-CONFIG_REFERENCES = "config_references"
 
 
 async def fetch_entity_lookup_via_component(
@@ -88,36 +86,36 @@ async def fetch_entity_lookup_via_component(
     unique_id: str,
     *,
     domain: str | None = None,
+    platform: str | None = None,
+    config_item: bool = False,
 ) -> list[dict[str, Any]] | None:
     """One ``ha_mcp_tools/entity_lookup`` read; ``None`` ⇒ use the legacy path.
 
     Returns the component's ``matches`` list — every entity-registry entry whose
     ``unique_id`` equals ``unique_id`` (each ``{entity_id, unique_id, platform,
     domain, config_entry_id, categories, disabled_by, hidden_by, loaded}``;
-    ``loaded`` says whether Core loaded it), optionally
-    narrowed by the entity's own ``domain``. Multiple matches (one ``unique_id``
+    ``loaded`` says whether Core loaded it), optionally narrowed by the entity's
+    own ``domain`` and its ``platform``, or by ``config_item`` to the entities of
+    the items Core's config API for ``domain`` stores. Multiple matches (one ``unique_id``
     across platforms) are all returned — the caller picks. An AUTHORITATIVE empty
     list (no registry entry with that unique_id) is kept distinct from the
-    ``None`` miss (component unavailable → legacy).
+    ``None`` miss (no component answers).
 
-    ``None`` on capability miss, downgrade (``unknown_command`` → invalidate the
-    cached caps), command error/timeout (logged), a connection-establishment
-    failure (logged — see the module docstring: the resolvers' legacy paths ride
-    the WS bridge / REST, NOT this pooled socket, so a transport
-    failure must fall back rather than abort a landed write), or a shape-drift
-    payload (no ``matches`` list). Same error-taxonomy and silent fallback as
-    ``component_devices.fetch_device_via_component``.
-
-    Each fallback named here runs when no component answers or with
-    ``legacy_component_fallback`` on; by default an outdated or failing component is
-    the tool's error (``component_failed``).
+    ``None`` when no component answers. An outdated component, a refused or
+    unanswered command and a payload without a ``matches`` list are the tool's
+    error (``component_failed``); only with ``legacy_component_fallback`` on are
+    they ``None`` too.
     """
     caps = await get_component_caps(client)
-    if not component_supports(caps, "entity_lookup"):
+    if not component_supports(caps):
         return None
     kwargs: dict[str, Any] = {"unique_id": unique_id}
+    if config_item:
+        kwargs["config_item"] = True
     if domain is not None:
         kwargs["domain"] = domain
+    if platform is not None:
+        kwargs["platform"] = platform
     try:
         ws = await get_websocket_client(
             url=client.base_url,
@@ -131,10 +129,6 @@ async def fetch_entity_lookup_via_component(
         component_failed(WS_ENTITY_LOOKUP, f"refused: {exc!r}", exc)
         return None
     except Exception as exc:  # noqa: BLE001
-        # HomeAssistantConnectionError (a pooled-WS drop or a failed
-        # (re)connect) or any other error.
-        # The resolvers' legacy paths do NOT die identically (see module docstring),
-        # so route to legacy rather than escape.
         component_failed(WS_ENTITY_LOOKUP, f"not answered: {exc!r}", exc)
         return None
     result = raw.get("result")
@@ -149,19 +143,15 @@ async def scenes_with_id(client: Any, scene_id: str) -> list[dict[str, Any]] | N
     """The ``homeassistant`` scenes Core registered under ``scene_id``, each
     with ``loaded``; None when no component answers or a scene row lacks
     ``loaded``."""
-    matches = await fetch_entity_lookup_via_component(client, scene_id, domain="scene")
-    if matches is None:
+    rows = await fetch_entity_lookup_via_component(
+        client, scene_id, domain="scene", config_item=True
+    )
+    if rows is None:
         return None
-    rows = [m for m in matches if m.get("platform") == "homeassistant"]
     if any("loaded" not in m for m in rows):
         component_failed(WS_ENTITY_LOOKUP, "a scene row lacks loaded")
         return None
     return rows
-
-
-_INSTALL_HINT = (
-    "install the ha_mcp_tools component via the Marketplace and restart Home Assistant"
-)
 
 
 def _unavailable(error: str) -> dict[str, Any]:
@@ -221,10 +211,10 @@ async def fetch_config_references_via_component(
     if caps is None:
         return _unavailable(
             "references were not checked: Home Assistant checks them through the "
-            "ha_mcp_tools component, which is not installed or did not answer; "
-            + _INSTALL_HINT
+            "ha_mcp_tools component, which is not installed or did not answer. "
+            + COMPONENT_INSTALL_HINT
         )
-    if not component_supports(caps, CONFIG_REFERENCES):
+    if not component_supports(caps):
         return _unavailable(
             "references were not checked: the installed ha_mcp_tools component "
             "is outdated"
@@ -238,9 +228,9 @@ async def fetch_config_references_via_component(
         raw = await ws.send_command(WS_CONFIG_REFERENCES, kind=kind, config=config)
     except (HomeAssistantCommandError, HomeAssistantCommandTimeout) as exc:
         if is_unknown_command(exc):
-            # Advertised and unknown to Core: another component version runs.
             invalidate_caps(client)
-            component_outdated(CONFIG_REFERENCES)
+        if isinstance(exc, HomeAssistantCommandError) and exc.code:
+            return _unavailable(f"{exc.code}: {exc}")
         logger.warning("%s failed: %r", WS_CONFIG_REFERENCES, exc)
         return _unavailable(str(exc) or type(exc).__name__)
     except Exception as exc:

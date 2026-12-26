@@ -6,7 +6,7 @@ import functools
 import random
 import uuid
 from collections.abc import AsyncGenerator, Callable, MutableMapping
-from contextlib import nullcontext, suppress
+from contextlib import asynccontextmanager, nullcontext, suppress
 from datetime import timedelta
 from typing import get_args
 
@@ -80,6 +80,12 @@ class QueueManager:
         default_factory=list,
     )
 
+    # True once the run loop has left and only in-flight jobs remain.
+    draining: bool = dataclasses.field(
+        init=False,
+        default=False,
+    )
+
     # Minimum sleep before re-checking the queue. Prevents busy-looping when a
     # deferred job's ETA is near zero or when the TOCTOU fallback detects
     # eligible work that the preceding dequeue narrowly missed.
@@ -128,17 +134,15 @@ class QueueManager:
         this worker hasn't logged a job since the last tick: an idle worker has
         nothing new to fold in, and the advisory lock in ``aggregate_logs`` already
         serializes real work across workers. A failed attempt leaves ``jobs_logged``
-        set so the next tick retries instead of silently dropping the backlog; only
-        success resets it.
+        set so the next tick retries instead of silently dropping the backlog. Success
+        subtracts only the jobs counted before the call; later ones wait for the next tick.
         """
         while not self.shutdown.is_set():
-            if self.jobs_logged:
-                try:
+            if logged := self.jobs_logged:
+                # A failure skips the subtraction, so the next interval tries again.
+                with suppress(Exception):
                     await self.queries.aggregate_logs()
-                except Exception:  # noqa: BLE001, S110 - retried on the next interval
-                    pass
-                else:
-                    self.jobs_logged = 0
+                    self.jobs_logged -= logged
             with suppress(TimeoutError):
                 async with asyncio.timeout(interval.total_seconds() * random.uniform(0.8, 1.2)):  # noqa: S311 - timing jitter, not crypto
                     await self.shutdown.wait()
@@ -242,21 +246,26 @@ class QueueManager:
         """Yield ready jobs one at a time, respecting per-entrypoint and global limits."""
         while not self.shutdown.is_set():
             entrypoints = {
-                x: EntrypointExecutionParameter(
-                    concurrency_limit=self.entrypoint_registry[x].parameters.concurrency_limit,
-                )
-                for x in self.entrypoint_registry
+                name: EntrypointExecutionParameter(executor.parameters.concurrency_limit)
+                for name, executor in self.entrypoint_registry.items()
             }
 
-            if not (
-                jobs := await self.queries.dequeue(
-                    batch_size=batch_size,
-                    entrypoints=entrypoints,
-                    queue_manager_id=self.queue_manager_id,
-                    global_concurrency_limit=global_concurrency_limit,
-                    heartbeat_timeout=heartbeat_timeout,
-                )
-            ):
+            size = batch_size
+            if global_concurrency_limit is not None:
+                # The statement skips rows of this worker with a late heartbeat, so
+                # also cap on what runs here.
+                size = min(size, global_concurrency_limit - len(self.job_context))
+                if size < 1:
+                    break
+
+            jobs = await self.queries.dequeue(
+                batch_size=size,
+                entrypoints=entrypoints,
+                queue_manager_id=self.queue_manager_id,
+                global_concurrency_limit=global_concurrency_limit,
+                heartbeat_timeout=heartbeat_timeout,
+            )
+            if not jobs:
                 break
 
             for job in jobs:
@@ -272,32 +281,29 @@ class QueueManager:
             await self.queries.verify_schema()
             return
 
-        for table in (
-            self.queries.qbe.settings.queue_table,
-            self.queries.qbe.settings.statistics_table,
-        ):
+        settings = self.queries.qbe.settings
+        for table in (settings.queue_table, settings.statistics_table):
             if not (await self.queries.has_table(table)):
                 raise RuntimeError(
                     f"The required table '{table}' is missing. "
                     f"Please run 'pgq install' to set up the necessary tables."
                 )
 
-        if not (await self.queries.has_table(self.queries.qbe.settings.queue_table_log)):
+        if not (await self.queries.has_table(settings.queue_table_log)):
             raise RuntimeError(
-                f"The {self.queries.qbe.settings.queue_table_log} table is missing "
-                "please run 'pgq upgrade'"
+                f"The {settings.queue_table_log} table is missing please run 'pgq upgrade'"
             )
 
         for table, column in (
-            (self.queries.qbe.settings.queue_table, "updated"),
-            (self.queries.qbe.settings.queue_table, "heartbeat"),
-            (self.queries.qbe.settings.queue_table, "queue_manager_id"),
-            (self.queries.qbe.settings.queue_table, "execute_after"),
-            (self.queries.qbe.settings.queue_table, "headers"),
-            (self.queries.qbe.settings.queue_table, "attempts"),
-            (self.queries.qbe.settings.queue_table, "slot"),
-            (self.queries.qbe.settings.queue_table, "cancel_requested"),
-            (self.queries.qbe.settings.queue_table_log, "traceback"),
+            (settings.queue_table, "updated"),
+            (settings.queue_table, "heartbeat"),
+            (settings.queue_table, "queue_manager_id"),
+            (settings.queue_table, "execute_after"),
+            (settings.queue_table, "headers"),
+            (settings.queue_table, "attempts"),
+            (settings.queue_table, "slot"),
+            (settings.queue_table, "cancel_requested"),
+            (settings.queue_table_log, "traceback"),
         ):
             if not (await self.queries.table_has_column(table, column)):
                 raise RuntimeError(
@@ -305,24 +311,16 @@ class QueueManager:
                     f"Please run 'pgq upgrade' to ensure all schema changes are applied."
                 )
 
-        for key, enum in (
-            ("canceled", self.queries.qbe.settings.queue_status_type),
-            ("failed", self.queries.qbe.settings.queue_status_type),
-        ):
+        enum = settings.queue_status_type
+        for key in ("canceled", "failed"):
             if not (await self.queries.has_user_defined_enum(key, enum)):
                 raise RuntimeError(
                     f"The {enum} is missing the '{key}' type, please run 'pgq upgrade'"
                 )
 
         for table, index in (
-            (
-                self.queries.qbe.settings.queue_table_log,
-                f"{self.queries.qbe.settings.queue_table_log}_job_id_status",
-            ),
-            (
-                self.queries.qbe.settings.queue_table,
-                f"{self.queries.qbe.settings.queue_table}_picked_slot_idx",
-            ),
+            (settings.queue_table_log, f"{settings.queue_table_log}_job_id_status"),
+            (settings.queue_table, f"{settings.queue_table}_picked_slot_idx"),
         ):
             if not (await self.queries.table_has_index(table, index)):
                 raise RuntimeError(
@@ -330,15 +328,15 @@ class QueueManager:
                     f"Please run 'pgq upgrade' to ensure all schema changes are applied."
                 )
 
-        if not (await self.queries.has_function(self.queries.qbe.settings.function)):
+        if not (await self.queries.has_function(settings.function)):
             raise RuntimeError(
-                f"The required function '{self.queries.qbe.settings.function}' is missing. "
+                f"The required function '{settings.function}' is missing. "
                 f"Please run 'pgq upgrade' to ensure all schema changes are applied."
             )
 
-        if not (await self.queries.has_trigger(self.queries.qbe.settings.trigger)):
+        if not (await self.queries.has_trigger(settings.trigger)):
             raise RuntimeError(
-                f"The required trigger '{self.queries.qbe.settings.trigger}' is missing. "
+                f"The required trigger '{settings.trigger}' is missing. "
                 f"Please run 'pgq upgrade' to ensure all schema changes are applied."
             )
 
@@ -401,6 +399,15 @@ class QueueManager:
         if soonest is not None and soonest < dequeue_timeout:
             return max(soonest, self.min_dequeue_poll_interval)
         return dequeue_timeout
+
+    @asynccontextmanager
+    async def mark_draining_on_exit(self) -> AsyncGenerator[None, None]:
+        """Set ``draining`` when the run loop leaves, before the running jobs finish."""
+        self.draining = False
+        try:
+            yield
+        finally:
+            self.draining = True
 
     async def run(
         self,
@@ -496,6 +503,8 @@ class QueueManager:
                 else nullcontext()
             ),
             tm.cancel_on_exit(asyncio.create_task(self.shutdown.wait())) as shutdown_task,
+            # Last, so it exits before TaskManager waits for the running jobs.
+            self.mark_draining_on_exit(),
         ):
 
             async def poll() -> timedelta:
@@ -608,8 +617,6 @@ class QueueManager:
                     job.id,
                 )
             else:
-                return
-            if self.shutdown.is_set():
                 return
             with suppress(TimeoutError):
                 async with asyncio.timeout(pause.total_seconds()):

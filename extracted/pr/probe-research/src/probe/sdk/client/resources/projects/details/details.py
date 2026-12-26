@@ -47,7 +47,7 @@ class ProjectDetailsMixin:
         return self.transport.get(f"/v1/projects/{project_id}/google-docs")
 
     def get_project_points_store(self, project_id: str) -> dict:
-        """``GET /v1/projects/{id}/points-store``: where a project's metric points live (`postgres` | `clickhouse`)."""
+        """``GET /v1/projects/{id}/points-store``: where a project's metric points live (`clickhouse`)."""
         return self.transport.get(f"/v1/projects/{project_id}/points-store")
 
     def list_project_visuals(

@@ -26,6 +26,7 @@ Configuration (settings.yaml), all env-overridable::
       batch_max_queue_size: 2048
       batch_max_export_batch_size: 512
       export_timeout_ms: 10000
+      tls: {}                                 # an https endpoint's settings, see scalo.otel_tls
 
 Mirrors ``scalo-rs/src/otel_tracing/mod.rs``, with one deliberate difference.
 scalo-rs filters its own export path (tonic, hyper, h2) out of the OTel layer,
@@ -42,6 +43,8 @@ from dataclasses import dataclass, replace
 from typing import Any, cast
 
 from scalo._aliases import renamed_key
+from scalo._bools import FALSE_WORDS, TRUE_WORDS
+from scalo._ignored import number_or_default, warn_ignored
 
 # scalo._loguru rather than ``scalo.logger``: this module is imported from
 # inside ``logger.setup()``, so importing back through the package would run
@@ -121,35 +124,27 @@ class OtelTracingConfig:
     deadline that bites is the one on the exporter.
     """
 
+    tls: Any = None
+    """The ``tls`` section for an ``https://`` endpoint. None is cnsa2 and the OS trust store."""
+
     def is_active(self) -> bool:
         """Whether span export should be wired up, after env-var resolution."""
         resolved = resolve(self)
         return resolved.enabled and bool(resolved.endpoint)
 
 
-def _as_bool(value: Any, default: bool) -> bool:
-    """Coerce a config value that may arrive as a string from an env var."""
+def _as_bool(value: Any, default: bool, setting: str) -> bool:
+    """Read a config value as a bool, any text but an on word as False, with a warning when it isn't an off word."""
     if isinstance(value, bool):
         return value
     if isinstance(value, str):
-        return value.strip().lower() in ("1", "true", "yes", "on")
+        word = value.strip().lower()
+        if word and word not in TRUE_WORDS and word not in FALSE_WORDS:
+            warn_ignored(setting, value, "a boolean", False)
+        return word in TRUE_WORDS
     if value is None:
         return default
     return bool(value)
-
-
-def _as_int(value: Any, default: int) -> int:
-    try:
-        return int(value)
-    except TypeError, ValueError:
-        return default
-
-
-def _as_float(value: Any, default: float) -> float:
-    try:
-        return float(value)
-    except TypeError, ValueError:
-        return default
 
 
 def config_from_cascade(settings: Any | None = None) -> OtelTracingConfig:
@@ -172,30 +167,51 @@ def config_from_cascade(settings: Any | None = None) -> OtelTracingConfig:
         section = {}
 
     defaults = OtelTracingConfig()
-    protocol = normalise_protocol(section.get("protocol"), defaults.protocol)
+    protocol = normalise_protocol(section.get("protocol"), defaults.protocol, "otel_tracing.protocol")
     # `.get(key, fallback)` is not enough: a YAML `endpoint: ~` yields an
     # explicit None, and str(None) would build the endpoint "None" -- truthy,
     # so export would come up pointed at a hostname that does not exist.
     endpoint = section.get("endpoint")
     service_name = section.get("service_name")
+    queue = number_or_default(
+        "otel_tracing.batch_max_queue_size",
+        section.get("batch_max_queue_size"),
+        defaults.batch_max_queue_size,
+        int,
+        low=1,
+    )
     return OtelTracingConfig(
-        enabled=_as_bool(section.get("enabled"), defaults.enabled),
+        enabled=_as_bool(section.get("enabled"), defaults.enabled, "otel_tracing.enabled"),
         endpoint=str(endpoint) if endpoint is not None else DEFAULT_ENDPOINTS[protocol],
         protocol=protocol,
         service_name=str(service_name) if service_name is not None else defaults.service_name,
-        sample_ratio=_as_float(section.get("sample_ratio"), defaults.sample_ratio),
-        batch_scheduled_delay_millis=_as_int(
+        sample_ratio=number_or_default(
+            "otel_tracing.sample_ratio", section.get("sample_ratio"), defaults.sample_ratio, float, low=0, high=1
+        ),
+        batch_scheduled_delay_millis=number_or_default(
+            "otel_tracing.batch_scheduled_delay_ms",
             renamed_key(section, "batch_scheduled_delay_ms", "batch_scheduled_delay_millis", "otel_tracing"),
             defaults.batch_scheduled_delay_millis,
+            int,
+            low=0,
         ),
-        batch_max_queue_size=_as_int(section.get("batch_max_queue_size"), defaults.batch_max_queue_size),
-        batch_max_export_batch_size=_as_int(
-            section.get("batch_max_export_batch_size"), defaults.batch_max_export_batch_size
+        batch_max_queue_size=queue,
+        batch_max_export_batch_size=number_or_default(
+            "otel_tracing.batch_max_export_batch_size",
+            section.get("batch_max_export_batch_size"),
+            min(defaults.batch_max_export_batch_size, queue),
+            int,
+            low=1,
+            high=queue,
         ),
-        export_timeout_millis=_as_int(
+        export_timeout_millis=number_or_default(
+            "otel_tracing.export_timeout_ms",
             renamed_key(section, "export_timeout_ms", "export_timeout_millis", "otel_tracing"),
             defaults.export_timeout_millis,
+            int,
+            low=1,
         ),
+        tls=section.get("tls"),
     )
 
 
@@ -206,8 +222,9 @@ def resolve(config: OtelTracingConfig) -> OtelTracingConfig:
     ones, which win over config. With no endpoint set anywhere, the default port
     follows the resolved protocol.
     """
-    protocol_env, _ = signal_env("TRACES", "PROTOCOL")
-    protocol = normalise_protocol(protocol_env, config.protocol)
+    protocol_env, per_signal = signal_env("TRACES", "PROTOCOL")
+    protocol_name = f"OTEL_EXPORTER_OTLP_{'TRACES_' if per_signal else ''}PROTOCOL"
+    protocol = normalise_protocol(protocol_env, config.protocol, protocol_name)
     endpoint_env, verbatim = signal_env("TRACES", "ENDPOINT")
     if endpoint_env is not None:
         endpoint = endpoint_env
@@ -218,7 +235,14 @@ def resolve(config: OtelTracingConfig) -> OtelTracingConfig:
     service_name = os.environ.get("OTEL_SERVICE_NAME") or config.service_name
     # The spec's sampler knob, so an operator can turn sampling up on one
     # service without a config change.
-    sample_ratio = _as_float(os.environ.get("OTEL_TRACES_SAMPLER_ARG"), config.sample_ratio)
+    sample_ratio = number_or_default(
+        "OTEL_TRACES_SAMPLER_ARG",
+        os.environ.get("OTEL_TRACES_SAMPLER_ARG") or None,
+        config.sample_ratio,
+        float,
+        low=0,
+        high=1,
+    )
 
     return OtelTracingConfig(
         enabled=config.enabled,
@@ -231,11 +255,14 @@ def resolve(config: OtelTracingConfig) -> OtelTracingConfig:
         batch_max_queue_size=config.batch_max_queue_size,
         batch_max_export_batch_size=config.batch_max_export_batch_size,
         export_timeout_millis=config.export_timeout_millis,
+        tls=config.tls,
     )
 
 
 def _build_span_exporter(resolved: OtelTracingConfig) -> Any:
     """Build the OTLP span exporter for the resolved protocol and endpoint."""
+    from scalo.otel_tls import grpc_credentials, http_session
+
     timeout_seconds = max(resolved.export_timeout_millis / 1000, 1)
     if resolved.protocol == "http":
         from opentelemetry.exporter.otlp.proto.http.trace_exporter import OTLPSpanExporter
@@ -243,11 +270,13 @@ def _build_span_exporter(resolved: OtelTracingConfig) -> Any:
         endpoint = resolved.endpoint
         if not resolved.endpoint_verbatim:
             endpoint = append_signal_path(endpoint, "v1/traces")
-        return OTLPSpanExporter(endpoint=endpoint, timeout=timeout_seconds)
+        session = http_session(endpoint, resolved.tls, "TRACES", "otel_tracing")
+        return OTLPSpanExporter(endpoint=endpoint, timeout=timeout_seconds, session=session)
 
     from opentelemetry.exporter.otlp.proto.grpc.trace_exporter import OTLPSpanExporter
 
-    return OTLPSpanExporter(endpoint=resolved.endpoint, timeout=timeout_seconds)
+    credentials = grpc_credentials(resolved.endpoint, resolved.tls, "TRACES", "otel_tracing")
+    return OTLPSpanExporter(endpoint=resolved.endpoint, timeout=timeout_seconds, credentials=credentials)
 
 
 # Tracer provider, retained for the bounded flush on shutdown.
@@ -318,10 +347,13 @@ def _build_provider(resolved: OtelTracingConfig) -> Any:
 
     from .otel_backoff import GatedSpanExporter
 
+    # Parent-based so an upstream sampling decision is honoured, and the ratio only governs traces that
+    # start here. Built first, because a ratio it rejects would leave the processor's thread running.
+    sampler = ParentBased(TraceIdRatioBased(resolved.sample_ratio))
     exporter = _build_span_exporter(resolved)
     # Backoff starts at one scheduled delay so the first retry is the next
     # batch, then doubles while the collector stays unreachable.
-    exporter = GatedSpanExporter(exporter, resolved.batch_scheduled_delay_millis / 1000)
+    exporter = GatedSpanExporter(exporter, resolved.batch_scheduled_delay_millis / 1000, resolved.endpoint)
 
     processor = BatchSpanProcessor(
         # Duck-typed, not a subclass: otel_backoff loads on a base install, which has no SDK.
@@ -341,9 +373,7 @@ def _build_provider(resolved: OtelTracingConfig) -> Any:
 
     provider = TracerProvider(
         resource=Resource.create(resource_attrs),
-        # Parent-based so an upstream sampling decision is honoured; the ratio
-        # only governs traces that start here.
-        sampler=ParentBased(TraceIdRatioBased(resolved.sample_ratio)),
+        sampler=sampler,
         # The SDK's own atexit handler shuts processors down with a 30s
         # timeout, which an unreachable collector would spend in full. This
         # module registers a bounded one instead.

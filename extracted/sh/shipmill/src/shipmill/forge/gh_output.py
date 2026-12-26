@@ -1,8 +1,8 @@
 """Spec 166, F-9: forge's reading of gh's and GitHub's text with `re`, the one forge module on
 `RE_ALLOWED`: gh's error text (a transient failure, a client error, a rate limit), the status
 line `gh api --include` prints, the lines shipmill's own budget says, and the words of a gh call
-the budget and the kinds read (an endpoint). Each pattern is lifted as it was
-from `scripts/gh_call.py`, `github_budget.py`, `gh_kind.py` and `app_gh.py`"""
+the budget and the kinds read (an endpoint), and a merge's words. Each pattern is lifted as it was
+from `scripts/gh_call.py`, `github_budget.py`, `gh_kind.py` and the module `shipmill gh` was"""
 
 import re
 
@@ -47,3 +47,63 @@ def status_named(stderr: str) -> int | None:
     """The status gh names in its error (`HTTP 404`), None when it names none"""
     found = HTTP_STATUS.search(stderr)
     return int(found.group(1)) if found else None
+
+
+# -- a merge's words, for `forge.gh_merge`, of `shipmill gh` (S-030-13, S-030-24) -------------
+
+REPO_NAMED = re.compile(r"(?:github\.com/)?([A-Za-z0-9-]+/[A-Za-z0-9._-]+)", re.IGNORECASE)  # gh's -R value
+PULL_URL = re.compile(r"https?://github\.com/([A-Za-z0-9-]+/[A-Za-z0-9._-]+)/pull/([1-9][0-9]*)(?:[/?#].*)?")
+# GitHub reads the number with leading zeros (pulls/007 is #7), so they don't hide a merge
+MERGE_PATH = re.compile(r"repos/([^/]+)/([^/]+)/pulls/0*([1-9][0-9]*)/merge/?")
+FULL_SHA = re.compile(r"[0-9a-fA-F]{40}")
+
+# -- a text write's words, for `forge.gh_text` ---------------------------------------------------
+
+# an endpoint in a repo, and an item's URL, whose repo gh writes to whatever repo it works on (S-081-3)
+REPOS_PATH = re.compile(r"repos/([^/]+)/([^/]+)(?:/.*)?", re.IGNORECASE)
+TARGET_URL = re.compile(r"https?://(?:www\.)?github\.com/([A-Za-z0-9-]+/[A-Za-z0-9._-]+)/(?:issues|pull)/.*", re.I)
+ANY_URL = re.compile(r"[A-Za-z][A-Za-z0-9+.-]*://")
+QUERY = re.compile(r"[?#]")  # where an endpoint's path ends
+NUMBER = re.compile(r"#?([1-9][0-9]*)")
+ITEM_URL = re.compile(r"https?://github\.com/([A-Za-z0-9-]+/[A-Za-z0-9._-]+)/(?:issues|pull)/([1-9][0-9]*)(?:[/?#].*)?")
+# the REST endpoints that create a record with a body, and those that edit one
+API_CREATES = re.compile(
+    r"repos/([^/]+/[^/]+)/(?:issues|issues/[0-9]+/comments|pulls|pulls/[0-9]+/comments"
+    r"|pulls/[0-9]+/comments/[0-9]+/replies|pulls/[0-9]+/reviews)",
+    re.IGNORECASE,
+)
+API_EDITS = re.compile(
+    r"repos/([^/]+/[^/]+)/(?:issues/[0-9]+|pulls/[0-9]+|issues/comments/[0-9]+|pulls/comments/[0-9]+"
+    r"|pulls/[0-9]+/reviews/[0-9]+)",
+    re.IGNORECASE,
+)
+API_REVIEW_EVENTS = re.compile(r"repos/[^/]+/[^/]+/pulls/[0-9]+/reviews/[0-9]+/events", re.IGNORECASE)
+API_ITEM = re.compile(r"repos/([^/]+/[^/]+)/(?:issues|pulls)/0*([1-9][0-9]*)(?=/|\Z)", re.IGNORECASE)
+API_PULLS = re.compile(r"(?:repos/[^/]+/[^/]+|repositories/[^/]+)/pulls(?:/.*)?", re.IGNORECASE)
+API_BY_ID = re.compile(r"repositories/[0-9]+/(?:issues|pulls)(?=/|\Z)", re.IGNORECASE)
+API_LABELS = re.compile(r"repos/[^/]+/[^/]+/issues/[0-9]+/labels(?:/(.+))?", re.IGNORECASE)
+MUTATIONS = re.compile(  # each writes a body
+    r"\b(addComment|updateIssueComment|createIssue|updateIssue|createPullRequest|updatePullRequest"
+    r"|addPullRequestReview|submitPullRequestReview|updatePullRequestReview|addPullRequestReviewComment"
+    r"|addPullRequestReviewThread|addDiscussionComment|updateDiscussionComment|createDiscussion"
+    r"|updateDiscussion)\b"
+)
+
+# -- what lands on a branch, for `forge.gh_landing` ------------------------------------------------
+
+HEADS = re.compile(r"^(?:(?:refs/)?heads/)+", re.IGNORECASE)
+NO_BRANCH = re.compile(  # what `git check-ref-format` refuses in a branch's name, or gh fills in
+    r"[\x00-\x20\x7f~^:?*\[\\{]|\.\.|//|^/|[/.]$|\.lock$"
+)
+TYPED = re.compile(r"true|false|null|[+-]?\d+")  # what -F sends as JSON's own value, not as text
+FILLED = re.compile(r"\{(?:owner|repo|branch)\}|:(?:owner|repo|branch)\b")  # gh's placeholders, old form too
+FILLED_BRANCH = re.compile(r"\{branch\}|:branch\b")
+GRAPHQL_TEXT = re.compile(  # a block string, a string, a comment
+    r'"""(?:\\"""|.)*?"""|"(?:\\.|[^"\\\n\r])*"|#[^\n\r]*', re.DOTALL
+)
+GRAPHQL_MUTATION = re.compile(r"\bmutation\b")
+PULL_LANDINGS = frozenset({"mergePullRequest", "enablePullRequestAutoMerge", "enqueuePullRequest"})
+LANDINGS = re.compile(
+    r"\b(?:mergePullRequest|enablePullRequestAutoMerge|enqueuePullRequest|mergeBranch|createCommitOnBranch"
+    r"|createRef|updateRefs?|deleteRef|createLinkedBranch|updatePullRequestBranch)\b"
+)

@@ -20,6 +20,10 @@ SPARSE_TOPK_ENTRIES = (
     "tq_sparse_index_plan_kernel",
     "tq_sparse_index_score_kernel",
     "tq_sparse_index_score_ring_kernel",
+    "tq_sparse_index_score_verify_kernel",
+    "tq_sparse_index_select_verify_kernel",
+    "tq_sparse_index_merge_verify_kernel",
+    "tq_build_union_pages_kernel",
 )
 
 

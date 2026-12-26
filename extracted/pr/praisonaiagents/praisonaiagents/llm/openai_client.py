@@ -13,7 +13,8 @@ import re
 from praisonaiagents._logging import get_logger
 from ._helpers import (
     _RequestLimitCancelled, _StreamToolCalls, _captured_tool_turns,
-    inject_steering, split_at_tool_limit, tool_limit_message, usage_detail, usage_value,
+    chat_tool_choice, inject_steering, release_tool_choice, responses_tool_choice, split_at_tool_limit, tool_limit_message,
+    usage_detail, usage_value,
 )
 import time
 import json
@@ -22,7 +23,6 @@ import threading
 from typing import Any, Dict, List, Optional, Union, AsyncIterator, Iterator, Callable, Tuple, NoReturn, TYPE_CHECKING
 from dataclasses import dataclass, fields, is_dataclass
 from types import SimpleNamespace
-from datetime import date, time as datetime_time
 import inspect
 import weakref
 from contextlib import suppress
@@ -142,7 +142,7 @@ def _handle_native_deferred_result(
             append({
                 "role": "tool",
                 "tool_call_id": tool_call_id,
-                "content": f"[deferred:{function_name}] {value}",
+                "content": tool_result.late_message(function_name, value),
             })
 
         resolver.register_if_absent(tool_result.handle_id, _reinject)
@@ -226,7 +226,7 @@ def _native_flag():
     return native_flag_on()
 
 
-def _fast_or_sdk(owner, build, is_async):
+def _fast_or_sdk(settings, build, is_async):
     """The opt-in fast client (PRAISONAI_NATIVE=1 with a transport), else ``build()``."""
     if not _native_flag():
         return build()
@@ -235,7 +235,22 @@ def _fast_or_sdk(owner, build, is_async):
     if transport is None or (_get_openai, _get_openai_classes) != _SDK_CLASS_GETTERS:
         return build()  # flag off, no transport, or a test replaced the SDK classes
     cls = _fast_client.AsyncFastOpenAIClient if is_async else _fast_client.FastOpenAIClient
-    return cls(owner.api_key, owner.base_url, owner.max_retries, getattr(owner, "timeout", None), build)
+    return cls(settings["api_key"], settings["base_url"], settings.get("max_retries"), settings.get("timeout"), build)
+
+
+_live_clients = weakref.WeakSet()
+
+
+def _renew_client_locks_after_fork():
+    """The thread that held a lock at the fork does not exist in the child, so nothing would release it."""
+    global _global_client_lock
+    _global_client_lock = threading.Lock()
+    for client in (OpenAIClient, *_live_clients):
+        client._async_client_lock = threading.RLock()
+
+
+if hasattr(os, "register_at_fork"):
+    os.register_at_fork(after_in_child=_renew_client_locks_after_fork)
 
 
 def _clients_of(loop):
@@ -266,6 +281,7 @@ def _keep_on_running_loop(owner, loop, client, settings):
                     del clients[kept]
                 if kept._async_client is client:
                     kept._async_client = kept._async_client_loop = None
+                    kept._async_built = (None, None)
         with suppress(Exception):
             await client.close()
 
@@ -279,26 +295,44 @@ from ..agent.tool_execution import (
     try_append_multimodal_tool_result as _try_append_multimodal_tool_result,
 )
 
-def _encode_structured_tool_result(value: Any, *, media: bool = False) -> Any:
-    if isinstance(value, (date, datetime_time)):
-        return value.isoformat()
-    if not isinstance(value, _loaded_base_model()) and not (is_dataclass(value) and not isinstance(value, type)):
-        raise TypeError(f"Object of type {type(value).__name__} is not JSON serializable")
-    content = getattr(value, "content", None) if media else None
-    if isinstance(value, _loaded_base_model()):
-        if not isinstance(content, list) or not any(_is_binary_image(p) for p in content):
-            return value.model_dump(mode="json")
-        model_type = type(value)
-        if "content" not in model_type.model_fields and not model_type.__pydantic_decorators__.model_serializers:
-            if value.model_extra and "content" in value.model_extra:
-                value = value.model_copy(update={"content": [_json_media_part(p) for p in content]})
-            return value.model_dump(mode="json")
-        return _dump_media_model(value)
-    result = {field.name: getattr(value, field.name) for field in fields(value)
-              if hasattr(value, field.name)}
-    if media and isinstance(result.get("content"), list):
-        result = {**result, "content": [_json_media_part(p) for p in result["content"]]}
-    return result
+def _dump_media_result(value: Any, content: list) -> Any:
+    """Dump a whole model or dataclass, with its binary images as data URIs."""
+    if not isinstance(value, _loaded_base_model()):
+        result = {field.name: getattr(value, field.name) for field in fields(value)
+                  if hasattr(value, field.name)}
+        return {**result, "content": [_json_media_part(p) for p in content]}
+    if not any(_is_binary_image(p) for p in content):
+        return value.model_dump(mode="json")
+    model_type = type(value)
+    if "content" not in model_type.model_fields and not model_type.__pydantic_decorators__.model_serializers:
+        if value.model_extra and "content" in value.model_extra:
+            value = value.model_copy(update={"content": [_json_media_part(p) for p in content]})
+        return value.model_dump(mode="json")
+    return _dump_media_model(value)
+
+
+def _encode_media_result(value: Any) -> Any:
+    """A top-level model or dataclass whose ``content`` list holds media."""
+    from ..tools.result_encoding import encode_leaf, hides_fields, own_text
+    content = value.content
+    if not hides_fields(value):
+        return _dump_media_result(value, content)
+    text = own_text(value, top=True)
+    if text is not None:
+        shown = {"text": text}
+    elif isinstance(value, _loaded_base_model()):
+        shown = encode_leaf(value.model_copy(update={"content": []}))
+    else:
+        shown = encode_leaf(value)
+    # ``content`` is the media channel: sent even when hidden from repr.
+    data = _dump_media_result(value, content)
+    if not isinstance(shown, dict) or not isinstance(data, dict):
+        return shown
+    key = _media_content_key(type(value), data)
+    shown.pop("content", None)
+    if key in data:
+        shown[key] = [_json_media_part(p) for p in content] if hides_fields(content) else data[key]
+    return shown
 
 
 def _contains_image_parts(parts: Any) -> bool:
@@ -433,9 +467,13 @@ def _has_multimodal_tool_content(value: Any) -> bool:
 
 def _serialize_tool_result(value: Any) -> str:
     # Only the top-level result gets a separate media follow-up.
-    if isinstance(value, _loaded_base_model()) or is_dataclass(value):
-        value = _encode_structured_tool_result(value, media=True)
-    return json.dumps(value, default=_encode_structured_tool_result)
+    if ((isinstance(value, _loaded_base_model()) or (is_dataclass(value) and not isinstance(value, type)))
+            and isinstance(getattr(value, "content", None), list) and _has_multimodal_tool_content(value)):
+        value = _encode_media_result(value)
+    from ..tools.result_encoding import dump_tool_json
+    # Raises when JSON cannot hold the value: the loops then keep the original
+    # for its media parts and send the serializer's ``{"result": ...}`` text.
+    return dump_tool_json(value)
 
 def _with_media_metadata(value: Any, serialized: str) -> Any:
     """Keep sibling fields and non-media entries alongside recognized parts."""
@@ -459,7 +497,7 @@ def _with_media_metadata(value: Any, serialized: str) -> Any:
         metadata[key] = remaining
     if not metadata:
         return SimpleNamespace(content=parts)
-    return SimpleNamespace(content=[{"type": "text", "text": json.dumps(metadata)}, *parts])
+    return SimpleNamespace(content=[{"type": "text", "text": _serialize_tool_result(metadata)}, *parts])
 
 
 def _get_rich_console():
@@ -494,17 +532,38 @@ _REASONING_UNSUPPORTED_PARAMS = (
 )
 _LUNA_NONE_EFFORT_ALLOWED_PARAMS = frozenset({"temperature", "top_p", "logprobs", "top_logprobs"})
 
+def _drop_private_keys(params: Dict[str, Any]) -> Dict[str, Any]:
+    """Send messages without the engine's own ``_`` keys (``_summarized``), which strict providers refuse.
+
+    The caller's messages keep them: only ``params`` gets a new list, and only when there is such a key.
+    """
+    messages = params.get("messages") or ()
+    if any(key.startswith("_") for m in messages if isinstance(m, dict) for key in m):
+        params["messages"] = [{k: v for k, v in m.items() if not k.startswith("_")} if isinstance(m, dict) else m
+                              for m in messages]
+    return params
+
+
 def _normalize_chat_params(params: Dict[str, Any]) -> Dict[str, Any]:
     """Make Chat Completions params acceptable to reasoning models (#5909).
 
     An unset ``temperature``/``max_tokens`` is omitted rather than sent as
-    JSON ``null``, which reasoning models reject; an explicit ``max_tokens``
+    JSON ``null``, which reasoning models reject, and so are ``tools`` and
+    ``tool_choice`` for a request without tools; an explicit ``max_tokens``
     becomes ``max_completion_tokens`` for them and unsupported sampling
     params are dropped (mirrors ``llm.py``, #6128).
     """
+    _drop_private_keys(params)
     for key in ("temperature", "max_tokens"):
         if key in params and params[key] is None:
             del params[key]
+    if not params.get("tools"):
+        params.pop("tools", None)
+        params.pop("tool_choice", None)
+    elif params.get("tool_choice", "") is None:
+        del params["tool_choice"]
+    elif "tool_choice" in params:
+        params["tool_choice"] = chat_tool_choice(params["tool_choice"])
     model = params.get("model") or ""
     has_reasoning_params = any(
         key in params for key in ("max_tokens",) + _REASONING_UNSUPPORTED_PARAMS
@@ -544,6 +603,9 @@ def _normalize_chat_params(params: Dict[str, Any]) -> Dict[str, Any]:
                 params.setdefault("max_completion_tokens", params.pop("max_tokens"))
             for key in _REASONING_UNSUPPORTED_PARAMS:
                 params.pop(key, None)
+    if "tool_choice" in params:
+        from ..tools.schema import _settle_tool_choice
+        _settle_tool_choice(params)
     return params
 
 # Constants
@@ -703,6 +765,26 @@ def _completion_to_stream_chunk(response: Any) -> Any:
                            system_fingerprint=g(response, "system_fingerprint"), choices=choices, usage=g(response, "usage"))
 
 
+def _end_retries_with_turn(client: Any) -> None:
+    """Let the async SDK ``client`` start no further attempt for a turn that is over.
+
+    The fast client sees to that itself. The SDK has no public hook for it.
+    """
+    client = getattr(client, "_sdk", lambda: client)()
+    prepare = getattr(client, "_prepare_options", None)
+    if not hasattr(type(client), "_prepare_options") or getattr(prepare, "ends_with_turn", False):
+        return  # a stand-in for the SDK, or done before
+
+    async def prepare_in_turn(options):
+        from ..utils.turn_limit import left_behind
+        if left_behind():
+            raise InterruptedError("The turn that sent this request is over")
+        return await prepare(options)
+
+    prepare_in_turn.ends_with_turn = True
+    client._prepare_options = prepare_in_turn
+
+
 def _create_once(client: Any, responses: bool) -> Callable:
     """The ``create`` of ``client`` without the client's own quick retries.
 
@@ -783,6 +865,7 @@ def process_stream_chunks(chunks):
         completion_tokens = 0
         prompt_tokens = 0
         cached_tokens = 0
+        reasoning_tokens = 0
         reported_cost = None
         
         content_list = []
@@ -803,6 +886,8 @@ def process_stream_chunks(chunks):
                 prompt_tokens = getattr(chunk_usage, "prompt_tokens", 0) or prompt_tokens
                 details = getattr(chunk_usage, "prompt_tokens_details", None)
                 cached_tokens = getattr(details, "cached_tokens", 0) or cached_tokens
+                completion_details = getattr(chunk_usage, "completion_tokens_details", None)
+                reasoning_tokens = getattr(completion_details, "reasoning_tokens", 0) or reasoning_tokens
                 chunk_cost = getattr(chunk_usage, "cost", None)
                 if isinstance(chunk_cost, (int, float)):
                     reported_cost = chunk_cost
@@ -873,7 +958,7 @@ def process_stream_chunks(chunks):
             completion_tokens=completion_tokens,
             prompt_tokens=prompt_tokens,
             total_tokens=completion_tokens + prompt_tokens,
-            completion_tokens_details=CompletionTokensDetails(),
+            completion_tokens_details=CompletionTokensDetails(reasoning_tokens=reasoning_tokens),
             prompt_tokens_details=PromptTokensDetails(cached_tokens=cached_tokens),
             cost=reported_cost,
         )
@@ -908,8 +993,10 @@ class OpenAIClient:
     interface for chat completions, streaming, and structured outputs.
     """
 
-    # What the clients made here were built with (``None``: made elsewhere).
-    _sync_settings = _async_client_settings = None
+    # The last client made here and the settings it was built with. A client that was put in
+    # from outside is another object: it is used as it is, whatever changes.
+    _sync_built = _async_built = (None, None)
+    _async_client_lock = threading.RLock()  # for an object built without ``__init__``, as some tests do
 
     def __init__(self, api_key: Optional[str] = None, base_url: Optional[str] = None, max_retries: Optional[int] = None):
         """
@@ -958,14 +1045,11 @@ class OpenAIClient:
         # it from a different/closed loop raises "Event loop is closed", so each
         # loop keeps its own client (``_clients_of``) and this is the last used.
         self._async_client_loop = None
-        # Whether the cached async client was created by ``async_client`` itself.
-        # Externally injected clients (e.g. a stubbed transport in tests) are
-        # never dropped on a loop change, since we did not bind them to a loop.
-        self._async_client_owned = False
-        # Guards the loop-change swap of the async client so concurrent
+        # Guards both clients and the loop-change swap of the async one so concurrent
         # sync callers (each on its own ``asyncio.run`` loop) cannot observe a
         # half-swapped client or a transient ``None``. Reentrant: a finaliser may call close().
         self._async_client_lock = threading.RLock()
+        _live_clients.add(self)
         
         # Set up logging
         self.logger = get_logger(__name__)
@@ -991,6 +1075,12 @@ class OpenAIClient:
             self._console = Console()
         return self._console
     
+    def __copy__(self):
+        twin = object.__new__(type(self))
+        twin.__dict__.update(self.__dict__)
+        _live_clients.add(twin)  # it has the same lock, which must be renewed in it too
+        return twin
+
     def _client_settings(self):
         """What an openai client is built with; a client built with other values is not used again."""
         settings = {k: getattr(self, k, None) for k in ("api_key", "base_url", "max_retries", "timeout")}
@@ -1008,13 +1098,17 @@ class OpenAIClient:
         """
         check_model_request(getattr(self, "model", None), "openai.chat.completions")
         settings = self._client_settings()
-        if self._sync_client is None or self._sync_settings not in (None, settings):
-            def build():
-                OpenAI, _ = _get_openai_classes()
-                return OpenAI(**settings)
-            self._sync_client = _fast_or_sdk(self, build, is_async=False)
-            self._sync_settings = settings
-        return self._sync_client
+        with self._async_client_lock:
+            client, (built, built_with) = self._sync_client, self._sync_built
+            if client is None or (client is built and built_with != settings):
+                def build():
+                    OpenAI, _ = _get_openai_classes()
+                    return OpenAI(**settings)
+                client = _fast_or_sdk(settings, build, is_async=False)
+                self._sync_client, self._sync_built = client, (client, settings)
+            elif client is not built:
+                self._sync_built = (None, None)  # replaced from outside: do not keep the old one alive
+            return client
     
     @property
     def async_client(self):
@@ -1032,16 +1126,18 @@ class OpenAIClient:
         settings = self._client_settings()
         # Serialise the swap so concurrent sync callers (each on their
         # own ``asyncio.run`` loop) cannot observe a transient ``None`` or a
-        # half-swapped client. Clients built via ``__new__`` in tests may lack
-        # the lock, so fall back to a new one.
-        with self.__dict__.setdefault("_async_client_lock", threading.RLock()):
+        # half-swapped client.
+        with self._async_client_lock:
             client, bound = self._async_client, self._async_client_loop
-            current = self._async_client_settings == settings
+            built, built_with = self._async_built
+            current = built_with == settings
             # Only clients we built here are loop-bound; an externally injected
             # client (e.g. a stubbed transport in tests) is left untouched.
             if client is not None and (
-                not self._async_client_owned or (current and running_loop in (None, bound))
+                client is not built or (current and running_loop in (None, bound))
             ):
+                if client is not built:
+                    self._async_built = (None, None)
                 return client
             if running_loop is None or client is None or bound is not None or not current:
                 # This loop's own client, so we never call into a transport whose
@@ -1064,11 +1160,11 @@ class OpenAIClient:
                     _, AsyncOpenAI = _get_openai_classes()
                     from openai import DefaultAsyncHttpxClient
                     return AsyncOpenAI(**settings, http_client=DefaultAsyncHttpxClient())
-                client = _fast_or_sdk(self, build, is_async=True)
+                client = _fast_or_sdk(settings, build, is_async=True)
                 if running_loop is not None:
                     _keep_on_running_loop(self, running_loop, client, settings)
             self._async_client, self._async_client_loop = client, running_loop
-            self._async_client_settings, self._async_client_owned = settings, True
+            self._async_built = client, settings
             # A local reference taken under the lock, so a concurrent close()
             # on another thread cannot turn the caller's result into None.
         return client
@@ -1446,7 +1542,9 @@ class OpenAIClient:
                 else:
                     responses_tools.append(tool)
             params["tools"] = responses_tools
-            params["tool_choice"] = kwargs.pop("tool_choice", "auto")
+            params["tool_choice"] = responses_tool_choice(kwargs.pop("tool_choice", None)) or "auto"
+            from ..tools.schema import _settle_tool_choice
+            _settle_tool_choice(params)
 
         # ── Scalar params ────────────────────────────────────────────────
         if temperature is not None:
@@ -2398,7 +2496,8 @@ class OpenAIClient:
             self.logger.error(f"Error in async stream processing: {redact_outbound(str(e))}")
             return None
 
-    def _track_token_usage(self, response: Any, model: str, agent_name: Optional[str] = None) -> None:
+    def _track_token_usage(self, response: Any, model: str, agent_name: Optional[str] = None,
+                           agent_id: Optional[str] = None) -> None:
         """Record token usage from a response into the global collector.
 
         Usage accounting is independent from any metrics/verbose display flag:
@@ -2450,6 +2549,7 @@ class OpenAIClient:
                 agent=agent_name,
                 metrics=metrics,
                 metadata={"provider": "openai", "stream": False},
+                agent_id=agent_id,
             )
         except Exception:
             logger.debug("Token usage tracking failed for model %s", model, exc_info=True)
@@ -2681,7 +2781,8 @@ class OpenAIClient:
             display_fn: Display function for streaming
             reasoning_steps: Whether to show reasoning
             verbose: Whether to show verbose output
-            max_iterations: Maximum tool calling iterations
+            max_iterations: Maximum tool calling iterations. When they are spent, one
+                more request without tools asks for the answer.
             stream_callback: Optional callback for StreamEvent emission (can be sync or async)
             emit_events: Whether to emit StreamEvents (requires stream_callback)
             **kwargs: Additional API parameters
@@ -2711,6 +2812,8 @@ class OpenAIClient:
         tool_call_count = 0
         # Agent hook: report each billed call except the final one (F-07).
         usage_callback = kwargs.pop("usage_callback", None)
+        # Display name and id: keeps the usage of same-named agents apart.
+        usage_agent = kwargs.pop("_usage_agent", None) or (agent_name, None)
         rate_limiter = kwargs.pop("rate_limiter", None)
         use_sync_rate_limiter = kwargs.pop("_use_sync_rate_limiter", False)
         followup_backoff = kwargs.pop("_followup_backoff", None)
@@ -2738,6 +2841,9 @@ class OpenAIClient:
                         result = await (_in_turn(request) if cancel_token is not None else request)(**params)
                         break
                     except Exception as exc:
+                        from .error_classifier import _refuses_to_stream
+                        if _refuses_to_stream(exc, params):
+                            raise  # do not wait after a 501: the caller asks again without streaming
                         error = exc
                         if responses and not on_responses:
                             from .error_classifier import ErrorCategory, classify_error, is_unverified_stream_error
@@ -2791,13 +2897,21 @@ class OpenAIClient:
             if _is_cancelled():
                 raise InterruptedError("cancelled")
 
+        def _count_late_reply(reply):
+            self._track_token_usage(reply, model, agent_name)
+            if usage_callback is not None:
+                usage_callback(reply)
+
         def _in_turn(create):
             # End the request, and each read of its stream, with the turn.
-            from ..utils.turn_limit import LimitedStream, acall
+            from ..utils.turn_limit import aopen
 
             async def send(**params):
-                result = await acall(_raise_if_cancelled, create(**params))
-                return LimitedStream(_raise_if_cancelled, result) if params.get("stream") else result
+                late = None
+                if getattr(cancel_token, "counts_cut_request", False) is True:
+                    late = _count_late_reply
+                    _end_retries_with_turn(self.async_client)
+                return await aopen(_raise_if_cancelled, create(**params), params.get("stream"), late)
             return send
 
         if cancel_token is not None:
@@ -2999,7 +3113,7 @@ class OpenAIClient:
             # is a separate paid call, so accounting must happen per iteration —
             # not once after the loop — or intermediate completions are dropped
             # from session totals and by_model/by_agent rollups (Issue #3933).
-            self._track_token_usage(final_response, model, agent_name)
+            self._track_token_usage(final_response, model, *usage_agent)
             if usage_callback is not None:
                 if _unreported_usage is not None:
                     usage_callback(_unreported_usage)
@@ -3128,7 +3242,8 @@ class OpenAIClient:
                             except ToolExecutionError as exc:
                                 return exc
 
-                    _results = iter(await asyncio.gather(*(_bounded(s) for s in _specs)))
+                    from ..agent.turn_lock import awaited
+                    _results = iter(await asyncio.gather(*(awaited(_bounded(s), batch=True) for s in _specs)))
                 else:
                     # Sequential: run each call in the loop below so it registers
                     # any deferred result before the next one starts.
@@ -3166,7 +3281,7 @@ class OpenAIClient:
                     if (
                         _tool_success
                         and isinstance(tool_result, dict)
-                        and tool_result.get("error") is not None
+                        and tool_result.get("error")
                     ):
                         _tool_success = False
 
@@ -3182,13 +3297,13 @@ class OpenAIClient:
                             _serialize_tool_result(tool_result)
                             if tool_result is not None else "Function returned an empty output"
                         )
-                    except (TypeError, ValueError):
+                    except (TypeError, ValueError, RecursionError):
                         _serialized_ok = False
                         if not _has_multimodal_tool_content(tool_result):
                             tool_result = {"result": str(tool_result)}
-                            results_str = json.dumps(tool_result)
+                            results_str = _serialize_tool_result(tool_result)
                         else:
-                            results_str = json.dumps({"result": str(tool_result)})
+                            results_str = _serialize_tool_result({"result": str(tool_result)})
                     
                     # Trigger single structured callback with result, timing, and status
                     _output_preview = f"{results_str[:200]}{'...' if len(results_str) > 200 else ''}"
@@ -3230,11 +3345,7 @@ class OpenAIClient:
 
                 # Continue the loop to allow more tool calls
                 # The model will see tool results and can make additional tool calls
-                # A forcing tool_choice ("required" or a named function) applies to
-                # the first request only; keeping it would force a tool call every
-                # round until max_iterations and never produce an answer.
-                if kwargs.get("tool_choice") not in (None, "auto", "none"):
-                    kwargs["tool_choice"] = "auto"
+                release_tool_choice(kwargs)
                 if max_tool_calls_per_turn is not None and tool_call_count >= int(max_tool_calls_per_turn):
                     # Budget spent: ask the model to answer from the results so far.
                     kwargs["tool_choice"] = "none"
@@ -3262,6 +3373,12 @@ class OpenAIClient:
                     _choice.message.content = _continuation.stitch(_choice.message.content)
                 if _truncated and _choice.message.content and stop_reason == "completed":
                     _set_stop_reason("length_truncated")
+                if _answer_only:
+                    _choice.message.tool_calls = None  # a server may call tools it was not offered
+                    if not _choice.message.content and classify_finish_reason(
+                            getattr(_choice, "finish_reason", None), getattr(_choice.message, "refusal", None)) is None:
+                        from .llm import LLM
+                        _choice.message.content = LLM.STEP_LIMIT_FALLBACK_MESSAGE
                 break
 
         # Usage is recorded per iteration inside the loop above so every billed
@@ -3466,7 +3583,7 @@ class OpenAIClient:
                         if (
                             _tool_success
                             and isinstance(tool_result, dict)
-                            and tool_result.get("error") is not None
+                            and tool_result.get("error")
                         ):
                             _tool_success = False
                         # Serialize the result separately from execution so a tool
@@ -3481,13 +3598,13 @@ class OpenAIClient:
                                 _serialize_tool_result(tool_result)
                                 if tool_result is not None else "Function returned an empty output"
                             )
-                        except (TypeError, ValueError):
+                        except (TypeError, ValueError, RecursionError):
                             _serialized_ok = False
                             if not _has_multimodal_tool_content(tool_result):
                                 tool_result = {"result": str(tool_result)}
-                                results_str = json.dumps(tool_result)
+                                results_str = _serialize_tool_result(tool_result)
                             else:
-                                results_str = json.dumps({"result": str(tool_result)})
+                                results_str = _serialize_tool_result({"result": str(tool_result)})
                         
                         # Trigger single structured callback with result, timing, and status
                         _output_preview = f"{results_str[:200]}{'...' if len(results_str) > 200 else ''}"
@@ -3525,6 +3642,7 @@ class OpenAIClient:
                         messages.extend(_deferred_media_followups)
                     
                     # Continue the loop to allow more tool calls
+                    release_tool_choice(kwargs)
                     iteration_count += 1
                 else:
                     # No tool calls, we're done
@@ -3608,35 +3726,52 @@ class OpenAIClient:
             raise
     
     def close(self):
-        """Close the OpenAI clients."""
-        if self._sync_client and hasattr(self._sync_client, 'close'):
-            self._sync_client.close()
+        """Let go of the OpenAI clients. A later request, such as another agent's, builds new ones.
+
+        A client made here is not closed but dropped: a request that another thread or loop still
+        sends with it can end, and its connections close when Python frees it. A synchronous
+        client that was put in from outside is closed, and stays in place.
+        """
+        client = self._release_sync_client()
+        if client and hasattr(client, 'close'):
+            client.close()
         # AsyncOpenAI.close() is a coroutine and cannot be awaited here; calling
         # it only produced a never-awaited coroutine. Drop the clients of every
         # loop so none is reused after close (use ``aclose()`` for async teardown).
-        # One in use by another agent's call lives until that call ends.
         self._drop_async_clients()
 
+    def _release_sync_client(self):
+        """Drop the sync client if it was made here; one put in from outside is returned, to close it."""
+        with self._async_client_lock:
+            client, (built, _), self._sync_built = self._sync_client, self._sync_built, (None, None)
+            if client is not built:
+                return client
+            self._sync_client = None
+
     def _drop_async_clients(self):
-        with self.__dict__.setdefault("_async_client_lock", threading.RLock()):
+        with self._async_client_lock:
             self._async_client = self._async_client_loop = None
-            self._async_client_owned = False
+            self._async_built = (None, None)
             for loop in list(self.__dict__.pop("_async_loops", ())):
                 _clients_of(loop).pop(self, None)
 
     async def aclose(self):
         """Asynchronously close the OpenAI clients.
 
-        The running loop's async client is closed now. Those of other loops cannot be closed
-        from here; they are dropped as :meth:`close` does.
+        The running loop's async client is closed now; the others are treated as in
+        :meth:`close`. As with ``AsyncOpenAI.close()``, a request that another task still runs
+        on this loop's client fails: when others may be using it, call :meth:`close`, which
+        lets that request end.
         """
-        if self._sync_client and hasattr(self._sync_client, 'close'):
-            await asyncio.to_thread(self._sync_client.close)
-        client, bound = self._async_client, self._async_client_loop
+        client = self._release_sync_client()
+        if client and hasattr(client, 'close'):
+            await asyncio.to_thread(client.close)
         running_loop = asyncio.get_running_loop()
-        if client is None or (self._async_client_owned and bound not in (None, running_loop)):
-            client = _clients_of(running_loop).get(self, (None,))[0]
-        self._drop_async_clients()
+        with self._async_client_lock:  # not held while the client closes
+            client, bound = self._async_client, self._async_client_loop
+            if client is None or (client is self._async_built[0] and bound not in (None, running_loop)):
+                client = _clients_of(running_loop).get(self, (None,))[0]
+            self._drop_async_clients()
         close = getattr(client, "aclose", None) or getattr(client, "close", None)
         if close is not None:  # a client put in from outside may have neither
             closing = close()

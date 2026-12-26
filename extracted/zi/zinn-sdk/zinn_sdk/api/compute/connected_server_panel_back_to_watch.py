@@ -87,10 +87,11 @@ def sync_detailed(
     *,
     client: AuthenticatedClient | Client,
 ) -> Response[ConnectRefusal | ConnectedServerPanelState | Error]:
-    """The way back from a failed or dead panel build to watch only.
+    """The way back from a failed or dead panel build, or from move access, to watch only.
 
-     The row goes to `revoking` (202) and the machine's agent removes our account, both key files and the
-    sudo entry on its next report; then our stored login is deleted. Idempotent. Audit-logged.
+     Also removes move access (`panel_state` `move_access`, P092) at any time. The row goes to `revoking`
+    (202) and the machine's agent removes our account, both key files and the sudo entry on its next
+    report; then our stored login is deleted. Idempotent. Audit-logged.
 
     Args:
         server_id (UUID):
@@ -119,10 +120,11 @@ def sync(
     *,
     client: AuthenticatedClient | Client,
 ) -> ConnectRefusal | ConnectedServerPanelState | Error | None:
-    """The way back from a failed or dead panel build to watch only.
+    """The way back from a failed or dead panel build, or from move access, to watch only.
 
-     The row goes to `revoking` (202) and the machine's agent removes our account, both key files and the
-    sudo entry on its next report; then our stored login is deleted. Idempotent. Audit-logged.
+     Also removes move access (`panel_state` `move_access`, P092) at any time. The row goes to `revoking`
+    (202) and the machine's agent removes our account, both key files and the sudo entry on its next
+    report; then our stored login is deleted. Idempotent. Audit-logged.
 
     Args:
         server_id (UUID):
@@ -146,10 +148,11 @@ async def asyncio_detailed(
     *,
     client: AuthenticatedClient | Client,
 ) -> Response[ConnectRefusal | ConnectedServerPanelState | Error]:
-    """The way back from a failed or dead panel build to watch only.
+    """The way back from a failed or dead panel build, or from move access, to watch only.
 
-     The row goes to `revoking` (202) and the machine's agent removes our account, both key files and the
-    sudo entry on its next report; then our stored login is deleted. Idempotent. Audit-logged.
+     Also removes move access (`panel_state` `move_access`, P092) at any time. The row goes to `revoking`
+    (202) and the machine's agent removes our account, both key files and the sudo entry on its next
+    report; then our stored login is deleted. Idempotent. Audit-logged.
 
     Args:
         server_id (UUID):
@@ -176,10 +179,11 @@ async def asyncio(
     *,
     client: AuthenticatedClient | Client,
 ) -> ConnectRefusal | ConnectedServerPanelState | Error | None:
-    """The way back from a failed or dead panel build to watch only.
+    """The way back from a failed or dead panel build, or from move access, to watch only.
 
-     The row goes to `revoking` (202) and the machine's agent removes our account, both key files and the
-    sudo entry on its next report; then our stored login is deleted. Idempotent. Audit-logged.
+     Also removes move access (`panel_state` `move_access`, P092) at any time. The row goes to `revoking`
+    (202) and the machine's agent removes our account, both key files and the sudo entry on its next
+    report; then our stored login is deleted. Idempotent. Audit-logged.
 
     Args:
         server_id (UUID):

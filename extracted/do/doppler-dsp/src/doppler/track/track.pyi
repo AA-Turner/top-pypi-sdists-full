@@ -6,8 +6,8 @@ import numpy.typing as npt
 from numpy.typing import NDArray
 
 RATESYNC_LIFECYCLE: dict[int, str]
-"""Names of the ratesync_lifecycle values, keyed by code (RATESYNC_ACQUIRING ..
-RATESYNC_COASTING).
+"""Names of the ratesync_lifecycle values, keyed by code (DP_RATESYNC_ACQUIRING
+.. DP_RATESYNC_COASTING).
 """
 
 @final
@@ -48,6 +48,49 @@ class LoopFilter:
     Held by native/validation/loop_filter_noise_bw.c (the promise),
     test_loop_filter_contract.py (the gain formula, and these sentences on
     every face) and test_loop_detector_contract.py (the callers' side).
+
+    ### The contract
+
+    The closed loop's noise bandwidth is `bn` cycles per sample, a fixed
+    function of `kp` and `ki`, provided the rest of the loop has unit gain. The
+    filter cannot see the rest of the loop, so each of these is the caller's to
+    deliver, and each is checkable:
+
+    1. The error detector's slope at lock is 1 per unit of the filter's error
+       input, open loop and noise free. The filter takes the error in the unit
+       the control is applied in, per update: the product of the detector's
+       slope and the actuator's gain, in the units they are given, is 1. A
+       detector that returns radians and an oscillator that takes cycles need
+       the factor of 2*pi once, after the filter (as Costas converts the
+       control to cycles per sample), never inside the loop gain and never
+       twice.
+    2. The actuator applies the control with unit gain, once per update, `t`
+       samples apart.
+    3. The loop is tracking, inside the detector's linear region.
+    4. The error reaches the filter and the control reaches the actuator within
+       the same update: no extra delay (every update of delay widens the loop;
+       docs/design/loop-filter.md sections 11 and 12).
+
+    A loop gain K other than 1 (the detector's slope times the actuator's gain)
+    scales the natural frequency and the damping each by the square root of K,
+    so the noise bandwidth becomes `(4*K*zeta^2 + 1) / (4*zeta^2 + 1)` times
+    `bn`: 5/3 at K = 2 and 3 at K = 4 for zeta = 0.707, and 2/3 at K = 0.5. A
+    detector whose slope is 2 is the first instance found (doppler#3224). A
+    detector whose slope is not 1, or rides on signal level or SNR, is scaled
+    to unit slope before the filter, by dividing by its own slope; a slope that
+    rides on level makes the bandwidth ride on level.
+
+    Held by `native/validation/loop_filter_noise_bw.c` (the promise),
+    `test_loop_filter_contract.py` (the gain formula, and these sentences on
+    every face) and test_loop_detector_contract.py (the callers' side).
+
+    ### Arguments
+
+    This is the untrusted boundary — the Python constructor passes a caller's
+    arbitrary doubles here — so unlike dp_loop_filter_init() it **rejects**
+    anything outside the declared domain rather than computing gains from it.
+    `bn = 0` is inside the domain and is accepted: it means a deliberately
+    frozen loop.
 
     Parameters
     ----------
@@ -388,6 +431,40 @@ class StateFilter:
     Held by the state filter's own tests for the promise,
     test_loop_filter_contract.py for these sentences on every face, and the
     test_loop_detector_contract.py for the callers' side.
+
+    ### The contract
+
+    The closed loop's noise bandwidth is `bn` cycles per sample, a fixed
+    function of `kp`, `ki` and `kr`, provided the rest of the loop has unit
+    gain. The filter cannot see the rest of the loop, so each of these is the
+    caller's to deliver, and each is checkable:
+
+    1. The error detector's slope at lock is 1 per unit of the filter's error
+       input, open loop and noise free, in the unit the control is applied in
+       per update; the radians-to-cycles factor, where the oscillator takes
+       cycles, is applied once after the filter, never inside the loop gain.
+    2. The actuator applies the control with unit gain, once per update, `t`
+       samples apart.
+    3. The loop is tracking, inside the detector's linear region.
+    4. The error reaches the filter and the control the actuator within the
+       same update: the delivered bandwidth is the one asked for at a delay of
+       zero.
+
+    A loop gain K other than 1 changes the delivered bandwidth, and this
+    third-order loop is also stable only for K above a lower edge near
+    `1/(a*b)` of nominal and below an upper edge that falls with the delay
+    (docs/design/loop-filter.md section 12), so a detector slope below that
+    edge breaks the loop with no error reported. The second-order closed form
+    `(4*K*zeta^2 + 1) / (4*zeta^2 + 1)` does not apply to it. A detector whose
+    slope is not 1, or rides on signal level or SNR, is scaled to unit slope
+    before the filter; a slope that rides on level makes the bandwidth ride on
+    level.
+
+    Held by the state filter's own tests for the promise,
+    `test_loop_filter_contract.py` for these sentences on every face, and the
+    test_loop_detector_contract.py for the callers' side.
+
+    ### Arguments
 
     Parameters
     ----------
@@ -752,6 +829,10 @@ class KalmanStateFilter:
     high-gain start that settles a frequency step about 1.7 times as fast,
     within a cap the constructor enforces. `step` and `steps` take loop errors
     and return control values; `kp`, `ki`, `kr` are the gains in force now.
+
+    The figures form is sigma_e and sigma_a both > 0 with bn 0; the automatic
+    form is bn > 0 with sigma_e, sigma_a and sigma_f0 all 0. Both or neither is
+    refused.
 
     Parameters
     ----------
@@ -1387,14 +1468,14 @@ class Costas:
         metric above up_thresh and drops after n_down consecutive symbols below
         down_thresh. The defaults derive from the metric's own H0 statistics —
         with no carrier, |Re P|/|P| = |cos(theta)| for a uniform theta, whose
-        mean is 2/pi (~0.637) and per-symbol std ~0.31; the COSTAS_LOCK_ALPHA =
-        0.1 EMA reduces that to ~0.071, so the default declare threshold 0.85
-        sits ~3 sigma above the no-carrier mean, with the drop threshold at
-        0.78 for level hysteresis and 8-up/32-down verify counts for time
-        hysteresis (declare fast, drop reluctantly — the EMA already correlates
-        adjacent looks, so the counts guard against band-edge dwell rather than
-        compounding i.i.d. probabilities). A live lock survives the re-tune;
-        the in-flight verify run restarts.
+        mean is 2/pi (~0.637) and per-symbol std ~0.31; the
+        DP_COSTAS_LOCK_ALPHA = 0.1 EMA reduces that to ~0.071, so the default
+        declare threshold 0.85 sits ~3 sigma above the no-carrier mean, with
+        the drop threshold at 0.78 for level hysteresis and 8-up/32-down verify
+        counts for time hysteresis (declare fast, drop reluctantly — the EMA
+        already correlates adjacent looks, so the counts guard against
+        band-edge dwell rather than compounding i.i.d. probabilities). A live
+        lock survives the re-tune; the in-flight verify run restarts.
 
         Parameters
         ----------
@@ -1583,7 +1664,7 @@ class Costas:
     def norm_freq(self, value: float) -> None: ...
     @property
     def lock_metric(self) -> float:
-        """Lock-metric EMA: |Re P|/|P| smoothed by COSTAS_LOCK_ALPHA."""
+        """Lock-metric EMA: |Re P|/|P| smoothed by DP_COSTAS_LOCK_ALPHA."""
 
     @property
     def locked(self) -> bool:
@@ -1691,6 +1772,21 @@ class Costas:
 @final
 class Dll:
     """Create a code/timing delay-locked loop over a spreading code.
+
+    An early/prompt/late DLL that tracks the code phase of a repeating
+    spreading sequence (PN / Gold) on a carrier-wiped sample stream. Each code
+    period it correlates the input against three replica taps — early
+    (`+spacing` chips), prompt, late (`-spacing` chips) — runs the power-domain
+    early-minus-late discriminator, filters it through a 2nd-order loop, and
+    steers a fixed-point code-phase NCO. With `segments == 1` it emits one
+    prompt symbol per period (a coherent full-epoch integrate-and-dump); with
+    `segments > 1` it splits each epoch into that many partial correlations,
+    emits them, and steers on the one-period window its look-back finds free of
+    a data transition, summed coherently: robust to an asynchronous data-symbol
+    clock. An always-on CFAR lock detector (see dp_dll_configure_lock) reports
+    whether the loop is tracking; carrier-aiding (dp_dll_set_rate_aid) lets the
+    code NCO ride a physically-coupled Doppler the discriminator alone cannot
+    pull in at low SNR.
 
     Parameters
     ----------
@@ -1805,8 +1901,8 @@ class Dll:
         prompts per period when `segments > 1`). At `segments > 1` each emitted
         partial is its window's prompt sum over the samples it spans, divided
         by a slowly tracked level -- a running mean of the period's look-back
-        magnitude over DLL_OUT_LEVEL_PERIODS (32) periods -- so the output sits
-        near unit amplitude at any input gain, which the timing detectors
+        magnitude over DP_DLL_OUT_LEVEL_PERIODS (32) periods -- so the output
+        sits near unit amplitude at any input gain, which the timing detectors
         downstream assume. Never by the period's own magnitude: that divisor
         carries the period's own noise, and it made the despread error
         non-circular and cost the error rate (doppler#2495). The level settles
@@ -2651,6 +2747,10 @@ class Dll:
         """
 
     @property
+    def lock_interval(self) -> float:
+        """Samples between two decisions of the code lock."""
+
+    @property
     def noise_est(self) -> float:
         """Current CFAR noise-power estimate E|O|^2 from the off-peak (noise)
         tap EMA.
@@ -2715,6 +2815,8 @@ class Dll:
 class SymbolSync:
     """Create a symbol-timing recovery loop on the heap.
 
+    Validates (bn, zeta), allocates, then runs dp_symsync_init().
+
     Parameters
     ----------
     sps : int, default 4
@@ -2773,14 +2875,14 @@ class SymbolSync:
         fraction for free, and a Farrow interpolator emits one symbol-rate
         sample per recovered symbol instant.
 
-        symsync_step() in a loop, with the TED specialised per detector. Each
-        input sample feeds the Farrow interpolator and advances the integer
-        timing NCO; on a mid-symbol crossing the transition-gate interpolant is
-        stored, and on a wrap the on-time interpolant is formed, the selected
-        TED (Gardner or DTTL) measures the timing error, the PI loop steers the
-        NCO rate, and one symbol-rate sample is emitted at the recovered
-        instant. State carries across calls, so contiguous blocks give the same
-        symbols as one large block.
+        dp_symsync_step() in a loop, with the TED specialised per detector.
+        Each input sample feeds the Farrow interpolator and advances the
+        integer timing NCO; on a mid-symbol crossing the transition-gate
+        interpolant is stored, and on a wrap the on-time interpolant is formed,
+        the selected TED (Gardner or DTTL) measures the timing error, the PI
+        loop steers the NCO rate, and one symbol-rate sample is emitted at the
+        recovered instant. State carries across calls, so contiguous blocks
+        give the same symbols as one large block.
 
         Parameters
         ----------
@@ -3221,6 +3323,31 @@ class SymbolSync:
 class RateSync:
     """Create a RateSync instance.
 
+    Builds a `RateConverter(rate = m/sps, pulse, ..., pulse_sps = m)` with CIC
+    droop compensation on — folded into the bank, so it costs six taps per arm
+    and no extra stage, and is worth ~28 dB of EVM on any cascade that plans a
+    CIC. See dp_RateConverter_create_matched().
+
+    **The level axis is two-sided and it is not monotone**, so "as long as it
+    is not clipping" is not a level check. Both ends cost EVM for one reason:
+    the Gardner error carries an `A^2` factor, so the input level multiplies
+    the loop gain and the level axis IS the `bn` axis — too hot tracks noisily,
+    too cold has not settled. Measured, EVM is flat to within a few tenths of a
+    dB either side of the contracted level and falls off sharply outside that,
+    by well over 15 dB at twice amplitude and again at a quarter of it (report
+    §2.6, regenerated every push).
+
+    **Nothing here reports either end reliably.** Over-drive is reported only
+    on the subset of plans that happen to contain a CIC:
+    dp_ratesync_get_clipped() is a CIC quantiser flag, and whether the plan HAS
+    a CIC is the planner's decision, not the caller's — a CIC-free cascade
+    (which is what `sps = 8` plans) reads 0 however hard it is driven.
+    Under-drive has no flag on any plan at all; that gap is tracked as gh-661.
+    And `locked` is not a substitute for either: it answers "is the eye open",
+    which even a badly mis-levelled loop eventually manages, so it declares
+    lock while demodulating far worse. Judge the input level by measuring it,
+    not by reading a flag off this object.
+
     Parameters
     ----------
     sps : float, default 4.0
@@ -3278,6 +3405,19 @@ class RateSync:
         num_phases a power of two >= 2, bn >= 0 and zeta > 0 both finite, whose
         loop gains come out finite)``.
 
+    Notes
+    -----
+    The caller owns the input level Present **unit-amplitude symbols**. This
+    object carries no AGC, and that is deliberate: a receiver composing it
+    already levels in its own front-end cascade (dp_RateConverter_enable_agc(),
+    one per receiver), so an AGC here would be a second one integrating against
+    the first. The level to hit is not a tuned number — the TED normalises by
+    its own construct-time slope, and that slope is computed for the reference
+    the bank already defines, `10*log10(bank_e0 / bank_sps)`, which is ~0 dB
+    because the bank normalises by its own pulse energy. See
+    dp_RateConverter_agc_ref_db(), which is defined for any matched cascade
+    whether or not an AGC is enabled.
+
     Examples
     --------
     Create with defaults:
@@ -3314,9 +3454,9 @@ class RateSync:
         across calls, so contiguous blocks give the same symbols as one large
         block.
 
-        ratesync_step() in a loop, with the TED specialised per detector; state
-        carries across calls, so contiguous blocks give the same symbols as one
-        large block.
+        dp_ratesync_step() in a loop, with the TED specialised per detector;
+        state carries across calls, so contiguous blocks give the same symbols
+        as one large block.
 
         Parameters
         ----------
@@ -3747,6 +3887,10 @@ class RateSync:
         indicator -- a single cycle slip during acquisition drags a windowed
         EVM by 20 dB while the eye stays wide open at +0.75.
         """
+
+    @property
+    def lock_interval(self) -> float:
+        """Input samples between two decisions of the lock."""
 
     @property
     def locked(self) -> bool:
@@ -4436,16 +4580,17 @@ class CarrierNda:
     def set_update_period(self, t_upd: float) -> None:
         """Set the loop's update period: t_upd samples a loop update.
 
-        For a composer that updates the loop once a block (carrier_nda_update()
-        once a sum, carrier_nda_wipeoff() once a sample). The loop is designed
-        per update: `bn` becomes the noise bandwidth times the update period
-        (`B_L * t_upd / fs`), and the filter's output, a frequency in cycles an
-        update, is spread over the update's samples (carrier_nda_steer()). The
-        frequency readouts follow. The configured `bn` and `zeta` are kept. On
-        a running loop the integrator, which holds cycles an update, is
-        rescaled by the new period over the old, so the tracked frequency
-        (cycles a sample) and the command held for the next sample are
-        unchanged by the call; the NCO and the lock are not touched.
+        For a composer that updates the loop once a block
+        (dp_carrier_nda_update() once a sum, dp_carrier_nda_wipeoff() once a
+        sample). The loop is designed per update: `bn` becomes the noise
+        bandwidth times the update period (`B_L * t_upd / fs`), and the
+        filter's output, a frequency in cycles an update, is spread over the
+        update's samples (dp_carrier_nda_steer()). The frequency readouts
+        follow. The configured `bn` and `zeta` are kept. On a running loop the
+        integrator, which holds cycles an update, is rescaled by the new period
+        over the old, so the tracked frequency (cycles a sample) and the
+        command held for the next sample are unchanged by the call; the NCO and
+        the lock are not touched.
 
         dp_carrier_nda_steps() runs the loop once a sample, so it is defined at
         the default 1 only: at any other period it writes nothing and returns
@@ -4486,7 +4631,7 @@ class CarrierNda:
         One parametrization covers the three forms:
 
         - `alpha = 1, gamma_d = 0`: one update's own `|z|^2`, the limiter (the
-          default; carrier_nda_disc()'s arithmetic, exactly);
+          default; dp_carrier_nda_disc()'s arithmetic, exactly);
         - `alpha < 1, gamma_d = 0`: the average, the averaged form;
         - `gamma_d > 0`: the average less the noise, clamped between the design
           point's signal share, `avg * gamma_d/(gamma_d + 1)`, and the average
@@ -4494,9 +4639,9 @@ class CarrierNda:
 
         At update SNR `gamma` the limiter's gain falls with the SNR, the
         averaged form's is `gamma/(gamma + 1)`, and the unit form's is 1 while
-        the caller's noise power holds (carrier_nda_update()). The clamp keeps
-        the unit form's gain at most the design point's 1, and its sign the
-        average's, at boot or when the noise estimate is off.
+        the caller's noise power holds (dp_carrier_nda_update()). The clamp
+        keeps the unit form's gain at most the design point's 1, and its sign
+        the average's, at boot or when the noise estimate is off.
 
         Every form but the limiter is derived at M = 2 only and refused at M =
         4 and 8. Setting a form clears the running average; the loop's other
@@ -4553,7 +4698,8 @@ class CarrierNda:
         Parameters
         ----------
         len : int
-            Updates a block, 2 to CARRIER_NDA_BLOCK_MAX_LEN; or 0 for the EMA.
+            Updates a block, 2 to DP_CARRIER_NDA_BLOCK_MAX_LEN; or 0 for the
+            EMA.
         pfa : float, default 1e-3
             The false-alarm rate a block, in (0, 1/2): at 1/2 or more the
             threshold is at or under 0 and the lock declares on noise as often
@@ -4577,6 +4723,70 @@ class CarrierNda:
         >>> c.set_block_lock(31, 1e-3, 2, 3)
         >>> round(c.block_thresh, 3)   # the Beta(15.5, 15.5) upper 1e-3 point
         0.518
+
+        """
+
+    def hold_here(self) -> None:
+        """Mark the point a coast returns to: this frequency, and the averages
+        and the lock's block as they are.
+
+        Call while the loop is known to be on its signal. The updates between
+        the last mark and the loss were made on noise, and set_coast() undoes
+        them. A retune of the update period carries the mark with it. A new
+        seed, a reset, or a new denominator or lock drops it.
+
+        Examples
+        --------
+        >>> import numpy as np
+        >>> from doppler.track import CarrierNda
+        >>> x = np.exp(2j * np.pi * 0.01 * np.arange(4000)).astype(np.complex64)
+        >>> loop = CarrierNda(bn=0.01, sps=8, n=4, m=2)
+        >>> for block in np.split(x, 4):        # as the samples arrive
+        ...     _ = loop.steps(block)
+        ...     if loop.locked:                 # still on the signal: mark it
+        ...         loop.hold_here()
+        >>> loop.locked, round(loop.norm_freq, 4)
+        (True, 0.01)
+
+        """
+
+    def set_coast(self, coast: bool) -> None:
+        """Hold the loop through a dropout, or run it (the default).
+
+        On entry the loop goes back to the last hold_here(), if there is one,
+        and the NCO runs at that integrator's frequency from the phase it has
+        now: the phase at the mark is old, and going back to it would throw
+        away the phase the signal returns on. While held the carrier is still
+        wiped off, and no update is made, so the lock has no new evidence: it
+        is down, and needs its whole count to declare again. Setting the value
+        it already has changes nothing.
+
+        Parameters
+        ----------
+        coast : bool
+            True to hold, False to run. C: nonzero or 0.
+
+        Examples
+        --------
+        >>> import numpy as np
+        >>> from doppler.track import CarrierNda
+        >>> x = np.exp(2j * np.pi * 0.01 * np.arange(4000)).astype(np.complex64)
+        >>> rng = np.random.default_rng(1)
+        >>> noise = rng.standard_normal(4000).astype(np.complex64)
+        >>> loop = CarrierNda(bn=0.01, sps=8, n=4, m=2)
+        >>> _ = loop.steps(x)
+        >>> loop.locked, round(loop.norm_freq, 4)
+        (True, 0.01)
+        >>> loop.hold_here()                    # on the signal: mark it
+        >>> good = loop.norm_freq
+        >>> _ = loop.steps(noise)               # it is gone, and the loop walks
+        >>> loop.norm_freq == good
+        False
+        >>> loop.set_coast(True)
+        >>> _ = loop.steps(noise)               # held: no walk
+        >>> loop.norm_freq == good, loop.locked
+        (True, False)
+        >>> loop.set_coast(False)               # it is back
 
         """
 
@@ -4679,7 +4889,7 @@ class CarrierNda:
     @property
     def lock(self) -> float:
         """Lock-signal EMA: Re((z/|z|)^M) smoothed per sample by
-        CARRIER_NDA_LOCK_ALPHA.
+        DP_CARRIER_NDA_LOCK_ALPHA.
         """
 
     @property
@@ -4710,6 +4920,10 @@ class CarrierNda:
     @property
     def block_thresh(self) -> float:
         """The block lock's threshold on R (0 when the EMA decides)."""
+
+    @property
+    def lock_interval(self) -> float:
+        """Samples between two decisions of the block lock."""
 
     @property
     def m(self) -> int:
@@ -4892,6 +5106,16 @@ class MpskReceiver:
         power of two >= 2, bn >= 0 and zeta > 0 both finite, whose loop gains
         come out finite, 0 < bn_agc_ratio < 1)``.
 
+    Notes
+    -----
+    **Zero means derive**, for `m_out`, `zeta`, `lock_thresh`, `num_phases` and
+    `bn_agc_ratio` (gh-644). Every one of those validators previously REJECTED
+    zero, so no working call site can be relying on it, which is what makes the
+    derivation additive rather than a break. The derivation runs BEFORE the
+    validation, so a derived answer faces the same guards a supplied one does.
+    Each is reported back by a getter — without that, `0` would be an
+    instruction whose result nobody can see. See docs/design/mpsk.md §8.1.
+
     Examples
     --------
     Create with defaults:
@@ -4941,7 +5165,7 @@ class MpskReceiver:
         normalises by its own construct-time slope, so it reads a level error
         as a loop-gain error (A^2 Gardner, A DTTL) with no other reference to
         catch it. This receiver also makes the AGC the slowest of its three
-        loops by construction -- mpsk_rx_agc_bn() derives its bandwidth as a
+        loops by construction -- dp_mpsk_rx_agc_bn() derives its bandwidth as a
         fraction of the slowest loop it feeds, and bn_agc_ratio is validated to
         (0, 1) -- but that is a choice of THIS composition, and slowest does
         not by itself mean longest: settling is set by the bandwidth AND by how
@@ -4978,13 +5202,13 @@ class MpskReceiver:
         The two AGC probes are NOT at the symbol rate the other thirteen are.
         That AGC sits pre-terminal in the cascade (RateConverter's tap, ahead
         of the stage the timing loop steers) and emits once per gain-update
-        event, i.e. every AGC_DECIM_DEFAULT samples of that fixed-rate stream
-        -- so it reports on a grid that depends on the planned cascade, not on
-        recovered symbols, and a run yields a different number of AGC records
-        than carrier records. Compare the two by TIME, never by record index.
-        This is deliberate: the AGC's bandwidth is quoted in the pre-terminal
-        stream's units precisely so it is not coupled to the loop that is
-        stretching the symbol grid (see dp_RateConverter_enable_agc()).
+        event, i.e. every DP_AGC_DECIM_DEFAULT samples of that fixed-rate
+        stream -- so it reports on a grid that depends on the planned cascade,
+        not on recovered symbols, and a run yields a different number of AGC
+        records than carrier records. Compare the two by TIME, never by record
+        index. This is deliberate: the AGC's bandwidth is quoted in the
+        pre-terminal stream's units precisely so it is not coupled to the loop
+        that is stretching the symbol grid (see dp_RateConverter_enable_agc()).
 
         Examples
         --------
@@ -5446,6 +5670,33 @@ class MpskReceiver:
 class BpskReceiver:
     """A BPSK receiver stated in the units a caller actually holds: Hz.
 
+    Same core, same loops, same methods — this differs from
+    dp_mpsk_receiver_create() only in what it ASKS FOR, and that is the point.
+    A caller with a capture holds a sample rate, a symbol rate and a carrier
+    frequency, all in Hz. They do not hold `sps`: that is `fs / Rs`, a ratio
+    this library computes for its own use in selecting a cascade and in costing
+    it. Requiring it makes the caller derive an internal quantity, and then it
+    spreads — because `sps` is in the constructor, `init_norm_freq` has to be
+    cycles per SAMPLE, so stating a carrier offset needs `sps` and `fs` both,
+    while the loop bandwidth on the next line is normalised to the SYMBOL rate.
+    One constructor, two normalisations, and the conversion between them is the
+    caller's problem.
+
+    So the conversion happens here, once: `sps = sample_rate_hz /
+    symbol_rate_hz` and the LO centre is `carrier_freq_hz / sample_rate_hz`.
+    Nothing on this signature is normalised to anything.
+
+    **`m` is absent because the type says it.** That is the cheapest parameter
+    to remove and the easiest to miss: a fact carried by the class name is not
+    a parameter on that class.
+
+    Every argument this does not take is a derive-request in the delegate below
+    — `m_out`, `zeta`, `lock_thresh`, `num_phases`, `bn_agc_ratio` all ask
+    create() for the derived answer, and the NDA tap is the one measured to
+    work at every battery point. They are absent because nobody has a use for
+    them here, not because they are unavailable: `MpskReceiver` still takes
+    every one.
+
     Parameters
     ----------
     sample_rate_hz : float
@@ -5541,7 +5792,7 @@ class BpskReceiver:
         normalises by its own construct-time slope, so it reads a level error
         as a loop-gain error (A^2 Gardner, A DTTL) with no other reference to
         catch it. This receiver also makes the AGC the slowest of its three
-        loops by construction -- mpsk_rx_agc_bn() derives its bandwidth as a
+        loops by construction -- dp_mpsk_rx_agc_bn() derives its bandwidth as a
         fraction of the slowest loop it feeds, and bn_agc_ratio is validated to
         (0, 1) -- but that is a choice of THIS composition, and slowest does
         not by itself mean longest: settling is set by the bandwidth AND by how
@@ -5578,13 +5829,13 @@ class BpskReceiver:
         The two AGC probes are NOT at the symbol rate the other thirteen are.
         That AGC sits pre-terminal in the cascade (RateConverter's tap, ahead
         of the stage the timing loop steers) and emits once per gain-update
-        event, i.e. every AGC_DECIM_DEFAULT samples of that fixed-rate stream
-        -- so it reports on a grid that depends on the planned cascade, not on
-        recovered symbols, and a run yields a different number of AGC records
-        than carrier records. Compare the two by TIME, never by record index.
-        This is deliberate: the AGC's bandwidth is quoted in the pre-terminal
-        stream's units precisely so it is not coupled to the loop that is
-        stretching the symbol grid (see dp_RateConverter_enable_agc()).
+        event, i.e. every DP_AGC_DECIM_DEFAULT samples of that fixed-rate
+        stream -- so it reports on a grid that depends on the planned cascade,
+        not on recovered symbols, and a run yields a different number of AGC
+        records than carrier records. Compare the two by TIME, never by record
+        index. This is deliberate: the AGC's bandwidth is quoted in the
+        pre-terminal stream's units precisely so it is not coupled to the loop
+        that is stretching the symbol grid (see dp_RateConverter_enable_agc()).
 
         Examples
         --------
@@ -6056,6 +6307,18 @@ class MpskReceiverR:
     reaching `m_out`, and `init_norm_freq` is the real IF CENTRE rather than a
     baseband residual.
 
+    The real-input face. **Every parameter means what it means on
+    dp_mpsk_receiver_create()** — same names, same order, same types, same
+    derivations, the same "zero means derive" rule — because this is the same
+    object and not a twin of it. Only the three rate conventions in this file's
+    header block differ, and each is named against the parameter it touches
+    below.
+
+    A real-valued IF is the usual output of a single-ended ADC, so this is the
+    face that takes a digitiser's samples directly. Everything downstream —
+    symbols, bits, telemetry, serialization — is one implementation shared with
+    the complex face.
+
     Parameters
     ----------
     m : int, default 4
@@ -6214,7 +6477,7 @@ class MpskReceiverR:
         normalises by its own construct-time slope, so it reads a level error
         as a loop-gain error (A^2 Gardner, A DTTL) with no other reference to
         catch it. This receiver also makes the AGC the slowest of its three
-        loops by construction -- mpsk_rx_agc_bn() derives its bandwidth as a
+        loops by construction -- dp_mpsk_rx_agc_bn() derives its bandwidth as a
         fraction of the slowest loop it feeds, and bn_agc_ratio is validated to
         (0, 1) -- but that is a choice of THIS composition, and slowest does
         not by itself mean longest: settling is set by the bandwidth AND by how
@@ -6251,13 +6514,13 @@ class MpskReceiverR:
         The two AGC probes are NOT at the symbol rate the other thirteen are.
         That AGC sits pre-terminal in the cascade (RateConverter's tap, ahead
         of the stage the timing loop steers) and emits once per gain-update
-        event, i.e. every AGC_DECIM_DEFAULT samples of that fixed-rate stream
-        -- so it reports on a grid that depends on the planned cascade, not on
-        recovered symbols, and a run yields a different number of AGC records
-        than carrier records. Compare the two by TIME, never by record index.
-        This is deliberate: the AGC's bandwidth is quoted in the pre-terminal
-        stream's units precisely so it is not coupled to the loop that is
-        stretching the symbol grid (see dp_RateConverter_enable_agc()).
+        event, i.e. every DP_AGC_DECIM_DEFAULT samples of that fixed-rate
+        stream -- so it reports on a grid that depends on the planned cascade,
+        not on recovered symbols, and a run yields a different number of AGC
+        records than carrier records. Compare the two by TIME, never by record
+        index. This is deliberate: the AGC's bandwidth is quoted in the
+        pre-terminal stream's units precisely so it is not coupled to the loop
+        that is stretching the symbol grid (see dp_RateConverter_enable_agc()).
 
         Examples
         --------

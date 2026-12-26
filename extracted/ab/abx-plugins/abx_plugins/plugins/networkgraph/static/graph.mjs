@@ -1,10 +1,22 @@
 "use strict";
+// A srcdoc iframe can follow the OS instead of the embedding admin's
+// explicit theme. Keep canvas labels in sync without resetting the graph.
+const adminRoot = parent.document.documentElement;
+function applyTheme() {
+  document.documentElement.style.colorScheme = adminRoot.dataset.theme === "dark" ? "dark" : "light";
+  if (layout) paint();
+}
+const themeObserver = new MutationObserver(applyTheme);
+applyTheme();
+themeObserver.observe(adminRoot, { attributes: true, attributeFilter: ["data-theme"] });
+window.addEventListener("pagehide", (event) => {
+  // A cached page still needs its observer when restored with Back.
+  if (!event.persisted) themeObserver.disconnect();
+});
 // The enclosing viewer supplies the list URL, including the active folder and
 // search. Every page, file lookup and drill-down uses that same selection.
 const { searchUrl, snapshot } = $("networkgraph-ui").dataset;
-const filteredList =
-  searchUrl &&
-  [...new URL(searchUrl, document.baseURI).searchParams.keys()].some((k) => !["view", "p", "o"].includes(k));
+const listParams = new URL(searchUrl || document.baseURI, document.baseURI).searchParams;
 async function readGraph(scan, params = {}) {
   const url = new URL("data/", document.baseURI);
   url.searchParams.set("scan", scan);
@@ -40,6 +52,11 @@ function address(raw) {
   u.password = "";
   return u;
 }
+// A grouped domain can contain several sites. Ask the shared favicon
+// provider for the capture's own host without splitting graph membership.
+function iconDomain(i) {
+  return actualHosts[i] ? hostId(actualHosts[i]) : rows[i][1];
+}
 function addRecords(records) {
   for (const record of records) {
     if (byID.has(record.id)) continue;
@@ -48,10 +65,10 @@ function addRecords(records) {
     const d = hostId(record.domain || u?.hostname || "(no domain)");
     const i = rows.length;
     byID.set(record.id, i);
-    if (record.favicon) addIcon(d, record.favicon);
     all.push(i);
     rows.push([record.id, d, -1, record.size, record.status, record.title, record.date, u?.pathname || ""]);
     actualHosts[i] = u?.host;
+    if (record.favicon) addIcon(iconDomain(i), record.favicon);
     urlGroup[i] = key;
     parents[i] = record.parent;
     if (record.indexed) pendingSources.add(i);
@@ -140,20 +157,20 @@ let finished = false,
 const requests = new Map(),
   opened = new Set(),
   resolved = new Set();
-async function readSources(batch, resolve = false) {
+const checkedHTML = new Set();
+async function readSources(batch, resolve = false, html = false) {
   const { sources, records, unavailable } = await readGraph("references", {
     id: batch.map((i) => rows[i][0]),
     resolve: resolve ? "1" : "",
+    html: html ? "1" : "",
   });
-  if (records.length) {
-    addRecords(records);
-    indexCatalog();
-    scope = scopeOf();
-  }
+  let reindex = !!records.length;
+  if (reindex) addRecords(records);
   for (const [id, targets] of Object.entries(sources)) {
     const i = byID.get(id);
-    if (scanned.has(i) && !resolve) continue;
-    const replacing = scanned.has(i);
+    if (scanned.has(i) && !resolve && (!html || checkedHTML.has(i))) continue;
+    if (html) checkedHTML.add(i);
+    if (scanned.has(i)) reindex = true;
     // On a large overview one vote per external domain is sufficient.
     // Keep exact targets in the collection for backlink and redirect matching.
     // Opening a source reads its complete set of unarchived URLs on demand.
@@ -165,7 +182,7 @@ async function readSources(batch, resolve = false) {
       if (!u || u.href === urlGroup[i]) continue;
       const d = hostId(domain || u.hostname);
       if (compact && !counts.has(d) && !aliases[u.href]) {
-        if (external.has(d) || method !== "parse_dom_outlinks") continue;
+        if (external.has(d) || !pageLink(method)) continue;
         external.add(d);
       }
       items.push([d, u.host, u.pathname, -1, false, method, u.href]);
@@ -175,17 +192,20 @@ async function readSources(batch, resolve = false) {
     if (resolve) resolved.add(i);
     scanned.add(i);
     pendingSources.delete(i);
-    if (replacing) indexCatalog();
-    else indexLinks(i);
+    if (!reindex) indexLinks(i);
   }
-  if (scope) scope.dirty = true;
+  // Replacing several partial URL lists only needs one reverse-index pass.
+  if (reindex) {
+    indexCatalog();
+    scope = scopeOf();
+  } else if (scope) scope.dirty = true;
 }
 async function loadLinks(i) {
-  if (scanned.has(i) && (catalogDone || resolved.has(i))) return;
+  if (scanned.has(i) && (catalogDone || resolved.has(i)) && (checkedHTML.has(i) || rowsFor(i).some(domLink))) return;
   if (!requests.has(i))
     requests.set(
       i,
-      readSources([i], !catalogDone).finally(() => requests.delete(i))
+      readSources([i], !catalogDone, true).finally(() => requests.delete(i))
     );
   await requests.get(i);
 }
@@ -205,25 +225,12 @@ async function openSnapshot(i) {
   await loadRoot(rows[i][0]);
   await loadLinks(i);
 }
-function refreshGraph() {
-  if (!scope || reading || dragging || dialog.open || paused) return;
-  if (focus >= 0) {
-    if (discovery) discovery.done = finished;
-    if (scope.dirty) scope = scopeOf();
-    if (!cachedLinks) {
-      draw();
-      return;
-    }
-    cachedLinks = directLinks(focus);
-    if (!options().has("relation") && !branch && !discovery?.hadLinks && cachedLinks.some((e) => e.kind === "links")) {
-      relation = "links";
-      showAux = false;
-      discovery.hadLinks = true;
-    }
-    draw();
-  } else if (domainView && !domainView.cluster && !anim) {
-    refreshDomain(domainView);
-  } else if (
+function canRefreshMap() {
+  return (
+    !reading &&
+    !dragging &&
+    !dialog.open &&
+    !paused &&
     !domainView &&
     !openingDomain &&
     !anim &&
@@ -233,8 +240,67 @@ function refreshGraph() {
     !pins().size &&
     clusterIndex == null &&
     !layout?.graph?.hot
-  ) {
-    render();
+  );
+}
+function refreshGraph(refit = false) {
+  if (!scope || reading || dragging || dialog.open || paused) return;
+  if (focus >= 0) {
+    if (discovery) discovery.done = finished;
+    if (scope.dirty) scope = scopeOf();
+    if (!cachedLinks) {
+      draw();
+      return;
+    }
+    const next = directLinks(focus);
+    // An unrelated scan batch must not detach the currently inspected
+    // arrow. Repaint when its links or their archive status actually change.
+    if (
+      !finished &&
+      cachedLinks.length === next.length &&
+      next.every((e, i) => {
+        const old = cachedLinks[i];
+        return e.s === old.s && e.t === old.t && e.u === old.u && e.status === old.status && e.u?.[7] === old.u?.[7];
+      })
+    )
+      return;
+    cachedLinks = next;
+    if (!branch && !discovery?.hadLinks && cachedLinks.some((e) => e.kind === "links" && !background(e.u))) {
+      relation = "links";
+      showAux = false;
+      discovery.hadLinks = true;
+    }
+    draw();
+  } else if (domainView && !openingDomain && !anim) {
+    refreshDomain(domainView).catch(reportReadError);
+  } else if (canRefreshMap()) {
+    const scene = layout;
+    if (scene?.refreshing || scene?.arranging) return;
+    if (scope.dirty) scope = scopeOf();
+    // Page links can first become available after the initial crawl map.
+    if (scene?.graph) {
+      // Repartitioning even occasionally can move a pointer target across
+      // the screen. Keep the fitted nodes and their hit boxes until Fit or
+      // navigation. New evidence still updates arrows and incident counts.
+      const records = scope.combined;
+      const graph = scene.graph;
+      if (refit && (graph.changed || records !== graph.records)) {
+        // Fit explicitly opts into the latest partition. Keep the current
+        // scene interactive until the worker has a complete replacement.
+        scene.refreshing = true;
+        overview(true)
+          .catch(reportReadError)
+          .finally(() => (scene.refreshing = false));
+        return;
+      }
+      if (records === graph.records) return;
+      graph.records = records;
+      graph.changed = true;
+      connectDomains(graph.nodes, domainEdges(records));
+      graph.pairs = records.size;
+      paintGraph(graph, true);
+    } else if (scope.total) {
+      render();
+    }
   }
 }
 async function continueScan() {
@@ -267,19 +333,6 @@ function morePages() {
       .finally(() => (catalogRequest = null));
   return catalogRequest;
 }
-let connectedPages;
-async function loadConnected() {
-  // Keyset through connected endpoints only. A selection with a million
-  // independent captures needs no million-node partition or force simulation.
-  let after;
-  do {
-    const page = await readGraph("catalog", { connected: 1, after });
-    addRecords(page.records);
-    after = page.cursor;
-  } while (after);
-  indexCatalog();
-  scope = scopeOf();
-}
 function domainPage(d, more = false) {
   if (!counts.has(d) || (!more && domainCursors.has(d))) return;
   if (loadingDomains.has(d)) return loadingDomains.get(d);
@@ -301,7 +354,7 @@ async function expandDomain(d, ticket, selected) {
   const active = () => ticket === requestNumber && domainView?.d === d;
   const ids = scope.byHost.get(d) || [];
   if (!summaryData || !ids.length || !active()) return;
-  const batch = summaryData.batch;
+  const batch = Math.min(8, summaryData.batch);
   const roots = new Map();
   if (selected != null) roots.set(selected, selected);
   for (const i of ids) {
@@ -317,26 +370,34 @@ async function expandDomain(d, ticket, selected) {
     await Promise.all(targets.slice(n, n + 2).map((i) => loadRoot(rows[i][0])));
     if (active()) await refreshDomain(domainView);
   }
-  if (view === "crawl" || !active()) return;
+  if (!active()) return;
   // One representative per URL first. Bound interactive reads even for
   // very large sites; the ongoing scan supplies the remaining references.
   const sources = new Set();
   for (const p of domainView.pages.values()) {
-    const i = p.list.find((i) => pendingSources.has(i) && !requests.has(i));
+    if (p.list.some((i) => rowsFor(i).some(domLink))) continue;
+    const i =
+      p.list.find((i) => pendingSources.has(i) && !requests.has(i)) ??
+      p.list.find((i) => stored(i) && !requests.has(i) && !checkedHTML.has(i));
     if (i != null) sources.add(i);
     if (sources.size >= batch * 3) break;
   }
   const queue = [...sources];
   for (let n = 0; active() && n < queue.length; n += batch) {
-    const chunk = queue.slice(n, n + batch).filter((i) => !scanned.has(i) && !requests.has(i));
+    const chunk = queue
+      .slice(n, n + batch)
+      .filter((i) => !checkedHTML.has(i) && !requests.has(i) && !rowsFor(i).some(domLink));
     if (!chunk.length) continue;
-    await readSources(chunk);
+    await readSources(chunk, false, true);
     if (active()) await refreshDomain(domainView);
   }
 }
 const triedIcons = new Set();
 let iconTimer;
 function addIcon(d, src) {
+  // On older replay subdomains this path serves ArchiveBox's own icon,
+  // which would otherwise pass image decoding and mask the site icon.
+  if (new URL(src, document.baseURI).pathname === "/favicon.ico") return;
   const urls = (icons[d] ??= []);
   if (iconVisibility.get(src) === false || urls.includes(src)) return;
   if (urls.length === 4) {
@@ -345,6 +406,8 @@ function addIcon(d, src) {
     urls.splice(failed, 1);
   }
   urls.push(src);
+  // A later catalog page may be the first usable capture of a domain.
+  if (triedIcons.has(d)) queueIcons();
 }
 // Defer until the current paint has attached its badges. Reading the current
 // DOM also skips nodes discarded during a pan and covers snapshot links,
@@ -355,21 +418,31 @@ function queueIcons() {
     const domains = [];
     for (const badge of document.querySelectorAll(".favicon[data-domain]")) {
       const d = Number(badge.dataset.domain);
-      if (badge.firstElementChild || triedIcons.has(d) || !hosts[d] || hosts[d] === "(no domain)") continue;
+      if (badge.firstElementChild || !hosts[d] || hosts[d] === "(no domain)") continue;
+      if (triedIcons.has(d)) {
+        loadIcon(badge);
+        continue;
+      }
       triedIcons.add(d);
       domains.push(hosts[d]);
-      if (domains.length === 30) break;
+      if (domains.length === 60) break;
     }
     if (!domains.length) {
       iconTimer = null;
       return;
     }
     try {
-      const result = await readGraph("icons", { domain: domains });
-      for (const [name, urls] of Object.entries(result)) for (const src of urls) addIcon(hostIndex.get(name), src);
-      for (const badge of document.querySelectorAll(".favicon[data-domain]")) loadIcon(badge);
-    } catch {
-      // The initial remains visible if archived icons are unavailable.
+      // A slow lookup on a large site should not hold up every other
+      // visible badge. Keep each request within the host's 30-domain limit.
+      const batches = [domains.slice(0, 30), domains.slice(30)].filter((batch) => batch.length);
+      await Promise.allSettled(
+        batches.map(async (domain) => {
+          const result = await readGraph("icons", { domain, fallbacks: "0" });
+          for (const [name, urls] of Object.entries(result))
+            for (const src of [].concat(urls)) addIcon(hostIndex.get(name), src);
+          for (const badge of document.querySelectorAll(".favicon[data-domain]")) loadIcon(badge);
+        })
+      );
     } finally {
       iconTimer = null;
       queueIcons();
@@ -420,7 +493,7 @@ async function load() {
     }
   } while (after);
   finished = true;
-  if (focus >= 0 || scope.dirty) refreshGraph();
+  refreshGraph();
 }
 load().catch((error) => {
   if (main.hidden) $("loading").textContent = error.message;

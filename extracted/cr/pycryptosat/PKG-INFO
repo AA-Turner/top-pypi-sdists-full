@@ -1,6 +1,6 @@
 Metadata-Version: 2.2
 Name: pycryptosat
-Version: 5.19.0
+Version: 5.20.0
 Summary: Bindings to CryptoMiniSat, an advanced SAT solver
 Keywords: sat,cryptography
 Author-Email: Mate Soos <soos.mate@gmail.com>

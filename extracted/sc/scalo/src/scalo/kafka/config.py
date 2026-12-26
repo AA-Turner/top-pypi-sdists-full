@@ -18,21 +18,17 @@ Supports loading configuration from common file formats:
 - .ini - INI format with [kafka] section
 """
 
-import contextlib
 import json
 import os
-import re
-import ssl
-import sys
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Literal
 
 from scalo._ini import read_ini
-from scalo.crypto import CryptoProfile, ExceptionAxis, TlsException, TlsExceptionError, exception_from_config
+from scalo.crypto import CryptoProfile, ExceptionAxis, TlsException, TlsExceptionError
+from scalo.crypto.client_tls import ClientTls, UnreadableCaError
 from scalo.crypto.exception import widen
-from scalo.crypto.profile import check_cascade
 from scalo.kafka.openssl_floor import Floor
 from scalo.logger.filters import is_credential_name
 
@@ -142,19 +138,12 @@ def _idempotence_refused(config: dict[str, Any]) -> bool:
 # The protocols that run TLS, as librdkafka names them in any letter case.
 _TLS_PROTOCOLS = ("ssl", "sasl_ssl")
 
-_TRUST_CHOICES = ("native", "platform", "bundle")
-
-_TLS_FIELDS = (
-    "profile",
-    "trust",
-    "ca_paths",
-    "client_cert_path",
-    "client_key_path",
-    "pin_sha256",
-    "server_name",
-    "key_share",
-    "exception",
-)
+# Why a Kafka client takes none of these ``tls`` keys.
+_REFUSED_TLS_FIELDS = {
+    "pin_sha256": "librdkafka checks the broker's chain and name, not a key pin",
+    "server_name": "librdkafka checks each broker's own name",
+    "key_share": "librdkafka sends its OpenSSL's own key share",
+}
 
 # The librdkafka keys that set a TLS list, and the exception axis that widens each instead.
 _TLS_LIST_KEYS = (
@@ -211,41 +200,13 @@ def librdkafka_tls_settings(profile: CryptoProfile, exception: TlsException | No
     return settings
 
 
-# Keys scalo-rs's ClientTlsConfig removed, and the key each became.
-_REMOVED_TLS_FIELDS = {
-    "ca_path": "ca_paths, one path or a list",
-    "native_roots": "trust: native, or trust: bundle to leave the OS store out",
-    "extra_roots": "ca_paths",
-    "exclusive": "trust: bundle",
-    "domain": "server_name",
-    "client_cert": "client_cert_path",
-    "client_key": "client_key_path",
-}
-
-
 @dataclass(frozen=True, slots=True)
-class KafkaTls:
-    """The ``tls`` section of a Kafka config, scalo-rs's ``ClientTlsConfig`` as librdkafka can honour it.
+class KafkaTls(ClientTls):
+    """The ``tls`` section of a Kafka config, as librdkafka can honour it.
 
     It sits under ``tls`` in the config dict a client takes, or under ``kafka.tls`` in the config
-    cascade when the dict has none.
-
-    Attributes:
-        profile: The TLS profile, ``cnsa2`` by default.
-        trust: ``native`` (default) trusts the OS store and ``ca_paths``, ``bundle`` trusts
-            ``ca_paths`` alone, and ``platform`` is Windows' own store.
-        ca_paths: CA PEM files, one path or a list.
-        client_cert_path: Client certificate PEM for mutual TLS, with ``client_key_path``.
-        client_key_path: Client private key PEM for mutual TLS, with ``client_cert_path``.
-        exception: What the brokers need beyond the profile: groups, signatures and TLS 1.2 suites.
+    cascade when the dict has none. The exception takes groups, signatures and TLS 1.2 suites.
     """
-
-    profile: CryptoProfile = CryptoProfile.DEFAULT
-    trust: str = "native"
-    ca_paths: tuple[str, ...] = ()
-    client_cert_path: str | None = None
-    client_key_path: str | None = None
-    exception: TlsException | None = None
 
     @property
     def tls12_exception(self) -> str | None:
@@ -255,74 +216,23 @@ class KafkaTls:
         return self.exception.name
 
     @classmethod
-    def from_mapping(cls, raw: Mapping[str, Any]) -> KafkaTls:
+    def from_mapping(cls, raw: Any) -> KafkaTls:
         """Read a ``tls`` section, refusing what librdkafka can't honour as scalo-rs does.
 
         Raises:
-            ValueError: A removed or unknown key, an unknown profile or trust, a pin, a
-                ``server_name``, a classical ``key_share``, ``platform`` off Windows or beside CA
-                files, ``bundle`` with no CA file, half a client identity, a malformed
-                ``tls.profiles`` cascade section, or an exception librdkafka can't take.
+            ValueError: The refusals of :meth:`~scalo.crypto.client_tls.ClientTls.read`, a
+                client-only profile, or an exception librdkafka can't take.
         """
-        fields = {str(key).lower(): value for key, value in raw.items()}
-        for key in fields:
-            if key in _REMOVED_TLS_FIELDS:
-                raise ValueError(f"kafka: tls: `{key}` is removed: set {_REMOVED_TLS_FIELDS[key]} (docs/migrations.md)")
-            if key not in _TLS_FIELDS:
-                raise ValueError(f"kafka: tls: unknown field `{key}`, expected one of {', '.join(_TLS_FIELDS)}")
-        if fields.get("pin_sha256"):
-            raise ValueError(
-                "kafka: tls.pin_sha256 is not taken: librdkafka checks the broker's chain and name, not a key pin"
-            )
-        if fields.get("server_name") is not None:
-            raise ValueError("kafka: tls.server_name is not taken: librdkafka checks each broker's own name")
-        key_share = str(fields.get("key_share", "profile"))
-        if key_share == "classical":
-            raise ValueError(
-                "kafka: tls.key_share classical is not taken: librdkafka sends its OpenSSL's own key share"
-            )
-        if key_share != "profile":
-            raise ValueError(f"kafka: tls.key_share: unknown `{key_share}`, expected profile or classical")
+        tls = cls.read(raw, "kafka", refused=_REFUSED_TLS_FIELDS)
         try:
-            profile = CryptoProfile(fields.get("profile", CryptoProfile.DEFAULT.value)).for_server()
+            tls.profile.for_server()
         except ValueError as e:
             raise ValueError(f"kafka: tls.profile: {e}") from e
-        trust = str(fields.get("trust", "native"))
-        if trust not in _TRUST_CHOICES:
-            raise ValueError(f"kafka: tls.trust: unknown `{trust}`, expected native, platform or bundle")
-        raw_paths = fields.get("ca_paths", ())
-        ca_paths = (str(raw_paths),) if isinstance(raw_paths, str | os.PathLike) else tuple(map(str, raw_paths))
-        if trust == "platform" and sys.platform != "win32":
-            raise ValueError(
-                "kafka: tls.trust platform is Windows only for Kafka: use native, which reads the OS store, or bundle"
-            )
-        if trust == "platform" and ca_paths:
-            raise ValueError(
-                "kafka: tls.trust platform reads the Windows certificate store alone and takes no ca_paths: "
-                "use native for the store and the files"
-            )
-        if trust == "bundle" and not ca_paths:
-            raise ValueError("kafka: tls.trust bundle needs a CA file in ca_paths")
-        cert, key = fields.get("client_cert_path"), fields.get("client_key_path")
-        if (cert is None) != (key is None):
-            raise ValueError("kafka: tls: mutual TLS needs both client_cert_path and client_key_path")
         try:
-            check_cascade()
-        except ValueError as e:
-            raise ValueError(f"kafka: {e}") from e
-        try:
-            exception = exception_from_config(fields.get("exception"))
-            librdkafka_tls_settings(profile, exception)
+            librdkafka_tls_settings(tls.profile, tls.exception)
         except ValueError as e:
             raise ValueError(f"kafka: tls: {e}") from e
-        return cls(
-            profile=profile,
-            trust=trust,
-            ca_paths=ca_paths,
-            client_cert_path=None if cert is None else str(cert),
-            client_key_path=None if key is None else str(key),
-            exception=exception,
-        )
+        return tls
 
     def librdkafka_properties(self, security_protocol: Any) -> dict[str, str]:
         """Return the librdkafka properties this section sets, the profile's lists only when the protocol runs TLS.
@@ -336,8 +246,8 @@ class KafkaTls:
                 properties["ssl.ca.location"] = self.ca_paths[0]
             else:
                 try:
-                    properties["ssl.ca.pem"] = _ca_pem(self.trust == "native", self.ca_paths)
-                except _UnreadableCaError as e:
+                    properties["ssl.ca.pem"] = self.ca_pem()
+                except UnreadableCaError as e:
                     properties["ssl.ca.location"] = e.path
         if self.client_cert_path is not None and self.client_key_path is not None:
             properties["ssl.certificate.location"] = self.client_cert_path
@@ -347,53 +257,6 @@ class KafkaTls:
             if self.exception is not None:
                 widen(self.profile, self.exception).log_once("kafka")
         return properties
-
-
-class _UnreadableCaError(Exception):
-    """A CA file in ``ca_paths`` that can't be read."""
-
-    def __init__(self, path: str) -> None:
-        self.path = path
-        super().__init__(path)
-
-
-# The names OpenSSL looks CAs up by in a directory: the subject's hash, then a counter.
-_HASHED_CA_NAME = re.compile(r"[0-9a-f]{8}\.[0-9]+")
-
-
-def _os_ca_certs() -> list[bytes]:
-    """Return the OS root store's CAs, in DER.
-
-    OpenSSL reads a CA directory during a handshake, so ``get_ca_certs`` leaves its files out until
-    they are loaded here. uv's Python has the directory alone on Debian and Ubuntu.
-    """
-    context = ssl.create_default_context()
-    defaults = ssl.get_default_verify_paths()
-    directories = os.environ.get(defaults.openssl_capath_env) or defaults.openssl_capath
-    for directory in filter(None, directories.split(os.pathsep)):
-        with contextlib.suppress(OSError):
-            for path in sorted(Path(directory).iterdir()):
-                if _HASHED_CA_NAME.fullmatch(path.name):
-                    with contextlib.suppress(OSError):
-                        context.load_verify_locations(cafile=path)
-    return context.get_ca_certs(binary_form=True)
-
-
-def _ca_pem(with_os: bool, paths: tuple[str, ...]) -> str:
-    """Return the CA files at ``paths``, after the OS root store when ``with_os``, as one PEM string.
-
-    Raises:
-        _UnreadableCaError: A file can't be read.
-    """
-    parts: list[str] = []
-    if with_os:
-        parts.extend(ssl.DER_cert_to_PEM_cert(der) for der in _os_ca_certs())
-    for path in paths:
-        try:
-            parts.append(Path(path).read_text(encoding="utf-8") + "\n")
-        except OSError, UnicodeDecodeError:
-            raise _UnreadableCaError(path) from None
-    return "".join(parts)
 
 
 def _runs_tls(security_protocol: Any) -> bool:
@@ -408,14 +271,12 @@ def _tls_section(user_config: Mapping[str, Any]) -> KafkaTls:
         ValueError: The section is malformed (see :meth:`KafkaTls.from_mapping`).
     """
     raw = user_config.get("tls")
+    if raw is None and isinstance(user_config, MergedConfig):
+        return user_config.tls
     if raw is None:
         from scalo.config import settings
 
         raw = settings.get("kafka.tls", None)
-    if raw is None:
-        return KafkaTls.from_mapping({})
-    if not isinstance(raw, Mapping):
-        raise ValueError("kafka: tls is not a mapping")
     return KafkaTls.from_mapping(raw)
 
 
@@ -433,22 +294,24 @@ def _default_ca_location() -> str:
 
 
 class MergedConfig(dict[str, Any]):
-    """A merged librdkafka config, holding the TLS floor its client needs.
+    """A merged librdkafka config, holding the TLS section and floor its client needs.
 
     Attributes:
+        tls: The section the merge applied, which a second merge applies again.
         tls_floor: The floor :func:`scalo.kafka.openssl_floor.build_client` sets before a client is
             built from this config, or None when it runs no TLS.
     """
 
-    __slots__ = ("tls_floor",)
+    __slots__ = ("tls", "tls_floor")
 
-    def __init__(self, items: Mapping[str, Any], tls_floor: Floor | None) -> None:
+    def __init__(self, items: Mapping[str, Any], tls: KafkaTls, tls_floor: Floor | None) -> None:
         super().__init__(items)
+        self.tls = tls
         self.tls_floor = tls_floor
 
     def copy(self) -> MergedConfig:
         """Return a shallow copy that keeps the TLS floor."""
-        return MergedConfig(self, self.tls_floor)
+        return MergedConfig(self, self.tls, self.tls_floor)
 
 
 def merge_config(
@@ -473,20 +336,22 @@ def merge_config(
 
     Raises:
         ValueError: The ``tls`` section is malformed, or the config or defaults set
-            ``ssl.cipher.suites``, ``ssl.curves.list`` or ``ssl.sigalgs.list``.
+            ``ssl.cipher.suites``, ``ssl.curves.list`` or ``ssl.sigalgs.list`` to anything
+            but what the section derives, which a config merged before holds.
     """
-    for layer in (user_config, defaults):
-        for key in layer:
-            axis = next((axis for name, axis in _TLS_LIST_KEYS if str(key).lower() == name), None)
-            if axis is not None:
-                raise ValueError(
-                    f"kafka: `{key}` sets a TLS list scalo derives from tls.profile: widen the profile with "
-                    f"tls.exception `{axis}` instead"
-                )
     raw_config = {key: value for key, value in user_config.items() if key != "tls"}
     protocol = raw_config.get("security.protocol", defaults.get("security.protocol"))
     section = _tls_section(user_config)
     tls_properties = section.librdkafka_properties(protocol)
+    for layer in (user_config, defaults):
+        for key, value in layer.items():
+            name = str(key).lower()
+            axis = dict(_TLS_LIST_KEYS).get(name)
+            if axis is not None and value != tls_properties.get(name):
+                raise ValueError(
+                    f"kafka: `{key}` sets a TLS list scalo derives from tls.profile: widen the profile with "
+                    f"tls.exception `{axis}` instead"
+                )
 
     # Start with defaults, then the tls section, then overlay user config
     merged = {**defaults, **tls_properties, **raw_config}
@@ -516,55 +381,7 @@ def merge_config(
     floor = None
     if runs_tls:
         floor = Floor(section.profile, section.tls12_exception)
-    return MergedConfig(merged, floor)
-
-
-# =============================================================================
-# Internal consumer group ids
-# =============================================================================
-
-# Anchors scalo's own group ids when a config names neither a group nor a client, as scalo-rs does.
-_DEFAULT_CLIENT_ID = "scalo"
-
-# Names the offset-query consumer in its derived group id, the same role scalo-rs's KafkaAdmin uses.
-_OFFSET_QUERY_GROUP_ROLE = "admin"
-
-
-def _internal_group_id(config: dict[str, Any], role: str) -> str:
-    """Return the group id for one of scalo's own consumers, ``role`` naming it.
-
-    librdkafka looks up the coordinator for a consumer's ``group.id`` as soon as it
-    connects, and a broker that grants groups by prefix refuses any group outside
-    the prefix. So the id is ``<group.id>-<role>``, falling back to
-    ``<client.id>-<role>`` and, with neither set, ``scalo-<role>``.
-
-    Args:
-        config: The caller's librdkafka config.
-        role: What the consumer is for, appended to the anchor.
-
-    Returns:
-        The derived group id, never empty.
-    """
-    anchor = config.get("group.id") or config.get("client.id") or _DEFAULT_CLIENT_ID
-    return f"{anchor}-{role}"
-
-
-def _offset_query_consumer_config(user_config: dict[str, Any]) -> dict[str, Any]:
-    """Build the config for a consumer that only reads watermarks and offsets.
-
-    The consumer inherits the caller's SASL/SSL settings, never subscribes, assigns
-    or commits, and takes a group id derived from ``user_config`` (see
-    ``_internal_group_id``).
-
-    Args:
-        user_config: The caller's librdkafka config; not modified.
-
-    Returns:
-        The caller's config over ``CONSUMER_DEFAULTS``, with the derived ``group.id``.
-    """
-    base_config = user_config.copy()
-    base_config["group.id"] = _internal_group_id(user_config, _OFFSET_QUERY_GROUP_ROLE)
-    return merge_config(base_config, CONSUMER_DEFAULTS)
+    return MergedConfig(merged, section, floor)
 
 
 def _topic_missing(metadata: Any, topic: str) -> bool:

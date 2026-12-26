@@ -1,6 +1,6 @@
 Metadata-Version: 2.5
 Name: probe-research
-Version: 0.991.0
+Version: 0.1006.0
 Summary: Probe: an agent-native Weights & Biases alternative for ML teams and their coding agents (SDK, CLI, hosted read-only MCP server).
 Project-URL: Homepage, https://www.useprobe.ai
 Project-URL: Documentation, https://docs.prbe.ai
@@ -36,7 +36,7 @@ Requires-Dist: anyio>=4.5; extra == 'all'
 Requires-Dist: cryptography>=3.4; extra == 'all'
 Requires-Dist: mcp<3,>=1.30; extra == 'all'
 Requires-Dist: pillow>=10.3; extra == 'all'
-Requires-Dist: probe-research-cli==0.991.0; extra == 'all'
+Requires-Dist: probe-research-cli==0.1006.0; extra == 'all'
 Requires-Dist: questionary<3,>=2.0; extra == 'all'
 Requires-Dist: tiktoken<0.15,>=0.8; extra == 'all'
 Requires-Dist: tomlkit>=0.12; extra == 'all'
@@ -45,13 +45,13 @@ Requires-Dist: zstandard>=0.23; extra == 'all'
 Provides-Extra: cli
 Requires-Dist: cryptography>=3.4; extra == 'cli'
 Requires-Dist: pillow>=10.3; extra == 'cli'
-Requires-Dist: probe-research-cli==0.991.0; extra == 'cli'
+Requires-Dist: probe-research-cli==0.1006.0; extra == 'cli'
 Requires-Dist: questionary<3,>=2.0; extra == 'cli'
 Requires-Dist: tomlkit>=0.12; extra == 'cli'
 Requires-Dist: typer<0.29,>=0.12; extra == 'cli'
 Requires-Dist: zstandard>=0.23; extra == 'cli'
 Provides-Extra: daemon
-Requires-Dist: probe-research-cli==0.991.0; extra == 'daemon'
+Requires-Dist: probe-research-cli==0.1006.0; extra == 'daemon'
 Requires-Dist: pydantic-ai-harness[skills]==0.59.0; extra == 'daemon'
 Requires-Dist: pydantic-ai-skills==2.0.0; extra == 'daemon'
 Requires-Dist: pydantic-ai-slim[mcp,openai]==2.59.0; extra == 'daemon'
@@ -76,7 +76,7 @@ Requires-Dist: safetensors>=0.4; extra == 'dev'
 Requires-Dist: zstandard>=0.23; extra == 'dev'
 Provides-Extra: harbor
 Requires-Dist: harbor<0.28,>=0.20; (python_version >= '3.12') and extra == 'harbor'
-Requires-Dist: probe-research-cli==0.991.0; extra == 'harbor'
+Requires-Dist: probe-research-cli==0.1006.0; extra == 'harbor'
 Requires-Dist: semver>=3.1.3; (python_version >= '3.12') and extra == 'harbor'
 Provides-Extra: huggingface
 Requires-Dist: transformers[torch]>=4.46; extra == 'huggingface'
@@ -159,12 +159,12 @@ documented in [src/probe/shared/harness/harnesses/codex/codex-integration.md](sr
 
 | Surface | SDK | CLI | Intended caller |
 |---|---|---|---|
-| Experiment upload | `Client.run`, `Run.log/span/log_artifact/snapshot/link/execute`, `Client.events`, `Client.promote` | `run`, `log`, `span`, `artifact`, `snapshot`, `link`, `exec`, `notes`, `promote` | Researchers, agents, notebooks, training/platform code |
+| Experiment upload | `Client.run`, `Run.log/span/log_artifact/snapshot/link/execute`, `Client.events`, `Client.promote` | `run`, `log`, `span`, `artifact`, `code save`, `run outside-ids`, `exec`, `notes`, `promote` | Researchers, agents, notebooks, training/platform code |
 | Ambient upload | `probe.init/log/log_hw/log_artifact/span/context/finish`, `probe.active_run` | n/a (a CLI call has no ambient run) | Training scripts, and library code with no handle to pass |
 | Session adapter | `Client.sessions.attach/checkpoint/detach` | `probe hook session ...` | **Future deterministic hooks/broker only** |
 | Artifact reuse check | `Client.list_anchored(Anchor.SHARED, prefix=…)` + `list_artifact_versions`, normally behind MCP | `probe artifact versions` | Agent through read-only MCP |
 | Passive ingestion | `Client.ingest` | No convenience command yet | Install-once platform integration |
-| Read plane | SDK reads used by `probe.mcp`; `Client.compare` for N-run analysis | `get`/`bundle` diagnostics | MCP for agents; CLI for humans/scripts |
+| Read plane | SDK reads used by `probe.mcp`; `Client.compare` for N-run analysis | `run get`/`run bundle` diagnostics | MCP for agents; CLI for humans/scripts |
 
 Session commands do not upload metrics or experiment outputs. They correlate a
 coding-agent session with a run and checkpoint redacted transcript metadata.
@@ -197,6 +197,9 @@ Use **Import existing work** in `probe wizard`, or run:
 probe backfill /path/to/work --project existing-project
 probe backfill --transcripts-only
 ```
+
+You approve the plan before anything is imported. With `--json`, or in a script where nobody can answer,
+`probe backfill` shows the plan and imports nothing; add `--yes` to import.
 
 In interactive onboarding, session and folder imports run in the background
 after approval. For folders, **Review the plan first** keeps scanning and reading
@@ -321,11 +324,11 @@ run = client.run(experiment="dockq-sweep")
 # home for work with none — better than an experiment named after your cwd:
 run = client.run(project="folding")
 
-# Omit `name` and the server names the run after its slug — or after the petname
-# short_id it mints when there is none — then replaces that with a generated title
-# once the run reaches a terminal status. A name you supply is yours and is never
-# overwritten. A slug that is a near-miss of an existing one is REFUSED, not
-# created: a warning is invisible from a training loop. Creation is SDK-only —
+# Omit `name` and the run shows its slug, or the petname the server mints when there
+# is none, until someone names it. A name you supply is yours and is never
+# overwritten. The CLI refuses to open a run with no `--name`. A slug that is a
+# near-miss of an existing one is REFUSED, not created: a warning is invisible from
+# a training loop. Creation is SDK-only —
 # `probe run start` never creates, because on the CLI the slug is hand-typed every
 # time, which is where typos come from.
 
@@ -382,12 +385,12 @@ report = client.check_run(run.id)
 
 Data writes are **fail-open** by default: on failure they spool to disk
 (`~/.local/state/probe/spool`) and return, never blocking the training loop. `run.finish()`
-(or `probe flush`) replays the spool. Appends and queue rewrites are fsync'd and
+(or `probe outbox drain`) replays the spool. Appends and queue rewrites are fsync'd and
 atomic. On rented compute, put the queue on durable storage with
 `PROBE_SPOOL_DIR=/shared/probe/spool` or `probe --spool-dir /shared/probe/spool …`.
 Pass `strict=True` to make a write raise.
 
-`run.snapshot()` / `probe snapshot RUN` records a run's code, packages and machine. The
+`run.snapshot()` / `probe code save RUN` records a run's code, packages and machine. The
 code is the last pushed commit plus one compressed diff of what differs from it, submodules
 included; `probe.init()` and `probe exec` do it by themselves at the start.
 Your repository is only read. A new or binary file over 1 MB, a text change over 1 MB, a file
@@ -397,22 +400,22 @@ more are new, and more than in git: `git add` and commit them first.
 
 | the run's code | what clears the mark |
 |---|---|
-| is not in git | commit and push it, then `probe snapshot RUN` in its folder |
-| is a copy of a repository on this machine | `probe snapshot RUN --cwd COPY --git REPO` |
-| is a copy of a repository elsewhere | `probe snapshot RUN --repo URL --commit SHA [--path FOLDER]` |
+| is not in git | commit and push it, then `probe code save RUN` in its folder |
+| is a copy of a repository on this machine | `probe code save RUN --cwd COPY --git REPO` |
+| is a copy of a repository elsewhere | `probe code save RUN --repo URL --commit SHA [--path FOLDER]` |
 
 The last two compare the files that ran with that commit: all the same clears the mark, files
 that differ are named, and a repository this machine cannot read is saved as set by hand, not
 checked. What could not be compared for any other reason (a slow repository, an empty folder,
 only details from the environment) keeps the mark, with the command that settles it. A run that
 recorded a commit of its own keeps it, unless what you name holds the same files; one named only
-by `probe.init()` or the environment never replaces it. Several runs can go in one command. A launch takes the same: `probe exec --git REPO`
+by `probe.init()` or the environment never replaces it. Several runs can go in one command. A launch takes the same: `probe exec --name TITLE --git REPO`
 or `--repo URL --commit SHA`, `probe.init(repo=..., commit=..., path=...)`,
 `run.snapshot(...)`, or `PROBE_GIT_REPO`, `PROBE_GIT_COMMIT` and `PROBE_GIT_PATH` in the job's
 environment. An address is https, ssh or `git@host:owner/repo`; a login in an https address is
-dropped, and a password in the last form is refused. `probe snapshot-show RUN` lists what changed and what was
-saved; `probe snapshot-restore RUN DEST` fetches the commit with your own git sign-in and
-applies the diff. Runs from an older Probe hold a copy of every file, and both commands
+dropped, and a password in the last form is refused. `probe code show RUN` lists what changed and what was
+saved; `probe code restore RUN DEST` fetches the commit with your own git sign-in and
+applies the diff, into a new or empty folder (only you, running it by hand, can replace files with it). Runs from an older Probe hold a copy of every file, and both commands
 still read them. `probe artifact tree
 RUN --prefix P` prints one folder level of the run's artifacts.
 
@@ -527,8 +530,8 @@ probe experiment set EXPERIMENT_ID --name "DockQ sweep" --question "Does samplin
 probe experiment set EXPERIMENT_ID --summary @EXPERIMENT.md
 probe run set $RUN --name "DockQ baseline" --description "Stable reference run" \
   --summary @RUN.md
-probe snapshot $RUN
-probe link $RUN --set wandb_run_id=abc --set gpu_job=rp-9931
+probe code save $RUN
+probe run outside-ids $RUN --set wandb_run_id=abc --set gpu_job=rp-9931
 probe log $RUN loss=0.42 dockq=0.71 --step 42
 probe span add $RUN --type rollout --name rollout-0 --step 1
 probe artifact add $RUN ./final.sif --kind artifact
@@ -537,7 +540,7 @@ probe notes write ./note.md --base-version 4  # replace a note read at v4 (--tex
 probe exec $RUN -- python train.py --config dockq.yaml  # the work, under the run: its reads and writes are recorded
 probe run check $RUN
 probe run end $RUN --status completed
-probe bundle $RUN            # read: run + series + artifacts
+probe run bundle $RUN        # read: run + series + artifacts
 probe artifact tree $RUN     # read: one folder level of the run's artifacts (--prefix P --limit N)
 ```
 
@@ -608,7 +611,7 @@ nothing lost`. It needs nothing from you.
 
 ### Curves in the terminal (`probe metrics plot`)
 
-The same read `probe metrics wide` does, drawn instead of dumped.
+The same read `probe metrics table` does, drawn instead of dumped.
 
 ```bash
 probe metrics plot $RUN                                  # board: every series, one spark each
@@ -854,7 +857,7 @@ or UUID returned by browse/search; `team-note` addresses the shared team documen
 
 | Kind | Views |
 |---|---|
-| run | `card` · `record` · `notes` · `summary` · `trajectory` · `metrics` · `artifacts` · `reproduce` · `handoff` · `lineage` · `events` · `code` · `views` · `diff` · `sessions` |
+| run | `card` · `record` · `notes` · `summary` · `trajectory` · `metrics` · `artifacts` · `reproduce` · `handoff` · `lineage` · `events` · `code` · `compare` · `views` · `diff` · `sessions` |
 | experiment | `card` · `record` · `notes` · `summary` · `artifacts` · `lineage` · `groups` · `versions` · `reproduce` · `code` · `inherited` (a fork's source run files; its runs with `view_options={"runs": true}`) |
 | artifact | `card` · `record` · `versions` · `sessions` |
 | project | `card` · `record` · `artifacts` · `notes` · `summary` · `code` · `papers` · `readme` |
@@ -870,6 +873,10 @@ or UUID returned by browse/search; `team-note` addresses the shared team documen
 A run's `diff` is one rollout's sandbox filesystem diff: `view_options.trial` names the
 attempt its sandbox-state bundle was captured under (Harbor's trial name), optionally
 `path_prefix`; `sessions` names the captured coding sessions behind a run or file.
+`compare` says what really differs between it and up to nine other runs:
+`view_options={"compare_to": "run:<ref>"}`, or a list of them. Settings that changed (by
+full path, with a count of the ones that did not), final numbers, data versions and code;
+what is missing or could not be read is said in `notes`. `probe run compare` prints the same.
 
 On a dataset, checkpoint or source, `lineage` is the provenance walk (`GET /v1/provenance`):
 typed nodes, sources included, and edges with roles and provenance, rooted at the resolved
@@ -945,7 +952,7 @@ Hosted deployment and tokenizer health checks are described in the
 One skill carries the whole arc. `probe run start` opens a run in an experiment
 that already exists, or project-direct with no experiment at all; it never
 creates. Creation on the CLI is always `probe project create` /
-`probe experiment create`. `run start` is deprecated, and a run it opens records
+`probe experiment create`. Every new run needs a `--name`. `run start` is deprecated, and a run it opens records
 nothing of what its work reads or writes: run the work under it with
 `probe exec RUN -- cmd`, or `probe.init()` in the job.
 
@@ -991,7 +998,7 @@ changing the SDK, CLI, MCP, or skill contracts.
 | `run.log_artifact()` | `POST /v1/runs/{id}/artifacts` |
 | `run.snapshot()` | `POST /v1/runs/{id}/execution-record`, then each diff (`kind=code_diff`) and the snapshot row via `POST /v1/runs/{id}/artifacts` |
 | `client.list_run_artifact_tree()` (`probe artifact tree`) | `GET /v1/runs/{id}/artifacts/tree?prefix=&limit=` |
-| `client.presign_download_batch()` (used by `probe snapshot-restore`) | `POST /v1/artifacts/download/batch` |
+| `client.presign_download_batch()` (used by `probe code restore`) | `POST /v1/artifacts/download/batch` |
 | `run.link()` | `PATCH /v1/runs/{id}` (merges `metadata.foreign_keys`) |
 | `run.finish()` | `PATCH /v1/runs/{id}` |
 | `client.events.add()` | `POST /v1/runs/{id}/artifacts` (`kind=research_event`, v3 encoding) |

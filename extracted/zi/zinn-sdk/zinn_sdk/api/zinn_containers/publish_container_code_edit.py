@@ -95,10 +95,13 @@ def sync_detailed(
 
      Gated on `hosting.deploy.manage`. Reads the GitHub repository and branch of the app's latest build
     with the org's Zinn® Deploy GitHub App installation (or stored token); the token is never returned.
-    409 `NO_REPO`: the app was not built from GitHub; 409 `NO_ACCESS`: the repository cannot be reached
-    with the org's connection. One commit to the app's branch carrying `sha`; GitHub refuses a stale
-    `sha` and this answers 409 `CONFLICT` with nothing saved. A build of the branch is then queued (or
-    the one already queued is named). Audit-logged with the path and commit, never the content.
+    409 `NO_REPO`: the app was not built from GitHub; 409 `STARTER_TEMPLATE`: the app runs one of our
+    public starter templates (an offer to fork it, shown as info); 409 `NO_CONNECTION`: the org's
+    connection holds no token for the repository (it may not be the customer's, e.g. our Node starter;
+    the refusal names the fork path); 409 `NO_ACCESS`: GitHub refused the token. One commit to the app's
+    branch carrying `sha`; GitHub refuses a stale `sha` and this answers 409 `CONFLICT` with nothing
+    saved. A build of the branch is then queued (or the one already queued is named). Audit-logged with
+    the path and commit, never the content.
 
     Args:
         app_id (UUID):
@@ -134,10 +137,13 @@ def sync(
 
      Gated on `hosting.deploy.manage`. Reads the GitHub repository and branch of the app's latest build
     with the org's Zinn® Deploy GitHub App installation (or stored token); the token is never returned.
-    409 `NO_REPO`: the app was not built from GitHub; 409 `NO_ACCESS`: the repository cannot be reached
-    with the org's connection. One commit to the app's branch carrying `sha`; GitHub refuses a stale
-    `sha` and this answers 409 `CONFLICT` with nothing saved. A build of the branch is then queued (or
-    the one already queued is named). Audit-logged with the path and commit, never the content.
+    409 `NO_REPO`: the app was not built from GitHub; 409 `STARTER_TEMPLATE`: the app runs one of our
+    public starter templates (an offer to fork it, shown as info); 409 `NO_CONNECTION`: the org's
+    connection holds no token for the repository (it may not be the customer's, e.g. our Node starter;
+    the refusal names the fork path); 409 `NO_ACCESS`: GitHub refused the token. One commit to the app's
+    branch carrying `sha`; GitHub refuses a stale `sha` and this answers 409 `CONFLICT` with nothing
+    saved. A build of the branch is then queued (or the one already queued is named). Audit-logged with
+    the path and commit, never the content.
 
     Args:
         app_id (UUID):
@@ -168,10 +174,13 @@ async def asyncio_detailed(
 
      Gated on `hosting.deploy.manage`. Reads the GitHub repository and branch of the app's latest build
     with the org's Zinn® Deploy GitHub App installation (or stored token); the token is never returned.
-    409 `NO_REPO`: the app was not built from GitHub; 409 `NO_ACCESS`: the repository cannot be reached
-    with the org's connection. One commit to the app's branch carrying `sha`; GitHub refuses a stale
-    `sha` and this answers 409 `CONFLICT` with nothing saved. A build of the branch is then queued (or
-    the one already queued is named). Audit-logged with the path and commit, never the content.
+    409 `NO_REPO`: the app was not built from GitHub; 409 `STARTER_TEMPLATE`: the app runs one of our
+    public starter templates (an offer to fork it, shown as info); 409 `NO_CONNECTION`: the org's
+    connection holds no token for the repository (it may not be the customer's, e.g. our Node starter;
+    the refusal names the fork path); 409 `NO_ACCESS`: GitHub refused the token. One commit to the app's
+    branch carrying `sha`; GitHub refuses a stale `sha` and this answers 409 `CONFLICT` with nothing
+    saved. A build of the branch is then queued (or the one already queued is named). Audit-logged with
+    the path and commit, never the content.
 
     Args:
         app_id (UUID):
@@ -205,10 +214,13 @@ async def asyncio(
 
      Gated on `hosting.deploy.manage`. Reads the GitHub repository and branch of the app's latest build
     with the org's Zinn® Deploy GitHub App installation (or stored token); the token is never returned.
-    409 `NO_REPO`: the app was not built from GitHub; 409 `NO_ACCESS`: the repository cannot be reached
-    with the org's connection. One commit to the app's branch carrying `sha`; GitHub refuses a stale
-    `sha` and this answers 409 `CONFLICT` with nothing saved. A build of the branch is then queued (or
-    the one already queued is named). Audit-logged with the path and commit, never the content.
+    409 `NO_REPO`: the app was not built from GitHub; 409 `STARTER_TEMPLATE`: the app runs one of our
+    public starter templates (an offer to fork it, shown as info); 409 `NO_CONNECTION`: the org's
+    connection holds no token for the repository (it may not be the customer's, e.g. our Node starter;
+    the refusal names the fork path); 409 `NO_ACCESS`: GitHub refused the token. One commit to the app's
+    branch carrying `sha`; GitHub refuses a stale `sha` and this answers 409 `CONFLICT` with nothing
+    saved. A build of the branch is then queued (or the one already queued is named). Audit-logged with
+    the path and commit, never the content.
 
     Args:
         app_id (UUID):

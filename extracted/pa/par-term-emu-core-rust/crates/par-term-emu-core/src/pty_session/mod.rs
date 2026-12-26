@@ -48,6 +48,33 @@ use std::sync::{
 use std::thread::JoinHandle;
 
 mod reader;
+mod sync_timer;
+
+/// Keeps a reader thread that was given up on away from what the next child
+/// shares with it.
+#[derive(Default)]
+struct ReaderGate {
+    /// Set by the cleanup that detaches the reader.
+    retired: AtomicBool,
+    /// Held by the reader from its check of `retired` until it is done with
+    /// the shared screen and flags.
+    busy: parking_lot::Mutex<()>,
+    /// Held over one application of output and its callbacks, so the reader
+    /// and the release thread deliver in the order they applied. Holds the
+    /// delivery state.
+    delivery: parking_lot::Mutex<Delivery>,
+    /// Shows a synchronized update that nothing closes.
+    sync_timer: Arc<sync_timer::SyncTimer>,
+}
+
+#[derive(Default)]
+struct Delivery {
+    /// Damage generation of the last output announced.
+    damage_gen: u64,
+    /// An update was released here and copies of the terminal, fed the
+    /// forwarded bytes, have not been told yet.
+    marker_owed: bool,
+}
 
 /// Spawn a named PTY worker thread (input writer, reader). A spawn failure
 /// is returned, never panicked, so `spawn()` can roll the half-built
@@ -122,14 +149,20 @@ pub use io::PtyInputHandle;
 /// Callback function for PTY output
 ///
 /// Called whenever raw data is read from the PTY master, after the bytes have
-/// been applied to the terminal. The bytes are passed unmodified, for
-/// capturing the raw ANSI stream for logging, recording, or streaming to
-/// clients; because the terminal state already includes them, a callback that
-/// reads terminal state (e.g. to compose a snapshot for a client) is always
-/// consistent with the bytes it observes.
+/// been applied to the terminal. The bytes are the PTY's, for capturing the
+/// raw ANSI stream for logging, recording, or streaming to clients; because
+/// the terminal state already includes them, a callback that reads terminal
+/// state (e.g. to compose a snapshot for a client) is always consistent with
+/// the bytes it observes.
+///
+/// One addition: when a synchronized update (DEC 2026) is shown because it
+/// is over age or the output ended, the callback also gets `CSI ? 2026 l`,
+/// followed by any sequence that marker interrupts, so that a terminal fed
+/// these bytes shows the update too. That chunk can arrive on its own, from
+/// another thread than the reader.
 ///
 /// # Arguments
-/// * `data` - The raw bytes read from the PTY
+/// * `data` - The bytes read from the PTY, plus the addition above
 pub type OutputCallback = Arc<dyn Fn(&[u8]) + Send + Sync>;
 
 /// The damage-aware [`OutputCallback`]: called with the raw PTY bytes, the
@@ -334,6 +367,11 @@ pub struct PtySession {
     /// with the reader thread for its alt-screen pulse; each spawn installs
     /// a fresh record so a still-draining old reader keeps its own child's.
     reaped: Arc<Mutex<Option<i32>>>,
+    /// The current reader thread's gate. Each reader gets a fresh one.
+    reader_gate: Arc<ReaderGate>,
+    /// The current child's input, for the writers [`Self::input_writer`] hands
+    /// out.
+    current_input: Arc<Mutex<Option<PtyInputHandle>>>,
     /// Test seam: the reader thread sleeps this long before its first read,
     /// so a test can make the child exit before any output is read.
     #[cfg(test)]
@@ -462,6 +500,8 @@ impl PtySession {
             child_pid: None,
             owner_pid: std::process::id(),
             reaped: Arc::new(Mutex::new(None)),
+            reader_gate: Arc::default(),
+            current_input: Arc::default(),
             #[cfg(test)]
             first_read_delay: None,
             #[cfg(test)]
@@ -519,8 +559,9 @@ impl Drop for PtySession {
         // tty instead of blocking (card 01a218f2). Bounded join: a thread
         // still blocked in write_all on a live tty is detached, and the
         // master close below fails it (same policy as the reader thread).
+        self.current_input.lock().take();
         if let Some(queue) = self.input_queue.take() {
-            queue.shutdown();
+            queue.shutdown(self.pty_master.as_deref());
         }
 
         // Force-close the writer AND the PTY master fd BEFORE waiting for the
@@ -536,6 +577,26 @@ impl Drop for PtySession {
             drop(master);
         }
         self.held_slave = None;
+
+        // No release starts from here on, and one in progress is waited for.
+        // Dropped from a callback, the thread that would have to finish is
+        // this one or is waiting for this one: retire it instead.
+        let timer = &self.reader_gate.sync_timer;
+        let in_release = timer.on_timer_thread();
+        let in_reader = self
+            .reader_thread
+            .as_ref()
+            .is_some_and(|handle| handle.thread().id() == std::thread::current().id());
+        if in_release || in_reader {
+            self.reader_gate.retired.store(true, Ordering::SeqCst);
+        }
+        timer.close();
+        if in_release {
+            // The reader may be waiting for this release to end.
+            self.reader_thread = None;
+        } else if !in_reader {
+            timer.wait_released(std::time::Duration::from_secs(2));
+        }
 
         // Wait for the reader thread to finish with timeout
         if let Some(handle) = self.reader_thread.take() {
@@ -564,6 +625,10 @@ impl Drop for PtySession {
             }
         }
 
+        // A child that exited by itself has not been reaped. Last, because an
+        // exiting session leader stalls on macOS while its tty is open.
+        self.reap_exited();
+
         debug_log!("PTY_SHUTDOWN", "PtySession dropped");
     }
 }
@@ -581,6 +646,16 @@ pub struct UpdateWaiter {
 }
 
 impl UpdateWaiter {
+    /// Whether the session's child is still running, so output can still
+    /// arrive: the flag [`PtySession::is_running`] reports, readable without
+    /// access to the session. It tells a `None` from
+    /// [`Self::wait_for_update`] that means the child is gone (`false`) from
+    /// one that means the timeout passed (`true`). The waiter follows the
+    /// session across respawns, so it reads `true` again after a new spawn.
+    pub fn is_running(&self) -> bool {
+        self.running.load(Ordering::SeqCst)
+    }
+
     /// Block until the update generation advances past `since` or `timeout`
     /// elapses.
     ///
@@ -650,6 +725,8 @@ impl UpdateWaiter {
     }
 }
 
+#[cfg(test)]
+mod sync_timer_tests;
 #[cfg(test)]
 mod tests;
 

@@ -185,7 +185,7 @@ class DBSettings(BaseSettings):
     prefix: IdentifierPrefix = Field(default="")
 
     # Postgres schema holding all PgQueuer objects; None defers to the
-    # connection's search_path (env var: PGQUEUER_SCHEMA).
+    # connection's search_path (env vars: DB_SCHEMA, else PGQUEUER_SCHEMA).
     db_schema: SchemaName | None = Field(
         default=None,
         validation_alias=AliasChoices("db_schema", "pgqueuer_schema"),

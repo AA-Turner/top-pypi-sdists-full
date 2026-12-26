@@ -205,10 +205,17 @@ class MTPFusedAttend:
         # passed via ``q_prescale`` on every dispatch — each layer
         # owns its own rotation state and the kernel reads from the
         # same fp32 device pointer.
-        # A verify DecodeAttend keeps on the tensor-core body arrives rotated.
+        # A verify DecodeAttend keeps on the tensor-core body (or union-page
+        # packed stream-K via _tq_page_token_mask) arrives rotated.
+        has_page_mask = getattr(attn_metadata, "_tq_page_token_mask", None) is not None
         keep = getattr(getattr(core, "_decode_attend", None), "keeps_verify_on_mma", None)
-        fuse_qr = bool(getattr(core, "_fuse_q_rot", False)) and not (
-            keep is not None and keep(int(tokens_per_seq), pick_num_seqs(num_seqs, tokens_per_seq))
+        fuse_qr = (
+            bool(getattr(core, "_fuse_q_rot", False))
+            and not has_page_mask
+            and not (
+                keep is not None
+                and keep(int(tokens_per_seq), pick_num_seqs(num_seqs, tokens_per_seq))
+            )
         )
         prescale_t = None
         if fuse_qr:
@@ -301,6 +308,7 @@ class MTPFusedAttend:
             vq_mode_v=self._vq_mode_v,
             ring=core._ring if core._head_size == core._d_pad else None,
         )
+        page_token_mask = getattr(attn_metadata, "_tq_page_token_mask", None)
         self._mtp_splitk_fn(
             q_4d,
             loader=decode_loader,
@@ -318,6 +326,7 @@ class MTPFusedAttend:
             q_prescale=prescale_t,
             oscar_q=oscar_q,
             oscar_out=oscar_out,
+            page_token_mask=page_token_mask,
         )
 
         return True

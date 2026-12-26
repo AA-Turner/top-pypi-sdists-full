@@ -100,6 +100,7 @@ __all__ = [
     "MAX_COLUMN_HINT",
     "RouteSearch",
     "RouteSegment",
+    "RouteTimeout",
     "ScenarioDocument",
     "SIGNAL_STATE_NAMES",
     "SignalControllerRef",
@@ -108,6 +109,7 @@ __all__ = [
     "SignalStateRef",
     "SpawnMode",
     "SpawnSpec",
+    "SpeedRange",
     "SValue",
     "ActionPhaseName",
     "TICK_PHASES",
@@ -1538,6 +1540,15 @@ class CountRange(_Node):
     _not_a_bool = field_validator("min", "max", mode="before")(_refuse_bool)
 
 
+class SpeedRange(_Node):
+    """An inclusive range of speeds (km/h); an unset bound is open."""
+
+    min: Optional[float] = Field(default=None, ge=0.0, allow_inf_nan=False)
+    max: Optional[float] = Field(default=None, ge=0.0, allow_inf_nan=False)
+
+    _not_a_bool = field_validator("min", "max", mode="before")(_refuse_bool)
+
+
 class LaneSegment(_Node):
     """A stretch of road between junctions, by its properties.
 
@@ -1557,6 +1568,7 @@ class LaneSegment(_Node):
     stop_line: Tristate = "any"
     traffic_light_stop_line: Tristate = "any"
     private: Tristate = "any"
+    speed_limit: SpeedRange = Field(default_factory=SpeedRange)
 
     _yes_no = field_validator(
         "opposite_lane",
@@ -1578,6 +1590,9 @@ class LaneSegment(_Node):
             text = _range_text(getattr(self, name), "")
             if text != "any":
                 parts.append(f"{label} {text}")
+        speed = _range_text(self.speed_limit, "km/h")
+        if speed != "any":
+            parts.append(f"speed limit {speed}")
         if self.shape != "any":
             parts.append(self.shape.replace("_", " "))
         for name, label in (
@@ -1723,7 +1738,7 @@ def _bound_text(value: "float | int | str") -> str:
     return value if isinstance(value, str) else f"{value:g}"
 
 
-def _range_text(value: "LengthRange | CountRange", unit: str) -> str:
+def _range_text(value: "LengthRange | CountRange | SpeedRange", unit: str) -> str:
     low, high = value.min, value.max
     suffix = f" {unit}" if unit else ""
     if low is None and high is None:
@@ -1796,6 +1811,30 @@ class EgoStop(_Node):
         return value.strip()
 
 
+class RouteTimeout(_Node):
+    """How long each case of a route search may run, worked out from its
+    match (``route.model.RouteTimeoutSpec``): *margin_s*, plus the match
+    from the ego's spawn to its goal driven at *lane_speed_mps* along its
+    lanes and *junction_speed_mps* through its junctions, plus the ego
+    stops' ``dwell_s``.  The expansion writes it as each case's
+    ``scenario.timeout_seconds``, in place of the document's
+    ``timeout_seconds``, which a run that was not expanded keeps.
+
+    Attributes:
+        lane_speed_mps: The speed a lane segment is driven at, at least (m/s).
+        junction_speed_mps: The speed a junction is crossed at, at least (m/s).
+        margin_s: Seconds added for what the speeds leave out.
+    """
+
+    lane_speed_mps: float = Field(gt=0.0, allow_inf_nan=False)
+    junction_speed_mps: float = Field(gt=0.0, allow_inf_nan=False)
+    margin_s: float = Field(default=0.0, ge=0.0, allow_inf_nan=False)
+
+    _numbers_not_bools = field_validator(
+        "lane_speed_mps", "junction_speed_mps", "margin_s", mode="before"
+    )(_refuse_bool)
+
+
 class RouteSearch(_Node):
     """A logical scenario's route: the ego's drive as a pattern of road.
 
@@ -1825,6 +1864,9 @@ class RouteSearch(_Node):
             the list; ``None`` keeps them sorted by lanelet ids.
         ego_stops: Where along the route the ego stops on its way to its
             goal, in order, ahead of its spawn.
+        timeout: How long each case may run, from its match
+            (:class:`RouteTimeout`); ``None`` keeps the document's
+            ``timeout_seconds``.
     """
 
     segments: list[RouteSegment] = Field(default_factory=list)
@@ -1838,6 +1880,7 @@ class RouteSearch(_Node):
     max_matches: int = Field(default=64, ge=1, le=1000)
     seed: Optional[int] = None
     ego_stops: list[EgoStop] = Field(default_factory=list)
+    timeout: Optional[RouteTimeout] = None
 
     @field_validator(
         "match_index", "max_matches", "seed", "ego_spawn_d_lane", mode="before"
@@ -1884,6 +1927,10 @@ class RouteSearch(_Node):
                 del segment["paths"]
             if segment.get("kind") == "junction" and segment.get("length") == {}:
                 del segment["length"]
+            if segment.get("kind") == "lane" and segment.get("speed_limit") == {}:
+                # As before there was one: a search asking for none says
+                # nothing of it.
+                del segment["speed_limit"]
             if isinstance(model, JunctionSegment) and "paths" in segment:
                 segment["paths"] = [
                     _without_defaults(path, dumped)

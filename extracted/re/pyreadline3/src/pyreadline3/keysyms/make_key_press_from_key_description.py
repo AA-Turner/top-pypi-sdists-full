@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 # *****************************************************************************
 #     Copyright (C) 2003-2006 Gary Bishop.
 #     Copyright (C) 2006-2020 Jorgen Stenarson. <jorgen.stenarson@bostream.nu>
@@ -12,6 +11,8 @@
 
 from .constant_values import ESCAPE_SEQUENCE_TO_SPECIAL_KEY, VALID_KEYS
 from .key_press import KeyPress
+
+__all__ = ["make_key_press_from_key_description"]
 
 
 def make_key_press_from_key_description(key_description: str) -> KeyPress:

@@ -911,6 +911,16 @@ Dll_getprop_lock_stat (DllObject *self, void *Py_UNUSED (closure))
   return PyFloat_FromDouble (dp_dll_get_lock_stat (self->handle));
 }
 static PyObject *
+Dll_getprop_lock_interval (DllObject *self, void *Py_UNUSED (closure))
+{
+  if (!self->handle)
+    {
+      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      return NULL;
+    }
+  return PyFloat_FromDouble (dp_dll_get_lock_interval (self->handle));
+}
+static PyObject *
 Dll_getprop_noise_est (DllObject *self, void *Py_UNUSED (closure))
 {
   if (!self->handle)
@@ -967,6 +977,8 @@ static PyGetSetDef Dll_getset[] = {
     "Last code-lock test statistic R = sqrt(2*sum|P|^2 / E|O|^2); compare "
     "against det_threshold_noncoherent(pfa, n_looks).\n",
     NULL },
+  { "lock_interval", (getter)Dll_getprop_lock_interval, NULL,
+    "Samples between two decisions of the code lock.\n", NULL },
   { "noise_est", (getter)Dll_getprop_noise_est, NULL,
     "Current CFAR noise-power estimate E|O|^2 from the off-peak (noise) tap "
     "EMA.\n",
@@ -1044,8 +1056,8 @@ static PyMethodDef DllObj_methods[] = {
     "prompts per period when `segments > 1`). At `segments > 1` each emitted\n"
     "partial is its window's prompt sum over the samples it spans, divided\n"
     "by a slowly tracked level -- a running mean of the period's look-back\n"
-    "magnitude over DLL_OUT_LEVEL_PERIODS (32) periods -- so the output sits\n"
-    "near unit amplitude at any input gain, which the timing detectors\n"
+    "magnitude over DP_DLL_OUT_LEVEL_PERIODS (32) periods -- so the output\n"
+    "sits near unit amplitude at any input gain, which the timing detectors\n"
     "downstream assume. Never by the period's own magnitude: that divisor\n"
     "carries the period's own noise, and it made the despread error\n"
     "non-circular and cost the error rate (doppler#2495). The level settles\n"
@@ -1862,6 +1874,31 @@ static PyTypeObject DllObjType = {
   .tp_flags                               = Py_TPFLAGS_DEFAULT,
   .tp_doc
   = "Create a code/timing delay-locked loop over a spreading code.\n"
+    "\n"
+    "An early/prompt/late DLL that tracks the code phase of a repeating\n"
+    "spreading sequence (PN / Gold) on a carrier-wiped sample stream. Each "
+    "code\n"
+    "period it correlates the input against three replica taps — early\n"
+    "(`+spacing` chips), prompt, late (`-spacing` chips) — runs the "
+    "power-domain\n"
+    "early-minus-late discriminator, filters it through a 2nd-order loop, "
+    "and\n"
+    "steers a fixed-point code-phase NCO. With `segments == 1` it emits one\n"
+    "prompt symbol per period (a coherent full-epoch integrate-and-dump); "
+    "with\n"
+    "`segments > 1` it splits each epoch into that many partial "
+    "correlations,\n"
+    "emits them, and steers on the one-period window its look-back finds free "
+    "of\n"
+    "a data transition, summed coherently: robust to an asynchronous "
+    "data-symbol\n"
+    "clock. An always-on CFAR lock detector (see dp_dll_configure_lock) "
+    "reports\n"
+    "whether the loop is tracking; carrier-aiding (dp_dll_set_rate_aid) lets "
+    "the\n"
+    "code NCO ride a physically-coupled Doppler the discriminator alone "
+    "cannot\n"
+    "pull in at low SNR.\n"
     "\n"
     "Parameters\n"
     "----------\n"

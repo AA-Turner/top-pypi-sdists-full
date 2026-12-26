@@ -24,10 +24,11 @@ impl ExecutableResolver for MissingResolver {
     }
 }
 
-fn test_router<'a>(
-    aliases: &'a IndexMap<String, ModelAlias>,
-    cache: &'a ModelsCache,
-) -> NativeModelRoutingRuntime<'a> {
+fn dependency_aliases(name: &str, alias: ModelAlias) -> Aliases {
+    Aliases::new(IndexMap::from([(name.to_string(), alias)]), None)
+}
+
+fn test_router<'a>(aliases: &'a Aliases, cache: &'a ModelsCache) -> NativeModelRoutingRuntime<'a> {
     let session = CapabilitySession::collect_with_resolver(
         &CapabilityCollectionOptions {
             offline: true,
@@ -37,7 +38,6 @@ fn test_router<'a>(
         &MissingResolver,
     );
     NativeModelRoutingRuntime::with_session(
-        aliases,
         aliases,
         cache,
         crate::config::EffectiveProjectConfig::default(),
@@ -72,9 +72,8 @@ fn lock_with_target_outputs(targets: &[&str], dest: &str, checksum: &str) -> Loc
 fn parse_mars_agent(content: &str, stem: &str) -> MarsCanonicalAgent {
     let reading = mars_schema::agent::read(content);
     let (profile, body) = (reading.fields.unwrap(), reading.body.unwrap());
-    let agent_name = profile.name.clone().unwrap_or_else(|| stem.to_string());
     MarsCanonicalAgent {
-        agent_name,
+        agent_name: stem.to_string(),
         canonical_dest_path: format!("agents/{stem}.md"),
         raw_content: content.to_string(),
         profile,
@@ -102,7 +101,7 @@ fn pending_deletion_does_not_authorize_native_agent_overwrite() {
         .mark_pending_deletion();
 
     let models_cache = empty_models_cache();
-    let aliases = IndexMap::new();
+    let aliases = Aliases::default();
     let mut router = test_router(&aliases, &models_cache);
     let mut diag = DiagnosticCollector::new();
     let mut effective = crate::config::EffectiveProjectConfig::default();
@@ -175,7 +174,7 @@ fn compile_emit_all_with_overlays(
     dir: &Path,
     configured_harnesses: &[HarnessId],
     agents: &[MarsCanonicalAgent],
-    aliases: &IndexMap<String, ModelAlias>,
+    aliases: &Aliases,
     overlays: &IndexMap<String, crate::config::ComposedOverlay>,
 ) -> Vec<CompiledNativeOutput> {
     let mut effective = crate::config::EffectiveProjectConfig::default();
@@ -201,7 +200,7 @@ fn compile_with_policy(
     dir: &Path,
     configured_harnesses: &[HarnessId],
     agents: &[MarsCanonicalAgent],
-    aliases: &IndexMap<String, ModelAlias>,
+    aliases: &Aliases,
     overlays: &IndexMap<String, crate::config::ComposedOverlay>,
     policy: &NativeAgentsPolicy,
 ) -> Vec<CompiledNativeOutput> {
@@ -236,15 +235,15 @@ fn compile_with_policy(
 }
 
 /// A plugin-hosted harness (`agy`) keeps native agents unless Meridian delivers them,
-/// whatever `agent_emission` says.
+/// whatever `[settings.native_agents]` says.
 #[test]
 fn native_agents_under_meridian_go_only_to_plugin_hosted_harnesses() {
     let agent = parse_mars_agent("---\nname: worker\n---\n# Worker\n", "worker");
-    let emitted = |emission: crate::config::AgentEmission| {
+    let emitted = |native_agents: Option<crate::config::NativeAgentsConfig>| {
         let dir = TempDir::new().unwrap();
         let mut effective = crate::config::EffectiveProjectConfig::default();
         effective.settings.targets = Some(vec![".claude".to_string(), ".agy".to_string()]);
-        effective.settings.agent_emission = Some(emission);
+        effective.settings.native_agents = native_agents;
         let mut diag = DiagnosticCollector::new();
         let policy = crate::compiler::native_agents_policy(
             &effective,
@@ -255,15 +254,21 @@ fn native_agents_under_meridian_go_only_to_plugin_hosted_harnesses() {
             dir.path(),
             &[HarnessId::Claude, HarnessId::Agy],
             std::slice::from_ref(&agent),
-            &IndexMap::new(),
+            &Aliases::default(),
             &IndexMap::new(),
             &policy,
         )
         .len()
     };
-    assert_eq!(emitted(crate::config::AgentEmission::Auto), 1);
-    assert_eq!(emitted(crate::config::AgentEmission::Never), 1);
-    assert_eq!(emitted(crate::config::AgentEmission::Always), 2);
+    let native = |harnesses: &[&str], every_agent| {
+        Some(crate::config::NativeAgentsConfig {
+            harnesses: Some(harnesses.iter().map(|name| (*name).to_owned()).collect()),
+            every_agent: Some(every_agent),
+        })
+    };
+    assert_eq!(emitted(None), 1);
+    assert_eq!(emitted(native(&[], false)), 1);
+    assert_eq!(emitted(native(&["claude"], true)), 2);
 }
 
 #[test]
@@ -271,9 +276,8 @@ fn emit_all_consumes_overlay_description_and_tools_disallowed() {
     let dir = TempDir::new().unwrap();
     std::fs::create_dir_all(dir.path().join(".claude/agents")).unwrap();
 
-    let mut aliases = IndexMap::new();
-    aliases.insert(
-        "opus".to_string(),
+    let aliases = dependency_aliases(
+        "opus",
         pinned_alias_with_harness("claude-opus-4-6", "claude", None),
     );
 
@@ -321,10 +325,10 @@ fn an_agent_with_no_default_names_no_model_in_every_native_copy() {
     )
     .fields
     .unwrap();
-    let aliases = IndexMap::from([(
-        "sonnet".to_string(),
+    let aliases = dependency_aliases(
+        "sonnet",
         pinned_alias_with_harness("claude-sonnet-4-6", "claude", None),
-    )]);
+    );
     let cache = empty_models_cache();
     let mut router = test_router(&aliases, &cache);
     let agent = AgentRef {

@@ -31,6 +31,10 @@ CM_SCALE = 20.0  # latent = user * scale
 H_REF = 2.6  # latent = ln(H / ref)
 RET_OFFSET = 0.1  # latent = log10(|ue_over_vinf| * theta * Re + offset)
 
+# The Mach numbers in the training data
+MAX_MACH = 0.7
+MACH_STANDARD_DEVIATION = 0.23
+
 KeyPath: TypeAlias = tuple[str, ...]
 Sign: TypeAlias = Literal[1, -1]
 
@@ -220,8 +224,8 @@ class LatentFlip:
 
     ``flipped[..., j] == x[..., indices[j]] * signs[j]``, exactly (a gather and
     a multiply by +-1 are bitwise-exact in every float format). ``matrix`` is
-    the equivalent dense form ``flipped == x @ matrix``, for symbolic backends
-    where a matmul keeps the expression graph simpler.
+    the equivalent dense form ``flipped == x @ matrix``, for CasADi, where a matmul
+    keeps the expression graph simpler.
     """
 
     matrix: np.ndarray

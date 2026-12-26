@@ -103,7 +103,7 @@ class SnapshotMixin:
         differs from it, the installed packages and the GPUs. Your repository is only read.
 
         A folder git does not track stores no code; the run is then marked "code not tracked" until its code is in
-        git and `probe snapshot RUN` records it. So is one where ten code files or more are new, and more than in git:
+        git and `probe code save RUN` records it. So is one where ten code files or more are new, and more than in git:
         those are named, not stored. A new or binary file over 1 MB, a text change over 1 MB, a file that looks like
         a key, and one git ignores are named, not stored. ``include`` adds files git ignores (up to 1 MB each).
 
@@ -123,7 +123,7 @@ class SnapshotMixin:
         ``argv`` is the command this run executes, when a caller launches a child; defaults to this process's.
         ``upload=False`` records the commit and the names of what changed, and says the changes were not saved.
         ``should_keep_launch``: a run whose launch is recorded keeps it and its packages; only the code is sent
-        (`probe snapshot RUN`, whose own command line and packages say nothing of the run).
+        (`probe code save RUN`, whose own command line and packages say nothing of the run).
         ``max_upload_bytes`` and ``reference_over_bytes`` are accepted and unused: no file is copied any more.
 
         The record pins ``run.env_ref`` to its content hash (its own route, fold #7, T9.11). While Probe does not
@@ -154,7 +154,7 @@ class SnapshotMixin:
             captured = self._capture_snapshot(
                 cwd=cwd, include_env=include_env and not is_code_only, include_gpu=include_gpu and not is_code_only,
                 venv=venv, detect_venv=detect_venv, include=include, strict=should_raise,
-                # `probe snapshot RUN`: the files the run's command names, not this one's.
+                # `probe code save RUN`: the files the run's command names, not this one's.
                 argv=argv or (read_launch_command(self._launch) if should_keep_launch else None),
                 is_env_optional=is_env_optional, timeout=SNAPSHOT_TIMEOUT_SECONDS, named=named,
                 is_named_strict=named is not None,
@@ -397,7 +397,7 @@ class SnapshotMixin:
         ))
         fields.last_block = launch_block
         current_meta = dict((self._data or {}).get("metadata") or {})
-        # A run whose row was never read (`probe snapshot` while Probe is down) has no metadata to merge into, and
+        # A run whose row was never read (`probe code save` while Probe is down) has no metadata to merge into, and
         # RunPatch REPLACES metadata: its launch block is not sent rather than erasing the rest.
         patch_body: dict = {} if self._is_row_unread else {"metadata": {**current_meta, "launch": launch_block}}
         if content_hash is not None:

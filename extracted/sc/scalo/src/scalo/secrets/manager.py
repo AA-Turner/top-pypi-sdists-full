@@ -13,6 +13,8 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, NamedTuple
 
+from scalo._ignored import warn_ignored
+
 from .._bools import read_bool
 from .._env_compat import control_var
 from ..crypto import TlsException, exception_from_config
@@ -93,6 +95,8 @@ def _vault_timeout() -> int:
     raw = (os.environ.get("VAULT_CLIENT_TIMEOUT") or "").strip().rstrip("s")
     if re.fullmatch(r"\+?[0-9]+", raw) and int(raw) < 2**64:
         return int(raw)
+    if raw:
+        warn_ignored("VAULT_CLIENT_TIMEOUT", raw, "a whole number of seconds", _VAULT_TIMEOUT_SECS)
     return _VAULT_TIMEOUT_SECS
 
 

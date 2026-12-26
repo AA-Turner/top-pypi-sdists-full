@@ -14,6 +14,7 @@ from typing import Any
 
 from probe.foundation.durable import removal
 from probe.foundation.safe_warn import safe_warn as _diagnostics
+from probe.foundation.signal_safe import SignalSafeEvent, run_uninterrupted
 from probe.sdk.delivery.journal.flusher import get_backlog, get_journal_flusher, get_lock_wait_seconds
 from probe.sdk.delivery.journal.row_log.following import add_promoter, list_promoters
 from probe.sdk.delivery.journal.row_log.landed import LandedMarks
@@ -36,7 +37,8 @@ _IDLE_LOOK_SECONDS = 5.0
 _log = logging.getLogger("probe.outbox")
 
 
-#: Held while a promoter or its thread is made: one of each, whichever threads log first. Never across disk work.
+#: Held while a promoter or its thread is made: one of each, whichever threads log first. Never waited for: a row that
+#: finds it held goes the ordinary way, so a signal handler that logs never waits for the frame it interrupted.
 start_lock = threading.Lock()
 
 
@@ -84,10 +86,11 @@ class RowPromoter:
         add_promoter(self)
 
     def _reset_locks(self) -> None:
-        #: One row at a time, and the swap to a new file.
+        #: One row at a time, and the swap to a new file. Never taken on the main thread, where a signal handler may come
+        #: in (`run_uninterrupted`).
         self._lock = threading.Lock()
-        self._work = threading.Event()
-        self._tick = threading.Event()
+        self._work = SignalSafeEvent()
+        self._tick = SignalSafeEvent()
 
     # -- on `log()`'s thread ---------------------------------------------------------------------
     def is_ready(self) -> bool:
@@ -108,9 +111,12 @@ class RowPromoter:
             return
         self._opens_left = _OPEN_TRIES
         if self._thread is None:
-            with start_lock:  # two threads' first `log()`
-                if self._thread is None and not self._is_off:
-                    self._start()
+            if start_lock.acquire(blocking=False):  # else another first `log()` is at it
+                try:
+                    if self._thread is None and not self._is_off:
+                        self._start()
+                finally:
+                    start_lock.release()
         elif not self._thread.is_alive():
             self._stop_for_good("the thread that queues logged rows ended")
         self._work.set()
@@ -371,7 +377,7 @@ class RowPromoter:
                 return
             self._ask_for_drain()  # still at it, on a disk that is slow or stuck: this caller never joins it there
             return
-        self._finish(lock_timeout=min(1.0, wait))
+        run_uninterrupted(lambda: self._finish(lock_timeout=min(1.0, wait)))
 
     def _finish(self, *, lock_timeout: float) -> None:
         if self._writer is None and not self._is_landing_owed:
@@ -394,7 +400,7 @@ class RowPromoter:
         if self._is_off:
             return
         self._is_off = True
-        self._drop_writer()
+        run_uninterrupted(self._drop_writer)
         self._drainer.wake()  # a drain lands what is in the file
         _diagnostics.warn(f"probe: {why}; log() queues each write itself from here on, a little slower")
 

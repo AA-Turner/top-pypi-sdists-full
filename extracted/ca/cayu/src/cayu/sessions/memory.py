@@ -118,6 +118,12 @@ from cayu.sessions._checkpoint_mutations import (
 from cayu.sessions._event_snapshot import EventSnapshotConsumer
 from cayu.sessions._execution_profile_checkpoint import ActiveInvocationExecutionProfile
 from cayu.sessions._execution_profile_rules import SessionModelTransition
+from cayu.sessions._external_content import (
+    ExternalContentOwnerKind,
+    ExternalContentRef,
+    MemoryExternalContents,
+    require_content_read,
+)
 from cayu.sessions._external_wait_memory import MemoryExternalWaitMixin
 from cayu.sessions._interaction_transitions import (
     InteractionTransitionReceiptResult,
@@ -451,6 +457,7 @@ class InMemorySessionStore(
             )
 
     peer_content_version: ClassVar[int | None] = 1
+    external_content_version: ClassVar[int | None] = 1
 
     session_export_version: ClassVar[int] = 1
     session_continuation_version: ClassVar[int] = 1
@@ -611,6 +618,7 @@ class InMemorySessionStore(
                 for use in self._targeted_tool_uses.get(grant_id, {}).values()
             ),
         )
+        builder.add_class("external_contents", self._external_contents.closure_rows(session_id))
         return builder.finish()
 
     async def load_session_closure_receipt(
@@ -1045,6 +1053,7 @@ class InMemorySessionStore(
             str, tuple[tuple[str, str], ...]
         ] = {}
         self._session_operation_records: dict[str, dict[str, dict[str, Any]]] = {}
+        self._external_contents = MemoryExternalContents()
         self._mcp_manifest_baselines: dict[str, McpManifestBaseline] = {}
         self._pending_action_session_ids: set[str] = set()
         # Retain every accepted message for idempotent replay, but keep queued
@@ -1261,6 +1270,7 @@ class InMemorySessionStore(
             yield memory_peer_content.MemoryPeerContentState(
                 append_events=self._append_events_unlocked,
                 checkpoints=self._checkpoints,
+                external_contents=self._external_contents,
                 ownership_clock=self._ownership_clock,
                 participant_session_bindings=self._participant_session_bindings,
                 peer_content_attempts=self._peer_content_attempts,
@@ -1315,6 +1325,7 @@ class InMemorySessionStore(
                 restore_selection=self._restore_context_selection_unlocked,
                 context_publication_keys=self._context_publication_keys,
                 context_views=self._context_views,
+                external_contents=self._external_contents,
                 sessions=self._sessions,
             )
 
@@ -2001,23 +2012,27 @@ class InMemorySessionStore(
         )
 
     async def capture_context_view_publication_source(
-        self, session_id: str
+        self, session_id: str, *, history: bool = False
     ) -> ContextViewPublicationSource:
-        return (await self._capture_completed_turn_snapshot(session_id)).publication
+        return (
+            await self._capture_completed_turn_snapshot(session_id, history=history)
+        ).publication
 
-    async def _capture_completed_turn_snapshot(self, session_id: str) -> CompletedTurnSnapshot:
+    async def _capture_completed_turn_snapshot(
+        self, session_id: str, *, history: bool = False
+    ) -> CompletedTurnSnapshot:
         return await memory_context_views.capture_completed_turn_snapshot(
-            self._context_view_source_state,
-            session_id,
+            self._context_view_source_state, session_id, history=history
         )
 
     async def publish_context_view(
-        self, manifest: _ContextViewManifest, *, publication_key: str
+        self, manifest: _ContextViewManifest, *, publication_key: str, body: str | None = None
     ) -> _ContextViewManifest:
         return await memory_context_views.publish_context_view(
             self._context_view_state,
             manifest,
             publication_key=publication_key,
+            body=body,
         )
 
     async def lookup_context_view_publication(
@@ -2686,6 +2701,7 @@ class InMemorySessionStore(
                     None,
                 )
             self._session_operation_records.pop(session_id, None)
+            self._external_contents.erase_session(session_id)
             self._pending_action_session_ids.discard(session_id)
             self._queued_session_messages_by_idempotency.pop(session_id, None)
             self._session_message_acceptance_event_ids = {
@@ -5076,6 +5092,13 @@ class InMemorySessionStore(
             expected_authorized_session_instance_id=expected_authorized_session_instance_id,
         )
 
+    async def load_external_content(
+        self, owner_kind: ExternalContentOwnerKind, owner_key: str, ref: ExternalContentRef
+    ) -> str:
+        require_content_read(owner_kind, owner_key)
+        async with self._lock:
+            return ref.require(self._external_contents.get(owner_kind, owner_key))
+
     @runtime_session_query
     async def append_peer_content(
         self,
@@ -5083,12 +5106,14 @@ class InMemorySessionStore(
         *,
         qualify_target: Callable[[Session], None] | None = None,
         pending_transcript_cursor: int | None = None,
+        text: str | None = None,
     ) -> PeerContentReceipt:
         return await memory_peer_content.append_peer_content(
             self._peer_content_state,
             request,
             qualify_target=qualify_target,
             pending_transcript_cursor=pending_transcript_cursor,
+            text=text,
         )
 
     async def read_peer_content_attempt(
@@ -5622,6 +5647,7 @@ class InMemorySessionStore(
                     ownership_clock=self._ownership_clock,
                     receipts=self._context_selection_receipts,
                     views=self._context_views,
+                    contents=self._external_contents,
                 )
             if (
                 expected_transcript_cursor is not None
@@ -5692,6 +5718,7 @@ class InMemorySessionStore(
                 "operation_records",
             )
             operation_record_rules._validate_session_operation_record_keys(copied_records)
+            contents = publication.external_contents(session_id)
 
             indices = session_exports.selected_transcript_indices(session_id=session_id)
             if (
@@ -5716,6 +5743,7 @@ class InMemorySessionStore(
                         if 0 <= index < len(messages)
                     ),
                     events=copied_events,
+                    operation_contents=publication.operation_contents,
                 )
             release = publication.model_completion_stage_release
             if release is not None:
@@ -5740,12 +5768,14 @@ class InMemorySessionStore(
             commit_at = self._ownership_clock()
             if commit_time_guard is not None:
                 commit_time_guard(commit_at)
+            self._external_contents.require_accepts(contents)
             updated = self._append_events_unlocked(session, copied_events)
             if not copied_events:
                 updated = updated.model_copy(update={"last_activity_at": commit_at})
             self._store_checkpoint_unlocked(session_id, copied_checkpoint)
             operation_records = self._session_operation_records.setdefault(session_id, {})
             operation_records.update(copied_records)
+            self._external_contents.put(contents)
             if release is not None:
                 del operation_records[MODEL_COMPLETION_ACTIVE_STAGE_STORAGE_KEY]
             self._sessions[session_id] = updated

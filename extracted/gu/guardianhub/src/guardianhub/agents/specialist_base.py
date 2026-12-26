@@ -569,7 +569,6 @@ class SovereignSpecialistBase:
                 "tenant_id": request.metadata.get("tenant_id"),
                 "target_domains": list(request.target_domains),
                 "approved_keywords": list(request.approved_keywords),
-                "own_lessons_only": True,       # any shared word matches, so incident lessons would come too
             }
             dna = _valid_dna(request.metadata.get("mission_dna"))
             if dna is not None:

@@ -1,6 +1,6 @@
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, OnceLock};
+use std::sync::Arc;
 
 use pyo3::buffer::PyBuffer;
 use pyo3::exceptions::{PyKeyError, PyRuntimeError, PyTypeError};
@@ -11,10 +11,9 @@ use pyo3::types::{
 };
 use pyo3::{intern, PyAny, PyResult};
 
-use crate::format::{EncodedKey, Parser, Writer};
+use crate::format::{Encoded, Parser, Writer};
 use crate::python::{
-    get_object_type, load_map_bools, BaseTypeInfo, EntityFieldInfo, StrLoadMap, StringTypeInfo,
-    Type,
+    get_object_type, BaseTypeInfo, EntityFieldInfo, LoadMap, StrLoadMap, StringTypeInfo, Type,
 };
 use crate::serde_error::SerdeError;
 use crate::serializer::encoders::{
@@ -32,7 +31,7 @@ use super::encoders::{
     UUIDEncoder, VarTupleEncoder,
 };
 use super::encoders::{
-    CustomEncoder, DateEncoder, DateTimeEncoder, DiscriminatedUnionEncoder, LazyEncoder,
+    CustomEncoder, DateEncoder, DateTimeEncoder, DiscriminatedUnionEncoder, LazyEncoder, LazySlot,
     PostLoadEncoder, TEncoder, TimeEncoder,
 };
 
@@ -43,10 +42,18 @@ type CustomEncoderFns = (Option<Py<PyAny>>, Option<Py<PyAny>>);
 pub struct Serializer {
     pub(crate) encoder: Box<TEncoder>,
     pub(crate) max_recursion_depth: usize,
+    hide_input_in_errors: bool,
     /// Byte length of the last `dump_bytes` output, used to pre-size the next
     /// one's buffer. Relaxed: a stale value only costs a re-grow.
     /// Measured: dropping this costs ~0.5% Ir dumping an 8.5KB github-issue payload (mean of 5 runs); see PR #272.
     last_dump_len: AtomicUsize,
+}
+
+impl Serializer {
+    #[cold]
+    fn py_err(&self, err: SerdeError) -> PyErr {
+        err.into_py_err(self.hide_input_in_errors)
+    }
 }
 
 /// Floor for the dump buffer, and the slack added on top of the size hint so a
@@ -60,6 +67,7 @@ impl Serializer {
         type_info: &Bound<'_, PyAny>,
         naive_datetime_to_utc: bool,
         max_recursion_depth: usize,
+        hide_input_in_errors: bool,
     ) -> PyResult<Self> {
         let obj_type = get_object_type(type_info)?;
         let mut encoder_state = EncoderState::new();
@@ -75,6 +83,7 @@ impl Serializer {
             // depend on the PGO training mix.
             .into_dyn(),
             max_recursion_depth,
+            hide_input_in_errors,
             last_dump_len: AtomicUsize::new(0),
         };
         Ok(serializer)
@@ -83,17 +92,13 @@ impl Serializer {
     #[inline]
     pub fn dump<'py>(&'py self, value: &Bound<'py, PyAny>) -> PyResult<Bound<'py, PyAny>> {
         let ctx = Context::new(false, self.max_recursion_depth);
-        self.encoder
-            .dump(value, &ctx)
-            .map_err(SerdeError::into_py_err)
+        self.encoder.dump(value, &ctx).map_err(|e| self.py_err(e))
     }
 
     #[inline]
     pub fn load<'py>(&'py self, value: &Bound<'py, PyAny>) -> PyResult<Bound<'py, PyAny>> {
         let ctx = Context::new(false, self.max_recursion_depth);
-        self.encoder
-            .load(value, &ctx)
-            .map_err(SerdeError::into_py_err)
+        self.encoder.load(value, &ctx).map_err(|e| self.py_err(e))
     }
 
     #[inline]
@@ -108,7 +113,7 @@ impl Serializer {
         let mut writer = Writer::with_capacity(format, hint.max(DUMP_BUF_MIN) + hint / 8)?;
         self.encoder
             .dump_format(value, &mut writer, &ctx)
-            .map_err(SerdeError::into_py_err)?;
+            .map_err(|e| self.py_err(e))?;
         let out = writer.as_bytes();
         self.last_dump_len.store(out.len(), Ordering::Relaxed);
         Ok(PyBytes::new(py, out))
@@ -126,12 +131,12 @@ impl Serializer {
         let ctx = Context::new(false, self.max_recursion_depth);
         match self.encoder.load_format(py, &mut parser, &ctx) {
             Ok(value) => {
-                parser.finish().map_err(SerdeError::into_py_err)?;
+                parser.finish().map_err(|e| self.py_err(e))?;
                 Ok(value)
             }
             // No finish() on error: a schema error leaves the cursor mid-document, so
             // finish() would mask it with a spurious trailing-garbage DecodeError.
-            Err(err) => Err(err.into_py_err()),
+            Err(err) => Err(self.py_err(err)),
         }
     }
 
@@ -190,7 +195,7 @@ impl Serializer {
         // its inner encoder, so loading via the view would skip the root's constraints.
         self.encoder
             .load(&new_data, &ctx)
-            .map_err(SerdeError::into_py_err)
+            .map_err(|e| self.py_err(e))
     }
 }
 
@@ -315,8 +320,9 @@ pub fn get_encoder(
             base_type,
             Child::boxed(LiteralEncoder {
                 enum_items: type_info.items_repr.as_str().into(),
-                load_map: type_info.load_map.clone_ref(py),
-                dump_map: type_info.dump_map.clone_ref(py),
+                load_map: type_info.load_map.clone(),
+                dump_map: type_info.dump_map,
+                equal_map: type_info.equal_map.clone_ref(py),
                 str_load_map: clone_str_load_map(py, &type_info.str_load_map),
             }),
         )?,
@@ -400,20 +406,32 @@ pub fn get_encoder(
             let item_types = type_info.item_types.bind(py).cast::<PyList>()?;
 
             let mut encoders = vec![];
+            // Outer shape of each non-scalar member: its class for an entity, `None` for others.
+            let mut shapes: Vec<Option<Bound<'_, PyType>>> = vec![];
 
             for value in item_types.iter() {
-                let encoder = get_encoder(
-                    py,
-                    get_object_type(&value)?,
-                    encoder_state,
-                    naive_datetime_to_utc,
-                )?;
+                let item_type = get_object_type(&value)?;
+                if !is_scalar_type(&item_type) {
+                    shapes.push(match &item_type {
+                        Type::Entity(info, ..) => Some(info.cls.bind(py).clone()),
+                        _ => None,
+                    });
+                }
+                let encoder = get_encoder(py, item_type, encoder_state, naive_datetime_to_utc)?;
                 encoders.push(encoder);
+            }
+
+            let mut may_overlap = false;
+            for (i, a) in shapes.iter().enumerate() {
+                for b in &shapes[i + 1..] {
+                    may_overlap |= shapes_may_overlap(a.as_ref(), b.as_ref());
+                }
             }
 
             let encoder = UnionEncoder {
                 encoders,
                 repr: type_info.repr.as_str().into(),
+                may_overlap,
             };
 
             encoder_state.create_and_register(py, encoder, base_type, python_object_id)?
@@ -439,7 +457,7 @@ pub fn get_encoder(
                     naive_datetime_to_utc,
                 )?;
                 keys.push(key.clone());
-                encoders.insert(key, encoder);
+                encoders.insert(key, encoder.into_dyn());
             }
 
             let load_discriminator_rs: String = load_discriminator.to_string_lossy().into();
@@ -527,8 +545,8 @@ pub fn get_encoder(
             base_type,
             Child::boxed(EnumEncoder {
                 enum_items: type_info.items_repr.as_str().into(),
-                load_map: type_info.load_map.clone_ref(py),
-                dump_map: type_info.dump_map.clone(),
+                load_map: type_info.load_map.clone(),
+                dump_map: type_info.dump_map,
                 str_load_map: clone_str_load_map(py, &type_info.str_load_map),
             }),
         )?,
@@ -590,8 +608,8 @@ fn map_key_form(py: Python<'_>, key_type: &Type) -> PyResult<MapKeyForm> {
         Type::Integer(_, b) if b.custom_encoder.is_none() => MapKeyForm::Int,
         Type::Float(_, b) if b.custom_encoder.is_none() => MapKeyForm::Float,
         Type::Boolean(b) if b.custom_encoder.is_none() => MapKeyForm::Bool,
-        Type::Enum(t, b) if b.custom_encoder.is_none() => members_key_form(t.load_map.bind(py))?,
-        Type::Literal(t, b) if b.custom_encoder.is_none() => members_key_form(t.load_map.bind(py))?,
+        Type::Enum(t, b) if b.custom_encoder.is_none() => members_key_form(py, &t.load_map)?,
+        Type::Literal(t, b) if b.custom_encoder.is_none() => members_key_form(py, &t.load_map)?,
         Type::Optional(t, b, _) if b.custom_encoder.is_none() => {
             map_key_form(py, &get_object_type(t.inner.bind(py))?)?
         }
@@ -605,28 +623,27 @@ fn map_key_form(py: Python<'_>, key_type: &Type) -> PyResult<MapKeyForm> {
 /// Enum/Literal keys: a table from each member value's JSON spelling (`str(int)`, `str(float)`,
 /// `true`/`false`, the string itself) to that value. Two values with one spelling (`'1'` and
 /// `1`) make it ambiguous.
-fn members_key_form(load_map: &Bound<'_, PyDict>) -> PyResult<MapKeyForm> {
-    let py = load_map.py();
+fn members_key_form(py: Python<'_>, load_map: &LoadMap) -> PyResult<MapKeyForm> {
     let mut spellings: rustc_hash::FxHashMap<Box<str>, Py<PyAny>> = Default::default();
     let mut ambiguous = false;
     let mut add = |spelling: &str, value: Bound<'_, PyAny>| {
         ambiguous |= spellings.insert(spelling.into(), value.unbind()).is_some();
     };
-    for v in load_map.keys().iter() {
+    for v in load_map.values.bind(py).keys().iter() {
         let spelling = if let Ok(s) = v.cast::<PyString>() {
             s.to_str()?.to_owned()
         } else if v.is_instance_of::<PyInt>() || v.is_instance_of::<PyFloat>() {
             v.str()?.to_str()?.to_owned()
         } else {
-            continue; // a bool sentinel, or a value JSON keys have no form for
+            continue; // a value JSON keys have no form for
         };
         add(&spelling, v);
     }
-    let [has_false, has_true] = load_map_bools(load_map);
-    if has_false {
+    let [no, yes] = &load_map.bools;
+    if no.is_some() {
         add("false", PyBool::new(py, false).to_owned().into_any());
     }
-    if has_true {
+    if yes.is_some() {
         add("true", PyBool::new(py, true).to_owned().into_any());
     }
     Ok(if ambiguous {
@@ -634,6 +651,40 @@ fn members_key_form(load_map: &Bound<'_, PyDict>) -> PyResult<MapKeyForm> {
     } else {
         MapKeyForm::Members(Arc::new(spellings))
     })
+}
+
+/// A leaf whose dump guard is its whole check, so its dump needs no validation ahead (#332).
+fn is_scalar_type(t: &Type) -> bool {
+    matches!(
+        t,
+        Type::None(..)
+            | Type::Never(..)
+            | Type::Integer(..)
+            | Type::Float(..)
+            | Type::Decimal(..)
+            | Type::String(..)
+            | Type::Boolean(..)
+            | Type::Uuid(..)
+            | Type::Bytes(..)
+            | Type::Time(..)
+            | Type::DateTime(..)
+            | Type::Date(..)
+            | Type::Enum(..)
+            | Type::Literal(..)
+    )
+}
+
+/// Two entity members of unrelated classes take no value in common, so a union of them needs
+/// no validation ahead (#332).
+fn shapes_may_overlap(a: Option<&Bound<'_, PyType>>, b: Option<&Bound<'_, PyType>>) -> bool {
+    match (a, b) {
+        // `PyType_IsSubtype` reads the MRO; `issubclass` could run a metaclass hook.
+        (Some(a), Some(b)) => unsafe {
+            pyo3::ffi::PyType_IsSubtype(a.as_type_ptr(), b.as_type_ptr()) != 0
+                || pyo3::ffi::PyType_IsSubtype(b.as_type_ptr(), a.as_type_ptr()) != 0
+        },
+        _ => true,
+    }
 }
 
 fn wrap_with_custom_encoder(
@@ -711,7 +762,7 @@ fn iterate_on_fields(
         let fld = Field {
             name: f_name.clone().unbind(),
             dict_key: dict_key.clone().unbind(),
-            dump_key: EncodedKey::new(&dict_key_rs),
+            dump_key: Encoded::key(&dict_key_rs),
             dict_key_rs,
             encoder: get_encoder(py, f_type, encoder_state, naive_datetime_to_utc)?,
             required: field.required,
@@ -757,7 +808,7 @@ fn clone_str_load_map(py: Python<'_>, map: &StrLoadMap) -> StrLoadMap {
         .collect()
 }
 
-type EncoderStateValue = Arc<OnceLock<Arc<TEncoder>>>;
+type EncoderStateValue = Arc<LazySlot>;
 
 #[derive(Default)]
 pub struct EncoderState {
@@ -796,9 +847,13 @@ impl EncoderState {
         python_object_id: usize,
     ) -> PyResult<Child> {
         let shared: Arc<TEncoder> = Arc::from(encoder.clone());
+        let slot = self.state.entry(python_object_id).or_default();
+        // Before `encoder` is set, so its own references to this slot answer `false`.
+        let is_sequence = shared.is_sequence();
         // Encoder graph is built linearly during `Serializer::new`; this slot
-        // is filled exactly once. Ignore the duplicate-init error from `set`.
-        let _ = self.state.entry(python_object_id).or_default().set(shared);
+        // is filled exactly once. Ignore the duplicate-init errors from `set`.
+        let _ = slot.is_sequence.set(is_sequence);
+        let _ = slot.encoder.set(shared);
         wrap_with_custom_encoder(py, base_type, Child::Dyn(encoder))
     }
 }

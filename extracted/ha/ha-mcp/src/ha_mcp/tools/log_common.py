@@ -13,7 +13,6 @@ from typing import Literal
 
 from .._version import is_running_in_addon
 from ..errors import ErrorCode, create_error_response
-from .app_supervisor_calls import _is_valid_supervisor_slug
 from .helpers import raise_tool_error
 
 DEFAULT_LIMIT = 50
@@ -42,7 +41,7 @@ def _coerce_limit(
                 ErrorCode.VALIDATION_INVALID_PARAMETER,
                 f"{param_name} must be at least 1, got {effective}",
                 suggestions=[
-                    f"Provide {param_name} as an integer (e.g., {suggestion_example})"
+                    f"Pass {param_name} of 1 or more (e.g., {suggestion_example})"
                 ],
             )
         )
@@ -165,30 +164,20 @@ def _validate_log_slug(source: str, slug: str | None) -> None:
                 ],
             )
         )
-    elif source == "supervisor" and slug and not _is_valid_supervisor_slug(slug):
-        # The slug is one segment of the app's log path, so it is checked as the
-        # app tools check theirs.
-        raise_tool_error(
-            create_error_response(
-                ErrorCode.VALIDATION_INVALID_PARAMETER,
-                f"Invalid app slug '{slug}': use only ASCII letters, numbers, "
-                "hyphens, underscores and periods, and not '.' or '..' alone",
-                suggestions=[
-                    "Provide the app (add-on) slug, e.g. slug='core_mosquitto'",
-                    "Use ha_get_app() to list installed app slugs",
-                ],
-            )
-        )
 
 
 def _addon_auth_error_suggestions() -> list[str]:
     """What a log read adds to the classified auth guidance, which comes first."""
     if is_running_in_addon():
         return [
-            "Verify SUPERVISOR_TOKEN is set inside the app (add-on), and reinstall "
-            "the app if the token may have rotated"
+            (
+                "Verify SUPERVISOR_TOKEN is set inside the app (add-on), and reinstall "
+                "the app if the token may have rotated"
+            )
         ]
     return [
-        "Reading logs needs an admin user's token: check that the Long-Lived Access "
-        "Token belongs to an admin (Settings → Profile → Long-Lived Access Tokens)",
+        (
+            "Reading logs needs an admin user's token: check that the Long-Lived Access "
+            "Token belongs to an admin (the Security page of that user's profile)"
+        ),
     ]

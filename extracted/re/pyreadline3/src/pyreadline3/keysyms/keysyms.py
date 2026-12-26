@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 # *****************************************************************************
 #       Copyright (C) 2003-2006 Gary Bishop.
 #       Copyright (C) 2006-2020 Jorgen Stenarson. <jorgen.stenarson@bostream.nu>
@@ -13,6 +12,9 @@ from ctypes import windll
 
 from .key_press import KeyPress
 from .win32_constants import CODE_TO_SYM_MAP
+
+__all__ = ["make_key_press", "make_key_symbol"]
+
 
 # table for translating virtual keys to X windows key symbols
 

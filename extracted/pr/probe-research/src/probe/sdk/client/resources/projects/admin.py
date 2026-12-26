@@ -123,9 +123,13 @@ class ProjectAdminMixin:
         metadata: dict | None = None,
         kind: str | None = None,
         authored_by: str | None = None,
+        expected_description: str | None = None,
         can_queue: bool = False,
     ) -> dict | None:
         """PATCH /v1/projects/{id} for display fields and visible Markdown.
+
+        ``expected_description`` (with ``description``): the one read before it, ``""`` for none. Another one there
+        now refuses the write (409). An older server ignores it.
 
         ``document`` is authored Markdown that lives INSIDE the
         project's Overview page, as a block the page's AI writer may not
@@ -175,6 +179,8 @@ class ProjectAdminMixin:
         # wrote the OTHER fields; on its own it declares authorship of nothing,
         # and letting it satisfy "at least one field to set" would turn a
         # no-op call into a PATCH.
+        if expected_description is not None and description is not None:
+            body["expected_description"] = expected_description
         _put_authorship(body, authored_by)
         if can_queue:
             row = self.write("PATCH", f"/v1/projects/{project_id}", body)

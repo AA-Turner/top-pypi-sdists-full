@@ -31,7 +31,10 @@ function compute({ nodes, edges }) {
   const classes = new Map(),
     mapping = [];
   for (const [i, neighbors] of adjacent.entries()) {
-    const k = neighbors.size === 1 ? "leaf" + neighbors.values().next().value : i;
+    // Let small fans spread around their parent. Packing a pair of
+    // siblings on a line can put one directly on the other's arrow.
+    const parent = neighbors.size === 1 ? neighbors.values().next().value : null;
+    const k = parent != null && adjacent[parent].size > 3 ? "leaf" + parent : i;
     if (!classes.has(k)) classes.set(k, { index: classes.size, children: [] });
     const c = classes.get(k);
     c.children.push({ i, r: nodes[i][0] });
@@ -309,13 +312,12 @@ function memberships(edges, weights, primary, keep) {
       }
     if (delta < 1e-5 * volume) break;
   }
-  // Recompute fractional credits with the final parameters. Preserve the
-  // identities of direct neighbors that support each membership so the
-  // graph can show evidence instead of inventing similarity edges.
+  // Only totals and supporting neighbor counts are needed for the rings.
+  // Avoid sorting and transferring a second copy of the adjacency lists.
   for (const { i, j, w, common, base } of observations) {
     let sum = base;
     for (const q of common) sum += q.rate = (q.a.mass * q.b.mass) / (totals[q.a.k] || 1);
-    for (const { a, b, rate } of common) {
+    for (const { a, rate } of common) {
       const credit = (w * rate) / sum;
       for (const [node, peer] of [
         [i, j],
@@ -323,10 +325,7 @@ function memberships(edges, weights, primary, keep) {
       ]) {
         const v = rows[node].get(a.k);
         v.credit = (v.credit || 0) + credit;
-        if (credit > 0) {
-          if (primary[peer] === v.k) v.homes = (v.homes || 0) + 1;
-          (v.peers ??= []).push([peer, credit]);
-        }
+        if (credit > 0 && primary[peer] === v.k) v.homes = (v.homes || 0) + 1;
       }
     }
   }
@@ -335,7 +334,7 @@ function memberships(edges, weights, primary, keep) {
   return rows.map((row, i) =>
     [...row.values()]
       .filter((v) => v.homes >= 2 && v.credit >= 0.02 * degree[i])
-      .map((v) => [v.k, v.credit / degree[i], v.peers.sort((a, b) => b[1] - a[1])])
+      .map((v) => [v.k, v.credit / degree[i]])
       .sort((a, b) => b[1] - a[1])
   );
 }
@@ -508,8 +507,10 @@ function hierarchy(data) {
 
 // At fit scale, expand a connected set inside each community. A ranked
 // list of individual nodes loses the very edges one is trying to see.
-function overview({ nodes, edges, viewport: [width, height] }) {
-  const cap = Math.min(120, Math.max(11, Math.floor((width * height) / (width < 600 ? 14800 : 15500))));
+function overview({ nodes, edges, terms = [], viewport: [width, height] }) {
+  // Reserve enough room for the icon and a short label. The viewport
+  // collision pass can omit labels without discarding their endpoints.
+  const cap = Math.min(260, Math.max(11, Math.floor((width * height) / (width < 600 ? 12500 : 9500))));
   const byGroup = new Map();
   const points = nodes.map(([size, k, score, sub, rank, side], i) => {
     if (!byGroup.has(k)) byGroup.set(k, { k, items: [], picked: [], front: new Set(), weight: 0 });
@@ -578,6 +579,14 @@ function overview({ nodes, edges, viewport: [width, height] }) {
     if (!summary.has(k)) summary.set(k, { source: a.c, target: b.c, w: 0 });
     summary.get(k).w += w;
   }
+  // Keep name matches out of the evidence graph. Common words would pull unrelated groups together.
+  const springs = [...summary.values()];
+  for (const ids of terms) {
+    const matches = [...new Set(ids)].map((k) => byGroup.get(k)).filter((c) => c.picked.length);
+    if (matches.length > 6) continue;
+    for (const [i, source] of matches.entries())
+      for (const target of matches.slice(i + 1)) springs.push({ source, target, w: 36 / matches.length });
+  }
   const aspect = Math.max(0.3, Math.min(3, ((width - 85) / (height - 85)) * 0.7));
   for (const c of groups) c.r = 0.62 * Math.sqrt(c.picked.length) + 0.35;
   forceSimulation(groups)
@@ -585,7 +594,7 @@ function overview({ nodes, edges, viewport: [width, height] }) {
     .randomSource(randomLcg(11))
     .force(
       "link",
-      forceLink([...summary.values()])
+      forceLink(springs)
         .distance((e) => e.source.r + e.target.r + 0.5)
         .strength((e) => Math.min(0.45, 0.06 * Math.sqrt(e.w)))
     )
@@ -749,95 +758,10 @@ function overview({ nodes, edges, viewport: [width, height] }) {
   return coords;
 }
 
-// Circular seriation places strongly connected communities next to one
-// another. Distances follow arc length on the available ellipse, so a
-// landscape and portrait window can use the same topology.
-function overlapLayout({ size: [w, h], counts, links }) {
-  const n = counts.length,
-    centers = [],
-    points = [[0, 0, 1]],
-    small = w < 670;
-  const weights = counts.map(() => new Float64Array(n)),
-    ids = [-1];
-  counts.forEach((m, k) => {
-    for (let j = 0; j < m; j++) ids.push(k);
-  });
-  for (const [a, b, v] of links) {
-    const i = ids[a],
-      j = ids[b];
-    if (i === j || i < 0 || j < 0) continue;
-    weights[i][j] += v;
-    weights[j][i] += v;
-  }
-  const left = new Set(counts.keys()),
-    order = [];
-  let cur = 0;
-  while (left.size) {
-    left.delete(cur);
-    order.push(cur);
-    cur = [...left].sort((a, b) => weights[cur][b] - weights[cur][a] || a - b)[0];
-  }
-  const rx = Math.max(82, w * (small ? 0.32 : 0.35)),
-    ry = h * 0.345;
-  const arc = [0],
-    start = rx > ry ? Math.PI : 1.5 * Math.PI;
-  for (let j = 1; j <= 720; j++) {
-    const t = start + ((j - 0.5) * Math.PI) / 360;
-    arc.push(arc.at(-1) + (Math.hypot(rx * Math.sin(t), ry * Math.cos(t)) * Math.PI) / 360);
-  }
-  for (const [i, k] of order.entries()) {
-    const pos = (arc.at(-1) * i) / n;
-    const t = start + (arc.findIndex((d) => d >= pos) * Math.PI) / 360;
-    centers[k] = [rx * Math.cos(t), ry * Math.sin(t)];
-  }
-  const delta = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]);
-  for (const [k, m] of counts.entries()) {
-    const [x, y] = centers[k],
-      first = points.length;
-    // The most supported peer is closest to the common node. Local
-    // forces use only real within-group edges. No extra edge is drawn.
-    const dots = Array.from({ length: m }, (_, i) => ({ i }));
-    const within = links
-      .filter(([a, b]) => ids[a] === k && ids[b] === k)
-      .map(([a, b, w]) => ({ source: a - first, target: b - first, w }));
-    const gap = Math.min(...centers.map((pos, j) => (j === k ? Infinity : delta(pos, centers[k]))));
-    const unit = Math.max(38, Math.min(91, (gap / Math.sqrt(m)) * 0.82, w * 0.14, h * 0.13));
-    forceSimulation(dots)
-      .stop()
-      .randomSource(randomLcg(81))
-      .force(
-        "links",
-        forceLink(within)
-          .distance(unit)
-          .strength((e) => Math.min(0.42, 0.08 * e.w))
-      )
-      .force("charge", forceManyBody().strength(-unit * 0.72))
-      .force("x", forceX(0).strength(0.14))
-      .force("y", forceY(0).strength(0.14))
-      .force("collide", forceCollide(0.47 * unit).iterations(4))
-      .tick(130);
-    const phi = Math.atan2(y, x) + Math.PI - Math.atan2(dots[0].y, dots[0].x);
-    const sx = dots.reduce((s, p) => s + p.x, 0) / m,
-      sy = dots.reduce((s, p) => s + p.y, 0) / m;
-    for (const p of dots) {
-      const u = p.x - sx,
-        v = p.y - sy;
-      points.push([
-        (x + u * Math.cos(phi) - v * Math.sin(phi)) / (w - 82),
-        (y + u * Math.sin(phi) + v * Math.cos(phi)) / (h - 86),
-        1,
-      ]);
-    }
-  }
-  return points;
-}
-
 self.onmessage = ({ data }) => {
   try {
     self.postMessage({
-      points: data.counts
-        ? overlapLayout(data)
-        : data.hosts
+      points: data.hosts
         ? hierarchy(data)
         : data.viewport
         ? overview(data)

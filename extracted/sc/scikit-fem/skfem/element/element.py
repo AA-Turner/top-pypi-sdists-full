@@ -1,3 +1,4 @@
+from warnings import warn
 from typing import Optional, List, Type, Tuple
 from types import MethodType
 from copy import deepcopy
@@ -7,6 +8,7 @@ from numpy import ndarray
 
 from ..refdom import Refdom
 from .discrete_field import DiscreteField
+from . import element_transforms
 
 
 class Element:
@@ -39,6 +41,10 @@ class Element:
         rules.
     dofnames
         A list of strings indicating the DOF types. See :ref:`finddofs`.
+        Contains the names of the DOFs of a single node, edge, facet and
+        the interior, in this order, i.e. the same order as the local basis
+        functions.  Its length is ``nodal_dofs + edge_dofs + facet_dofs +
+        interior_dofs``.
 
     """
     nodal_dofs: int = 0
@@ -54,15 +60,42 @@ class Element:
     def dim(self):
         return self.refdom.dim()
 
-    def orient(self, mapping, i, tind=None):
-        """Orient basis functions. By default all = 1."""
-        if tind is None:
-            return 1 + 0 * mapping.mesh.t[0]
-        else:
-            return 1 + 0 * tind
-
     def __call__(self):
         return self
+
+    # the attributes defining the DOF transformations, if listed, they are
+    # shared by the elements of the type, see element_transforms
+    _transform_params = None
+
+    def _entity_dof_matrix(self, kind, vertices, basis):
+        """Evaluate the DOFs of an edge or a facet for the given basis
+        functions.
+
+        Elements whose DOFs of an entity depend on the order of its vertices,
+        e.g., the point values at several points, override this.  Returns an
+        array of shape (number of DOFs of the entity, number of the given
+        basis functions) given the order of the vertices of the entity, see
+        :mod:`~skfem.element.element_transforms`.
+
+        """
+        raise NotImplementedError
+
+    def _dof_sources(self, mesh):
+        """The local DOF of the reference element whose location corresponds
+        to each local DOF in each element, or None if they are the same."""
+        return element_transforms.dof_sources(self, mesh)
+
+    def _oriented_lbasis(self, mapping, X, i, tind=None):
+        """Evaluate lbasis and transform the DOFs of the edges and the facets
+        so that they are defined using the global vertex indices.
+
+        Returns the basis function, its derivative and an optional array of
+        signs for each element which must be applied after the mapping.
+
+        """
+        phi, dphi = self.lbasis(X, i)
+        return element_transforms.oriented_lbasis(self, mapping, X, i, tind,
+                                                  phi, dphi)
 
     def gbasis(self,
                mapping,
@@ -104,7 +137,9 @@ class Element:
 
     def condensed(self):
         """Return two elements: one for interior and one for other DOFs."""
-
+        warn("Element.condensed is deprecated. "
+             "Use instead Form.elemental_blocks and "
+             "separate Element classes.", DeprecationWarning)
         eo = deepcopy(self)
         eo.interior_dofs = 0
 
@@ -113,6 +148,10 @@ class Element:
                 eo.elems[i].interior_dofs = 0
 
         ei = deepcopy(self)
+        # keep only the names of the interior DOFs
+        ei.dofnames = list(self.dofnames[(self.nodal_dofs
+                                          + self.edge_dofs
+                                          + self.facet_dofs):])
         ei.nodal_dofs = 0
         ei.facet_dofs = 0
         ei.edge_dofs = 0

@@ -93,7 +93,7 @@ fn custom_property(
 ) -> PyResult<DocProperties> {
     // NaT is a datetime subclass whose fields fail deep in the conversion;
     // a missing value is refused like `None`, naming the property.
-    if crate::helpers::is_pandas_missing(value)? {
+    if crate::value_cascade::is_pandas_missing(value)? {
         return Err(unsupported_property(&name, value));
     }
     // bool before int: a Python bool is an int. `extract` takes numpy's
@@ -130,14 +130,14 @@ fn custom_property(
     let excel = if let Ok(d) = value.cast::<PyDateTime>() {
         // An aware value next to year 1 or 9999 can leave Python's range in UTC.
         match property_datetime(d) {
-            Ok(d) => Some(crate::helpers::py_datetime_to_excel(&d)?),
+            Ok(d) => Some(crate::datetime::py_datetime_to_excel(&d)?),
             Err(e) if e.is_instance_of::<pyo3::exceptions::PyOverflowError>(value.py()) => {
                 Some(None)
             }
             Err(e) => return Err(e),
         }
     } else if let Ok(d) = value.cast::<PyDate>() {
-        Some(crate::helpers::py_date_to_excel(d)?)
+        Some(crate::datetime::py_date_to_excel(d)?)
     } else {
         None
     };
@@ -155,7 +155,7 @@ fn unsupported_property(name: &str, value: &Bound<'_, PyAny>) -> PyErr {
         .get_type()
         .name()
         .map_or_else(|_| "?".to_string(), |n| n.to_string());
-    PyErr::new::<pyo3::exceptions::PyTypeError, _>(format!(
+    value_err(format!(
         "properties: custom property '{name}' must be a str, int, float, bool, date or \
          datetime, not {ty}"
     ))
@@ -230,9 +230,38 @@ pub fn apply_defined_names(
     map: Option<&Bound<'_, PyDict>>,
 ) -> PyResult<()> {
     let Some(map) = map else { return Ok(()) };
+    let sheets: Vec<String> = workbook.worksheets().iter().map(|w| w.name()).collect();
+    // Excel matches names, and sheet names, ignoring case.
+    let mut seen: std::collections::HashMap<(Option<String>, String), String> =
+        std::collections::HashMap::new();
     for (name, formula) in map.iter() {
         let name = crate::options::key_str(&name, "defined_names")?;
         let formula: String = crate::options::extract_as(&formula, &name, "defined_names")?;
+        let what = format!("defined_names['{name}']");
+        crate::formula::check_formula(&formula, &what)?;
+        crate::formula::check_no_placeholders(&formula, &what)?;
+        // A defined name cannot hold '!', so the last one ends the scope.
+        let (scope, bare) = match name.rsplit_once('!') {
+            Some((scope, bare)) => {
+                let sheet = match scope.strip_prefix('\'').and_then(|s| s.strip_suffix('\'')) {
+                    Some(quoted) => quoted.replace("''", "'"),
+                    None => scope.to_string(),
+                };
+                if !sheets.contains(&sheet) {
+                    return Err(value_err(format!(
+                        "{what}: the scope names sheet '{sheet}', which the workbook does not have"
+                    )));
+                }
+                (Some(sheet.to_lowercase()), bare)
+            }
+            None => (None, name.as_str()),
+        };
+        if let Some(first) = seen.insert((scope, bare.to_lowercase()), name.clone()) {
+            return Err(value_err(format!(
+                "{what}: '{first}' already defines this name in the same scope; Excel \
+                 matches names ignoring case"
+            )));
+        }
         workbook
             .define_name(name, &formula)
             .map_err(|e| value_err(format!("defined_names: {e}")))?;

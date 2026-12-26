@@ -50,6 +50,8 @@ class ArchiveTest(unittest.TestCase):
 
     # set program to use for archive handling in subclass
     program = None
+    # set sandbox to True/False in subclass
+    sandbox = False
     # set password for test with password
     password = None
     # default archive basename to check
@@ -77,7 +79,8 @@ class ArchiveTest(unittest.TestCase):
         self._archive_extract(archive, check)
         # archive name relative to tmpdir
         relarchive = os.path.join("..", archive[len(basedir) + 1 :])
-        self._archive_extract(relarchive, check, verbosity=1)
+        for verbosity in self.verbosity_levels:
+            self._archive_extract(relarchive, check, verbosity=verbosity)
 
     def _archive_extract(self, archive, check, verbosity=0):
         """Extract an archive into a temporary directory and check its
@@ -94,6 +97,7 @@ class ArchiveTest(unittest.TestCase):
                     verbosity=verbosity,
                     interactive=False,
                     password=self.password,
+                    sandbox=self.sandbox,
                 )
                 if check:
                     self.check_extracted_archive(archive, output, check)
@@ -148,6 +152,7 @@ class ArchiveTest(unittest.TestCase):
                 verbosity=verbosity,
                 interactive=False,
                 password=self.password,
+                sandbox=self.sandbox,
             )
 
     def archive_test(self, filename):
@@ -160,6 +165,7 @@ class ArchiveTest(unittest.TestCase):
                 verbosity=verbosity,
                 interactive=False,
                 password=self.password,
+                sandbox=self.sandbox,
             )
 
     def archive_create(self, archive, srcfiles=None, check=Content.Recursive):
@@ -207,6 +213,7 @@ class ArchiveTest(unittest.TestCase):
                 interactive=False,
                 program=program,
                 password=self.password,
+                sandbox=self.sandbox,
             )
             self.assertTrue(os.path.isfile(archive))
             self.check_created_archive_with_test(archive)
@@ -265,7 +272,11 @@ class ArchiveTest(unittest.TestCase):
             olddir = patoolib.fileutil.chdir(tmpdir)
             try:
                 output = patoolib.extract_archive(
-                    archive, program=program, interactive=False, password=self.password
+                    archive,
+                    program=program,
+                    interactive=False,
+                    password=self.password,
+                    sandbox=self.sandbox,
                 )
                 if len(srcfiles) == 1:
                     source = os.path.join(datadir, srcfiles[0])

@@ -7,6 +7,7 @@ import asyncio
 import json
 import logging
 import os
+import re
 import sys
 from typing import Any, Dict, List, Optional
 
@@ -123,8 +124,17 @@ async def main_async() -> int:
         print(f"Error: Evaluation file '{args.evaluation_file}' not found")
         return 1
 
+    if args.config and not os.path.exists(args.config):
+        print(f"Error: Configuration file '{args.config}' not found")
+        return 1
+
     # Load base config from file or defaults
-    config = load_config(args.config)
+    try:
+        config = load_config(args.config)
+    except Exception as e:
+        # Malformed YAML or invalid values: report like any other bad input
+        print(f"Error: Could not load configuration '{args.config}': {e}")
+        return 1
 
     # Apply evaluator args CLI override (kwargs forwarded to evaluate(), issue #474)
     if args.evaluator_args is not None:
@@ -147,6 +157,9 @@ async def main_async() -> int:
         # Apply command-line overrides
         if args.api_base:
             config.llm.api_base = args.api_base
+            # Models already got their api_base from the config file when it was
+            # loaded, and requests use the per-model value
+            config.llm.update_model_params({"api_base": args.api_base}, overwrite=True)
             print(f"Using API base: {config.llm.api_base}")
 
         if args.primary_model:
@@ -186,7 +199,9 @@ async def main_async() -> int:
 
         # Override log level if specified
         if args.log_level:
-            logging.getLogger().setLevel(getattr(logging, args.log_level))
+            log_level = getattr(logging, args.log_level)
+            logging.getLogger().setLevel(log_level)
+            logging.getLogger("openevolve").setLevel(log_level)
 
         # Run evolution
         best_program = await openevolve.run(
@@ -199,21 +214,22 @@ async def main_async() -> int:
         checkpoint_dir = os.path.join(openevolve.output_dir, "checkpoints")
         latest_checkpoint = None
         if os.path.exists(checkpoint_dir):
+            # Only checkpoint_<iteration> folders are checkpoints. Anything else a
+            # user keeps here must not fail a finished run with a ValueError.
             checkpoints = [
-                os.path.join(checkpoint_dir, d)
+                (int(match.group(1)), os.path.join(checkpoint_dir, d))
                 for d in os.listdir(checkpoint_dir)
-                if os.path.isdir(os.path.join(checkpoint_dir, d))
+                if (match := re.fullmatch(r"checkpoint_(\d+)", d))
+                and os.path.isdir(os.path.join(checkpoint_dir, d))
             ]
             if checkpoints:
-                latest_checkpoint = sorted(
-                    checkpoints, key=lambda x: int(x.split("_")[-1]) if "_" in x else 0
-                )[-1]
+                latest_checkpoint = max(checkpoints)[1]
 
         print(f"\nEvolution complete!")
         print(f"Best program metrics:")
         for name, value in best_program.metrics.items():
             # Handle mixed types: format numbers as floats, others as strings
-            if isinstance(value, (int, float)):
+            if isinstance(value, (int, float)) and not isinstance(value, bool):
                 print(f"  {name}: {value:.4f}")
             else:
                 print(f"  {name}: {value}")

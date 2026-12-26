@@ -2,9 +2,19 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import logging
 import time
 from collections import OrderedDict
-from collections.abc import AsyncIterator, Awaitable, Callable, Collection, Iterable, Mapping
+from collections.abc import (
+    AsyncIterator,
+    Awaitable,
+    Callable,
+    Collection,
+    Iterable,
+    Iterator,
+    Mapping,
+)
+from contextvars import ContextVar
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from decimal import Decimal
@@ -73,6 +83,7 @@ from cayu.budgets.base import (
     budget_release_preview,
     budget_reservation_authority_sha256,
     budget_reservation_payload,
+    budget_settlement_event_id,
     budget_settlement_id,
     events_for_budget_window,
     fork_controller_total_epoch,
@@ -127,6 +138,7 @@ from cayu.execution_units import (
 )
 from cayu.providers import ModelProviderError
 from cayu.providers._credential_boundary import provider_cancellation_failures
+from cayu.providers.hosted import HostedTool
 from cayu.runtime._cost_accounting import CostAccountingSnapshot
 from cayu.runtime._event_writer import RuntimeEventWriter
 from cayu.runtime._usage_accounting import UsageAccountingSnapshot
@@ -151,6 +163,25 @@ _TRUSTED_BINDING_PROVENANCE = object()
 # A trusted binding that ``_binding_for_dispatch`` resolved for this same dispatch
 # a moment ago, so its service-budget constraint is not read again.
 _DISPATCH_RESOLVED_BINDING_PROVENANCE = object()
+
+
+def _binding_refuses_dispatch(
+    binding: BudgetBinding,
+    *,
+    provider_name: str | None,
+    model: str | None,
+    environment_name: str | None,
+    runtime_tool_step: bool,
+) -> bool:
+    """Whether a dispatch falls outside what ``binding`` is pinned to."""
+
+    if binding.environment_name is not None and binding.environment_name != environment_name:
+        return True
+    if runtime_tool_step:
+        return False
+    return (binding.provider_name is not None and binding.provider_name != provider_name) or (
+        binding.model is not None and binding.model != model
+    )
 
 
 def _event_with_budget_authority(
@@ -191,6 +222,7 @@ UNKNOWN_POST_DISPATCH_BUDGET_REASON = (
 AUTOMATIC_CONTEXT_COMPACTION_UNCERTAIN_USAGE_BUDGET_REASON = (
     "automatic context compaction dispatch has uncertain usage; charged reserved amount"
 )
+REFUSED_REQUEST_BUDGET_RELEASE_REASON = "provider refused the request before any model work"
 PRE_PROVIDER_DISPATCH_BUDGET_RELEASE_REASON = "model completion abandoned before provider dispatch"
 _BORROWED_AUTOMATIC_COMPACTION_BUDGET_OPERATION_PREFIX = (
     "cayu:borrowed-automatic-compaction-budget:v1:"
@@ -198,6 +230,8 @@ _BORROWED_AUTOMATIC_COMPACTION_BUDGET_OPERATION_PREFIX = (
 
 _OperationResultT = TypeVar("_OperationResultT")
 _StreamResultT = TypeVar("_StreamResultT")
+
+logger = logging.getLogger(__name__)
 
 
 def _merge_events_by_id(*groups: list[Event]) -> list[Event]:
@@ -765,7 +799,7 @@ async def _reserved_billing_identity(
             budget_limit_id=record.budget_limit_id,
             after_sequence=after,
         )
-        rows = await session_store.query_events(query)
+        rows = await _session_store_call(session_store.query_events(query))
         for row in rows:
             payload = row.event.payload
             if (
@@ -880,6 +914,83 @@ class BudgetReservationLeaseLostBeforeModelDispatch(BudgetReservationLeaseLost):
 
 class ModelCompletionBudgetSettlementPending(RuntimeError):
     """Raised while a model stage still owns reservations without durable settlement."""
+
+    def __init__(self, message: str, *, reason: str = "unsettled") -> None:
+        super().__init__(message)
+        self.reason = reason
+        # Whether ``recovered_call_settlement`` has logged it.
+        self.reported = False
+
+
+_SESSION_STORE_FAILURES: ContextVar[list[Exception] | None] = ContextVar(
+    "session_store_failures", default=None
+)
+
+
+async def _session_store_call(call: Awaitable[_OperationResultT]) -> _OperationResultT:
+    """Await a session-store call; ``recovered_call_settlement`` leaves its failure as it is."""
+
+    try:
+        return await call
+    except Exception as exc:
+        failures = _SESSION_STORE_FAILURES.get()
+        if failures is not None:
+            failures.append(exc)
+        raise
+
+
+# A sweep meets a call that the ledger can never settle on every pass.
+_REPORTED_UNSETTLED_CALLS: set[tuple[str, str, str]] = set()
+
+
+def _report_unsettled_call(session_id: str, cause: str, reason: str) -> None:
+    """Warn once in this process about each session and cause; repeat it for debugging only."""
+
+    call = (session_id, cause, reason)
+    repeated = call in _REPORTED_UNSETTLED_CALLS
+    if not repeated:
+        if len(_REPORTED_UNSETTLED_CALLS) >= 10_000:
+            _REPORTED_UNSETTLED_CALLS.clear()
+        _REPORTED_UNSETTLED_CALLS.add(call)
+    logger.log(
+        logging.DEBUG if repeated else logging.WARNING,
+        "Budget of an unanswered model call is unsettled session=%s cause=%s reason=%s",
+        *call,
+    )
+
+
+@contextlib.contextmanager
+def recovered_call_settlement(session_id: str) -> Iterator[None]:
+    """Report a budget ledger that cannot settle a lost worker's model call as one error.
+
+    It covers the ledger's failures and what the ledger holds for the call. A failure of the
+    session store is not about this one call, so it propagates unchanged.
+    """
+
+    failures: list[Exception] = []
+    token = _SESSION_STORE_FAILURES.set(failures)
+    try:
+        yield
+    except Exception as exc:
+        if any(failure is exc for failure in failures):
+            raise
+        if isinstance(exc, ModelCompletionBudgetSettlementPending):
+            reason = exc.reason
+        else:
+            reason = "reservation_missing" if isinstance(exc, KeyError) else "ledger_error"
+        _report_unsettled_call(session_id, type(exc).__name__, reason)
+        if isinstance(exc, ModelCompletionBudgetSettlementPending):
+            exc.reported = True
+            raise
+        unsettled = ModelCompletionBudgetSettlementPending(
+            "The budget of the model call that a lost worker left open could not be "
+            f"settled: {type(exc).__name__}.",
+            reason=reason,
+        )
+        unsettled.reported = True
+        raise unsettled from exc
+    finally:
+        _SESSION_STORE_FAILURES.reset(token)
 
 
 class ProviderIteratorCleanupError(RuntimeError):
@@ -1040,6 +1151,8 @@ class BudgetProviderDispatch:
     model_attempt_identity: ModelAttemptIdentity
     reservations: tuple[BudgetStepReservation, ...]
     completion: Event | None = None
+    # The provider answered the request with an HTTP refusal, so it cost nothing.
+    refused: bool = False
     settled_reservation_ids: set[str] = field(default_factory=set)
 
     @property
@@ -1103,6 +1216,19 @@ class BudgetModelStepLifecycle:
         )
         self.pending_reservations = None
         self.pending_model_attempt_identity = None
+
+    def record_refusal(self, model_attempt_identity: ModelAttemptIdentity) -> None:
+        """Note that the provider refused an attempt before any model work.
+
+        An attempt can also fail before its dispatch, on a token count for example.
+        """
+
+        for dispatch in self.dispatches:
+            if (
+                dispatch.model_attempt_identity == model_attempt_identity
+                and dispatch.completion is None
+            ):
+                dispatch.refused = True
 
     def record_model_completion(
         self,
@@ -1372,6 +1498,15 @@ def _require_priced_allowance(
             price(limit, provider_name, model)
         except ValueError as exc:
             raise OperationAllowanceRefused(str(exc)) from exc
+
+
+def _with_web_searches(limit: BudgetLimit, calls: int) -> BudgetReservation | None:
+    """The limit's own reservation, holding at least ``calls`` provider searches."""
+
+    reservation = limit.reservation
+    if reservation is None or calls <= reservation.max_web_search_calls:
+        return reservation
+    return reservation.model_copy(update={"max_web_search_calls": calls})
 
 
 @dataclass(frozen=True)
@@ -2103,8 +2238,13 @@ class RunLimitController:
         session: Session,
         stage: ModelCompletionStage,
         allow_outcome_unknown: bool = False,
+        inspect_only: bool = False,
     ) -> list[Event]:
-        """Settle every reservation owned by the borrowed-stage companion record."""
+        """Settle every reservation owned by the borrowed-stage companion record.
+
+        With ``inspect_only``, only check that the ledger still holds each of them, and
+        every charge that the session records for what settling them would publish.
+        """
 
         if type(session) is not Session or type(stage) is not ModelCompletionStage:
             raise TypeError("Borrowed compaction reconciliation requires a session and stage.")
@@ -2115,7 +2255,9 @@ class RunLimitController:
         if stage.purpose != "assistant-turn":
             return []
         storage_key = _borrowed_automatic_compaction_budget_operation_key(stage.stage_id)
-        raw = await self._session_store.load_session_operation(session.id, storage_key)
+        raw = await _session_store_call(
+            self._session_store.load_session_operation(session.id, storage_key)
+        )
         if raw is None:
             return []
         try:
@@ -2162,6 +2304,11 @@ class RunLimitController:
                     "Borrowed compaction recovery found conflicting reservation authority."
                 )
             records.append(record)
+        if inspect_only:
+            for record in records:
+                await self._require_recorded_charge_held(session, record.reservation_id)
+            await self._require_pending_charges_held(session)
+            return []
         provider_dispatch_possible = any(record.dispatch_id is not None for record in records)
 
         events = await self.recover_pending_budget_settlements(session_id=session.id)
@@ -2239,12 +2386,14 @@ class RunLimitController:
             )
 
         try:
-            await self._session_store.publish_session_operation(
-                session.id,
-                idempotency_key=storage_key,
-                operation_transform=settle_operation,
-                events=[],
-                expected_run_epoch=session.run_epoch,
+            await _session_store_call(
+                self._session_store.publish_session_operation(
+                    session.id,
+                    idempotency_key=storage_key,
+                    operation_transform=settle_operation,
+                    events=[],
+                    expected_run_epoch=session.run_epoch,
+                )
             )
         except BaseException as publication_failure:
             try:
@@ -2271,7 +2420,9 @@ class RunLimitController:
                     "failure.",
                 )
             raise
-        persisted_raw = await self._session_store.load_session_operation(session.id, storage_key)
+        persisted_raw = await _session_store_call(
+            self._session_store.load_session_operation(session.id, storage_key)
+        )
         if (
             persisted_raw is None
             or _BorrowedAutomaticCompactionBudgetAuthority.model_validate(persisted_raw) != settled
@@ -3125,7 +3276,20 @@ class RunLimitController:
         binding: BudgetBinding | None = None,
         _binding_provenance: object | None = None,
         admitted_pricing: Mapping[str, PriceBook] | None = None,
+        runtime_tool_step: bool = False,
+        hosted_tools: tuple[HostedTool, ...] = (),
     ) -> BudgetReservationSetup:
+        """Reserve one model step against every limit that applies to it.
+
+        ``runtime_tool_step`` marks a step of the runtime's own, which raises a tool
+        call without a model. A binding's provider and model say which model may spend
+        from its budget, so they don't apply to it; the environment still does.
+
+        ``hosted_tools`` are the request's own. The searches they can bill are held on
+        top of each limit's reservation, and every limit that stops work must be able
+        to price them, whether or not it reserves.
+        """
+
         effective_model = require_clean_nonblank(session.model if model is None else model, "model")
         # One book of the prices read so far for every limit this step reserves.
         seen_prices = self._seen_prices()
@@ -3136,13 +3300,12 @@ class RunLimitController:
             or _binding_provenance is _DISPATCH_RESOLVED_BINDING_PROVENANCE,
             constraint_checked=_binding_provenance is _DISPATCH_RESOLVED_BINDING_PROVENANCE,
         )
-        if binding is not None and (
-            (binding.provider_name is not None and binding.provider_name != provider_name)
-            or (binding.model is not None and binding.model != effective_model)
-            or (
-                binding.environment_name is not None
-                and binding.environment_name != environment_name
-            )
+        if binding is not None and _binding_refuses_dispatch(
+            binding,
+            provider_name=provider_name,
+            model=effective_model,
+            environment_name=environment_name,
+            runtime_tool_step=runtime_tool_step,
         ):
             raise ValueError("Budget binding conflicts with the model dispatch identity.")
         model_attempt_identity = copy_model_attempt_identity(model_attempt_identity)
@@ -3165,6 +3328,44 @@ class RunLimitController:
                     if limit.reservation is not None
                 ),
             )
+        web_search_calls = 0
+        if hosted_tools:
+            ceilings = [tool.billed_search_ceiling for tool in hosted_tools]
+            web_search_calls = sum(ceiling or 0 for ceiling in ceilings)
+            checked_at = self._clock()
+            searches = BudgetReservation(
+                max_input_tokens=0,
+                max_output_tokens=0,
+                max_web_search_calls=max(web_search_calls, 1),
+            )
+            _require_priced_allowance(
+                OperationAllowance(searches, unbounded_web_search=None in ceilings),
+                (
+                    *budget_limits_for_session(
+                        policy=budget_policy,
+                        agent_name=agent_name,
+                        causal_budget_id=session.causal_budget_id,
+                    ),
+                    *_effective_budget_limits(
+                        request_budget_limits,
+                        identity_namespace="request",
+                        preserve_effective=True,
+                    ),
+                    *limits,
+                ),
+                provider_name=provider_name,
+                model=effective_model,
+                price=lambda limit, provider, model: self._reservation_amount(
+                    limit,
+                    provider_name=provider,
+                    model=model,
+                    effective_at=checked_at,
+                    billing_identity=billing_identity,
+                    admitted_pricing=admitted_pricing,
+                    seen=seen_prices,
+                    allowance=searches,
+                ),
+            )
         if not limits:
             return BudgetReservationSetup((), None, (), None)
         if binding is not None:
@@ -3185,6 +3386,8 @@ class RunLimitController:
                 binding=binding,
                 _binding_provenance=_DISPATCH_RESOLVED_BINDING_PROVENANCE,
                 admitted_pricing=admitted_pricing,
+                runtime_tool_step=runtime_tool_step,
+                web_search_calls=web_search_calls,
             )
             try:
                 emitted_events = tuple(
@@ -3295,6 +3498,7 @@ class RunLimitController:
                     billing_identity=expected_billing_identity,
                     admitted_pricing=admitted_pricing,
                     seen=seen_prices,
+                    allowance=_with_web_searches(expected_limit, web_search_calls),
                 )
                 authority = _new_publishable_budget_reservation_authority(
                     self._event_writer,
@@ -3315,7 +3519,8 @@ class RunLimitController:
                 ledger_billing_identity = copy_billing_identity(authority.record.billing_identity)
                 try:
                     if (
-                        expected_billing_identity is None
+                        web_search_calls == 0
+                        and expected_billing_identity is None
                         and ledger_billing_identity is None
                         and reservation_pricing is None
                     ):
@@ -3710,31 +3915,35 @@ class RunLimitController:
             emitted_events: list[Event] = []
             settlement_failure: Exception | None = None
             async with lifecycle.reservation_transition_lock:
+                refused = await self._release_refused_dispatch(dispatch) if dispatch.refused else {}
                 for reservation in dispatch.reservations:
                     reservation_id = reservation.record.reservation_id
                     if reservation_id in dispatch.settled_reservation_ids:
                         continue
                     try:
-                        expected = (
-                            budget_reconciliation_preview(
-                                reservation.record,
-                                actual_amount=reservation.record.reserved_amount,
-                                settlement_kind="conservative",
-                                reason=unknown_reason,
-                                occurred_at=self._clock(),
+                        if dispatch.refused:
+                            reconciliation = refused[reservation_id]
+                        else:
+                            expected = (
+                                budget_reconciliation_preview(
+                                    reservation.record,
+                                    actual_amount=reservation.record.reserved_amount,
+                                    settlement_kind="conservative",
+                                    reason=unknown_reason,
+                                    occurred_at=self._clock(),
+                                )
+                                if completed_settlements is None
+                                else completed_settlements[reservation_id]
                             )
-                            if completed_settlements is None
-                            else completed_settlements[reservation_id]
-                        )
-                        assert expected.actual_amount is not None
-                        if expected.settlement_kind == "released":
-                            raise RuntimeError(
-                                "Model completion cannot release a dispatched reservation."
+                            assert expected.actual_amount is not None
+                            if expected.settlement_kind == "released":
+                                raise RuntimeError(
+                                    "Model completion cannot release a dispatched reservation."
+                                )
+                            reconciliation = await self._commit_expected_reconciliation(
+                                reservation,
+                                expected,
                             )
-                        reconciliation = await self._commit_expected_reconciliation(
-                            reservation,
-                            expected,
-                        )
                         settlement = await self._load_committed_settlement(reconciliation)
                         if (
                             settlement.session_id != session.id
@@ -3759,6 +3968,41 @@ class RunLimitController:
                 yield event
             if settlement_failure is not None:
                 raise settlement_failure
+
+    async def _release_refused_dispatch(
+        self, dispatch: BudgetProviderDispatch
+    ) -> dict[str, BudgetReconciliation]:
+        """Release everything reserved for a request that its provider refused.
+
+        All of it goes in one ledger transaction, so a process that dies here never
+        leaves the request free under one limit and charged under another. Repeating it
+        returns the first release.
+        """
+
+        reservation_ids = tuple(item.record.reservation_id for item in dispatch.reservations)
+        if not reservation_ids:
+            return {}
+        record = await self._budget_ledger.load_reservation(reservation_ids[0])
+        if record is None or record.dispatch_id is None:
+            raise RuntimeError("A refused model request lost its budget dispatch.")
+        released = await self._budget_ledger.release_pre_provider_dispatch(
+            reservation_ids=reservation_ids,
+            dispatch_id=record.dispatch_id,
+            reason=REFUSED_REQUEST_BUDGET_RELEASE_REASON,
+            occurred_at=self._clock(),
+        )
+        return {
+            reservation.record.reservation_id: _validate_ledger_reconciliation(
+                reconciliation,
+                reservation=reservation,
+                expected_status="released",
+                expected_settlement_kind="released",
+                expected_actual_amount=None,
+                expected_reason=REFUSED_REQUEST_BUDGET_RELEASE_REASON,
+                expected_billing_identity=reservation.record.billing_identity,
+            )
+            for reservation, reconciliation in zip(dispatch.reservations, released, strict=True)
+        }
 
     async def settle_after_model_failure(
         self,
@@ -4164,6 +4408,93 @@ class RunLimitController:
                     "Model-completion budget settlement conflicts with its reservation."
                 )
 
+    async def _recorded_charge(self, session: Session, reservation_id: str) -> Event | None:
+        """The settlement of a reservation that the session's own events record."""
+
+        event_id = budget_settlement_event_id(budget_settlement_id(reservation_id))
+        rows = await _session_store_call(
+            self._session_store.query_events(
+                EventQuery(session_id=session.id, event_id=event_id, limit=1)
+            )
+        )
+        return rows[0].event if rows else None
+
+    async def _require_recorded_charge_held(self, session: Session, reservation_id: str) -> None:
+        """Refuse a reservation whose recorded charge its ledger does not hold.
+
+        A ledger restored from a backup may have forgotten the charge, or charged again
+        since. Neither charge can be published over the one that the session records.
+        """
+
+        recorded = await self._recorded_charge(session, reservation_id)
+        if recorded is None:
+            return
+        held = await self._budget_ledger.load_settlement(budget_settlement_id(reservation_id))
+        if held is None or held.event.payload.get("settled_at_unix_us") != recorded.payload.get(
+            "settled_at_unix_us"
+        ):
+            raise ModelCompletionBudgetSettlementPending(
+                "The budget ledger does not hold the model-completion charge that "
+                f"the session records: {reservation_id}",
+                reason="recorded_charge_not_held",
+            )
+
+    async def _require_pending_charges_held(self, session: Session) -> None:
+        """Make the same check for every settlement that the session has yet to publish."""
+
+        after: BudgetSettlementCursor | None = None
+        while True:
+            page = _validate_ledger_settlement_page(
+                await self._budget_ledger.list_pending_settlements(
+                    session_id=session.id, after=after, limit=100
+                ),
+                session_id=session.id,
+                after=after,
+                limit=100,
+            )
+            for settlement in page:
+                await self._require_recorded_charge_held(session, settlement.reservation_id)
+                after = BudgetSettlementCursor(
+                    settled_at=settlement.reconciliation.settled_at,
+                    settlement_id=settlement.settlement_id,
+                )
+            if not page:
+                return
+
+    async def without_published_charges(
+        self,
+        *,
+        reservation_ids: tuple[str, ...],
+        recovery_contexts: tuple[BudgetReservationRecoveryContext, ...],
+        session: Session,
+    ) -> tuple[tuple[str, ...], tuple[BudgetReservationRecoveryContext, ...]]:
+        """The reservations of an unanswered call that the ledger must still settle.
+
+        A process-local ledger loses its reservations with its process. One whose full charge
+        the session's own event records needs nothing more. One without that event may never
+        have been charged, and a ledger that does not hold a charge the session records, as
+        when it was restored from a backup, cannot repeat it: both leave the call unsettled.
+        """
+
+        kept: list[BudgetReservationRecoveryContext] = []
+        for context in recovery_contexts:
+            if await self._budget_ledger.load_reservation(context.reservation_id) is not None:
+                await self._require_recorded_charge_held(session, context.reservation_id)
+                kept.append(context)
+                continue
+            recorded = await self._recorded_charge(session, context.reservation_id)
+            charge = {} if recorded is None else recorded.payload
+            if charge.get("settlement_kind") != "conservative" or Decimal(
+                charge["actual_amount"]
+            ) != Decimal(charge["reserved_amount"]):
+                raise ModelCompletionBudgetSettlementPending(
+                    "Model-completion budget reservation is missing from the ledger, and the "
+                    f"session records no full charge for it: {context.reservation_id}",
+                    reason="reservation_missing",
+                )
+        kept_ids = {context.reservation_id for context in kept}
+        return tuple(item for item in reservation_ids if item in kept_ids), tuple(kept)
+
     async def reconcile_manual_model_completion_reservations(
         self,
         *,
@@ -4175,8 +4506,12 @@ class RunLimitController:
         model_attempt_identity: ModelAttemptIdentity,
         dispatch_id: str,
         is_automatic_context_compaction: bool = False,
+        inspect_only: bool = False,
     ) -> list[Event]:
-        """Conservatively settle an ambiguous model dispatch."""
+        """Conservatively settle an ambiguous model dispatch.
+
+        With ``inspect_only``, make every check that reads the ledger and change nothing.
+        """
 
         if type(reservation_ids) is not tuple:
             raise TypeError("reservation_ids must be a tuple.")
@@ -4218,7 +4553,8 @@ class RunLimitController:
                 or record.provider_name != provider_name
                 or record.model != model
                 or record.dispatch_id != dispatch_id
-                or record.status not in {"active", "reconciled"}
+                # Released here means that the provider refused the request.
+                or record.status not in {"active", "reconciled", "released"}
             ):
                 raise RuntimeError(
                     "Manual model recovery found conflicting budget reservation authority."
@@ -4229,6 +4565,8 @@ class RunLimitController:
         events: list[Event] = []
         for record in records:
             if record.status == "active":
+                if inspect_only:
+                    continue
                 expected = budget_reconciliation_preview(
                     record,
                     actual_amount=record.reserved_amount,
@@ -4252,15 +4590,23 @@ class RunLimitController:
                 )
                 if settlement is None:
                     raise RuntimeError(
-                        "Manual model recovery found a reconciled reservation without settlement."
+                        "Manual model recovery found a settled reservation without settlement."
                     )
 
             reconciliation = settlement.reconciliation
-            accepted_reasons = {
-                UNKNOWN_POST_DISPATCH_BUDGET_REASON,
-                record.settlement_fallback.reconciliation_reason,
-            }
-            if is_automatic_context_compaction:
+            released = record.status == "released"
+            accepted_reasons = (
+                {
+                    REFUSED_REQUEST_BUDGET_RELEASE_REASON,
+                    record.settlement_fallback.release_reason,
+                }
+                if released
+                else {
+                    UNKNOWN_POST_DISPATCH_BUDGET_REASON,
+                    record.settlement_fallback.reconciliation_reason,
+                }
+            )
+            if not released and is_automatic_context_compaction:
                 accepted_reasons.add(AUTOMATIC_CONTEXT_COMPACTION_UNCERTAIN_USAGE_BUDGET_REASON)
             if reconciliation.reason not in accepted_reasons:
                 raise RuntimeError(
@@ -4269,9 +4615,9 @@ class RunLimitController:
             _validate_ledger_reconciliation_against_reservation_record(
                 reconciliation,
                 record=record,
-                expected_status="reconciled",
-                expected_settlement_kind="conservative",
-                expected_actual_amount=record.reserved_amount,
+                expected_status="released" if released else "reconciled",
+                expected_settlement_kind="released" if released else "conservative",
+                expected_actual_amount=None if released else record.reserved_amount,
                 expected_reason=reconciliation.reason,
                 expected_billing_identity=record.billing_identity,
             )
@@ -4284,6 +4630,8 @@ class RunLimitController:
                 raise RuntimeError(
                     "Manual model recovery found a settlement for another reservation owner."
                 )
+            if inspect_only:
+                continue
             events.append(
                 settlement.event.model_copy(deep=True)
                 if settlement.event_published
@@ -4297,7 +4645,7 @@ class RunLimitController:
         settlement = _validate_ledger_settlement_record(settlement)
         if "session_instance_id" not in settlement.event.payload:
             return settlement
-        owner = await self._session_store.load(settlement.session_id)
+        owner = await _session_store_call(self._session_store.load(settlement.session_id))
         if owner is None or settlement.event.payload["session_instance_id"] != owner.instance_id:
             raise RuntimeError("Budget settlement conflicts with its owning session incarnation.")
         return settlement.model_copy(
@@ -4317,7 +4665,9 @@ class RunLimitController:
 
         settlement = await self._authenticate_settlement_session(settlement)
         prepared_event = self._event_writer.prepare_exact_replay(settlement.event)
-        persisted = await self._event_writer.persist_exact_replay(prepared_event)
+        persisted = await _session_store_call(
+            self._event_writer.persist_exact_replay(prepared_event)
+        )
         if persisted != settlement.event:
             raise RuntimeError("Budget settlement publication changed its durable audit event.")
         acknowledged = _validate_ledger_settlement_record(
@@ -4330,7 +4680,7 @@ class RunLimitController:
             update={"event_published": False}, deep=True
         ) != settlement.model_copy(update={"event_published": False}, deep=True):
             raise RuntimeError("Budget ledger acknowledged a conflicting settlement event.")
-        await self._event_writer.fan_out_persisted([settlement.event])
+        await _session_store_call(self._event_writer.fan_out_persisted([settlement.event]))
         return settlement.event.model_copy(deep=True)
 
     async def recover_pending_budget_settlements(
@@ -5535,13 +5885,16 @@ class RunLimitController:
         allowance: OperationAllowance | None = None,
         _binding_provenance: object | None = None,
         admitted_pricing: Mapping[str, PriceBook] | None = None,
+        runtime_tool_step: bool = False,
+        web_search_calls: int = 0,
     ) -> OperationReservationSetup:
         """Reserve one operation against its limits, or release what it took and say why.
 
         ``allowance`` is the operation's own worst case, reserved in place of each
         limit's configured one. Every limit that stops work must then be able to price
         it, whether or not it reserves; ``OperationAllowanceRefused`` says which can't,
-        before anything is reserved.
+        before anything is reserved. ``web_search_calls`` are the provider's searches a
+        model step can bill, held on top of each limit's configured reservation.
         """
 
         model_attempt_identity = copy_model_attempt_identity(model_attempt_identity)
@@ -5554,13 +5907,12 @@ class RunLimitController:
             or _binding_provenance is _DISPATCH_RESOLVED_BINDING_PROVENANCE,
             constraint_checked=_binding_provenance is _DISPATCH_RESOLVED_BINDING_PROVENANCE,
         )
-        if binding is not None and (
-            (binding.provider_name is not None and binding.provider_name != provider_name)
-            or (binding.model is not None and binding.model != model)
-            or (
-                binding.environment_name is not None
-                and binding.environment_name != environment_name
-            )
+        if binding is not None and _binding_refuses_dispatch(
+            binding,
+            provider_name=provider_name,
+            model=model,
+            environment_name=environment_name,
+            runtime_tool_step=runtime_tool_step,
         ):
             raise ValueError("Budget binding conflicts with the operation identity.")
         effective_limits = _effective_budget_limits(
@@ -5670,7 +6022,8 @@ class RunLimitController:
                     billing_identity=expected_billing_identity,
                     admitted_pricing=admitted_pricing,
                     seen=seen_prices,
-                    allowance=reserved_allowance,
+                    allowance=reserved_allowance
+                    or _with_web_searches(expected_limit, web_search_calls),
                 )
                 authority = _new_publishable_budget_reservation_authority(
                     self._event_writer,
@@ -5851,7 +6204,8 @@ class RunLimitController:
                     billing_identity=expected_billing_identity,
                     admitted_pricing=admitted_pricing,
                     seen=seen_prices,
-                    allowance=reserved_allowance,
+                    allowance=reserved_allowance
+                    or _with_web_searches(expected_limit, web_search_calls),
                 )
                 authority = _new_publishable_budget_reservation_authority(
                     self._event_writer,
@@ -5873,6 +6227,7 @@ class RunLimitController:
                 try:
                     if (
                         allowance is None
+                        and web_search_calls == 0
                         and expected_billing_identity is None
                         and ledger_billing_identity is None
                         and reservation_pricing is None

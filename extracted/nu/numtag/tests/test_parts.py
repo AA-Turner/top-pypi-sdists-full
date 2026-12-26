@@ -1,4 +1,4 @@
-"""The parts of a mention: docs/api.md, "Part" and "Role"."""
+"""The parts of a mention: docs/parts.md."""
 import json
 import unittest
 from fractions import Fraction
@@ -106,6 +106,49 @@ def _value_from_counts_and_scales(lang: str, parts: tuple[Part, ...]) -> Fractio
     return -total if parts[0].role == MINUS else total
 
 
+def _value_with_the_scale_first(parts: tuple[Part, ...]) -> Fraction | None:
+    """The same for a language whose scale stands before its count ("elfu mbili" is 2000)."""
+    if not {p.role for p in parts} <= {COUNT, SCALE, JOINER, MINUS}:
+        return None
+    signed = parts[0].role == MINUS
+    parts = [(p.role, Fraction(p.value or 0)) for p in parts if p.role != MINUS]
+
+    def count(k):
+        """The longest count from part k: each word names places below the last ("kumi na moja")."""
+        amount, place = Fraction(0), None
+        while k < len(parts) and parts[k][0] == COUNT and (place is None or parts[k][1] < place):
+            amount += parts[k][1]
+            place = 1
+            while amount and amount % (place * 10) == 0:
+                place *= 10
+            k += 1
+            if [role for role, _ in parts[k:k + 2]] == [JOINER, COUNT] and parts[k + 1][1] < place:
+                k += 1
+        return amount, k
+
+    def scaled(k):
+        """The scale at part k times the count or the scale right after it; 0 with neither right after it."""
+        if k + 1 < len(parts) and parts[k + 1][0] == SCALE:
+            amount, end = scaled(k + 1)
+            return parts[k][1] * (amount or parts[k + 1][1]), end
+        amount, end = count(k + 1)
+        return parts[k][1] * amount, end
+
+    total, k = Fraction(0), 0
+    while k < len(parts):
+        if parts[k][0] == JOINER:
+            amount, k = Fraction(0), k + 1
+        elif parts[k][0] == COUNT:
+            amount, k = count(k)
+        else:
+            amount, end = scaled(k)
+            if not amount:  # no count after the scale: it takes the count before ("mia tano elfu")
+                amount, total = (total or 1) * parts[k][1], Fraction(0)
+            k = end
+        total += amount
+    return -total if signed else total
+
+
 def _gold():
     for path in sorted(GOLD.glob("*.jsonl")):
         for line in path.read_text(encoding="utf-8").splitlines():
@@ -156,13 +199,24 @@ class TestEveryGoldMention(unittest.TestCase):
         checked = 0
         for lang, text in _gold():
             for mention in tag_numbers(text, lang):
-                value = _value_from_counts_and_scales(lang, mention.parts)
+                value = (_value_with_the_scale_first(mention.parts) if load(lexicon_name(lang)).scale_before_count
+                         else _value_from_counts_and_scales(lang, mention.parts))
                 if value is None:
                     continue
                 with self.subTest(lang=lang, text=mention.text):
                     self.assertEqual(value, Fraction(mention.value))
                 checked += 1
         self.assertGreater(checked, 7000)
+
+    def test_a_count_after_a_scale_that_stands_first_multiplies_it(self):
+        for text, value in [("elfu mbili mia tano", 2 * 1000 + 500), ("elfu mbili na mia tano", 2 * 1000 + 500),
+                            ("elfu na moja", 1000 + 1), ("elfu mbili na moja", 2 * 1000 + 1), ("elfu kumi na moja", 11 * 1000),
+                            ("kumi elfu na tano", 10 * 1000 + 5), ("mia tano elfu", 500 * 1000), ("elfu", 1000),
+                            ("milioni mbili elfu tatu", 2 * 10 ** 6 + 3 * 1000)]:
+            mention = tag_numbers(text, "sw")[0]
+            with self.subTest(text=text):
+                self.assertEqual((mention.text, mention.value), (text, str(value)))
+                self.assertEqual(_value_with_the_scale_first(mention.parts), value)
 
     def test_the_last_scale_gives_the_deep_time_count(self):
         # deep time divides the value by the last scale: "há mil e duzentos anos" is 1.2 thousands

@@ -13,7 +13,12 @@ pub(crate) fn run_render_session(
     options: &crate::mux::attach::AttachOptions,
     client: &crate::mux::attach::ResolvedClient,
 ) -> std::process::ExitCode {
-    match render_session_inner(options, client) {
+    let outcome = render_session_inner(options, client);
+    // The terminal was given back for a stop: it gets nothing more.
+    if crate::mux::attach::lifecycle::suspended() {
+        return std::process::ExitCode::FAILURE;
+    }
+    match outcome {
         Ok(None) => std::process::ExitCode::SUCCESS,
         Ok(Some(EndReason::DaemonExited)) => {
             eprintln!("par-mux: daemon exited");
@@ -163,7 +168,7 @@ fn render_session_inner(
     // Host-side images outlive the alternate screen on some terminals:
     // delete them while the screen guard still holds the screen.
     let teardown = session.kitty.clear();
-    if !teardown.is_empty() {
+    if !teardown.is_empty() && !crate::mux::attach::lifecycle::suspended() {
         StdoutSink.write_raw(&teardown);
     }
     result
@@ -202,20 +207,35 @@ impl RenderScreenGuard {
         // Restore the pointer before the screen flips back: a shaped
         // pointer (OSC 22) survives the alternate-screen exit on
         // terminals that scope it to the window, and the host shell
-        // should not inherit the theme, paste, or drop-report cues.
-        "\x1b]22;text\x1b\\\x1b[?2032l\x1b[?2031l\x1b[?2004l"
+        // should not inherit the theme, paste, or drop-report cues, nor the
+        // cursor shape of the last focused pane.
+        "\x1b]22;text\x1b\\\x1b[?2032l\x1b[?2031l\x1b[?2004l\x1b[0 q"
     }
 
     pub(super) fn enter(tty: bool) -> Self {
         if tty {
-            let _ = crossterm::execute!(
-                std::io::stdout(),
-                crossterm::terminal::EnterAlternateScreen,
-                crossterm::event::EnableMouseCapture,
-                crossterm::style::Print(Self::enter_sequence())
-            );
+            Self::write_enter();
         }
         Self { active: tty }
+    }
+
+    pub(super) fn write_enter() {
+        let _ = crossterm::execute!(
+            std::io::stdout(),
+            crossterm::terminal::EnterAlternateScreen,
+            crossterm::event::EnableMouseCapture,
+            crossterm::style::Print(Self::enter_sequence())
+        );
+    }
+
+    pub(super) fn write_exit() {
+        let _ = crossterm::execute!(
+            std::io::stdout(),
+            crossterm::style::Print(Self::exit_sequence()),
+            crossterm::event::DisableMouseCapture,
+            crossterm::terminal::LeaveAlternateScreen,
+            crossterm::cursor::Show
+        );
     }
 }
 
@@ -223,14 +243,8 @@ impl Drop for RenderScreenGuard {
     fn drop(&mut self) {
         #[cfg(test)]
         screen_guard_drops::record();
-        if self.active {
-            let _ = crossterm::execute!(
-                std::io::stdout(),
-                crossterm::style::Print(Self::exit_sequence()),
-                crossterm::event::DisableMouseCapture,
-                crossterm::terminal::LeaveAlternateScreen,
-                crossterm::cursor::Show
-            );
+        if self.active && !crate::mux::attach::lifecycle::suspended() {
+            Self::write_exit();
         }
     }
 }

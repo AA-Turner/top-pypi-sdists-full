@@ -147,9 +147,7 @@ def get_default_stealth_prefs(
         udp_stun_servers: Where a SOCKS5 proxy's UDP exit is measured from: a
             list of ``"ip:port"`` IPv4 and ``"[ipv6]:port"`` IPv6 literals,
             ``None`` for the public defaults. A name or a bad port raises
-            ``ValueError`` naming the parameter. The same list is written as
-            the pref ``stealthfox.network.exit_stun_servers``, the servers the
-            engine asks for its STUN observation of the exit.
+            ``ValueError`` naming the parameter.
         show_cursor: Draw the pointer where the automation is, in the
             browser's own chrome window: the Windows arrow with the package
             logo's green halo around it. None means "not specified" and
@@ -187,7 +185,7 @@ def get_default_stealth_prefs(
     # zone, the language and the address, so the three cannot disagree.
     geo = prepare_session_geo(timezone, proxy, locale, seed=resolved_seed,
                                udp_stun_servers=udp_stun_servers)
-    # One composition for all three entry points (prefs.py). Two things this
+    # One composition for all three entry points (prefs). Two things this
     # function did NOT do before 2026-08-01 and now does, both by taking the
     # shared layers rather than rebuilding them:
     #   * `proxy=` reaches configure_proxy, which validates the endpoint and
@@ -209,7 +207,6 @@ def get_default_stealth_prefs(
         humanize=humanize,
         show_cursor=show_cursor,
         invisible_libraries=invisible_libraries,
-        udp_stun_servers=udp_stun_servers,
     ).prefs
     # What made the machine, beside its prefs: a server of this package that is given them composes the rest of the SAME
     # machine (``persona_file.take_machine``). The other parameters are not the machine: the zone, the language and the STUN

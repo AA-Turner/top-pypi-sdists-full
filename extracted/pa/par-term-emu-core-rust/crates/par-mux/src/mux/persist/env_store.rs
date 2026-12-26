@@ -176,6 +176,7 @@ fn write_and_rename<T: serde::Serialize>(
             use std::os::unix::fs::OpenOptionsExt;
             options.mode(0o600);
         }
+        super::read::clear_non_regular(tmp);
         options.open(tmp)?
     };
     let mut writer = std::io::BufWriter::new(file);
@@ -264,7 +265,7 @@ pub(crate) fn attach_env_sidecars(state: &mut PersistState, target: &Path) {
 /// name the gc's `*.json` filter never deletes — instead of being
 /// silently ignored and then destroyed by the next save.
 fn read_sidecar<T: for<'de> serde::Deserialize<'de>>(path: &Path) -> Option<T> {
-    let bytes = match fs::read(path) {
+    let bytes = match super::read::read_state_bytes(path) {
         Ok(bytes) => bytes,
         Err(err) if err.kind() == std::io::ErrorKind::NotFound => return None,
         Err(err) => {

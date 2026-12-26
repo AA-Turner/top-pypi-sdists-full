@@ -39,7 +39,7 @@ from muxtower.sessions.models import (
     UpdateSession,
 )
 from muxtower.sessions.names import NameSeen
-from muxtower.sessions.ports import PaneInputSource, SessionSource
+from muxtower.sessions.ports import HeldNotSent, PaneInputSource, SessionSource
 from muxtower.sessions.thoughts import Thinking
 from muxtower.terminal.models import ImageInput, Resize, Screen, Sender, SendInput
 from muxtower.tokens.models import SessionUsage
@@ -58,6 +58,23 @@ NO_SIDE_CHAT = {"side_chat": None, "side_chat_cost_note": None}
 
 def hub_id(node: str, session: Session) -> str:
     return session.id if session.source == SessionSource.REMOTE_CONTROL else f"{node}{SEPARATOR}{session.id}"
+
+
+MAX_NOTICE = 64  # characters of a notice's id: 32 as nodes make them
+
+
+def _not_sent(session_id: str, answer: Any) -> HeldNotSent | None:
+    """A node's answer to `archive`. None: it said nothing (an older one), or nothing that makes sense: the session is
+    archived there by now, so that never fails its archive here."""
+    if answer is None:
+        return None
+    if isinstance(answer, dict) and "login_input_notice_id" in answer:
+        count, notice = answer.get("held_not_sent"), answer["login_input_notice_id"]
+        known = notice is None or (isinstance(notice, str) and 0 < len(notice) <= MAX_NOTICE)
+        if type(count) is int and count >= 0 and known:
+            return HeldNotSent(count, notice)
+    logger.warning("session %s: its node did not say rightly how many held messages were not sent", session_id)
+    return None
 
 
 class NodeOutdated(Conflict):
@@ -250,24 +267,54 @@ class NodeSource(PaneInputSource):
         typed: list[str | None] | None = None,
     ) -> tuple[AgentState, str]:  # fmt: skip
         """`expected` goes to its node, which answers only that request (a node before it ignores it)."""
+        return self._approve(session_id, option, answers, expected, typed, restricted=False)
+
+    def restricted_approve(
+        self,
+        session_id: str,
+        option: str | None,
+        answers: list[list[str]] | None,
+        expected: str | None,
+        typed: list[str | None] | None,
+    ) -> tuple[AgentState, str]:
+        return self._approve(session_id, option, answers, expected, typed, restricted=True)
+
+    def _approve(
+        self,
+        session_id: str,
+        option: str | None,
+        answers: list[list[str]] | None,
+        expected: str | None,
+        typed: list[str | None] | None,
+        *,
+        restricted: bool,
+    ) -> tuple[AgentState, str]:
         params: dict[str, object] = {"option": option}
+        if not restricted:
+            params["owner"] = True
         if answers is not None:
             params["answers"] = answers
         if expected is not None:
             params["expected"] = expected
         if typed is not None:  # only where the node said `free_text`: one before it would drop these words
             params["typed"] = typed
-        result = ApprovalResult.model_validate(self._call(session_id, "approve", params))
+        method = "restricted_approve" if restricted else "approve"
+        result = ApprovalResult.model_validate(self._call(session_id, method, params))
         return result.state, result.option or ""
 
     def deny(self, session_id: str, expected: str | None = None) -> AgentState:
         params = {"expected": expected} if expected is not None else None
         return ApprovalResult.model_validate(self._call(session_id, "deny", params)).state
 
-    def send_input(self, session_id: str, body: SendInput, sender: Sender = Sender.OWNER) -> None:
+    def send_input(
+        self, session_id: str, body: SendInput, sender: Sender = Sender.OWNER, *, restricted: bool = False
+    ) -> None:
         """`sender`: whose words they are, beside the request, never in it: no client says that of its own. A node older
         than the field ignores it, and types them as the owner's."""
-        self._call(session_id, "input", {"body": body.model_dump(mode="json"), "sender": sender.value})
+        params: dict[str, Any] = {"body": body.model_dump(mode="json"), "sender": sender.value}
+        if not restricted and sender is Sender.OWNER:
+            params["owner"] = True
+        self._call(session_id, "restricted_input" if restricted else "input", params)
 
     def interrupt(self, session_id: str) -> AgentState:
         """Its turn stopped by its node (protocol 6)."""
@@ -438,12 +485,12 @@ class NodeSource(PaneInputSource):
     def terminate(self, session_id: str) -> None:
         self._call(session_id, "terminate")
 
-    def archive(self, session_id: str) -> None:
-        self._call(session_id, "archive", timeout=CREATE_SECONDS)
+    def archive(self, session_id: str) -> HeldNotSent | None:
+        return _not_sent(session_id, self._call(session_id, "archive", timeout=CREATE_SECONDS))
 
-    def archive_for_agent(self, session_id: str) -> None:
+    def archive_for_agent(self, session_id: str) -> HeldNotSent | None:
         """The node looks at the process itself; one too old to know `by_agent` has no such session to refuse."""
-        self._call(session_id, "archive", {"by_agent": True}, timeout=CREATE_SECONDS)
+        return _not_sent(session_id, self._call(session_id, "archive", {"by_agent": True}, timeout=CREATE_SECONDS))
 
     def mark_read(self, session_id: str) -> None:
         """Best effort: read here already (the marks), and on its node when it is connected."""

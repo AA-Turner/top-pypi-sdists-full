@@ -17,6 +17,8 @@ from typing import Any, cast
 SCHEMA = "cayu.docker_command_receipt.v1"
 MAX_OUTPUT_BYTES = 1024 * 1024
 MAX_RECEIPT_BYTES = 3 * 1024 * 1024
+# Exit status of a supervisor that had no disk space left to publish a receipt.
+DISK_FULL_EXIT_CODE = 28
 IDENTITY_FIELDS = frozenset(
     {
         "operation_id",
@@ -162,7 +164,9 @@ def verify(
             mac, hmac.new(key, canonical(payload), hashlib.sha256).hexdigest()
         ):
             raise ValueError
-        if type(payload) is not dict or set(payload) != {
+        # Only a timed-out receipt names its supervisor. One that an earlier
+        # version wrote does not, so its stop can no longer be verified.
+        if type(payload) is not dict or set(payload) - {"supervisor"} != {
             "schema",
             "identity",
             "request_sha256",
@@ -189,6 +193,17 @@ def verify(
             or not -64 <= payload["exit_code"] <= 255
         ):
             raise ValueError
+        if "supervisor" in payload:
+            supervisor = payload["supervisor"]
+            if (
+                not payload["timed_out"]
+                or type(supervisor) is not list
+                or len(supervisor) != 2
+                or any(type(value) is not int for value in supervisor)
+                or supervisor[0] <= 1
+                or supervisor[1] < 0
+            ):
+                raise ValueError
         for stream in ("stdout", "stderr"):
             count = payload[stream + "_bytes"]
             value = payload[stream]

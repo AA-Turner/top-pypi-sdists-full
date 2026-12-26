@@ -30,10 +30,11 @@ prose claim, which of the three carries it.
 
 Claims that do NOT appear as Python measurements are reported rather than
 skipped, and in two different kinds. **C-ONLY** names what carries a claim no
-binding reaches: ``mpsk_rx_derive_m_out`` and ``mpsk_rx_updates_per_symbol``
-are ``JM_FORCEINLINE``, so claims about them are reported with the C section
-that covers them (finding `derive_helpers_c_only`). Measuring the receiver and
-calling it the rule is exactly the substitution
+binding reaches: ``dp_mpsk_rx_derive_m_out`` and
+``dp_mpsk_rx_updates_per_symbol`` are ``JM_FORCEINLINE``, so claims about them
+are reported with the C section that covers them (finding
+`derive_helpers_c_only`). Measuring the receiver and calling it the rule is
+exactly the substitution
 ``docs/dev/contributing/validation.md`` warns about.
 
 Finding `header_claims_uncovered` is the other kind: claims a binding DOES
@@ -789,7 +790,7 @@ def characterise(R, write):
         "gh-644: five parameters that are not design axes derive when "
         "passed `0`, and **every one is reported back** — without the "
         "readback, `0` is an instruction whose result nobody can see. "
-        "The rule itself (`mpsk_rx_derive_m_out`) is `JM_FORCEINLINE` "
+        "The rule itself (`dp_mpsk_rx_derive_m_out`) is `JM_FORCEINLINE` "
         "with no binding, so it is **C-ONLY** "
         f"({R.ref('derive_helpers_c_only')}); what is measurable "
         "from Python is the answer it produced."
@@ -1403,7 +1404,7 @@ def characterise(R, write):
         "columns and is not even monotone in level (0.892 at amplitude "
         "0.125, 0.967 at 0.03125), which is not a defect but a "
         "consequence: `lock` is the CARRIER statistic and "
-        "`carrier_nda_disc` divides out its own `|z|^M`, so it is immune "
+        "`dp_carrier_nda_disc` divides out its own `|z|^M`, so it is immune "
         "to the level by construction — the property `carrier_nda`'s own "
         "certification measures over eight decades. **The receiver "
         "therefore publishes two health readouts with disjoint blind "
@@ -2039,7 +2040,7 @@ def _timing_section(R):
     R.md()
     R.md(
         "Built with the DTTL at M = 2, the receiver runs it on the in-phase "
-        "rail alone (`RATESYNC_TED_DTTL_INPHASE`): behind the carrier loop "
+        "rail alone (`DP_RATESYNC_TED_DTTL_INPHASE`): behind the carrier loop "
         "the other rail holds only noise "
         "([#3598](https://github.com/doppler-dsp/doppler/issues/3598)). The "
         "public creates run Gardner; `AsyncDsssReceiver` builds this one. "
@@ -2149,7 +2150,7 @@ def _timing_section(R):
     by = {r["loop"]: r for r in frames}
     # Paired by start, as below, on the slips after the settle time.
     late = {k: int(r["starts_slipped_only"]) for k, r in by.items()}
-    ls = wilson(late["inphase"], sum(late.values()), 2.576)
+    ls = wilson(late["inphase"], sum(late.values()), 0.99)
     R.md(
         "**After the settle time the two loops' slip counts are "
         + (
@@ -2167,7 +2168,7 @@ def _timing_section(R):
     # Paired by start: the starts that slip after lock on one loop alone.
     # With no difference between the loops each would hold half of them.
     only = {k: int(r["starts_locked_only"]) for k, r in by.items()}
-    share = wilson(only["inphase"], sum(only.values()), 2.576)
+    share = wilson(only["inphase"], sum(only.values()), 0.99)
     ours = by["inphase"]
     R.md(
         "**The in-phase loop does slip after its settle time**, "
@@ -2215,7 +2216,8 @@ def review(R, d):
     R.find(
         "derive_helpers_c_only",
         "C-ONLY",
-        "`mpsk_rx_derive_m_out()` and `mpsk_rx_updates_per_symbol()` are "
+        "`dp_mpsk_rx_derive_m_out()` and `dp_mpsk_rx_updates_per_symbol()` "
+        "are "
         "`JM_FORCEINLINE` with no binding, so the derivation RULE and the "
         "`mf_in` tap's actual update rate are unreachable from Python by "
         "construction. §2.4 measures the answer the rule produced, which "
@@ -3261,7 +3263,7 @@ def build(write: bool = True) -> Report:
             "C29",
             "the real face is the SAME object behind an R2C halfband — "
             "every loop, discriminator and demapper is "
-            "one implementation over one `mpsk_rx_loops_t`",
+            "one implementation over one `dp_mpsk_rx_loops_t`",
             "C §15-21 (the real face through every lifecycle, SER, "
             "lock and state claim) + C §22 (telemetry reaches the "
             "OTHER front end's AGC) + C §20 (a blob from one face is "

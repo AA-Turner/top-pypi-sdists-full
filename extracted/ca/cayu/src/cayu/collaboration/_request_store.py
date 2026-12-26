@@ -14,13 +14,13 @@ from cayu.collaboration._contracts import (
     MAX_ENVELOPE_BYTES,
     MAX_ID_BYTES,
     CollaborationConflict,
-    CollaborationContractError,
     ExactConflict,
     ExactMatch,
     ExactNotFound,
     InitiatorBinding,
     ObjectRef,
     OperationRef,
+    measuring_contracts,
 )
 from cayu.collaboration._namespace_store import load_namespace, require_open_namespace
 from cayu.collaboration._permit_store import (
@@ -34,7 +34,19 @@ from cayu.collaboration._permits import (
     PermitRegistration,
     ReceivingSettlementReceipt,
 )
-from cayu.collaboration._preparation import contract_bytes, prepare_contract, require_exact_contract
+from cayu.collaboration._preparation import (
+    contract_bytes,
+    prepare_contract,
+    require_checked_contract,
+    require_exact_contract,
+)
+from cayu.collaboration._request_text import (
+    as_stored,
+    compact_request,
+    put_text,
+    stored_command,
+)
+from cayu.collaboration._transaction_reads import read_record
 from cayu.collaboration.base import CollaborationStore, _Anchor, _key, _Repository, _stored_mode
 from cayu.collaboration.mandates import MandateResolution
 from cayu.collaboration.participants import (
@@ -63,7 +75,9 @@ from cayu.collaboration.requests import (
     RequestRef,
     RequestSelection,
     RequestSnapshot,
+    RequestTooLarge,
 )
+from cayu.sessions._external_content import ExternalContentRef
 from cayu.vaults.redaction import SecretRedactor
 
 REQUEST_CONTROL_BYTES = 4 * MAX_ENVELOPE_BYTES
@@ -119,19 +133,18 @@ async def retained_request(
     if _stored_mode(raw) != "request":
         raise CollaborationConflict("Operation key already has a different family.")
     receipt = prepare_contract(RequestReceipt, raw, redactor=redactor)
-    require_exact_contract(request, receipt.expected.intent.request, redactor=redactor)
-    require_exact_contract(initiator, receipt.expected.initiator, redactor=redactor)
+    stored = receipt.expected.intent.request
+    require_checked_contract(as_stored(request, stored), stored, redactor=redactor)
+    require_checked_contract(initiator, receipt.expected.initiator, redactor=redactor)
     if (
         receipt.expected.source != initialized.owner
         or receipt.expected.intent.limits != initialized.binding.limits
     ):
         raise CollaborationConflict("Request receipt belongs to another owner contract.")
-    snapshot = prepare_contract(
-        RequestSnapshot,
-        await tx.get("requests", operation_key(request.operation)),
-        redactor=redactor,
+    snapshot = await read_record(
+        tx, RequestSnapshot, "requests", operation_key(request.operation), redactor=redactor
     )
-    require_exact_contract(receipt, snapshot.receipt, redactor=redactor)
+    require_checked_contract(receipt, snapshot.receipt, redactor=redactor)
     if snapshot.producer_operation is not None:
         from cayu.collaboration._producer_store import read_request_output
 
@@ -153,29 +166,33 @@ async def retained_request(
     await require_request_event(tx, receipt.event, redactor)
     progress_events = []
     for sequence in snapshot.event_sequences:
-        event = prepare_contract(
-            RequestEvent, await tx.get("request_events", (sequence,)), redactor=redactor
+        event = await read_record(
+            tx, RequestEvent, "request_events", (sequence,), redactor=redactor
         )
         if event.sequence != sequence or event.request != receipt.event.request:
             raise CollaborationUnavailable("Request event frontier has conflicting evidence.")
         if event.type == "request_progress":
             progress_events.append((event.operation, event.sequence))
     if snapshot.terminal is not None:
-        terminal = prepare_contract(
+        terminal = await read_record(
+            tx,
             RequestControlReceipt,
-            await tx.get("operations", _key(snapshot.terminal.expected)),
+            "operations",
+            _key(snapshot.terminal.expected),
             redactor=redactor,
         )
-        require_exact_contract(snapshot.terminal, terminal, redactor=redactor)
+        require_checked_contract(snapshot.terminal, terminal, redactor=redactor)
         await require_request_event(tx, terminal.event, redactor)
     admission = None
     if snapshot.admission_operation is not None:
-        admission = prepare_contract(
+        admission = await read_record(
+            tx,
             RequestAdmissionReceipt,
-            await tx.get("operations", operation_key(snapshot.admission_operation)),
+            "operations",
+            operation_key(snapshot.admission_operation),
             redactor=redactor,
         )
-        require_exact_contract(receipt.expected, admission.command.expected, redactor=redactor)
+        require_checked_contract(receipt.expected, admission.command.expected, redactor=redactor)
         if (
             admission.command.operation != snapshot.admission_operation
             or admission.command.generation != snapshot.admission_generation
@@ -200,9 +217,11 @@ async def retained_request(
             if isinstance(progress, ProducerProgressReference)
             else progress.command.operation
         )
-        retained = prepare_contract(
+        retained = await read_record(
+            tx,
             RequestProgressReceipt,
-            await tx.get("operations", operation_key(operation)),
+            "operations",
+            operation_key(operation),
             redactor=redactor,
         )
         if isinstance(progress, ProducerProgressReference):
@@ -210,14 +229,15 @@ async def retained_request(
                 raise CollaborationUnavailable(
                     "Native progress frontier lacks its producer receipt."
                 )
-            require_exact_contract(
-                progress,
+            # The reference in the stored request is the checked side here.
+            require_checked_contract(
                 ProducerProgressReference.from_receipt(retained, redactor=redactor),
+                progress,
                 redactor=redactor,
             )
         else:
-            require_exact_contract(progress, retained, redactor=redactor)
-        require_exact_contract(receipt.expected, retained.command.expected, redactor=redactor)
+            require_checked_contract(progress, retained, redactor=redactor)
+        require_checked_contract(receipt.expected, retained.command.expected, redactor=redactor)
         if (
             retained.command.sequence != position
             or retained.revision > snapshot.revision
@@ -233,12 +253,14 @@ async def retained_request(
             "Request progress evidence does not cover its event frontier."
         )
     if snapshot.outcome is not None:
-        outcome = prepare_contract(
+        outcome = await read_record(
+            tx,
             RequestOutcomeReceipt,
-            await tx.get("operations", operation_key(snapshot.outcome.command.operation)),
+            "operations",
+            operation_key(snapshot.outcome.command.operation),
             redactor=redactor,
         )
-        require_exact_contract(snapshot.outcome, outcome, redactor=redactor)
+        require_checked_contract(snapshot.outcome, outcome, redactor=redactor)
         from cayu.collaboration.requests import ProducerOutcomeCommand
 
         if isinstance(outcome.command, ProducerOutcomeCommand):
@@ -256,13 +278,15 @@ async def retained_request(
         await require_request_event(tx, outcome.event, redactor)
     for observation in snapshot.observations:
         operation = observation_operation(receipt.expected, observation.key)
-        registration = prepare_contract(
+        registration = await read_record(
+            tx,
             RequestObservationReceipt,
-            await tx.get("operations", operation_key(operation)),
+            "operations",
+            operation_key(operation),
             redactor=redactor,
         )
-        require_exact_contract(receipt.expected, registration.expected, redactor=redactor)
-        require_exact_contract(observation, registration.observation, redactor=redactor)
+        require_checked_contract(receipt.expected, registration.expected, redactor=redactor)
+        require_checked_contract(observation, registration.observation, redactor=redactor)
         if registration.operation != operation:
             raise CollaborationUnavailable("Observation operation identity conflicts.")
         await require_request_event(tx, registration.event, redactor)
@@ -427,28 +451,47 @@ async def control_in_transaction(
     await tx.put("requests", _key(original), updated_snapshot, insert=False)
     await tx.put("request_events", (event.sequence,), event, insert=True)
     await tx.put("anchors", (), updated, insert=False)
-    await control_request_plans(store, tx, initialized, receipt, redactor=redactor)
+    await control_request_plans(
+        store,
+        tx,
+        initialized,
+        original,
+        kind=state,
+        initiator=expected.initiator,
+        redactor=redactor,
+    )
     return receipt
 
 
 async def require_request_event(
     tx: _Repository, event: RequestEvent, redactor: SecretRedactor
 ) -> None:
-    retained = prepare_contract(
-        RequestEvent, await tx.get("request_events", (event.sequence,)), redactor=redactor
+    retained = await read_record(
+        tx, RequestEvent, "request_events", (event.sequence,), redactor=redactor
     )
-    require_exact_contract(event, retained, redactor=redactor)
+    require_checked_contract(event, retained, redactor=redactor)
 
 
 def preflight_control(snapshot: RequestSnapshot, redactor: SecretRedactor) -> None:
     """Prove mandatory terminal representations fit before retaining responsibility."""
+    # Larger probes are built only to report the size that was needed.
+    with measuring_contracts():
+        required = _largest_control_record(snapshot, redactor)
+    if required > MAX_ENVELOPE_BYTES:
+        raise RequestTooLarge("request_bytes", size=required, limit=MAX_ENVELOPE_BYTES)
+    # The actual source values still pass the workload-secret boundary.
+    prepare_contract(RequestSnapshot, snapshot, redactor=redactor)
+
+
+def _largest_control_record(snapshot: RequestSnapshot, redactor: SecretRedactor) -> int:
+    required = 0
     expected = snapshot.receipt.expected
     prepare_contract(
         ExactMatch[RequestReceipt],
         {"receipt": snapshot.receipt},
         redactor=redactor,
     )
-    prepare_contract(
+    due = prepare_contract(
         RequestDuePage,
         RequestDuePage(
             items=(snapshot,),
@@ -457,6 +500,7 @@ def preflight_control(snapshot: RequestSnapshot, redactor: SecretRedactor) -> No
         ),
         redactor=redactor,
     )
+    required = max(required, len(contract_bytes(due, redactor=redactor)))
     # Permitted one-byte control characters expand to six JSON bytes. These
     # schema-owned probes are bounds, never persisted authority or user data.
     maximum = "\x01" * MAX_ID_BYTES
@@ -553,14 +597,14 @@ def preflight_control(snapshot: RequestSnapshot, redactor: SecretRedactor) -> No
         )
         # Each representation embeds the new control initiator exactly once;
         # original request authority is already frozen and included verbatim.
-        if any(
-            len(contract_bytes(value, redactor=probe_redactor)) + initiator_slack
-            > MAX_ENVELOPE_BYTES
-            for value in (candidate, readback, closed)
-        ):
-            raise CollaborationContractError("Request cannot retain a bounded terminal control.")
-    # The actual source values still pass the workload-secret boundary.
-    prepare_contract(RequestSnapshot, snapshot, redactor=redactor)
+        required = max(
+            required,
+            *(
+                len(contract_bytes(value, redactor=probe_redactor)) + initiator_slack
+                for value in (candidate, readback, closed)
+            ),
+        )
+    return required
 
 
 async def accept_in_transaction(
@@ -606,28 +650,45 @@ async def accept_in_transaction(
     ):
         raise CollaborationConflict("Request authority expired before acceptance.")
     reference = RequestRef(owner=initialized.owner, request_id=uuid4().hex, incarnation=uuid4().hex)
-    expected = prepare_contract(
-        RequestCommand,
-        RequestCommand(
-            operation=request.operation,
-            kind=request.kind,
-            source=initialized.owner,
-            destination=initialized.owner,
-            initiator=initiator,
-            intent=RequestIntent(
-                request=request,
-                authority=authority,
-                limits=initialized.binding.limits,
-                selection=RequestSelection(
-                    reference=reference,
-                    sender=sender,
-                    recipient=recipient,
-                    accepted_at_ms=now,
-                    expires_at_ms=now + request.ttl_ms,
+    compact, text = compact_request(request)
+    # Only an oversized request grows past the envelope here, to be refused by its size.
+    with measuring_contracts():
+        expected = prepare_contract(
+            RequestCommand,
+            RequestCommand(
+                operation=request.operation,
+                kind=request.kind,
+                source=initialized.owner,
+                destination=initialized.owner,
+                initiator=initiator,
+                intent=RequestIntent(
+                    request=compact,
+                    authority=authority,
+                    limits=initialized.binding.limits,
+                    selection=RequestSelection(
+                        reference=reference,
+                        sender=sender,
+                        recipient=recipient,
+                        accepted_at_ms=now,
+                        expires_at_ms=now + request.ttl_ms,
+                    ),
                 ),
             ),
-        ),
-        redactor=redactor,
+            redactor=redactor,
+        )
+        # Each closing record holds the command twice, and its initiator.
+        required = (
+            2 * len(contract_bytes(expected, redactor=redactor)) + MAX_CONTROL_INITIATOR_BYTES
+        )
+    if required > MAX_ENVELOPE_BYTES:
+        raise RequestTooLarge("request_bytes", size=required, limit=MAX_ENVELOPE_BYTES)
+    expected = prepare_contract(
+        RequestCommand, stored_command(expected, text, redactor=redactor), redactor=redactor
+    )
+    text_bytes = (
+        await put_text(tx, request.operation, text)
+        if isinstance(expected.intent.request.content, ExternalContentRef)
+        else 0
     )
 
     def child_key() -> OperationRef:
@@ -712,7 +773,8 @@ async def accept_in_transaction(
                 + sum(
                     len(contract_bytes(value, redactor=redactor))
                     for value in (receipt, snapshot, event)
-                ),
+                )
+                + text_bytes,
             }
         ),
         redactor=redactor,

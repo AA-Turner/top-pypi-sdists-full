@@ -315,24 +315,34 @@ def matches(matcher, tool: str) -> bool:
 def payload_session(payload: bytes) -> str:
     """The event's own session id: the one `session_id` value in its raw JSON (every lane's
     payload carries it in Claude Code's shape; Kimi's and Cursor's are put in it before they get
-    here), read without parsing. "" when there is none or more than one (a tool's output may
-    hold a `session_id` of its own): never a guess."""
+    here), read without parsing unless there is more than one (a tool's output may hold a
+    `session_id` of its own): then the event's own is parsed out, never guessed. "" when it has none."""
     values = string_values(payload, _SESSION_KEY) if payload else set()
-    return _safe_id(next(iter(values))) if len(values) == 1 else ""
+    if len(values) < 2:
+        return _safe_id(next(iter(values), ""))
+    import json
+
+    try:
+        own = json.loads(payload).get("session_id")
+    except (ValueError, AttributeError):
+        return ""
+    return _safe_id(own) if isinstance(own, str) else ""
 
 
-def reads_waiting(payload: bytes = b"") -> bool:
+def reads_waiting(payload: bytes = b"", env=None) -> bool:
     """The reads route's own shell fast path (routes.json, PostToolUse), in
     python: a Probe daemon message, a service claim its caller never received
     (`claimed/<sid>/<stem>.<token>.json`, the shell's `*.*.json`), or a newer
     status, waits for this session. The session is the payload's (`payload_session`),
     else the harness's session variable; with neither, any session's counts. Kimi
     Code and Cursor export no variable the shell reads, so their every event looked
-    at every session's messages before the payload was asked."""
+    at every session's messages before the payload was asked. `env`: the event's own, whose
+    state folder is read, where the Probe service asks before it runs the event (None: this process's)."""
+    env = os.environ if env is None else env
     sid = payload_session(payload)
     if not sid:
-        sid = _safe_id(os.environ.get("CLAUDE_CODE_SESSION_ID") or os.environ.get("CODEX_THREAD_ID") or "")  # harness-literal-ok: the reads route's own gate
-    base = os.environ.get("XDG_STATE_HOME") or os.path.join(os.path.expanduser("~"), ".local", "state")
+        sid = _safe_id(env.get("CLAUDE_CODE_SESSION_ID") or env.get("CODEX_THREAD_ID") or "")  # harness-literal-ok: the reads route's own gate
+    base = env.get("XDG_STATE_HOME") or os.path.join(env.get("HOME") or os.path.expanduser("~"), ".local", "state")
     root = os.path.join(base, "probe", "reads")
     for kind, dots in (("messages", 1), ("claimed", 2)):
         folder = os.path.join(root, kind)
@@ -1199,11 +1209,11 @@ def _is_catch_all(hook: dict, lane: str, wiring: dict) -> bool:
     return False
 
 
-def waiting_after_tool(lane: str, options, payload: bytes = b"") -> bool:
+def waiting_after_tool(lane: str, options, payload: bytes = b"", env=None) -> bool:
     """On post-tool: does a daemon message wait for this event (`payload`, its raw
     JSON: whose session it is) to deliver it? Never when the harness shows no one
-    the output (UNSHOWN)."""
-    return lane == "post-tool" and UNSHOWN not in options and reads_waiting(payload)
+    the output (UNSHOWN). `env`: `reads_waiting`'s."""
+    return lane == "post-tool" and UNSHOWN not in options and reads_waiting(payload, env)
 
 
 def record_keeping(hook: dict) -> bool:

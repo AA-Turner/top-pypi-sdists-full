@@ -4966,6 +4966,66 @@ endmodule
   EXPECT_FALSE(netDependsOn(yBit0, dataLowerBit1));
 }
 
+TEST_F(SNLSVConstructorTestSimple, continuousPackedArrayIndexedPartSelectWrites) {
+  const auto path = writeSVTestFile("packed_slice_writes", R"(
+module packed_slice_writes(
+  input logic [11:0] a,
+  output wire [5:2][2:0] down,
+  output wire [-2:1][0:2] up,
+  output wire [7:0] member_bits
+);
+  struct packed {
+    logic [3:1][1:0] data;
+    logic [1:0] tag;
+  } record;
+  localparam int HI = 5;
+  assign down[HI -: 2] = a[11:6];
+  assign down[2 +: 2] = a[5:0];
+  for (genvar lane = 0; lane < 2; ++lane) begin : g
+    assign up[2 * lane - 2 +: 2] = a[6 * (1 - lane) +: 6];
+  end
+  assign {record.data[2 +: 2], record.data[1], record.tag} = a[7:0];
+  assign member_bits = record;
+endmodule
+)");
+  SNLSVConstructor(library_).construct(path);
+
+  auto* top = library_->getSNLDesign(NLName("packed_slice_writes"));
+  ASSERT_NE(nullptr, top);
+  auto* input = top->getBusNet(NLName("a"));
+  ASSERT_NE(nullptr, input);
+  EXPECT_EQ(40u, top->getInstances().size());
+  for (auto* instance : top->getInstances()) {
+    EXPECT_TRUE(NLDB0::isAssign(instance->getModel()));
+  }
+  for (const auto* name : {"down", "up"}) {
+    auto* output = top->getBusNet(NLName(name));
+    ASSERT_NE(nullptr, output);
+    ASSERT_EQ(12u, output->getWidth());
+    for (int bit = 0; bit < 12; ++bit) {
+      EXPECT_EQ(input->getBit(bit), getSingleAssignInputDriving(output->getBit(bit)))
+        << name << '[' << bit << ']';
+    }
+  }
+  auto* record = top->getBusNet(NLName("record"));
+  ASSERT_NE(nullptr, record);
+  ASSERT_EQ(8u, record->getWidth());
+  for (int bit = 0; bit < 8; ++bit) {
+    EXPECT_EQ(input->getBit(bit), getSingleAssignInputDriving(record->getBit(bit)));
+  }
+}
+
+TEST_F(SNLSVConstructorTestSimple, continuousPackedArrayOutOfBoundsPartSelectDiagnosed) {
+  const auto path = writeSVTestFile("packed_slice_out_of_bounds", R"(
+module packed_slice_out_of_bounds(input logic [5:0] a, output wire [2:0][2:0] y);
+  assign y[2 +: 2] = a;
+endmodule
+)");
+  SNLSVConstructor constructor(library_);
+  expectUnsupportedConstruct(constructor, path,
+    {"Unsupported LHS in continuous assign", "unable to resolve static destination bits"});
+}
+
 TEST_F(SNLSVConstructorTestSimple, parseContinuousAssignBitSliceStreamingSupported) {
   SNLSVConstructor constructor(library_);
   std::filesystem::path outPath(SNL_SV_DUMPER_TEST_PATH);
@@ -11476,6 +11536,80 @@ TEST_F(SNLSVConstructorTestSimple, parseInstanceConnectionScalarInputWidthResize
   auto dumpedVerilog =
     dumpTopAndGetVerilogPath(top, "instance_connection_scalar_input_width_resize_supported");
   EXPECT_TRUE(std::filesystem::exists(dumpedVerilog));
+}
+
+// An explicit cast sizes the connected value: a cast to the formal width is
+// no mismatch, whatever the operand width. Casts to another width and uncast
+// mismatches still report the width actually connected.
+TEST_F(SNLSVConstructorTestSimple, parseInstanceConnectionExplicitCastWidthMismatchWarning) {
+  SNLSVConstructor constructor(library_);
+  std::filesystem::path outPath(SNL_SV_DUMPER_TEST_PATH);
+  outPath /= "instance_connection_explicit_cast_width_warning";
+  std::filesystem::remove_all(outPath);
+  std::filesystem::create_directory(outPath);
+
+  const auto svPath = outPath / "instance_connection_explicit_cast_width_warning.sv";
+  std::ofstream svFile(svPath);
+  ASSERT_TRUE(svFile.good());
+  svFile << "typedef logic [7:0] byte_t;\n"
+         << "module child #(parameter int W = 8)(input logic [W-1:0] a, output logic [W-1:0] y);\n"
+         << "  assign y = a;\n"
+         << "endmodule\n"
+         << "module top(input logic [3:0] n, input logic signed [3:0] sn, input logic [9:0] w,\n"
+         << "           output logic [7:0] y0, y1, y2, y3, y4, y5, y6, output logic [3:0] y7);\n"
+         << "  child #(8) cast_extend   (.a(8'(n)),          .y(y0));\n"
+         << "  child #(8) cast_signed   (.a(8'(sn)),         .y(y1));\n"
+         << "  child #(8) cast_literal  (.a(8'(1'b1)),       .y(y2));\n"
+         << "  child #(8) cast_type     (.a(byte_t'(w)),     .y(y3));\n"
+         << "  child #(8) cast_concat   (.a(8'({n, 2'b01})), .y(y4));\n"
+         << "  child #(4) cast_truncate (.a(4'(1)),          .y(y7));\n"
+         << "  child #(8) cast_narrower (.a(6'(n)),          .y(y5));\n"
+         << "  child #(8) plain_extend  (.a(n),              .y(y6));\n"
+         << "endmodule\n";
+  svFile.close();
+
+  SNLSVConstructor::ConstructOptions options;
+  options.diagnosticsReportPath = outPath / "diagnostics.log";
+  testing::internal::CaptureStdout();
+  testing::internal::CaptureStderr();
+  try {
+    constructor.construct(svPath, options);
+  } catch (...) {
+    (void)testing::internal::GetCapturedStdout();
+    (void)testing::internal::GetCapturedStderr();
+    throw;
+  }
+  (void)testing::internal::GetCapturedStdout();
+  (void)testing::internal::GetCapturedStderr();
+
+  const auto report = readTextFile(*options.diagnosticsReportPath);
+  EXPECT_EQ(2u, countSubstring(report, "code=\"port_connection_width_mismatch\"")) << report;
+  EXPECT_EQ(1u, countSubstring(report,
+    "Port 'a' on instance 'cast_narrower': formal width=8, actual width=6")) << report;
+  EXPECT_EQ(1u, countSubstring(report,
+    "Port 'a' on instance 'plain_extend': formal width=8, actual width=4")) << report;
+  for (const char* instance : {"cast_extend", "cast_signed", "cast_literal", "cast_type",
+                               "cast_concat", "cast_truncate"}) {
+    EXPECT_EQ(0u, countSubstring(report, std::string("instance '") + instance + "'"))
+      << instance << "\n" << report;
+  }
+
+  auto top = library_->getSNLDesign(NLName("top"));
+  ASSERT_NE(top, nullptr);
+  // The cast still sizes the value: sn is sign-extended into all 8 child bits.
+  auto* signedInst = top->getInstance(NLName("cast_signed"));
+  ASSERT_NE(signedInst, nullptr);
+  auto* a = signedInst->getModel()->getBusTerm(NLName("a"));
+  ASSERT_NE(a, nullptr);
+  auto* sn = top->getBusTerm(NLName("sn"));
+  ASSERT_NE(sn, nullptr);
+  auto* signBit = sn->getBit(3)->getNet();
+  ASSERT_NE(signBit, nullptr);
+  for (int bit = 3; bit < 8; ++bit) {
+    auto* instTerm = signedInst->getInstTerm(a->getBit(bit));
+    ASSERT_NE(instTerm, nullptr);
+    EXPECT_EQ(signBit, instTerm->getNet()) << "bit " << bit << " is not the sign bit of sn";
+  }
 }
 
 TEST_F(SNLSVConstructorTestSimple, parseInstanceConnectionScalarOutputWidthExtensionSupported) {
@@ -18636,40 +18770,50 @@ endmodule
     {"unsupported non-constant for-loop initializer for control variable 'i'"});
 }
 
-TEST_F(
-  SNLSVConstructorTestSimple,
-  parseAlwaysCombForLoopInitializerStructureMultipleDeclaredControlsReportedUnsupported) {
+TEST_F(SNLSVConstructorTestSimple, parseAlwaysCombForLoopWithTwoControls) {
   SNLSVConstructor constructor(library_);
-  std::filesystem::path outPath(SNL_SV_DUMPER_TEST_PATH);
-  outPath =
-    outPath / "always_comb_for_loop_initializer_structure_multiple_declared_controls_reported_unsupported";
-  if (std::filesystem::exists(outPath)) {
-    std::filesystem::remove_all(outPath);
-  }
-  std::filesystem::create_directory(outPath);
-
-  const auto svPath =
-    outPath / "always_comb_for_loop_initializer_structure_multiple_declared_controls_reported_unsupported.sv";
-  std::ofstream svFile(svPath);
-  ASSERT_TRUE(svFile.good());
-  svFile
-    << R"(module always_comb_for_loop_initializer_structure_multiple_declared_controls_reported_unsupported(
-  output logic y
-);
+  const auto svPath = writeSVTestFile("for_loop_two_controls", R"(
+module top(input logic [3:0] a, output logic y);
   always_comb begin
     y = 1'b0;
-    for (int i = 0, j = 0; i < 1; i++) begin
-      y = j[0];
+    for (int i = 0, j = i + 1; i < 2; i++, j += 2) begin
+      y |= a[j];
     end
   end
 endmodule
-)";
-  svFile.close();
+)");
+  ASSERT_NO_THROW(constructor.construct(svPath));
+  library_->getDB()->mergeAssigns();
+  auto* top = library_->getSNLDesign(NLName("top"));
+  ASSERT_NE(top, nullptr);
+  for (unsigned input = 0; input < 16; ++input) {
+    EXPECT_EQ(bool(input & 0b1010),
+      evaluateFunctionResultBit(top, top->getScalarTerm(NLName("y"))->getNet(), input));
+  }
+}
 
-  expectUnsupportedConstruct(
-    constructor,
-    svPath,
-    {"unsupported for-loop initializer structure"});
+TEST_F(SNLSVConstructorTestSimple, parseEnumForLoopWithCounterInFunction) {
+  SNLSVConstructor constructor(library_);
+  const auto svPath = writeSVTestFile("enum_for_loop_with_counter", R"(
+module top(input logic [1:0] a, output logic y);
+  typedef enum logic [1:0] {Low = 2'd0, Mid = 2'd1, High = 2'd3} level_t;
+  function automatic logic valid(level_t value);
+    logic result = 1'b0;
+    for (int i = 0, level_t level = level.first(); i < level.num(); i++, level = level.next())
+      result |= (value == level);
+    return result;
+  endfunction
+  assign y = valid(level_t'(a));
+endmodule
+)");
+  ASSERT_NO_THROW(constructor.construct(svPath));
+  library_->getDB()->mergeAssigns();
+  auto* top = library_->getSNLDesign(NLName("top"));
+  ASSERT_NE(top, nullptr);
+  for (unsigned input = 0; input < 4; ++input) {
+    EXPECT_EQ(input != 2u,
+      evaluateFunctionResultBit(top, top->getScalarTerm(NLName("y"))->getNet(), input));
+  }
 }
 
 TEST_F(
@@ -20219,10 +20363,13 @@ endmodule
   svFile.close();
 
   constructor.construct(svPath);
-
-  auto top = library_->getSNLDesign(NLName("always_comb_for_loop_unsigned_bound_above_int64_supported"));
-  ASSERT_NE(top, nullptr);
-  EXPECT_NE(top->getNet(NLName("y")), nullptr);
+  auto* top = SNLUtils::findTop(library_);
+  ASSERT_NE(nullptr, top);
+  auto* output = top->getScalarTerm(NLName("y"));
+  ASSERT_NE(nullptr, output);
+  auto* driver = traceSingleAssignInputDriving(output->getNet());
+  ASSERT_NE(nullptr, driver);
+  EXPECT_TRUE(driver->isConstant1());
 }
 
 TEST_F(
@@ -20265,7 +20412,7 @@ endmodule
 
 TEST_F(
   SNLSVConstructorTestSimple,
-  parseAlwaysCombForLoopSignedBoundAboveInt64ReportedUnsupported) {
+  parseAlwaysCombForLoopWideSignedOperandUsesSvComparison) {
   SNLSVConstructor constructor(library_);
   std::filesystem::path outPath(SNL_SV_DUMPER_TEST_PATH);
   outPath = outPath / "always_comb_for_loop_signed_bound_above_int64_reported_unsupported";
@@ -20284,7 +20431,7 @@ TEST_F(
 );
   always_comb begin
     y = 1'b0;
-    for (int i = 0; i < 65'sh1_0000_0000_0000_0000; i++) begin
+    for (int i = 0; i < 66'sh1_0000_0000_0000_0000; i++) begin
       y = 1'b1;
       break;
     end
@@ -20293,15 +20440,19 @@ endmodule
 )";
   svFile.close();
 
-  // Bound overflows int64_t — the for-loop is now treated as zero iterations.
-  EXPECT_NO_THROW(constructor.construct(svPath));
-  auto top = SNLUtils::findTop(library_);
+  constructor.construct(svPath);
+  auto* top = SNLUtils::findTop(library_);
   ASSERT_NE(nullptr, top);
+  auto* output = top->getScalarTerm(NLName("y"));
+  ASSERT_NE(nullptr, output);
+  auto* driver = traceSingleAssignInputDriving(output->getNet());
+  ASSERT_NE(nullptr, driver);
+  EXPECT_TRUE(driver->isConstant1());
 }
 
 TEST_F(
   SNLSVConstructorTestSimple,
-  parseAlwaysCombForLoopUnsignedParameterBoundAboveInt64ReportedUnsupported) {
+  parseAlwaysCombForLoopWideUnsignedParameterBoundSupported) {
   SNLSVConstructor constructor(library_);
   std::filesystem::path outPath(SNL_SV_DUMPER_TEST_PATH);
   outPath = outPath / "always_comb_for_loop_unsigned_parameter_bound_above_int64_reported_unsupported";
@@ -20330,10 +20481,14 @@ endmodule
 )";
   svFile.close();
 
-  // BOUND overflows int64_t — for-loop treated as zero iterations.
-  EXPECT_NO_THROW(constructor.construct(svPath));
-  auto top = SNLUtils::findTop(library_);
+  constructor.construct(svPath);
+  auto* top = SNLUtils::findTop(library_);
   ASSERT_NE(nullptr, top);
+  auto* output = top->getScalarTerm(NLName("y"));
+  ASSERT_NE(nullptr, output);
+  auto* driver = traceSingleAssignInputDriving(output->getNet());
+  ASSERT_NE(nullptr, driver);
+  EXPECT_TRUE(driver->isConstant1());
 }
 
 TEST_F(
@@ -21245,7 +21400,7 @@ endmodule
 
 TEST_F(
   SNLSVConstructorTestSimple,
-  parseAlwaysCombForLoopUnsupportedStopComparisonOperatorReportedUnsupported) {
+  parseAlwaysCombForLoopLogicalStopExpressionCanBeZeroTrip) {
   SNLSVConstructor constructor(library_);
   std::filesystem::path outPath(SNL_SV_DUMPER_TEST_PATH);
   outPath = outPath / "always_comb_for_loop_unsupported_stop_comparison_operator_reported_unsupported";
@@ -21272,15 +21427,19 @@ endmodule
 )";
   svFile.close();
 
-  // Non-standard stop comparison (&&) — for-loop treated as zero iterations.
-  EXPECT_NO_THROW(constructor.construct(svPath));
-  auto top = SNLUtils::findTop(library_);
+  constructor.construct(svPath);
+  auto* top = SNLUtils::findTop(library_);
   ASSERT_NE(nullptr, top);
+  auto* output = top->getScalarTerm(NLName("y"));
+  ASSERT_NE(nullptr, output);
+  auto* driver = traceSingleAssignInputDriving(output->getNet());
+  ASSERT_NE(nullptr, driver);
+  EXPECT_TRUE(driver->isConstant0());
 }
 
 TEST_F(
   SNLSVConstructorTestSimple,
-  parseAlwaysCombForLoopNonBinaryStopExpressionReportedUnsupported) {
+  parseAlwaysCombForLoopBareIndexStopExpressionCanBeZeroTrip) {
   SNLSVConstructor constructor(library_);
   std::filesystem::path outPath(SNL_SV_DUMPER_TEST_PATH);
   outPath = outPath / "always_comb_for_loop_non_binary_stop_expression_reported_unsupported";
@@ -21307,15 +21466,19 @@ endmodule
 )";
   svFile.close();
 
-  // Non-binary stop expression — for-loop treated as zero iterations.
-  EXPECT_NO_THROW(constructor.construct(svPath));
-  auto top = SNLUtils::findTop(library_);
+  constructor.construct(svPath);
+  auto* top = SNLUtils::findTop(library_);
   ASSERT_NE(nullptr, top);
+  auto* output = top->getScalarTerm(NLName("y"));
+  ASSERT_NE(nullptr, output);
+  auto* driver = traceSingleAssignInputDriving(output->getNet());
+  ASSERT_NE(nullptr, driver);
+  EXPECT_TRUE(driver->isConstant0());
 }
 
 TEST_F(
   SNLSVConstructorTestSimple,
-  parseAlwaysCombForLoopStopExpressionLoopVariableNotIsolatedReportedUnsupported) {
+  parseAlwaysCombForLoopTwoIndexOperandsCanBeZeroTrip) {
   SNLSVConstructor constructor(library_);
   std::filesystem::path outPath(SNL_SV_DUMPER_TEST_PATH);
   outPath =
@@ -21344,10 +21507,14 @@ endmodule
 )";
   svFile.close();
 
-  // Loop variable on both sides — treated as zero iterations.
-  EXPECT_NO_THROW(constructor.construct(svPath));
-  auto top = SNLUtils::findTop(library_);
+  constructor.construct(svPath);
+  auto* top = SNLUtils::findTop(library_);
   ASSERT_NE(nullptr, top);
+  auto* output = top->getScalarTerm(NLName("y"));
+  ASSERT_NE(nullptr, output);
+  auto* driver = traceSingleAssignInputDriving(output->getNet());
+  ASSERT_NE(nullptr, driver);
+  EXPECT_TRUE(driver->isConstant0());
 }
 
 TEST_F(
@@ -23111,20 +23278,20 @@ endmodule
   ASSERT_NE(top, nullptr);
 }
 
-TEST_F(SNLSVConstructorTestSimple, parseAlwaysCombEnumCaseLiteralItemWarns) {
+TEST_F(SNLSVConstructorTestSimple, parseAlwaysCombEnumCaseLiteralItemNo2StateWarning) {
   SNLSVConstructor constructor(library_);
   std::filesystem::path outPath(SNL_SV_DUMPER_TEST_PATH);
-  outPath = outPath / "always_comb_enum_case_literal_item_warns";
+  outPath = outPath / "always_comb_enum_case_literal_item";
   if (std::filesystem::exists(outPath)) {
     std::filesystem::remove_all(outPath);
   }
   std::filesystem::create_directory(outPath);
 
-  const auto svPath = outPath / "always_comb_enum_case_literal_item_warns.sv";
+  const auto svPath = outPath / "always_comb_enum_case_literal_item.sv";
   std::ofstream svFile(svPath);
   ASSERT_TRUE(svFile.good());
   svFile
-    << R"(module always_comb_enum_case_literal_item_warns(
+    << R"(module always_comb_enum_case_literal_item(
   input  logic trig_i,
   output logic y_o
 );
@@ -23153,11 +23320,11 @@ endmodule
   testing::internal::CaptureStdout();
   constructor.construct(svPath);
   const std::string stdoutOutput = testing::internal::GetCapturedStdout();
-  EXPECT_NE(
+  EXPECT_EQ(
     std::string::npos,
     stdoutOutput.find("Case comparison operator '===' lowered as 2-state comparison in SNL"));
 
-  auto top = library_->getSNLDesign(NLName("always_comb_enum_case_literal_item_warns"));
+  auto top = library_->getSNLDesign(NLName("always_comb_enum_case_literal_item"));
   ASSERT_NE(top, nullptr);
 }
 
@@ -26184,23 +26351,22 @@ endmodule
 
 TEST_F(
   SNLSVConstructorTestSimple,
-  parseAlwaysCombLHSElementSelectNonIntegralSliceUnsupported) {
+  parseAlwaysCombCopiesFixedUnpackedRow) {
   SNLSVConstructor constructor(library_);
   std::filesystem::path outPath(SNL_SV_DUMPER_TEST_PATH);
-  outPath = outPath / "always_comb_lhs_element_select_non_integral_slice_unsupported";
+  outPath = outPath / "always_comb_copies_fixed_unpacked_row";
   if (std::filesystem::exists(outPath)) {
     std::filesystem::remove_all(outPath);
   }
   std::filesystem::create_directory(outPath);
 
   const auto svPath =
-    outPath / "always_comb_lhs_element_select_non_integral_slice_unsupported.sv";
+    outPath / "always_comb_copies_fixed_unpacked_row.sv";
   std::ofstream svFile(svPath);
   ASSERT_TRUE(svFile.good());
   svFile
-    << R"(module always_comb_lhs_element_select_non_integral_slice_unsupported;
-  logic [7:0] mem_q [0:1][0:1];
-  logic [7:0] mem_n [0:1][0:1];
+    << R"(module top(input logic [7:0] mem_q [0:1][0:1],
+           output logic [7:0] mem_n [0:1][0:1]);
   always_comb begin
     mem_n = mem_q;
     mem_n[0] = mem_q[1];
@@ -26209,10 +26375,19 @@ endmodule
 )";
   svFile.close();
 
-  expectUnsupportedConstruct(
-    constructor,
-    svPath,
-    {"unable to resolve always_comb element-select assignment width"});
+  constructor.construct(svPath);
+  auto* top = library_->getSNLDesign(NLName("top"));
+  ASSERT_NE(nullptr, top);
+  auto* input = top->getBusNet(NLName("mem_q"));
+  auto* output = top->getBusNet(NLName("mem_n"));
+  ASSERT_NE(nullptr, input);
+  ASSERT_NE(nullptr, output);
+  ASSERT_EQ(32, input->getWidth());
+  ASSERT_EQ(32, output->getWidth());
+  for (int bit = 0; bit < 16; ++bit) {
+    EXPECT_EQ(input->getBit(bit), getSingleAssignInputDriving(output->getBit(bit)));
+    EXPECT_EQ(input->getBit(bit), getSingleAssignInputDriving(output->getBit(bit + 16)));
+  }
 }
 
 TEST_F(
@@ -27300,6 +27475,115 @@ endmodule
   const auto executable = dumpedPath.parent_path() / "simulation.vvp";
   const auto compile = "iverilog -g2012 -s tb -o " + quote(executable) +
     " " + quote(tbPath) + " " + quote(referencePath) + " " + quote(dumpedPath) +
+    " " + quote(dumpedPath.parent_path() / "naja_primitives.v");
+  ASSERT_EQ(0, std::system(compile.c_str()));
+  ASSERT_EQ(0, std::system(("vvp " + quote(executable)).c_str()));
+}
+
+TEST_F(SNLSVConstructorTestSimple, caseComparisonWithUnknownConstants) {
+  const auto sourcePath = writeSVTestFile("case_comparison_constants", R"(
+module case_comparison_constants(
+  input logic clk,
+  input logic [2:0] sel,
+  input logic data_i,
+  output logic [9:0] result,
+  output logic registered_o
+);
+  localparam logic [2:0] PATTERN = 3'bx01;
+  assign result[0] = sel === PATTERN;
+  assign result[1] = 'z !== sel;
+  assign result[2] = {1'bx, sel} === {1'bx, 3'b010};
+  assign result[3] = {1'bx, sel} !== {1'bz, sel};
+  assign result[4] = sel === 3'b110;
+  assign result[5] = sel === 3'(1'bx);
+  always_comb begin
+    unique case (sel)
+      PATTERN: result[6] = 1'b1;
+      3'b0z0, 3'b110: result[6] = data_i;
+      default: result[6] = 1'b0;
+    endcase
+    case (3'b0zx)
+      3'b0xx: result[7] = 1'b0;
+      3'b0zx: result[7] = 1'b1;
+      default: result[7] = 1'b0;
+    endcase
+    case (1'b1)
+      sel[0]: result[8] = data_i;
+      default: result[8] = 1'b0;
+    endcase
+    case (sel)
+      3'b001: result[9] = data_i;
+      default: result[9] = 1'b0;
+    endcase
+  end
+  always_ff @(posedge clk) begin
+    case (sel)
+      3'bz11: registered_o <= 1'b1;
+      3'b011: registered_o <= data_i;
+      default: registered_o <= 1'b0;
+    endcase
+  end
+endmodule
+)");
+  SNLSVConstructor constructor(library_);
+  SNLSVConstructor::ConstructOptions options;
+  options.diagnosticsReportPath = sourcePath.parent_path() / "diagnostics.log";
+  constructor.construct(sourcePath, options);
+  const auto report = readTextFile(*options.diagnosticsReportPath);
+  EXPECT_NE(std::string::npos, report.find("case_comparison_xz_constant"));
+  EXPECT_EQ(std::string::npos, report.find("case_comparison_two_state"));
+
+  auto* top = library_->getSNLDesign(NLName("case_comparison_constants"));
+  ASSERT_NE(nullptr, top);
+  EXPECT_GT(countEqualityPrimitiveInstances(top), 0u);
+  for (auto* instance : top->getInstances()) {
+    for (auto* term : instance->getInstTerms()) {
+      if (auto* net = term->getNet()) {
+        EXPECT_FALSE(net->isConstantX() || net->isConstantZ());
+      }
+    }
+  }
+
+  if (std::system("command -v iverilog >/dev/null 2>&1") ||
+      std::system("command -v vvp >/dev/null 2>&1")) {
+    return;
+  }
+  const auto dumpedPath = dumpTopAndGetVerilogPath(top, "case_comparison_constants_dump");
+  const auto tbPath = dumpedPath.parent_path() / "tb.sv";
+  std::ofstream tb(tbPath);
+  tb << R"(module tb;
+  reg clk = 0;
+  reg [2:0] sel;
+  reg data_i;
+  wire [9:0] result;
+  wire registered_o;
+  reg [9:0] expected;
+  case_comparison_constants dut(.*);
+  initial begin
+    for (integer i = 0; i < 16; i = i + 1) begin
+      {sel, data_i} = i[3:0];
+      expected = {sel == 1 && data_i, sel[0] && data_i, 1'b1,
+                  sel == 6 && data_i, 1'b0, sel == 6, 1'b1, sel == 2, 1'b1, 1'b0};
+      #1;
+      if (result !== expected)
+        $fatal(1, "sel=%b data=%b expected=%b got=%b", sel, data_i, expected, result);
+      clk = 1;
+      #1;
+      if (registered_o !== (sel == 3 && data_i))
+        $fatal(1, "incorrect registered result for sel=%b data=%b", sel, data_i);
+      clk = 0;
+    end
+    $finish;
+  end
+endmodule
+)";
+  tb.close();
+  const auto quote = [](const std::filesystem::path& path) {
+    return "\"" + path.string() + "\"";
+  };
+  const auto executable = dumpedPath.parent_path() / "simulation.vvp";
+  const auto compile = "iverilog -g2012 -s tb -o " + quote(executable) +
+    " " + quote(tbPath) + " " + quote(dumpedPath) +
     " " + quote(dumpedPath.parent_path() / "naja_primitives.v");
   ASSERT_EQ(0, std::system(compile.c_str()));
   ASSERT_EQ(0, std::system(("vvp " + quote(executable)).c_str()));
@@ -34475,10 +34759,84 @@ endmodule
   EXPECT_EQ((std::set<std::string>{"clk", "a", "b"}), names);
 }
 
-TEST_F(SNLSVConstructorTestSimple, FormalPropertyRejectsSubroutineCalls) {
+TEST_F(SNLSVConstructorTestSimple, FormalPropertyBindsNamedAndGlobalClockingEvents) {
+  const auto source = writeSVTestFile("formal_clocking_events", R"(
+module top(input logic clock, tick, data);
+  global clocking global_event @(posedge clock); endclocking
+  clocking sample_event @(negedge tick); endclocking
+  named: assert property (@(sample_event) data);
+  sampled: assert property (@(sample_event) $past_gclk(data) == data);
+  global_event_check: assert property (@($global_clock) data);
+endmodule
+)");
+  SNLSVConstructor::ConstructOptions options;
+  options.preserveAssertions = true;
+  SNLSVConstructor constructor(library_);
+  ASSERT_NO_THROW(constructor.construct(source, options));
+  auto* top = library_->getSNLDesign(NLName("top"));
+  ASSERT_NE(nullptr, top);
+  const auto expect = [&](const char* label, const std::set<std::string>& expected,
+                          const char* declaration) {
+    auto* instance = top->getInstance(NLName(label));
+    ASSERT_NE(nullptr, instance);
+    const auto property = NLDB0::getFormalProperty(instance);
+    EXPECT_NE(std::string::npos, property.contextText.find(declaration));
+    std::set<std::string> names;
+    for (const auto& binding : property.bindings) {
+      EXPECT_TRUE(names.insert(binding.name).second);
+      EXPECT_EQ(top->getNet(NLName(binding.name)), instance->getInstTerm(
+        NLDB0::getFormalPropertyData(instance->getModel())->getBit(binding.offset))->getNet());
+    }
+    EXPECT_EQ(expected, names);
+  };
+  expect("named", {"tick", "data"}, "clocking sample_event @(negedge tick)");
+  expect("sampled", {"clock", "tick", "data"}, "global clocking global_event @(posedge clock)");
+  expect("global_event_check", {"clock", "data"}, "global clocking global_event @(posedge clock)");
+}
+
+TEST_F(SNLSVConstructorTestSimple, FormalPropertyCapturesLocalFunctions) {
   const auto source = writeSVTestFile("formal_subroutine_reference", R"(
+module top(input bit clk, a, b, c);
+  function automatic bit combine(bit x);
+    return x ^ c;
+  endfunction
+  function automatic bit predicate(bit x);
+    bit seen = b;
+    for (int i = 0; i < 2; i++) seen |= combine(x);
+    return seen;
+  endfunction
+  check: assert property (@(posedge clk) predicate(a));
+endmodule
+)");
+  SNLSVConstructor::ConstructOptions options;
+  options.preserveAssertions = true;
+  SNLSVConstructor constructor(library_);
+  ASSERT_NO_THROW(constructor.construct(source, options));
+  auto* top = library_->getSNLDesign(NLName("top"));
+  ASSERT_NE(nullptr, top);
+  auto* check = top->getInstance(NLName("check"));
+  ASSERT_NE(nullptr, check);
+  const auto property = NLDB0::getFormalProperty(check);
+  EXPECT_NE(std::string::npos, property.contextText.find("function automatic bit predicate"));
+  EXPECT_NE(std::string::npos, property.contextText.find("function automatic bit combine"));
+  std::set<std::string> names;
+  for (const auto& binding : property.bindings) {
+    EXPECT_TRUE(names.insert(binding.name).second);
+    EXPECT_EQ(1u, binding.width);
+    EXPECT_EQ(top->getNet(NLName(binding.name)),
+        check->getInstTerm(NLDB0::getFormalPropertyData(check->getModel())->getBit(binding.offset))->getNet());
+  }
+  EXPECT_EQ((std::set<std::string>{"clk", "a", "b", "c"}), names);
+}
+
+TEST_F(SNLSVConstructorTestSimple, FormalPropertyRejectsFunctionsWritingOutsideTheirScope) {
+  const auto source = writeSVTestFile("formal_function_writes_module_signal", R"(
 module top(input bit clk, a);
-  function automatic bit predicate(bit x); return x; endfunction
+  bit stored;
+  function automatic bit predicate(bit x);
+    stored = x;
+    return stored;
+  endfunction
   check: assert property (@(posedge clk) predicate(a));
 endmodule
 )");
@@ -34486,7 +34844,7 @@ endmodule
   options.preserveAssertions = true;
   SNLSVConstructor constructor(library_);
   expectUnsupportedConstruct(constructor, source,
-      {"Cannot capture concurrent assertion", "non-system calls require subroutine-context capture"}, options);
+      {"Cannot capture concurrent assertion", "function context writes a non-local value"}, options);
 }
 
 TEST_F(SNLSVConstructorTestSimple, FormalPropertyRejectsHierarchicalReferences) {
@@ -35955,6 +36313,131 @@ endmodule
       reason.find(
         "Unsupported sequential event list; unable to distinguish clock from async controls"));
   }
+}
+
+TEST_F(SNLSVConstructorTestSimple,
+       parseSequentialPackedStructClocks) {
+  SNLSVConstructor constructor(library_);
+  const auto svPath = writeSVTestFile(
+    "seq_packed_struct_clocks",
+    R"(typedef struct packed {
+  logic unused;
+  logic tick;
+} channel_t;
+typedef struct packed {
+  logic strobe;
+  channel_t channel;
+  logic data;
+} signals_t;
+module seq_packed_struct_clocks(
+  input signals_t signals,
+  input logic clk, reset_n,
+  output logic first, second
+);
+  always_ff @(posedge signals.strobe)
+    first <= signals.data;
+
+  always_ff @(posedge signals.channel.tick or negedge reset_n) begin
+    if (!reset_n)
+      second <= 1'b0;
+    else
+      second <= clk;
+  end
+endmodule
+)");
+
+  constructor.construct(svPath);
+
+  auto* top = library_->getSNLDesign(NLName("seq_packed_struct_clocks"));
+  ASSERT_NE(nullptr, top);
+  auto* signals = top->getBusNet(NLName("signals"));
+  ASSERT_NE(nullptr, signals);
+  auto* reset = top->getScalarNet(NLName("reset_n"));
+  ASSERT_NE(nullptr, reset);
+  EXPECT_EQ(1u, countPrimitiveInstances(top, NLDB0::isDFF));
+  EXPECT_EQ(1u, countPrimitiveInstances(top, NLDB0::isDFFRN));
+  for (auto* inst : top->getInstances()) {
+    if (NLDB0::isDFF(inst->getModel())) {
+      EXPECT_EQ(signals->getBit(3), inst->getInstTerm(NLDB0::getDFFClock())->getNet());
+    } else if (NLDB0::isDFFRN(inst->getModel())) {
+      EXPECT_EQ(signals->getBit(1), inst->getInstTerm(NLDB0::getDFFRNClock())->getNet());
+      EXPECT_EQ(reset, inst->getInstTerm(NLDB0::getDFFRNResetN())->getNet());
+    }
+  }
+}
+
+TEST_F(SNLSVConstructorTestSimple, parseSequentialVectorBitClocks) {
+  SNLSVConstructor constructor(library_);
+  const auto svPath = writeSVTestFile("seq_vector_bit_clocks", R"(
+module seq_vector_bit_clocks(
+  input logic [2:5] clocks,
+  input logic data, reset_n,
+  output logic rising, falling, resettable
+);
+  wire [9:7] clock_bus = {clocks[2], clocks[3], clocks[4]};
+  always @(posedge clock_bus[8]) rising <= data;
+  always_ff @(negedge clocks[4]) falling <= data;
+  always_ff @(negedge reset_n or posedge clocks[5]) begin
+    if (!reset_n) resettable <= 1'b0;
+    else resettable <= data;
+  end
+endmodule
+)");
+  constructor.construct(svPath);
+
+  auto* top = library_->getSNLDesign(NLName("seq_vector_bit_clocks"));
+  ASSERT_NE(nullptr, top);
+  auto* clockBus = top->getBusNet(NLName("clock_bus"));
+  auto* clocks = top->getBusNet(NLName("clocks"));
+  auto* reset = top->getScalarNet(NLName("reset_n"));
+  ASSERT_NE(nullptr, clockBus);
+  ASSERT_NE(nullptr, clocks);
+  ASSERT_NE(nullptr, reset);
+  ASSERT_EQ(1u, countPrimitiveInstances(top, NLDB0::isDFF));
+  ASSERT_EQ(1u, countPrimitiveInstances(top, NLDB0::isDFFN));
+  ASSERT_EQ(1u, countPrimitiveInstances(top, NLDB0::isDFFRN));
+  for (auto* inst : top->getInstances()) {
+    if (NLDB0::isDFF(inst->getModel())) {
+      EXPECT_EQ(clockBus->getBit(8), inst->getInstTerm(NLDB0::getDFFClock())->getNet());
+    } else if (NLDB0::isDFFN(inst->getModel())) {
+      EXPECT_EQ(clocks->getBit(4), inst->getInstTerm(NLDB0::getDFFNClock())->getNet());
+    } else if (NLDB0::isDFFRN(inst->getModel())) {
+      EXPECT_EQ(clocks->getBit(5), inst->getInstTerm(NLDB0::getDFFRNClock())->getNet());
+      EXPECT_EQ(reset, inst->getInstTerm(NLDB0::getDFFRNResetN())->getNet());
+    }
+  }
+}
+
+TEST_F(SNLSVConstructorTestSimple, parseSequentialDynamicClockBitRejected) {
+  SNLSVConstructor constructor(library_);
+  const auto svPath = writeSVTestFile("seq_dynamic_clock_bit", R"(
+module seq_dynamic_clock_bit(
+  input logic [1:0] clocks,
+  input logic select, data,
+  output logic sampled
+);
+  always @(posedge clocks[select]) sampled <= data;
+endmodule
+)");
+  expectUnsupportedConstruct(
+    constructor, svPath, {"unable to resolve a single-bit clock net"});
+}
+
+TEST_F(SNLSVConstructorTestSimple, parseSequentialUnresolvedExplicitClockRejected) {
+  SNLSVConstructor constructor(library_);
+  const auto svPath = writeSVTestFile(
+    "seq_unresolved_explicit_clock_rejected",
+    R"(module seq_unresolved_explicit_clock_rejected(
+  input logic clk,
+  input logic [1:0] edge_input,
+  output logic result
+);
+  always_ff @(posedge (edge_input + 2'd1)) result <= clk;
+endmodule
+)");
+
+  expectUnsupportedConstruct(
+    constructor, svPath, {"unable to resolve a single-bit clock net"});
 }
 
 TEST_F(SNLSVConstructorTestSimple,
@@ -41255,7 +41738,7 @@ endmodule
   EXPECT_EQ(2u, countSubstring(report, "code=\"lowered_initial_register_init\""));
 }
 
-TEST_F(SNLSVConstructorTestSimple, parseDuplicateBitInInitialBlockUnsupported) {
+TEST_F(SNLSVConstructorTestSimple, parseOverlappingBlockingInitialAssignments) {
   SNLSVConstructor constructor(library_);
   const auto svPath = writeSVTestFile(
     "duplicate_bit_initial_block",
@@ -41267,8 +41750,193 @@ TEST_F(SNLSVConstructorTestSimple, parseDuplicateBitInInitialBlockUnsupported) {
   always_ff @(posedge clk) q <= {d, d};
 endmodule
 )");
+  ASSERT_NO_THROW(constructor.construct(svPath));
+  auto* top = library_->getSNLDesign(NLName("duplicate_bit_initial_block"));
+  ASSERT_NE(top, nullptr);
+  auto* q = top->getBusNet(NLName("q"));
+  ASSERT_NE(q, nullptr);
+  for (int bit = 0; bit != 2; ++bit) {
+    bool found = false;
+    for (auto* term : q->getBit(bit)->getInstTerms()) {
+      auto* instance = term->getInstance();
+      if (!isSequentialDFFPrimitive(instance->getModel()) ||
+          term->getDirection() != SNLTerm::Direction::Output) continue;
+      auto* init = instance->getInstParameter(NLName("INIT"));
+      ASSERT_NE(init, nullptr);
+      const auto& digits = init->getValue();
+      EXPECT_EQ(bit ? '1' : '0', digits.at(digits.size() - 1 - term->getBitTerm()->getBit()));
+      found = true;
+    }
+    EXPECT_TRUE(found);
+  }
+}
+
+TEST_F(SNLSVConstructorTestSimple, parseOverlappingMixedInitialAssignmentsUnsupported) {
+  SNLSVConstructor constructor(library_);
+  const auto svPath = writeSVTestFile("mixed_initial_overlap", R"(
+module top(input logic clk, d, output logic q);
+  initial begin
+    q <= 1'b1;
+    q = 1'b0;
+  end
+  always @(posedge clk) q <= d;
+endmodule
+)");
   expectUnsupportedConstruct(constructor, svPath,
     {"multiple initial register assignments target the same bit"});
+}
+
+TEST_F(SNLSVConstructorTestSimple, parseInitialSimulatorArgumentsDefaultToAbsent) {
+  SNLSVConstructor constructor(library_);
+  const auto svPath = writeSVTestFile("initial_plusargs", R"(
+module top(input logic clk, d, output logic q);
+  int value;
+  initial begin
+    if ($test$plusargs("trace")) $display("trace");
+    if ($value$plusargs("value=%d", value)) $display("%d", value);
+    if (d) $display("data is high");
+    if (!$test$plusargs("skip_init")) q = 1'b1;
+  end
+  always @(posedge clk) q <= d;
+endmodule
+)");
+  ASSERT_NO_THROW(constructor.construct(svPath));
+  auto* top = library_->getSNLDesign(NLName("top"));
+  ASSERT_NE(top, nullptr);
+  bool found = false;
+  for (auto* instance : top->getInstances()) {
+    if (!isSequentialDFFPrimitive(instance->getModel())) continue;
+    auto* init = instance->getInstParameter(NLName("INIT"));
+    ASSERT_NE(init, nullptr);
+    EXPECT_EQ("1'b1", init->getValue());
+    found = true;
+  }
+  EXPECT_TRUE(found);
+}
+
+TEST_F(SNLSVConstructorTestSimple, parseInitialPrintOnlyConditional) {
+  SNLSVConstructor constructor(library_);
+  const auto svPath = writeSVTestFile("initial_print_only_conditional", R"(
+module top(input bit show, output logic y);
+  bit verbose;
+  initial begin
+    void'($value$plusargs("verbose=%b", verbose));
+    if (show || verbose) $display("verbose");
+  end
+  assign y = show;
+endmodule
+)");
+  SNLSVConstructor::ConstructOptions options;
+  options.diagnosticsReportPath = svPath.parent_path() / "diagnostics.txt";
+  ASSERT_NO_THROW(constructor.construct(svPath, options));
+  EXPECT_NE(std::string::npos, readTextFile(*options.diagnosticsReportPath)
+    .find("discarded_configuration_check_condition"));
+}
+
+TEST_F(SNLSVConstructorTestSimple, rejectInitialConditionalWithSideEffectsInPrint) {
+  SNLSVConstructor constructor(library_);
+  const auto svPath = writeSVTestFile("initial_print_side_effect", R"(
+module top(input bit show, output int count);
+  initial if (show) $display("%d", count++);
+endmodule
+)");
+  expectUnsupportedConstruct(constructor, svPath, {"configuration condition is not statically decidable"});
+}
+
+TEST_F(SNLSVConstructorTestSimple, evaluatePrivateInitialSelfCheck) {
+  SNLSVConstructor constructor(library_);
+  const auto writeCheck = [](const std::string& name, const std::string& index) {
+    return writeSVTestFile(name, "module " + name + R"((input logic a, output logic y);
+  logic [2:0] visited;
+  initial begin
+    visited = '0;
+    for (int i = 0; i < 3; i++)
+      visited[)" + index + R"(] = 1'b1;
+    assert (&visited) else $error("missing bit");
+  end
+  assign y = a;
+endmodule
+)");
+  };
+  const auto svPath = writeCheck("initial_check_pass", "(i + 1) % 3");
+  SNLSVConstructor::ConstructOptions options;
+  options.diagnosticsReportPath = svPath.parent_path() / "diagnostics.txt";
+  ASSERT_NO_THROW(constructor.construct(svPath, options));
+  EXPECT_NE(std::string::npos, readTextFile(*options.diagnosticsReportPath)
+    .find("evaluated_initial_check"));
+  expectUnsupportedConstruct(constructor, writeCheck("initial_check_fail", "i % 2"),
+    {"Unsupported initial block"});
+}
+
+TEST_F(SNLSVConstructorTestSimple, rejectInitialSelfCheckWithObservableAssignments) {
+  SNLSVConstructor constructor(library_);
+  const auto svPath = writeSVTestFile("initial_check_visible", R"(
+module child;
+  logic stored;
+  initial begin
+    stored = 1'b1;
+    assert (stored);
+  end
+endmodule
+module top(output logic y);
+  child u();
+  assign y = u.stored;
+endmodule
+)");
+  expectUnsupportedConstruct(constructor, svPath, {"Unsupported initial block"});
+}
+
+TEST_F(SNLSVConstructorTestSimple, parseGuardedClockEvent) {
+  SNLSVConstructor constructor(library_);
+  const auto svPath = writeSVTestFile("guarded_clock_event", R"(
+module top(input logic clk, en, d, output logic q);
+  always_ff @(posedge clk iff en) q <= d;
+endmodule
+)");
+  ASSERT_NO_THROW(constructor.construct(svPath));
+  auto* top = library_->getSNLDesign(NLName("top"));
+  ASSERT_NE(top, nullptr);
+  const auto* dff = findOnlyPrimitiveInstance(top, NLDB0::isDFF);
+  const auto* mux = findOnlyPrimitiveInstance(top, NLDB0::isMux2);
+  ASSERT_NE(dff, nullptr);
+  ASSERT_NE(mux, nullptr);
+  const auto* model = mux->getModel();
+  EXPECT_EQ(top->getNet(NLName("clk")), dff->getInstTerm(NLDB0::getDFFClock())->getNet());
+  EXPECT_EQ(top->getNet(NLName("q")), dff->getInstTerm(NLDB0::getDFFOutput())->getNet());
+  EXPECT_EQ(top->getNet(NLName("en")), mux->getInstTerm(NLDB0::getMux2Select(model))->getNet());
+  EXPECT_EQ(top->getNet(NLName("q")), mux->getInstTerm(NLDB0::getMux2InputA(model)->getBit(0))->getNet());
+  EXPECT_EQ(top->getNet(NLName("d")), mux->getInstTerm(NLDB0::getMux2InputB(model)->getBit(0))->getNet());
+  EXPECT_EQ(dff->getInstTerm(NLDB0::getDFFData())->getNet(),
+    mux->getInstTerm(NLDB0::getMux2Output(model)->getBit(0))->getNet());
+}
+
+TEST_F(SNLSVConstructorTestSimple, parseGuardedClockEventListUnsupported) {
+  SNLSVConstructor constructor(library_);
+  const auto svPath = writeSVTestFile("guarded_clock_event_list", R"(
+module top(input logic clk, rst, en, d, output logic q);
+  always_ff @(posedge clk iff en or posedge rst)
+    if (rst) q <= 1'b0;
+    else q <= d;
+endmodule
+)");
+  expectUnsupportedConstruct(constructor, svPath, {"event list", "iff"});
+}
+
+TEST_F(SNLSVConstructorTestSimple, parseClockEventWithUnknownConstantGuard) {
+  SNLSVConstructor constructor(library_);
+  const auto svPath = writeSVTestFile("unknown_constant_clock_guard", R"(
+module top(input logic clk, d, output logic q);
+  always_ff @(posedge clk iff 3'bx00) q <= d;
+endmodule
+)");
+  ASSERT_NO_THROW(constructor.construct(svPath));
+  auto* top = library_->getSNLDesign(NLName("top"));
+  ASSERT_NE(top, nullptr);
+  const auto* mux = findOnlyPrimitiveInstance(top, NLDB0::isMux2);
+  ASSERT_NE(mux, nullptr);
+  const auto* select = mux->getInstTerm(NLDB0::getMux2Select(mux->getModel()))->getNet();
+  ASSERT_NE(select, nullptr);
+  EXPECT_TRUE(select->isConstant0());
 }
 
 TEST_F(SNLSVConstructorTestSimple, parseNonconstantMultiInitialBlockIsAtomic) {
@@ -42425,6 +43093,91 @@ endmodule
       EXPECT_EQ(bool((expected >> bit->getBit()) & 1u),
         evaluateFunctionResultBit(top, bit->getNet(), input));
     }
+  }
+}
+
+TEST_F(SNLSVConstructorTestSimple, functionForLoopWithRuntimeArgumentBound) {
+  const auto path = writeSVTestFile("runtime_function_bound", R"(
+module runtime_function_bound(input logic [5:0] a, output logic [2:0] y, z, w);
+  function automatic logic [2:0] accumulate(input logic [2:0] seed, count);
+    logic [2:0] value;
+    value = seed;
+    for (int unsigned i = 0; i < count; i++)
+      value = value + 3'(i + 1);
+    return value;
+  endfunction
+  function automatic logic [2:0] select_value(input logic [2:0] seed, count);
+    select_value = seed;
+    for (int i = 1; count >= i; ++i) begin
+      if (i == 2) continue;
+      if (i == 5) break;
+      select_value = select_value ^ 3'(i);
+    end
+  endfunction
+  function automatic logic [2:0] narrow_index(input logic [2:0] count);
+    int unsigned start;
+    logic [2:0] value;
+    start = 9;
+    value = 0;
+    for (bit [2:0] i = start; i < count; ++i)
+      value = value + 1;
+    return value;
+  endfunction
+  always_comb y = accumulate(a[5:3], a[2:0]);
+  assign z = select_value(a[5:3], a[2:0]);
+  assign w = narrow_index(a[2:0]);
+endmodule
+)");
+  SNLSVConstructor constructor(library_);
+  ASSERT_NO_THROW(constructor.construct(path));
+  auto* top = library_->getSNLDesign(NLName("runtime_function_bound"));
+  ASSERT_NE(nullptr, top);
+  for (unsigned input = 0; input < 64; ++input) {
+    SCOPED_TRACE(input);
+    const unsigned count = input & 7;
+    const unsigned seed = input >> 3;
+    const unsigned sum = seed + count * (count + 1) / 2;
+    unsigned selected = seed;
+    for (unsigned i = 1; i <= count && i < 5; ++i) {
+      if (i != 2) selected ^= i;
+    }
+    for (auto* bit : top->getTerm(NLName("y"))->getBits()) {
+      EXPECT_EQ(bool((sum >> bit->getBit()) & 1u),
+        evaluateFunctionResultBit(top, bit->getNet(), input));
+    }
+    for (auto* bit : top->getTerm(NLName("z"))->getBits()) {
+      EXPECT_EQ(bool((selected >> bit->getBit()) & 1u),
+        evaluateFunctionResultBit(top, bit->getNet(), input));
+    }
+    const unsigned narrow = count > 0 ? count - 1 : 0;
+    for (auto* bit : top->getTerm(NLName("w"))->getBits()) {
+      EXPECT_EQ(bool((narrow >> bit->getBit()) & 1u),
+        evaluateFunctionResultBit(top, bit->getNet(), input));
+    }
+  }
+}
+
+TEST_F(SNLSVConstructorTestSimple, runtimeFunctionLoopRejectsUnsafeControlVariables) {
+  for (const std::string variant : {"wrap", "assignment", "reference"}) {
+    SCOPED_TRACE(variant);
+    const auto name = "unsafe_loop_index_" + variant;
+    const bool wraps = variant == "wrap";
+    const bool writesByReference = variant == "reference";
+    const auto path = writeSVTestFile(name,
+      "module " + name + "(input logic [2:0] a, output logic y);\n" +
+      (writesByReference ? "function automatic void reset_index(ref int unsigned i); "
+                           "i = 0; endfunction\n" : "") +
+      "function automatic logic f(input logic [2:0] n);\n"
+      "logic value; value = 0;\n"
+      "for (" + (wraps ? "bit [2:0] i = 0; i <= n" : "int unsigned i = 0; i < n") +
+      "; i++) begin\n" + (wraps ? "" :
+        writesByReference ? "if (value) reset_index(i);\n" : "if (value) i = 0;\n") +
+      "value = !value; end\nreturn value; endfunction\n"
+      "assign y = f(a); endmodule\n");
+    SNLSVConstructor constructor(library_);
+    expectUnsupportedConstruct(constructor, path,
+      {wraps ? "unsupported non-constant for-loop bound expression" :
+               "unsupported write to the control variable of a runtime-bounded for-loop"});
   }
 }
 
@@ -43820,11 +44573,17 @@ TEST_F(SNLSVConstructorTestSimple, sequentialAsyncConstantResetMatrix) {
         for (const auto& mode : {std::string("direct"), std::string("enabled"),
                                 std::string("explicit_hold"), std::string("partial"),
                                 std::string("ascending"), std::string("partial_reset"),
-                                std::string("assigned"), std::string("assigned_struct")}) {
+                                std::string("assigned"), std::string("assigned_struct"),
+                                std::string("member_control")}) {
           const auto name = "async_constant_" + value + (activeLow ? "_low" : "_high") +
             (negativeClock ? "_neg_" : "_pos_") + mode;
           SCOPED_TRACE(name);
-          const bool enabled = mode != "direct";
+          const bool memberControl = mode == "member_control";
+          const bool enabled = mode != "direct" && !memberControl;
+          const std::string resetControl = memberControl ? "controls.reset" : "rst";
+          const std::string controlDeclarations = memberControl ?
+            "typedef struct packed { logic reset; logic spare; } controls_t;\n"
+            "controls_t controls; assign controls = {rst, enable};\n" : "";
           const std::string target = mode == "partial" ? "q[4:2]" : "q";
           const std::string shape = mode == "partial" ? "[6:0]" :
             mode == "ascending" ? "[0:2]" : "[2:0]";
@@ -43838,10 +44597,10 @@ TEST_F(SNLSVConstructorTestSimple, sequentialAsyncConstantResetMatrix) {
             mode == "assigned" ? "wire [2:0] reset_value; assign reset_value=" + resetValue + ";\n" : "";
           const auto source = "module " + name +
             "(input logic clk,rst,enable, input logic [2:0] data, output logic " + shape + " q);\n"
-            + resetDeclarations +
+            + controlDeclarations + resetDeclarations +
             "always_ff @(" + (negativeClock ? std::string("negedge") : "posedge") +
-            " clk or " + (activeLow ? "negedge" : "posedge") + " rst) begin\n"
-            "if (" + (activeLow ? "!rst" : "rst") + ") " + resetTarget + " <= " +
+            " clk or " + (activeLow ? "negedge " : "posedge ") + resetControl + ") begin\n"
+            "if (" + (activeLow ? "!" : "") + resetControl + ") " + resetTarget + " <= " +
             (resetDeclarations.empty() ? resetValue : "reset_value") + ";\n"
             "else " + (enabled ? "if (enable) " : "") + target + " <= data;\n" +
             (mode == "explicit_hold" ? "else q <= q;\n" : "") + "end endmodule\n";
@@ -45103,11 +45862,12 @@ TEST_F(SNLSVConstructorTestSimple, readMemoryFilesFourStateAndAddressRecords) {
     for (const bool descending : {false, true}) {
       auto* testLibrary = NLLibrary::create(library_->getDB(), NLName("ROM_" + std::to_string(caseIndex++)));
       const auto path = writeSVTestFile("read_memory_file", std::string(R"(
-module file_rom(input [2:0] address, output wire [7:0] result);
+module file_rom(input signed [4:0] address, output wire [7:0] result, invalid_word);
   reg [7:0] table_data [0:4];
   localparam string FILENAME = "image.mem";
   initial $readmem)") + (binary ? "b" : "h") +
         "(FILENAME, table_data" + (descending ? ", 3, 1" : "") + R"();
+  assign invalid_word = table_data[33];
   assign result = table_data[address];
 endmodule
 )");
@@ -45127,9 +45887,31 @@ endmodule
         binary ? "// binary image\n@1 1010_0101 /* comment\ncontinued */ @2 z @3 xxxxzzzz @1 10110110\n" :
                  "// hexadecimal image\n@1 a5 /* comment\ncontinued */ @2 z @3 xz @1 b6\n");
       SNLSVConstructor constructor(testLibrary);
-      ASSERT_NO_THROW(constructor.construct(path));
+      SNLSVConstructor::ConstructOptions options;
+      options.diagnosticsReportPath = directory / "diagnostics.txt";
+      ASSERT_NO_THROW(constructor.construct(path, options));
       auto* top = testLibrary->getSNLDesign(NLName("file_rom"));
       ASSERT_NE(nullptr, top);
+      if (!twoState) {
+        EXPECT_EQ(nullptr, top->getNet(NLName("table_data")));
+        SNLInstance* rom = nullptr;
+        for (auto* instance : top->getInstances()) {
+          if (NLDB0::isMemory(instance->getModel())) rom = instance;
+          EXPECT_FALSE(NLDB0::isTableSelect(instance->getModel()));
+        }
+        ASSERT_NE(nullptr, rom);
+        EXPECT_EQ(0u, NLDB0::getMemorySignature(rom).writePorts);
+        ASSERT_NE(nullptr, rom->getInstParameter(NLName("INIT_ENABLE")));
+        EXPECT_EQ("1", rom->getInstParameter(NLName("INIT_ENABLE"))->getValue());
+        if (!binary && !descending) {
+          ASSERT_NE(nullptr, rom->getInstParameter(NLName("INIT")));
+          EXPECT_EQ("40'bxxxxxxxxxxxxzzzz0000zzzz10110110xxxxxxxx",
+            rom->getInstParameter(NLName("INIT"))->getValue());
+        }
+        const auto report = readTextFile(*options.diagnosticsReportPath);
+        EXPECT_NE(std::string::npos, report.find("lowered_readmem_memory_init"));
+        EXPECT_EQ(std::string::npos, report.find("lowered_initial_register_init"));
+      }
       SNLVRLDumper dumper;
       dumper.setTopFileName("netlist.v");
       dumper.dumpDesign(top, directory);
@@ -45138,22 +45920,31 @@ endmodule
       // Icarus does not support a typed string localparam.
       reference.replace(reference.find("localparam string"), std::string("localparam string").size(), "localparam");
       std::ofstream(directory / "reference.sv") << reference;
-      std::ofstream(directory / "tb.sv") << R"(module tb;
-  reg [2:0] address;
-  wire [7:0] result, expected;
+      std::ofstream(directory / "tb.sv") << "module tb;\n  localparam LIMIT = "
+        << (twoState ? 5 : 32) << ";\n" << R"(
+  reg signed [4:0] address;
+  wire [7:0] result, expected, invalid_word;
   file_rom dut(.*);
   reference_rom ref_dut(.address(address), .result(expected));
   integer i;
   initial begin
-    for(i=0; i<5; i=i+1) begin
+    for(i=0; i<LIMIT; i=i+1) begin
       address=i; #1;
       if(result !== expected) $fatal(1,"ROM mismatch at %d: %b %b",i,result,expected);
     end
+    if (LIMIT == 32 && invalid_word !== 8'bx) $fatal(1,"invalid constant address");
     $finish;
   end
 endmodule
 )";
       const auto quote = [](const std::filesystem::path& file) { return "\"" + file.string() + "\""; };
+      if (!twoState && !binary && !descending &&
+          std::system("command -v verilator >/dev/null 2>&1") == 0) {
+        const auto lint = "verilator --lint-only --sv --top-module file_rom --Mdir " +
+          quote(directory / "obj_dir") + " " + quote(directory / "netlist.v") + " " +
+          quote(directory / "naja_primitives.v");
+        EXPECT_EQ(0, std::system(lint.c_str()));
+      }
       const auto executable = directory / "simulation.vvp";
       const auto compile = "iverilog -g2012 -s tb -o " + quote(executable) + " " +
         quote(directory / "tb.sv") + " " + quote(directory / "reference.sv") + " " +
@@ -45175,6 +45966,35 @@ endmodule
 )");
   SNLSVConstructor constructor(library_);
   EXPECT_NO_THROW(constructor.construct(path));
+}
+
+TEST_F(SNLSVConstructorTestSimple, readOnlyMemoryWithoutInitialization) {
+  const auto path = writeSVTestFile("uninitialized_rom", R"(
+module top(input logic clk, enable, input logic [9:0] address, output logic [10:0] result);
+  logic [10:0] storage [1024];
+  always_ff @(posedge clk) if (enable) result <= storage[address];
+endmodule
+)");
+  SNLSVConstructor::ConstructOptions options;
+  options.diagnosticsReportPath = path.parent_path() / "diagnostics.txt";
+  SNLSVConstructor constructor(library_);
+  ASSERT_NO_THROW(constructor.construct(path, options));
+  auto* top = library_->getSNLDesign(NLName("top"));
+  ASSERT_NE(nullptr, top);
+  EXPECT_EQ(nullptr, top->getNet(NLName("storage")));
+  SNLInstance* rom = nullptr;
+  for (auto* instance : top->getInstances()) {
+    EXPECT_FALSE(NLDB0::isTableSelect(instance->getModel()));
+    if (NLDB0::isMemory(instance->getModel())) rom = instance;
+  }
+  ASSERT_NE(nullptr, rom);
+  const auto signature = NLDB0::getMemorySignature(rom);
+  EXPECT_EQ(1024u, signature.depth);
+  EXPECT_EQ(0u, signature.writePorts);
+  EXPECT_EQ("0", rom->getModel()->getParameter(NLName("INIT_ENABLE"))->getValue());
+  EXPECT_EQ(nullptr, rom->getInstParameter(NLName("INIT_ENABLE")));
+  EXPECT_NE(std::string::npos, readTextFile(*options.diagnosticsReportPath).find(
+    "uninitialized_read_only_memory"));
 }
 
 TEST_F(SNLSVConstructorTestSimple, malformedReadMemoryFilesRejected) {
@@ -46463,4 +47283,54 @@ endmodule
     EXPECT_EQ(enabled ? bool(input & 16u) : previous,
       evaluateFunctionResultBit(top, top->getScalarNet(NLName("y")), input, 0, &memo));
   }
+}
+
+TEST_F(SNLSVConstructorTestSimple, continuousAssignmentsRecordTheirStatement) {
+  const auto path = writeSVTestFile("continuous_assignment_statements", R"(module top(
+    input logic [3:0] a, input logic [3:0] b, input logic s, input logic clk,
+    output logic y, output logic z, output logic q);
+    assign y = (|a) & (^b) | s;
+    wire w = a[0] ^ b[1];
+    assign z = w & ~s;
+    always_ff @(posedge clk) q <= a[2] & b[2];
+  endmodule)");
+  SNLSVConstructor(library_).construct(path);
+  auto* top = library_->getSNLDesign(NLName("top"));
+  ASSERT_NE(top, nullptr);
+  // Every gate of a statement carries the same statement, whatever the range
+  // of its own sub-expression; logic in a procedural block carries none.
+  std::map<std::uint32_t, size_t> gatesByLine;
+  size_t withoutStatement = 0;
+  size_t subExpressionGates = 0;
+  for (auto* instance : top->getInstances()) {
+    const auto* infos = instance->getRTLInfos();
+    if (!infos || !infos->getSourceStatement()) {
+      ++withoutStatement;
+      continue;
+    }
+    const auto& statement = *infos->getSourceStatement();
+    EXPECT_EQ(NLName("continuous_assignment"), statement.kind);
+    EXPECT_EQ(NLName("slang"), statement.reference.provider);
+    EXPECT_EQ(NLName("systemverilog"), statement.reference.language);
+    EXPECT_EQ(NLName("rtl"), statement.reference.representation);
+    const auto& range = statement.reference.range;
+    EXPECT_EQ(range.line, range.endLine);
+    ++gatesByLine[range.line];
+    if (range.line == 4) {
+      EXPECT_EQ(12u, range.column);   // y = (|a) & (^b) | s
+      EXPECT_EQ(30u, range.endColumn);
+      for (const auto& origin : infos->getSourceOrigins())
+        if (origin.range.column > range.column) ++subExpressionGates;
+    }
+    if (range.line == 5) {
+      EXPECT_EQ(10u, range.column);   // w = a[0] ^ b[1]
+      EXPECT_EQ(24u, range.endColumn);
+    }
+  }
+  EXPECT_GE(gatesByLine[4], 4u);
+  EXPECT_GE(subExpressionGates, 3u);  // (|a), (^b), their AND: narrower origins
+  EXPECT_GE(gatesByLine[5], 1u);
+  EXPECT_GE(gatesByLine[6], 2u);
+  EXPECT_EQ(0u, gatesByLine.count(7));
+  EXPECT_GE(withoutStatement, 2u);  // the flop and its AND
 }

@@ -34,13 +34,11 @@
  *   `wfm_frame` the only thing that could emit a frame was the DSSS spreader.
  *   Occurrences combine non-coherently, so a 13-symbol Barker word that could
  *   never clear the threshold alone clears it comfortably 130 times over.
- * - **The per-frame sync detection is a CONFIRMATION.** A tracking receiver
- *   does not re-acquire every frame; it looks in a narrow window where the
- *   frame is due. So that detection searches +-DP_RX_SYNC_SPAN, which is
- *   also what makes it a fair question: the Sidak correction over 25 lags
- *   is a very different bar from the one over 401, and quoting a sync miss
- *   rate from a full re-acquisition would be measuring the search, not the
- *   sync word.
+ * - **The per-frame test is a CONFIRMATION.** The record's alignment says
+ *   where each frame's sync word is due and in which polarity, so the word is
+ *   tested there and nowhere else (dp_rx_score_frames()). It is not a rate of
+ *   finding frames: the record was aligned on known data, and a receiver that
+ *   finds frames from their own content also has to search for them.
  *
  * Accumulating the second across frames is what turns "is this sync word long
  * enough at this Es/N0" into a number. RX_FRAME_BURST (Barker-13) against
@@ -151,25 +149,25 @@ typedef struct
 /** @brief Everything needed to defend all four numbers at one point. */
 typedef struct
 {
-  dp_ber_report_t rep;       /**< SER/BER, EVM, M2M4, theory — the trio.    */
-  int             bursts;    /**< Bursts consumed.                          */
-  int             clipped;   /**< Any burst clipped the front end.          */
-  int             unsettled; /**< Bursts whose window never settled.    */
-  int             unaligned; /**< Bursts settled but never aligned.     */
-  int             framed;    /**< The frame can carry frame statistics. */
-  int             frame_enough; /**< The FRAME error target was reached.  */
-  size_t          frame_bits;   /**< Bits in one frame.                    */
-  size_t          sync_bits;    /**< Symbols in the sync word, 0 if none.  */
-  size_t          prot_bits;    /**< Bits the CRC protects (payload+CRC).  */
-  size_t          frames;       /**< Frames attempted.                     */
-  size_t          sync_detected;
-  size_t          crc_passed;
-  ber_interval_t  fer;           /**< Frame error rate, exact interval.     */
-  ber_interval_t  sync_miss;     /**< Sync MISS rate, exact interval.       */
-  double          crc_fail;      /**< CRC failures among DETECTED frames.   */
-  double          crc_fail_pred; /**< `1-(1-BER)^prot_bits`.              */
-  double          fer_pred;      /**< The FER those two imply.            */
-  const char     *refused;       /**< Non-NULL: not measurable, and why.  */
+  dp_ber_report_t   rep;     /**< SER/BER, EVM, M2M4, theory — the trio.    */
+  int               bursts;  /**< Bursts consumed.                          */
+  int               clipped; /**< Any burst clipped the front end.          */
+  int               unsettled;    /**< Bursts whose window never settled.    */
+  int               unaligned;    /**< Bursts settled but never aligned.     */
+  int               framed;       /**< The frame can carry frame statistics. */
+  int               frame_enough; /**< The FRAME error target was reached.  */
+  size_t            frame_bits;   /**< Bits in one frame.                    */
+  size_t            sync_bits;    /**< Symbols in the sync word, 0 if none.  */
+  size_t            prot_bits;    /**< Bits the CRC protects (payload+CRC).  */
+  size_t            frames;       /**< Frames attempted.                     */
+  size_t            sync_detected;
+  size_t            crc_passed;
+  dp_ber_interval_t fer;       /**< Frame error rate, exact interval.     */
+  dp_ber_interval_t sync_miss; /**< Sync MISS rate, exact interval.       */
+  double            crc_fail;  /**< CRC failures among DETECTED frames.   */
+  double            crc_fail_pred; /**< `1-(1-BER)^prot_bits`.              */
+  double            fer_pred;      /**< The FER those two imply.            */
+  const char       *refused;       /**< Non-NULL: not measurable, and why.  */
 } rx_frame_result_t;
 
 /**
@@ -188,7 +186,7 @@ rx_frame_burst (const rx_frame_cfg_t *c, const uint8_t *bits, size_t nbits,
                 unsigned char *lock_c, int *clipped)
 {
   int                       isps  = (int)c->sps;
-  size_t                    ntaps = wfm_rrc_ntaps (isps, RX_FRAME_SPAN);
+  size_t                    ntaps = dp_wfm_rrc_ntaps (isps, RX_FRAME_SPAN);
   size_t                    nsamp = nsym * (size_t)isps;
   float                    *taps  = malloc (ntaps * sizeof *taps);
   float complex            *x     = malloc (nsamp * sizeof *x);
@@ -208,8 +206,8 @@ rx_frame_burst (const rx_frame_cfg_t *c, const uint8_t *bits, size_t nbits,
      Es/N0 (docs/design/rx-test.md 8.4). Read at the SAMPLE stream instead it
      appears 10*log10(sps) low, which is what makes a wrong convention here
      look like a plausible receiver result. */
-  tx = dp_wfm_synth_create (WFM_SYNTH_BITS, 1.0, c->fc, esn0_db, 3, seed, isps,
-                            7, 0, 0, 0.0);
+  tx = dp_wfm_synth_create (DP_WFM_SYNTH_BITS, 1.0, c->fc, esn0_db, 3, seed,
+                            isps, 7, 0, 0, 0.0);
   if (!tx)
     goto done;
   /* A multi-frame record from a one-frame descriptor: the frame tiled to
@@ -227,18 +225,18 @@ rx_frame_burst (const rx_frame_cfg_t *c, const uint8_t *bits, size_t nbits,
   DP_CHECK_MSG (!dp_wfm_synth_data_ended (tx),
                 "the tiled record covers the burst");
 
-  rx = dp_mpsk_receiver_create (c->m, c->sps, c->m_out, MPSK_RX_PULSE_RRC,
-                                RX_FRAME_BETA, RX_FRAME_SPAN, c->bn_carrier,
-                                0.707, c->bn_timing, 0.3, c->fc - c->foff, 0,
-                                MPSK_RX_NUM_PHASES, 1, MPSK_RX_AGC_BW_RATIO);
+  rx = dp_mpsk_receiver_create (
+      c->m, c->sps, c->m_out, DP_MPSK_RX_PULSE_RRC, RX_FRAME_BETA,
+      RX_FRAME_SPAN, c->bn_carrier, 0.707, c->bn_timing, 0.3, c->fc - c->foff,
+      0, DP_MPSK_RX_NUM_PHASES, 1, DP_MPSK_RX_AGC_BW_RATIO);
   if (!rx)
     goto done;
 
   for (size_t n = 0; n < nsamp; n++)
     {
       float complex y = 0.0f; /* written when the step returns 1 */
-      if (mpsk_receiver_step_ted (rx, x[n] * MPSK_BER_AMP, &y,
-                                  RATESYNC_TED_GARDNER)
+      if (dp_mpsk_receiver_step_ted (rx, x[n] * MPSK_BER_AMP, &y,
+                                     DP_RATESYNC_TED_GARDNER)
           && nout < nsym)
         {
           out[nout]    = y;
@@ -272,17 +270,17 @@ done:
 static rx_frame_result_t
 rx_frame_measure (const rx_frame_cfg_t *c, double esn0_db, uint32_t seed0)
 {
-  rx_frame_result_t       r;
-  dp_ber_t                acc;
-  wfm_frame_desc_t        f = dp_frame_named (c->frame);
-  wfm_frame_desc_layout_t l;
-  dp_frame_meter_state_t *fm   = NULL;
-  size_t                  nsym = RX_FRAME_NSYM, nbits;
-  uint8_t                *bits = NULL, *truth = NULL, *rxbits = NULL;
-  float complex          *out         = NULL;
-  unsigned char          *lc          = NULL;
-  size_t                  lo          = 0;
-  int                     settled_any = 0;
+  rx_frame_result_t          r;
+  dp_ber_t                   acc;
+  dp_wfm_frame_desc_t        f = dp_frame_named (c->frame);
+  dp_wfm_frame_desc_layout_t l;
+  dp_frame_meter_state_t    *fm   = NULL;
+  size_t                     nsym = RX_FRAME_NSYM, nbits;
+  uint8_t                   *bits = NULL, *truth = NULL, *rxbits = NULL;
+  float complex             *out         = NULL;
+  unsigned char             *lc          = NULL;
+  size_t                     lo          = 0;
+  int                        settled_any = 0;
 
   memset (&r, 0, sizeof r);
   /* The geometry, read from the description by field name. A name outside
@@ -328,8 +326,9 @@ rx_frame_measure (const rx_frame_cfg_t *c, double esn0_db, uint32_t seed0)
 
   /* One bit per BPSK symbol, the frame tiled exactly as rx_frame_burst
      tiles it: `wfm_synth` maps bit 0 to +1 and bit 1 to -1, and
-     `mpsk_constellation` maps Gray label 0 to +1 and 1 to -1, so at M = 2 the
-     truth symbol index IS the bit. There is no mapping table here to drift. */
+     `dp_mpsk_constellation` maps Gray label 0 to +1 and 1 to -1, so at M = 2
+     the truth symbol index IS the bit. There is no mapping table here to
+     drift. */
   for (size_t i = 0; i < nsym; i++)
     truth[i] = bits[i % nbits];
 
@@ -506,10 +505,12 @@ rx_frame_print (const rx_frame_cfg_t *c, const rx_frame_result_t *r)
           "%zu crc-ok\n",
           "", r->fer.p_hat, r->fer.lo, r->fer.hi, r->frames, r->sync_detected,
           r->crc_passed);
-  printf ("%-24s   sync miss %.4g  [%.4g, %.4g]   (marker %zu symbols, "
-          "+-%ld lag)\n",
+  const int tol = dp_rx_word_tolerance (r->sync_bits, DP_RX_SYNC_PFA);
+  printf ("%-24s   word missed at its place %.4g  [%.4g, %.4g] vs %.4g "
+          "computed at BER %.3e   (%zu bits, %d wrong allowed)\n",
           "", r->sync_miss.p_hat, r->sync_miss.lo, r->sync_miss.hi,
-          r->sync_bits, DP_RX_SYNC_SPAN);
+          dp_rx_word_miss_pred (r->sync_bits, tol, r->rep.ber.p_hat),
+          r->rep.ber.p_hat, r->sync_bits, tol);
   printf ("%-24s   crc fail among synced %.4g vs %.4g predicted from BER "
           "over %zu protected bits\n",
           "", r->crc_fail, r->crc_fail_pred, r->prot_bits);
@@ -606,13 +607,13 @@ rx_frame_check (const rx_frame_cfg_t *c, const rx_frame_result_t *r,
               : 0.0;
     if (crc_share < RX_FRAME_FER_ANCHOR_SHARE)
       printf ("  %s NOTE: FER anchor skipped — only %.0f%% of the predicted "
-              "FER is CRC failure, the rest is a sync miss of %.4g that this "
+              "FER is CRC failure, the rest is a word miss of %.4g that this "
               "gate would merely be handing back to itself\n",
               nm, 100.0 * crc_share, r->sync_miss.p_hat);
     else if (!(r->fer.lo <= r->fer_pred * RX_FRAME_FER_TOL))
       {
         printf ("  %s FAIL: FER lower limit %.4g exceeds %.4g predicted from "
-                "sync miss %.4g and BER over %zu protected bits "
+                "word miss %.4g and BER over %zu protected bits "
                 "(x%.2f tolerance)\n",
                 nm, r->fer.lo, r->fer_pred, r->sync_miss.p_hat, r->prot_bits,
                 RX_FRAME_FER_TOL);
@@ -629,15 +630,29 @@ rx_frame_check (const rx_frame_cfg_t *c, const rx_frame_result_t *r,
               nm, r->frames, r->sync_detected, r->crc_passed);
       return 1;
     }
+  /* The word is lost to bit errors and nothing else: its measured miss rate
+     is not above what the measured BER gives it. */
+  {
+    const double pred = dp_rx_word_miss_pred (
+        r->sync_bits, dp_rx_word_tolerance (r->sync_bits, DP_RX_SYNC_PFA),
+        r->rep.ber.p_hat);
+    if (r->sync_miss.lo > pred)
+      {
+        printf ("  %s FAIL: word miss lower limit %.4g exceeds the %.4g its "
+                "bit errors give\n",
+                nm, r->sync_miss.lo, pred);
+        return 1;
+      }
+  }
   if (gate_sync && !(r->sync_miss.hi <= 0.05))
     {
-      printf ("  %s FAIL: sync miss upper limit %.4g > 0.05 over %zu frames\n",
+      printf ("  %s FAIL: word miss upper limit %.4g > 0.05 over %zu frames\n",
               nm, r->sync_miss.hi, r->frames);
       return 1;
     }
 
   printf ("  %s OK: loss %.2f dB, FER %.4g [%.4g, %.4g] vs %.4g predicted, "
-          "sync miss %.4g, crc fail %.4g vs %.4g\n\n",
+          "word miss %.4g, crc fail %.4g vs %.4g\n\n",
           nm, loss_lo, r->fer.p_hat, r->fer.lo, r->fer.hi, r->fer_pred,
           r->sync_miss.p_hat, r->crc_fail, r->crc_fail_pred);
   return 0;
@@ -662,9 +677,8 @@ main (int argc, char **argv)
     {
       /* RX_FRAME_CONT is the workhorse — a PN-127 sync that should not miss.
          RX_FRAME_BURST is the one that measures the section 6 question, so
-         its sync miss rate is REPORTED rather than gated: whether Barker-13
-         clears a Pfa-corrected threshold is the open question, and gating on
-         it would freeze today's answer as the requirement. */
+         its miss rate is held to what the bit errors give it, and not to a
+         limit of its own. */
       dp_frame_name_t set[2] = { RX_FRAME_CONT, RX_FRAME_BURST };
       size_t          missed = 0, detected = 0;
       for (int i = 0; i < 2; i++)
@@ -683,9 +697,9 @@ main (int argc, char **argv)
          frame — measured: hard-wiring `sync_ok = 1` leaves all of them green,
          because a sync miss rate the harness invented is still self-consistent
          with the FER it then computes. So the run must have OBSERVED the
-         detector both accept and refuse. It does so comfortably: a 127-symbol
-         marker detects every frame and a 13-symbol one misses most, which is
-         why the named set carries both. */
+         test both accept and refuse. It does: the 127-bit word is confirmed in
+         every frame, and the 13-bit one, which may carry no error, is missed
+         in about one frame in a hundred. */
       if (!missed || !detected)
         {
           printf ("  FAIL: the per-frame sync detector was never observed to "

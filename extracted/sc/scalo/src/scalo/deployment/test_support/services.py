@@ -29,8 +29,8 @@ from scalo.deployment.test_support.images import mirror_image
 from scalo.deployment.test_support.shared_service import HttpReady, LogReady, ServiceSpec, SharedContainer
 
 # renovate: datasource=docker depName=clickhouse/clickhouse-server
-CLICKHOUSE_TAG = "26.3.77.6"
-CLICKHOUSE_DIGEST = "sha256:87196df3ffd59b4dc2652951cca8f7e4ba11440e5a261964603bac49d6ddccdf"
+CLICKHOUSE_TAG = "26.8.66.20"
+CLICKHOUSE_DIGEST = "sha256:c787699094569e879f7cb8e51145b75096785f7782eaca24aa88ddba19cb1fda"
 CLICKHOUSE_IMAGE = f"clickhouse/clickhouse-server:{CLICKHOUSE_TAG}@{CLICKHOUSE_DIGEST}"
 CLICKHOUSE_HTTP_PORT = 8123
 CLICKHOUSE_NATIVE_PORT = 9000
@@ -38,10 +38,9 @@ CLICKHOUSE_USER = "default"
 CLICKHOUSE_CLUSTER = "default"
 
 # The JVM image: apache/kafka-native before 4.4.0 segfaults in getpwuid on about 2% of starts.
-# DFE deploys 4.2.0 (Strimzi 0.51's ceiling). scalo tests the newer broker its other consumers run.
 # renovate: datasource=docker depName=apache/kafka
-KAFKA_TAG = "4.3.1"
-KAFKA_DIGEST = "sha256:77e3df9054047a88b520d0cc46e16696d3b22022e1d580aeccd2632df6532837"
+KAFKA_TAG = "4.3.2"
+KAFKA_DIGEST = "sha256:852a0d49fc4e656b022e7f23785411802c9a088c78a7c5e39f33969de9c227a7"
 KAFKA_IMAGE = f"apache/kafka:{KAFKA_TAG}@{KAFKA_DIGEST}"
 KAFKA_PORT = 9092
 

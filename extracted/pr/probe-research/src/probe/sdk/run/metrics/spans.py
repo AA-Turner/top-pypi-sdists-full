@@ -9,8 +9,10 @@ from typing import TYPE_CHECKING, Any
 from uuid import NAMESPACE_URL, UUID, uuid4, uuid5
 
 from ....foundation.safe_warn import safe_warn as _diagnostics
+from ....foundation.signal_safe import keep_handlers_out
 from ..context import context as unit_context
 from ...guard import guard_methods, mark_forwarder
+from ...values.unstorable import to_step_index
 from ....models import (
     SpanBatch,
     SpanCreate)
@@ -235,6 +237,7 @@ class SpansMixin:
         id: str | None = None,
         parent_span_id: str | None = _UNSET,
         name: str | None = None,
+        step: int | None = None,
         step_index: int | None = None,
         external_key: str | None = None,
         provider: str | None = None,
@@ -247,7 +250,7 @@ class SpansMixin:
         strict: bool | None = None,
         blocking: bool = True,
     ) -> "SpanHandle":
-        """Upsert one span (client-generated UUID). Returns the span id.
+        """Upsert one span (client-generated UUID). Returns the span id. ``step`` is ``step_index``, which wins.
 
         ``coords`` is the span's below-run coordinate — the same bounded map
         metric points carry in ``dimensions`` — merged over the ambient
@@ -256,6 +259,7 @@ class SpansMixin:
         canonicalizes + hashes it (and mirrors it for display) itself. A span's
         coordinate is set-once server-side — a re-push may add one, an empty map
         keeps the existing coordinate, and a different one is a 409."""
+        step_index = to_step_index(step, step_index)
         self._progress.bump()  # 2.8: a span (a step, a rollout, a trial) is work done
         span_id = id or _span_id_for(self.id, span_type, external_key)
         UUID(span_id)  # validate shape early
@@ -354,21 +358,28 @@ class SpansMixin:
         Below a resumed run's resume point it is dropped like :meth:`log`
         (plan 2.4): `/steps` is last-write-wins, so a re-logged record would
         silently replace the first execution's."""
+        return self._send_step_record(step_index, name, kw, strict, is_whole=True)
+
+    def _send_step_record(
+        self, step_index: int, name: str | None, kw: dict[str, Any], is_strict: bool | None, *, is_whole: bool = False
+    ) -> Any:
+        """``is_whole``: what it carries replaces what this handle remembers of the record (:meth:`step`)."""
         if (
             self._resume_from_step is not None
             and step_index is not None
             and step_index <= self._resume_from_step
         ):
-            return self._drop_below_resume(step_index, strict=strict)
+            return self._drop_below_resume(step_index, strict=is_strict)
         if os.getpid() != self._opened_pid:
             self._note_forked_writer()
         self._progress.bump()  # 2.8: a step record is progress too
         body = {"step_index": step_index, "name": name, **kw}
-        # Plan (f): the server replaces the record whole, so remember what was
-        # sent; a later log() at this step keeps this name and these keys.
-        self._remember_step_record(step_index, name, kw.get("attributes"))
+        if is_whole:
+            # Plan (f): the server replaces the record whole, so remember what was
+            # sent; a later log() at this step keeps this name and these keys.
+            self._step_records.replace(step_index, name, kw.get("attributes"))
         return self._client.write(
-            "POST", path_for(WriteOp.STEPS, self.id), self._stamp_writer(body), strict=strict
+            "POST", path_for(WriteOp.STEPS, self.id), self._stamp_writer(body), strict=is_strict
         )
 
     def _flush_for_span(self, span_id: str | None) -> None:
@@ -406,7 +417,7 @@ class SpansMixin:
         from ...delivery.outbox.drain.drain import drain
 
         try:
-            drain(
+            keep_handlers_out(drain)(
                 self._client.journal,
                 run_ref=self.id,
                 only_ops=queued,

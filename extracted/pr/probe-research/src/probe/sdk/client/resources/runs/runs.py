@@ -48,6 +48,7 @@ from ....delivery.transport.deadlines import pause_patience, without_patience
 # Late import to avoid a cycle at module load (Run needs Client, Client returns Run).
 from ....run.run import Run  # noqa: E402
 from ....run.closing.pod_spill import save_spill_url  # noqa: E402
+from probe.sdk.missing_text import NamedKind, say_missing_text
 from probe.sdk.client.ids import _id_ref, is_new_slug, to_kebab_slug
 from probe.sdk.client.resources.runs.allow_file import AllowedFile, HeldList, RunRecords, SkippedFile, allow_file, fetch_held_list, skip_file
 from probe.sdk.client.resources.runs.logs import LogsResource
@@ -262,7 +263,7 @@ class RunsMixin:
         Every run has a home, found by slug or id, never by name. A new ``project`` slug
         creates the project (kind ``general``); an ``experiment`` is created only with
         ``question=``. With no ``project`` (or ``project=probe.FROM_ENV``) it opens in
-        ``PROBE_PROJECT``, else this session's project (``probe session home``), else
+        ``PROBE_PROJECT``, else this session's project (``probe session project``), else
         ``probe project use`` (``home.py``); with none set, in a chat the Probe daemon (or an inline
         agent) files, it opens at once and waits in the outbox for the chat's project; else it asks
         the person at a terminal, or raises ``ProjectRequired`` with the fix before any request. ``intent`` is free
@@ -514,6 +515,7 @@ class RunsMixin:
             **({"workspace_id": workspace} if workspace else {}),
         )
         _say_created_project(slug)
+        say_missing_text(NamedKind.PROJECT, created)
         return created
 
     def _resolve_run_experiment(

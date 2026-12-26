@@ -14,6 +14,7 @@ import pytest
 
 from shipmill.agents import AgentsConfig
 from shipmill.autonomy import Hold
+from shipmill.domain.gate.gate_session import GateSession, ItemLine
 from shipmill.errors import ReleaseError
 from shipmill.gate import (
     ERROR,
@@ -23,15 +24,16 @@ from shipmill.gate import (
     InFlight,
     LastResult,
     TickRecord,
-    gate,
     load_tick,
     state_dir,
     tick_lines,
 )
-from shipmill.gitrepo import Git
+from shipmill.host.git import Git
 from shipmill.refused import PLUGIN_UPDATE
 from tests.test_gate import ISSUES, NO_PRUNE, NOW, FakeClaude, bg, host
 from tests.test_gate_tick_report import AT, SINCE, gate_line, ticked
+
+from .tick_cases import gate
 
 REPO = "romamo/demo"
 AGENTS = '[agents]\nprompt = "/t"\n'
@@ -156,7 +158,7 @@ def test_s052_10_a_tick_json_refusal_must_be_well_formed(tmp_path: Path) -> None
 
 def test_s052_10_status_and_factory_read_a_refused_tick_as_its_decision() -> None:
     """The gate log's line ends with the suffix; the record is still the tick behind it"""
-    flight = InFlight((771,), (), (), None, LastResult("s5", "PRS_OPEN #770", SINCE))
+    flight = InFlight((771,), (), (), None, LastResult(GateSession("s5"), ItemLine("PRS_OPEN #770"), SINCE))
     reason = f"no change since 2026-10-07T09:00; {flight.line(AT)}"
     record = TickRecord(AT, "QUIET", reason, None, None, None, flight, (PLUGIN_UPDATE,))
     check = gate_line(ticked(record, f"QUIET: {reason}{SUFFIX}", exit_code="0"))

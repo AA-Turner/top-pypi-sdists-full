@@ -6,6 +6,34 @@
 
 namespace naja::NL::svconstructor {
 
+namespace {
+
+int64_t packedSelectionIndexAdjustment(
+  const slang::ConstantRange& range, size_t sliceElements, bool indexedDown) {
+  const bool ascending = range.left < range.right;
+  const auto span = static_cast<int64_t>(sliceElements - 1);
+  return int64_t(range.right) + (indexedDown && !ascending ? span : 0) -
+    (!indexedDown && ascending ? span : 0);
+}
+
+std::optional<int64_t> getResolvedConstantSelectionIndex(
+  const std::vector<SNLBitNet*>& bits, bool isSigned) {
+  // An index this far from zero cannot overlap a range with 32-bit bounds,
+  // even after accounting for the width of an indexed part-select.
+  constexpr int64_t limit = int64_t{1} << 33;
+  const auto* signBit = bits.back();
+  int64_t index = isSigned && signBit && signBit->isConstant1() ? -1 : 0;
+  for (auto bit = bits.rbegin(); bit != bits.rend(); ++bit) {
+    if (!*bit || (!(*bit)->isConstant0() && !(*bit)->isConstant1())) {
+      return std::nullopt;
+    }
+    index = std::clamp(2 * index + (*bit)->isConstant1(), -limit, limit);
+  }
+  return index;
+}
+
+} // namespace
+
 bool SNLSVConstructorImpl::resolveFixedUnpackedArraySelectionBits(
   SNLDesign* design,
   const Expression& expr,
@@ -424,14 +452,6 @@ SNLBitNet* SNLSVConstructorImpl::buildCaseItemMatchBit(
   const bool wildcardCase =
     caseStmt.condition == slang::ast::CaseStatementCondition::WildcardJustZ ||
     caseStmt.condition == slang::ast::CaseStatementCondition::WildcardXOrZ;
-  if (!insideCase &&
-      !wildcardCase &&
-      !shouldSuppressCaseComparison2StateWarning(caseStmt)) {
-    reportCaseComparison2StateWarning(
-      slang::ast::BinaryOperator::CaseEquality,
-      caseSourceRange);
-  }
-
   auto* const0 = static_cast<SNLBitNet*>(getConstNet(design, false));
   auto* const1 = static_cast<SNLBitNet*>(getConstNet(design, true));
   SNLBitNet* itemMatchBit = const0;
@@ -465,7 +485,8 @@ SNLBitNet* SNLSVConstructorImpl::buildCaseItemMatchBit(
             exprMatchBit,
             caseExpr,
             *itemExpr,
-            caseSourceRange)) {
+            caseSourceRange,
+            slang::ast::BinaryOperator::CaseEquality)) {
         failureReason = formatDescribedFailure(
           "unable to resolve always_comb case item match for ",
           describeExpression(*itemExpr));
@@ -586,6 +607,9 @@ SNLBitNet* SNLSVConstructorImpl::buildCaseItemMatchBit(
       }
     }
 
+    if (exprMatchBit == const0) {
+      continue;
+    }
     if (itemMatchBit == const0) {
       itemMatchBit = exprMatchBit;
       continue;
@@ -1396,7 +1420,7 @@ bool SNLSVConstructorImpl::applyStaticCombinationalSelectionStepOffsets(
         step.member->member.kind != SymbolKind::Field) {
       return false; // LCOV_EXCL_LINE
     }
-    auto memberWidth = getIntegralExpressionBitWidth(*step.expression);
+    auto memberWidth = getRepresentableExpressionBitWidth(*step.expression);
     if (!memberWidth || !*memberWidth) {
       return false; // LCOV_EXCL_LINE
     }
@@ -1621,9 +1645,7 @@ bool SNLSVConstructorImpl::createIndexedVectorSelect(
   const auto source = getSourceRange(expression);
   const bool ascending = range.left < range.right;
   const bool indexedDown = expression.getSelectionKind() == slang::ast::RangeSelectionKind::IndexedDown;
-  const int64_t adjustment = int64_t(range.right) +
-      (indexedDown && !ascending ? int64_t(sliceElements - 1) : 0) -
-      (!indexedDown && ascending ? int64_t(sliceElements - 1) : 0);
+  const auto adjustment = packedSelectionIndexAdjustment(range, sliceElements, indexedDown);
   bool isSigned = expression.left().type->isSigned();
   if (ascending || adjustment || elementWidth != 1) {
     size_t extra = 0;
@@ -1676,9 +1698,7 @@ bool SNLSVConstructorImpl::buildPackedSelectionOffset(
   if (!width || !*width ||
       (offset.empty() && !resolveExpressionBits(design, index, *width, offset))) return false;
   const bool ascending = range.left < range.right;
-  const int64_t adjustment = int64_t(range.right) +
-      (indexedDown && !ascending ? int64_t(sliceElements - 1) : 0) -
-      (!indexedDown && ascending ? int64_t(sliceElements - 1) : 0);
+  const auto adjustment = packedSelectionIndexAdjustment(range, sliceElements, indexedDown);
   isSigned = index.type->isSigned();
   if (ascending || adjustment || elementWidth != 1) {
     size_t extra = 0;
@@ -1757,7 +1777,14 @@ bool SNLSVConstructorImpl::tryApplyNestedPackedVectorUpdate(
   for (const auto& step : steps) {
     Frame frame;
     frame.base = selected;
-    if (step.element || (step.range && hasDynamicSelectionInLHS(*step.range))) {
+    int32_t constantIndex = 0;
+    // A fixed element can be gathered and written back directly. Only the
+    // dynamic dimension needs a vector primitive and its full input cone.
+    const bool fixedElement = step.element &&
+      getConstantInt32(step.element->selector(), constantIndex) &&
+      step.element->value().type->getCanonicalType().getFixedRange().containsPoint(constantIndex);
+    if ((step.element && !fixedElement) ||
+        (step.range && hasDynamicSelectionInLHS(*step.range))) {
       const auto& value = step.element ? step.element->value() : step.range->value();
       const auto& selector = step.element ? step.element->selector() : step.range->left();
       const auto range = value.type->getCanonicalType().getFixedRange();
@@ -1862,11 +1889,27 @@ bool SNLSVConstructorImpl::tryApplyVectorUpdate(
   const auto width = getIntegralExpressionBitWidth(*index);
   if (!width || !*width) return true;
   std::vector<SNLBitNet*> offset;
-  if (!resolveExpressionBits(design, *index, *width, offset)) return true;
+  if (!resolveExpressionBits(design, *index, *width, offset) || offset.empty()) return true;
   std::vector<SNLBitNet*> replacement;
   if (!buildCombinationalAssignBits(design, action, updateWidth, replacement, nullptr, failureReason))
     return false;
   handled = true;
+  // An inlined argument or an earlier assignment can supply a constant
+  // selector even when the expression itself could not be folded.
+  if (const auto resolvedIndex = getResolvedConstantSelectionIndex(offset, index->type->isSigned())) {
+    const auto adjustment = packedSelectionIndexAdjustment(range, sliceElements, indexedDown);
+    const auto start = range.left < range.right
+      ? adjustment - *resolvedIndex : *resolvedIndex - adjustment;
+    // Clip in element units so the RHS slice stays aligned with the write.
+    const auto first = std::max<int64_t>(0, -start);
+    const auto end = std::min<int64_t>(sliceElements, int64_t(count) - start);
+    if (first < end) {
+      std::copy_n(replacement.begin() + first * elementWidth, (end - first) * elementWidth,
+                  dataBits.begin() + (start + first) * elementWidth);
+    }
+    return true;
+  }
+
   const auto source = getSourceRange(assignedLHS);
   bool isSigned = false;
   if (!buildPackedSelectionOffset(design, *index, range, elementWidth,
@@ -2266,6 +2309,7 @@ bool SNLSVConstructorImpl::tryApplyCombinationalElementSelectAssignmentForLhs(
   if (!baseExpr || !sameLhs(baseExpr, &trackedLhs)) {
     return true;
   }
+
   handled = true;
 
   const auto& baseType = baseExpr->type->getCanonicalType();
@@ -2279,8 +2323,17 @@ bool SNLSVConstructorImpl::tryApplyCombinationalElementSelectAssignmentForLhs(
     // LCOV_EXCL_STOP
   } // LCOV_EXCL_LINE
 
+  int32_t selectedIndex = 0;
+  const bool hasConstantIndex = getConstantInt32(elementExpr.selector(), selectedIndex);
+  const auto& selectedType = elementExpr.type->getCanonicalType();
   auto elementWidth =
     getElementSelectAssignmentPackedWidth(*baseExpr->type, lhsBits.size());
+  if (!elementWidth && hasConstantIndex && selectedType.isUnpackedArray() &&
+      selectedType.hasFixedRange()) {
+    // A fixed unpacked row occupies one contiguous slice of the flattened
+    // storage. Its width includes all elements of the selected row.
+    elementWidth = getRepresentableTypeBitWidth(selectedType);
+  }
   if ((!elementWidth || !*elementWidth) &&
       !selectsNonBitstreamUnpackedElement(*baseExpr->type)) {
     elementWidth = getIntegralExpressionBitWidth(assignedLHS); // LCOV_EXCL_LINE
@@ -2363,8 +2416,7 @@ bool SNLSVConstructorImpl::tryApplyCombinationalElementSelectAssignmentForLhs(
     return true;
   };
 
-  int32_t selectedIndex = 0;
-  if (getConstantInt32(elementExpr.selector(), selectedIndex)) {
+  if (hasConstantIndex) {
     const auto translated = baseType.getFixedRange().translateIndex(selectedIndex);
     if (translated < 0 || translated >= static_cast<int32_t>(baseType.getFixedRange().width())) {
       std::ostringstream reason;
@@ -2560,12 +2612,14 @@ bool SNLSVConstructorImpl::tryApplyCombinationalRangeSelectAssignmentForLhs(
   auto assignedSourceRange = getSourceRange(assignedLHS);
 
   const auto sliceElements = *selectedWidth / elementWidth;
+  const bool ascending = !baseType.getFixedRange().isDescending();
   const auto collectSliceOffsets =
-    [&](int64_t lsbIndex, std::vector<size_t>& offsets) {
+    [&](int64_t lowestIndex, std::vector<size_t>& offsets) {
       offsets.clear();
       offsets.reserve(*selectedWidth);
       for (size_t elem = 0; elem < sliceElements; ++elem) {
-        const int64_t elemIndex = lsbIndex + static_cast<int64_t>(elem);
+        const auto position = ascending ? sliceElements - 1 - elem : elem;
+        const int64_t elemIndex = lowestIndex + static_cast<int64_t>(position);
         if (elemIndex < std::numeric_limits<int32_t>::min() ||
             elemIndex > std::numeric_limits<int32_t>::max()) {
           return false; // LCOV_EXCL_LINE

@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 # *****************************************************************************
 #     Copyright (C) 2006-2020 Jorgen Stenarson. <jorgen.stenarson@bostream.nu>
 #     Copyright (C) 2020 Bassem Girgis. <brgirgis@gmail.com>
@@ -11,6 +10,9 @@ import logging
 import os
 
 from .null_handler import NULLHandler
+
+__all__ = ["LOGGER"]
+
 
 _default_log_level = os.environ.get("PYREADLINE_LOG", "DEBUG")
 

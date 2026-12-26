@@ -43,6 +43,8 @@ from dreamscale.policy.deployment import joint_actions
 _SLUG = re.compile(r"[a-z0-9][a-z0-9.-]{1,46}[a-z0-9]")
 _DEPLOYMENT_ID = re.compile(r"ckpt_[0-9a-f]{24}")
 POLL_S = 5.0
+# Consecutive failed polls tolerated while following a build (about a minute).
+_POLL_FAILURES = 12
 # A region id as the server names them (us-west, japan, …); the server says which are live.
 _REGION_ID = re.compile(r"^[a-z][a-z0-9-]{0,30}[a-z0-9]$")
 # Where control planes from before regions built every deployment.
@@ -967,7 +969,7 @@ def follow_build(
     if not wait:
         return checkpoint
     printer, live = _printer(print_fn)
-    last = None
+    last, failures = None, 0
     try:
         while checkpoint["status"] == "building":
             label, line = build_status(checkpoint, now=time.time())
@@ -977,7 +979,16 @@ def follow_build(
                 printer(line)
                 last = step
             sleep(POLL_S)
-            checkpoint = asyncio.run(_call(client_factory, "get_checkpoint", checkpoint["id"]))
+            try:
+                checkpoint = asyncio.run(
+                    _call(client_factory, "get_checkpoint", checkpoint["id"])
+                )
+            except (httpx.TransportError, errors.ServerError):
+                failures += 1
+                if failures >= _POLL_FAILURES:
+                    raise
+                continue
+            failures = 0
     finally:
         if printer is not print_fn:
             _close(printer)

@@ -6,11 +6,12 @@
 //! criteria is written buffered, like one with a table.
 
 use pyo3::prelude::*;
-use pyo3::types::{PyAnyMethods, PyBool, PyDict, PyInt, PyList, PyString};
+use pyo3::types::{PyAnyMethods, PyDict, PyInt, PyString};
 use rust_xlsxwriter::{FilterCondition, FilterCriteria};
 
-use crate::helpers::{is_pandas_missing, MAX_EXACT_INT};
-use crate::options::{reject_unknown_keys, value_err};
+use crate::excel_write::MAX_EXACT_INT;
+use crate::options::{comparison, reject_unknown_keys, value_err, Cmp};
+use crate::value_cascade::is_pandas_missing;
 
 const KEYS: [&str; 4] = ["criteria", "value", "and", "or"];
 
@@ -39,20 +40,20 @@ pub struct Autofilter {
 }
 
 fn criteria(name: &str, column: &str) -> PyResult<FilterCriteria> {
-    Ok(match name {
-        "==" | "equal_to" => FilterCriteria::EqualTo,
-        "!=" | "not_equal_to" => FilterCriteria::NotEqualTo,
-        ">" | "greater_than" => FilterCriteria::GreaterThan,
-        ">=" => FilterCriteria::GreaterThanOrEqualTo,
-        "<" | "less_than" => FilterCriteria::LessThan,
-        "<=" => FilterCriteria::LessThanOrEqualTo,
-        "begins_with" => FilterCriteria::BeginsWith,
-        "does_not_begin_with" => FilterCriteria::DoesNotBeginWith,
-        "ends_with" => FilterCriteria::EndsWith,
-        "does_not_end_with" => FilterCriteria::DoesNotEndWith,
-        "contains" => FilterCriteria::Contains,
-        "does_not_contain" => FilterCriteria::DoesNotContain,
-        other => {
+    Ok(match (comparison(name), name) {
+        (Some(Cmp::EqualTo), _) => FilterCriteria::EqualTo,
+        (Some(Cmp::NotEqualTo), _) => FilterCriteria::NotEqualTo,
+        (Some(Cmp::GreaterThan), _) => FilterCriteria::GreaterThan,
+        (Some(Cmp::GreaterThanOrEqualTo), _) => FilterCriteria::GreaterThanOrEqualTo,
+        (Some(Cmp::LessThan), _) => FilterCriteria::LessThan,
+        (Some(Cmp::LessThanOrEqualTo), _) => FilterCriteria::LessThanOrEqualTo,
+        (_, "begins_with") => FilterCriteria::BeginsWith,
+        (_, "does_not_begin_with") => FilterCriteria::DoesNotBeginWith,
+        (_, "ends_with") => FilterCriteria::EndsWith,
+        (_, "does_not_end_with") => FilterCriteria::DoesNotEndWith,
+        (_, "contains") => FilterCriteria::Contains,
+        (_, "does_not_contain") => FilterCriteria::DoesNotContain,
+        (_, other) => {
             return Err(value_err(format!(
                 "autofilter: unknown criteria '{other}' for '{column}' (expected ==, !=, >, \
                  >=, <, <=, begins_with, does_not_begin_with, ends_with, does_not_end_with, \
@@ -154,7 +155,7 @@ fn add_custom(
         // An infinity is written as `inf_value`, so, as in a list, that text
         // is what its cells hold.
         Value::Number(n) if n.is_infinite() && inf_text.is_some() => {
-            let reps = crate::helpers::NumReps {
+            let reps = crate::excel_write::NumReps {
                 na: None,
                 inf: inf_text,
             };
@@ -244,7 +245,7 @@ fn is_non_blanks(map: &Bound<'_, PyDict>) -> PyResult<bool> {
         Ok(map.get_item(k)?.and_then(|v| v.extract::<String>().ok()))
     };
     Ok(
-        matches!(get("criteria")?.as_deref(), Some("!=" | "not_equal_to"))
+        get("criteria")?.as_deref().and_then(comparison) == Some(Cmp::NotEqualTo)
             && get("value")?.as_deref() == Some(" ")
             && !map.contains("and")?
             && !map.contains("or")?,
@@ -261,7 +262,16 @@ fn condition(
     na_text: Option<&str>,
     inf_text: Option<&str>,
 ) -> PyResult<(FilterCondition, bool, bool, bool, bool)> {
-    if let Ok(list) = spec.cast::<PyList>() {
+    // Any sequence of values but a str, which would iterate by character.
+    let list = if spec.is_instance_of::<PyDict>() || spec.is_instance_of::<PyString>() {
+        None
+    } else {
+        spec.try_iter()
+            .ok()
+            .map(|it| it.collect::<PyResult<Vec<_>>>())
+            .transpose()?
+    };
+    if let Some(list) = list {
         if list.is_empty() {
             return Err(value_err(format!(
                 "autofilter: '{column}' has an empty list, which would hide every row"
@@ -271,7 +281,7 @@ fn condition(
         let mut blanks = true;
         let mut text = false;
         let mut reps = false;
-        for item in list.iter() {
+        for item in list {
             cond = if is_missing(&item)? {
                 // A missing value is written as `na_rep`, so that text is
                 // what its cells hold. The crate takes a blank-looking one
@@ -293,7 +303,7 @@ fn condition(
                     // An infinity is written as `inf_value`, so, as for a
                     // missing value, that text is what its cells hold.
                     Value::Number(n) if n.is_infinite() => {
-                        let num_reps = crate::helpers::NumReps {
+                        let num_reps = crate::excel_write::NumReps {
                             na: None,
                             inf: inf_text,
                         };
@@ -461,7 +471,7 @@ pub fn parse(
     let Some(spec) = spec else {
         return Ok(Autofilter::default());
     };
-    if spec.is_instance_of::<PyBool>() {
+    if crate::options::is_bool(spec) {
         return Ok(Autofilter {
             on: spec.extract()?,
             conditions: Vec::new(),
@@ -472,9 +482,7 @@ pub fn parse(
     })?;
     let mut conditions = Vec::new();
     for (key, value) in map.iter() {
-        let column: String = key
-            .extract()
-            .map_err(|_| value_err("autofilter keys must be column names".into()))?;
+        let column = crate::options::key_str(&key, "autofilter")?;
         let (condition, blanks, text, reps, shows_blanks) =
             condition(&value, &column, na_text, inf_text)?;
         conditions.push(Filter {

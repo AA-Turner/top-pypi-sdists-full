@@ -9,7 +9,7 @@ import json
 import logging
 import re
 from dataclasses import asdict, dataclass, field, fields, replace
-from typing import TYPE_CHECKING, Annotated, Any, Literal, NoReturn, cast, overload
+from typing import TYPE_CHECKING, Annotated, Any, Literal, NoReturn, cast
 
 from pydantic import Field
 
@@ -19,6 +19,7 @@ from ha_mcp._vendor.fastmcp.tools import ToolResult, tool
 from ..client.rest_client import (
     HomeAssistantCommandError,
     HomeAssistantCommandTimeout,
+    HomeAssistantError,
 )
 from ..client.websocket_client import get_websocket_client
 from ..dashboard_screenshot.capture import (
@@ -41,11 +42,9 @@ from ..dashboard_screenshot.paths import (
     match_dashboard_view,
     resolve_dashboard_view,
 )
-from ..error_wording import hyphenated_url_path
-from ..errors import ErrorCode, create_error_response, get_error_code, get_error_message
+from ..errors import ErrorCode, create_error_response
 from ..strict_bps import BestPracticeKeyParam
 from ..utils.config_hash import compute_config_hash
-from ..utils.dashboard_patch import apply_dashboard_patch
 from ..utils.python_sandbox import (
     PythonSandboxError,
     PythonSandboxExecutionError,
@@ -53,8 +52,11 @@ from ..utils.python_sandbox import (
     get_security_documentation,
     safe_execute,
 )
+from . import dashboard_legacy_save as legacy_save
+from . import dashboard_registry_writes as registry
 from .auto_backup import with_auto_backup
 from .coercion import JSON_STRING_COERCION, parse_json_param
+from .component_advice import COMPONENT_INSTALL_HINT
 from .component_api import (
     component_failed,
     component_supports,
@@ -73,30 +75,28 @@ from .config_write_helpers import (
     augment_error_dict_with_skill_content,
     augment_tool_error_with_skill_content,
 )
+from .core_refusals import failure_warning, raise_core_refusal
 from .dashboard_card_describe import describe_card_response
 from .dashboard_edit_errors import (
     raise_dashboard_edit_error,
     raise_dashboard_edit_fetch_error,
     raise_unverified_replacement,
 )
-from .dashboard_legacy_save import save_dashboard_config
+from .dashboard_legacy_save import apply_patch, cards_unchecked, save_dashboard_config
 from .dashboard_list_checks import (
-    patch_writes_inside_card,
-    reject_malformed_dashboard_config,
     reject_malformed_dashboard_lists,
     reject_malformed_dashboard_patch,
 )
 from .dashboard_read_errors import (
     CONFIG_NOT_FOUND_CODE,
-    DASHBOARD_FETCH_FAILED_PREFIX,
+    DASHBOARD_FETCH_FAILED,
     DASHBOARD_LIST_SUGGESTION,
     NO_STORED_CONFIG_NOTE,
     config_not_found,
     is_no_stored_config_error,
     is_unknown_dashboard,
     no_stored_config,
-    raise_registry_read_error,
-    raise_unresolved_delete,
+    raise_delete_refusal,
     read_failure_code,
 )
 from .helpers import (
@@ -104,11 +104,12 @@ from .helpers import (
     extract_tool_error_message,
     log_tool_usage,
     raise_tool_error,
+    read_or_warn,
     register_tool_methods,
     validate_identifier_not_empty,
-    ws_failure_code,
 )
 from .no_component import no_component_only
+from .response_helpers import warn_ignored
 from .tool_hints import read_only_hints, write_hints
 
 if TYPE_CHECKING:
@@ -166,7 +167,7 @@ async def _attach_dashboard_skill(
         caps = await get_component_caps(client)
     except ToolError:
         caps = None
-    if MandatoryBPS and (caps is None or "dashboard_cards" not in caps.capabilities):
+    if MandatoryBPS and (caps is None or caps.outdated):
         files += ("references/dashboard-cards.md",)
     attach_skill_content(
         response,
@@ -205,29 +206,20 @@ async def _get_dashboard_config_internal(
     if url_path and url_path != "lovelace":
         get_data["url_path"] = url_path
 
-    response = await client.send_websocket_message(
-        get_data, expected_error_codes=expected_error_codes
-    )
-
-    if isinstance(response, dict) and not response.get("success", True):
-        error_msg = get_error_message(response)
-        if error_msg is None:
-            error_msg = str(response.get("error", {}))
-        ha_error_code = response.get("error_code") or get_error_code(response)
-        error_context: dict[str, Any] = {"url_path": url_path}
-        if ha_error_code is not None:
-            # Preserve HA's code so downstream safety decisions do not have to
-            # infer an absent config from a multiply-prefixed message alone.
-            error_context["ha_error_code"] = str(ha_error_code)
-        raise_tool_error(
-            create_error_response(
-                ErrorCode.SERVICE_CALL_FAILED,
-                f"{DASHBOARD_FETCH_FAILED_PREFIX}{error_msg}",
-                context=error_context,
-            )
+    try:
+        config = await client.run_ws_command(
+            get_data, expected_error_codes=expected_error_codes
+        )
+    except HomeAssistantCommandError as refusal:
+        # HA's code is kept so downstream safety decisions do not have to
+        # infer an absent config from the message alone.
+        raise_core_refusal(
+            DASHBOARD_FETCH_FAILED,
+            refusal,
+            {"url_path": url_path},
+            code=ErrorCode.SERVICE_CALL_FAILED,
         )
 
-    config = response.get("result") if isinstance(response, dict) else response
     if not isinstance(config, dict):
         raise_tool_error(
             create_error_response(
@@ -901,7 +893,7 @@ async def _dashboards_via_component(
     component is the tool's error.
     """
     caps = await get_component_caps(client)
-    if not component_supports(caps, "dashboards"):
+    if not component_supports(caps):
         return None
     kwargs: dict[str, Any] = {"mode": mode}
     if url_path is not None:
@@ -948,8 +940,8 @@ async def _component_dashboard_rows(client: Any) -> list[dict[str, Any]] | None:
     carry resolved ``!secret`` plaintext, and the body-serving paths still exclude
     YAML — ``get`` via the component's ``yaml_excluded`` status and ``search`` by
     reading only ``mode == "storage"`` rows. The additive ``mode`` tag is preserved
-    on every row so those exclusions can key off it. ``None`` (component unavailable
-    / malformed) routes the caller to the legacy list read.
+    on every row so those exclusions can key off it. ``None`` (no component,
+    or ``legacy_component_fallback``) routes the caller to the legacy list read.
     """
     result = await _dashboards_via_component(client, "list")
     if result is None:
@@ -980,8 +972,8 @@ async def _component_dashboard_config(
 async def _component_dashboard_read(
     client: Any, url_path: str | None
 ) -> tuple[str | None, dict[str, Any] | None]:
-    """The component ``get``'s status and config; ``(None, None)`` when the
-    component is unavailable or its body is malformed.
+    """The component ``get``'s status and config; ``(None, None)`` when no
+    component answers, or it fails with ``legacy_component_fallback`` on.
 
     ``no_config`` is Core's ``ConfigNotFound`` (see ``dashboard_read_errors``).
     """
@@ -1000,10 +992,10 @@ async def _component_dashboard_read(
 
 async def fetch_dashboards_list(
     client: Any,
-) -> list[dict[str, Any]] | None:
+) -> list[dict[str, Any]]:
     """The dashboard rows, YAML ones included and tagged with ``mode``: the
-    component's ``list``, else Core's ``lovelace/dashboards/list``. ``None``
-    when Core's reply has an unexpected shape (logged); callers decide.
+    component's ``list``, else Core's ``lovelace/dashboards/list``, whose
+    refusal raises.
     """
     component_rows = await _component_dashboard_rows(client)
     if component_rows is not None:
@@ -1012,160 +1004,99 @@ async def fetch_dashboards_list(
 
 
 @no_component_only
-async def _core_dashboards_list(client: Any) -> list[dict[str, Any]] | None:
-    result = await client.send_websocket_message({"type": "lovelace/dashboards/list"})
-    if isinstance(result, dict) and isinstance(result.get("result"), list):
-        return cast(list[dict[str, Any]], result["result"])
-    if isinstance(result, list):
-        return cast(list[dict[str, Any]], result)
-    logger.warning(
-        "lovelace/dashboards/list returned an unexpected shape (type=%s); "
-        "treating as no-match",
-        type(result).__name__,
-    )
-    return None
+async def _core_dashboards_list(client: Any) -> list[dict[str, Any]]:
+    try:
+        rows: list[dict[str, Any]] = await client.run_ws_command(
+            {"type": "lovelace/dashboards/list"}
+        )
+    except HomeAssistantCommandError as refusal:
+        raise refusal.reworded(
+            "Failed to read the Home Assistant dashboard registry: " + str(refusal)
+        ) from refusal
+    return rows
 
 
 async def _resolve_dashboard(
     client: Any, identifier: str
-) -> tuple[dict[str, str] | None, list[dict[str, Any]] | None]:
+) -> tuple[dict[str, str] | None, list[dict[str, Any]]]:
     """Resolve a dashboard identifier (url_path or internal id) to both forms.
 
-    Calls ``lovelace/dashboards/list`` and returns a 2-tuple
-    ``(match, dashboards)``:
+    Returns ``(match, dashboards)``:
 
     - ``match`` is ``{"url_path": ..., "id": ...}`` when the identifier
       matches either field on a registry entry that has both fields
       populated; otherwise ``None``.
-    - ``dashboards`` is the raw list as returned by HA when the
-      response shape is recognised (dict-with-``result`` or bare list);
-      ``None`` when the shape was unexpected and a warning was logged.
-
-    Returning ``dashboards`` alongside ``match`` lets callers reuse the
-    list for follow-on checks (existence, id lookup) instead of paying
-    a second ``lovelace/dashboards/list`` round-trip.
-
-    Three call sites:
-    - **Lazy fallback** (``_lazy_resolve_and_retry``): only invoked after
-      ``lovelace/config`` rejected the identifier with
-      ``UNKNOWN_CONFIG_PREFIX`` — the round-trip is gated by the caller.
-      Discards ``dashboards``.
-    - **Eager pre-resolve** (``_resolve_set_dashboard_url_path``, called
-      from ``ha_config_set_dashboard``): lets callers pass either form;
-      gated on a cheap heuristic ("no hyphen, not 'lovelace'") rather than
-      an error from HA. Reuses
-      ``dashboards`` for the existence-check in ``_lookup_existing_dashboards``
-      (threaded through as ``pre_fetched_dashboards``).
-    - **Delete** (``ha_config_delete_dashboard``): resolves either form
-      to the registry id before issuing the delete; ``dashboards`` names
-      a YAML-mode match or the available paths on a miss.
+    - ``dashboards`` is the whole list (:func:`fetch_dashboards_list`), so a
+      caller's follow-on checks need no second read.
     """
     dashboards = await fetch_dashboards_list(client)
-    if dashboards is None:
-        return None, None
-
-    for d in dashboards:
-        if d.get("id") == identifier or d.get("url_path") == identifier:
-            url_path = d.get("url_path") or ""
-            entry_id = d.get("id") or ""
-            if not url_path or not entry_id:
-                # Malformed registry entry — neither form is safe to
-                # forward. Skip rather than return empty strings that
-                # would be silently used by callers (e.g.
-                # ``delete_dashboard`` would forward ``resolved_id=""``).
-                continue
-            return {"url_path": url_path, "id": entry_id}, dashboards
+    # The url_path first: ``floor_plan`` may be one dashboard's path and the id
+    # of another (``floor-plan``).
+    for form in ("url_path", "id"):
+        for d in dashboards:
+            # A row without both forms has none that is safe to forward.
+            if d.get(form) == identifier and d.get("url_path") and d.get("id"):
+                return {"url_path": d["url_path"], "id": d["id"]}, dashboards
     return None, dashboards
 
 
-@overload
-async def _lazy_resolve_and_retry(
-    client: Any,
-    url_path: str,
-    ws_data: dict[str, Any],
-    response: Any,
-) -> tuple[str, Any]:
-    pass
+async def _is_existing_dashboard(client: Any, kwargs: dict[str, Any]) -> bool:
+    """False when the set tool's call creates a dashboard whose path is another
+    one's internal id (``allow_single_word``), so a backup would hold that one."""
+    if not kwargs.get("allow_single_word"):
+        return True
+    match, _ = await _resolve_dashboard(client, kwargs["url_path"])
+    return match is None or match["url_path"] == kwargs["url_path"]
 
 
-@overload
-async def _lazy_resolve_and_retry(
-    client: Any,
-    url_path: None,
-    ws_data: dict[str, Any],
-    response: Any,
-) -> tuple[None, Any]:
-    pass
+async def _read_config_resolving(
+    client: Any, url_path: str | None, ws_data: dict[str, Any]
+) -> tuple[str | None, dict[str, Any] | HomeAssistantCommandError]:
+    """Send a ``lovelace/config`` read; when Core does not know the identifier,
+    resolve it once and read again.
 
+    Returns the url_path the last read was for and Core's config, or its
+    ``HomeAssistantCommandError`` for the caller to word: no stored config is
+    an answer to some callers.
 
-async def _lazy_resolve_and_retry(
-    client: Any,
-    url_path: str | None,
-    ws_data: dict[str, Any],
-    response: Any,
-) -> tuple[str | None, Any]:
-    """Trigger-gated lazy resolve + single retry of a lovelace/config call.
-
-    If `response` indicates HA rejected the identifier with the
-    UNKNOWN_CONFIG_PREFIX substring, resolves `url_path` via
-    lovelace/dashboards/list and retries the WS call with the canonical
-    url_path. Returns the (possibly updated) url_path and the
-    (possibly retried) response so the caller can chain naturally:
-
-        url_path, response = await _lazy_resolve_and_retry(
-            client, url_path, ws_data, response
-        )
-
-    No-op when:
-    - the response is not a failure (success=True or non-dict),
-    - ``url_path`` is empty,
-    - Core's code is not ``config_not_found``, or its message does not
-      name the identifier as unknown,
-    - the resolver finds no match,
-    - or the resolver itself raises (logged at WARNING).
-
-    In every no-op case the original ``response`` is returned unchanged
-    so the caller's existing error-handling path runs against the real
-    HA error rather than a synthetic "resolver failed" one.
-
-    The caller's `ws_data` dict is never mutated: when a retry is needed,
-    a shallow copy is made and the canonical `url_path` written into the
-    copy before the retry call.
+    The resolve (via ``lovelace/dashboards/list``) is only paid when Core's
+    code is ``config_not_found`` and its message names the identifier as
+    unknown: the caller passed an internal dashboard id or another form Core
+    does not take. When it finds no match, or fails itself, the first refusal
+    stands. ``ws_data`` is never mutated.
     """
-    if not (isinstance(response, dict) and not response.get("success", True)):
-        return url_path, response
-    if not url_path:
-        return url_path, response
-
-    err = response.get("error", {})
-    err_msg = err.get("message", str(err)) if isinstance(err, dict) else str(err)
-    if not config_not_found(response) or not is_unknown_dashboard(err_msg):
-        return url_path, response
+    try:
+        return url_path, await client.run_ws_command(ws_data)
+    except HomeAssistantCommandError as refusal:
+        first = refusal
+    if (
+        not url_path
+        or not config_not_found(first)
+        or not is_unknown_dashboard(str(first))
+    ):
+        return url_path, first
 
     try:
         resolved, _ = await _resolve_dashboard(client, url_path)
     except Exception as resolver_exc:  # noqa: BLE001
-        # Resolver itself raised (timeout, network blip, etc.). Don't let
-        # this exception escape and replace the original HA error with
-        # one about the resolver — fall through with the original
-        # response so the caller surfaces the actual "Unknown config
-        # specified" error.
+        # The caller surfaces the actual "Unknown config specified" error, not
+        # one about the resolver.
         logger.warning(
             "Lazy resolver failed for url_path=%r: %s; "
             "falling through to original error",
             url_path,
             resolver_exc,
         )
-        return url_path, response
+        return url_path, first
 
     if resolved is None or not resolved["url_path"]:
-        return url_path, response
+        return url_path, first
 
     url_path = resolved["url_path"]
-    retry_data = dict(ws_data)
-    retry_data["url_path"] = url_path
-    response = await client.send_websocket_message(retry_data)
-    return url_path, response
+    try:
+        return url_path, await client.run_ws_command({**ws_data, "url_path": url_path})
+    except HomeAssistantCommandError as refusal:
+        return url_path, refusal
 
 
 def _attach_dashboard_render_paths(
@@ -1193,16 +1124,12 @@ async def attach_dashboard_render_paths_after_write(
     screenshot-targeting fallback only when that readback fails.
     """
     result.update(config_hash=None, write_committed=True, post_write_verified=False)
+    if fallback_config is not None:
+        result["warnings"] = await cards_unchecked(client, *result.get("warnings", []))
     try:
         authoritative_config, config_hash = await _get_dashboard_config_internal(
             client, url_path, expected_error_codes=_NO_CONFIG_CODES
         )
-    except ToolError as exc:
-        result.setdefault("warnings", []).append(
-            "Canonical render paths unavailable after the dashboard write: "
-            f"{extract_tool_error_message(exc)}"
-        )
-        return fallback_config
     except Exception as exc:
         # The dashboard write already committed. Metadata enrichment must not
         # turn a successful mutation into a reported failure when the follow-up
@@ -1214,7 +1141,7 @@ async def attach_dashboard_render_paths_after_write(
             exc_info=True,
         )
         result.setdefault("warnings", []).append(
-            f"Canonical render paths unavailable after the dashboard write: {exc}"
+            extract_tool_error_message(exc) if isinstance(exc, ToolError) else str(exc)
         )
         return fallback_config
     result.update(config_hash=config_hash, post_write_verified=True)
@@ -1226,26 +1153,20 @@ def note_screenshot_ignored(
     result: dict[str, Any],
     *,
     include_screenshot: bool,
-    full_page: bool = False,
     options: DashboardScreenshotOptions | None = None,
     mode: str,
 ) -> None:
-    """Warn when get-mode-only options are passed to a mode that ignores them.
-
-    Screenshot options — and ``view_path``, which is a get-mode scoping
-    parameter that merely travels inside the options dataclass — are only
-    honoured in get mode. In list and search mode they are accepted but
-    inapplicable, so surface a ``warnings`` entry rather than dropping the
-    request as a silent no-op (matches the warn-don't-fail contract the
-    params document)."""
-    capture_options = options or DashboardScreenshotOptions(full_page=full_page)
-    if include_screenshot or capture_options != DashboardScreenshotOptions():
-        result.setdefault("warnings", []).append(
-            f"include_screenshot, view_path, and screenshot render options are "
-            f"ignored in {mode} mode; call "
-            "ha_config_get_dashboard with a url_path (and no search criteria) "
-            "to scope to a view or get a screenshot."
-        )
+    """Name the get-mode-only options a list or search was given: ``view_path``
+    scopes the get mode and merely travels inside the options dataclass."""
+    given = {
+        "include_screenshot": include_screenshot,
+        "view_path": options and options.view_path,
+    }
+    warn_ignored(
+        result,
+        [name for name, value in given.items() if value],
+        f"not used in {mode} mode",
+    )
 
 
 async def _capture_dashboard_screenshot_result(
@@ -1337,6 +1258,18 @@ async def _capture_dashboard_screenshot_result(
     raise AssertionError("unreachable: raise_tool_error always raises")
 
 
+def _refuse_view_of_no_config(url_path: str | None, view_path: str) -> NoReturn:
+    """Refuse scoping a dashboard without a stored config to one of its views."""
+    raise_tool_error(
+        create_error_response(
+            ErrorCode.VALIDATION_INVALID_PARAMETER,
+            NO_STORED_CONFIG_NOTE,
+            context={"url_path": url_path, "view_path": view_path},
+            suggestions=["Omit view_path: there are no static views to scope to"],
+        )
+    )
+
+
 async def maybe_attach_screenshot(
     result: dict[str, Any],
     url_path: str | None,
@@ -1358,12 +1291,12 @@ async def maybe_attach_screenshot(
 
     ``raise_on_failure`` governs what a capture failure does. The set path
     (``return_screenshot``) leaves it False: a screenshot failure must never
-    break a write that already committed, so it degrades to a ``warnings``
-    entry. The get path (``include_screenshot``) passes True: it does not commit
+    break a write that already committed, so it degrades to
+    ``screenshot_error``. The get path (``include_screenshot``) passes True: it does not commit
     a dashboard/config write, and the screenshot is the requested payload, so
     an engine failure propagates as a ToolError (matching the dedicated
-    ``ha_get_dashboard_screenshot`` tool) instead of being demoted to a
-    warning the caller may never inspect. A disabled feature flag is always a
+    ``ha_get_dashboard_screenshot`` tool) instead of going into a field the
+    caller may never inspect. A disabled feature flag is always a
     warning either way — it is an expected configuration state, not a failure.
     """
     capture_options = options or DashboardScreenshotOptions(full_page=full_page)
@@ -1371,21 +1304,20 @@ async def maybe_attach_screenshot(
         capture_options = replace(capture_options, full_page=True)
 
     if not requested:
-        defaults = DashboardScreenshotOptions()
-        if capture_options != defaults:
-            result.setdefault("warnings", []).append(
-                "Screenshot render options are ignored because no screenshot "
-                "was requested "
-                "(set include_screenshot / return_screenshot to use it)."
-            )
+        warn_ignored(
+            result,
+            ["view_path"] if capture_options.view_path else [],
+            "no screenshot was requested",
+        )
         return result
 
     from ..config import get_global_settings
 
     if not get_global_settings().enable_dashboard_screenshot:
-        result.setdefault("warnings", []).append(
-            "Screenshot requested but dashboard screenshot mode is disabled. "
-            "Enable the 'dashboard screenshot' beta feature to use it."
+        warn_ignored(
+            result,
+            ["screenshot"],
+            "the 'dashboard screenshot' beta feature is disabled",
         )
         return result
 
@@ -1414,7 +1346,6 @@ async def maybe_attach_screenshot(
             "code": ErrorCode.INTERNAL_ERROR.value,
             "message": str(e),
         }
-        result.setdefault("warnings", []).append(f"Screenshot unavailable: {e}")
         return result
 
 
@@ -1443,16 +1374,12 @@ def attach_screenshot_tool_error(
         }
     )
     result["screenshot_error"] = screenshot_error
-    result.setdefault("warnings", []).append(
-        f"Screenshot unavailable: {extract_tool_error_message(error)}"
-    )
     # Theme-guard warnings ride on the error payload (a failing batch may
     # already have rendered and clobbered the engine user's theme); keep them
-    # visible on the degraded-to-warning path instead of burying them in
-    # screenshot_error.
+    # visible as warnings instead of burying them in screenshot_error.
     payload_warnings = error_payload.get("warnings")
     if isinstance(payload_warnings, list):
-        result["warnings"].extend(str(warning) for warning in payload_warnings)
+        result.setdefault("warnings", []).extend(map(str, payload_warnings))
     return result
 
 
@@ -1586,7 +1513,9 @@ class DashboardConfigTools:
             Field(
                 description="Search: cards of this type, e.g. 'tile'; 'badge' selects "
                 "view badges instead (alone, it lists them all). With "
-                "describe=True: the type to describe."
+                "describe=True: the type to describe; new_card is what the card "
+                "picker starts one with, options every key its editor takes; a "
+                "custom card's field_coverage 'partial' means it takes more."
             ),
         ] = None,
         heading: Annotated[
@@ -1785,13 +1714,14 @@ class DashboardConfigTools:
         YAML dashboard's resolved ``!secret`` never surfaces here), matching the
         legacy ``lovelace/dashboards/list`` row set.
         """
-        dashboards = await fetch_dashboards_list(self._client) or []
+        dashboards = await fetch_dashboards_list(self._client)
         list_result: dict[str, Any] = {
             "success": True,
             "action": "list",
             "dashboards": dashboards,
             "count": len(dashboards),
         }
+        await registry.attach_default_panel(self._client, list_result)
         note_screenshot_ignored(
             list_result,
             include_screenshot=include_screenshot,
@@ -1815,29 +1745,21 @@ class DashboardConfigTools:
         if lovelace_url_path is not None:
             get_data["url_path"] = lovelace_url_path
 
-        response = await self._client.send_websocket_message(get_data)
-
-        # Lazy resolver fallback: same gate as get-mode. If the caller passed
-        # an internal id where url_path is expected, HA rejects with the
-        # trigger substring; resolve and retry once. (set_dashboard handles
-        # this via an eager pre-resolver, so it has no equivalent fallback
-        # here.)
+        # Same lazy resolve as get-mode, for a caller that passed an internal
+        # id where url_path is expected. (set_dashboard handles this via an
+        # eager pre-resolver, so it has no equivalent fallback here.)
         search_resolved_from: str | None = None
-        if lovelace_url_path is not None:
-            new_url_path, response = await _lazy_resolve_and_retry(
-                self._client, lovelace_url_path, get_data, response
-            )
-            if new_url_path != lovelace_url_path:
-                # Surface the original caller-passed identifier so the
-                # caller can see their input was canonicalized.
-                search_resolved_from = url_path
-                url_path = new_url_path
+        new_url_path, config = await _read_config_resolving(
+            self._client, lovelace_url_path, get_data
+        )
+        if new_url_path is not None and new_url_path != lovelace_url_path:
+            # Surface the original caller-passed identifier so the
+            # caller can see their input was canonicalized.
+            search_resolved_from = url_path
+            url_path = new_url_path
 
-        if isinstance(response, dict) and not response.get("success", True):
-            error_msg = response.get("error", {})
-            if isinstance(error_msg, dict):
-                error_msg = error_msg.get("message", str(error_msg))
-            if no_stored_config(response):
+        if isinstance(config, HomeAssistantCommandError):
+            if no_stored_config(config):
                 raise_tool_error(
                     create_error_response(
                         ErrorCode.VALIDATION_FAILED,
@@ -1849,19 +1771,17 @@ class DashboardConfigTools:
                         context={"action": "search", "url_path": url_path},
                     )
                 )
-            raise_tool_error(
-                create_error_response(
-                    read_failure_code(response),
-                    f"Failed to get dashboard: {error_msg}",
-                    suggestions=[
-                        "Verify dashboard exists with ha_config_get_dashboard(list_only=True)",
-                        "Check HA connection",
-                    ],
-                    context={"action": "search", "url_path": url_path},
-                )
+            raise_core_refusal(
+                "Failed to get dashboard",
+                config,
+                {"action": "search", "url_path": url_path},
+                [
+                    "Verify dashboard exists with ha_config_get_dashboard(list_only=True)",
+                    "Check HA connection",
+                ],
+                code=read_failure_code(config),
             )
 
-        config = response.get("result") if isinstance(response, dict) else response
         if not isinstance(config, dict):
             raise_tool_error(
                 create_error_response(
@@ -1878,7 +1798,10 @@ class DashboardConfigTools:
                     ErrorCode.VALIDATION_FAILED,
                     "Strategy dashboards have no explicit cards to search",
                     suggestions=[
-                        "Use 'Take Control' in HA UI to convert to editable",
+                        (
+                            "Give it a config of its own with "
+                            "ha_config_set_dashboard(take_control=True)"
+                        ),
                         "Or create a non-strategy dashboard",
                     ],
                     context={"action": "search", "url_path": url_path},
@@ -1934,8 +1857,8 @@ class DashboardConfigTools:
             )
         else:
             hint = (
-                "No card matches. Try other criteria, or fetch the full config "
-                "(no search params) to inspect the dashboard."
+                "No card matches. Try other criteria, or read a dashboard's full "
+                "config with url_path=... and no search params."
             )
         result: dict[str, Any] = {
             "success": True,
@@ -1993,7 +1916,7 @@ class DashboardConfigTools:
                     "Search needs a non-blank query, entity_id, card_type or heading",
                     suggestions=[
                         "Pass query='light.kitchen' to find cards mentioning it",
-                        "Use list_only=True to list dashboards, or url_path=... to get one",
+                        "Drop the blank search parameter; list_only=True lists dashboards, url_path=... gets one",
                     ],
                     context={"action": "search"},
                 )
@@ -2088,12 +2011,13 @@ class DashboardConfigTools:
         stored config yet has nothing to search; any other read failure is
         reported, not hidden.
         """
-        rows = await fetch_dashboards_list(self._client)
-        if rows is None:
-            return [], [
-                "The dashboards list could not be read, so no stored dashboard "
-                "was searched."
-            ]
+        warnings: list[str] = []
+        rows = await read_or_warn(
+            fetch_dashboards_list(self._client),
+            [],
+            warnings,
+            "the dashboards list, so no stored dashboard was searched",
+        )
         docs: list[dict[str, Any]] = []
         failed: list[str] = []
         for row in rows:
@@ -2112,7 +2036,7 @@ class DashboardConfigTools:
                     failed.append(url_path)
                 continue
             docs.append({"url_path": url_path, "config": config})
-        return docs, _unread_dashboards_warning(failed)
+        return docs, [*warnings, *_unread_dashboards_warning(failed)]
 
     async def _dashboard_is_storage_mode(self, url_path: str | None) -> bool:
         """True only when ``url_path`` is a dashboard PROVABLY tagged mode="storage".
@@ -2122,10 +2046,9 @@ class DashboardConfigTools:
         ``mode == "storage"``. A YAML row, an untagged row, or a dashboard absent
         from the list (the default dashboard is never listed) all return ``False``
         — its config body may carry HA-resolved ``!secret`` plaintext and must not
-        be surfaced. A malformed/unavailable list also fails closed.
+        be surfaced. A refused list also fails closed: its refusal raises.
         """
-        rows = await fetch_dashboards_list(self._client) or []
-        for row in rows:
+        for row in await fetch_dashboards_list(self._client):
             if row.get("url_path") == url_path:
                 return row.get("mode") == _DASHBOARD_STORAGE_MODE
         return False
@@ -2155,6 +2078,19 @@ class DashboardConfigTools:
         legacy ``lovelace/config`` request below (which threads ``force=True``) to
         actually bust HA's Lovelace cache.
         """
+        if url_path == registry.OVERVIEW and (
+            overview := await registry.overview_read(self._client)
+        ):
+            if view_path is not None:
+                _refuse_view_of_no_config(url_path, view_path)
+            return await maybe_attach_screenshot(
+                overview,
+                url_path,
+                include_screenshot,
+                client=self._client,
+                options=screenshot_options,
+                raise_on_failure=True,
+            )
         lovelace_url_path = _lovelace_url_path(url_path)
         component_status, component_config = (
             (None, None)
@@ -2179,16 +2115,8 @@ class DashboardConfigTools:
         if lovelace_url_path is not None:
             data["url_path"] = lovelace_url_path
 
-        response = await self._client.send_websocket_message(data)
-
-        # Lazy resolver fallback: if HA rejects the identifier as unknown,
-        # resolve it via lovelace/dashboards/list and retry once. The
-        # round-trip is only paid when the caller passed an internal
-        # dashboard id (or another non-url_path form) HA does not accept.
         original_url_path = url_path
-        url_path, response = await _lazy_resolve_and_retry(
-            self._client, url_path, data, response
-        )
+        url_path, config = await _read_config_resolving(self._client, url_path, data)
         # Surface the canonicalized url_path to the caller's scope now, so
         # an unexpected exception from the config processing below still
         # reports the resolved identifier (see ha_config_get_dashboard's
@@ -2196,29 +2124,23 @@ class DashboardConfigTools:
         resolved_url_path[0] = url_path
 
         # A legacy read distinguishes the two causes of config_not_found.
-        error_msg: str | None = None
-        if isinstance(response, dict) and not response.get("success", True):
-            error = response.get("error", {})
-            error_msg = str(
-                error.get("message", error) if isinstance(error, dict) else error
-            )
-        stored_config = not (isinstance(response, dict) and no_stored_config(response))
-        if error_msg is not None and stored_config:
+        refusal = config if isinstance(config, HomeAssistantCommandError) else None
+        stored_config = refusal is None or not no_stored_config(refusal)
+        if refusal is not None and stored_config:
             raise_tool_error(
                 create_error_response(
-                    read_failure_code(response),
-                    error_msg,
+                    read_failure_code(refusal),
+                    str(refusal),
                     suggestions=[
                         "Use ha_config_get_dashboard(list_only=True) to see available dashboards",
-                        "Check if you have permission to access this dashboard",
-                        "Use url_path='default' for default dashboard",
                     ],
-                    context={"action": "get", "url_path": url_path},
+                    context={
+                        "action": "get",
+                        "url_path": url_path,
+                        "ha_error_code": refusal.code,
+                    },
                 )
             )
-
-        # Extract config from WebSocket response
-        config = response.get("result") if isinstance(response, dict) else response
 
         return await self._finalize_get_result(
             url_path,
@@ -2264,16 +2186,7 @@ class DashboardConfigTools:
         config_size = len(json.dumps(config)) if isinstance(config, dict) else 0
 
         if view_path is not None and not stored_config:
-            raise_tool_error(
-                create_error_response(
-                    ErrorCode.VALIDATION_INVALID_PARAMETER,
-                    NO_STORED_CONFIG_NOTE,
-                    context={"url_path": url_path, "view_path": view_path},
-                    suggestions=[
-                        "Omit view_path: there are no static views to scope to"
-                    ],
-                )
-            )
+            _refuse_view_of_no_config(url_path, view_path)
         if view_path is not None:
             get_result = self._scoped_view_get_result(
                 url_path,
@@ -2380,14 +2293,11 @@ class DashboardConfigTools:
             "config_size_bytes": config_size,
             "view_size_bytes": len(json.dumps(view)),
             "hint": (
-                f"Scoped to view '{view_path}' — config['views'][{view_index}] "
-                f"of {view_count} views. config_hash and config_size_bytes "
-                "cover the FULL dashboard config, so "
-                "ha_config_set_dashboard(python_transform=...) edits addressed "
-                f"via config['views'][{view_index}] validate as-is. Do NOT "
-                "pass this view object as the config parameter — that would "
-                "replace the entire dashboard. Omit view_path for the full "
-                "config."
+                f"Scoped to view '{view_path}' (config['views'][{view_index}] of "
+                f"{view_count}). config_hash covers the FULL config, so "
+                f"python_transform edits via config['views'][{view_index}] "
+                "validate as-is. Do NOT pass this view as config: that would "
+                "replace the whole dashboard. Omit view_path for the full config."
             ),
         }
         _attach_dashboard_render_paths(get_result, url_path, config)
@@ -2410,16 +2320,21 @@ class DashboardConfigTools:
             open_world=True,
         ),
     )
-    @with_auto_backup(domain="dashboard", id_param="url_path")
+    @with_auto_backup(
+        domain="dashboard",
+        id_param="url_path",
+        target_exists=_is_existing_dashboard,
+    )
     @log_tool_usage
     async def ha_config_set_dashboard(
         self,
         url_path: Annotated[
             str,
             Field(
-                description="Dashboard URL path (e.g., 'my-dashboard'). "
-                "Use 'default' or 'lovelace' for the default dashboard. "
-                "Home Assistant requires a hyphen in new dashboard paths."
+                description="Dashboard URL path (e.g., 'my-dashboard'), or a "
+                "built-in dashboard's ('climate', 'home'...) for its sidebar "
+                "settings. 'default'/'lovelace' is the older default dashboard; "
+                "a config for it is refused where 'home' is the default."
             ),
         ],
         config: Annotated[
@@ -2457,14 +2372,13 @@ class DashboardConfigTools:
         force_replace: ForceReplaceParam = False,
         title: Annotated[
             str | None,
-            Field(description="Sidebar name; required when creating a dashboard"),
+            Field(description="Sidebar name"),
         ] = None,
         icon: Annotated[
             str | None,
             Field(
                 description="MDI icon name (e.g., 'mdi:home', 'mdi:cellphone'). "
-                "Omit to store none (the sidebar then shows mdi:view-dashboard); "
-                "'' clears a stored icon."
+                "Omitted, a stored icon stays; '' clears it."
             ),
         ] = None,
         require_admin: Annotated[
@@ -2481,6 +2395,33 @@ class DashboardConfigTools:
                 "For existing dashboards, only updated when explicitly provided."
             ),
         ] = None,
+        allow_single_word: Annotated[
+            bool | None,
+            Field(
+                description="New dashboard: Home Assistant's own switch for "
+                "accepting a url_path without a hyphen."
+            ),
+        ] = None,
+        set_default: Annotated[
+            bool,
+            Field(description='Make it the default dashboard ("Set as default").'),
+        ] = False,
+        take_control: Annotated[
+            bool,
+            Field(
+                description="An edit that drops a strategy dashboard's strategy: "
+                "True once the user accepted the notice Home Assistant returned."
+            ),
+        ] = False,
+        overview_preferences: Annotated[
+            dict[str, Any] | None,
+            JSON_STRING_COERCION,
+            Field(
+                description="url_path='home' only: the built-in Overview's "
+                "display preferences, saved whole as its editor saves them. "
+                "Read the current ones with ha_config_get_dashboard(url_path='home')."
+            ),
+        ] = None,
         MandatoryBPS: Annotated[
             bool,
             Field(default=True),
@@ -2493,8 +2434,8 @@ class DashboardConfigTools:
             Field(
                 description="After writing, also return rendered image(s) of the dashboard. "
                 "Requires the 'dashboard screenshot' beta feature + engine app "
-                "(add-on)/sidecar; if unavailable, the write result is returned with a "
-                "warning."
+                "(add-on)/sidecar; the write stands when the render fails, "
+                "and screenshot_error says why (a disabled feature is a warning)."
             ),
         ] = False,
         view_path: Annotated[
@@ -2541,12 +2482,11 @@ class DashboardConfigTools:
         For visual re-checks after the write, use ha_get_dashboard_screenshot
         (when available) instead of re-sending config.
 
-        title/icon/require_admin/show_in_sidebar can be updated in a
-        metadata-only call or alongside a full config replacement; with
-        python_transform or patch, update metadata in a separate call (combining
-        it with patch is rejected). Strategy dashboards (config
-        {"strategy": {...}}) cannot be converted to custom dashboards here; use
-        "Take Control" in the Home Assistant UI.
+        title/icon/require_admin/show_in_sidebar/set_default can be sent in a
+        metadata-only call or alongside a full config replacement, never with
+        python_transform or patch. Built-in dashboards have no config. Their
+        settings, overview_preferences and the default dashboard are not in the
+        edit backups; `previous` in the reply holds what the call replaced.
 
         EXAMPLE:
         ha_config_set_dashboard(url_path="home-dashboard", title="Home Overview",
@@ -2554,9 +2494,9 @@ class DashboardConfigTools:
 
         This tool manages storage-mode dashboards only. YAML-mode dashboards (a
         .yaml file registered under ``lovelace: dashboards:`` in
-        configuration.yaml) and dashboards inlined under ``lovelace:`` are
-        edited in their .yaml file; ``ha_config_set_yaml`` can update the
-        ``lovelace:`` registration but not the dashboard body.
+        configuration.yaml) are edited in their .yaml file;
+        ``ha_config_set_yaml`` can update the ``lovelace:`` registration but
+        not the dashboard body.
         """
         action = (
             "patch"
@@ -2566,9 +2506,9 @@ class DashboardConfigTools:
         screenshot_options = DashboardScreenshotOptions(view_path=view_path)
         try:
             # Reject an invalid view_path BEFORE committing the write. On the
-            # return_screenshot path a screenshot failure is demoted to a
-            # warning after the write commits, so without this a blank view_path
-            # would be swallowed as a warning on an already-committed write.
+            # return_screenshot path a screenshot failure goes into
+            # screenshot_error after the write commits, so without this a blank
+            # view_path would only show there, on an already-committed write.
             if return_screenshot and view_path is not None and not view_path.strip():
                 raise_tool_error(
                     create_error_response(
@@ -2581,7 +2521,9 @@ class DashboardConfigTools:
                 url_path,
                 pre_resolved_from,
                 pre_fetched_dashboards,
-            ) = await self._resolve_set_dashboard_url_path(url_path, action=action)
+            ) = await self._resolve_set_dashboard_url_path(
+                url_path, action=action, literal=bool(allow_single_word)
+            )
 
             if (
                 sum(value is not None for value in (config, python_transform, patch))
@@ -2604,16 +2546,25 @@ class DashboardConfigTools:
             reject_force_without_config(
                 force_replace=force_replace, has_config=config is not None
             )
+            writes_config = (config, python_transform, patch) != (None, None, None)
+            if overview_preferences is not None:
+                registry.check_overview_call(url_path, writes_config)
+            if url_path == "lovelace" and writes_config:
+                _, listed = await self._lookup_existing_dashboards(url_path, None)
+                await registry.refuse_unshown_default_write(self._client, listed)
 
-            if patch is not None and any(
-                value is not None
-                for value in (title, icon, require_admin, show_in_sidebar)
+            if action != "set" and (
+                set_default
+                or any(
+                    value is not None
+                    for value in (title, icon, require_admin, show_in_sidebar)
+                )
             ):
                 raise_tool_error(
                     create_error_response(
                         ErrorCode.VALIDATION_INVALID_PARAMETER,
-                        "patch cannot be combined with dashboard metadata "
-                        "(title, icon, require_admin, show_in_sidebar)",
+                        f"{action} cannot be combined with dashboard metadata "
+                        "(title, icon, require_admin, show_in_sidebar, set_default)",
                         suggestions=[
                             "Update metadata in a separate ha_config_set_dashboard call "
                             "without patch, config or python_transform",
@@ -2633,6 +2584,7 @@ class DashboardConfigTools:
                     patch,
                     pre_resolved_from,
                     MandatoryBPS,
+                    take_control=take_control,
                     return_screenshot=return_screenshot,
                     screenshot_options=screenshot_options,
                 )
@@ -2644,6 +2596,7 @@ class DashboardConfigTools:
                     python_transform,
                     pre_resolved_from,
                     MandatoryBPS,
+                    take_control=take_control,
                     return_screenshot=return_screenshot,
                     screenshot_options=screenshot_options,
                 )
@@ -2653,10 +2606,16 @@ class DashboardConfigTools:
                 config,
                 config_hash,
                 force_replace,
-                title=title,
-                icon=icon,
-                require_admin=require_admin,
-                show_in_sidebar=show_in_sidebar,
+                metadata=registry.DashboardMetadata(
+                    title=title,
+                    icon=icon,
+                    require_admin=require_admin,
+                    show_in_sidebar=show_in_sidebar,
+                    allow_single_word=allow_single_word,
+                ),
+                set_default=set_default,
+                overview_preferences=overview_preferences,
+                take_control=take_control,
                 pre_resolved_from=pre_resolved_from,
                 pre_fetched_dashboards=pre_fetched_dashboards,
                 return_screenshot=return_screenshot,
@@ -2677,12 +2636,14 @@ class DashboardConfigTools:
             return None
 
     async def _resolve_set_dashboard_url_path(
-        self, url_path: str, *, action: str = "set"
+        self, url_path: str, *, action: str = "set", literal: bool = False
     ) -> tuple[str, str | None, list[dict[str, Any]] | None]:
         """Canonicalize supported dashboard identifiers for the set tool.
 
         Home Assistant itself rejects a new hyphenless ``url_path`` on create;
-        this only maps HA-MCP's aliases onto an existing dashboard.
+        this only maps HA-MCP's aliases onto an existing dashboard. With
+        ``literal`` (a path without a hyphen asked for) no internal ID is looked
+        up: ``floor_plan`` is a path of its own beside ``floor-plan``.
 
         Returns ``(url_path, pre_resolved_from, pre_fetched_dashboards)``:
         ``url_path`` is canonicalized (``"default"`` -> ``"lovelace"``, and an
@@ -2718,10 +2679,9 @@ class DashboardConfigTools:
         # additionally reports only this rewrite.
         pre_resolved_from: str | None = None
         pre_fetched_dashboards: list[dict[str, Any]] | None = None
-        if "-" not in url_path and url_path != "lovelace":
+        if "-" not in url_path and url_path != "lovelace" and not literal:
             resolved, dashboards = await _resolve_dashboard(self._client, url_path)
-            if dashboards is None:
-                raise_registry_read_error(action=action, url_path=url_path)
+
             pre_fetched_dashboards = dashboards
             if resolved is not None and resolved["url_path"] != url_path:
                 pre_resolved_from = url_path
@@ -2765,7 +2725,6 @@ class DashboardConfigTools:
         url_path: str, python_transform: str, current_config: dict[str, Any]
     ) -> dict[str, Any]:
         """Run ``python_transform`` against ``current_config`` in the sandbox."""
-        was_strategy_dashboard = "strategy" in current_config
         try:
             transformed_config = safe_execute(python_transform, current_config)
         except PythonSandboxError as e:
@@ -2791,12 +2750,6 @@ class DashboardConfigTools:
                     context={"action": "python_transform", "url_path": url_path},
                 )
             )
-        DashboardConfigTools._validate_strategy_dashboard_replacement(
-            url_path,
-            was_strategy_dashboard=was_strategy_dashboard,
-            replacement_config=transformed_config,
-            action="python_transform",
-        )
         reject_malformed_dashboard_lists(
             transformed_config, url_path, source="python_transform"
         )
@@ -2850,6 +2803,7 @@ class DashboardConfigTools:
         pre_resolved_from: str | None,
         MandatoryBPS: bool,
         *,
+        take_control: bool = False,
         return_screenshot: bool,
         screenshot_options: DashboardScreenshotOptions,
     ) -> dict[str, Any] | ToolResult:
@@ -2860,7 +2814,7 @@ class DashboardConfigTools:
                     ErrorCode.VALIDATION_INVALID_PARAMETER,
                     "config_hash is required for python_transform",
                     suggestions=[
-                        "Call ha_config_get_dashboard() first",
+                        "Call ha_config_get_dashboard(url_path=...) first",
                         "Use the config_hash from that response",
                     ],
                     context={"action": "python_transform", "url_path": url_path},
@@ -2870,6 +2824,7 @@ class DashboardConfigTools:
         current_config = await self._fetch_and_verify_dashboard_hash(
             url_path, config_hash
         )
+        was_strategy_dashboard = "strategy" in current_config
         transformed_config = self._apply_dashboard_python_transform(
             url_path, python_transform, current_config
         )
@@ -2879,8 +2834,15 @@ class DashboardConfigTools:
             expected_hash=config_hash,
             config=transformed_config,
             action="python_transform",
+            take_control=take_control,
         )
         if native_result is None:
+            self._validate_strategy_dashboard_replacement(
+                url_path,
+                was_strategy_dashboard=was_strategy_dashboard,
+                replacement_config=transformed_config,
+                action="python_transform",
+            )
             native_result = await self._save_dashboard_edit_legacy(
                 url_path, transformed_config
             )
@@ -2912,19 +2874,8 @@ class DashboardConfigTools:
             "config_hash": config_hash,
             "write_committed": True,
             "post_write_verified": warning is None,
-            "warnings": [warning] if warning else [],
+            "warnings": await cards_unchecked(self._client, warning),
         }
-
-    async def _reject_malformed_patched_dashboard(
-        self, url_path: str, patch: list[dict[str, Any]]
-    ) -> None:
-        """Check the patched config when an edit lands inside a card."""
-        current, _ = await _get_dashboard_config_internal(self._client, url_path)
-        try:
-            candidate = apply_dashboard_patch(current, patch)
-        except ValueError:
-            return  # An unapplicable patch is rejected by the edit itself.
-        reject_malformed_dashboard_lists(candidate, url_path, source="patch")
 
     async def _run_dashboard_patch(
         self,
@@ -2934,6 +2885,7 @@ class DashboardConfigTools:
         pre_resolved_from: str | None,
         MandatoryBPS: bool,
         *,
+        take_control: bool = False,
         return_screenshot: bool,
         screenshot_options: DashboardScreenshotOptions,
     ) -> dict[str, Any] | ToolResult:
@@ -2960,14 +2912,13 @@ class DashboardConfigTools:
                 )
             )
         reject_malformed_dashboard_patch(parsed_patch, url_path)
-        if patch_writes_inside_card(parsed_patch):
-            await self._reject_malformed_patched_dashboard(url_path, parsed_patch)
         result = await edit_dashboard_via_component(
             self._client,
             url_path,
             expected_hash=config_hash,
             patch=parsed_patch,
             action="patch",
+            take_control=take_control,
         )
         if result is None:
             current = await self._fetch_and_verify_dashboard_hash(
@@ -2975,7 +2926,7 @@ class DashboardConfigTools:
             )
 
             try:
-                updated = apply_dashboard_patch(current, parsed_patch)
+                updated = apply_patch(current, parsed_patch, url_path)
             except ValueError as exc:
                 raise_dashboard_edit_error(
                     url_path, "validation_failed", str(exc), False, "patch"
@@ -3061,10 +3012,7 @@ class DashboardConfigTools:
         if pre_fetched_dashboards is not None:
             existing_dashboards = pre_fetched_dashboards
         else:
-            fetched_dashboards = await fetch_dashboards_list(self._client)
-            if fetched_dashboards is None:
-                raise_registry_read_error(action="set", url_path=url_path)
-            existing_dashboards = fetched_dashboards
+            existing_dashboards = await fetch_dashboards_list(self._client)
         dashboard_exists = any(
             d.get("url_path") == url_path for d in existing_dashboards
         )
@@ -3073,126 +3021,6 @@ class DashboardConfigTools:
         if url_path == "lovelace":
             dashboard_exists = True
         return dashboard_exists, existing_dashboards
-
-    async def _create_dashboard(
-        self,
-        url_path: str,
-        *,
-        title: str | None,
-        icon: str | None,
-        require_admin: bool | None,
-        show_in_sidebar: bool | None,
-    ) -> str | None:
-        """Create a new storage-mode dashboard and return its dashboard_id."""
-        # Core requires the title and defaults require_admin/show_in_sidebar.
-        create_data: dict[str, Any] = {
-            "type": "lovelace/dashboards/create",
-            "url_path": url_path,
-            **{
-                key: value
-                for key, value in {
-                    "title": title,
-                    "icon": icon or None,
-                    "require_admin": require_admin,
-                    "show_in_sidebar": show_in_sidebar,
-                }.items()
-                if value is not None
-            },
-        }
-        create_result = await self._client.send_websocket_message(create_data)
-
-        if isinstance(create_result, dict) and not create_result.get("success", True):
-            error_msg = create_result.get("error", {})
-            if isinstance(error_msg, dict):
-                error_msg = error_msg.get("message", str(error_msg))
-            hyphenated = hyphenated_url_path(str(error_msg), url_path)
-            suggestions = [f"Try '{hyphenated}' instead"] if hyphenated else None
-            raise_tool_error(
-                create_error_response(
-                    ws_failure_code(create_result),
-                    str(error_msg),
-                    suggestions=suggestions,
-                    context={"action": "create", "url_path": url_path},
-                )
-            )
-
-        if isinstance(create_result, dict) and "result" in create_result:
-            dashboard_info = create_result["result"]
-            return cast(str | None, dashboard_info.get("id"))
-        if isinstance(create_result, dict):
-            return cast(str | None, create_result.get("id"))
-        return None
-
-    async def _send_dashboard_metadata_update(
-        self, dashboard_id: str, metadata_update_fields: dict[str, Any], url_path: str
-    ) -> None:
-        """Send the ``lovelace/dashboards/update`` WS call for metadata-only changes."""
-        meta_update: dict[str, Any] = {
-            "type": "lovelace/dashboards/update",
-            "dashboard_id": dashboard_id,
-            **metadata_update_fields,
-        }
-        meta_result = await self._client.send_websocket_message(meta_update)
-        if isinstance(meta_result, dict) and not meta_result.get("success", True):
-            error_msg = meta_result.get("error", {})
-            if isinstance(error_msg, dict):
-                error_msg = error_msg.get("message", str(error_msg))
-            raise_tool_error(
-                create_error_response(
-                    code=ws_failure_code(meta_result),
-                    message=f"Failed to update dashboard metadata: {error_msg}",
-                    context={"action": "update", "url_path": url_path},
-                )
-            )
-
-    async def _update_dashboard_metadata(
-        self,
-        url_path: str,
-        existing_dashboards: list[dict[str, Any]],
-        *,
-        title: str | None,
-        icon: str | None,
-        require_admin: bool | None,
-        show_in_sidebar: bool | None,
-    ) -> tuple[str | None, bool, str | None]:
-        """Update metadata for an existing dashboard if any metadata params were provided.
-
-        Returns ``(dashboard_id, metadata_updated, warning)``.
-        """
-        dashboard_id = None
-        for dashboard in existing_dashboards:
-            if dashboard.get("url_path") == url_path:
-                dashboard_id = dashboard.get("id")
-                break
-
-        metadata_update_fields: dict[str, Any] = {
-            k: v
-            for k, v in {
-                "title": title,
-                "require_admin": require_admin,
-                "show_in_sidebar": show_in_sidebar,
-            }.items()
-            if v is not None
-        }
-        if icon is not None:
-            # Core's update schema accepts None and then drops the stored icon.
-            metadata_update_fields["icon"] = icon or None
-        if metadata_update_fields and dashboard_id is not None:
-            await self._send_dashboard_metadata_update(
-                dashboard_id, metadata_update_fields, url_path
-            )
-            return dashboard_id, True, None
-        if metadata_update_fields and dashboard_id is None:
-            # Dashboard ID not found in storage list (e.g. default lovelace on
-            # fresh installs). Metadata update via lovelace/dashboards/update
-            # is not possible without a storage ID. The caller either proceeds
-            # with a requested config write or rejects the resulting no-op.
-            warning = (
-                "Metadata fields were provided but could not be applied: "
-                "dashboard has no storage ID (likely the built-in default dashboard)."
-            )
-            return dashboard_id, False, warning
-        return dashboard_id, False, None
 
     async def _require_hash_to_replace(
         self, url_path: str, pre_fetched_dashboards: list[dict[str, Any]] | None
@@ -3231,46 +3059,6 @@ class DashboardConfigTools:
         )
         # CodeQL does not infer the shared helper's NoReturn contract.
         raise AssertionError("unreachable: raise_tool_error always raises")
-
-    async def _ensure_dashboard_exists(
-        self,
-        url_path: str,
-        *,
-        title: str | None,
-        icon: str | None,
-        require_admin: bool | None,
-        show_in_sidebar: bool | None,
-        pre_fetched_dashboards: list[dict[str, Any]] | None,
-    ) -> tuple[bool, str | None, bool, str | None]:
-        """Create the dashboard if missing, else update its metadata if requested.
-
-        Returns ``(dashboard_exists, dashboard_id, metadata_updated, warning)`` —
-        ``dashboard_exists`` reflects state *before* this call, so the caller
-        can distinguish create vs update for the response's
-        ``action``/``dashboard_created`` fields.
-        """
-        dashboard_exists, existing_dashboards = await self._lookup_existing_dashboards(
-            url_path, pre_fetched_dashboards
-        )
-        if not dashboard_exists:
-            dashboard_id = await self._create_dashboard(
-                url_path,
-                title=title,
-                icon=icon,
-                require_admin=require_admin,
-                show_in_sidebar=show_in_sidebar,
-            )
-            return dashboard_exists, dashboard_id, False, None
-
-        dashboard_id, metadata_updated, warning = await self._update_dashboard_metadata(
-            url_path,
-            existing_dashboards,
-            title=title,
-            icon=icon,
-            require_admin=require_admin,
-            show_in_sidebar=show_in_sidebar,
-        )
-        return dashboard_exists, dashboard_id, metadata_updated, warning
 
     async def check_dashboard_replace_hash(
         self,
@@ -3341,8 +3129,9 @@ class DashboardConfigTools:
             return
         raise_dashboard_edit_error(
             url_path,
-            "strategy_conversion",
-            "Strategy dashboards cannot be converted to custom dashboards via this tool",
+            "strategy_needs_component",
+            "Taking control of a strategy dashboard needs the ha_mcp_tools "
+            f"component. {COMPONENT_INSTALL_HINT}",
             False,
             action,
         )
@@ -3355,11 +3144,12 @@ class DashboardConfigTools:
         dashboard_exists: bool,
         *,
         metadata_updated: bool = False,
+        take_control: bool = False,
     ) -> tuple[bool, str | None, dict[str, Any], dict[str, Any] | None]:
         """Preserve prior registry writes on any configuration-update failure."""
         try:
             return await self._prepare_and_save_dashboard_config(
-                url_path, config, config_hash, dashboard_exists
+                url_path, config, config_hash, dashboard_exists, take_control
             )
         except (asyncio.CancelledError, Exception) as exc:
             if dashboard_exists and not metadata_updated:
@@ -3405,6 +3195,7 @@ class DashboardConfigTools:
         config: dict[str, Any] | str,
         config_hash: str | None,
         dashboard_exists: bool,
+        take_control: bool = False,
     ) -> tuple[bool, str | None, dict[str, Any], dict[str, Any] | None]:
         """Return (updated, warning, saved config, native result) for either backend."""
         parsed_config = parse_json_param(config, "config")
@@ -3427,6 +3218,7 @@ class DashboardConfigTools:
             url_path,
             expected_hash=config_hash if dashboard_exists else None,
             config=config_dict,
+            take_control=take_control,
         )
         if native_result is not None:
             native_warning = _large_dashboard_replacement_warning(
@@ -3449,8 +3241,13 @@ class DashboardConfigTools:
         url_path: str,
         render_config: dict[str, Any] | None,
         native_result: dict[str, Any] | None,
+        read_back: bool = True,
     ) -> dict[str, Any] | None:
-        """Reuse native verification without another dashboard fetch."""
+        """Reuse native verification without another dashboard fetch. A
+        built-in panel whose sidebar settings alone changed has no dashboard
+        config to read back."""
+        if not read_back:
+            return None
         if native_result is None:
             return await attach_dashboard_render_paths_after_write(
                 self._client, result, url_path, render_config
@@ -3470,10 +3267,10 @@ class DashboardConfigTools:
         config_hash: str | None,
         force_replace: bool,
         *,
-        title: str | None,
-        icon: str | None,
-        require_admin: bool | None,
-        show_in_sidebar: bool | None,
+        metadata: registry.DashboardMetadata,
+        set_default: bool,
+        overview_preferences: dict[str, Any] | None,
+        take_control: bool,
         pre_resolved_from: str | None,
         pre_fetched_dashboards: list[dict[str, Any]] | None,
         return_screenshot: bool,
@@ -3481,24 +3278,19 @@ class DashboardConfigTools:
         MandatoryBPS: bool,
     ) -> dict[str, Any] | ToolResult:
         """Execute config-replacement mode (create-or-update) and return the tool response."""
-        reject_malformed_dashboard_config(config, url_path)
+        await legacy_save.reject_malformed_replacement(self._client, config, url_path)
         if config is not None and config_hash is None and not force_replace:
             pre_fetched_dashboards = await self._require_hash_to_replace(
                 url_path, pre_fetched_dashboards
             )
-        (
-            dashboard_exists,
-            dashboard_id,
-            metadata_updated,
-            metadata_warning,
-        ) = await self._ensure_dashboard_exists(
-            url_path,
-            title=title,
-            icon=icon,
-            require_admin=require_admin,
-            show_in_sidebar=show_in_sidebar,
-            pre_fetched_dashboards=pre_fetched_dashboards,
+        _, dashboards = await self._lookup_existing_dashboards(
+            url_path, pre_fetched_dashboards
         )
+        outcome = await registry.ensure_dashboard(
+            self._client, url_path, metadata, dashboards, config is not None
+        )
+        dashboard_exists, dashboard_id = outcome.existed, outcome.dashboard_id
+        metadata_updated, metadata_warning = outcome.metadata_updated, outcome.warning
 
         config_updated = False
         native_result: dict[str, Any] | None = None
@@ -3516,11 +3308,14 @@ class DashboardConfigTools:
                 config_hash,
                 dashboard_exists,
                 metadata_updated=metadata_updated,
+                take_control=take_control,
             )
             if config_warning:
                 warnings.append(config_warning)
 
-        if dashboard_exists and not config_updated and not metadata_updated:
+        settings_asked = set_default or overview_preferences is not None
+        unchanged = not (config_updated or metadata_updated or settings_asked)
+        if dashboard_exists and unchanged:
             if metadata_warning is not None:
                 raise_tool_error(
                     create_error_response(
@@ -3562,6 +3357,14 @@ class DashboardConfigTools:
             "metadata_updated": metadata_updated,
             "message": f"Dashboard {url_path} {'created' if not dashboard_exists else 'updated'} successfully",
         }
+        warnings += await registry.attach_outcome(
+            self._client,
+            result_dict,
+            url_path,
+            outcome,
+            set_default,
+            overview_preferences,
+        )
 
         if warnings:
             result_dict["warnings"] = warnings
@@ -3572,7 +3375,11 @@ class DashboardConfigTools:
             result_dict["resolved_from"] = pre_resolved_from
 
         render_config = await self._attach_dashboard_write_result(
-            result_dict, url_path, render_config, native_result
+            result_dict,
+            url_path,
+            render_config,
+            native_result,
+            read_back=config is not None or outcome.panel is None,
         )
         await _attach_dashboard_skill(result_dict, MandatoryBPS, self._client)
         return await maybe_attach_screenshot(
@@ -3583,6 +3390,20 @@ class DashboardConfigTools:
             config=render_config,
             options=screenshot_options,
         )
+
+    async def _attach_panel_after_delete(
+        self, result: dict[str, Any], url_path: str
+    ) -> None:
+        """Set ``result["panel"]`` to what Core serves at ``url_path`` after the
+        delete (None for nothing), or add a warning when that read fails."""
+        try:
+            panels = await self._client.run_ws_command({"type": "get_panels"})
+            result["panel"] = panels.get(url_path)
+        except HomeAssistantError as err:
+            # The delete is done: a failed read is only a warning.
+            result["warnings"] = [
+                failure_warning("The dashboard was deleted; get_panels failed", err)
+            ]
 
     @tool(
         name="ha_config_delete_dashboard",
@@ -3607,22 +3428,19 @@ class DashboardConfigTools:
         Delete a storage-mode dashboard completely.
 
         WARNING: This deletes the dashboard and all its configuration; with auto-backup
-        on, ha_manage_backup(scope='edits', action='restore') re-creates it. YAML-mode
-        dashboards are defined in configuration.yaml and cannot be deleted via the API.
+        on, ha_manage_backup(scope='edits', action='restore') re-creates it. Home
+        Assistant answers a YAML-mode dashboard's delete; `panel` is what it serves after.
 
         HA internal IDs may differ from url_path (e.g. hyphens → underscores); the tool resolves
         either form to the actual registry ID before deletion. 'default' is an
-        alias for 'lovelace'.
+        alias for 'lovelace'; a config still stored there without a dashboard
+        of its own is deleted too.
 
         EXAMPLES:
         - Delete dashboard: ha_config_delete_dashboard("mobile-dashboard")
         """
         try:
-            # ``url_path`` is required. Reject empty/whitespace up-front so
-            # the caller gets a structured parameter error instead of a
-            # misleading "no dashboard found" from the resolver below.
-            # Extension of the #1312 validate_identifier_not_empty pattern
-            # to the dashboards family per #1313.
+            # A blank url_path gets a parameter error, not "not found" (#1313).
             validate_identifier_not_empty(
                 url_path,
                 "url_path",
@@ -3635,32 +3453,36 @@ class DashboardConfigTools:
             if url_path == "default":
                 url_path = "lovelace"
             resolved, dashboards = await _resolve_dashboard(self._client, url_path)
-            if dashboards is None:
-                raise_registry_read_error(action="delete", url_path=url_path)
-            if resolved is None:
-                raise_unresolved_delete(url_path, dashboards)
-            resolved_id = resolved["id"]
 
-            response = await self._client.send_websocket_message(
-                {"type": "lovelace/dashboards/delete", "dashboard_id": resolved_id}
+            # A row without a collection id (YAML): Core answers its delete itself.
+            listed = next(
+                (d for d in dashboards if d.get("url_path") == url_path), None
             )
+            listed_only = resolved is None and listed is not None
+            # An identifier Core lists nothing under is still Core's to answer.
+            resolved_id = resolved["id"] if resolved else url_path
 
-            if isinstance(response, dict) and not response.get("success", True):
-                # Core's collection answers not_found when the item is already gone.
-                if response.get("error_code") == "not_found":
-                    return {
-                        "success": True,
-                        "action": "delete",
-                        "url_path": url_path,
-                        "message": "Dashboard already deleted or does not exist",
-                    }
-                raise_tool_error(
-                    create_error_response(
-                        ws_failure_code(response),
-                        f"Failed to delete dashboard: {response.get('error')}",
-                        suggestions=[DASHBOARD_LIST_SUGGESTION],
-                        context={"action": "delete", "url_path": url_path},
+            request = {
+                "type": "lovelace/dashboards/delete",
+                "dashboard_id": resolved_id,
+            }
+            if url_path == "lovelace" and listed is None:
+                # The old default slot: Core stores a config there but no row.
+                try:
+                    await self._client.run_ws_command(
+                        {"type": "lovelace/config"},
+                        expected_error_codes=frozenset({CONFIG_NOT_FOUND_CODE}),
                     )
+                except HomeAssistantCommandError as unstored:
+                    if not config_not_found(unstored):
+                        raise
+                else:
+                    request = {"type": "lovelace/config/delete"}
+            try:
+                await self._client.run_ws_command(request)
+            except HomeAssistantCommandError as refusal:
+                await raise_delete_refusal(
+                    self._client, url_path, refusal, listed if listed_only else None
                 )
 
             result: dict[str, Any] = {
@@ -3671,11 +3493,7 @@ class DashboardConfigTools:
             }
             if resolved_id != url_path:
                 result["resolved_id"] = resolved_id
-            if url_path == "lovelace":
-                result["note"] = (
-                    "Home Assistant re-registers its auto-generated default "
-                    "dashboard at /lovelace."
-                )
+            await self._attach_panel_after_delete(result, url_path)
             return result
         except ToolError:
             raise

@@ -30,14 +30,15 @@ from muxtower.nodes.link import NodeLink
 from muxtower.nodes.models import NodeInfo
 from muxtower.nodes.protocol import CLOSE_REVOKED, OLDEST, Hello, agree
 from muxtower.nodes.repository import NodeRecord, NodeRepository
-from muxtower.nodes.update import newer
 from muxtower.offers.models import told as told_offers
 from muxtower.runtimes.icons import RuntimeIcons, checked_icon
 from muxtower.runtimes.models import RuntimeInfo
+from muxtower.sessions.fresh_failures import WHY_CHARS, Failed
 from muxtower.sessions.launch import AGENTS_OWN
 from muxtower.sessions.models import ConversationItem, ConversationNews, Listing, Session
 from muxtower.teams.tasks import waiting_text
 from muxtower.terminal.patches import ScreenFeed
+from muxtower.updates.versions import newer
 from muxtower.usage.models import MachineUsage
 
 logger = logging.getLogger("muxtower.nodes")
@@ -424,19 +425,20 @@ class Nodes:
         self.bus.publish("sessions", None)
 
     def _fresh_start_failed(self, name: str, data: dict[str, Any]) -> None:
-        """A fresh start of one of its sessions failed there: told to the owner here, under the id listed here."""
-        if (listed := self._listed_here(name, data)) is not None:
-            self.bus.publish(f"fresh_start_failed:{listed}", str(data.get("why") or "")[:300])
+        """An older node's word that a fresh start of one of its sessions failed there, told under the id listed here.
+        A newer one asks for it to be taken (`failures.py`)."""
+        if (listed := self.listed_here(name, str(data.get("session_id")))) is not None:
+            self.bus.publish(f"fresh_start_failed:{listed}", Failed(str(data.get("why") or "")[:WHY_CHARS]))
 
     def _box_unseen(self, name: str, data: dict[str, Any]) -> None:
         """What is held there for one of its sessions waits for an input box that is not seen: told as the other is."""
-        if (listed := self._listed_here(name, data)) is not None:
+        if (listed := self.listed_here(name, str(data.get("session_id")))) is not None:
             self.bus.publish(f"undelivered:{listed}", waiting_text(listed))
 
-    def _listed_here(self, name: str, data: dict[str, Any]) -> str | None:
+    def listed_here(self, name: str, session_id: str) -> str | None:
         with self._lock:
             node = self.nodes.get(name)
-            session = node.sessions.get(str(data.get("session_id"))) if node else None
+            session = node.sessions.get(session_id) if node else None
         return self.listed_as(name, session) if session else None
 
     def _forward(self, name: str, data: dict[str, Any], kind: str) -> None:

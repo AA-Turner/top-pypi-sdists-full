@@ -3,7 +3,7 @@
 import asyncio
 import logging
 import time
-from typing import Any, Literal
+from typing import Any
 
 from ha_mcp._vendor.fastmcp.exceptions import ToolError
 
@@ -11,18 +11,24 @@ from ..client.rest_client import (
     HomeAssistantAdminRequiredError,
     HomeAssistantAPIError,
     HomeAssistantAuthError,
+    HomeAssistantCommandError,
+    HomeAssistantCommandNotSent,
     HomeAssistantConnectionError,
 )
 from ..errors import ErrorCode, create_error_response
 from .component_config_reads import fetch_entity_lookup_via_component
+from .core_refusals import later_write_warning
+from .frontend_text import note_not_set_up
 from .helpers import (
     exception_to_structured_error,
-    extract_structured_error_reason,
     extract_tool_error_message,
+    note_unread,
     raise_tool_error,
+    step_error,
 )
+from .integration_ws_commands import raise_unanswered
 from .no_component import no_component_only
-from .scene_checks import refuse_unactivatable_scene
+from .scene_checks import turn_on_scene
 from .ws_waiters import REGISTER_TIMEOUT
 
 logger = logging.getLogger(__name__)
@@ -33,8 +39,9 @@ logger = logging.getLogger(__name__)
 RESOLVE_TIMEOUT = 5.0
 
 
+@no_component_only
 def _matching_entity_id(
-    entries: list[dict[str, Any]], storage_key: str, domain: Literal["scene", "script"]
+    entries: list[dict[str, Any]], storage_key: str, domain: str
 ) -> str | None:
     """UI scenes belong to platform homeassistant; scripts belong to script."""
     platform = "homeassistant" if domain == "scene" else "script"
@@ -52,6 +59,7 @@ def _matching_entity_id(
 LOOKUP_ERRORS = (
     HomeAssistantAPIError,
     HomeAssistantAuthError,
+    HomeAssistantCommandError,
     HomeAssistantConnectionError,
 )
 
@@ -96,51 +104,50 @@ async def script_entity_or_warning(
         return None
 
 
-async def lookup_entity_id(
-    client: Any, storage_key: str, domain: Literal["scene", "script"]
-) -> str | None:
-    """One lookup without retry; an unavailable component falls back to the
-    legacy registry reads. None: the registry has no entry for the key. A
+async def lookup_entity_id(client: Any, storage_key: str, domain: str) -> str | None:
+    """One lookup without retry; without a component, Core's own registry
+    reads. None: the registry has no entry for the key. A
     failed registry read raises; no id is constructed."""
     matches = await fetch_entity_lookup_via_component(
-        client, storage_key, domain=domain
+        client, storage_key, domain=domain, config_item=True
     )
     if matches is None:
         return await _core_lookup_entity_id(client, storage_key, domain)
-    return _matching_entity_id(matches, storage_key, domain)
+    return str(matches[0]["entity_id"]) if matches else None
 
 
 @no_component_only
 async def _core_lookup_entity_id(
-    client: Any, storage_key: str, domain: Literal["scene", "script"]
+    client: Any, storage_key: str, domain: str
 ) -> str | None:
     if domain == "script":
-        direct = await client.send_websocket_message(
-            {
-                "type": "config/entity_registry/get",
-                "entity_id": f"script.{storage_key}",
-            }
-        )
-        row = direct.get("result")
-        if direct.get("success") and isinstance(row, dict):
+        try:
+            row = await client.run_ws_command(
+                {
+                    "type": "config/entity_registry/get",
+                    "entity_id": f"script.{storage_key}",
+                },
+                expected_error_codes=frozenset({"not_found", "invalid_format"}),
+            )
+        except HomeAssistantCommandError as refusal:
+            # The list below answers for a renamed script; it raises its own
+            # refusal when the registry cannot be read at all.
+            logger.debug("No registry entry script.%s: %s", storage_key, refusal)
+        else:
             entity_id = _matching_entity_id([row], storage_key, domain)
             if entity_id is not None:
                 return entity_id
-    listing = await client.send_websocket_message(
-        {"type": "config/entity_registry/list"}
-    )
-    if listing.get("success") is False:
-        raise HomeAssistantAPIError(
-            f"Entity registry lookup failed: {listing.get('error')} "
-            f"(code={listing.get('error_code')})"
-        )
-    return _matching_entity_id(listing.get("result") or [], storage_key, domain)
+    try:
+        rows = await client.run_ws_command({"type": "config/entity_registry/list"})
+    except HomeAssistantCommandError as refusal:
+        raise refusal.reworded(f"Entity registry lookup failed: {refusal}") from refusal
+    return _matching_entity_id(rows, storage_key, domain)
 
 
 async def resolve_entity_id_after_write(
     client: Any,
     storage_key: str,
-    domain: Literal["scene", "script"],
+    domain: str,
     *,
     timeout: float | None = None,
     poll_interval: float = 0.2,
@@ -193,7 +200,7 @@ async def scene_entity_to_activate(client: Any, scene_id: str) -> str:
     becomes ``scene.<id>`` (an integration scene, or a YAML scene without an
     ``id``), and so does every bare id without an entry for a non-admin token,
     which Core does not let read ``scenes.yaml``. A failed registry or config
-    read raises; then :func:`refuse_unactivatable_scene`.
+    read raises.
     """
     if scene_id.startswith("scene."):
         entity_id: str | None = scene_id
@@ -220,44 +227,56 @@ async def scene_entity_to_activate(client: Any, scene_id: str) -> str:
                 context={"scene_id": scene_id},
             )
         )
-    await refuse_unactivatable_scene(client, entity_id)
     return entity_id
 
 
 async def activate_scene(
     client: Any, response: dict[str, Any], entity_id: str, *, standalone: bool
 ) -> None:
-    """Call scene.turn_on; raise when standalone, warn after a config write.
-
-    After a write, a scene HA would skip (:func:`refuse_unactivatable_scene`)
-    is not activated either; a standalone caller has already refused it.
-    """
+    """Turn the scene on; raise when standalone, and after a config write put
+    the error in ``activation_error``. ``activated`` is None when the scene may
+    or may not have run: the call got no answer, or the scene did not confirm it."""
+    activated: bool | None = False
+    warnings: list[str] = []
     try:
-        if not standalone:
-            await refuse_unactivatable_scene(client, entity_id)
-        await client.call_service("scene", "turn_on", {"entity_id": entity_id})
-    except ToolError as exc:  # the write path's refusal
-        reason: str | None = extract_structured_error_reason(exc) or str(exc)
-    except LOOKUP_ERRORS as exc:
+        warnings = await turn_on_scene(client, entity_id)
+        activated = None if warnings else True
+    except ToolError as exc:
         if standalone:
-            exception_to_structured_error(
-                exc, context={"action": "activate", "entity_id": entity_id}
-            )
-        logger.warning("Scene %s not activated after config write: %s", entity_id, exc)
-        reason = str(exc)
-    else:
-        reason = None
-    response["activated"] = reason is None
-    if reason is not None:
-        response.setdefault("warnings", []).append(
-            f"Scene config was written, but the scene could not be activated: {reason}"
+            raise
+        response["activation_error"] = step_error(exc)
+    except LOOKUP_ERRORS as exc:
+        unanswered = isinstance(exc, HomeAssistantConnectionError) and not isinstance(
+            exc, HomeAssistantCommandNotSent
         )
+        if standalone:
+            context = {"action": "activate", "entity_id": entity_id}
+            if unanswered:
+                raise_unanswered(
+                    "scene.turn_on",
+                    exc,
+                    read=False,
+                    context=context,
+                    hint="ha_get_state shows when the scene last ran",
+                )
+            exception_to_structured_error(exc, context=context)
+        logger.warning("Scene %s not activated after config write: %s", entity_id, exc)
+        if unanswered:
+            activated = None
+            warnings = [
+                later_write_warning("The scene was saved", "its activation", exc)
+            ]
+        else:
+            response["activation_error"] = step_error(exc)
+    response["activated"] = activated
+    if warnings:
+        response.setdefault("warnings", []).extend(warnings)
 
 
 async def post_write_entity(
     client: Any,
     storage_key: str,
-    domain: Literal["scene", "script"],
+    domain: str,
     result: dict[str, Any],
     *,
     wait: bool,
@@ -268,21 +287,20 @@ async def post_write_entity(
     """Resolve the entity for the post-write steps (wait, category, activate).
 
     With none of them requested this returns None without a lookup. When no
-    entity is found, a warning in ``result`` names the cause and the skipped
-    steps, and a requested activation is reported as ``activated: False``.
+    entity is found, a warning in ``result`` says so, and a requested activation
+    is reported as ``activated: False``.
     ``<domain>.<bare caller id>`` stands in, without a warning, only when the
     caller's id resolved to another storage key before the write: only the
     script write passes ``caller_id``, takes that key from the registry entry
     of ``script.<id>`` and refuses a bare id that names another key, so the
     registry named it as this script's entity.
     """
-    steps = {"wait": wait, "category": category, "activate": activate}
-    if not any(steps.values()):
+    if not (wait or category or activate):
         return None
     storage_key = storage_key.removeprefix(f"{domain}.")
     bare_id = (caller_id or storage_key).removeprefix(f"{domain}.")
     fallback = f"{domain}.{bare_id}" if bare_id != storage_key else None
-    cause = f"the entity registry showed no entity for {domain} '{storage_key}' in time"
+    unread: Exception | None = None
     try:
         # With a wait, the lookup also gets the state wait's budget on top of
         # its own; after a hit the state wait still runs its full budget.
@@ -296,24 +314,18 @@ async def post_write_entity(
         logger.warning(
             "Post-write registry read for %s.%s failed: %r", domain, storage_key, exc
         )
-        entity_id = None
-        cause = (
-            f"the entity registry read for {domain} '{storage_key}' failed ({exc!r})"
-        )
+        entity_id, unread = None, exc
     except ToolError as failed:
         # The component failed the read after Core saved the config: the write
         # stands and the steps that need the entity are skipped.
-        entity_id = None
-        cause = (
-            f"the entity registry read for {domain} '{storage_key}' failed "
-            f"({extract_tool_error_message(failed)})"
-        )
+        entity_id, unread = None, failed
     entity_id = entity_id or fallback
     if entity_id is None:
-        result.setdefault("warnings", []).append(
-            f"Saved, but {cause}, so these steps were skipped: "
-            f"{', '.join(name for name, on in steps.items() if on)}; retry them later"
-        )
+        if unread:
+            warnings = result.setdefault("warnings", [])
+            note_unread(warnings, f"the entity of {domain} '{storage_key}'", unread)
+        else:
+            await note_not_set_up(client, result, domain)
         if activate:
             result["activated"] = False
     return entity_id

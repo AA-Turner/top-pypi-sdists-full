@@ -247,7 +247,8 @@ private:
         std::vector<Name> names;
         // Constants are the default interface class for entity generics.
         const bool constantClass = acceptWord("constant");
-        if (procedure && !constantClass) acceptWord("variable");
+        const bool signalClass = procedure && !constantClass && acceptWord("signal");
+        const bool variableClass = procedure && !constantClass && !signalClass && acceptWord("variable");
         do {
             auto name = parseName();
             if (!name)
@@ -284,9 +285,15 @@ private:
             if (!defaultValue)
                 return std::nullopt;
         }
+        if (signalClass && defaultValue) {
+            error("default values for signal procedure parameters are not supported", start);
+            return std::nullopt;
+        }
         const auto end = defaultValue ? defaultValue->span : type.name.span;
+        const auto objectClass = signalClass ? InterfaceClass::Signal :
+            variableClass || mode != PortMode::In ? InterfaceClass::Variable : InterfaceClass::Constant;
         return GenericDeclaration{
-            std::move(names), std::move(type), std::move(defaultValue), join(start, end), mode};
+            std::move(names), std::move(type), std::move(defaultValue), join(start, end), mode, objectClass};
     }
 
     std::optional<PortDeclaration> parsePortDeclaration() {
@@ -575,6 +582,23 @@ private:
         return file;
     }
 
+    bool parseTypeDeclaration(auto& scope) {
+        if (look(2).text == "(") {
+            auto type = parseEnumerationTypeDeclaration();
+            if (!type) return false;
+            scope.enumerationTypes.push_back(std::move(*type));
+        } else if (look(2).canonical == "record") {
+            auto type = parseRecordTypeDeclaration();
+            if (!type) return false;
+            scope.recordTypes.push_back(std::move(*type));
+        } else {
+            auto type = parseArrayTypeDeclaration();
+            if (!type) return false;
+            scope.arrayTypes.push_back(std::move(*type));
+        }
+        return true;
+    }
+
     std::optional<FunctionDeclaration> parseFunction() {
         const auto start = current().span;
         FunctionDeclaration function;
@@ -587,6 +611,10 @@ private:
         function.name = *name;
         if (acceptSymbol("(")) {
             do {
+                if ((!function.procedure && word("signal")) || word("file")) {
+                    error(current().canonical + " class subprogram parameters are not supported", current().span);
+                    return std::nullopt;
+                }
                 auto parameter = parseGenericDeclaration(function.procedure);
                 if (!parameter) return std::nullopt;
                 function.parameters.push_back(std::move(*parameter));
@@ -601,8 +629,18 @@ private:
         }
         if (acceptWord("is")) {
             function.body = true;
-            while (word("variable") || word("constant") || word("file")) {
-                if (word("file")) {
+            while (!atEnd() && !word("begin")) {
+                if (acceptWord("type")) {
+                    if (!parseTypeDeclaration(function)) return std::nullopt;
+                } else if (word("subtype")) {
+                    auto subtype = parseSubtypeDeclaration();
+                    if (!subtype) return std::nullopt;
+                    function.subtypes.push_back(std::move(*subtype));
+                } else if (word("alias")) {
+                    auto alias = parseAlias();
+                    if (!alias) return std::nullopt;
+                    function.aliases.push_back(std::move(*alias));
+                } else if (word("file")) {
                     auto file = parseFileDeclaration();
                     if (!file) return std::nullopt;
                     function.files.push_back(std::move(*file));
@@ -610,11 +648,13 @@ private:
                     auto variable = parseObjectDeclaration(true);
                     if (!variable) return std::nullopt;
                     function.variables.push_back(std::move(*variable));
-                } else {
-                    advance();
+                } else if (acceptWord("constant")) {
                     auto constant = parseConstantDeclaration();
                     if (!constant) return std::nullopt;
                     function.constants.push_back(std::move(*constant));
+                } else {
+                    error("unsupported subprogram declaration", current().span);
+                    return std::nullopt;
                 }
             }
             if (!expectWord("begin") || !parseStatements(function.statements, true) ||
@@ -645,22 +685,8 @@ private:
                 auto subtype = parseSubtypeDeclaration();
                 if (!subtype) return std::nullopt;
                 package.subtypes.push_back(std::move(*subtype));
-            } else if (!package.body && acceptWord("type")) {
-                if (look(2).text == "(") {
-                    auto type = parseEnumerationTypeDeclaration();
-                    if (!type) return std::nullopt;
-                    package.enumerationTypes.push_back(std::move(*type));
-                    continue;
-                }
-                if (look(2).canonical == "record") {
-                    auto record = parseRecordTypeDeclaration();
-                    if (!record) return std::nullopt;
-                    package.recordTypes.push_back(std::move(*record));
-                    continue;
-                }
-                auto type = parseArrayTypeDeclaration();
-                if (!type) return std::nullopt;
-                package.arrayTypes.push_back(std::move(*type));
+            } else if (acceptWord("type")) {
+                if (!parseTypeDeclaration(package)) return std::nullopt;
             } else if (!package.body && acceptWord("constant")) {
                 auto constant = parseConstantDeclaration();
                 if (!constant) return std::nullopt;
@@ -707,6 +733,10 @@ private:
     bool startsGenerate() const {
         return word("for") || word("if") || (isNameToken() && look().text == ":" &&
             (look(2).canonical == "for" || look(2).canonical == "if"));
+    }
+
+    bool startsBlock() const {
+        return isNameToken() && look().text == ":" && look(2).canonical == "block";
     }
 
     bool startsIgnoredDiagnostic() const {
@@ -776,7 +806,7 @@ private:
         return true;
     }
 
-    bool parseGenerateBody(GenerateStatement& generate) {
+    bool parseScopedBody(auto& scope, bool block = false) {
         bool declarations = false;
         while (word("signal") || word("constant") || word("type") || word("subtype") ||
                word("attribute") || word("function") || word("pure") || word("impure") || word("procedure")) {
@@ -784,48 +814,49 @@ private:
             if (word("function") || word("pure") || word("impure") || word("procedure")) {
                 auto function = parseFunction();
                 if (!function) return false;
-                generate.functions.push_back(std::move(*function));
+                scope.functions.push_back(std::move(*function));
             } else if (word("attribute")) {
                 if (!parseSynthesisAttribute()) return false;
             } else if (word("subtype")) {
                 auto subtype = parseSubtypeDeclaration();
                 if (!subtype) return false;
-                generate.subtypes.push_back(std::move(*subtype));
+                scope.subtypes.push_back(std::move(*subtype));
             } else if (acceptWord("signal")) {
                 auto signal = parseObjectDeclaration(true);
                 if (!signal) return false;
-                generate.signals.push_back(std::move(*signal));
+                scope.signals.push_back(std::move(*signal));
             } else if (acceptWord("constant")) {
                 auto constant = parseConstantDeclaration();
                 if (!constant) return false;
-                generate.constants.push_back(std::move(*constant));
+                scope.constants.push_back(std::move(*constant));
             } else {
                 advance();
                 if (look(2).text == "(") {
                     auto type = parseEnumerationTypeDeclaration();
                     if (!type) return false;
-                    generate.enumerationTypes.push_back(std::move(*type));
+                    scope.enumerationTypes.push_back(std::move(*type));
                 } else if (look(2).canonical == "record") {
                     auto record = parseRecordTypeDeclaration();
                     if (!record) return false;
-                    generate.recordTypes.push_back(std::move(*record));
+                    scope.recordTypes.push_back(std::move(*record));
                 } else {
                     auto array = parseArrayTypeDeclaration();
                     if (!array) return false;
-                    generate.arrayTypes.push_back(std::move(*array));
+                    scope.arrayTypes.push_back(std::move(*array));
                 }
             }
         }
         for (const auto declaration : {"subtype", "function", "procedure", "component", "attribute", "shared", "file", "alias", "use"}) {
             if (word(declaration)) {
-                error("generate-local " + std::string(declaration) + " declarations are not supported", current().span);
+                error(std::string(block ? "block-local " : "generate-local ") + declaration +
+                      " declarations are not supported", current().span);
                 return false;
             }
         }
-        if (declarations) {
+        if (block || declarations) {
             if (!expectWord("begin")) return false;
         } else acceptWord("begin");
-        while (!atEnd() && !word("end") && !word("elsif") && !word("else")) {
+        while (!atEnd() && !word("end") && (block || (!word("elsif") && !word("else")))) {
             std::optional<Name> processLabel;
             if (isNameToken() && look().text == ":" && look(2).canonical == "process") {
                 processLabel = parseName();
@@ -835,25 +866,59 @@ private:
                 if (!parseIgnoredDiagnostic()) return false;
                 continue;
             }
-            if (startsGenerate()) {
+            if (startsBlock()) {
+                auto child = parseBlock();
+                if (!child) return false;
+                scope.blocks.push_back(std::move(*child));
+            } else if (startsGenerate()) {
                 auto child = parseGenerate();
                 if (!child) return false;
-                generate.generates.push_back(std::move(*child));
+                scope.generates.push_back(std::move(*child));
             } else if (word("process")) {
                 auto process = parseClockedProcess(processLabel);
                 if (!process) return false;
-                generate.processes.push_back(std::move(*process));
+                scope.processes.push_back(std::move(*process));
+            } else if (auto call = parseConcurrentProcedureCall()) {
+                scope.processes.push_back(std::move(*call));
             } else if (isNameToken() && look().text == ":") {
                 auto instance = parseEntityInstantiation();
                 if (!instance) return false;
-                generate.instantiations.push_back(std::move(*instance));
+                scope.instantiations.push_back(std::move(*instance));
             } else {
                 auto assignment = parseAssignment(false, true);
                 if (!assignment) return false;
-                generate.assignments.push_back(std::move(*assignment));
+                scope.assignments.push_back(std::move(*assignment));
             }
         }
         return true;
+    }
+
+    std::optional<BlockStatement> parseBlock() {
+        BlockStatement block;
+        block.label = *parseName();
+        advance(); // Colon after the label.
+        advance(); // Block keyword.
+        if (symbol("(")) {
+            error("guarded block statements are not supported", current().span);
+            return std::nullopt;
+        }
+        acceptWord("is");
+        if (word("generic") || word("port")) {
+            error("block generic and port clauses are not supported", current().span);
+            return std::nullopt;
+        }
+        if (!parseScopedBody(block, true) || !expectWord("end") || !expectWord("block"))
+            return std::nullopt;
+        if (isNameToken()) {
+            auto closing = parseName();
+            if (nameKey(*closing) != nameKey(block.label)) {
+                error("block end name mismatch", closing->span);
+                return std::nullopt;
+            }
+        }
+        if (!expectSymbol(";")) return std::nullopt;
+        block.span = join(block.label.span, lexed_.tokens[index_ - 1].span);
+        return block;
     }
 
     std::optional<GenerateStatement> parseGenerate() {
@@ -875,7 +940,7 @@ private:
             generate.iterator = *iterator;
             generate.range = std::move(*range);
         }
-        if (!expectWord("generate") || !parseGenerateBody(generate)) return std::nullopt;
+        if (!expectWord("generate") || !parseScopedBody(generate)) return std::nullopt;
         if (generate.conditional) {
             while (word("elsif") || word("else")) {
                 const bool otherwise = acceptWord("else");
@@ -886,7 +951,7 @@ private:
                     branch.condition = parseExpression(0);
                     if (!branch.condition) return std::nullopt;
                 }
-                if (!expectWord("generate") || !parseGenerateBody(branch)) return std::nullopt;
+                if (!expectWord("generate") || !parseScopedBody(branch)) return std::nullopt;
                 generate.alternatives.push_back(std::move(branch));
                 if (otherwise) break;
             }
@@ -937,7 +1002,7 @@ private:
         ArchitectureBody architecture{
             std::move(*name), std::move(*entity), {}, {}, {}, {}, {}, start};
         while (word("signal") || word("type") || word("component") || word("constant") || word("subtype") || word("attribute") ||
-               word("function") || word("pure") || word("impure") || word("procedure") || word("alias")) {
+               word("function") || word("pure") || word("impure") || word("procedure") || word("alias") || word("shared")) {
             if (word("alias")) {
                 auto alias = parseAlias();
                 if (!alias) return std::nullopt;
@@ -965,6 +1030,11 @@ private:
                 if (!declaration)
                     return std::nullopt;
                 architecture.signals.push_back(std::move(*declaration));
+            } else if (acceptWord("shared")) {
+                if (!expectWord("variable")) return std::nullopt;
+                auto declaration = parseObjectDeclaration(true);
+                if (!declaration) return std::nullopt;
+                architecture.sharedVariables.push_back(std::move(*declaration));
             } else if (acceptWord("constant")) {
                 auto declaration = parseConstantDeclaration();
                 if (!declaration) return std::nullopt;
@@ -998,7 +1068,7 @@ private:
         // which language feature must be implemented before the design can be
         // lowered faithfully.
         for (const auto declaration : {
-                 "subtype", "variable", "shared", "file",
+                 "subtype", "variable", "file",
                  "alias", "attribute", "procedure",
                  "package", "use", "group", "disconnect", "configuration"}) {
             if (word(declaration)) {
@@ -1025,10 +1095,17 @@ private:
                 if (!parseIgnoredDiagnostic()) return std::nullopt;
                 continue;
             }
-            if (startsGenerate()) {
+            if (startsBlock()) {
+                auto block = parseBlock();
+                if (!block) return std::nullopt;
+                architecture.blocks.push_back(std::move(*block));
+            } else if (startsGenerate()) {
                 auto generate = parseGenerate();
                 if (!generate) return std::nullopt;
                 architecture.generates.push_back(std::move(*generate));
+            }
+            else if (auto call = parseConcurrentProcedureCall()) {
+                architecture.processes.push_back(std::move(*call));
             }
             else if (isNameToken() && look().text == ":") {
                 auto instantiation = parseEntityInstantiation();
@@ -1215,6 +1292,8 @@ private:
     struct ClockPredicate {
         std::optional<Name> eventSignal;
         std::optional<Name> levelSignal;
+        std::vector<std::unique_ptr<Expression>> eventSelectors;
+        std::vector<std::unique_ptr<Expression>> levelSelectors;
         std::string level;
         ClockEdgeForm form = ClockEdgeForm::EventAndLevel;
     };
@@ -1230,16 +1309,19 @@ private:
             if (!falling) advance();
             if (!expectSymbol("(")) return std::nullopt;
             predicate.eventSignal = parseName();
-            if (!predicate.eventSignal || !expectSymbol(")")) return std::nullopt;
+            if (!predicate.eventSignal || !parseNameSelectors(predicate.eventSelectors) ||
+                !expectSymbol(")")) return std::nullopt;
             predicate.levelSignal = predicate.eventSignal;
             predicate.level = falling ? "'0'" : "'1'";
             predicate.form = falling ? ClockEdgeForm::FallingEdgeCall : ClockEdgeForm::RisingEdgeCall;
         } else {
             auto signal = parseName();
-            if (!signal) return std::nullopt;
+            std::vector<std::unique_ptr<Expression>> selectors;
+            if (!signal || !parseNameSelectors(selectors)) return std::nullopt;
             if (acceptSymbol("'")) {
                 if (!expectWord("event")) return std::nullopt;
                 predicate.eventSignal = std::move(signal);
+                predicate.eventSelectors = std::move(selectors);
             } else {
                 if (!expectSymbol("=")) return std::nullopt;
                 const auto token = current();
@@ -1249,6 +1331,7 @@ private:
                 }
                 advance();
                 predicate.levelSignal = std::move(signal);
+                predicate.levelSelectors = std::move(selectors);
                 predicate.level = token.text;
             }
         }
@@ -1262,9 +1345,13 @@ private:
                 error("expected one clock event and one clock level", current().span);
                 return std::nullopt;
             }
-            if (right->eventSignal) predicate.eventSignal = std::move(right->eventSignal);
+            if (right->eventSignal) {
+                predicate.eventSignal = std::move(right->eventSignal);
+                predicate.eventSelectors = std::move(right->eventSelectors);
+            }
             if (right->levelSignal) {
                 predicate.levelSignal = std::move(right->levelSignal);
+                predicate.levelSelectors = std::move(right->levelSelectors);
                 predicate.level = std::move(right->level);
             }
         }
@@ -1280,6 +1367,8 @@ private:
         }
         process.eventSignal = std::move(*predicate->eventSignal);
         process.levelSignal = std::move(*predicate->levelSignal);
+        process.eventSelectors = std::move(predicate->eventSelectors);
+        process.levelSelectors = std::move(predicate->levelSelectors);
         process.level = std::move(predicate->level);
         process.edgeForm = predicate->form;
         if (acceptWord("and")) {
@@ -1302,6 +1391,17 @@ private:
         return expectSymbol(";");
     }
 
+    bool parseSensitivityList(ClockedProcess& process) {
+        do {
+            auto name = parseName();
+            if (!name) return false;
+            SensitivityEntry entry{std::move(*name), {}};
+            if (!parseNameSelectors(entry.selectors)) return false;
+            process.sensitivityList.push_back(std::move(entry));
+        } while (acceptSymbol(","));
+        return true;
+    }
+
     std::optional<ClockedProcess> parseClockedProcess(const std::optional<Name>& label) {
         // Keep edge-process diagnostics for malformed clock/reset idioms.
         for (auto i = index_ + 1; i < lexed_.tokens.size(); ++i) {
@@ -1322,18 +1422,7 @@ private:
         process.label = label;
         if (acceptSymbol("(")) {
             if (acceptWord("all")) process.allSensitivity = true;
-            else do {
-                auto name = parseName();
-                if (!name) return std::nullopt;
-                process.sensitivityList.push_back(std::move(*name));
-                std::vector<Name> fields;
-                while (acceptSymbol(".")) {
-                    auto field = parseName();
-                    if (!field) return std::nullopt;
-                    fields.push_back(std::move(*field));
-                }
-                process.sensitivityFields.push_back(std::move(fields));
-            } while (acceptSymbol(","));
+            else if (!parseSensitivityList(process)) return std::nullopt;
             if (!expectSymbol(")")) return std::nullopt;
         }
         acceptWord("is");
@@ -1397,26 +1486,42 @@ private:
         result_.diagnostics.resize(savedDiagnostics);
         const auto start = advance().span;
         ClockedProcess process;
-        if (!expectSymbol("(")) return std::nullopt;
-        do {
-            auto name = parseName();
-            if (!name) return std::nullopt;
-            process.sensitivityList.push_back(std::move(*name));
-            std::vector<Name> fields;
-            while (acceptSymbol(".")) {
-                auto field = parseName();
-                if (!field) return std::nullopt;
-                fields.push_back(std::move(*field));
-            }
-            process.sensitivityFields.push_back(std::move(fields));
-        } while (acceptSymbol(","));
-        if (!expectSymbol(")")) return std::nullopt;
+        if (!expectSymbol("(") || !parseSensitivityList(process) || !expectSymbol(")"))
+            return std::nullopt;
         acceptWord("is");
         if (!parseProcessDeclarations(process)) return std::nullopt;
         if (!expectWord("begin") || !expectWord("if")) return std::nullopt;
         const auto guardIndex = index_;
         const auto guardDiagnostics = result_.diagnostics.size();
-        if (!parseClockGuard(process)) {
+        auto firstEdge = parseClockPredicate();
+        if (firstEdge && firstEdge->eventSignal && acceptWord("or")) {
+            const auto addEdge = [&](ClockPredicate& edge) {
+                if (edge.form != ClockEdgeForm::EventAndLevel ||
+                    !edge.eventSignal || !edge.levelSignal ||
+                    !edge.eventSelectors.empty() || !edge.levelSelectors.empty() ||
+                    nameKey(*edge.eventSignal) != nameKey(*edge.levelSignal) ||
+                    (edge.level != "'0'" && edge.level != "'1'")) {
+                    error("sampled set/reset requires matching 'event and level predicates", current().span);
+                    return false;
+                }
+                process.sampledEdges.push_back({std::move(*edge.eventSignal), std::move(edge.level)});
+                return true;
+            };
+            if (!addEdge(*firstEdge)) return std::nullopt;
+            do {
+                auto edge = parseClockPredicate();
+                if (!edge || !addEdge(*edge)) return std::nullopt;
+            } while (acceptWord("or"));
+            if (process.sampledEdges.size() != 3) {
+                error("sampled set/reset requires exactly three edge predicates", current().span);
+                return std::nullopt;
+            }
+            if (!expectWord("then")) return std::nullopt;
+        } else {
+            index_ = guardIndex;
+            result_.diagnostics.resize(guardDiagnostics);
+        }
+        if (process.sampledEdges.empty() && !parseClockGuard(process)) {
             index_ = guardIndex;
             result_.diagnostics.resize(guardDiagnostics);
             auto reset = parseExpression(0);
@@ -1438,7 +1543,7 @@ private:
             if (!expectWord("then") || !parseStatements(process.resetStatements) ||
                 !expectWord("elsif") || !parseClockGuard(process)) return std::nullopt;
         }
-        process.sensitivity = process.sensitivityList.front();
+        process.sensitivity = process.sensitivityList.front().name;
         if (word("end")) {
             error("expected a statement inside the clock guard", current().span);
             return std::nullopt;
@@ -1464,6 +1569,48 @@ private:
         if (!parseProcessEnd(label))
             return std::nullopt;
         process.span = join(start, lexed_.tokens[index_ - 1].span);
+        return process;
+    }
+
+    std::optional<SequentialStatement> parseProcedureCall() {
+        const auto start = current().span;
+        const auto saved = index_;
+        const auto savedDiagnostics = result_.diagnostics.size();
+        auto call = parseExpression(0);
+        if (call && symbol(";") && (call->kind == Expression::Kind::Call ||
+                call->kind == Expression::Kind::Indexed || call->kind == Expression::Kind::Name)) {
+            advance();
+            SequentialStatement statement;
+            statement.kind = SequentialStatement::Kind::Call;
+            statement.procedureCall = std::move(call);
+            statement.span = join(start, lexed_.tokens[index_ - 1].span);
+            return statement;
+        }
+        index_ = saved;
+        result_.diagnostics.resize(savedDiagnostics);
+        return std::nullopt;
+    }
+
+    std::optional<ClockedProcess> parseConcurrentProcedureCall() {
+        if (!isNameToken() || word("process")) return std::nullopt;
+        const auto saved = index_;
+        const auto start = current().span;
+        ClockedProcess process;
+        if (look().text == ":") {
+            process.label = parseName();
+            advance();
+        }
+        auto call = parseProcedureCall();
+        if (!call) {
+            index_ = saved;
+            return std::nullopt;
+        }
+        process.span = join(start, call->span);
+        process.combinational = true;
+        // The implicit sensitivity set is resolved from the actuals during elaboration.
+        process.allSensitivity = true;
+        process.concurrentCall = true;
+        process.statements.push_back(std::move(*call));
         return process;
     }
 
@@ -1569,20 +1716,10 @@ private:
                 statement.returnValue = parseExpression(0);
                 if (!statement.returnValue || !expectSymbol(";")) return false;
             } else {
-                const auto saved = index_;
-                const auto savedDiagnostics = result_.diagnostics.size();
-                auto call = parseExpression(0);
-                if (call && symbol(";") && (call->kind == Expression::Kind::Call ||
-                    call->kind == Expression::Kind::Indexed || call->kind == Expression::Kind::Name)) {
-                    advance();
-                    statement.kind = SequentialStatement::Kind::Call;
-                    statement.procedureCall = std::move(call);
-                    statement.span = join(start, lexed_.tokens[index_ - 1].span);
-                    statements.push_back(std::move(statement));
+                if (auto call = parseProcedureCall()) {
+                    statements.push_back(std::move(*call));
                     continue;
                 }
-                index_ = saved;
-                result_.diagnostics.resize(savedDiagnostics);
                 auto assignment = parseAssignment(true, false, true);
                 if (!assignment) return false;
                 auto* tail = assignment->value.get();
@@ -1631,7 +1768,8 @@ private:
         if (!expectWord("begin") || !expectWord("if"))
             return std::nullopt;
         ClockedProcess process;
-        if (!parseClockGuard(process) || process.clockEnable) return std::nullopt;
+        if (!parseClockGuard(process) || process.clockEnable ||
+            !process.eventSelectors.empty() || !process.levelSelectors.empty()) return std::nullopt;
         std::optional<Name> controlSignal;
         std::string controlLevel;
         if (acceptWord("if")) {
@@ -1779,6 +1917,27 @@ private:
         return value;
     }
 
+    bool parseNameSelectors(std::vector<std::unique_ptr<Expression>>& selectors) {
+        while (symbol(".") || symbol("(")) {
+            if (acceptSymbol(".")) {
+                auto field = parseName();
+                if (!field) return false;
+                auto selected = std::make_unique<Expression>();
+                selected->kind = Expression::Kind::Selected;
+                selected->text = field->spelling;
+                selected->canonical = field->canonical;
+                selected->span = field->span;
+                selectors.push_back(std::move(selected));
+                continue;
+            }
+            advance();
+            auto index = parseIndex();
+            if (!index || !expectSymbol(")")) return false;
+            selectors.push_back(std::move(index));
+        }
+        return true;
+    }
+
     std::optional<Assignment> parseAssignment(bool sequential = false, bool selectedAllowed = false,
                                                bool allowOmittedElse = false) {
         const auto start = current().span;
@@ -1788,26 +1947,9 @@ private:
             if (!selector || !expectWord("select")) return std::nullopt;
         }
         auto target = parseName();
-        if (!target)
-            return std::nullopt;
+        if (!target) return std::nullopt;
         std::vector<std::unique_ptr<Expression>> indices;
-        while (symbol(".") || symbol("(")) {
-            if (acceptSymbol(".")) {
-                auto field = parseName();
-                if (!field) return std::nullopt;
-                auto selected = std::make_unique<Expression>();
-                selected->kind = Expression::Kind::Selected;
-                selected->text = field->spelling;
-                selected->canonical = field->canonical;
-                selected->span = field->span;
-                indices.push_back(std::move(selected));
-                continue;
-            }
-            advance();
-            auto index = parseIndex();
-            if (!index || !expectSymbol(")")) return std::nullopt;
-            indices.push_back(std::move(index));
-        }
+        if (!parseNameSelectors(indices)) return std::nullopt;
         const auto kind = sequential && acceptSymbol(":=")
             ? AssignmentKind::Variable : AssignmentKind::Signal;
         if (kind == AssignmentKind::Signal && !expectSymbol("<="))

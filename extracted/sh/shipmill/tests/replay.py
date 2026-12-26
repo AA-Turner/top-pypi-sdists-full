@@ -26,16 +26,23 @@ SUBS = re.compile(r"repos/[^/]+/[^/]+/issues/(\d+)/sub_issues")
 COMMENT = re.compile(r"repos/([^/]+/[^/]+)/issues/comments/(\d+)")
 REVIEWS = re.compile(r"repos/([^/]+/[^/]+)/pulls/(\d+)/reviews(?:\?.*)?")
 PULLS = re.compile(r"repos/([^/]+/[^/]+)/pulls\?(.*)")
-ITEM = re.compile(r"repos/([^/]+/[^/]+)/issues/(\d+)")
+PULL = re.compile(r"repos/([^/]+/[^/]+)/pulls/(\d+)")
+ITEM = re.compile(r"repos/([^/]+/[^/]+)/(?:issues|pulls)/(\d+)")
 CALL = re.compile(r"\n[^\n]*\n<!-- shipmill:call [^\n]*-->\s*\Z")
 NEW_ID = 9_000_000_000
+REPO_LABELS = re.compile(r"repos/([^/]+/[^/]+)/labels(?:\?.*)?")
+_NONE: dict[str, Any] = {"issue": {}}
 LABELS = re.compile(r"repos/([^/]+/[^/]+)/issues/(\d+)/labels(?:/([^/]+))?")
 REPO = re.compile(r"repos/([^/]+/[^/]+)")
 ASKED = re.compile(
     r"(?:(\w+): )?repository\(owner: \$(\w+), name: \$(\w+)\)\s*\{[^(]*?issueOrPullRequest\(number: \$(\w+)\)"
 )
 MUTATION = re.compile(r"(add|remove)(BlockedBy|SubIssue)\(input: \{issueId: \$(\w+), \w+: \$(\w+)\}")
+STATE = re.compile(r"(i\d+): issueOrPullRequest\(number: (\d+)\) \{ \.\.\. on Issue \{ state \}")
+COUNTED = "rateLimit { cost } }"  # how a pool command's query ends, which counts what it costs
 OBJECT = re.compile(r'(c\d+): object\(oid: "([0-9a-f]{40})"\)')
+TYPED = ("comment", "create", "new", "close", "reopen", "review")
+"""The words of `gh issue` and `gh pr` whose writes are kept as typed"""
 
 
 class Unrecorded(AssertionError):
@@ -45,18 +52,21 @@ class Unrecorded(AssertionError):
 class Replay:
     """state holds the recording and grows with the writes: `viewer`, `repo`, `items` by number
     (`{"issue": ..., "comments": [...]}`), a pull request's `reviews` by its number, `refs` by name and
-    `commits` by sha, `reads` by the arguments joined, `labels`, the repo's own, `writes`, `calls` and
-    `unknown`. An item's `subs` are its sub-issues as REST gives them, and `edited` its body's last edit.
+    `commits` by sha, `reads` by the arguments joined, `labels`, the repo's own, the numbers `closed`,
+    `writes`, `calls` and `unknown`. An item's `subs` are its sub-issues as REST gives them, and `edited` its
+    body's last edit.
     An item of another repo is keyed `owner/name#N`; `private` names the private repos. `blocked_by` and
     `children` hold pairs of references: the item that waits and the one it waits on, a parent and its
-    sub-issue. `refused` is GitHub's error for a relation by its mutation's name, such as `addBlockedBy`.
+    sub-issue; `linked` is who made a wait, by its two references joined with a space. `refused` is
+    GitHub's error for a relation by its mutation's name, such as `addBlockedBy`.
+    A pull request's `pull_request` holds its `head` and `base`, and a `sha` where `pulls/<n>` answers.
     `fail` breaks a write by its place, from 0: `{"0": {"stderr": ..., "landed": bool}}`"""
 
     def __init__(self, state: dict[str, Any]) -> None:
         self.state = state
-        for name in ("items", "reviews", "refs", "commits", "reads", "fail", "refused"):
+        for name in ("items", "reviews", "refs", "commits", "reads", "fail", "refused", "linked"):
             state.setdefault(name, {})
-        for name in ("writes", "calls", "unknown", "labels", "private", "blocked_by", "children"):
+        for name in ("closed", "writes", "calls", "unknown", "labels", "private", "blocked_by", "children"):
             state.setdefault(name, [])
 
     @classmethod
@@ -90,20 +100,38 @@ class Replay:
         if words[:1] == ["api"]:
             code, out, err = self._api([w for w in words if w != "--include"], stdin)
             return code, ("HTTP/2.0 200 OK\r\n\r\n" + out if "--include" in words and code == 0 else out), err
-        if words[:1] in (["issue"], ["pr"]) and words[1:2] == ["edit"]:
+        if (
+            words[:1] in (["issue"], ["pr"])
+            and words[1:2] == ["edit"]
+            and (self.state.get("typed") or not _filed(words))
+        ):
             return self._edit(words)
+        if self.state.get("typed") and words[:1] in (["issue"], ["pr"]) and words[1:2] and words[1] in TYPED:
+            return self._typed(words, stdin)
         if words[:2] == ["issue", "close"] and words[3:] == ["-R", self.state["repo"], "--reason", "not planned"]:
             route = f"repos/{self.state['repo']}/issues/{words[2]}"
             fields = {"state": "closed", "state_reason": "not_planned"}
             return self._api(
                 ["api", "-X", "PATCH", route, *(w for f in fields.items() for w in ("-f", "=".join(f)))], None
             )
-        if words[:4] == ["issue", "create", "-R", self.state["repo"]]:  # a release before 0.411.0 files so
+        filing = words[:4] == ["issue", "create", "-R", self.state["repo"]]
+        if filing and "--body" in words:  # a release before 0.411.0 files so
             flags = list(zip(words[4::2], words[5::2], strict=True))
             named = [value for flag, value in flags if flag == "--label"]
             filed = {"title": dict(flags)["--title"], "body": dict(flags)["--body"], "labels": named}
             code, out, err = self._api(["api", f"repos/{self.state['repo']}/issues", "--input", "-"], json.dumps(filed))
             return code, json.loads(out)["html_url"] + "\n" if code == 0 else "", err
+        if words[:2] == ["issue", "comment"] and words[3:4] == ["-R"] and words[5:6] == ["--body"]:
+            route = f"repos/{words[4]}/issues/{words[2]}/comments"
+            said = json.dumps({"body": words[6]})
+            return self._api(["api", "-X", "POST", route, "--input", "-", "--jq", ".html_url"], said)
+        if words[:2] == ["issue", "reopen"] and words[3:] == ["-R", self.state["repo"]]:
+            route = f"repos/{self.state['repo']}/issues/{words[2]}"
+            return self._api(["api", "-X", "PATCH", route, "-f", "state=open"], None)
+        if words[:2] in (["issue", "create"], ["issue", "comment"]) or (
+            words[:2] == ["issue", "edit"] and _filed(words)
+        ):
+            return self._told(words)
         if words[:2] == ["label", "create"]:
             return self._write("LABEL", words[2], {}, lambda: self.state["labels"].append(words[2]), "")
         if words[:2] == ["pr", "create"]:
@@ -122,6 +150,10 @@ class Replay:
         route = route.replace("{owner}/{repo}", self.state["repo"])
         if route == "graphql" and (found := MUTATION.search(str(fields.get("query")))):
             return self._relate(found[1], found[2], fields[found[3]], fields[found[4]])
+        if route == "graphql" and str(fields.get("query")).rstrip().endswith(COUNTED):
+            return 0, json.dumps({"data": self._pool(fields) | {"rateLimit": {"cost": 1}}}), ""
+        if route == "graphql" and "BLOCKED_BY_ADDED_EVENT" in str(fields.get("query")):
+            return 0, json.dumps({"data": {"repository": {"issue": self._links(fields)}}}), ""
         if route == "graphql" and "node(id: $id)" in str(fields.get("query")):
             return 0, json.dumps({"data": {"node": self.node(fields["id"].removeprefix("I_"))}}), ""
         credit = "fragment filed" in str(fields.get("query"))  # the credit's, which a case records itself
@@ -135,6 +167,10 @@ class Replay:
             limit = {"cost": 1, "limit": 5000, "remaining": 4999, "used": 1, "resetAt": NOW}
             return 0, _jq({"data": {"rateLimit": limit}}, jq), ""
         query = str(fields.get("query"))
+        if route == "graphql" and (asked := STATE.findall(query)):
+            closed = self.state["closed"]
+            states = {alias: {"state": "CLOSED" if int(n) in closed else "OPEN"} for alias, n in asked}
+            return 0, _jq({"data": {"repository": states}}, jq), ""
         if route == "graphql" and "issueOrPullRequest" in query and not credit:
             item = self._item(str(fields["number"]))
             if item is not None and f"{fields['owner']}/{fields['name']}" == self.state["repo"]:
@@ -142,7 +178,7 @@ class Replay:
         if route == "graphql" and "lastEditedAt" in str(fields.get("query")):
             edited = (self._item(str(fields["number"])) or {}).get("edited")
             return 0, _jq({"data": {"repository": {"issue": {"lastEditedAt": edited}}}}, jq), ""
-        if route == f"repos/{self.state['repo']}/labels" and method == "GET":
+        if REPO_LABELS.fullmatch(route) and method == "GET":
             return 0, _jq([{"name": name} for name in self.state["labels"]], jq), ""
         if (found := SUBS.fullmatch(route)) and method == "GET":
             return 0, _jq((self._item(found[1]) or {}).get("subs", []), jq), ""
@@ -187,18 +223,30 @@ class Replay:
                 return self._write(method, route, fields, lambda: held.remove(one), "")
         elif (found := PULLS.fullmatch(route)) and method == "GET":
             wanted = dict(parse_qsl(found[2]))
-            return 0, _jq(self._pulls(wanted["head"].partition(":")[2], wanted["base"]), jq), ""
-        elif found := ITEM.fullmatch(route):
+            head, state = wanted["head"].partition(":")[2], wanted.get("state", "open")
+            return 0, _jq(self._pulls(head, wanted.get("base"), state), jq), ""
+        elif (found := PULL.fullmatch(route)) and "sha" in (self._item(found[2], found[1]) or _NONE)["issue"].get(
+            "pull_request", {}
+        ):
+            pull = self._item(found[2], found[1])["issue"]  # type: ignore[index]
+            ends = {"head": {"sha": pull["pull_request"]["sha"]}, "base": {"ref": pull["pull_request"]["base"]}}
+            if method == "GET":
+                return 0, _jq({**pull, **ends}, jq), ""
+            return self._write(method, route, fields, lambda: pull.update(fields), "")
+        elif (found := ITEM.fullmatch(route)) and ("/issues/" in route or self.state.get("typed")):
             item = self._item(found[2], found[1])
             if item is not None and method == "GET":
                 return 0, _jq(item["issue"], jq), ""
             if item is not None and method == "PATCH":
-                after = {**item["issue"], **fields, "closed_at": NOW, "closed_by": {"login": self.state["viewer"]}}
+                ended: dict[str, Any] = {"closed_at": NOW, "closed_by": {"login": self.state["viewer"]}}
+                if fields.get("state") == "open":
+                    ended = {"closed_at": None}
+                after = {**item["issue"], **fields, **ended}
                 return self._write(method, route, fields, lambda: item["issue"].update(after), _jq(after, jq))
         elif route.startswith(f"repos/{self.state['repo']}/issues?state=open&") and method == "GET":
             whose = unquote(route.partition("&creator=")[2])
             every = [item["issue"] for key, item in self.state["items"].items() if key.isdigit()]
-            return 0, _jq([i for i in every if i["state"] == "open" and i["user"]["login"] == whose], jq), ""
+            return 0, _jq([i for i in every if i["state"] == "open" and whose in ("", i["user"]["login"])], jq), ""
         elif route == f"repos/{self.state['repo']}/issues" and method == "POST":
             number = max((int(key) for key in self.state["items"] if key.isdigit()), default=0) + 1
             filed = self._issue(number, fields)
@@ -207,6 +255,65 @@ class Replay:
                 method, route, fields, lambda: self.state["items"].update({str(number): new}), _jq(filed, jq)
             )
         return self._recorded(words)
+
+    def _told(self, words: list[str]) -> tuple[int, str, str]:
+        """`gh issue create`, `edit` and `comment` with a body, kept as the REST write each stands for"""
+        flags = dict(pairwise(words))
+        text = Path(flags["--body-file"]).read_text(encoding="utf-8") if "--body-file" in flags else flags["--body"]
+        where = f"repos/{self.state['repo']}/issues"
+        if words[1] == "create":
+            fields = ["title=" + flags["--title"], "body=" + text]
+            code, out, err = self._api(["api", where, *(w for f in fields for w in ("-f", f))], None)
+            if code == 0:
+                filed = self.state["items"][str(json.loads(out)["number"])]["issue"]
+                filed["labels"] = [{"name": flags["--label"]}]
+                self.writes[-1]["body"]["labels"] = [flags["--label"]]
+            return code, json.loads(out)["html_url"] + "\n" if code == 0 else "", err
+        if words[1] == "comment":
+            code, out, err = self._api(["api", f"{where}/{words[2]}/comments", "-f", f"body={text}"], None)
+            return code, json.loads(out)["html_url"] + "\n" if code == 0 else "", err
+        code, _, err = self._api(["api", "-X", "PATCH", f"{where}/{words[2]}", "-f", f"body={text}"], None)
+        return code, "", err
+
+    def _pool(self, fields: Mapping[str, Any]) -> dict[str, Any]:
+        """The queries of the pool commands: the record with its comments, the list, or every item in full"""
+        query, repo = str(fields["query"]), f"{fields['owner']}/{fields['name']}"
+        nodes: dict[bool, list[dict[str, Any]]] = {True: [], False: []}
+        closed: list[dict[str, Any]] = []
+        for key, found in self.state["items"].items():
+            issue = found["issue"]
+            if key != str(issue["number"]) or repo != self.state["repo"]:
+                continue
+            node = self.node(f"{repo}#{key}") | {"updatedAt": issue.get("updated_at") or issue["created_at"]}
+            for said in node["comments"]["nodes"]:
+                said["editor"] = None
+            node |= {"editor": None, "headRefOid": "a" * 40, "commits": _page([]), "closingIssuesReferences": _page([])}
+            for blocker in node["blockedBy"]["nodes"]:
+                blocker["closedAt"] = None
+            (nodes["pull_request" in issue] if issue["state"] == "open" else closed).append(node)
+        if "viewer { login }" in query:
+            login = self.state["viewer"]
+            records = {"issues": nodes[False], "closed": closed}
+            named = {
+                name: _page([n for n in found if "shipmill-pool-review" in [x["name"] for x in n["labels"]["nodes"]]])
+                for name, found in records.items()
+            }
+            return {"viewer": {"login": login}, "repository": named}
+        if "closingIssuesReferences" in query:
+            return {"repository": {"pullRequests": _page(nodes[True])}}
+        return {"repository": {"issues": _page(nodes[False]), "pulls": _page(nodes[True])}}
+
+    def _links(self, fields: Mapping[str, Any]) -> dict[str, Any]:
+        """Who made each wait of an issue, as its timeline names them"""
+        repo = f"{fields['owner']}/{fields['name']}"
+        events = [
+            {"actor": {"login": by.removesuffix("[bot]"), "__typename": "Bot" if by.endswith("[bot]") else "User"}}
+            | {"blockingIssue": self._end(blocker)}
+            for pair, by in self.state["linked"].items()
+            for item, blocker in [pair.split(" ")]
+            if item == f"{repo}#{fields['number']}"
+        ]
+        return {"timelineItems": {"nodes": events}}
 
     def _asked(self, asked: list[tuple[str, str]]) -> tuple[int, str, str]:
         """Items by GraphQL, each under its alias; a missing one is GitHub's NOT_FOUND"""
@@ -282,7 +389,15 @@ class Replay:
         if name in self.state["refused"]:
             error = self.state["refused"][name]
             return 1, json.dumps({"data": {name: None}, "errors": [error]}), f"gh: {error['message']}"
-        land = (lambda: held.append(pair)) if verb == "add" else (lambda: held.remove(pair))
+
+        def land() -> None:
+            if verb == "remove":
+                held.remove(pair)
+                return
+            held.append(pair)
+            if kind == "BlockedBy":
+                self.state["linked"][" ".join(pair)] = self.state["viewer"]
+
         done = json.dumps({"data": {name: {"issue": {"id": one}}}})
         return self._write("RELATE", name, {"issue": pair[0], "other": pair[1]}, land, done)
 
@@ -322,10 +437,15 @@ class Replay:
         return 0, json.dumps({"data": {"repository": found or {"id": "R_1"}}}), ""
 
     def _edit(self, words: list[str]) -> tuple[int, str, str]:
-        """`gh issue|pr edit <n>` with labels, the one form an operation writes"""
+        """`gh issue|pr edit <n>` with labels, or a pull request's body, kept as the route that sets it"""
         item = self._item(words[2])
-        flags = dict(zip(words[3::2], words[4::2], strict=True))
+        flags = dict(zip(words[3::2], words[4::2], strict=False))
         target = flags.pop("-R", None)
+        if item is not None and target is None:
+            return self._typed(words, None)
+        if words[0] == "pr" and set(flags) == {"--body"}:
+            fields = json.dumps({"body": flags["--body"]})
+            return self._api(["api", f"repos/{target}/pulls/{words[2]}", "-X", "PATCH", "--input", "-"], fields)
         if item is None or target != self.state["repo"] or not set(flags) <= {"--add-label", "--remove-label"}:
             return self._recorded(words)
         labels = item["issue"]["labels"]
@@ -336,10 +456,11 @@ class Replay:
 
         return self._write("EDIT", f"{words[0]} {words[2]}", flags, land, "")
 
-    def _pulls(self, head: str, base: str) -> list[dict[str, Any]]:
-        """The open pull requests of a head and a base, as the pulls route gives them"""
+    def _pulls(self, head: str, base: str | None, state: str = "open") -> list[dict[str, Any]]:
+        """The pull requests of a head and a base, any base when None, as the pulls route gives them"""
         every = [item["issue"] for item in self.state["items"].values() if "pull_request" in item["issue"]]
-        return [p for p in every if p["state"] == "open" and p["pull_request"] == {"head": head, "base": base}]
+        ends = [(p, p["pull_request"]) for p in every if p["state"] == state]
+        return [p for p, at in ends if at.get("head") == head and base in (None, at.get("base"))]
 
     def _pull(self, words: list[str], stdin: str | None) -> tuple[int, str, str]:
         """`gh pr create`, its body in the call, in a file or on stdin; the write is kept as what it opens"""
@@ -366,6 +487,15 @@ class Replay:
             return 1, "", f'a pull request for branch "{given["head"]}" into branch "{given["base"]}" already exists'
         held = {str(number): {"issue": pull, "comments": []}}
         return self._write("CREATE", "pulls", given, lambda: self.state["items"].update(held), pull["html_url"] + "\n")
+
+    def _typed(self, words: list[str], stdin: str | None) -> tuple[int, str, str]:
+        """A write in gh's own words, kept as given, with what gh fed it: a comment, a create, a close, a
+        reopen or a review. It answers with the URL gh prints; the item is left as it was"""
+        named = next((w for w in words[2:] if w.isdigit() or w.startswith("https://github.com/")), "")
+        number = named.rpartition("/")[2] or str(max(map(int, self.state["items"]), default=0) + 1)
+        page = f"https://github.com/{self.state['repo']}/issues/{number}"
+        out = f"{page}#issuecomment-{NEW_ID}\n" if words[1] == "comment" else f"{page}\n" if not named else ""
+        return self._write("GH", " ".join(words[:2]), {"words": words, "stdin": stdin}, lambda: None, out)
 
     def _write(self, method: str, target: str, body: Any, land: Any, out: str) -> tuple[int, str, str]:
         broken = self.state["fail"].pop(str(len(self.writes)), None)
@@ -428,6 +558,11 @@ class Replay:
 
     def save(self, folder: Path) -> None:
         (folder / "state.json").write_text(json.dumps(self.state, indent=1), encoding="utf-8")
+
+
+def _filed(words: Sequence[str]) -> bool:
+    """Whether a gh call carries a body"""
+    return "--body-file" in words or "--body" in words
 
 
 def _texts(item: Mapping[str, Any]) -> dict[str, Any]:
@@ -541,6 +676,8 @@ def _ref(ref: str, sha: str) -> dict[str, Any]:
 
 
 def _uncalled(value: Any) -> Any:
+    if isinstance(value, list):
+        return [_uncalled(one) for one in value]
     return CALL.sub("", value).rstrip() if isinstance(value, str) else value
 
 
@@ -557,7 +694,7 @@ def main(state: str, *args: str) -> int:
     """gh on `PATH`: one call answered, and the state written back"""
     path = Path(state)
     replay = Replay.of(path)
-    reads_stdin = any(pair in (("--input", "-"), ("--body-file", "-")) for pair in pairwise(args))
+    reads_stdin = any(arg == "-" or arg.endswith("=@-") for arg in args)
     code, out, err = replay.answer(args, sys.stdin.read() if reads_stdin else None)
     replay.save(path.parent)
     sys.stdout.write(out)

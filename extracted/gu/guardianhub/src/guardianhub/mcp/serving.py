@@ -66,6 +66,7 @@ class A2AHopGuard:
     ASGI middleware: refuses an A2A call that has gone more than A2A_MAX_HOPS agents deep (508 Loop
     Detected) and records the inbound hop/session for the request, so A2A calls made while serving it
     go out as hop + 1 (guardianhub.mcp.a2a_context). Calls without A2A headers (OpenClaw) pass as hop 0.
+    A peer's call runs for the tenant it names, as baggage: the tool has no other way to know whose work it is.
     """
 
     def __init__(self, app: Any):
@@ -75,7 +76,7 @@ class A2AHopGuard:
         if scope.get("type") != "http":
             return await self.app(scope, receive, send)
         from guardianhub.mcp.a2a_context import (HOP_HEADER, INBOUND_HOP, INBOUND_SESSION, SESSION_HEADER,
-                                                  max_hops, parse_hop)
+                                                  TENANT_HEADER, max_hops, parse_hop)
         headers = {k.decode("latin-1").lower(): v.decode("latin-1") for k, v in scope.get("headers") or []}
         hop = parse_hop(headers.get(HOP_HEADER))
         if hop > max_hops():
@@ -87,11 +88,17 @@ class A2AHopGuard:
             return
         hop_token = INBOUND_HOP.set(hop)
         session_token = INBOUND_SESSION.set(headers.get(SESSION_HEADER))
+        tenant, tenant_token = (headers.get(TENANT_HEADER) or "").strip(), None
+        if hop and tenant:
+            from opentelemetry import baggage, context
+            tenant_token = context.attach(baggage.set_baggage("tenant_id", tenant))
         try:
             return await self.app(scope, receive, send)
         finally:
             INBOUND_HOP.reset(hop_token)
             INBOUND_SESSION.reset(session_token)
+            if tenant_token is not None:
+                context.detach(tenant_token)
 
 
 class SingleResponseGuard:

@@ -322,8 +322,8 @@ pub(crate) struct SyncState {
     pub(crate) update_buffer: Vec<u8>,
     /// Flag to track if synchronized updates were explicitly disabled during a flush
     pub(crate) sync_update_explicitly_disabled: bool,
-    /// Progress through a sequence that ends the update, kept across reads
-    pub(crate) end_scan: SyncEndScan,
+    /// Progress through a begin or end marker, kept across reads
+    pub(crate) scan: SyncMarkerScan,
     /// When the first byte of the buffered update arrived
     pub(crate) buffering_since: Option<std::time::Instant>,
 }
@@ -331,13 +331,23 @@ pub(crate) struct SyncState {
 /// cap: Bytes of one synchronized update buffered before it is shown anyway.
 pub(crate) const MAX_SYNC_UPDATE_BYTES: usize = 2 * 1024 * 1024;
 
-/// cap: Age of a buffered synchronized update before the next read shows it.
+/// cap: Age at which a buffered synchronized update is shown anyway: by a PTY session's timer, otherwise on the next output.
 pub(crate) const MAX_SYNC_UPDATE_AGE: std::time::Duration = std::time::Duration::from_secs(1);
 
-/// Recognizes `CSI ? .. 2026 .. l` and RIS in a byte stream, one byte at a
-/// time, so a marker may arrive in any number of pieces.
+/// Where a synchronized update may start or end in a byte stream.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum SyncMarker {
+    /// `CSI ? .. 2026 .. h`
+    Begin,
+    /// `CSI ? .. 2026 .. l`, or RIS
+    End,
+}
+
+/// Recognizes [`SyncMarker`]s in a byte stream, so a marker may arrive in any
+/// number of pieces. It only says where to look: whether an update began is
+/// what the parser made of those bytes.
 #[derive(Default, Clone, Copy)]
-pub(crate) enum SyncEndScan {
+pub(crate) enum SyncMarkerScan {
     #[default]
     Ground,
     Escape,
@@ -349,20 +359,48 @@ pub(crate) enum SyncEndScan {
     },
 }
 
-impl SyncEndScan {
-    /// Advance by one byte; `true` when it completes a sequence that ends
-    /// synchronized updates.
-    pub(crate) fn step(&mut self, byte: u8) -> bool {
-        use SyncEndScan::{Bracket, Escape, Ground, Params};
-        let mut ended = false;
+impl SyncMarkerScan {
+    /// The offset just past the first byte of `data` completing a `wanted`
+    /// marker. Bytes up to there, or all of them, are consumed.
+    pub(crate) fn find(&mut self, data: &[u8], wanted: SyncMarker) -> Option<usize> {
+        let mut at = 0;
+        while at < data.len() {
+            if matches!(self, Self::Ground) {
+                at += match wanted {
+                    SyncMarker::End => memchr::memchr(0x1b, &data[at..])?,
+                    // This runs over all ordinary output, so it may not stop
+                    // at every ESC. A begin marker holds a `?`: only the ESC
+                    // before one matters, and the last of the slice, whose
+                    // sequence may continue in the next. Text without ESC
+                    // takes the one search.
+                    SyncMarker::Begin => {
+                        let first = memchr::memchr(0x1b, &data[at..])?;
+                        let tail = &data[at + first..];
+                        let end = memchr::memchr(b'?', tail).unwrap_or(tail.len());
+                        first + memchr::memrchr(0x1b, &tail[..end])?
+                    }
+                };
+            }
+            let marker = self.step(data[at]);
+            at += 1;
+            if marker == Some(wanted) {
+                return Some(at);
+            }
+        }
+        None
+    }
+
+    fn step(&mut self, byte: u8) -> Option<SyncMarker> {
+        use SyncMarkerScan::{Bracket, Escape, Ground, Params};
+        let mut marker = None;
         *self = match (*self, byte) {
             (_, 0x1b) => Escape,
             (_, 0x18 | 0x1a) => Ground,
-            // Other controls run without interrupting the sequence.
-            (state, 0x00..=0x1f | 0x7f) => state,
+            // vte runs or ignores these without leaving the sequence.
+            (state, 0x00..=0x1f | 0x7f..=0xff) => state,
             (Escape, b'[') => Bracket,
             (Escape, b'c') => {
-                ended = true;
+                marker = Some(SyncMarker::End);
                 Ground
             }
             (Bracket, b'?') => Params {
@@ -403,14 +441,20 @@ impl SyncEndScan {
                     },
                     _ => {
                         // `value` is already 0 inside a subparameter.
-                        ended = byte == b'l' && matches;
+                        if matches {
+                            marker = match byte {
+                                b'h' => Some(SyncMarker::Begin),
+                                b'l' => Some(SyncMarker::End),
+                                _ => None,
+                            };
+                        }
                         Ground
                     }
                 }
             }
             _ => Ground,
         };
-        ended
+        marker
     }
 }
 
@@ -546,6 +590,25 @@ impl HyperlinkState {
         self.ids_by_url.insert(url.to_string(), id);
         self.url_bytes += url.len();
         Some(id)
+    }
+
+    /// Replace the table with `links` from a snapshot, returning each of its
+    /// ids that survived mapped to the id it has now. The entries are file
+    /// input, so they go through the same caps as OSC 8, and take fresh ids.
+    pub(crate) fn replace(&mut self, links: Vec<(u32, String)>) -> HashMap<u32, NonZeroU32> {
+        self.retain(|_| false);
+        self.current_hyperlink_id = None;
+        let mut ids = HashMap::new();
+        for (old, url) in links {
+            if url.is_empty() {
+                continue;
+            }
+            let new = self.id_of(&url).or_else(|| self.insert(&url));
+            if let Some(new) = new.and_then(NonZeroU32::new) {
+                ids.insert(old, new);
+            }
+        }
+        ids
     }
 
     /// Drop every link `is_live` rejects.
@@ -1341,10 +1404,6 @@ impl Default for BellVolumeState {
 /// kept between passes instead of being reallocated.
 #[derive(Default)]
 pub(crate) struct ParseBuffers {
-    /// SEC-003: scratch buffer reused by the incremental OSC guard in
-    /// `Terminal::advance_parser` so guarded chunks (those containing ESC or
-    /// mid-OSC state) do not allocate per call.
-    pub(crate) osc_scratch: Vec<u8>,
     /// Printable ASCII the parser handed to `print` and that is not on the
     /// grid yet. It is written as one run (see `Terminal::flush_print_run`)
     /// before any other parser callback and before a parse pass returns, so
@@ -1544,5 +1603,74 @@ impl OutputBudgetState {
         bytes: usize,
     ) {
         events.push(TerminalEvent::OutputBudgetExceeded { store, bytes });
+    }
+}
+
+#[cfg(test)]
+mod sync_marker_scan_tests {
+    use super::{SyncMarker, SyncMarkerScan};
+
+    /// `find` without its shortcuts.
+    fn stepped(scan: &mut SyncMarkerScan, data: &[u8], wanted: SyncMarker) -> Option<usize> {
+        data.iter()
+            .position(|&byte| scan.step(byte) == Some(wanted))
+            .map(|at| at + 1)
+    }
+
+    #[test]
+    fn find_matches_stepping_every_byte() {
+        const PIECES: &[&[u8]] = &[
+            b"\x1b",
+            b"[",
+            b"?",
+            b"2026",
+            b";",
+            b":",
+            b"h",
+            b"l",
+            b"c",
+            b"]",
+            b"m",
+            b" ",
+            b"\n",
+            b"\x18",
+            b"\x7f",
+            b"\x80",
+            b"\x1b[",
+            b"\x1b[?2026h",
+            b"\x1b[?2026l",
+        ];
+        let mut seed = 0x9e37_79b9_7f4a_7c15u64;
+        let mut next = |n: usize| {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            (seed % n as u64) as usize
+        };
+        for _ in 0..200_000 {
+            let data: Vec<u8> = (0..next(12))
+                .flat_map(|_| PIECES[next(PIECES.len())].iter().copied())
+                .collect();
+            let wanted = [SyncMarker::Begin, SyncMarker::End][next(2)];
+            let (first, second) = data.split_at(next(data.len() + 1));
+            let (mut fast, mut slow) = (SyncMarkerScan::default(), SyncMarkerScan::default());
+            for chunk in [first, second] {
+                let found = fast.find(chunk, wanted);
+                assert_eq!(found, stepped(&mut slow, chunk, wanted), "{data:?}");
+                // Both stop at the same byte, so they stay comparable.
+                if found.is_some() {
+                    break;
+                }
+            }
+            // The state left behind shows in what completes it.
+            for tail in [&b"?2026h"[..], b"[?2026h", b"2026h", b"h", b"c"] {
+                let (mut a, mut b) = (fast, slow);
+                assert_eq!(
+                    a.find(tail, wanted),
+                    stepped(&mut b, tail, wanted),
+                    "{data:?}"
+                );
+            }
+        }
     }
 }

@@ -290,6 +290,10 @@ class PresetUnits:
                     robot["arms"] = self._arms(arm)
         elif preset == self.preset or (preset == "custom" and self.custom_from_export):
             robot, preset = {"preset": preset}, None
+        if self.trained and rtc is not None and rtc.strip().lower() not in ("off", "trained"):
+            raise cli.typer.BadParameter(
+                f"--rtc is off or trained for {self.label}, got {rtc!r}", param_hint="'--rtc'"
+            )
         if preset not in (None, self.preset) or camera or (
             hz is not None and not self.takes_rate(hz)) or (
             steps is not None or joint_unit is not None

@@ -10,7 +10,6 @@ import argparse
 import contextlib
 import datetime as dt
 import functools
-import importlib.metadata
 import json
 import os
 import sys
@@ -19,7 +18,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Self
 
-from shipmill import item_cache, ops, policy
+from shipmill import ops, policy
 from shipmill.commands import arguments
 from shipmill.domain import author as author_rules
 from shipmill.domain.errors import ShipmillError
@@ -36,10 +35,11 @@ from shipmill.domain.items.graph_filter import (
     view_waited_by,
     view_waits,
 )
+from shipmill.domain.items.item import ItemFacts
 from shipmill.domain.items.item_rules import RuleReads, TriageRules
 from shipmill.domain.items.repo_reads import Answer
 from shipmill.domain.items.source import AS_IS
-from shipmill.domain.items.state import Rules
+from shipmill.domain.items.state import Derivation, Rules
 from shipmill.domain.items.verdict import BaseHead
 from shipmill.domain.reference import ItemRef
 from shipmill.forge import gh_call, goal_reads
@@ -49,7 +49,9 @@ from shipmill.forge.permission import RepoPermission
 from shipmill.forge.reads import GitHubDirection, GitHubReads
 from shipmill.forge.repo_gh import RepoGh
 from shipmill.forge.repo_reads import Execute, GitHubRepoReads
-from shipmill.gitrepo import Git
+from shipmill.host import checkout
+from shipmill.host.git import Git
+from shipmill.host.installed import source_checkout
 from shipmill.ops.item_answer import (
     ItemStore,
     Limits,
@@ -63,6 +65,7 @@ from shipmill.ops.item_answer import (
     direction_of,
     goal_graph,
     held_of,
+    no_start,
 )
 from shipmill.policy.agents import CACHE_DAYS, RolesConfig
 from shipmill.policy.autonomy import Autonomy
@@ -72,12 +75,12 @@ from shipmill.policy.land_window import read as land_window
 from shipmill.policy.roles import GATE_MAINTAINER, resolve
 from shipmill.policy.table import CONFIG_PATH, Table, loads
 from shipmill.policy.triage_settings import TriageSettings
-from shipmill.store import checkout
-from shipmill.store.answers import ANSWER_AGE, KeptRepoReads
-from shipmill.store.cache import Mode, Reads
+from shipmill.store.answers import ANSWER_AGE, KeptRepoReads, StoredReads
+from shipmill.store.cache import Cache, Mode, Reads
 from shipmill.store.files import state_folder
 from shipmill.store.gate_records import gate_record
 from shipmill.store.gates import app_login, origin_repo
+from shipmill.store.plugin_pin import verdict_rules
 
 NAME = "items show"
 HELP = "say why an issue, a pull request or a goal is not done and who moves it, as its item graph (spec 158)"
@@ -168,9 +171,9 @@ class ReadSettings:
 type Login = Callable[[], str | None]
 type ReadsOf = Callable[[Path, Login], Reads]
 """The checkout, and the App's login once the rules are set with it (D-62), to GitHub's reads"""
-type RulesOf = Callable[[ReadSettings, Path, str, item_cache.Cache, bool], Rules]
+type RulesOf = Callable[[ReadSettings, Path, str, Cache, bool], Rules]
 """The settings, the checkout, the repo, the item cache and whether every read is live, to the rules"""
-type LoginOf = Callable[[ReadSettings, Path, str, item_cache.Cache, bool], str | None]
+type LoginOf = Callable[[ReadSettings, Path, str, Cache, bool], str | None]
 
 
 @dataclass(frozen=True, slots=True)
@@ -220,9 +223,19 @@ def no_permission(repo: str) -> author_rules.Permission:
 
 
 def start_of(rules: Rules) -> StartOf:
-    """Spec 161 section 1: the start record of an open issue by the rules the graph derives with;
-    rules of another kind give none, so no issue is a candidate"""
-    return rules.start if isinstance(rules, TriageRules) else lambda facts, known, now: None
+    """Spec 161 section 1: the start record of an open issue by the rules the graph derives with,
+    over one derivation whose repo contexts it reads once, kept as long as the graph's build
+    keeps what this gives it (#3192, #3430); rules of another kind give none, so no issue is a
+    candidate"""
+    if not isinstance(rules, TriageRules):
+        return no_start
+    triage = rules
+
+    def starts(derivation: Derivation) -> Callable[[ItemFacts], Mapping[str, object] | None]:
+        reader = triage.reader(derivation.known, derivation.now)
+        return lambda facts: triage.start(facts, derivation, reader)
+
+    return starts
 
 
 @dataclass(frozen=True, slots=True)
@@ -252,7 +265,7 @@ def app_login_of(host: Host) -> LoginOf:
     answers as the rules' other reads are, none kept when every read is live; read apart from the
     rules, so the list read the rules' hold read runs has its login before the rules are set"""
 
-    def login_of(settings: ReadSettings, top: Path, repo: str, cache: item_cache.Cache, fresh: bool) -> str | None:
+    def login_of(settings: ReadSettings, top: Path, repo: str, cache: Cache, fresh: bool) -> str | None:
         def bot_login(app_id: int, key: Path) -> str | None:
             live = GitHubRepoReads(app=lambda: host.app_login(app_id, key))
             try:
@@ -312,7 +325,7 @@ def triage_rules(
     none of them when every read is live (#2913); the direction is read in the checkout (#3096)"""
     login_of = login_of or app_login_of(host)
 
-    def rules_of(settings: ReadSettings, top: Path, repo: str, cache: item_cache.Cache, fresh: bool) -> Rules:
+    def rules_of(settings: ReadSettings, top: Path, repo: str, cache: Cache, fresh: bool) -> Rules:
         from shipmill.state.triage import LiveWork, roles_table
 
         max_age = LIVE if fresh else AS_IS
@@ -331,10 +344,11 @@ def triage_rules(
             land = Autonomy.PROPOSE if held and land is Autonomy.ACT else land
         answers = RuleReads(
             reads,
-            LiveWork(item_cache.StoredReads(cache, max_age, run=run).run),  # spec 165: accepted work's reads
+            LiveWork(StoredReads(cache, max_age).through(run)),  # spec 165: accepted work's reads
             lambda tag: STABLE_TAG.match(tag) is not None,
             (top / DIRECTION).is_file(),
             max_age,
+            checkout.TagDiffs(top),
         )
         return TriageRules(
             setup, answers, dt.timedelta(hours=settings.retry_hours), None if land is None else land.value
@@ -349,28 +363,28 @@ def rules_login(rules: Rules) -> str | None:
     return rules.setup.bot_login if isinstance(rules, TriageRules) else None
 
 
-def goal_horizons(cache: item_cache.Cache, fresh: bool, run: Runner, bot: str | None) -> tuple[Tagged, Reviewed]:
+def goal_horizons(cache: Cache, fresh: bool, run: Runner, bot: str | None) -> tuple[Tagged, Reviewed]:
     """S-161 section 8: whether a release horizon is tagged, and whether the App's goal review
     names a goal and horizon, through product intake's own queries, their answers served from the
     cache as they are (D-211), none under --fresh"""
-    stored = item_cache.StoredReads(cache, LIVE if fresh else AS_IS, run=run)
+    asked = StoredReads(cache, LIVE if fresh else AS_IS).through(run)
 
     def tagged(repo: str, release: str) -> bool:
-        return release in goal_reads.release_tagged(repo, [release], stored.run)
+        return release in goal_reads.release_tagged(repo, [release], asked)
 
     def reviewed(repo: str, goal: str, horizon: str) -> bool:
-        return (goal, horizon) in goal_reads.reviewed(repo, bot, stored.run)
+        return (goal, horizon) in goal_reads.reviewed(repo, bot, asked)
 
     return tagged, reviewed
 
 
 def verdict_inputs(
     top: Path,
-    cache: item_cache.Cache,
+    cache: Cache,
     bot: str | None,
     own: bool,
     graphql: GraphQL,
-    source: Callable[[], bool] = item_cache.source_checkout,
+    source: Callable[[], bool] = source_checkout,
 ) -> VerdictInputs:
     """Spec 159, section 5: what a pull request's key is built from beyond its facts, as
     `pr_gate.py` builds its own: the cache as the store (none from a source checkout, S-159-3),
@@ -405,21 +419,10 @@ def verdict_inputs(
         where = f"{CONFIG_PATH} at {at[:7]}"
         return None if text is None else land_window(Table(loads(text, where), where))
 
-    named = shipmill_rules()
+    named = verdict_rules()
     words = () if bot is None else ("--bot-login", bot)
     store = None if named is None or source() else cache
     return VerdictInputs(store, base, commit, named or ("unnamed",), words, window)
-
-
-def shipmill_rules() -> tuple[str, ...] | None:
-    """The rules a verdict was judged by, as `pr_gate.py` names them: this shipmill's version and
-    the CLI the plugin pins; None when either can't be told"""
-    from shipmill.plugin_pin import shipmill_cli
-
-    try:
-        return f"shipmill {importlib.metadata.version('shipmill')}", " ".join(shipmill_cli(None))
-    except importlib.metadata.PackageNotFoundError, SystemExit, OSError, ValueError:  # SystemExit: the pin's refusal
-        return None
 
 
 @dataclass(frozen=True, slots=True)
@@ -427,7 +430,7 @@ class Opened:
     """The checkout's item cache opened for a repo's items, the rules set, and whether the repo is
     the checkout's own, whose gate keeps its record in the state folder"""
 
-    cache: item_cache.Cache
+    cache: Cache
     rules: Rules
     folder: Path
     own: bool
@@ -456,7 +459,7 @@ def opened(reading: Sources, settings: ReadSettings, top: Path, ref: ItemRef, fr
             raise ShipmillError(f"{ref} was read before its rules were set")
         return reading.login_of(settings, top, ref.repo, cache, fresh)
 
-    cache = item_cache.Cache(folder, reading.reads(top, bot_login), reading.clock, login=bot_login)  # S-158-31
+    cache = Cache(folder, reading.reads(top, bot_login), reading.clock, login=bot_login)  # S-158-31
     try:
         if cache.mode is Mode.NONE:  # spec 158 section 8: nothing to read from or write to
             raise ShipmillError(f"{ref} can't be read: the item cache can't open: {cache.why}")

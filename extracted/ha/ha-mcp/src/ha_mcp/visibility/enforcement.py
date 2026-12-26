@@ -66,8 +66,9 @@ from ha_mcp._vendor.fastmcp.server.middleware.middleware import (
 
 from ..errors import ErrorCode, create_entity_not_found_error, create_error_response
 from ..renamed_tools import current_tool_name
-from ..strict_bps import STRICT_BPS_GATED_TOOLS
+from ..strict_bps import BPS_CONTENT_TOOLS
 from ..tool_dispatch import CALL_PROXY_META_TOOLS, coerce_proxy_arguments
+from ..tools.component_devices import device_list_rows
 from ..tools.helpers import raise_tool_error
 from . import resolver
 from .hidden_matcher import (
@@ -86,9 +87,6 @@ from .identifier_aliases import (
 from .model import VisibilityConfig
 from .resolver import (
     VisibilityDataUnavailable,
-    config_has_active_hide_dimensions,
-    config_needs_device_registry,
-    core_device_list_reply,
     load_hidden_set,
 )
 from .result_payloads import result_payloads, serialize_error, serialize_result
@@ -455,8 +453,8 @@ def _config_cache_key(config: VisibilityConfig) -> str:
 
 
 def _enforce_active(config: VisibilityConfig) -> bool:
-    """Whether enforce mode is on and the config hides something."""
-    return config.enforce and config_has_active_hide_dimensions(config)
+    """Whether enforce mode is on and the config may hide something."""
+    return config.enforce and config.may_hide
 
 
 _last_good_config: VisibilityConfig | None = None
@@ -701,13 +699,13 @@ class VisibilityOutboundEnforcement(_VisibilityEnforcementBase):
     ) -> Any:
         """Run the tool; refuse if its output (or a tool error) names a hidden id."""
         args = context.message.arguments or {}
-        # A gated write tool attaches the server's own best-practices text to its
+        # A config write tool attaches the server's own best-practices text to its
         # result, and can attach it to its errors: the bundled guide, which
         # ``ha_get_skill_guide`` serves ungated, and the checker's warnings. Their
         # fixed examples name entities (``light.bedroom``) that are not this
         # install's; the variables-order warning also repeats key names from the
         # config being written.
-        guide = _GUIDE_KEYS if name in STRICT_BPS_GATED_TOOLS else ()
+        guide = _GUIDE_KEYS if name in BPS_CONTENT_TOOLS else ()
         try:
             result = await call_next(context)
         except ToolError as exc:
@@ -746,45 +744,34 @@ class VisibilityOutboundEnforcement(_VisibilityEnforcementBase):
         return result
 
 
-async def _refresh_hidden_set(config: VisibilityConfig, client: Any) -> HiddenMatcher:
-    """Fetch registry/states and the device and area names, resolve strictly.
+async def _refresh_hidden_set(client: Any) -> HiddenMatcher:
+    """Fetch registry/states, device and area names and config entry titles,
+    and resolve strictly.
 
-    Mirrors the search seam's fetches. Any fetch error, or a strict resolver
-    degradation, raises so the caller applies its fallback policy.
+    Any fetch error, or a strict resolver degradation, raises so the caller
+    applies its fallback policy; a component that cannot answer raises its own
+    error.
     """
-    need_device = config_needs_device_registry(config)
     coros: list[Any] = [
         client.get_states(),
-        client.send_websocket_message({"type": "config/entity_registry/list"}),
-        core_device_list_reply(client),
-        client.send_websocket_message({"type": "config/area_registry/list"}),
+        client.run_ws_command({"type": "config/entity_registry/list"}),
+        device_list_rows(client),
+        client.run_ws_command({"type": "config/area_registry/list"}),
+        client.run_ws_command({"type": "config_entries/get"}),
     ]
     fetched = await asyncio.gather(*coros, return_exceptions=True)
+    # In this order: with Home Assistant down, the component fails too, and the
+    # failed states read is what lets the caller keep its last good set.
     for item in fetched:
+        if isinstance(item, ToolError):
+            raise item
         if isinstance(item, BaseException):
             raise VisibilityDataUnavailable("registry/state fetch failed") from item
-    places = _place_names(fetched[2], fetched[3])
-    device_result = fetched[2] if need_device else None
-    if need_device:
-        # The resolver's device parser fails open (skips unusable payloads and
-        # entries) even under strict — the search path relies on that — so a
-        # device-registry payload an active area/label dimension NEEDS must be
-        # validated here: an entity restricted only via its device's area or
-        # labels would otherwise silently drop out of the hidden set. That
-        # includes per-ENTRY validation (a well-formed HA device entry is a
-        # dict with an ``id``): a degenerate ``{"success": true, "result":
-        # [null]}`` payload passes the shape check but parses to empty maps.
-        if not (
-            isinstance(device_result, dict)
-            and device_result.get("success")
-            and isinstance(device_result.get("result"), list)
-        ):
-            raise VisibilityDataUnavailable("device registry unusable")
-        for device in device_result["result"]:
-            if not isinstance(device, dict) or not device.get("id"):
-                raise VisibilityDataUnavailable("device registry entry unusable")
+    # The aliases below need it, whoever resolves the hidden set.
+    _listed_rows(fetched[1])
+    places = _place_names(fetched[2], fetched[3], fetched[4])
     hidden, _warnings = await load_hidden_set(
-        fetched[1], fetched[0], client, device_result, strict=True
+        fetched[1], fetched[0], client, strict=True
     )
     return HiddenMatcher.from_hidden(
         hidden,
@@ -795,18 +782,28 @@ async def _refresh_hidden_set(config: VisibilityConfig, client: Any) -> HiddenMa
     )
 
 
-def _place_names(devices: Any, areas: Any) -> set[str]:
-    """The device and area names, which a hidden entity's name may be part of.
+def _listed_rows(rows: Any) -> list[Any]:
+    """The rows of a list read; a malformed one raises like any other failed
+    fetch."""
+    if not isinstance(rows, list):
+        raise VisibilityDataUnavailable("registry or entry list unusable")
+    return rows
 
-    Unreadable, they raise like any other fetch: without them a hidden
-    entity's name could not be told from its device's.
+
+def _place_names(devices: Any, areas: Any, entries: Any) -> set[str]:
+    """The device and area names and config entry titles, which a hidden
+    entity's name may be part of.
+
+    Unreadable, they raise: without them a hidden entity's name could not be
+    told from its device's.
     """
     names: set[str] = set()
-    for reply, keys in ((devices, ("name", "name_by_user")), (areas, ("name",))):
-        rows = reply.get("result") if isinstance(reply, dict) else None
-        if not (reply.get("success") and isinstance(rows, list)):
-            raise VisibilityDataUnavailable("device or area registry unusable")
-        for row in rows:
+    for listed, keys in (
+        (devices, ("name", "name_by_user")),
+        (areas, ("name",)),
+        (entries, ("title",)),
+    ):
+        for row in _listed_rows(listed):
             if isinstance(row, dict):
                 names.update(v for k in keys if isinstance(v := row.get(k), str))
     return names
@@ -821,12 +818,15 @@ class _HiddenSetCache:
     cold cache and that instance's CLOSED client ("Cannot send a request, as the
     client has been closed" — CI round 3). Every ``get`` therefore takes the
     caller's own live client for any refresh, and all callers share one view of
-    the hidden set. On a TTL refresh failure: fall back to the last-known-good
-    set for the SAME config key (a set computed under a different denylist is a
-    different policy); with none, raise ``VisibilityDataUnavailable`` so call
-    gates fail closed. A forced refresh (trace queries) never uses
-    last-known-good: that snapshot may predate a newly registered trace key, so
-    it raises instead. The lock prevents a refresh stampede.
+    the hidden set. When Core does not answer a TTL refresh: fall back to the
+    last-known-good set for the SAME config key (a set computed under a
+    different denylist is a different policy); with none, raise
+    ``VisibilityDataUnavailable`` so call gates fail closed. A component that
+    fails or is outdated always raises its own ``ToolError``, which says what to
+    do about it: that state can last, and the old set would show whatever was
+    hidden since. A forced refresh (trace queries) never uses last-known-good
+    either: that snapshot may predate a newly registered trace key. The lock
+    prevents a refresh stampede.
     """
 
     def __init__(self) -> None:
@@ -849,16 +849,15 @@ class _HiddenSetCache:
             ):
                 return self._matcher
             try:
-                matcher = await _refresh_hidden_set(config, client)
-            except Exception:
-                if fresh:
-                    logger.warning(
-                        "visibility enforce: forced hidden-set refresh failed; "
-                        "failing closed",
-                        exc_info=True,
-                    )
-                    raise VisibilityDataUnavailable("hidden set unavailable") from None
-                if self._matcher is not None and self._key == key:
+                matcher = await _refresh_hidden_set(client)
+            except Exception as exc:
+                component_error = isinstance(exc, ToolError)
+                if (
+                    not fresh
+                    and not component_error
+                    and self._matcher is not None
+                    and self._key == key
+                ):
                     logger.warning(
                         "visibility enforce: hidden-set refresh failed; using "
                         "last-known-good set",
@@ -866,10 +865,11 @@ class _HiddenSetCache:
                     )
                     return self._matcher
                 logger.warning(
-                    "visibility enforce: hidden-set refresh failed with no "
-                    "last-known-good for this config; failing closed",
+                    "visibility enforce: hidden-set refresh failed; failing closed",
                     exc_info=True,
                 )
+                if component_error:
+                    raise
                 raise VisibilityDataUnavailable("hidden set unavailable") from None
             self._matcher = matcher
             self._key = key
@@ -913,6 +913,13 @@ async def active_identifier_aliases(
     whose last-good config and hidden set it shares: the config-file check
     that asks has no later gate to catch an unloadable config.
     """
+    matcher = await enforced_matcher(client, tool_name)
+    return matcher.identifier_aliases if matcher else None
+
+
+async def enforced_matcher(client: Any, tool_name: str) -> HiddenMatcher | None:
+    """The hidden-set matcher while enforce mode is active; refuses the call
+    when it cannot be established."""
     config = await _load_config_or_last_good(tool_name)
     if config is None:
         _raise_enforced(tool_name, _CONFIG_LOAD_FAILED_REASON)
@@ -922,7 +929,7 @@ async def active_identifier_aliases(
         matcher = await _hidden_cache.get(config, client)
     except VisibilityDataUnavailable:
         _raise_enforced(tool_name, _FAIL_CLOSED_REASON)
-    return matcher.identifier_aliases
+    return matcher
 
 
 def refuse_hidden_config_file(tool_name: str) -> NoReturn:

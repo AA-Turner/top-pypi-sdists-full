@@ -300,6 +300,7 @@ from cayu.runtime._recovery_wakes import (
     _require_wake_authority,
     _resumed_pause_type,
     _user_input_recovery_answer_request,
+    _woken_tool_recovery_payload,
 )
 from cayu.runtime._run_limit_accounting import restore_run_limit_accounting_context
 from cayu.runtime._run_limit_stream import (
@@ -331,6 +332,7 @@ from cayu.runtime._terminal_evidence_reader import TerminalEvidenceReader
 from cayu.runtime._terminal_finalization_lifetime import _terminal_finalization_process_control
 from cayu.runtime._tool_effect_reconciliation import (
     ToolEffectReconciliationOwner,
+    ToolEffectReconciliationTimeout,
     project_accepted_reconciliation,
     reconciliation_attribution,
     reconciliation_request_digest,
@@ -1572,6 +1574,14 @@ class RecoveryCoordinator:
             redactor=self._secret_redactor,
             field_name="UserInputResponse.structured_output",
         )
+        # The timer supplies only the answer. Restore the invocation's live policies
+        # for validation and any child wait without changing the timer's request digests.
+        if wake_delivery and not response.loop_policies and active_profile is not None:
+            policies = self._foreground_gate_policy_owner.for_invocation(
+                loaded_session, active_profile
+            )
+            if policies:
+                response = response.model_copy(update={"loop_policies": policies})
 
         (
             execution_profile_snapshot,
@@ -4173,6 +4183,7 @@ class RecoveryCoordinator:
                     yield copy_event(effect_settlement.event)
                     async for event in self._interrupt_unresolved_tool_effect(
                         record=effect_settlement.record,
+                        pending_input=pending,
                         session=session,
                         registered_agent=registered_agent,
                         registered_environment=environment.registered_environment,
@@ -4793,6 +4804,9 @@ class RecoveryCoordinator:
                 expected_statuses={SessionStatus.RUNNING},
                 expected_run_epoch=session.run_epoch,
                 expected_transcript_cursor=user_input_transcript_cursor,
+                argument_continuity=tool_round_recovery.paused_round_argument_continuity(
+                    durable_round, source_checkpoint
+                ),
             )
             prepared_events = prepared_close.request.events
             if len(prepared_events) != 1:
@@ -4890,6 +4904,22 @@ class RecoveryCoordinator:
                         "pending_session_interrupt",
                     )
                 else:
+                    if (
+                        pending.wake is not None
+                        and effect_reconciliation is not None
+                        and effect_settlement is None
+                        and isinstance(exc, ToolEffectReconciliationTimeout)
+                    ):
+                        interruption = _woken_tool_recovery_payload(
+                            pending,
+                            tool_call_id=effect_reconciliation.tool_call_id,
+                            tool_name=effect_reconciliation.tool_name,
+                        )
+                    else:
+                        interruption = {
+                            "interruption_type": _INTERRUPTION_TYPE_USER_INPUT_REQUIRED,
+                            **pending_user_input_interruption_payload(pending),
+                        }
                     payload = {
                         **_continuation_failure_payload(
                             exc,
@@ -4897,8 +4927,7 @@ class RecoveryCoordinator:
                             redactor=self._secret_redactor,
                         ),
                         **tool_round_identity.payload(),
-                        "interruption_type": _INTERRUPTION_TYPE_USER_INPUT_REQUIRED,
-                        **pending_user_input_interruption_payload(pending),
+                        **interruption,
                     }
                     if isinstance(exc, approval_support.RoundToolManualRecoveryRequired):
                         payload["manual_recovery_required"] = True
@@ -5254,7 +5283,8 @@ class RecoveryCoordinator:
                 answered_by_runtime=simulated_in(session, registered_agent),
                 started_again=approval_started_again,
             )
-            terminal_outcomes_cover_round = set(recorded_outcomes) == {
+            staged_ids = {stage.tool_call_id for stage in publication_round.staged_terminals}
+            terminal_outcomes_cover_round = {*recorded_outcomes, *staged_ids} == {
                 pending_call.tool_call_id
                 for pending_call in approval_support.pending_round_tool_calls(pending_approval)
             }
@@ -5368,7 +5398,6 @@ class RecoveryCoordinator:
                 )
                 request_budget_notify_events: list[Event] = []
                 recorded_tool_outcomes = list(recorded_outcomes.values())
-                staged_ids = {stage.tool_call_id for stage in publication_round.staged_terminals}
                 pending_tool_calls: list[runtime_records.ToolCallRequest] = []
                 executable_pending_tool_calls = 0
                 for pending_tool_call in approval_support.pending_round_tool_calls(
@@ -5920,6 +5949,18 @@ class RecoveryCoordinator:
                 expected_statuses={SessionStatus.RUNNING},
                 expected_run_epoch=session.run_epoch,
                 expected_transcript_cursor=approval_transcript_cursor,
+                argument_continuity=tool_round_recovery.paused_round_argument_continuity(
+                    durable_round,
+                    source_checkpoint,
+                    edited_call_id=(
+                        None
+                        if approval_support.approved_arguments_for_call(
+                            claimed_resolution_intent, pending_approval.tool_call_id
+                        )
+                        is None
+                        else pending_approval.tool_call_id
+                    ),
+                ),
             )
             prepared_events = prepared_close.request.events
             if len(prepared_events) != 1:
@@ -9307,10 +9348,22 @@ class RecoveryCoordinator:
         registered_environment: runtime_records.RegisteredEnvironment | None,
         execution_profile: ExecutionProfileIdentity,
         invocation_context: InvocationContext,
+        pending_input: PendingUserInput | None = None,
     ) -> AsyncGenerator[Event, None]:
         """Finish an accepted unresolved decision through the existing interruption owner."""
         assert record.observation is not None
         result = record.observation.result
+        if pending_input is not None and pending_input.wake is not None:
+            interruption = _woken_tool_recovery_payload(
+                pending_input,
+                tool_call_id=record.intent.tool_call_id,
+                tool_name=record.intent.tool_name,
+            )
+        else:
+            interruption = {
+                "interruption_type": _INTERRUPTION_TYPE_RUNTIME_INTERRUPTED,
+                "tool_call_id": record.intent.tool_call_id,
+            }
         async for event in self._interrupt_for_resumable_manual_recovery(
             session=session,
             registered_agent=registered_agent,
@@ -9318,16 +9371,10 @@ class RecoveryCoordinator:
             execution_profile=execution_profile,
             invocation_context=invocation_context,
             payload={
-                "interruption_type": _INTERRUPTION_TYPE_RUNTIME_INTERRUPTED,
-                **{
-                    name: getattr(record.intent, name)
-                    for name in (
-                        "model_step_id",
-                        "model_attempt_id",
-                        "tool_round_id",
-                        "tool_call_id",
-                    )
-                },
+                **interruption,
+                "model_step_id": record.intent.model_step_id,
+                "model_attempt_id": record.intent.model_attempt_id,
+                "tool_round_id": record.intent.tool_round_id,
                 "tool_effect_reconciliation": {
                     "schema_version": 1,
                     "outcome": result.outcome,

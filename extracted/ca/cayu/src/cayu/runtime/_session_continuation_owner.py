@@ -51,6 +51,7 @@ from cayu.sessions._invocation_lifecycle import (
     invocation_admission_command_sha256,
 )
 from cayu.sessions._session_continuation import (
+    ContinuationCapacityExceeded,
     ContinuationConflict,
     ContinuationConsumption,
     ContinuationLatch,
@@ -174,6 +175,7 @@ class SessionContinuationOwner:
         redactor: SecretRedactor,
         temporary_permits: TemporaryServicePermitAuthority | None = None,
         track: Callable[[asyncio.Task[Any]], None] | None = None,
+        observation_timeout: float | None = None,
     ) -> None:
         if not store._supports_session_continuation_protocol():
             raise ContinuationUnavailable("Session store does not qualify continuation ownership.")
@@ -193,6 +195,9 @@ class SessionContinuationOwner:
             redactor=redactor,
         )
         self.owners = _MutationOwners()
+        # The collaboration operations it waits on follow the application's setting.
+        if observation_timeout is not None:
+            self.owners.observation_timeout = observation_timeout
         # Lets the owning application's shutdown wait for work this owner retains;
         # None when the owner is used on its own, outside an application.
         self._track = track
@@ -229,6 +234,9 @@ class SessionContinuationOwner:
                     "Receiving dependency failed; reconcile the latch."
                 )
                 failure.__cause__ = _failure_graph(error, self.redactor)
+            except ContinuationCapacityExceeded as error:
+                # Its message holds only a count, so it is safe to show as is.
+                failure = ContinuationCapacityExceeded(error.targets)
             except Exception as error:
                 kind = (
                     ContinuationConflict
@@ -335,10 +343,10 @@ class SessionContinuationOwner:
             wait_for_settlement=wait_for_settlement,
         )
 
-    async def prepare(
+    def ticket(
         self, intent: ContinuationWait, *, invocation: InvocationContext
-    ) -> ContinuationRecord:
-        """Retain ticket and registration intent while the actual writer is active."""
+    ) -> ContinuationTicket:
+        """Derive the exact ticket ``prepare`` retains, without storing it."""
         if (
             type(invocation) is not InvocationContext
             or type(invocation.binding) is not AdmittedInvocationBinding
@@ -357,7 +365,7 @@ class SessionContinuationOwner:
                 binding.session_id, binding.session_instance_id, self.owner
             ),
         )
-        ticket = prepare_contract(
+        return prepare_contract(
             ContinuationTicket,
             {
                 **intent.model_dump(mode="json"),
@@ -373,6 +381,14 @@ class SessionContinuationOwner:
             redactor=self.redactor,
         )
 
+    async def prepare(
+        self, intent: ContinuationWait, *, invocation: InvocationContext
+    ) -> ContinuationRecord:
+        """Retain ticket and registration intent while the actual writer is active."""
+        ticket = self.ticket(intent, invocation=invocation)
+        binding = invocation.binding
+        namespace = ticket.namespace
+
         async def prepare() -> ContinuationRecord:
             session = await self.store.load(binding.session_id)
             if session is None or session.instance_id != binding.session_instance_id:
@@ -381,7 +397,7 @@ class SessionContinuationOwner:
                 application_scope=self.owner.application_scope,
                 namespace_incarnation=namespace.namespace_id,
                 generation=namespace.generation,
-                caller_key=intent.registration_key,
+                caller_key=ticket.registration_key,
             )
             initiator = InitiatorBinding(
                 issuer=self.owner,

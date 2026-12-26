@@ -334,6 +334,7 @@ from .enums import (  # noqa: F401 - re-exported
     RunCodeState,
     RunCompareState,
     LivenessProtocol1Enum,
+    RunFlagSource,
     RunListOrder,
     RunListView,
     RunStatus,
@@ -421,7 +422,6 @@ from .enums import (  # noqa: F401 - re-exported
     Fn6,
     WorkKind,
     WorkloadKind,
-    State4,
     WorkspaceKind,
     WriteMode,
     Lease,
@@ -469,6 +469,15 @@ class AccountOut(BaseModel):
     customer_id: str | None = Field(None, title='Customer Id')
     email: str | None = Field(None, title='Email')
     role: str | None = Field(None, title='Role')
+
+
+class ActiveItem(BaseModel):
+    """
+    A project or experiment changed lately, or one of its runs received data.
+    """
+
+    id: UUID = Field(..., title='Id')
+    updated_at: AwareDatetime = Field(..., title='Updated At')
 
 
 class Body(RootModel[str]):
@@ -968,6 +977,17 @@ class BlobRef(BaseModel):
     size_bytes: int = Field(..., ge=0, title='Size Bytes')
 
 
+class BoardChanges(BaseModel):
+    """
+    What moved on a canvas. Data that reaches a run sends no notice, only a new `updated_at`: a canvas draws that from
+    `active` and reads itself again only when `has_moved`.
+    """
+
+    active: list[ActiveItem] | None = Field(..., title='Active')
+    has_moved: bool = Field(..., title='Has Moved')
+    read_at: AwareDatetime = Field(..., title='Read At')
+
+
 class BodyConsentOauthConsentPost(BaseModel):
     csrf: str = Field(..., title='Csrf')
     decision: str = Field(..., title='Decision')
@@ -1132,6 +1152,15 @@ class CanvasGroupProjectsIn(BaseModel):
     project_ids: list[UUID] = Field(
         ..., max_length=1000, min_length=1, title='Project Ids'
     )
+
+
+class CanvasGroupsOut(BaseModel):
+    """
+    `GET .../canvas/groups`: the board's `semantic_map` and `groups`, and nothing else of it.
+    """
+
+    groups: list[CanvasGroup] = Field(..., title='Groups')
+    semantic_map: bool = Field(..., title='Semantic Map')
 
 
 class CanvasLiveRun(BaseModel):
@@ -2839,6 +2868,18 @@ class EpisodeGroup(BaseModel):
     key: str = Field(..., title='Key')
 
 
+class EpisodeLatestOutcomes(BaseModel):
+    """
+    A part's tasks by how their episodes went at its newest step or epoch; a task absent there is not counted.
+    """
+
+    at: int = Field(..., title='At')
+    failed: int | None = Field(0, title='Failed')
+    learnt: int | None = Field(0, title='Learnt')
+    passed: int | None = Field(0, title='Passed')
+    ungraded: int | None = Field(0, title='Ungraded')
+
+
 class EpisodeLink(BaseModel):
     """
     `GET /v1/runs/{id}/episodes/find`: the episode an old rollout, trial or sample link opens.
@@ -2847,6 +2888,16 @@ class EpisodeLink(BaseModel):
     episode_key: str = Field(..., title='Episode Key')
     sample_id: UUID = Field(..., title='Sample Id')
     step: int | None = Field(None, title='Step')
+
+
+class EpisodePartFacts(BaseModel):
+    """
+    What the whole part says, whatever the list's order, filters and page.
+    """
+
+    has_families: bool | None = Field(False, title='Has Families')
+    latest_epoch: EpisodeLatestOutcomes | None = None
+    latest_step: EpisodeLatestOutcomes | None = None
 
 
 class EpisodeReward(BaseModel):
@@ -3311,7 +3362,7 @@ class ExecutionRecordOut(BaseModel):
 class Name4(RootModel[str]):
     root: str = Field(
         ...,
-        description='Display name. Omit it to let the title lane name the fork.',
+        description='Display name. Without one the fork reads as its slug until someone names it.',
         max_length=200,
         min_length=1,
         title='Name',
@@ -3330,11 +3381,11 @@ class ExperimentForkCreate(BaseModel):
     )
     authored_by: Authorship | None = Field(
         None,
-        description="Who composed the name and question on this write: `human` or `agent`. Omitted reads as a person's, and a person's name or question is never rewritten by generation; `agent` leaves them for the title and description lanes to improve.",
+        description="Who composed the name and question on this write: `human` or `agent`. Omitted reads as a person's; `agent` leaves them open for an agent to change later.",
     )
     name: Name4 | None = Field(
         None,
-        description='Display name. Omit it to let the title lane name the fork.',
+        description='Display name. Without one the fork reads as its slug until someone names it.',
         title='Name',
     )
     question: str = Field(
@@ -4068,11 +4119,12 @@ class HostedUploadsOut(BaseModel):
 
 class IdleActionOut(BaseModel):
     """
-    The team's choice: `email` (the default) or `off`, and the dashboard page where its owners and admins
-    change it.
+    The team's choice, whether its research digest can say it, and the dashboard page where its owners and
+    admins change it.
     """
 
     action: IdleActionKind
+    digest_available: bool | None = Field(False, title='Digest Available')
     settings_url: str = Field(..., title='Settings Url')
 
 
@@ -5692,6 +5744,10 @@ class PairingTokenResponse(BaseModel):
     pairing_token: str = Field(..., title='Pairing Token')
 
 
+class Color(RootModel[str]):
+    root: str = Field(..., pattern='^#[0-9A-Fa-f]{6}$', title='Color')
+
+
 class PaneCheckStateResult(BaseModel):
     """
     One state the render check drew: whether it finished, at what width, and how long it took. A check that ran
@@ -6668,7 +6724,7 @@ class Name10(RootModel[str]):
 class Name11(RootModel[str]):
     root: str = Field(
         ...,
-        description='Display name. Omit it to let the title lane name the experiment once it has work worth naming; until then it reads as its slug.',
+        description='Display name. Without one the experiment reads as its slug until someone names it.',
         max_length=200,
         min_length=1,
         title='Name',
@@ -6685,7 +6741,7 @@ class ProjectExperimentCreate(BaseModel):
     )
     authored_by: Authorship | None = Field(
         None,
-        description="Who composed the name and question on this write: `human` or `agent`. Omitted reads as a person's, and a person's name or question is never rewritten by generation; `agent` leaves them for the title and description lanes to improve.",
+        description="Who composed the name and question on this write: `human` or `agent`. Omitted reads as a person's; `agent` leaves them open for an agent to change later.",
     )
     hidden: bool | None = Field(
         False,
@@ -6694,7 +6750,7 @@ class ProjectExperimentCreate(BaseModel):
     )
     name: Name11 | None = Field(
         None,
-        description='Display name. Omit it to let the title lane name the experiment once it has work worth naming; until then it reads as its slug.',
+        description='Display name. Without one the experiment reads as its slug until someone names it.',
         title='Name',
     )
     question: str = Field(
@@ -6768,6 +6824,11 @@ class ProjectExperimentMutationOut(BaseModel):
         description='Display name. An unnamed experiment reads as its slug.',
         title='Name',
     )
+    notes_ceiling_tokens: int | None = Field(
+        None,
+        description='The tokens a write is refused past: one that changes the notes and leaves them over it is a 422.',
+        title='Notes Ceiling Tokens',
+    )
     notes_limit_chars: int | None = Field(
         None,
         description="The notes' character backstop; the cap is `notes_limit_tokens`.",
@@ -6775,7 +6836,7 @@ class ProjectExperimentMutationOut(BaseModel):
     )
     notes_limit_tokens: int | None = Field(
         None,
-        description="The notes' size cap, in tokens: a write that changes the notes and leaves them past it is refused.",
+        description="The notes' size cap, in tokens: past it a write is still saved, up to `notes_ceiling_tokens`, and the notes should then be cut.",
         title='Notes Limit Tokens',
     )
     notes_remaining_chars: int | None = Field(
@@ -6898,9 +6959,14 @@ class ProjectExperimentOut(BaseModel):
         description='Display name. An unnamed experiment reads as its slug.',
         title='Name',
     )
+    notes_ceiling_tokens: int | None = Field(
+        None,
+        description='The tokens a write is refused past: one that changes the notes and leaves them over it is a 422.',
+        title='Notes Ceiling Tokens',
+    )
     notes_limit_tokens: int | None = Field(
         None,
-        description="The notes' size cap, in tokens: a write that changes the notes and leaves them past it is refused.",
+        description="The notes' size cap, in tokens: past it a write is still saved, up to `notes_ceiling_tokens`, and the notes should then be cut.",
         title='Notes Limit Tokens',
     )
     notes_remaining_tokens: int | None = Field(
@@ -7002,7 +7068,7 @@ class ExpectedDocument(RootModel[str]):
 class Name12(RootModel[str]):
     root: str = Field(
         ...,
-        description='The new display name. Generation never renames it afterwards, unless `authored_by` is `agent` and no person has named it before.',
+        description="The new display name. It reads as a person's unless `authored_by` is `agent`; an agent's name never takes over one a person gave.",
         max_length=200,
         min_length=1,
         title='Name',
@@ -7012,7 +7078,7 @@ class Name12(RootModel[str]):
 class Notes(RootModel[str]):
     root: str = Field(
         ...,
-        description='Whole-document replace of the experiment\'s Markdown notes; `""` clears them. Requires `base_version`, or `force`. Capped at `notes_limit_tokens` o200k_base tokens and `notes_limit_chars` characters (the experiment GET carries both; a 422 past either); `max_length` bounds the request. Notes already over the cap stay as they are until a write changes them, and that write must bring them under it.',
+        description='Whole-document replace of the experiment\'s Markdown notes; `""` clears them. Requires `base_version`, or `force`. Should fit `notes_limit_tokens` o200k_base tokens; a 422 past `notes_ceiling_tokens` or `notes_limit_chars` characters (the experiment GET carries all three); `max_length` bounds the request. Notes already over the ceiling stay as they are until a write changes them, and that write must bring them under it.',
         max_length=150000,
         title='Notes',
     )
@@ -7046,7 +7112,7 @@ class ProjectExperimentPatch(BaseModel):
     )
     authored_by: Authorship | None = Field(
         None,
-        description="Who composed the name and question on this write: `human` or `agent`. Omitted reads as a person's, and a person's name or question is never rewritten by generation; `agent` leaves them for the title and description lanes to improve.",
+        description="Who composed the name and question on this write: `human` or `agent`. Omitted reads as a person's; `agent` leaves them open for an agent to change later.",
     )
     base_version: BaseVersion | None = Field(
         None,
@@ -7080,12 +7146,12 @@ class ProjectExperimentPatch(BaseModel):
     )
     name: Name12 | None = Field(
         None,
-        description='The new display name. Generation never renames it afterwards, unless `authored_by` is `agent` and no person has named it before.',
+        description="The new display name. It reads as a person's unless `authored_by` is `agent`; an agent's name never takes over one a person gave.",
         title='Name',
     )
     notes: Notes | None = Field(
         None,
-        description='Whole-document replace of the experiment\'s Markdown notes; `""` clears them. Requires `base_version`, or `force`. Capped at `notes_limit_tokens` o200k_base tokens and `notes_limit_chars` characters (the experiment GET carries both; a 422 past either); `max_length` bounds the request. Notes already over the cap stay as they are until a write changes them, and that write must bring them under it.',
+        description='Whole-document replace of the experiment\'s Markdown notes; `""` clears them. Requires `base_version`, or `force`. Should fit `notes_limit_tokens` o200k_base tokens; a 422 past `notes_ceiling_tokens` or `notes_limit_chars` characters (the experiment GET carries all three); `max_length` bounds the request. Notes already over the ceiling stay as they are until a write changes them, and that write must bring them under it.',
         title='Notes',
     )
     outcome: ExperimentOutcome | None = Field(
@@ -7135,6 +7201,7 @@ class ProjectMutationOut(BaseModel):
     kind: str | None = Field('general', title='Kind')
     metadata: dict[str, Any] | None = Field(None, title='Metadata')
     name: str = Field(..., title='Name')
+    notes_ceiling_tokens: int | None = Field(None, title='Notes Ceiling Tokens')
     notes_limit_chars: int | None = Field(None, title='Notes Limit Chars')
     notes_limit_tokens: int | None = Field(None, title='Notes Limit Tokens')
     notes_remaining_chars: int | None = Field(None, title='Notes Remaining Chars')
@@ -7208,6 +7275,7 @@ class ProjectOut(BaseModel):
     kind: str | None = Field('general', title='Kind')
     metadata: dict[str, Any] | None = Field(None, title='Metadata')
     name: str = Field(..., title='Name')
+    notes_ceiling_tokens: int | None = Field(None, title='Notes Ceiling Tokens')
     notes_limit_tokens: int | None = Field(None, title='Notes Limit Tokens')
     notes_remaining_tokens: int | None = Field(None, title='Notes Remaining Tokens')
     notes_tokens: int | None = Field(None, title='Notes Tokens')
@@ -7285,10 +7353,7 @@ class ProjectPatch(BaseModel):
 
 class ProjectPointsStoreOut(BaseModel):
     """
-    Where a project's metric points are stored: `clickhouse` (the metrics store alone), `dual`
-    (the main database, with a copy in the metrics store) or `postgres` (the main database alone). The
-    same answer Probe stores the project's points by, so a caller that must not fill the main database
-    can refuse a project that would.
+    Where a project's metric points are stored: always `clickhouse`, the metrics store.
     """
 
     points_store: PointsStore
@@ -8474,6 +8539,8 @@ class RunInput(BaseModel):
     roles: list[str] | None = Field(None, title='Roles')
     target: str = Field(..., title='Target')
     target_kind: str = Field(..., title='Target Kind')
+    target_name: str | None = Field(None, title='Target Name')
+    target_version: str | None = Field(None, title='Target Version')
 
 
 class Fingerprint(RootModel[str]):
@@ -8606,6 +8673,17 @@ class RunMetricFieldOut(BaseModel):
 
     key: str = Field(..., title='Key')
     run_count: int = Field(..., title='Run Count')
+
+
+class RunMetricRangeOut(BaseModel):
+    """
+    The range the run declared for one metric (`probe run expect`): either end may be open. `set_at` is when these
+    bounds were declared.
+    """
+
+    max: float | None = Field(None, title='Max')
+    min: float | None = Field(None, title='Min')
+    set_at: AwareDatetime | None = Field(None, title='Set At')
 
 
 class RunNode(BaseModel):
@@ -10326,6 +10404,7 @@ class SubNoteOut(BaseModel):
     """
 
     body: str = Field(..., title='Body')
+    ceiling_tokens: int | None = Field(None, title='Ceiling Tokens')
     chars: int = Field(..., title='Chars')
     created_at: AwareDatetime = Field(..., title='Created At')
     id: UUID = Field(..., title='Id')
@@ -11864,24 +11943,6 @@ class WithoutSectionOut(BaseModel):
 
 class Name24(RootModel[str]):
     root: str = Field(..., max_length=120, min_length=1, title='Name')
-
-
-class WorkspaceDigestOut(BaseModel):
-    """
-    One workspace lens's digest plus the server-owned facts about it.
-
-    Everything except `digest` is server-owned: the model is never asked for a
-    count, a timestamp, a source id or a freshness claim.
-    """
-
-    basis: dict[str, Any] | None = Field(None, title='Basis')
-    digest: str | None = Field(None, title='Digest')
-    generated_at: AwareDatetime | None = Field(None, title='Generated At')
-    model: str | None = Field(None, title='Model')
-    prompt_version: str | None = Field(None, title='Prompt Version')
-    skip_reason: str | None = Field(None, title='Skip Reason')
-    state: State4 = Field(..., title='State')
-    workspace_id: UUID | None = Field(None, title='Workspace Id')
 
 
 class WorkspaceIcon(BaseModel):
@@ -13793,11 +13854,15 @@ class EpisodeTaskTotals(BaseModel):
     """
 
     evidence_snapshot: str = Field(..., title='Evidence Snapshot')
+    facts: EpisodePartFacts | None = None
     is_complete: bool | None = Field(True, title='Is Complete')
     matching_tasks: int | None = Field(0, title='Matching Tasks')
     next_cursor: str | None = Field(None, title='Next Cursor')
+    offset: int | None = Field(0, title='Offset')
     part: EpisodeTaskPart
+    shared_name_keys: list[str] | None = Field(None, title='Shared Name Keys')
     sort: EpisodeTaskSort | None = 'worst'
+    task_position: int | None = Field(None, title='Task Position')
     tasks: list[EpisodeTaskTotal] | None = Field(None, title='Tasks')
     total_tasks: int | None = Field(0, title='Total Tasks')
     trend_axis: EpisodeTrendAxis | None = 'step'
@@ -14029,6 +14094,11 @@ class ExperimentForkOut(BaseModel):
         description='Display name. An unnamed experiment reads as its slug.',
         title='Name',
     )
+    notes_ceiling_tokens: int | None = Field(
+        None,
+        description='The tokens a write is refused past: one that changes the notes and leaves them over it is a 422.',
+        title='Notes Ceiling Tokens',
+    )
     notes_limit_chars: int | None = Field(
         None,
         description="The notes' character backstop; the cap is `notes_limit_tokens`.",
@@ -14036,7 +14106,7 @@ class ExperimentForkOut(BaseModel):
     )
     notes_limit_tokens: int | None = Field(
         None,
-        description="The notes' size cap, in tokens: a write that changes the notes and leaves them past it is refused.",
+        description="The notes' size cap, in tokens: past it a write is still saved, up to `notes_ceiling_tokens`, and the notes should then be cut.",
         title='Notes Limit Tokens',
     )
     notes_remaining_chars: int | None = Field(
@@ -15550,6 +15620,7 @@ class PaneVersionDetail(BaseModel):
     changed_at: AwareDatetime = Field(..., title='Changed At')
     changed_by: str | None = Field(None, title='Changed By')
     changed_via: PaneWriterKind
+    color: Color | None = Field(None, title='Color')
     html: str | None = Field(None, title='Html')
     is_current: bool | None = Field(False, title='Is Current')
     position: int | None = Field(None, title='Position')
@@ -16198,7 +16269,7 @@ class PublicScopeAddress(BaseModel):
 class PublicScopeItem(BaseModel):
     """
     One dataset, version, checkpoint or source a Data read lists. `producer` is the run
-    that made it (always inside the share); `url` is a source's public link.
+    that made it (always inside the share; none for a file only attached to a run); `url` is a source's public link.
     """
 
     best: bool | None = Field(None, title='Best')
@@ -16222,6 +16293,7 @@ class PublicScopeItem(BaseModel):
     type: str | None = Field(None, title='Type')
     url: str | None = Field(None, title='Url')
     version: int | None = Field(None, title='Version')
+    written_by_run: bool | None = Field(None, title='Written By Run')
 
 
 class PublicScopeProduced(BaseModel):
@@ -16619,6 +16691,28 @@ class RunFieldsOut(BaseModel):
     metrics: list[RunMetricFieldOut] = Field(..., title='Metrics')
     runs_read: int = Field(..., title='Runs Read')
     truncated: bool = Field(..., title='Truncated')
+
+
+class RunFlagOut(BaseModel):
+    """
+    One thing Probe flagged on the run: its `kind` (an open set), the kind in plain words, when it
+    happened, and one sentence that describes the run as it was then.
+    """
+
+    at: AwareDatetime = Field(..., title='At')
+    kind: str = Field(..., title='Kind')
+    source: RunFlagSource
+    text: str = Field(..., title='Text')
+    title: str = Field(..., title='Title')
+
+
+class RunFlagsOut(BaseModel):
+    """
+    What Probe flagged on the run, newest first; `has_more` says that older flags are not listed.
+    """
+
+    has_more: bool | None = Field(False, title='Has More')
+    items: list[RunFlagOut] | None = Field(None, title='Items')
 
 
 class RunGpuStintOut(BaseModel):
@@ -18149,6 +18243,11 @@ class CanvasBestOut(BaseModel):
 
 class CanvasEffortOut(BaseModel):
     branches: list[CanvasBranchEffortOut] = Field(..., title='Branches')
+    computed_at: AwareDatetime | None = Field(
+        None,
+        description='When the hours were added up. They grow with time alone: read them again after a minute.',
+        title='Computed At',
+    )
     experiments: dict[str, CanvasExperimentEffortOut] = Field(..., title='Experiments')
     partial: bool = Field(
         ...,
@@ -18698,6 +18797,7 @@ class LiveChanges(BaseModel):
     What moved after `since`, for this reader. Nothing in it names or counts a project they cannot open.
     """
 
+    board: BoardChanges | None = None
     cursor: int = Field(..., ge=0, title='Cursor')
     experiments: list[MovedItem] | None = Field(None, title='Experiments')
     features: dict[str, bool] | None = Field(None, title='Features')
@@ -18811,6 +18911,7 @@ class Pane(BaseModel):
 
     anchor_id: UUID = Field(..., title='Anchor Id')
     anchor_kind: PaneAnchorKind
+    color: Color | None = Field(None, title='Color')
     created_at: AwareDatetime = Field(..., title='Created At')
     html: str = Field(..., title='Html')
     id: UUID = Field(..., title='Id')
@@ -18893,6 +18994,7 @@ class PanePut(BaseModel):
     A push: the pane's whole HTML and recipe. Upserts by slug; the last write wins.
     """
 
+    color: Color | None = Field(None, title='Color')
     html: str = Field(..., max_length=300000, min_length=1, title='Html')
     position: Position | None = Field(None, title='Position')
     preview: PanePreviewMode | None = None
@@ -18911,6 +19013,7 @@ class PaneSaved(BaseModel):
     anchor_id: UUID = Field(..., title='Anchor Id')
     anchor_kind: PaneAnchorKind
     check: PaneCheck | None = None
+    color: Color | None = Field(None, title='Color')
     created_at: AwareDatetime = Field(..., title='Created At')
     html: str = Field(..., title='Html')
     id: UUID = Field(..., title='Id')
@@ -19133,6 +19236,7 @@ class ProjectDetailOut(BaseModel):
     metadata: dict[str, Any] | None = Field(None, title='Metadata')
     name: str = Field(..., title='Name')
     notes: str | None = Field(None, title='Notes')
+    notes_ceiling_tokens: int | None = Field(None, title='Notes Ceiling Tokens')
     notes_limit_chars: int | None = Field(None, title='Notes Limit Chars')
     notes_limit_tokens: int | None = Field(None, title='Notes Limit Tokens')
     notes_remaining_chars: int | None = Field(None, title='Notes Remaining Chars')
@@ -19236,6 +19340,11 @@ class ProjectExperimentDetailOut(BaseModel):
     notes: str | None = Field(
         None, description='Free-text Markdown notes on the experiment.', title='Notes'
     )
+    notes_ceiling_tokens: int | None = Field(
+        None,
+        description='The tokens a write is refused past: one that changes the notes and leaves them over it is a 422.',
+        title='Notes Ceiling Tokens',
+    )
     notes_limit_chars: int | None = Field(
         None,
         description="The notes' character backstop; the cap is `notes_limit_tokens`.",
@@ -19243,7 +19352,7 @@ class ProjectExperimentDetailOut(BaseModel):
     )
     notes_limit_tokens: int | None = Field(
         None,
-        description="The notes' size cap, in tokens: a write that changes the notes and leaves them past it is refused.",
+        description="The notes' size cap, in tokens: past it a write is still saved, up to `notes_ceiling_tokens`, and the notes should then be cut.",
         title='Notes Limit Tokens',
     )
     notes_remaining_chars: int | None = Field(
@@ -19602,6 +19711,7 @@ class RunCreatedOut(BaseModel):
     name: str = Field(..., title='Name')
     name_customized: bool | None = Field(False, title='Name Customized')
     notes: str | None = Field(None, title='Notes')
+    notes_ceiling_tokens: int | None = Field(None, title='Notes Ceiling Tokens')
     notes_limit_chars: int | None = Field(None, title='Notes Limit Chars')
     notes_limit_tokens: int | None = Field(None, title='Notes Limit Tokens')
     notes_remaining_chars: int | None = Field(None, title='Notes Remaining Chars')
@@ -19678,6 +19788,7 @@ class RunDetailOut(BaseModel):
     name: str = Field(..., title='Name')
     name_customized: bool | None = Field(False, title='Name Customized')
     notes: str | None = Field(None, title='Notes')
+    notes_ceiling_tokens: int | None = Field(None, title='Notes Ceiling Tokens')
     notes_limit_chars: int | None = Field(None, title='Notes Limit Chars')
     notes_limit_tokens: int | None = Field(None, title='Notes Limit Tokens')
     notes_remaining_chars: int | None = Field(None, title='Notes Remaining Chars')
@@ -19777,6 +19888,7 @@ class RunLineageNodeOut(BaseModel):
     name: str = Field(..., title='Name')
     name_customized: bool | None = Field(False, title='Name Customized')
     notes: str | None = Field(None, title='Notes')
+    notes_ceiling_tokens: int | None = Field(None, title='Notes Ceiling Tokens')
     notes_limit_chars: int | None = Field(None, title='Notes Limit Chars')
     notes_limit_tokens: int | None = Field(None, title='Notes Limit Tokens')
     notes_remaining_chars: int | None = Field(None, title='Notes Remaining Chars')
@@ -19855,6 +19967,7 @@ class RunListRowOut(BaseModel):
     name: str = Field(..., title='Name')
     name_customized: bool | None = Field(False, title='Name Customized')
     notes: str | None = Field(None, title='Notes')
+    notes_ceiling_tokens: int | None = Field(None, title='Notes Ceiling Tokens')
     notes_limit_chars: int | None = Field(None, title='Notes Limit Chars')
     notes_limit_tokens: int | None = Field(None, title='Notes Limit Tokens')
     notes_remaining_chars: int | None = Field(None, title='Notes Remaining Chars')
@@ -19912,6 +20025,7 @@ class RunPageDetailOut(BaseModel):
     env_ref: str | None = Field(None, title='Env Ref')
     experiment_id: UUID | None = Field(..., title='Experiment Id')
     external_id: str | None = Field(None, title='External Id')
+    flagged: RunFlagsOut | None = None
     foreign_keys: dict[str, Any] | None = Field(None, title='Foreign Keys')
     group_id: UUID | None = Field(None, title='Group Id')
     has_old_code_copy: bool | None = Field(None, title='Has Old Code Copy')
@@ -19928,10 +20042,14 @@ class RunPageDetailOut(BaseModel):
     liveness_protocol: LivenessProtocol | None = None
     losses: list[RunLoss] | None = Field(None, title='Losses')
     metadata: dict[str, Any] | None = Field(None, title='Metadata')
+    metric_expectations: dict[str, RunMetricRangeOut] | None = Field(
+        None, title='Metric Expectations'
+    )
     mirror_state: str | None = Field(None, title='Mirror State')
     name: str = Field(..., title='Name')
     name_customized: bool | None = Field(False, title='Name Customized')
     notes: str | None = Field(None, title='Notes')
+    notes_ceiling_tokens: int | None = Field(None, title='Notes Ceiling Tokens')
     notes_limit_chars: int | None = Field(None, title='Notes Limit Chars')
     notes_limit_tokens: int | None = Field(None, title='Notes Limit Tokens')
     notes_remaining_chars: int | None = Field(None, title='Notes Remaining Chars')
@@ -20231,6 +20349,7 @@ class WorkspaceCanvasOut(BaseModel):
         None, title='Group Assignments'
     )
     groups: list[CanvasGroup] | None = Field([], title='Groups', validate_default=True)
+    live_cursor: int | None = Field(None, title='Live Cursor')
     paper_edges: list[CanvasPaperEdge] | None = Field(
         [], title='Paper Edges', validate_default=True
     )

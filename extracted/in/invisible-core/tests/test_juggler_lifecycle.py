@@ -15,7 +15,7 @@ import pytest
 
 from invisible_core.juggler.lifecycle import (
     Lifecycle, NavigationError, NavigationInterrupted, IDLE_QUIET)
-from invisible_core.juggler.connection import EventListeners
+from invisible_core.juggler.connection import EventListeners, ReplyTimeout
 
 
 class FakeConnection(EventListeners):
@@ -242,6 +242,40 @@ def test_an_action_waits_for_the_commit_of_the_navigation_it_started_not_of_the_
     v.wait_for_action_signals("F1", since, timeout=0)
 
 
+@pytest.mark.timeout(60)
+def test_a_document_opened_again_starts_its_states_and_requests_over():
+    c, v = lifecycle()
+    told = []
+    events(v,
+           ("Page.frameAttached", {"frameId": "F1"}),
+           ("Page.navigationCommitted", {"frameId": "F1", "navigationId": "A",
+                                         "url": "http://a/", "name": ""}),
+           ("Page.eventFired", {"frameId": "F1", "name": "load"}),
+           ("Network.requestWillBeSent", {"requestId": "old", "frameId": "F1"}))
+    v.announce = lambda what, frame_id, url, **detail: told.append((what, frame_id))
+    v.document_opened("F1")
+    assert v.frames["F1"].states == {"commit"}
+    assert told == [("documentOpened", "F1")]
+    with pytest.raises(TimeoutError):
+        v.wait_for_state("F1", "load", timeout=0)
+    # The request of the old content is forgotten: networkidle comes after the new load and a quiet counted from the open.
+    assert v._open == {}
+    events(v, ("Page.eventFired", {"frameId": "F1", "name": "load"}))
+    v.wait_for_state("F1", "networkidle")
+
+
+def test_a_document_opened_in_a_frame_that_left_says_nothing():
+    c, v = lifecycle()
+    told = []
+    events(v,
+           ("Page.frameAttached", {"frameId": "F1"}),
+           ("Page.frameAttached", {"frameId": "F2", "parentFrameId": "F1"}),
+           ("Page.frameDetached", {"frameId": "F2"}))
+    v.announce = lambda what, frame_id, url, **detail: told.append(what)
+    v.document_opened("F2")
+    assert told == [] and "F2" not in v.frames
+
+
 def test_sameDocumentNavigation_does_NOT_reset_the_states():
     """It's the same document: a history push does not reload the page,
     and treating it as a navigation makes you wait for a load that never
@@ -276,6 +310,79 @@ def test_an_aborted_navigation_RAISES_instead_of_timing_out():
     with pytest.raises(NavigationError) as e:
         v.wait_for_state("F1", "load", navigation="A", timeout=5)
     assert "NS_ERROR_UNKNOWN_HOST" in str(e.value)
+
+
+def _document(v, navigation="A", request="R", frame="F1"):
+    events(v,
+           ("Page.frameAttached", {"frameId": frame}),
+           ("Page.navigationStarted", {"frameId": frame, "navigationId": navigation}),
+           ("Network.requestWillBeSent", {"requestId": request, "frameId": frame,
+                                          "navigationId": navigation}))
+
+
+def _failed(v, request="R", error="NS_ERROR_INVALID_CONTENT_ENCODING"):
+    events(v, ("Network.requestFailed", {"requestId": request, "errorCode": error}))
+
+
+def _commit(v, navigation="A", frame="F1"):
+    events(v, ("Page.navigationCommitted", {"frameId": frame, "navigationId": navigation,
+                                            "url": "http://x.test/"}))
+
+
+def test_the_commit_of_a_document_whose_request_failed_is_the_error_page():
+    c, v = lifecycle()
+    _document(v)
+    _failed(v)
+    assert not v.frames["F1"].aborted, "nothing is decided before the commit"
+    _commit(v)
+    with pytest.raises(NavigationError) as e:
+        v.wait_for_state("F1", "load", navigation="A")
+    assert "NS_ERROR_INVALID_CONTENT_ENCODING" in str(e.value)
+    assert v.frames["F1"].failed_document == {}
+
+
+def test_the_engines_abort_of_a_failed_document_request_decides_with_its_successor():
+    c, v = lifecycle()
+    _document(v)
+    _failed(v, error="NS_ERROR_CONNECTION_REFUSED")
+    events(v, ("Page.navigationAborted", {"frameId": "F1", "navigationId": "A",
+                                          "errorText": "NS_ERROR_CONNECTION_REFUSED",
+                                          "httpsFirstFallbackNavigationId": "B"}))
+    assert v.frames["F1"].failed_document == {}
+    _document(v, navigation="B", request="R2")
+    _commit(v, navigation="B")
+    events(v, ("Page.eventFired", {"frameId": "F1", "name": "load"}))
+    v.wait_for_state("F1", "load", navigation="A", replaced="follow")
+    assert "B" not in v.frames["F1"].aborted
+
+
+def test_a_failed_subresource_says_nothing_about_the_navigation():
+    c, v = lifecycle()
+    _document(v)
+    events(v, ("Network.requestWillBeSent", {"requestId": "S", "frameId": "F1"}))
+    _failed(v, request="S")
+    _commit(v)
+    assert v.frames["F1"].aborted == {}
+
+
+def test_a_body_cut_after_the_commit_leaves_the_navigation_standing():
+    c, v = lifecycle()
+    _document(v)
+    _commit(v)
+    _failed(v, error="NS_ERROR_NET_PARTIAL_TRANSFER")
+    events(v, ("Page.eventFired", {"frameId": "F1", "name": "load"}))
+    v.wait_for_state("F1", "load", navigation="A")
+    assert v.frames["F1"].aborted == {} and v.frames["F1"].failed_document == {}
+
+
+def test_a_cut_document_request_is_left_to_the_engine():
+    c, v = lifecycle()
+    _document(v)
+    _failed(v, error="NS_BINDING_ABORTED")
+    _commit(v)
+    events(v, ("Page.eventFired", {"frameId": "F1", "name": "load"}))
+    v.wait_for_state("F1", "load", navigation="A")
+    assert v.frames["F1"].aborted == {}
 
 
 def test_an_invented_state_is_rejected_immediately():
@@ -1127,3 +1234,140 @@ def test_the_fall_back_is_found_past_two_navigations_of_the_page():
               _nav("Started", "N2"), _request("R3", "N2", "http://a/"), _abort("Q")]
     result, _ = _goto_in_batches(before, after=_lands())
     assert result["navigationId"] == "N2"
+
+
+# `replaced="follow"`, what pyppeteer's and Selenium's clients wait with. The engine says a stop from the browser's own process
+# before the page's process has said what stopped it, so what took the place arrives only with the answer of the question that
+# the wait asks the page (`Lifecycle._ask_the_page`).
+
+def _followed(before, answers, after=(), history=False, silent=False):
+    """A followed wait: `before` arrives at once, one batch of `answers` with each question asked of the page, `after` behind the last one.
+    Returns (the landed navigation, the number of questions)."""
+    c, v = _loaded_page({"Page.navigate": {"navigationId": "N1"}})
+    real_send = c.send
+    answers = [list(a) for a in answers]
+
+    def deliver(steps):
+        with v._cv:
+            events(v, *steps)
+
+    def send(method, *args, **kwargs):
+        out = real_send(method, *args, **kwargs)
+        if method == "Page.describeNode":
+            if answers:
+                batch = answers.pop(0)
+                deliver(batch if answers else batch + list(after))
+            if silent:
+                raise ReplyTimeout("no reply")
+        if method == "Page.navigate":
+            threading.Timer(0.1, deliver, (before,)).start()
+        return out
+    c.send = send
+    if history:
+        since = v.mark("F1")
+        deliver(before)
+        landed = v.wait_for_new_navigation("F1", since, "load", timeout=None, replaced="follow")
+    else:
+        landed = v.goto("http://a/", timeout=None, replaced="follow")["landed"]
+    return landed, [m for m, _, _ in c.sent].count("Page.describeNode")
+
+
+@pytest.mark.timeout(30)
+@pytest.mark.parametrize("history", [False, True])
+def test_a_followed_wait_goes_on_to_what_the_page_had_not_yet_said(history):
+    landed, asked = _followed([_nav("Started", "N1"), _abort("N1")], [[_nav("Started", "N2")]], _lands(), history)
+    assert (landed, asked) == ("N2", 1)
+
+
+@pytest.mark.timeout(30)
+def test_a_followed_wait_goes_on_through_a_second_stop():
+    landed, asked = _followed([_nav("Started", "N1"), _abort("N1")],
+                              [[_nav("Started", "N2"), _abort("N2")], [_nav("Started", "N3")]], _lands("N3"))
+    assert (landed, asked) == ("N3", 2)
+
+
+@pytest.mark.timeout(30)
+@pytest.mark.parametrize("before", [
+    [_nav("Started", "N1"), _abort("N1")],
+    [_nav("Started", "N1"), _abort("N1"), _nav("Started", "N2"), _abort("N2")],
+], ids=["window.stop", "the replacement stopped too"])
+def test_a_followed_wait_with_nothing_in_the_place_of_the_stopped_one_keeps_the_error(before):
+    with pytest.raises(NavigationError) as failed:
+        _followed(before, [])
+    assert str(failed.value) == "NS_BINDING_ABORTED"
+
+
+@pytest.mark.timeout(30)
+def test_a_followed_wait_whose_page_does_not_answer_after_a_stop_times_out():
+    with pytest.raises(TimeoutError, match="did not answer"):
+        _followed([_nav("Started", "N1"), _abort("N1")], [], silent=True)
+
+
+@pytest.mark.timeout(30)
+def test_the_mark_after_a_stop_has_what_the_page_said_before_it_answered():
+    """A `document.open()` that stopped the navigation: its same-document change comes from the page's process, later."""
+    c, v = _loaded_page()
+    real_send = c.send
+
+    def send(method, *args, **kwargs):
+        real_send(method, *args, **kwargs)
+        events(v, ("Page.sameDocumentNavigation", {"frameId": "F1", "url": "http://old/x"}))
+    c.send = send
+    before = v.mark("F1")
+    assert v.mark_after_a_stop("F1", None).same_document == before.same_document + 1
+
+
+@pytest.mark.timeout(30)
+def test_the_mark_of_a_page_that_does_not_answer_after_a_stop_times_out():
+    c, v = _loaded_page()
+
+    def send(method, *args, **kwargs):
+        raise ReplyTimeout("no reply")
+    c.send = send
+    with pytest.raises(TimeoutError, match="did not answer"):
+        v.mark_after_a_stop("F1", None)
+
+
+# ── a goto that follows a replacing navigation ──────────────────────────────
+# `replaced="follow"` follows only a stop: a load that failed is its error, even
+# when the browser's error page has already started when the waiter wakes.
+
+def _follow(sequence):
+    """A `goto` of http://a/ that follows, the whole `sequence` told before it
+    looks again (the lock is held while the events are delivered)."""
+    c, v = _loaded_page({"Page.navigate": {"navigationId": "N1"}})
+    real_send = c.send
+
+    def at_once():
+        with v._cv:
+            events(v, *sequence)
+
+    def send(method, *args, **kwargs):
+        out = real_send(method, *args, **kwargs)
+        if method == "Page.navigate":
+            threading.Timer(0.1, at_once).start()
+        return out
+    c.send = send
+    return v.goto("http://a/", replaced="follow")
+
+
+def test_a_following_goto_answers_with_the_error_when_the_error_page_has_started():
+    with pytest.raises(NavigationError) as failed:
+        _follow([_nav("Started", "N1"),
+                 _nav("Aborted", "N1", errorText="NS_ERROR_OFFLINE"),
+                 _nav("Started", "N2")])
+    assert str(failed.value) == "NS_ERROR_OFFLINE"
+
+
+def test_a_following_goto_still_follows_a_stop():
+    result = _follow([_nav("Started", "N1"), _nav("Started", "N2"), _abort("N1")]
+                     + _lands(url="http://b/"))
+    assert result["landed"] == "N2"
+
+
+def test_a_following_goto_takes_the_fall_back_the_engine_names_on_a_connection_error():
+    result = _follow([_nav("Started", "N1"), _nav("Started", "N2"),
+                      _nav("Aborted", "N1", errorText="NS_ERROR_CONNECTION_REFUSED",
+                           httpsFirstFallbackNavigationId="N2")]
+                     + _lands())
+    assert result["navigationId"] == "N2" == result["landed"]

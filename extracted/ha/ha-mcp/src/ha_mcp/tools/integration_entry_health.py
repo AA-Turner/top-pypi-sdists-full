@@ -11,7 +11,9 @@ from __future__ import annotations
 
 from typing import Any
 
-from .component_api import ask_component, component_serves
+from ..client.exceptions import HomeAssistantCommandError
+from .component_api import ask_component, component_failed, component_serves
+from .core_refusals import failure_text
 
 # The dialog's inputs that only Core's WebSocket API serves, by argument name.
 _CORE_INPUTS = {
@@ -22,7 +24,7 @@ _CORE_INPUTS = {
 }
 NEEDS_COMPONENT = (
     "Config entry health was not read: only the installed frontend rates it, "
-    "and the HA-MCP component (ha_mcp_tools) runs that code. Install or update "
+    "and the HA-MCP component (ha_mcp_tools) runs that code. Install "
     "the component to read it."
 )
 
@@ -31,21 +33,25 @@ async def read_entry_health(client: Any, entry_id: str | None = None) -> dict[st
     """``{"status": "available", "entries": [{entry_id, domain, title,
     health}]}`` for ``entry_id`` (every entry when ``None``), or
     ``{"status": "unavailable", "reason": ...}``."""
-    if not await component_serves(client, "config_entry_health"):
+    if not await component_serves(client):
         return {"status": "unavailable", "reason": NEEDS_COMPONENT}
     inputs: dict[str, Any] = {}
     for name, command in _CORE_INPUTS.items():
-        reply = await client.send_websocket_message({"type": command})
-        if not reply.get("success"):
+        try:
+            inputs[name] = await client.run_ws_command({"type": command})
+        except HomeAssistantCommandError as refusal:
             return {
                 "status": "unavailable",
                 "reason": f"Config entry health was not read: {command} failed: "
-                f"{reply.get('error')}",
+                f"{failure_text(refusal)}",
             }
-        inputs[name] = reply.get("result")
     if entry_id is not None:
         inputs["entry_id"] = entry_id
     rated = await ask_component(client, "config_entry_health", **inputs)
-    if rated is None or rated.get("status") not in ("available", "unavailable"):
-        return {"status": "unavailable", "reason": NEEDS_COMPONENT}
-    return rated
+    if rated is not None:
+        if rated.get("status") in ("available", "unavailable"):
+            return rated
+        component_failed(
+            "ha_mcp_tools/config_entry_health", "missing or invalid status"
+        )
+    return {"status": "unavailable", "reason": NEEDS_COMPONENT}

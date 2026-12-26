@@ -36,13 +36,13 @@ static void
 build (float _Complex *rx, size_t n_rx, const uint8_t *truth, size_t n_truth,
        int m, long lag, double phase, double sigma, uint64_t *st)
 {
-  double phi0 = mpsk_phi0 (m);
+  double phi0 = dp_mpsk_phi0 (m);
   for (size_t i = 0; i < n_rx; i++)
     {
       long   t  = (long)i + lag;
       double th = phase;
       if (t >= 0 && (size_t)t < n_truth)
-        th += 2.0 * MPSK_PI * (double)truth[t] / (double)m + phi0;
+        th += 2.0 * DP_MPSK_PI * (double)truth[t] / (double)m + phi0;
       /* Sequenced. Two calls in one expression are INDETERMINATELY
          sequenced (C11 6.5.2.2p10) — not UB, but the order is the
          compiler's, and gcc and clang genuinely differ here: gcc evaluates
@@ -284,10 +284,10 @@ test_sync_resolves (void)
           DP_CHECK (sy.ok);
           DP_CHECK (sy.lag == lags[li]);
           d = sy.phase - phases[pi];
-          while (d > MPSK_PI)
-            d -= 2.0 * MPSK_PI;
-          while (d < -MPSK_PI)
-            d += 2.0 * MPSK_PI;
+          while (d > DP_MPSK_PI)
+            d -= 2.0 * DP_MPSK_PI;
+          while (d < -DP_MPSK_PI)
+            d += 2.0 * DP_MPSK_PI;
           DP_CHECK_NEAR (d, 0.0, 0.05);
           DP_CHECK (sy.margin_db > 6.0);
           DP_CHECK (!sy.saturated);
@@ -406,6 +406,30 @@ test_marker_skips_a_degenerate_stretch (void)
             == SIZE_MAX);
 }
 
+/* The placement asks the detector itself, so it knows what a narrow search
+ * costs: the floor of +-8 lags is a mean of 10, and a clean 64-symbol BPSK
+ * marker cannot pass 1e-6 on it, at any start (doppler#3568). The same
+ * marker over +-32 lags can. */
+static void
+test_marker_placement_knows_a_narrow_search (void)
+{
+  enum
+  {
+    NSYM = 2000,
+    MARK = 64
+  };
+  static uint8_t truth[NSYM];
+  uint64_t       st = 3568u;
+  for (int i = 0; i < NSYM; i++)
+    truth[i] = (uint8_t)(dp_xs64 (&st) & 1u);
+  DP_CHECK (dp_ber_marker_place (truth, NSYM, NULL, 0, 2, 200, MARK, 8,
+                                 DP_BER_SYNC_PFA, 1)
+            == SIZE_MAX);
+  DP_CHECK (dp_ber_marker_place (truth, NSYM, NULL, 0, 2, 200, MARK, 32,
+                                 DP_BER_SYNC_PFA, 1)
+            != SIZE_MAX);
+}
+
 /* A stretch the clean replay resolves can still refuse a perfect link: the
  * received noise adds to every off-peak lag's power, the CFAR floor rises,
  * and a marker that overlaps a constant run (whose own correlation already
@@ -433,9 +457,9 @@ _clean_replay_aligns (const uint8_t *truth, size_t n_truth, int m, size_t t)
   if (t + n > n_truth)
     return 0;
   for (size_t i = 0; i < b - a; i++)
-    rep[i]
-        = cexpf (I * (float)(2.0 * M_PI * truth[a + i] / m + mpsk_phi0 (m)));
-  const ber_align_t al
+    rep[i] = cexpf (
+        I * (float)(2.0 * M_PI * truth[a + i] / m + dp_mpsk_phi0 (m)));
+  const dp_ber_align_t al
       = dp_ber_align_detect (rep, b - a, truth + a, b - a, m, t - a, n, 0,
                              (int)DP_BER_LAG_SPAN, DP_BER_SYNC_PFA);
   return al.ok && al.lag == 0;
@@ -731,11 +755,12 @@ test_score_counts_exactly (void)
      Gray mapping makes it exactly one bit error too. */
   for (int k = 0; k < 37; k++)
     {
-      size_t i  = 1200 + (size_t)k * 13;
-      long   t  = (long)i + 5;
-      double th = 0.4 + mpsk_phi0 (m)
-                  + 2.0 * MPSK_PI * (double)((truth[t] + 1) % m) / (double)m;
-      rx[i]     = (float)cos (th) + (float)sin (th) * I;
+      size_t i = 1200 + (size_t)k * 13;
+      long   t = (long)i + 5;
+      double th
+          = 0.4 + dp_mpsk_phi0 (m)
+            + 2.0 * DP_MPSK_PI * (double)((truth[t] + 1) % m) / (double)m;
+      rx[i] = (float)cos (th) + (float)sin (th) * I;
     }
 
   sy = dp_ber_sync (rx, NSYM, truth, NSYM, &mk, m, DP_BER_LAG_SPAN,
@@ -783,7 +808,7 @@ test_score_counts_exactly (void)
     dp_ber_t      bad;
     dp_ber_sync_t wrong = sy;
     double        rate;
-    wrong.phase = sy.phase + MPSK_PI / 2.0;
+    wrong.phase = sy.phase + DP_MPSK_PI / 2.0;
     dp_ber_init (&bad, m, 200);
     dp_ber_score (&bad, rx, 1000, NSYM, truth, NSYM, NULL, &wrong);
     rate = (double)bad.errors / (double)bad.symbols;
@@ -1089,6 +1114,52 @@ test_inverse_sampling_loop (void)
   dp_ber_free (&acc);
 }
 
+/* dp_ber_align_at() on records it must and must not align (#3978). The first
+   marker's stretch carries other bits, at full level, so the placement takes
+   it and the detection there is refused: a later position gives the lag. A
+   record that is other bits throughout is refused at every position, and one
+   whose lag is the span's last is refused as a peak on the edge. */
+static void
+test_align_at_moves_on_or_refuses (void)
+{
+  enum
+  {
+    N    = 4000,
+    AT   = 1000,
+    LAG  = 7,
+    SEED = 3978
+  };
+  static uint8_t truth[N];
+  static float _Complex rx[N], other[N], edge[N];
+  uint32_t st = SEED;
+  for (size_t i = 0; i < N; i++)
+    truth[i] = (uint8_t)(dp_uni (&st) < 0.5);
+  for (size_t i = 0; i < N; i++)
+    {
+      const float at_random = dp_uni (&st) < 0.5 ? -1.0f : 1.0f;
+      other[i]              = at_random;
+      rx[i]                 = i + LAG < N && truth[i + LAG] ? -1.0f : 1.0f;
+      if (i + LAG >= AT && i + LAG < AT + DP_BER_SYNC_SYMS)
+        rx[i] = at_random;
+      edge[i] = i + DP_BER_LAG_SPAN < N && truth[i + DP_BER_LAG_SPAN] ? -1.0f
+                                                                      : 1.0f;
+    }
+  dp_ber_marker_t mk;
+  int             tries = 0;
+  dp_ber_sync_t sy = dp_ber_align_at (rx, N, truth, N, AT, 0, DP_BER_LAG_SPAN,
+                                      1, &mk, &tries);
+  DP_CHECK_MSG (sy.ok && sy.lag == LAG && tries > 1 && mk.t0 > AT,
+                "a refused marker moves on, and a later one finds the lag");
+  sy = dp_ber_align_at (other, N, truth, N, AT, 0, DP_BER_LAG_SPAN, 1, &mk,
+                        &tries);
+  DP_CHECK_MSG (!sy.ok && tries == DP_BER_ALIGN_TRIES,
+                "bits that are not the truth's are refused at every try");
+  sy = dp_ber_align_at (edge, N, truth, N, AT, 0, DP_BER_LAG_SPAN, 1, &mk,
+                        &tries);
+  DP_CHECK_MSG (!sy.ok && sy.saturated,
+                "a peak on the edge of the span is refused");
+}
+
 int
 main (void)
 {
@@ -1099,10 +1170,12 @@ main (void)
   test_sync_resolves ();
   test_sync_rejects_garbage ();
   test_marker_skips_a_degenerate_stretch ();
+  test_marker_placement_knows_a_narrow_search ();
   test_marker_placement_survives_the_noise ();
   test_marker_placement_8psk ();
   test_marker_runner_bears_the_noise ();
   test_marker_runner_bears_the_noise_8psk ();
+  test_align_at_moves_on_or_refuses ();
   test_score_counts_exactly ();
   test_settle ();
   test_sanity_gate ();

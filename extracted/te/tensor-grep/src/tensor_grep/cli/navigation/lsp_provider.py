@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import inspect
+import math
 import re
 from collections.abc import Callable
 from typing import Any
@@ -13,6 +14,7 @@ from tensor_grep.cli.lsp_position_helpers import (
     provider_position_encoding,
     split_lsp_lines,
 )
+from tensor_grep.cli.lsp_probe_budget import operation_scope
 from tensor_grep.cli.lsp_session import proof_request as _proof_request
 
 
@@ -200,9 +202,12 @@ def _configured_lsp_operation_budget_seconds() -> float:
     if raw_value is None:
         return _repo_map._DEFAULT_LSP_OPERATION_BUDGET_SECONDS
     try:
-        return max(float(raw_value), 0.0)
+        parsed = float(raw_value)
     except (TypeError, ValueError):
         return _repo_map._DEFAULT_LSP_OPERATION_BUDGET_SECONDS
+    if not math.isfinite(parsed):
+        return _repo_map._DEFAULT_LSP_OPERATION_BUDGET_SECONDS
+    return max(parsed, 0.0)
 
 
 def _wait_for_lsp_readiness(
@@ -241,19 +246,11 @@ def _run_lsp_with_operation_budget(
     remaining = _repo_map._remaining_lsp_budget_seconds(deadline_monotonic)
     if remaining <= 0:
         raise _repo_map.LSPTransportError("LSP operation budget exhausted")
-    original_request_timeout = getattr(client, "request_timeout_seconds", None)
-    original_initialize_timeout = getattr(client, "initialize_timeout_seconds", None)
     try:
-        if original_request_timeout is not None:
-            client.request_timeout_seconds = min(float(original_request_timeout), remaining)
-        if original_initialize_timeout is not None:
-            client.initialize_timeout_seconds = min(float(original_initialize_timeout), remaining)
-        return operation()
-    finally:
-        if original_request_timeout is not None:
-            client.request_timeout_seconds = original_request_timeout
-        if original_initialize_timeout is not None:
-            client.initialize_timeout_seconds = original_initialize_timeout
+        with operation_scope(remaining):  # the client's own limits are never rewritten
+            return operation()
+    except TimeoutError as exc:  # callers handle transport errors, not lock or write timeouts
+        raise _repo_map.LSPTransportError(str(exc)) from exc
 
 
 def _attach_lsp_evidence_status(

@@ -47,6 +47,7 @@ def setup_test_env():
 
 def get_test_client(base_url: str = DEFAULT_BASE_URL) -> OpenAI:
     """Get OpenAI client configured for local optillm"""
+    # frame: ignore[CWE-798] placeholder key for a local test server
     return OpenAI(api_key="optillm", base_url=base_url)
 
 
@@ -132,8 +133,14 @@ def get_integration_config(port: int = DEFAULT_PORT) -> Config:
     # Disable cascade evaluation to avoid warnings in simple test evaluators
     config.evaluator.cascade_evaluation = False
 
-    # Set long timeout with no retries for integration tests
-    config.llm.retries = 0  # No retries to fail fast
+    # Retry a couple of times. dhara-250m sampling on CPU occasionally yields
+    # NaN/inf token probabilities, which optillm reports as HTTP 500 ("probability
+    # tensor contains either inf, nan or element < 0"). With no retries, a few
+    # such calls in a row leave a short run with zero candidates and the test
+    # fails with EvolutionFailedError. These errors come back in ~1s, so retrying
+    # costs little; real timeouts are still bounded by the per-attempt timeout.
+    config.llm.retries = 2
+    config.llm.retry_delay = 1
     config.llm.timeout = 120  # Long timeout to allow model to respond
 
     # Bound generation length. dhara-250m served via optillm does not stop at the
@@ -155,6 +162,7 @@ def get_integration_config(port: int = DEFAULT_PORT) -> Config:
     base_url = f"http://localhost:{port}/v1"
     config.llm.api_base = base_url
     config.llm.models = [
+        # frame: ignore[CWE-798] placeholder key for a local test server
         LLMModelConfig(
             name=TEST_MODEL,
             api_key="optillm",
@@ -162,7 +170,8 @@ def get_integration_config(port: int = DEFAULT_PORT) -> Config:
             weight=1.0,
             max_tokens=256,  # Bound generation length (see note above)
             timeout=120,  # Long timeout
-            retries=0,  # No retries
+            retries=2,  # Absorb transient optillm 500s (see note above)
+            retry_delay=1,
         )
     ]
 

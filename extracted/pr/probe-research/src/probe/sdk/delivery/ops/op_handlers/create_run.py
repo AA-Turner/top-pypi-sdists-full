@@ -632,7 +632,7 @@ from probe.sdk.artifact.storage_handlers.multipart import list_letters_waiting_f
 
 def bind_session_home(journal: Journal, op: dict, client: Any, op_path: Path) -> None:
     """A run waiting for its chat's project (`create_waiting_run`, daemon-files-runs D18, D19): at its first send the
-    chat's project (`probe session home set`) is fixed into the op, written (fsynced) and only then sent, so a retry
+    chat's project (`probe session project set`) is fixed into the op, written (fsynced) and only then sent, so a retry
     after a lost answer goes to the same project even if the chat moved meanwhile (no `422 creation_key_reused`).
     Raises `RunWaitsForChatProject` while the chat has none here: the run waits on its own lane, uncharged and never
     dead-lettered, while other runs land, and a drain left with only such runs exits as an idle one does.
@@ -655,7 +655,7 @@ def bind_session_home(journal: Journal, op: dict, client: Any, op_path: Path) ->
                 _save_op(op_path, op)
             except OSError:
                 pass  # only spares the rescue sweep a look: waiting never fails on it (the next pass writes it)
-        why = f" ({HOME_ELSEWHERE})" if elsewhere else " (`probe session home set`)"
+        why = f" ({HOME_ELSEWHERE})" if elsewhere else " (`probe session project set`)"
         raise errors.RunWaitsForChatProject(
             f"run {op.get('run_ref')} waits for {get_session_home_wait(session_id)}{why}", session_id=session_id,
             home_mark=mark)

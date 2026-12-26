@@ -563,10 +563,10 @@ def _register_entity_and_metrics(mcp, svc):
         ### VIEW OPTION DESCRIPTIONS:
         1. `grep` = transcript/content: literal, case-insensitive; not with `start_line`
         2. `context_lines` = transcript/content: lines around each hit (max 20)
-        3. `start_line` = transcript/content: read from line N; continue with `cursor`
+        3. `start_line` = transcript/content: read from line N; continue with `cursor`; `last_lines`: the last N
         4. `field` = record only: a dotted field ("metadata.summary") or a path list
         5. `requirement` = artifact versions only: ">=2"-style; versions are monotonic ints, not semver
-        6. `compare_to` = code on a run only: `run:<ref>` to diff against
+        6. `compare_to` = code: one `run:<ref>`; compare: one or a list
         7. `trial` = diff on a run only (required): which trial; `path_prefix` narrows
 
         ### CONSTRUCTED FORMS:

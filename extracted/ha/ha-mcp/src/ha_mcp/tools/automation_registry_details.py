@@ -15,26 +15,31 @@ from __future__ import annotations
 
 from typing import Any
 
-from ..client.rest_client import HomeAssistantError
 from .config_write_helpers import fetch_registry_entry
+from .helpers import read_or_warn
 from .util_helpers import search_related
 
 REFERENCES_NEED_COMPONENT = (
     "references need the ha_mcp_tools component's automation_config lookup, "
-    "which gave no usable answer (component absent, too old or failing); "
+    "which gave no usable answer (component absent, outdated or failing); "
     "related holds Core's broader Related set instead (also the devices, "
     "areas and integrations of what the automation uses)"
 )
 REFERENCES_OMITTED_WITHOUT_COMPONENT = (
     "references need the ha_mcp_tools component's automation_config lookup, "
-    "which gave no usable answer (component absent, too old or failing); "
+    "which gave no usable answer (component absent, outdated or failing); "
     "references are omitted"
 )
 
 
-def references_not_loaded(domain: str) -> str:
+def references_not_loaded(domain: str, blueprint_only: bool = False) -> str:
+    what = (
+        "references hold only the blueprint"
+        if blueprint_only
+        else "references unavailable"
+    )
     return (
-        f"references unavailable: Home Assistant has not loaded this {domain} "
+        f"{what}: Home Assistant has not loaded this {domain} "
         "(disabled, or it failed to load)"
     )
 
@@ -56,12 +61,13 @@ async def registry_details(
     """
     if lookup is not None:
         references = lookup.get("references")
-        if (
-            references is None
-            and lookup.get("loaded") is False
-            and lookup.get("found") is not False
+        blueprint_only = references is not None
+        # An item without a registry row is one Core holds when it names a
+        # blueprint; otherwise there is nothing to say about it here.
+        if lookup.get("loaded") is False and (
+            blueprint_only or lookup.get("found") is not False
         ):
-            warnings.append(references_not_loaded(domain))
+            warnings.append(references_not_loaded(domain, blueprint_only))
         return lookup.get("entity"), lookup.get("validation"), references
     warnings.append(
         REFERENCES_NEED_COMPONENT
@@ -90,17 +96,14 @@ async def repair_validation(
     client: Any, entity_id: str, warnings: list[str], domain: str
 ) -> dict[str, Any] | None:
     """Core's validation verdict from the repair issue it raises for a failed load."""
-    try:
-        result = await client.send_websocket_message({"type": "repairs/list_issues"})
-    except HomeAssistantError as e:
-        warnings.append(f"validation status unavailable: {e}")
-        return None
-    if not result.get("success"):
-        reason = result.get("error") or "request failed"
-        warnings.append(f"validation status unavailable: {reason}")
-        return None
+    repairs: dict[str, Any] = await read_or_warn(
+        client.run_ws_command({"type": "repairs/list_issues"}),
+        {"issues": []},
+        warnings,
+        f"{entity_id}'s validation status",
+    )
     prefix = f"{entity_id}_validation_"
-    for issue in (result.get("result") or {}).get("issues") or []:
+    for issue in repairs["issues"]:
         issue_id = issue.get("issue_id")
         if (
             issue.get("domain") != domain

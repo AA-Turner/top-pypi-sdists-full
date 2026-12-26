@@ -114,6 +114,9 @@ burst_count: 0
 # (classes carrying exactly `action`) does not move.
 hosts:
   - host: omninode-pc.tail75df5e.ts.net
+    # OMN-24239: the prefix of this host's settings store keys. Used on this host alone when it declares no
+    # ONEX_LEDGER_HOST_NAME, so its runner fleet reads its settings from the store.
+    short_name: h201
     arch: amd64
     # OMN-28212 -- the mirror every pool of this host seeds from.
     git_mirror:
@@ -152,6 +155,8 @@ hosts:
   # not the `omnipc2-customer` runner, which is a separate rootless podman
   # runner under another user and outside this inventory.
   - host: 192.168.86.202
+    # OMN-24239: the prefix of this host's settings store keys, found by the address above.
+    short_name: h202
     arch: amd64
     # OMN-28212 -- the mirror every pool of this host seeds from.
     git_mirror:
@@ -165,7 +170,7 @@ hosts:
     # list of the same shape) replaces this list.
     volumes:
       - {mount: /, kind: nvme, writers: [runner_work, runner_cache, image_store, swap]}
-      - {mount: /scratch, kind: ssd, writers: [lane_workspace]}
+      - {mount: /scratch, kind: ssd, writers: [lane_workspace, runner_work]}
     runner_name_prefix: omnipc2-verify-runner
     expected_count: 1
     classes: [verify]

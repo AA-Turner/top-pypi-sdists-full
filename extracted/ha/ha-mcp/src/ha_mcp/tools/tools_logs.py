@@ -12,15 +12,18 @@ Consolidation and Module Size.
 from collections.abc import Callable
 from typing import Annotated, Any, Literal
 
-from pydantic import Field
+from pydantic import Field, NonNegativeInt, TypeAdapter
 
-from .._vendor.fastmcp.exceptions import ToolError
-from ..client.error_log_journald import is_cursor_token, parse_cursor_token
+from ..client.error_log_journald import parse_cursor_token
 from ..client.journal_window import parse_window_token
-from ..errors import TOOL_ERROR_LOG_LEVEL, ErrorCode, create_error_response
+from ..errors import ErrorCode, create_error_response
 from .coercion import JSON_STRING_COERCION
 from .error_log_parsing import _DEFAULT_TOP_N
-from .helpers import log_tool_usage, raise_tool_error
+from .helpers import (
+    exception_to_structured_error,
+    log_tool_usage,
+    raise_tool_error,
+)
 from .log_common import (
     MAX_LIMIT,
     _collect_log_warnings,
@@ -31,67 +34,40 @@ from .log_sources import _SYSTEM_LOG_MESSAGE_CAP, CoreLogSourcesMixin
 from .log_sources_fault import FaultLogSourceMixin
 from .log_sources_logbook import LogbookLogSourceMixin
 from .log_sources_supervisor import SupervisorLogSourcesMixin
-from .logbook_cursor import LOGBOOK_CURSOR_PREFIX, LogbookCursor
+from .logbook_cursor import LogbookCursor
+from .response_helpers import warn_ignored
 from .supervisor_log_reader import exact_log_window, selected_journal
 from .tool_hints import read_only_hints
 
-
-def _validate_offset_token(source: str, token: str) -> str:
-    """Check ``token`` is a ``next_offset`` value ``source`` itself returns."""
-    if source == "logbook" and token.startswith(LOGBOOK_CURSOR_PREFIX):
-        parse: Callable[[str], object] = LogbookCursor.parse
-    elif source in ("supervisor", "system_service"):
-        parse = parse_window_token
-    elif source == "error_log":
-        if not is_cursor_token(token):
-            raise ToolError(
-                "Invalid 'offset' token for source='error_log'; pass the "
-                "'next_offset' value a previous response returned",
-                log_level=TOOL_ERROR_LOG_LEVEL,
-            )
-        parse = parse_cursor_token
-    elif source == "logbook":
-        raise ToolError(
-            "Invalid 'offset' token for source='logbook'; pass an integer or "
-            "the 'next_offset' value a previous response returned",
-            log_level=TOOL_ERROR_LOG_LEVEL,
-        )
-    else:
-        raise ToolError(
-            "Cursor tokens only apply to source='error_log', 'supervisor', "
-            "'system_service' and 'logbook'; "
-            f"source='{source}' takes a non-negative integer offset",
-            log_level=TOOL_ERROR_LOG_LEVEL,
-        )
-    try:
-        parse(token)
-    except ValueError as e:
-        raise ToolError(
-            f"Invalid 'offset' token for source='{source}' ({e}); pass the "
-            "'next_offset' value a previous response returned",
-            log_level=TOOL_ERROR_LOG_LEVEL,
-        ) from e
-    return token
+_POSITION: TypeAdapter[int] = TypeAdapter(NonNegativeInt)
+_OFFSET_TOKENS: dict[str, Callable[[str], object]] = {
+    "error_log": parse_cursor_token,
+    "logbook": LogbookCursor.parse,
+    "supervisor": parse_window_token,
+    "system_service": parse_window_token,
+}
 
 
 def _validate_log_offset(source: str, offset: int | str) -> int | str:
-    """Validate a paging anchor: an integer, or a cursor token a page returned."""
-    if isinstance(offset, str):
-        text = offset.strip()
-        if not text:
-            # An empty string means "no anchor"; MCP clients stringify 0.
-            return 0
-        if not text.lstrip("-").isdigit():
-            return _validate_offset_token(source, text)
-        # Clients that stringify integers used to reach the integer schema;
-        # keep that working now that the union admits strings.
-        offset = int(text)
-    if offset < 0:
-        raise ToolError(
-            f"'offset' must not be negative, got {offset}",
-            log_level=TOOL_ERROR_LOG_LEVEL,
+    """A paging anchor: a position, also as text, or the cursor token a page of
+    ``source`` returned."""
+    if isinstance(offset, int):
+        return offset
+    text = offset.strip()
+    # An empty string means "no anchor"; MCP clients stringify integers.
+    if not text:
+        return 0
+    try:
+        if text.isdigit() or source not in _OFFSET_TOKENS:
+            return _POSITION.validate_python(text)
+        _OFFSET_TOKENS[source](text)
+    except ValueError as e:
+        exception_to_structured_error(
+            e,
+            context={"source": source, "offset": text},
+            suggestions=["Pass the next_offset of the page before as offset"],
         )
-    return offset
+    return text
 
 
 def _with_warnings(result: dict[str, Any], *groups: list[str]) -> dict[str, Any]:
@@ -104,10 +80,13 @@ def _with_warnings(result: dict[str, Any], *groups: list[str]) -> dict[str, Any]
 
 def _unused(**given: object) -> list[str]:
     """A warning naming the parameters given that this read does not use."""
-    names = [name for name, value in given.items() if value]
-    if not names:
-        return []
-    return [f"Parameters {', '.join(names)} do not apply to this read; ignored."]
+    reply: dict[str, list[str]] = {}
+    warn_ignored(
+        reply,
+        [name for name, value in given.items() if value],
+        "not used by this read",
+    )
+    return reply.get("warnings", [])
 
 
 class LogTools(
@@ -141,6 +120,7 @@ class LogTools(
         action_calls: bool = False,
         integration: str | None = None,
         start_time: str | None = None,
+        log_format: str | None = None,
     ) -> dict[str, Any]:
         # Only a supervisor/system_service page read can take its order from a
         # token, so only those two are given ``order`` as it came.
@@ -198,6 +178,7 @@ class LogTools(
                 order=order,
                 hours_back=hours_back,
                 offset=offset,
+                log_format=log_format,
             )
         assert slug is not None  # guaranteed by _validate_log_slug
         return await self._get_supervisor_log(
@@ -207,6 +188,7 @@ class LogTools(
             order=order,
             hours_back=hours_back,
             offset=offset,
+            log_format=log_format,
         )
 
     async def get_logs(
@@ -234,6 +216,7 @@ class LogTools(
         listing: str | None = None,
         start_time: str | None = None,
         sources: list[str] | None = None,
+        log_format: str | None = None,
     ) -> dict[str, Any]:
         level = _validate_log_level(level)
         offset = _validate_log_offset(source, offset)
@@ -249,7 +232,8 @@ class LogTools(
             if any(
                 (
                     hours_back,
-                    level,
+                    level and sources is None,
+                    offset and sources is not None,
                     structured,
                     integration,
                     boot is not None,
@@ -262,7 +246,7 @@ class LogTools(
                     create_error_response(
                         ErrorCode.VALIDATION_INVALID_PARAMETER,
                         "An exact window takes start_time, end_time, search and limit, "
-                        "with sources for a timeline or offset for one raw source.",
+                        "with sources (and level) for a timeline or offset for one raw source.",
                     )
                 )
             return _with_warnings(
@@ -276,9 +260,15 @@ class LogTools(
                     limit,
                     offset,
                     search,
-                    order,
+                    level,
+                    log_format if sources is None else None,
                 ),
-                _unused(**unused_here, slug=sources is not None and slug),
+                _unused(
+                    **unused_here,
+                    order=order == "newest",
+                    slug=sources is not None and slug,
+                    log_format=sources is not None and log_format,
+                ),
             )
         if boot is not None or identifier or latest or listing:
             if hours_back or offset or integration or level or structured:
@@ -301,8 +291,11 @@ class LogTools(
                     limit=limit,
                     search=search,
                     order=order,
+                    log_format=log_format,
                 ),
-                _unused(**unused_here, end_time=end_time),
+                _unused(
+                    **unused_here, end_time=end_time, log_format=listing and log_format
+                ),
             )
         warnings = _collect_log_warnings(
             source,
@@ -337,6 +330,8 @@ class LogTools(
                 "Parameter 'top_n' only applies to source='error_log' with "
                 f"structured=True; {reason}"
             )
+        if source not in {"supervisor", "system_service"}:
+            warnings.extend(_unused(log_format=log_format))
         _validate_log_slug(source, slug)
         if integration and source not in {"error_log", "system"}:
             warnings.append(
@@ -361,6 +356,7 @@ class LogTools(
             action_calls=action_calls,
             integration=integration,
             start_time=start_time,
+            log_format=log_format,
         )
         # Prepended, not overwritten: the structured error_log path emits its
         # own warnings (format drift, ignored limit/order) and clobbering
@@ -440,7 +436,8 @@ def register_logs_tools(mcp: Any, client: Any, **kwargs: Any) -> None:
                     "name and message together (e.g. 'Home Assistant started'), "
                     "and the entity ID; an action call matches on domain.service. "
                     "For source='system' it "
-                    "matches message, name and exception text; for the raw "
+                    "matches message, name, exception text and the file it "
+                    "was logged from; for the raw "
                     "error_log path it matches any line of a record, so a "
                     "traceback frame brings back its header and siblings. "
                     "Structured error_log mode matches message and logger name "
@@ -521,15 +518,14 @@ def register_logs_tools(mcp: Any, client: Any, **kwargs: Any) -> None:
             str | None,
             Field(
                 description=(
-                    "End of the window, ISO 8601. Logbook: defaults to now, and "
-                    "a time without an offset is Home Assistant's local time. "
-                    "The other sources need it with start_time, both with a "
-                    "UTC offset."
+                    "End of the window, ISO 8601; a time without an offset is "
+                    "Home Assistant's local time. Logbook: defaults to now. "
+                    "The other sources need it with start_time."
                 )
             ),
         ] = None,
         offset: Annotated[
-            int | str,
+            NonNegativeInt | str,
             Field(
                 description=(
                     "For a Logbook cursor, pass next_offset as offset with the same filters, "
@@ -589,7 +585,9 @@ def register_logs_tools(mcp: Any, client: Any, **kwargs: Any) -> None:
                     "system / error_log only: keep only entries at exactly this level "
                     "(ERROR, WARNING, INFO, DEBUG, CRITICAL); it is not a threshold. "
                     "For source='error_log' it matches the record's header only, so "
-                    "matching text in a traceback frame does not satisfy it."
+                    "matching text in a traceback frame does not satisfy it. On a "
+                    "timeline (sources) it is the minimum level instead, as in Home "
+                    "Assistant's own log tool: records without a level stay in."
                 )
             ),
         ] = None,
@@ -620,7 +618,7 @@ def register_logs_tools(mcp: Any, client: Any, **kwargs: Any) -> None:
             str | None,
             Field(
                 description=(
-                    "Start of an exact window, ISO 8601 with offset, for "
+                    "Start of an exact window, ISO 8601, for "
                     "error_log, supervisor, system_service or sources. Logbook: "
                     "the window's start, in place of hours_back."
                 )
@@ -687,6 +685,19 @@ def register_logs_tools(mcp: Any, client: Any, **kwargs: Any) -> None:
                 )
             ),
         ] = None,
+        log_format: Annotated[
+            str | None,
+            Field(
+                description=(
+                    "How Supervisor prints each journal line, e.g. 'timestamp' to "
+                    "put the journal's time before lines that carry none. For "
+                    "supervisor, system_service (slug 'core' for Core's journal), an "
+                    "error_log boot or latest start, and a raw exact window. Supervisor's client names the accepted "
+                    "formats when a value is refused. Default: Supervisor's own for "
+                    "that log. Needs the HA-MCP component."
+                )
+            ),
+        ] = None,
     ) -> dict[str, Any]:
         """Get Home Assistant logs from various sources.
 
@@ -714,7 +725,7 @@ def register_logs_tools(mcp: Any, client: Any, **kwargs: Any) -> None:
         source's lines in the window. With sources they return one merged
         timeline of records instead; pass next_start_time back as start_time
         to continue. boot, latest, identifier and listing take only limit,
-        search and order.
+        search, order and log_format.
 
         EXAMPLES:
         - Timeline: ha_get_logs(sources=["core", "supervisor"],
@@ -745,4 +756,5 @@ def register_logs_tools(mcp: Any, client: Any, **kwargs: Any) -> None:
             listing=listing,
             start_time=start_time,
             sources=sources,
+            log_format=log_format,
         )

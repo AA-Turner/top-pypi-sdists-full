@@ -5,13 +5,16 @@ first `fails` calls with the stderr a network or auth failure gives, then serves
 
 import stat
 import subprocess
+from collections.abc import Mapping
 from pathlib import Path
 
 import pytest
 
 from shipmill.errors import ReleaseError
-from shipmill.gate import refresh
-from shipmill.gitrepo import Git
+from shipmill.gate import state_dir, to_stderr, utc_now
+from shipmill.host.gate_checkout import GitCheckout
+from shipmill.host.git import Git
+from shipmill.ops.checkout import refresh
 
 RESET = "fatal: unable to access 'https://github.com/o/r.git/': Connection reset by peer"
 AUTH = "remote: Invalid username or password.\nfatal: Authentication failed for 'https://github.com/o/r.git/'"
@@ -79,7 +82,7 @@ def test_2491_the_tick_goes_on_past_one_reset_connection(tmp_path: Path) -> None
     git_("config", "remote.origin.uploadpack", str(flaky(tmp_path, 1, RESET)), cwd=root)
     slept: list[float] = []
     git = Git(root, sleep=slept.append)
-    refresh(git)
+    refresh(GitCheckout(git), utc_now, to_stderr)
     assert slept == [5.0]
     assert git.run("rev-parse", "HEAD") == git_("rev-parse", "HEAD", cwd=pusher)
 
@@ -90,7 +93,7 @@ def test_2491_a_fetch_that_keeps_failing_ends_the_tick_naming_the_failure(tmp_pa
     git_("config", "remote.origin.uploadpack", str(flaky(tmp_path, 99, RESET)), cwd=root)
     slept: list[float] = []
     with pytest.raises(ReleaseError, match=r"git ls-remote .*failed, run again after 5 s: .*Connection reset by peer"):
-        refresh(Git(root, sleep=slept.append))
+        refresh(GitCheckout(Git(root, sleep=slept.append)), utc_now, to_stderr)
     assert slept == [5.0] and calls(tmp_path) == 2
 
 
@@ -121,3 +124,25 @@ def test_2491_a_push_never_takes_the_read_path(tmp_path: Path) -> None:
     root, _ = checkout(tmp_path)
     with pytest.raises(ValueError, match="git push is not a network read"):
         Git(root, sleep=lambda _: None).read("push", "-q", "origin", "HEAD:refs/heads/x")
+
+
+class Counting(Git):
+    """A git that logs every command it runs, as its argument list"""
+
+    def __init__(self, root: Path) -> None:
+        super().__init__(root)
+        self.ran: list[tuple[str, ...]] = []
+
+    def _proc(
+        self, args: tuple[str, ...], stdin: bytes | None = None, extra: Mapping[str, str] | None = None
+    ) -> subprocess.CompletedProcess[bytes]:
+        self.ran.append(args)
+        return super()._proc(args, stdin, extra)
+
+
+def test_2512_the_state_folder_reads_gits_common_dir_once_per_instance(tmp_path: Path) -> None:
+    """One gate tick asks for its state folder hundreds of times"""
+    git_("init", "-q", str(tmp_path / "checkout"), cwd=tmp_path)
+    git = Counting(tmp_path / "checkout")
+    assert [state_dir(git) for _ in range(3)] == [tmp_path / "checkout" / ".git" / "shipmill"] * 3
+    assert git.ran == [("rev-parse", "--git-common-dir")]

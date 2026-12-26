@@ -7,10 +7,12 @@ from collections import Counter
 from collections.abc import Mapping
 
 from shipmill import model
+from shipmill.commands.items_show import start_of
 from shipmill.domain.items import item_rules
-from shipmill.item_cache import ANSWER_AGE, Cache
 from shipmill.model import GateRecord, ItemFacts, ItemRef, PullRow, Triaged
 from shipmill.ops import item_answer
+from shipmill.store.answers import ANSWER_AGE
+from shipmill.store.cache import Cache
 
 from . import triage_rules
 from .test_s158_item_cache import ref
@@ -27,9 +29,15 @@ class Counting(item_rules.TriageRules):
         super().__init__(item_rules.Setup(bot_login="shipmill-demo[bot]"), triage_rules.Answers(None, None, ()), DAY)
         self.calls: Counter[ItemRef] = Counter()
 
-    def issue(self, facts: ItemFacts, known: Mapping[ItemRef, ItemFacts], now: dt.datetime) -> Triaged:
+    def read_issue(
+        self,
+        facts: ItemFacts,
+        known: Mapping[ItemRef, ItemFacts],
+        now: dt.datetime,
+        reader: item_rules.Reader,
+    ) -> Triaged:
         self.calls[facts.ref] += 1
-        return super().issue(facts, known, now)
+        return super().read_issue(facts, known, now, reader)
 
     def pull(self, facts: ItemFacts, known: Mapping[ItemRef, ItemFacts], now: dt.datetime) -> PullRow:
         self.calls[facts.ref] += 1
@@ -44,7 +52,7 @@ def shown(cache: Cache, number: int, rules: Counting) -> model.ItemGraph:
         rules,
         NOW,
         DAY,
-        start_of=rules.start,
+        start_of=start_of(rules),
         listed=cache.refresh,
         later=ANSWER_AGE,
         open_age=DAY,

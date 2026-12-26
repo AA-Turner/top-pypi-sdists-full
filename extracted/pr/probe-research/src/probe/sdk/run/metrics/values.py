@@ -4,11 +4,11 @@ from __future__ import annotations
 import functools
 import json
 from collections.abc import Mapping
-import threading
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
 from ....foundation.safe_warn import safe_warn as _diagnostics
+from ....foundation.signal_safe import HighMark
 from ...values import values as _coerce
 # scanning disabled: from .redaction import default_scrub, is_sensitive_key
 from ...redaction import is_sensitive_key
@@ -22,9 +22,8 @@ def _now() -> str:
     return _read_clock().isoformat()
 
 
-#: The last stamp `_log_stamp` handed out in this process, and its lock.
-_last_log_stamp: datetime | None = None
-_log_stamp_lock = threading.Lock()
+#: The last stamp `_log_stamp` handed out in this process. No lock: a signal handler that logs may come in anywhere.
+_last_log_stamp: HighMark[datetime] = HighMark(datetime.min.replace(tzinfo=timezone.utc))
 
 
 def _log_stamp() -> str:
@@ -36,14 +35,12 @@ def _log_stamp() -> str:
     clock under freezegun, a clock stepped backwards -- would collapse into
     the first one, silently. A stamp not later than the last one becomes the
     last one plus 1 us (PR #2002 review)."""
-    global _last_log_stamp
+    return _last_log_stamp.take_next(_read_stamp_after).isoformat()
+
+
+def _read_stamp_after(last: datetime) -> datetime:
     stamp = _read_clock()
-    with _log_stamp_lock:
-        last = _last_log_stamp
-        if last is not None and stamp <= last:
-            stamp = last + timedelta(microseconds=1)
-        _last_log_stamp = stamp
-    return stamp.isoformat()
+    return stamp if stamp > last else last + timedelta(microseconds=1)
 
 
 def _as_metric_value(value: Any) -> float | None:

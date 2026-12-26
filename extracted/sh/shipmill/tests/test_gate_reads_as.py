@@ -21,27 +21,24 @@ from shipmill import cli
 from shipmill.agents import AgentsConfig, Mode
 from shipmill.app import TICK_CACHE, ProductToken, load_product_token, save_product_token
 from shipmill.autonomy import Hold
-from shipmill.claude_token import Credential
 from shipmill.cli import _gate_exit
-from shipmill.commands.state_watch import GateRead
+from shipmill.domain.gate.credential import Credential
+from shipmill.domain.gate.gate_records import NO_APP, Reader, ReadsAs
+from shipmill.domain.gate.precheck import KeptRead, PrecheckReads
+from shipmill.domain.gate.watch_row import GateRead
+from shipmill.domain.gate.watch_row import WatchRow as Finding
 from shipmill.errors import ReleaseError
+from shipmill.forge.precheck import through_tick
+from shipmill.forge.tick_read import AS_APP, WITHOUT_APP, TickReads, settle
 from shipmill.gate import (
     ERROR,
     TICK,
     Action,
-    ClaudeCli,
     Decision,
-    Finding,
-    KeptRead,
     Prechecker,
-    PrecheckReads,
-    StateRead,
     TickRecord,
-    gate,
-    gh_precheck,
     host_login,
     load_tick,
-    read_prechecks,
     run_command,
     run_state,
     save_tick,
@@ -51,13 +48,15 @@ from shipmill.gate import (
     tick_record,
     tick_state,
 )
-from shipmill.gitrepo import Git
-from shipmill.tick_read import AS_APP, NO_APP, WITHOUT_APP, Reader, ReadsAs, TickReads, settle
+from shipmill.host.claude_session import ClaudeCli
+from shipmill.host.git import Git
+from shipmill.reconcile.state_read import StateRead
 
 from .test_app import APP_ID, FakeSigner, key_file
 from .test_gate import ISSUES, NO_PRUNE, NOW, FakeClaude, cfg, checkout, host
 from .test_gate_walk import graphql_answer
 from .test_tick_read import WITH_APP, TickApi
+from .tick_cases import gate
 
 __all__ = ["checkout"]  # the fixture, imported for the tests below
 
@@ -482,8 +481,8 @@ def precheck_at(
     key = key_file(git.root.parent)
     settled = settle(git.root, REPO, state_dir(git), key, git.root.parent, lambda: at, FakeSigner(), api, True)
     reads = TickReads(settled, environ)
-    prechecker = Prechecker(gh_precheck(git.root, reads), lambda: (), lambda: "main")
-    return read_prechecks(REPO, "main", prechecker, kept), reads
+    prechecker = Prechecker(through_tick(git.root, reads), lambda: (), lambda: "main")
+    return prechecker.read(REPO, "main", kept), reads
 
 
 def test_2482_a_second_tick_within_the_hour_mints_nothing_and_sends_the_stored_etag_with_the_same_token(
@@ -546,7 +545,7 @@ def test_2482_the_prechecks_reads_run_concurrently(tmp_path: Path) -> None:
         return 0, None, "no answer"
 
     prechecker = Prechecker(transport, lambda: (), lambda: "main")
-    found = read_prechecks(REPO, "main", prechecker, ())
+    found = prechecker.read(REPO, "main", ())
     assert len(found.moved) == 4  # each failed read is a move, as before (S-103-3)
 
 

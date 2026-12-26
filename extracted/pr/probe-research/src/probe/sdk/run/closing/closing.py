@@ -2,6 +2,7 @@
 the interrupted status."""
 
 from __future__ import annotations
+import math
 import threading
 import time
 from typing import TYPE_CHECKING, Any
@@ -14,6 +15,16 @@ if TYPE_CHECKING:  # Run only in annotations: importing it here would loop back 
 
 #: `Run._finish_result` while a close is running (see `Run.finish`).
 _FINISHING: Any = object()
+
+
+class FinishClaim:
+    """One close of a run: whose thread runs it, by when, and `is_over` once it is."""
+
+    __slots__ = ("thread", "deadline", "is_over")
+
+    def __init__(self, deadline: float) -> None:
+        self.thread, self.deadline = threading.get_ident(), deadline
+        self.is_over = threading.Event()
 
 
 class ClosingMixin:
@@ -40,6 +51,38 @@ class ClosingMixin:
                 self._client.hand_off_delivery()
         except BaseException:  # noqa: BLE001 -- the interrupt is what must propagate
             pass
+
+    def _claim_finish(self, claim: FinishClaim) -> tuple[bool, Any]:
+        """(True, None) when this call is the one that closes the run, else (False, its answer): the first close's, once
+        that is over. Claimed in one C call (`setdefault`), so a signal handler's `finish()` that comes in at any point
+        of another either closes the run itself or finds it claimed, never both."""
+        claims = self.__dict__.setdefault("_finish_claims", {})
+        previous = getattr(self, "_finish_result", _UNSET)
+        if previous is not _UNSET and previous is not _FINISHING:
+            return False, previous
+        holder = claims.setdefault("holder", claim)
+        if holder is claim:
+            self._finish_result = _FINISHING
+            self._finish_deadline = claim.deadline
+            return True, None
+        if holder.thread != claim.thread:
+            left = max(0.0, holder.deadline - time.monotonic()) + _CLOSE_RESERVE_SECONDS
+            if (preempted := _preempt.ending()) is not None:
+                # That close may wait past its deadline (30 min on a pod), and stops in time itself.
+                left = preempted.close_timeout(math.inf)
+            holder.is_over.wait(left)
+        result = getattr(self, "_finish_result", _UNSET)
+        return False, {"finish_in_progress": True} if result is _FINISHING or result is _UNSET else result
+
+    def _is_finish_claimed_by(self, claim: FinishClaim) -> bool:
+        return self.__dict__.get("_finish_claims", {}).get("holder") is claim
+
+    def _settle_finish(self, result: Any) -> None:
+        """The claimed close is over with ``result``; `_UNSET`: it closed nothing, and a later `finish()` may try again."""
+        self._finish_result = result
+        claims = self.__dict__["_finish_claims"]
+        claim = claims.pop("holder") if result is _UNSET else claims["holder"]
+        claim.is_over.set()
 
     def finish(
         self,
@@ -131,57 +174,43 @@ class ClosingMixin:
         """
         # IDEMPOTENT (#2011): a repeat returns the first close's answer; a close running in another thread
         # is waited for; the same thread re-entering gets ``{"finish_in_progress": True}`` (DESIGN.md).
-        lock = self.__dict__.setdefault("_finish_lock", threading.Lock())
         if status is None:
             status = "completed" if exit_code is None else self._map_exit_code(exit_code)
-        # A SIGTERM (`preempt`): whoever closes, the run ends with its verdict (`canceled` when
+        # A SIGTERM before this call (`preempt`; one during it: `_cap_by_ending`): the run ends with its verdict (`canceled` when
         # another local process of this user sent it, else `failed`/preempted), in its budget.
         preempted = _preempt.ending()
-        with lock:
-            previous = getattr(self, "_finish_result", _UNSET)
-            if previous is _UNSET:
-                if preempted is not None:
-                    status = preempted.get_status()
-                    flush_timeout = preempted.close_timeout(
-                        self._resolve_finish_timeout(flush_timeout)
-                    )
-                timeout = self._resolve_finish_timeout(flush_timeout)
-                # Only a limit someone set caps the wait on the worker (D2): an argument, the
-                # env, a SIGTERM's grace. The 600 s default bounds the close's local work only.
-                limit = self._resolve_finish_timeout(flush_timeout, default=None)
-                wait_limit = None if limit is None else time.monotonic() + limit
-                self._finish_result = _FINISHING
-                self._finish_done = threading.Event()
-                self._finish_thread = threading.get_ident()
-                self._finish_deadline = time.monotonic() + timeout
-        if previous is _FINISHING:
-            done = getattr(self, "_finish_done", None)
-            if done is not None and getattr(self, "_finish_thread", None) != threading.get_ident():
-                left = max(0.0, (self._finish_deadline or 0.0) - time.monotonic())
-                done.wait(left + _CLOSE_RESERVE_SECONDS)
-            result = self._finish_result
-            return {"finish_in_progress": True} if result is _FINISHING else result
-        if previous is not _UNSET:
-            return previous
-        close_summary = _one_summary(summary_metrics, summary)
         if preempted is not None:
-            close_summary = _with_finish_accounting(close_summary, preempted.facts())
-            if preempted.exit_code is not None:
-                # The exit code as the crash email reads it: negative means died on that signal (DESIGN.md).
+            status = preempted.get_status()
+            flush_timeout = preempted.close_timeout(self._resolve_finish_timeout(flush_timeout))
+        timeout = self._resolve_finish_timeout(flush_timeout)
+        # Only a limit someone set caps the wait on the worker (D2): an argument, the env, a SIGTERM's
+        # grace. The 600 s default bounds the close's local work only.
+        limit = self._resolve_finish_timeout(flush_timeout, default=None)
+        wait_limit = None if limit is None else time.monotonic() + limit
+        claim = FinishClaim(time.monotonic() + timeout)
+        try:
+            is_mine, answer = self._claim_finish(claim)  # in the `try`: a handler may finish, then exit, right after it
+            if not is_mine:
+                return answer
+            self._is_finish_for_sigterm = preempted is not None
+            close_summary = _one_summary(summary_metrics, summary)
+            if preempted is not None:
+                close_summary = _with_finish_accounting(close_summary, preempted.facts())
+                if preempted.exit_code is not None:
+                    # The exit code as the crash email reads it: negative means died on that signal (DESIGN.md).
+                    from ... import fluent
+
+                    fluent._write_exit_span(
+                        self, -preempted.signum, "signal", status, extra=preempted.facts()
+                    )
+            elif exit_code:
                 from ... import fluent
 
+                stopped = status == "canceled" and exit_code < 0
                 fluent._write_exit_span(
-                    self, -preempted.signum, "signal", status, extra=preempted.facts()
+                    self, exit_code, "exit_code", status,
+                    extra={"reason": _preempt.STOPPED_REASON} if stopped else None,
                 )
-        elif exit_code:
-            from ... import fluent
-
-            stopped = status == "canceled" and exit_code < 0
-            fluent._write_exit_span(
-                self, exit_code, "exit_code", status,
-                extra={"reason": _preempt.STOPPED_REASON} if stopped else None,
-            )
-        try:
             if getattr(self, "_closed_status", None) is None and preempted is None:
                 # Closed `failed` inside an `except`: what it caught is the crash report, filed BEFORE
                 # the close (a span behind the terminal write races a closed run). A verdict a
@@ -199,14 +228,15 @@ class ClosingMixin:
                 wait_limit=wait_limit,
             )
         except BaseException:
+            if not self._is_finish_claimed_by(claim):  # another call's close: that one settles it
+                raise
             self._clear_close_mark()
-            if self._finish_result is _FINISHING:
+            result = self._finish_result
+            if result is _FINISHING or result is _UNSET:
                 # Nothing was closed or queued: a later finish() may try again.
                 # Otherwise the verdict went out; a repeat returns None.
-                self._finish_result = (
-                    _UNSET if getattr(self, "_closed_status", None) is None else None
-                )
-            self._finish_done.set()
+                result = _UNSET if getattr(self, "_closed_status", None) is None else None
+            self._settle_finish(result)
             try:
                 self._say_held_notices()  # a finish that raised is a close all the same
             finally:  # a second Ctrl-C while it prints still settles the run
@@ -214,8 +244,7 @@ class ClosingMixin:
                     self._settled()
             raise
         self._clear_close_mark()
-        self._finish_result = result
-        self._finish_done.set()
+        self._settle_finish(result)
         try:
             self._say_held_notices()
             # And the process's delivery counts, to our telemetry (plan 1.12).

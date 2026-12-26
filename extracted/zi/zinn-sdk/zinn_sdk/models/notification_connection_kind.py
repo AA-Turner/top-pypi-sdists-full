@@ -2,6 +2,7 @@ from enum import StrEnum
 
 
 class NotificationConnectionKind(StrEnum):
+    DISCORD = "discord"
     EMAIL = "email"
     PUSH = "push"
     SLACK = "slack"

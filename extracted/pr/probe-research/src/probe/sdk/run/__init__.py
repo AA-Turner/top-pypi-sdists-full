@@ -60,7 +60,6 @@ _HOMES = {
     "is_sensitive_key": "probe.sdk.run.metrics.values",
     "_now": "probe.sdk.run.metrics.values",
     "_last_log_stamp": "probe.sdk.run.metrics.values",
-    "_log_stamp_lock": "probe.sdk.run.metrics.values",
     "_log_stamp": "probe.sdk.run.metrics.values",
     "_as_metric_value": "probe.sdk.run.metrics.values",
     "_json_safe": "probe.sdk.run.metrics.values",
@@ -74,7 +73,6 @@ _HOMES = {
     "_flatten": "probe.sdk.run.metrics.values",
     # probe.sdk.run.metrics.pending
     "json": "probe.sdk.run.metrics.pending",
-    "_CLOSE_LOCK_WAIT_SECONDS": "probe.sdk.run.metrics.pending",
     "_PendingRow": "probe.sdk.run.metrics.pending",
     # probe.sdk.run.files.registry
     "Iterable": "probe.sdk.run.files.registry",
@@ -160,7 +158,6 @@ _HOMES = {
     "_key_too_long": "probe.sdk.run.metrics.metrics",
     "_FLATTEN_WARNINGS_REMEMBERED": "probe.sdk.run.metrics.metrics",
     "_KEPT_WHOLE_REASONS": "probe.sdk.run.metrics.metrics",
-    "_STEP_ATTRIBUTES_REMEMBERED": "probe.sdk.run.metrics.metrics",
     # probe.sdk.run.metrics.derived
     "DerivedProvenance": "probe.sdk.run.metrics.derived",
     "MetricBatch": "probe.sdk.run.metrics.derived",

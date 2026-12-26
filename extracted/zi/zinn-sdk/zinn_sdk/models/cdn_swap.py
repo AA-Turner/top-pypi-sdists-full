@@ -97,7 +97,9 @@ class CdnSwap:
         detail_key (str | Unset): Set when `detail` is a classified sentence rather than one written for this move
             (`cdn.swap.detail.connectionUnusable`: an account you connected could not be used, fix it on Connections;
             `cdn.swap.detail.notCompleted`: the move could not be completed; `cdn.swap.detail.siteGone`: the site was
-            deleted while the move waited). A client renders the key in the reader's language and falls back to `detail`.
+            deleted while the move waited; `cdn.swap.detail.ownAccountNotEnabled`: your own CDN account cannot add zones
+            yet, fix it with the provider; `cdn.swap.detail.ownAccountDomainElsewhere`: the domain is in use on another
+            account at the same provider). A client renders the key in the reader's language and falls back to `detail`.
             Empty otherwise.
     """
 

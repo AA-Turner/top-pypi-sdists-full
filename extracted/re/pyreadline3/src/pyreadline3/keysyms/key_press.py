@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 # *****************************************************************************
 #     Copyright (C) 2006-2020 Jorgen Stenarson. <jorgen.stenarson@bostream.nu>
 #     Copyright (C) 2020 Bassem Girgis. <brgirgis@gmail.com>
@@ -7,9 +6,11 @@
 #  the file COPYING, distributed as part of this software.
 # *****************************************************************************
 
-from typing import Any, Tuple
+from typing import Any
 
 from ..unicode_helper import ensure_unicode
+
+__all__ = ["KeyPress"]
 
 
 class KeyPress:
@@ -51,9 +52,9 @@ class KeyPress:
         return self.__key_name
 
     def __repr__(self) -> str:
-        return "(%s,%s,%s,%s)" % tuple(map(ensure_unicode, self.tuple()))
+        return "(%s,%s,%s,%s)" % tuple(map(ensure_unicode, self.tuple()))  # type: ignore[arg-type]
 
-    def tuple(self) -> Tuple[
+    def tuple(self) -> tuple[
         bool,
         bool,
         bool,

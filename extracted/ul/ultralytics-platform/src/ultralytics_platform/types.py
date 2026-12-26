@@ -2046,8 +2046,9 @@ ExploreSearchResponseDatasetsItemSampleImagesItem = TypedDict(
     {
         "url": str,
         "imageUrl": NotRequired[str],
-        "width": float,
-        "height": float,
+        "depthPreviewUrl": NotRequired[str],
+        "width": int,
+        "height": int,
         "labels": NotRequired[list[ExploreSearchResponseDatasetsItemSampleImagesItemLabelsItem]],
     },
 )
@@ -2110,8 +2111,9 @@ ExploreSearchResponseModelsItemDatasetSampleImagesItem = TypedDict(
     {
         "url": str,
         "imageUrl": NotRequired[str],
-        "width": float,
-        "height": float,
+        "depthPreviewUrl": NotRequired[str],
+        "width": int,
+        "height": int,
         "labels": NotRequired[list[ExploreSearchResponseModelsItemDatasetSampleImagesItemLabelsItem]],
     },
 )
@@ -2291,8 +2293,9 @@ ExploreSearchByImageResponseDatasetsItemSampleImagesItem = TypedDict(
     {
         "url": str,
         "imageUrl": NotRequired[str],
-        "width": float,
-        "height": float,
+        "depthPreviewUrl": NotRequired[str],
+        "width": int,
+        "height": int,
         "labels": NotRequired[list[ExploreSearchByImageResponseDatasetsItemSampleImagesItemLabelsItem]],
     },
 )
@@ -2357,8 +2360,9 @@ ExploreSearchByImageResponseModelsItemDatasetSampleImagesItem = TypedDict(
     {
         "url": str,
         "imageUrl": NotRequired[str],
-        "width": float,
-        "height": float,
+        "depthPreviewUrl": NotRequired[str],
+        "width": int,
+        "height": int,
         "labels": NotRequired[list[ExploreSearchByImageResponseModelsItemDatasetSampleImagesItemLabelsItem]],
     },
 )
@@ -4348,9 +4352,26 @@ UploadCompleteResponse = TypedDict(
 )
 
 
+UploadSignedUrlResponseMultipartPartsItem = TypedDict(
+    "UploadSignedUrlResponseMultipartPartsItem", {"partNumber": int, "url": str}
+)
+
+
+UploadSignedUrlResponseMultipart = TypedDict(
+    "UploadSignedUrlResponseMultipart",
+    {"uploadId": str, "partSize": int, "parts": list[UploadSignedUrlResponseMultipartPartsItem]},
+)
+
+
 UploadSignedUrlResponse = TypedDict(
     "UploadSignedUrlResponse",
-    {"sessionId": str, "uploadUrl": str, "expiresAt": str, "headers": NotRequired[dict[str, str]]},
+    {
+        "sessionId": str,
+        "uploadUrl": NotRequired[str],
+        "expiresAt": str,
+        "headers": NotRequired[dict[str, str]],
+        "multipart": NotRequired[UploadSignedUrlResponseMultipart],
+    },
 )
 
 

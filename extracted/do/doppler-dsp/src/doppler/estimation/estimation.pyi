@@ -1,6 +1,10 @@
 # estimation/estimation.pyi — type stubs for the estimation C extension.
 from typing import Literal, final
 
+import numpy as np
+import numpy.typing as npt
+from numpy.typing import NDArray
+
 @final
 class TimingEstimate(tuple[float, float, float, float, float, int, float]):
     """One feedforward symbol-timing estimate: the eye center's place on the
@@ -106,8 +110,69 @@ class PolynomialPhaseEstimate(tuple[float, float, float]):
         """
 
 @final
+class PolynomialPhasePerformance(tuple[float, float, float, float, float, float]):
+    """What one estimate can be expected to do: how often it is wrong or
+    refused, and how close it is when right.
+
+    Attributes
+    ----------
+    p_wrong : float
+        the most often noise reads higher somewhere else, so that the frequency returned is wrong: a probability, at most 1.
+    p_miss : float
+        the most often the right peak's `snr_db` is under the threshold, a probability; for 16 samples or more.
+    freq_sd : float
+        standard deviation of `freq_norm` when the peak is right, cycles/sample, for a steady tone and no rate search. Too small with either: see dp_ppe_performance().
+    threshold_db : float
+        the `snr_db` noise alone passes with the probability asked for.
+    chirp_loss_db : float
+        what a chirp the search does not cover takes off the peak, dB; 0 with a rate search.
+    rho : float
+        the whole segment's SNR, linear: its length times one sample's, less the chirp loss.
+    """
+
+    @property
+    def p_wrong(self) -> float:
+        """the most often noise reads higher somewhere else, so that the
+        frequency returned is wrong: a probability, at most 1.
+        """
+
+    @property
+    def p_miss(self) -> float:
+        """the most often the right peak's `snr_db` is under the threshold, a
+        probability; for 16 samples or more.
+        """
+
+    @property
+    def freq_sd(self) -> float:
+        """standard deviation of `freq_norm` when the peak is right,
+        cycles/sample, for a steady tone and no rate search. Too small with
+        either: see dp_ppe_performance().
+        """
+
+    @property
+    def threshold_db(self) -> float:
+        """the `snr_db` noise alone passes with the probability asked for."""
+
+    @property
+    def chirp_loss_db(self) -> float:
+        """what a chirp the search does not cover takes off the peak, dB; 0
+        with a rate search.
+        """
+
+    @property
+    def rho(self) -> float:
+        """the whole segment's SNR, linear: its length times one sample's, less
+        the chirp loss.
+        """
+
+@final
 class SymbolTimingEstimator:
     """Create an estimator whose symbol clock runs at sps samples a symbol.
+
+    The bound on sps is the line's own: the power is sampled sps times a symbol
+    and its symbol-rate line sits at `1 / sps` cycles a sample, which is below
+    the Nyquist rate only for `sps > 2`. How close to 2 a given pulse allows is
+    a property of the pulse, not of this object.
 
     Parameters
     ----------
@@ -307,6 +372,15 @@ class SymbolTimingEstimator:
 class MatchedSymbolTimingEstimator:
     """Create an estimator with a matched filter of its own, for a stream of
     sps samples a symbol that nothing has filtered.
+
+    Builds one matched `RateConverter` for the rate `DP_TIMING_EST_MATCHED_SPS
+    / sps`, droop compensation on, and runs the symbol clock on its output at
+    DP_TIMING_EST_MATCHED_SPS samples a symbol. The converter's terminal stage
+    is the matched filter and runs at that fixed rate: nothing steers it.
+    dp_timing_est_estimate() then takes the unfiltered samples, and its
+    record's `symbols` counts the converter outputs the block gave, so a block
+    that ends inside the lead-in reports fewer symbols than it was handed
+    (none, while the lead-in lasts).
 
     Parameters
     ----------
@@ -601,6 +675,59 @@ class PolynomialPhaseEstimator:
 
         """
 
+    def spectrum(
+        self,
+        x: npt.NDArray[np.complex64],
+        rate_norm: float = 0.0,
+        out: npt.NDArray[np.float32] | None = None,
+    ) -> NDArray[np.float32]:
+        """The spectrum an estimate reads its peak from, to look at or draw.
+
+        One row of dp_ppe_estimate()'s search: the segment with the chirp
+        rate_norm taken out, in the same window and the same transform. In dB
+        over the row's own mean, so at the estimate's `rate_norm` the peak
+        stands `snr_db` high, to within the interpolation between two points,
+        and the noise threshold draws straight onto it.
+
+        Parameters
+        ----------
+        x : npt.NDArray[np.complex64]
+            The segment, as given to dp_ppe_estimate().
+        rate_norm : float, default 0.0
+            Chirp rate to take out, cycles/sample^2.
+        out : npt.NDArray[np.float32] | None
+            `nfft` points: point `k` is at `k / nfft - 0.5` cycles/sample.
+
+        Returns
+        -------
+        NDArray[np.float32]
+            `nfft`, or 0 with nothing written for a length out of range, a rate
+            that is not finite, or too little room.
+
+        Examples
+        --------
+        >>> import numpy as np
+        >>> from doppler.estimation import PolynomialPhaseEstimator
+        >>> x = np.exp(2j * np.pi * 0.125 * np.arange(512)).astype(np.complex64)
+        >>> p = PolynomialPhaseEstimator(max_len=512)
+        >>> db = p.spectrum(x)
+        >>> k = int(np.argmax(db))
+        >>> k / p.nfft - 0.5                                   # cycles a sample
+        0.125
+        >>> bool(abs(db[k] - p.estimate(x).snr_db) < 0.1)
+        True
+
+        """
+
+    def spectrum_max_out(self) -> int:
+        """Points dp_ppe_spectrum() writes: `nfft`.
+
+        Returns
+        -------
+        int
+            `nfft`.
+        """
+
     def noise_threshold_db(self, n: int, pfa: float) -> float:
         """The snr_db that noise alone passes with probability pfa.
 
@@ -647,6 +774,74 @@ class PolynomialPhaseEstimator:
         >>> x = (w + 0.2 * tone).astype(np.complex64)               # -17 dB
         >>> bool(p.estimate(x).snr_db > thr)
         True
+
+        """
+
+    def performance(
+        self,
+        n: int,
+        snr_db: float,
+        rate_norm: float,
+        pfa: float,
+    ) -> PolynomialPhasePerformance:
+        """How often an estimate over n samples is right, and how close: the
+        question to ask when choosing a length.
+
+        For a tone in Gaussian noise. An estimate fails in two ways. Noise can
+        read higher at some other frequency, and then the frequency returned is
+        wrong (`p_wrong`). Or the right peak can sit under the threshold that
+        keeps noise out, and a caller who checks it refuses a good estimate
+        (`p_miss`). Both are bounds: a checked estimate is lost with a
+        probability of at most their sum, and `p_wrong` is well above the real
+        rate where it is large. `p_miss` is one from 16 samples up: under that
+        a peak can be missed a little more often than it says. When the peak is
+        right, `freq_sd` is how far off it is, for a steady tone and no rate
+        search.
+
+        With a chirp or a rate search `freq_sd` is too small. By how much, as
+        test_ppe_core.c measures it at -11 dB a sample:
+
+        - A chirp nobody searches: 1.5 times at 1 dB of `chirp_loss_db` and 4.6
+          times at 3 dB. The frequency found is the one mid-segment, so the
+          drift from there to either end comes on top.
+        - A rate search, 512 samples: `freq_norm` is the first sample's
+          frequency, and the error of the rate is in it: 4.6 times.
+          Mid-segment, `freq_norm + rate_norm * (n - 1) / 2`, it is 1.3 times.
+
+        A tone whose frequency changes loses part of its peak when the
+        estimator does not search chirp rates. `chirp_loss_db` is that loss,
+        and the other numbers include it. With a search it is 0, and the rates
+        searched are counted as more places for noise to peak.
+
+        Parameters
+        ----------
+        n : int
+            Samples in the segment, in `[4, max_len]`.
+        snr_db : float
+            One sample's signal power over its noise power, dB: the input's,
+            not the `snr_db` an estimate returns.
+        rate_norm : float
+            The tone's own chirp rate, cycles/sample^2; 0 for a steady tone.
+            With a rate search it must lie inside `max_rate`.
+        pfa : float
+            The false-alarm probability the threshold is set for, as
+            dp_ppe_noise_threshold_db() takes it.
+
+        Returns
+        -------
+        PolynomialPhasePerformance
+            The expectation; every field NaN for an argument out of range.
+
+        Examples
+        --------
+        >>> from doppler.estimation import PolynomialPhaseEstimator
+        >>> p = PolynomialPhaseEstimator(max_len=4096, max_rate=0.0)
+        >>> for n in (1024, 1280, 1536):       # how long, at -15 dB?
+        ...     e = p.performance(n, -15.0, 0.0, 1e-3)
+        ...     print(n, round(e.p_wrong + e.p_miss, 3))
+        1024 0.146
+        1280 0.034
+        1536 0.006
 
         """
 
@@ -738,10 +933,10 @@ def timing_mcrb(
     normalized mean-square bandwidth as the receiver samples it
     (docs/design/timing-estimator.md, 4.5):
 
-    - RC_PULSE_RRC, roll-off beta: `1/12 + beta^2 (1/4 - 2/pi^2)`, the
+    - DP_RC_PULSE_RRC, roll-off beta: `1/12 + beta^2 (1/4 - 2/pi^2)`, the
       raised-cosine spectrum's second moment; sps is not read.
-    - RC_PULSE_IANDD, the rectangle averaged over each sample's interval at
-      sps samples a symbol: only the two samples a symbol edge falls in
+    - DP_RC_PULSE_IANDD, the rectangle averaged over each sample's interval
+      at sps samples a symbol: only the two samples a symbol edge falls in
       move with the timing, sps each per symbol, so `2 sps / (4 pi^2)`,
       against the transmitted symbol's unit energy that Es/N0 is referenced
       to; beta is not read.
@@ -752,7 +947,7 @@ def timing_mcrb(
     Parameters
     ----------
     pulse : int
-        RC_PULSE_IANDD (0, the rectangle) or RC_PULSE_RRC (1).
+        DP_RC_PULSE_IANDD (0, the rectangle) or DP_RC_PULSE_RRC (1).
     beta : float
         The RRC's roll-off, from 0 to 1.
     sps : float

@@ -22,8 +22,6 @@ from shipmill.commands.state_watch import SWEEP_READERS as SWEEP_READERS
 from shipmill.commands.state_watch import TRENDS as TRENDS
 from shipmill.commands.state_watch import UPSTREAM_STATE as UPSTREAM_STATE
 from shipmill.commands.state_watch import Asked, Watch, config_of
-from shipmill.commands.state_watch import GateRead as GateRead
-from shipmill.commands.state_watch import GateReadFailed as GateReadFailed
 from shipmill.commands.state_watch import PypiWait as PypiWait
 from shipmill.commands.state_watch import answer_version as answer_version
 from shipmill.commands.state_watch import asked_of as asked_of
@@ -164,6 +162,8 @@ from shipmill.domain.gate.watch_row import ACTION as ACTION
 from shipmill.domain.gate.watch_row import AGENT as AGENT
 from shipmill.domain.gate.watch_row import FIX_INDENT as FIX_INDENT
 from shipmill.domain.gate.watch_row import FIXED as FIXED
+from shipmill.domain.gate.watch_row import GateRead as GateRead
+from shipmill.domain.gate.watch_row import GateReadFailed as GateReadFailed
 from shipmill.domain.gate.watch_row import WatchRow as WatchRow
 from shipmill.domain.gate.watch_snapshot import Snapshot as Snapshot
 from shipmill.domain.gate.watch_tiers import SWEPT as SWEPT
@@ -200,19 +200,18 @@ from shipmill.forge.watch_reads import ISSUE_LIMIT as ISSUE_LIMIT
 from shipmill.forge.watch_reads import decided_prs_command as decided_prs_command
 from shipmill.forge.watch_reads import open_starts as open_starts
 from shipmill.forge.watch_reads import upgrade_untrusted as upgrade_untrusted
-from shipmill.plugin_pin import PLUGIN_JSON as PLUGIN_JSON
+from shipmill.host import watch_checkout
+from shipmill.host.watch_checkout import branch_specs as branch_specs
+from shipmill.host.watch_checkout import gate_home as gate_home
+from shipmill.host.watch_checkout import main_checkout as main_checkout
+from shipmill.host.watch_checkout import operate_caller as operate_caller
+from shipmill.host.watch_checkout import package_name as package_name
 from shipmill.plugin_pin import gh_writer as gh_writer
 from shipmill.policy import Settings
 from shipmill.policy.autonomy import Autonomy
 from shipmill.policy.table import CONFIG_PATH as POLICY
-from shipmill.state import triage as TRIAGE  # noqa: N812, F401
-from shipmill.store import watch_checkout
 from shipmill.store import watch_host as host_reads
-from shipmill.store.watch_checkout import branch_specs as branch_specs
-from shipmill.store.watch_checkout import gate_home as gate_home
-from shipmill.store.watch_checkout import main_checkout as main_checkout
-from shipmill.store.watch_checkout import operate_caller as operate_caller
-from shipmill.store.watch_checkout import package_name as package_name
+from shipmill.store.plugin_pin import PLUGIN_JSON as PLUGIN_JSON
 from shipmill.store.watch_host import credential_name as credential_name
 from shipmill.store.watch_host import key_file as key_file
 from shipmill.store.watch_host import own_environments as own_environments

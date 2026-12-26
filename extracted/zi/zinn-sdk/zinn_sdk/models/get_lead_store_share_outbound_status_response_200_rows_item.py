@@ -35,6 +35,8 @@ class GetLeadStoreShareOutboundStatusResponse200RowsItem:
         reply_text (str | Unset): Present once a reply is heard: its plain text (at most 20,000 characters), for the
             caller's staff thread.
         reply_message_id (str | Unset): Present once a reply is heard: the reply's own Message-ID.
+        reply_empty (bool | Unset): Present once a reply is heard. True: the mail was read and no words of the person's
+            own were found (an empty mail, or only quoted text), so `reply_text` is empty and no text will follow.
         unmatched (bool | Unset): True on a feed-only row (`request_id` `v2-reply-…`): a person's reply on one of the
             project's pooled boxes that answers none of its requests (e.g. a late answer to the project's old Instantly
             mail). Once per reply Message-ID; warm-up and automatic mail never appear.
@@ -59,6 +61,7 @@ class GetLeadStoreShareOutboundStatusResponse200RowsItem:
     reply_subject: str | Unset = UNSET
     reply_text: str | Unset = UNSET
     reply_message_id: str | Unset = UNSET
+    reply_empty: bool | Unset = UNSET
     unmatched: bool | Unset = UNSET
     reply_from: str | Unset = UNSET
     reply_from_name: str | Unset = UNSET
@@ -107,6 +110,8 @@ class GetLeadStoreShareOutboundStatusResponse200RowsItem:
 
         reply_message_id = self.reply_message_id
 
+        reply_empty = self.reply_empty
+
         unmatched = self.unmatched
 
         reply_from = self.reply_from
@@ -147,6 +152,8 @@ class GetLeadStoreShareOutboundStatusResponse200RowsItem:
             field_dict["reply_text"] = reply_text
         if reply_message_id is not UNSET:
             field_dict["reply_message_id"] = reply_message_id
+        if reply_empty is not UNSET:
+            field_dict["reply_empty"] = reply_empty
         if unmatched is not UNSET:
             field_dict["unmatched"] = unmatched
         if reply_from is not UNSET:
@@ -224,6 +231,8 @@ class GetLeadStoreShareOutboundStatusResponse200RowsItem:
 
         reply_message_id = d.pop("reply_message_id", UNSET)
 
+        reply_empty = d.pop("reply_empty", UNSET)
+
         unmatched = d.pop("unmatched", UNSET)
 
         reply_from = d.pop("reply_from", UNSET)
@@ -254,6 +263,7 @@ class GetLeadStoreShareOutboundStatusResponse200RowsItem:
             reply_subject=reply_subject,
             reply_text=reply_text,
             reply_message_id=reply_message_id,
+            reply_empty=reply_empty,
             unmatched=unmatched,
             reply_from=reply_from,
             reply_from_name=reply_from_name,

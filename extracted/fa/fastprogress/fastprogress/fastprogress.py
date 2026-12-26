@@ -69,9 +69,9 @@ def html_progress_bar(value, total, label, interrupted=False):
 # %% #57de883f
 def text2html_table(items):
     "Put the texts in `items` in an HTML table."
-    hdr = Tr(map(Th, items[0]))
-    rows = [Tr(map(Td, line)) for line in items[1:]]
-    return Table(Thead(hdr), Tbody(*rows), cls='fastprogress')
+    head = Thead(Tr(map(Th, items[0])))
+    body = Tbody(Tr(map(Td, line)) for line in items[1:])
+    return Table(head, body, cls='fastprogress')
 
 # %% #b796839a
 class ProgressBar:
@@ -90,13 +90,12 @@ class ProgressBar:
         if self.total == 0:
             warn("Your generator is empty.")
             return self.on_update(0, '100% [0/0]')
-        pct = '' if self.total is None else f'{100 * val/self.total:.2f}% '
-        tot = '?' if self.total is None else str(self.total)
-        elapsed_t = self.last_t - self.start_t
-        remaining_t = '?' if self.pred_t is None else format_time(self.pred_t - elapsed_t)
-        elapsed_t = format_time(elapsed_t)
+        if self.total is None: pct,tot = '', '?'
+        else: pct,tot = f'{100 * val/self.total:.2f}% ', self.total
+        elapsed = self.last_t - self.start_t
+        remaining = '?' if self.pred_t is None else format_time(self.pred_t - elapsed)
         end = f'... {self.comment}' if self.comment else ''
-        self.on_update(val, f'{pct}[{val}/{tot} {elapsed_t}{self.lt}{remaining_t}{end}]')
+        self.on_update(val, f'{pct}[{val}/{tot} {format_time(elapsed)}{self.lt}{remaining}{end}]')
 
 # %% #d0d4f893
 @patch
@@ -156,7 +155,8 @@ class MasterBar(ProgressBar):
     def on_iter_end(self):   pass
     def add_child(self, child): pass
     def write(self, line):      pass
-    def update_graph(self, graphs, x_bounds, y_bounds): pass
+    def show_imgs(*args, **kwargs): pass
+    def update_graph(*args, **kwargs): pass
     def _time_text(self): return f'Total time: {format_time(time.time()-self.main_bar.start_t)}'
     def __iter__(self): return iter(self.main_bar)
     def update(self, val): self.main_bar.update(val)
@@ -213,10 +213,6 @@ class NBMasterBar(MasterBar):
         if self.clean_on_interrupt: self.out.update(HTML(''))
 
     def on_iter_end(self):
-        if hasattr(self, 'graph_fig'):
-            import matplotlib.pyplot as plt
-            plt.close(self.graph_fig)
-            self.graph_out.update(self.graph_fig)
         hdr = [P(self._time_text())] if self.total_time else []
         if hasattr(self, 'out'): self.out.update(Div(*hdr, *self.text_parts))
 
@@ -259,13 +255,14 @@ def update_graph(self:NBMasterBar, graphs, x_bounds=None, y_bounds=None, figsize
     import matplotlib.pyplot as plt
     if not hasattr(self, 'graph_fig'):
         self.graph_fig, self.graph_ax = plt.subplots(1, figsize=figsize)
-        self.graph_out = display(self.graph_ax.figure, display_id=True)
-    self.graph_ax.clear()
+        plt.close(self.graph_fig)
+    else: self.graph_ax.clear()
     for i,g in enumerate(graphs): self.graph_ax.plot(*g, label=self.names[i] if i<len(self.names) else '')
     self.graph_ax.legend(loc='upper right')
     if x_bounds is not None: self.graph_ax.set_xlim(*x_bounds)
     if y_bounds is not None: self.graph_ax.set_ylim(*y_bounds)
-    self.graph_out.update(self.graph_ax.figure)
+    if not hasattr(self, 'graph_out'): self.graph_out = display(self.graph_fig, display_id=True)
+    else: self.graph_out.update(self.graph_fig)
 
 # %% #da087015
 NO_BAR = False
@@ -318,7 +315,7 @@ def print_and_maybe_save(line):
 
 # %% #a26b60df
 class ConsoleMasterBar(MasterBar):
-    pcls = ConsoleProgressBar
+    pcls,hide_graph = ConsoleProgressBar,True
     def __init__(self, gen, total=None, hide_graph=False, order=None, clean_on_interrupt=False, total_time=False):
         super().__init__(gen, self.pcls, total)
         self.total_time = total_time
@@ -341,9 +338,6 @@ class ConsoleMasterBar(MasterBar):
                 line = '  '.join(self.names)
             else: line = ''.join(t.ljust(len(name)+2) for t,name in zip(line,self.names))
         print_and_maybe_save(line)
-
-    def show_imgs(*args, **kwargs): pass
-    def update_graph(*args, **kwargs): pass
 
 # %% #57f58d79
 if IN_NOTEBOOK: master_bar, progress_bar = NBMasterBar, NBProgressBar

@@ -70,7 +70,7 @@ class CodeViewsMixin:
         Filters: `commit=<sha>` drills to one commit (message body, files,
         stats, linked runs); `source=<id>` picks a repository when several are
         attached; `cursor`, `author`, `path`, `include_excluded` page and
-        narrow the list. Attach is NOT here: `probe project code attach
+        narrow the list. Attach is NOT here: `probe code attach
         <project> <owner/repo>` is the write door.
         """
         sources = entity.get("code_sources") or []
@@ -89,7 +89,7 @@ class CodeViewsMixin:
                     "sources": [],
                     "note": (
                         "no code source attached. A person attaches from the "
-                        "dashboard; an agent uses `probe project code attach "
+                        "dashboard; an agent uses `probe code attach "
                         "<project> <owner/repo> --reason ...` when the repo is "
                         "plainly this project's (e.g. a run's snapshot names it)."
                     ),
@@ -153,7 +153,7 @@ class CodeViewsMixin:
         timeline is the complete, live history when that distinction matters.
 
         Sources are the PROJECT's (an experiment inherits them; attach stays a
-        project-level write: `probe project code attach`). Runs are the rows —
+        project-level write: `probe code attach`). Runs are the rows —
         one per run, ordered by the run's own clock, each with its stored
         `owner/repo@sha`. Windows ride the fixed payload with commits
         compacted to short shas: the full rows (first_run_at, run_count) live

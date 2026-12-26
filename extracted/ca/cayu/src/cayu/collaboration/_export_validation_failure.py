@@ -19,19 +19,23 @@ class _ProjectionRejected(SessionExportDenied):
 
 
 class _ProjectionTooLarge(SessionExportCapacityExceeded):
-    reason = "projection_too_large"
+    def __init__(self):
+        super().__init__("projection_too_large")
 
 
 class _SourceTooLarge(SessionExportCapacityExceeded):
-    reason = "source_too_large"
+    def __init__(self):
+        super().__init__("source_too_large")
 
 
 def validation_error(reason):
     if reason == "source_too_large":
         return _SourceTooLarge()
-    return (
-        _ProjectionTooLarge() if reason == "projection_too_large" else _ProjectionRejected(reason)
-    )
+    if reason == "projection_too_large":
+        return _ProjectionTooLarge()
+    if reason in ("record_too_large", "retained_capacity"):
+        return SessionExportCapacityExceeded(reason)
+    return _ProjectionRejected(reason)
 
 
 async def retain_validation_failure(exports, session, preparation, reason, authorization, source):

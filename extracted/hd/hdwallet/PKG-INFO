@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: hdwallet
-Version: 3.8.2
+Version: 3.9.0
 Summary: Python-based library implementing a Hierarchical Deterministic (HD) Wallet generator for 200+ cryptocurrencies.
 Author-email: Meheret Tesfaye Batu <meherett.batu@gmail.com>
 License-Expression: MIT
@@ -9,7 +9,7 @@ Project-URL: Documentation, https://hdwallet.readthedocs.io
 Project-URL: Source, https://github.com/hdwallet-io/python-hdwallet
 Project-URL: Changelog, https://github.com/hdwallet-io/python-hdwallet/blob/master/CHANGELOG.md
 Project-URL: Tracker, https://github.com/hdwallet-io/python-hdwallet/issues
-Keywords: ecc,kholaw,slip10,ed25519,nist256p1,secp256k1,hd,bip32,bip44,bip49,bip84,bip86,bip141,monero,cardano,entropy,mnemonic,seed,bip39,algorand,electrum,cryptocurrencies,bitcoin,ethereum,cryptography,cli,cip1852
+Keywords: ecc,kholaw,slip10,ed25519,nist256p1,secp256k1,hd,bip32,bip44,bip49,bip84,bip86,bip141,monero,cardano,entropy,mnemonic,seed,bip39,slip39,algorand,electrum,cryptocurrencies,bitcoin,ethereum,cryptography,cli,cip1852
 Classifier: Development Status :: 5 - Production/Stable
 Classifier: Programming Language :: Python :: 3.10
 Classifier: Programming Language :: Python :: 3.11
@@ -27,6 +27,7 @@ Requires-Dist: ed25519-blake2b<2,>=1.4.1
 Requires-Dist: pynacl<2,>=1.6.2
 Requires-Dist: base58<3,>=2.1.1
 Requires-Dist: cbor2<7,>=5.6.1
+Requires-Dist: shamir-mnemonic<0.4,>=0.3.0
 Provides-Extra: coincurve
 Requires-Dist: coincurve<22,>=20.0.0; extra == "coincurve"
 Provides-Extra: cli
@@ -63,9 +64,9 @@ Python-based library implementing a Hierarchical Deterministic (HD) Wallet gener
 | Features                      | Protocols                                                                                                                                                                                                                                                                                                                                                                                                              |
 |:------------------------------|:-----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
 | Cryptocurrencies              | <a href="https://hdwallet.io/#cryptocurrencies">#supported-cryptocurrencies</a>                                                                                                                                                                                                                                                                                                                                        |
-| Entropies                     | `Algorand`, `BIP39`, `Electrum-V1`, `Electrum-V2`, `Monero`                                                                                                                                                                                                                                                                                                                                                            |
-| Mnemonics                     | `Algorand`, `BIP39`, `Electrum-V1`, `Electrum-V2`, `Monero`                                                                                                                                                                                                                                                                                                                                                            |
-| Seeds                         | `Algorand`, `BIP39`, `Cardano`, `Electrum-V1`, `Electrum-V2`, `Monero`                                                                                                                                                                                                                                                                                                                                                 |
+| Entropies                     | `Algorand`, `BIP39`, `Electrum-V1`, `Electrum-V2`, `Monero`, `SLIP39`                                                                                                                                                                                                                                                                                                                                                  |
+| Mnemonics                     | `Algorand`, `BIP39`, `Electrum-V1`, `Electrum-V2`, `Monero`, `SLIP39`                                                                                                                                                                                                                                                                                                                                                  |
+| Seeds                         | `Algorand`, `BIP39`, `Cardano`, `Electrum-V1`, `Electrum-V2`, `Monero`, `SLIP39`                                                                                                                                                                                                                                                                                                                                       |
 | Elliptic Curve Cryptography's | `Kholaw-Ed25519`, `SLIP10-Ed25519`, `SLIP10-Ed25519-Blake2b`, `SLIP10-Ed25519-Monero`, `SLIP10-Nist256p1`, `SLIP10-Secp256k1`                                                                                                                                                                                                                                                                                          |
 | Hierarchical Deterministic's  | `Algorand`, `BIP32`, `BIP44`, `BIP49`, `BIP84`, `BIP86`, `BIP141`, `Cardano`, `Electrum-V1`, `Electrum-V2`, `Monero`                                                                                                                                                                                                                                                                                                   |
 | Derivations                   | `BIP44`, `BIP49`, `BIP84`, `BIP86`, `CIP1852`, `Custom`, `Electrum`, `LNURL-Auth`, `Monero`, `HDW (Our own custom derivation)`                                                                                                                                                                                                                                                                                         |

@@ -80,7 +80,7 @@ import zipfile
 import zlib
 from collections import OrderedDict
 from collections.abc import Iterable, Iterator
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from contextvars import ContextVar
 from dataclasses import dataclass, replace
 from pathlib import Path
@@ -320,14 +320,14 @@ _VERDICT_CACHE: OrderedDict[tuple, InspectionResult] = OrderedDict()
 #: Entries hold rule names and a digest, never bytes: a few MB at most. Large
 #: enough that a sweep of thousands of files still hits on the drain's pass.
 _VERDICT_CACHE_SIZE = 16_384
-_CACHE_LOCK = threading.Lock()
+_CACHE_LOCK = threading.RLock()
 
 
 def _reset_cache_lock() -> None:
     # A thread holding the lock at a fork would leave the child's copy locked
     # forever, and every inspection in that child would hang.
     global _CACHE_LOCK
-    _CACHE_LOCK = threading.Lock()
+    _CACHE_LOCK = threading.RLock()
 
 
 if hasattr(os, "register_at_fork"):
@@ -351,7 +351,8 @@ def inspect_bytes(
     with _CACHE_LOCK:
         hit = _VERDICT_CACHE.get(key)
         if hit is not None:
-            _VERDICT_CACHE.move_to_end(key)
+            with suppress(KeyError):  # a signal handler's upload dropped it meanwhile
+                _VERDICT_CACHE.move_to_end(key)
     if hit is not None:
         return hit
     verdict = _inspect_bytes(raw, limits)
@@ -754,9 +755,9 @@ def redact_quick_bytes(raw: bytes) -> tuple[bytes, InspectionResult]:
     Replaces the OBVIOUS credentials (`scan_quick`) in text: UTF-8 that is not
     a container. Everything else -- a zip, a tarball, gzip, a checkpoint, bytes
     that are not UTF-8 -- uploads byte-for-byte, exactly as it always did, and
-    the server's full inspection records what it holds. So do escaped and
+    the server's full inspection records what it holds. So do percent- and
     base64-encoded credentials and the key-name flag: the quick check does not
-    look for them, the server does.
+    look for them, the server does. One in a JSON string it does look for.
     """
     if not raw or is_container(raw):
         return raw, InspectionResult()

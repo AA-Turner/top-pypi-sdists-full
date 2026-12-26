@@ -392,25 +392,12 @@ def _load_json_file(
     machine and exit 0.
     """
     try:
-        raw = _read_config_text(
-            path,
-            require_regular=require_regular,
-            max_bytes=max_bytes,
-        )
+        data = json.loads(_read_config_text(path, require_regular=require_regular, max_bytes=max_bytes))
     except FileNotFoundError:
         return {}
-    except (OSError, ValueError) as exc:
+    except (OSError, ValueError) as exc:  # a JSON error is a ValueError
         if should_raise_os_errors and isinstance(exc, OSError) and not strict:
             raise
-        if strict:
-            raise ConfigUnreadable(
-                f"{path} exists but could not be read ({exc}). Refusing to overwrite it "
-                "— move it aside if you meant to start fresh."
-            ) from exc
-        return {}
-    try:
-        data = json.loads(raw)
-    except json.JSONDecodeError as exc:
         if strict:
             raise ConfigUnreadable(
                 f"{path} exists but could not be read ({exc}). Refusing to overwrite it "
@@ -615,13 +602,15 @@ def save_context(updates: dict, *, name: str | None = None) -> Path:
 
 
 def save_machine_sign_in(device_id: str | None, key: str, updates: dict, *, name: str | None = None,
-                         turn_on_here: Callable[[], None] | None = None) -> Path:
+                         turn_on_here: Callable[[], None] | None = None, is_minted_here: bool = False) -> Path:
     """Save a sign-in's ``key`` (and ``updates`` beside it) where this computer reads it (F1 D22): its slot, or the
-    top-level key with ``token_device`` when that is empty or its own; never over another computer's key. An
-    unclaimed machine key is asked about once (`machine_key.fetch_key_answer`, outside the config lock). `probe login`
-    passes `turn_on_here`, run after the save where Probe was uninstalled here (F1 N-D7) to turn it back on."""
+    top-level key with ``token_device`` when that is empty or its own; never over another computer's key. An unclaimed
+    machine key is asked about once (`machine_key.fetch_key_answer`, outside the config lock). The other contexts whose
+    key it replaced get it in the same write (`shared_key`): known by its machine mark, or `is_minted_here`. `probe
+    login` passes `turn_on_here`, run after the save where Probe was uninstalled here (F1 N-D7) to turn it back on."""
     from .device_identity import device_file
     from .hosted import is_same_service
+    from .shared_key import KeyHandover
 
     updates = {field: value for field, value in updates.items() if field != TOKEN_KEY}
     name = name or current_context_name()  # one context from the read to the write
@@ -651,7 +640,10 @@ def save_machine_sign_in(device_id: str | None, key: str, updates: dict, *, name
             chosen = SignInPlace.SLOT if again is SignInPlace.ASK else again
         return write_sign_in(context, device_id, key, updates, chosen)
 
-    path, _, is_current = _change_context(name, change)
+    handover = KeyHandover.prepare(name, device_id, key, updates, is_shared_home=is_shared,
+                                   is_minted_here=is_minted_here)
+    path, _, is_current = _change_context(name, change, change_others=handover.apply if handover else None)
+    is_current = is_current or (handover is not None and load_context().get(TOKEN_KEY) == key)
     _clear_retired_mark(key, is_current, turn_on_here=turn_on_here)
     return path
 
@@ -695,8 +687,10 @@ def stamp_token_device(token: str | None) -> None:
         return
 
 
-def _change_context(name: str | None, change: Callable[[dict], dict]) -> tuple[Path, dict, bool]:
-    """``change`` one context under the config lock: (path, the new context, whether it is the active one)."""
+def _change_context(name: str | None, change: Callable[[dict], dict],
+                    change_others: Callable[[dict], None] | None = None) -> tuple[Path, dict, bool]:
+    """``change`` one context under the config lock, ``change_others`` the whole dict of them in the same write:
+    (path, the new context, whether it is the active one)."""
     path = config_path()
     target_path = _write_target(path)
     with _config_lock(target_path, _resolved=True):
@@ -706,6 +700,8 @@ def _change_context(name: str | None, change: Callable[[dict], dict]) -> tuple[P
         target = name or current_context_name(data)
         context = change(dict(data[CONTEXTS_KEY].get(target) or {}))
         data[CONTEXTS_KEY][target] = context
+        if change_others is not None:
+            change_others(data[CONTEXTS_KEY])
         data[CURRENT_CONTEXT_KEY] = data.get(CURRENT_CONTEXT_KEY) or target
         data[VERSION_KEY] = CONFIG_VERSION
         _save_json_file(target_path, data, private=True, _resolved=True)

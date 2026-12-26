@@ -46,6 +46,9 @@ def _route(store, task):
     r = brainroute.choose(store, job, task)
     if not r.pick: raise ValueError(r.why)
     primary = brainroute.ran_pick(store, task['TaskId'])[0] or r.pick
+    if primary != r.pick and brainroute.subscription(store, primary):
+        r = brainroute.choose(store, job, task, want_pick=primary)
+        if not r.pick: raise ValueError(r.why)
     # An outage can expand the chain to every connected AI. Never use that expanded list for a voluntary review.
     choices = [r.pick] + ([] if r.off else r.chain)
     provider = _provider(store, primary)
@@ -89,7 +92,7 @@ def ask(store, tid, question, context='', files=None):
         exchange = dict(primary=primary, reviewer=reviewer, round=len(history)+1, question=redact.scrub(question.strip()),
                         context=redact.scrub(context.strip()), files=[s['file'] for s in snapshots])
         brief = dict(memory=memory.of_task(store, tid), previous=history, request=exchange, evidence=snapshots)
-        user = general.on_goal(store, tid, json.dumps(brief, ensure_ascii=False))
+        user = general.on_goal(store, tid, json.dumps(brief, ensure_ascii=False), acts=False)
         rid = brainroute.log(store, route, tid)
         try:
             brain = llm._build_llm(store, route.pick, route.model or None, task_id=tid, gear=route.gear, backups=[])

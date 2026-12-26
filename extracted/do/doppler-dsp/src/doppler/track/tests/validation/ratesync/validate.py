@@ -540,7 +540,7 @@ CLAIM_MAP: list[tuple[str, str, str]] = [
         f"({R.ref('measured_table_irreproducible')})",
     ),
     ("C13", "lifecycle: create -> (step/steps/reset)* -> destroy", "§1 §7"),
-    ("C14", "m even, 2 <= m <= RATESYNC_MAX_M", "§1"),
+    ("C14", "m even, 2 <= m <= DP_RATESYNC_MAX_M", "§1"),
     ("C15", "num_phases a power of two >= 2", "§1"),
     ("C16", "sps >= m, because rate = m/sps must not exceed 1", "§1 §19 NEW"),
     ("C17", "every knob rejects rather than coercing; NaN too", "§1"),
@@ -687,7 +687,7 @@ def section_summary() -> None:
     R.md()
     R.md(
         "The object splits in two, and the split is load-bearing: "
-        "`ratesync_loop_t` is the timing loop alone — strobe ring, TED, PI "
+        "`dp_ratesync_loop_t` is the timing loop alone — strobe ring, TED, PI "
         "filter, lock detector, telemetry — holding no filter and no "
         "cascade, and `MpskReceiver` steers its own DDC's accumulator "
         "through *that same* loop. There is one implementation of the timing "
@@ -773,6 +773,7 @@ class Data:
     bn_grid: list = field(default_factory=list)
     bn_rows: list = field(default_factory=list)
     amps: list = field(default_factory=list)
+    intervals: list = field(default_factory=list)
     amp_rows: list = field(default_factory=list)
     #: Per-detector copies of the three axes a detector can move. The
     #: bare fields above stay Gardner's, so the sections that read one
@@ -870,7 +871,7 @@ def characterise() -> Data:
     R.md(
         "A terminal rate of exactly 1.0 on every row is also the case §9 "
         "exists for: it is where one input can complete TWO output periods, "
-        "so the buffer `ratesync_step_ted` drains into is load-bearing "
+        "so the buffer `dp_ratesync_step_ted` drains into is load-bearing "
         f"(**{R.ref('step_ted_doc_contradicted')}**). The "
         "fractional-terminal-rate plan (`sps = 17.333` -> "
         "`CIC(8) + Resampler(0.923, rrc)`), where it cannot happen, is "
@@ -1788,6 +1789,31 @@ def characterise() -> Data:
         f"`dttl_inphase` and {d.inphase_hold['dttl'][1]:.0%} with `dttl`."
     )
     R.md()
+    R.md("### 2.11 How often the lock decides")
+    R.md()
+    rng = np.random.default_rng(11)
+    x = (rng.standard_normal((40_000, 2)) @ [1, 1j]).astype(np.complex64)
+    for ted in ("gardner", "dttl", "dttl_inphase"):
+        rx = RateSync(sps=4.0, m=2, bn=0.01, ted=ted)
+        said, ends, was = rx.lock_interval, [], rx.lock_stat
+        for i in range(len(x)):
+            rx.steps(x[i : i + 1])
+            if rx.lock_stat != was:
+                was = rx.lock_stat
+                ends.append(i)
+        d.intervals.append((ted, float(np.mean(np.diff(ends))), said))
+    R.md(
+        "`lock_interval` is the time a sized verify count needs. Here it is "
+        "beside the samples between two changes of `lock_stat`, counted on "
+        "noise at 4 samples a symbol. The in-phase detector looks only at "
+        "transitions, so its interval is a mean."
+    )
+    R.md()
+    R.table(
+        ["detector", "samples between decisions", "`lock_interval`"],
+        [[f"`{t}`", f"{got:.1f}", f"{say:g}"] for t, got, say in d.intervals],
+    )
+
     return d
 
 
@@ -1834,11 +1860,11 @@ def review(d: Data) -> None:
         "FIXED",
         "the header's headline design note — \"**1. The TED normaliser is "
         '`|on|^2 + |mid|^2`, never `|on|^2`**" — described a design the '
-        "code no longer has. `ratesync_loop_take_output` computes `ref = "
+        "code no longer has. `dp_ratesync_loop_take_output` computes `ref = "
         'on_pwr + mid_pwr` and its own comment says `ref` is "the lock '
         "statistic's normaliser, and ONLY that\"; the TED error is `num * "
         "ted_scale`, a CONSTRUCT-TIME reciprocal of the detector's slope, "
-        "and `RATESYNC_LOOP_STATE_VERSION 2` records the change ("
+        "and `DP_RATESYNC_LOOP_STATE_VERSION 2` records the change ("
         '"the TED normaliser is a construct-time constant, so '
         'pwr_avg/pwr_seeded are gone"). The note is now headed "**Nothing '
         'in the error path can vanish**" and states the construct-time '
@@ -1854,7 +1880,7 @@ def review(d: Data) -> None:
     R.find(
         "step_ted_doc_contradicted",
         "FIXED",
-        "`ratesync_step_ted`'s doxygen contradicted its own body, and the "
+        "`dp_ratesync_step_ted`'s doxygen contradicted its own body, and the "
         "doxygen is the half that becomes the Python docstring. The brief "
         'said "`rate = m/sps <= 1` so the terminal stage emits at most one '
         'output per input"; the first comment inside the function says '
@@ -2015,7 +2041,8 @@ def review(d: Data) -> None:
     R.find(
         "analytic_rrc_pulse_wfm_rrc",
         "C-ONLY",
-        "the analytic RRC pulse (`wfm_rrc_h`, evaluated at any real `t`) is "
+        "the analytic RRC pulse (`dp_wfm_rrc_h`, evaluated at any real `t`) "
+        "is "
         "C-only, so a Python validator cannot construct an RRC stimulus at "
         "an ARBITRARY samples-per-symbol without either re-implementing the "
         "pulse in numpy or going through the library's own resampler. This "
@@ -2561,6 +2588,12 @@ def limits(d: Data) -> None:
             "sync.mu",
         },
         "and they are e / ctrl / rate / lock / locked / mu",
+    )
+    worst = max(abs(got / say - 1) for _, got, say in d.intervals)
+    R.limit(
+        len(d.intervals) == 3 and worst < 0.05,
+        f"`lock_interval` is the samples between two lock decisions on every "
+        f"detector (worst {worst:.1%} off the count, a 5% limit)",
     )
 
 

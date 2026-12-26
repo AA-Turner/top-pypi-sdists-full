@@ -15,14 +15,16 @@ npm; the real install runs only where it can, which on CI is every run.
 import json
 import os
 import re
+import shutil
 import subprocess
+import time
 from pathlib import Path
 
 import pytest
 import yaml
 
 from hyperi_ci import versions
-from hyperi_ci.common import run_cmd
+from hyperi_ci.common import is_ci, run_cmd
 from hyperi_ci.config import CIConfig
 from hyperi_ci.quality import markdownlint, mermaid_parse, node_tools
 
@@ -216,6 +218,25 @@ class TestInstall:
         assert node_tools.install() == first
         assert len(calls) == 1
 
+    @pytest.mark.parametrize(("days_old", "kept"), [(29, True), (31, False)])
+    def test_an_install_deletes_trees_over_30_days_old(
+        self,
+        monkeypatch: pytest.MonkeyPatch,
+        tmp_path: Path,
+        days_old: int,
+        kept: bool,
+    ) -> None:
+        _fake_npm(monkeypatch, tmp_path)
+        cache = tmp_path / "cache" / "node-tools"
+        installed = time.time() - days_old * 24 * 3600
+        # The second is what a delete cut short leaves.
+        for name in ("0123456789abcdef", "fedcba9876543210.old"):
+            (cache / name / "node_modules").mkdir(parents=True)
+            os.utime(cache / name, (installed, installed))
+        modules = node_tools.install()
+        assert modules is not None and modules.is_dir()
+        assert len(list(cache.iterdir())) == (3 if kept else 1)
+
     def test_a_failed_npm_ci_leaves_nothing_behind(
         self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
     ) -> None:
@@ -285,12 +306,14 @@ class TestCallers:
 
 
 class TestRealInstall:
-    """The real npm tree, run for real. Runs on CI; skips where npm cannot."""
+    """The real npm tree, run for real. On CI with npm it must install."""
 
     @pytest.fixture
     def modules(self) -> Path:
         modules = node_tools.install()
         if modules is None:
+            if is_ci() and shutil.which("npm"):
+                pytest.fail("npm ci did not install the shipped lock")
             pytest.skip("no pinned node-tools install here (off CI, or no npm)")
         return modules
 

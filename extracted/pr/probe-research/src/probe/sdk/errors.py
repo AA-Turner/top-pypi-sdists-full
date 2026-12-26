@@ -63,7 +63,6 @@ class RosError(Exception):
     #: Set by the transport on a 401 whose run token's generation ended (`X-Probe-Run-Token: ended`, plan O D19b): a
     #: sign-in cannot fix it, and a queued write pinned to that token is never sent again by itself.
     is_run_token_ended: bool = False
-
     def __init__(self, message: str, *, status: int | None = None, detail: Any = None):
         super().__init__(message)
         self.status = status
@@ -150,7 +149,7 @@ class OfflineRunNotCreated(RosError):
 class RunWaitsForChatProject(OfflineRunNotCreated):
     """A run's create waits on this machine for its chat's project (`create_waiting_run`, daemon-files-runs B4, D18):
     nothing a drain can change. The drain holds it on its run's lane (no attempt charged, never dead-lettered) and,
-    when nothing else is left, exits as an idle one does: `probe session home set` wakes a drain (D20) and the rescue
+    when nothing else is left, exits as an idle one does: `probe session project set` wakes a drain (D20) and the rescue
     sweep is the backstop (P24). ``session_id``: the chat; ``home_mark``: its project record as this drain read it
     (`waiting_creates.get_session_home_mark`: None while unset, else one set for another Probe server or team), so a worker
     passes again only once it changed."""
@@ -545,6 +544,10 @@ class DocumentNotWritten(RosError):
 class ValidationError(RosError):
     """422 - request validation (missing question, caps, malformed cursor, ...)."""
 
+    #: Set by the transport when a many-run metrics read was refused for one run with too many series
+    #: (`X-Series-Limit-Run`): that run's id, so the others can be read without it.
+    series_limit_run: str | None = None
+
 
 class UnsendableName(ValidationError):
     """An artifact name Probe refuses (its own 422 rule: an absolute path, a `..` segment, ...), refused here before
@@ -595,6 +598,11 @@ class CannotJoinRun(ValidationError):
     def __init__(self, message: str, *, can_open_another: bool = True):
         super().__init__(message)
         self.can_open_another = can_open_another
+
+
+class MissingJobToken(ValidationError):
+    """`probe.job_env()` has no Probe token to give the job, and its caller did not say the job brings its own
+    (``has_own_token=True``): raised before anything is looked up, created or submitted."""
 
 
 class CannotAttachByArgument(ValidationError):

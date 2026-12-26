@@ -19,19 +19,25 @@ from shipmill import gh_call
 from shipmill.agents import AgentsConfig, Mode
 from shipmill.app import Answer, app_check
 from shipmill.autonomy import Hold
-from shipmill.claude_auth import ClaudeAuth
-from shipmill.claude_pause import LOGIN, credential_id
-from shipmill.claude_token import Credential, Token, TokenSource
 from shipmill.doctor import host_pause_check
 from shipmill.domain.gate.claim import Claim, ClaimNumber, Until
+from shipmill.domain.gate.credential import ClaudeAuth, Credential, Token, TokenSource
+from shipmill.domain.gate.credential_pause import LOGIN
+from shipmill.domain.gate.gate_records import End
+from shipmill.domain.gate.preflight_pause import Preflight, PreflightPause
 from shipmill.errors import ReleaseError
-from shipmill.gate import LAST_RESULT, Action, Claimed, Decision, StateRead, gate, load_last_result, state_dir
+from shipmill.gate import Action, Claimed, Decision, state_dir
 from shipmill.github_auth import host_reach
-from shipmill.gitrepo import Git
 from shipmill.hooks import HookTest
-from shipmill.host_pause import HostSeams, Preflight, PreflightPause, start_preflight
+from shipmill.host.claude import credential_id
+from shipmill.host.disk import free_space
+from shipmill.host.git import Git
+from shipmill.reconcile.state_read import StateRead
 from shipmill.status import HOST_PREFLIGHT
-from shipmill.walk import CURSOR, End
+from shipmill.store.host_pause import HostSeams
+from shipmill.store.preflight_pauses import start_preflight
+from shipmill.store.session_waits import LAST_RESULT, load_last_result
+from shipmill.store.walk_records import CURSOR
 
 from .claims_hub import FakeHub, take
 from .test_app import APP_ID, FakeSigner, key_file
@@ -52,6 +58,7 @@ from .test_gate_running_reads import tick as running_tick
 from .test_gate_walk import NOW as LIVE_NOW
 from .test_gate_walk import REPO as LIVE_REPO
 from .test_gate_walk import Source
+from .tick_cases import gate
 
 __all__ = ["checkout"]  # the fixture, imported for the tests below
 
@@ -130,7 +137,7 @@ class Gate:
             login=lambda: "amy",
             started=lambda pid: "Tue Oct  6 10:09:01 2026",
             new_session=lambda: ONE,
-            host_seams=HostSeams(self.host, lambda bucket: None),
+            host_seams=HostSeams(self.host, lambda bucket: None, free_space),
             **seams,
         )
         return decision
@@ -280,7 +287,7 @@ class Unlisted(FakeRunner):
 def preflight_paused(git: Git, tmp_path: Path, host: Path, cause: str) -> dict[str, Any]:
     """Another gate's hooks_failed or claude_auth pause that holds this gate, started at NOW,
     and the seams a tick of this gate reads it with"""
-    seams: dict[str, Any] = {"host_seams": HostSeams(host, lambda bucket: None)}
+    seams: dict[str, Any] = {"host_seams": HostSeams(host, lambda bucket: None, free_space)}
     if cause == "hooks_failed":
         seams["plugin"] = plugin_host(FakeRunner(git.root, version=None, user="0.32.2"))
         pause = PreflightPause(Preflight.HOOKS, None, NOW, "romamo/other", FAILING.problem or "", "fix", "0.32.2")
@@ -369,7 +376,7 @@ def live_tick(git: Git, host: Path, max_sessions: int, hub: FakeHub, **seams: An
         stop=Stops(),
         claims=lambda: hub,
         pauses=host.parent / "claude",
-        host_seams=HostSeams(host, lambda bucket: None),
+        host_seams=HostSeams(host, lambda bucket: None, free_space),
         **seams,
     )
     return decision

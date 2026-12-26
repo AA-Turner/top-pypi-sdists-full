@@ -27,6 +27,27 @@ const SNLSVLiveASTLink::Objects& emptyLiveASTLinkObjects() {
   return objects;
 }
 
+const SNLBitNet* findMultiplyDrivenLatchOutput(const SNLDesign& design) {
+  using Direction = SNLTerm::Direction;
+  for (const auto* instance : design.getInstances()) {
+    if (!NLDB0::isDLatch(instance->getModel())) continue;
+    for (const auto* output : instance->getInstTerms()) {
+      const auto* bit = output->getNet();
+      if (!bit || output->getDirection() != Direction::Output) continue;
+      const auto instTerms = bit->getInstTerms();
+      const auto bitTerms = bit->getBitTerms();
+      if (std::any_of(instTerms.begin(), instTerms.end(), [&](const auto* term) {
+            return term != output && term->getDirection() != Direction::Input;
+          }) || std::any_of(bitTerms.begin(), bitTerms.end(), [](const auto* term) {
+            return term->getDirection() != Direction::Output;
+          })) {
+        return bit;
+      }
+    }
+  }
+  return nullptr;
+}
+
 NLDB* getObjectDB(const NLObject* object) {
   if (!object) {
     return nullptr;
@@ -230,6 +251,7 @@ void SNLSVConstructorImpl::construct(const SNLSVConstructor::Paths& paths) {
 #endif
 
   driverAnalysis_.reset();
+  guardedTimings_.clear();
   loweredCombinationalBlocks_.clear();
   driver_.reset();
   syntaxTrees_.clear();
@@ -255,6 +277,7 @@ void SNLSVConstructorImpl::construct(const SNLSVConstructor::Paths& paths) {
   handledInitialBlocks_.clear();
   readMemoryImages_.clear();
   readValueSymbols_.reset();
+  proceduralReferenceOwners_.reset();
   loweredNetInitializers_.clear();
   loweredVariableInitializers_.clear();
   inlinedCallNets_.clear();
@@ -365,6 +388,7 @@ void SNLSVConstructorImpl::construct(const SNLSVConstructor::Paths& paths) {
       loweredDesigns.insert(design);
     }
     for (auto* design : loweredDesigns) {
+      removeUnusedInlinedCallMuxes(design);
       SNLUtils::mergeRepeatedMuxSelections(design);
       warnUndrivenInlinedCallNets(design);
     }
@@ -1015,6 +1039,12 @@ SNLDesign* SNLSVConstructorImpl::buildDesign(const InstanceBodySymbol& body, boo
 #endif
     finalizeInferredMemories(design);
   }
+  // Check after all processes have been lowered, including writers that
+  // appear after a process with a dynamically selected assignment.
+  if (const auto* bit = findMultiplyDrivenLatchOutput(*design)) {
+    reportUnsupportedError("Multiple drivers on latch output " + bit->getString() +
+      " in module '" + defName + "'", getSourceRange(definition));
+  }
 #ifdef NAJA_ENABLE_SV_CONSTRUCTOR_PERF_REPORT
   maybeWriteSVPerfReportSnapshot();
 #endif
@@ -1143,6 +1173,35 @@ void SNLSVConstructorImpl::forgetInlinedCallNet(SNLNet* net) {
   if (found == inlinedCallNets_.end()) return;
   for (auto* bit : collectBits(net)) found->second.erase(bit);
   found->second.erase(net);
+}
+
+void SNLSVConstructorImpl::removeUnusedInlinedCallMuxes(SNLDesign* design) {
+  const auto candidates = inlinedCallMuxes_.find(design);
+  if (candidates == inlinedCallMuxes_.end()) return;
+
+  // Replay can select a local's final branch value even when subsequent
+  // statements never read it. Check the completed connectivity so that a
+  // local used in a branch can still have an unused merge at its exit.
+  bool removed;
+  do {
+    removed = false;
+    for (auto id = candidates->second.rbegin(); id != candidates->second.rend(); ++id) {
+      auto* mux = design->getInstance(*id);
+      if (!mux || !NLDB0::isMux2(mux->getModel())) continue;
+      const auto outputs = NLDB0::getMux2Output(mux->getModel())->getBits();
+      const bool unused = std::all_of(outputs.begin(), outputs.end(), [&](auto* bit) {
+        const auto* pin = mux->getInstTerm(bit);
+        const auto* net = pin->getNet();
+        return !net || net->getComponents().size() == 1;
+      });
+      if (unused) {
+        if (liveASTLink_) liveASTLink_->unbind(mux);
+        mux->destroy();
+        removed = true;
+      }
+    }
+  } while (removed);
+  inlinedCallMuxes_.erase(candidates);
 }
 
 void SNLSVConstructorImpl::warnUndrivenInlinedCallNets(SNLDesign* design) {
@@ -1776,11 +1835,23 @@ void SNLSVConstructorImpl::connectInstance(SNLInstance* inst, const InstanceSymb
         bits.resize(formalWidth, nullptr);
       }
       connectInstanceTermBits(inst, term, bits);
-      std::ostringstream reason;
-      reason << "Port '" << portName << "' on instance '" << inst->getName().getString()
-             << "': formal width=" << formalWidth << ", actual width=" << *actualWidth;
-      if (*actualWidth != formalWidth)
+      // actualWidth looks through every conversion. An explicit cast such as
+      // W'(x) already sizes the connected value, so the cast's own width is the
+      // actual width the user wrote: a cast to the formal width is no mismatch.
+      size_t writtenWidth = *actualWidth;
+      if (actualExpr->kind == slang::ast::ExpressionKind::Conversion &&
+          !actualExpr->as<slang::ast::ConversionExpression>().isImplicit()) {
+        const auto& castType = actualExpr->type->getCanonicalType();
+        if (castType.isIntegral() && castType.getBitWidth() > 0) {
+          writtenWidth = static_cast<size_t>(castType.getBitWidth());
+        }
+      }
+      if (writtenWidth != formalWidth) {
+        std::ostringstream reason;
+        reason << "Port '" << portName << "' on instance '" << inst->getName().getString()
+               << "': formal width=" << formalWidth << ", actual width=" << writtenWidth;
         reportWarning("port_connection_width_mismatch", reason.str(), exprSourceRange);
+      }
       continue;
     }
 

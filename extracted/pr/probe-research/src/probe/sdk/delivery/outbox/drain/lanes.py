@@ -126,7 +126,7 @@ class LaneBackoff:
         for lane, stall in report.stalled_runs.items():
             if lane in report.chat_lanes:
                 # Its create waits for its chat's project (local files only): looked at again each pass, never on a
-                # ladder that would keep it from the pass `probe session home set` wakes.
+                # ladder that would keep it from the pass `probe session project set` wakes.
                 continue
             if stall.is_busy:
                 # Seconds, never the minutes ladder; the failure ladder is left where it was.

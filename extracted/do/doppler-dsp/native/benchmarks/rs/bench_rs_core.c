@@ -41,11 +41,11 @@
 #define BENCH_N 256
 #define ITERATIONS 100
 
-static const rs_code_t CODE = { .symbol_bits = 8,
-                                .field_poly  = 0x87u,
-                                .nroots      = 32u,
-                                .first_root  = 112u,
-                                .root_stride = 11u };
+static const dp_rs_code_t CODE = { .symbol_bits = 8,
+                                   .field_poly  = 0x87u,
+                                   .nroots      = 32u,
+                                   .first_root  = 112u,
+                                   .root_stride = 11u };
 
 static double
 min_sec (const double *t, int n)
@@ -70,7 +70,7 @@ main (void)
 {
   uint64_t   t0, t1;
   jm_bench_t _bench = { 0 };
-  rs_t       rs;
+  dp_rs_t    rs;
 
   if (!dp_rs_init (&rs, &CODE))
     return 1;

@@ -543,9 +543,12 @@ def _read(store, tid: int, level: str = None, ending: bool = False, also=None, c
     w = waits_from(rows)[0]
     wb = next((json.loads(r['Body'] or '{}') for r in rows if r['Id'] == w), {})
     by, wp = wb.get('after'), next((r['Parent'] for r in rows if r['Id'] == w), None)    # ...the call it was raised by stands above it: never kept
+    # ...and a call reported in the beat BEFORE the card's own row (two at once: the owner's live app, 2026-12-25) is drawn after that call, so
+    # under the card: it is kept too
+    foot = min(w, next((r['Id'] for r in rows if by and r['Key'] == by), w))
     for r in rows:
         if r['Parent'] is None: continue
-        (kept if r['Id'] > w and r['Kind'] == 'step' and r['Key'] != by else kids).setdefault(r['Parent'], []).append(r)
+        (kept if r['Id'] > (foot if r['Parent'] == wp else w) and r['Kind'] == 'step' and r['Key'] != by else kids).setdefault(r['Parent'], []).append(r)
     for r in rows:
         if r['Parent'] is not None or not _drawn(r): continue
         if r['Kind'] == 'turn' and r['Id'] > w: continue                   # ...a turn begun under a card that waits: kept (waits_from)
@@ -1055,9 +1058,8 @@ def _upsert(store, tid: int, sid: str, f: dict, u: dict) -> None:
         else: e['ups'].append({**u, '_meta': {**(u.get('_meta') or {})}} if chunky else u)
     elif kind in _MSG:
         unnamed = not u.get('messageId')
-        if kind == 'agent_thought_chunk': f['last'] = (kind, unnamed); return            # ...a model's private reasoning is never a row (the owner)
         if unnamed and f['last'] != (kind, True): f['k'] += 1
-        ref = f"m:{u.get('messageId') or f'''{f['run']}.{f['k']}'''}"
+        ref = f"{'n' if kind == 'agent_thought_chunk' else 'm'}:{u.get('messageId') or f'''{f['run']}.{f['k']}'''}"      # ...a note and the words after it can be one message's
         e = f['ents'].get(ref)
         if e is None: e = f['ents'][ref] = {'ups': [{**u, 'content': {'type': 'text', 'text': _text_of(u.get('content'))}}]}
         else: e['ups'][0]['content']['text'] += _text_of(u.get('content'))
@@ -1091,11 +1093,11 @@ def _settle(store, tid: int, sid: str, f: dict) -> None:
 
 
 def _put(store, tid: int, sid: str, f: dict, ref: str) -> None:
-    from .conversation import acp_steps
+    from .conversation import acp_steps, spoken
     with f.setdefault('lock', threading.RLock()):          # ...the clock's write and the stream's are one at a time (_settle)
         f['dirty'].discard(ref)
         if not (e := f['ents'].get(ref)) or not (got := acp_steps(e['ups'])): return
-        if (s := got[0]).get('k') in ('you', 'brief', 'thought'): return       # ...his lines and Taskuary's briefs are the hand-over's, never a step
+        if (s := spoken(got[0])).get('k') in ('you', 'brief', 'thought'): return       # ...his lines and Taskuary's briefs are the hand-over's, never a step
         x = one_step(s)
         e['at'] = time.time()
         if e.get('j') == (j := json.dumps(x, sort_keys=True, default=str)): return
@@ -1325,7 +1327,8 @@ def pushed(store, tid: int, n: int) -> dict:
                      f"({','.join('?' * len(HIS))})) ORDER BY Id", (int(tid), *HIS))
     w = waits_from(rs)[0]          # ...written under a card that waits: kept, drawn once it is settled - but the call it was raised by (_read)
     wc = next((c for c in rs if c['Id'] == w), None); wb = json.loads(wc['Body'] or '{}') if wc else {}
-    if r['Id'] > w and r['Key'] != wb.get('after'): return {}
+    by = wc and wb.get('after') and wc['Parent'] == r['Parent'] and store._one('SELECT Id FROM chatlog WHERE TaskId=? AND Key=?', (int(tid), wb['after']))
+    if r['Id'] > (min(w, by['Id']) if by else w) and r['Key'] != wb.get('after'): return {}
     x = _held(_item(dict(r)), wb) if wc and wc['Parent'] == r['Parent'] else _item(dict(r))
     if x.get('k') == 'tool': x = tool_row(x)
     else:
@@ -2316,7 +2319,7 @@ def _now(tid: int, turn: dict) -> dict:
     - from its start where no CLI is up (general.cold), until its road hands it the prompt. The answer it is writing is its own row, streamed
     into it (feed) - never a second copy on this line."""
     from . import general
-    from .conversation import clean
+    from .conversation import clean, heading
     ses = general.session_for(tid)
     if ses is None or turn.get('state') == 'starting': return {'opening': True} if turn.get('state') == 'starting' and general.cold(tid) else {}
     trace = getattr(ses, 'trace', None) or []
@@ -2326,10 +2329,10 @@ def _now(tid: int, turn: dict) -> dict:
     # nothing here ended it): once its conversation is open the agent is at work - "Thinking..." until its first step
     opening = 'opening' in kinds and kinds[::-1].index('opening') < (kinds[::-1].index('prompt') if 'prompt' in kinds else len(kinds)) and general.cold(tid)
     e = trace[-1] if trace else {}
-    # ...and `thinking`, the thought it is at while that is the newest thing (the owner, 2026-11-16: "Thinking..." for minutes): a thought is never
-    # a step of the chat (conversation._said), so the line beside the dots is the only place it reads, and only while it is current
+    # ...and `thinking`, the heading of what it is at while that is the newest thing (the owner, 2026-11-16: "Thinking..." for minutes); its
+    # sentences are rows of the chat, never said twice (conversation.spoken)
     from .chatformat import plain_text
-    thinking = plain_text(clean(e.get('detail'))) if e.get('type') in ('live', 'progress') and e.get('name') in ('thinking', 'reasoning') else ''
+    thinking = plain_text(clean(e.get('detail'))) if heading(e.get('detail')) and e.get('type') in ('live', 'progress') and e.get('name') in ('thinking', 'reasoning') else ''
     return {**({'opening': True} if opening else {}), **({'thinking': thinking} if thinking else {})}
 
 

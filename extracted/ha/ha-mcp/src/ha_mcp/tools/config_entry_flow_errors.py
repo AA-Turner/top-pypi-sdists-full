@@ -12,7 +12,7 @@ from ..client.rest_client import HomeAssistantAPIError, HomeAssistantAuthError
 from ..error_wording import names_flow_tool_argument
 from ..errors import ErrorCode, create_error_response
 from ..redaction import redact_flow_schema, redaction_enabled
-from .component_api import COMPONENT_INSTALL_HINT
+from .component_advice import COMPONENT_INSTALL_HINT
 from .flow_target import FlowTarget
 from .helpers import APPLIED_BUT_UNVERIFIED, raise_tool_error
 
@@ -49,9 +49,9 @@ def _parse_flow_api_error(api_error: HomeAssistantAPIError) -> dict[str, Any]:
 
 
 FLOW_STILL_OPEN = (
-    "The flow is still open: answer the step again with flow_id, giving the "
-    "whole answer (nothing from the rejected one is kept), or end it with "
-    "flow_id and abort=True."
+    "The flow is still open: answer the step again with the same target and "
+    "flow_id, giving the whole answer (nothing from the rejected one is kept), "
+    "or add abort=True instead to end it."
 )
 
 
@@ -93,6 +93,7 @@ def raise_flow_refusal(
     flow_id: str | None,
     *,
     code: ErrorCode = ErrorCode.SERVICE_CALL_FAILED,
+    suggestions: list[str] | None = None,
 ) -> NoReturn:
     """Core refused the call: its text leads, its error data rides along."""
     raise_tool_error(
@@ -102,6 +103,7 @@ def raise_flow_refusal(
             suggestions=[
                 *([_CORE_ARGUMENTS] if names_flow_tool_argument(message) else []),
                 FLOW_STILL_OPEN if flow_id else _NO_FLOW_OPEN,
+                *(suggestions or []),
             ],
             context={"flow_id": flow_id, "core_error": error},
         )
@@ -180,8 +182,10 @@ def raise_no_answer(
             "The flow call got no answer from Home Assistant "
             f"({type(cause).__name__}); the change may have been applied",
             suggestions=[
-                "Do not retry automatically: a retry can create a duplicate "
-                "entry or repeat the change. Check Home Assistant first."
+                (
+                    "Do not retry automatically: a retry can create a duplicate "
+                    "entry or repeat the change. Check Home Assistant first."
+                )
             ],
             context={
                 "flow_id": flow_id,
@@ -239,9 +243,10 @@ def reject_set_integration_mode_conflicts(
         raise_tool_error(
             create_error_response(
                 ErrorCode.VALIDATION_INVALID_PARAMETER,
-                "Nothing to do — provide 'domain' to add an "
-                "integration, or 'entry_id' (its options flow, or with "
-                "'enabled' to enable/disable it)",
+                "Name the target: 'domain' to add an integration, or "
+                "'entry_id' (its options flow, or with 'enabled' to "
+                "enable/disable it). A flow_id goes with the domain or "
+                "entry_id its flow was opened for",
                 suggestions=[
                     "Use ha_get_integration() to find valid config entry IDs",
                 ],

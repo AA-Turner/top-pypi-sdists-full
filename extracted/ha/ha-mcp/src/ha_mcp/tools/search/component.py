@@ -9,17 +9,13 @@ import logging
 from dataclasses import dataclass
 from typing import Any
 
-from ha_mcp._vendor.fastmcp import Context
-
 from ...client.rest_client import (
-    HomeAssistantCommandError,
     HomeAssistantCommandTimeout,
 )
 from ...client.websocket_client import get_websocket_client
+from ...visibility.gate import component_visibility_state
 from ...visibility.model import VisibilityWire
-from ...visibility.resolver import (
-    visibility_state_and_wire,
-)
+from ...visibility.resolver import VISIBILITY_UNLOADED_WARNING
 from ..component_api import (
     component_failed,
     invalidate_caps,
@@ -28,9 +24,7 @@ from ..component_api import (
 from ..smart_search import DEFAULT_CONCURRENCY_LIMIT, DeepSearchMixin
 from ..util_helpers import merge_visibility_warnings
 from .entities import (
-    _COMPOSED_NAME_FIELD,
-    _ENTITY_RECORD_KEYS,
-    _requested_enrichment,
+    _registry_fields,
     _requested_membership,
 )
 from .legacy import LegacySearchMixin
@@ -56,81 +50,6 @@ from .response import (
 logger = logging.getLogger(__name__)
 
 
-def _normalize_component_config_record(
-    bucket: str, rec: dict[str, Any], include_config: bool
-) -> dict[str, Any]:
-    """Map one component config-bucket record into the MCP search response.
-
-    The component speaks HA-native vocabulary (automations/scripts carry an
-    ``alias``, scenes a ``name``, storage ids ride an ``id`` key, and records
-    add ``kind``/``object_id`` metadata). The legacy deep-search
-    records that agents, tests, and downstream consumers key on use
-    ``friendly_name`` plus per-bucket id keys (``script_id``/``scene_id``) —
-    so normalize here, at the single seam, rather than teaching the component
-    the MCP envelope's vocabulary. Keep the component's explanations for
-    missing editor bodies and withheld helper options.
-
-    ``config`` key semantics mirror the legacy pipeline's include_config pop:
-    present (possibly ``None`` for YAML/name-only matches) when
-    ``include_config`` is True, absent otherwise. Flow-helper records carry
-    their body under ``options`` component-side (data-minimized
-    ``ConfigEntry.options``); legacy calls the same payload ``config``.
-    """
-    if bucket == "config_entries":
-        return {
-            key: rec[key] for key in ("entry_id", "domain", "title", "match_in_config")
-        }
-    entity_id = rec.get("entity_id")
-    name = rec.get("alias") or rec.get("name") or rec.get("friendly_name")
-    out: dict[str, Any] = {}
-    if bucket == "helpers":
-        if rec.get("kind") == "flow" or (entity_id is None and rec.get("entry_id")):
-            out["entry_id"] = rec.get("entry_id")
-        else:
-            out["entity_id"] = entity_id
-        out["helper_type"] = rec.get("helper_type")
-        out["name"] = name
-        if rec.get("options_withheld") is not None:
-            out["options_withheld"] = rec["options_withheld"]
-    else:
-        out["entity_id"] = entity_id
-        if bucket == "scripts":
-            out["script_id"] = rec.get("id")
-        elif bucket == "scenes":
-            out["scene_id"] = rec.get("id")
-        out["friendly_name"] = name if name is not None else entity_id
-    out["score"] = rec.get("score")
-    out["match_in_name"] = bool(rec.get("match_in_name"))
-    out["match_in_config"] = bool(rec.get("match_in_config"))
-    # True when Home Assistant's reference graph named this config as
-    # referencing the queried entity (#2258). Independent of
-    # ``match_in_config``: a config the graph confirms but whose body was
-    # unreadable carries this flag alone.
-    out["match_in_references"] = bool(rec.get("match_in_references"))
-    if include_config:
-        config = rec.get("config")
-        if config is None and "options" in rec:
-            config = rec.get("options")
-        out["config"] = config if config else None
-        if "config_hint" in rec:
-            out["config_hint"] = rec["config_hint"]
-    return out
-
-
-# Body surfaces the ``ha_mcp_tools`` component's ``search`` command accepts
-# (its voluptuous allowlist also has ``entity``, appended separately by
-# ``_build_component_search_request``). ``dashboard`` is deliberately absent:
-# the command has no dashboard scanner and its ``vol.In(ALL_SEARCH_TYPES)``
-# rejects the value, which bounced every such call off the component schema
-# into a warning-laden fallback (issue #2008). The value is still ROUTE-
-# eligible: a request naming it keeps the fast path for the surfaces above
-# while the dashboards leg fills that bucket and the server merges the two
-# (issue #2289) — only the wire request drops it.
-_COMPONENT_BODY_SEARCH_TYPES: frozenset[str] = frozenset(
-    {"automation", "script", "scene", "helper", "config_entry"}
-)
-
-
 # The ``search_types`` value the component's ``search`` command cannot serve;
 # the dashboards leg serves it instead (issue #2289).
 _DASHBOARD_SEARCH_TYPE = "dashboard"
@@ -142,29 +61,6 @@ _DASHBOARD_SEARCH_TYPE = "dashboard"
 _COMPONENT_CONFIG_BUCKETS: tuple[str, ...] = tuple(
     bucket for bucket in _CONFIG_BUCKETS if bucket != "dashboards"
 )
-
-
-def _component_serves_search_types(req: _ResolvedSearch) -> bool:
-    """True when the component route can serve every requested surface.
-
-    Only an explicit ``search_types`` list can name a surface the component's
-    ``search`` command lacks, and only the body-eligible branch forwards it — a
-    body-ineligible request sends the entity surface alone, which the component
-    always accepts.
-
-    ``dashboard`` is served ALONGSIDE the command rather than by it: the wire
-    request drops the value (``_build_component_search_request``) and the
-    dashboards leg fills the bucket, merged server-side (issue #2289). Any
-    other unsupported surface still sends the whole request to the legacy path,
-    silently — the same treatment as the other route-ineligible modes, not the
-    warning-emitting failure fallback.
-    """
-    if not req.body_eligible or req.parsed_search_types is None:
-        return True
-    return all(
-        t in _COMPONENT_BODY_SEARCH_TYPES or t == _DASHBOARD_SEARCH_TYPE
-        for t in req.parsed_search_types
-    )
 
 
 def _component_body_search_types(req: _ResolvedSearch) -> list[str]:
@@ -202,35 +98,44 @@ def _build_component_search_request(
         search_types.extend(_component_body_search_types(req))
     request: dict[str, Any] = {
         "search_types": search_types,
-        "exact": req.exact_match,
         "include_hidden": req.include_hidden,
         "include_config": req.include_config,
         "limit": (req.offset + req.limit) if dashboard_split else req.limit,
         "offset": 0 if dashboard_split else req.offset,
+        "search_timeout": req.search_timeout,
     }
-    membership_fields = _requested_membership(
-        _parse_component_result_fields(req.result_fields)
-    )
-    if membership_fields:
-        request["result_fields"] = list(membership_fields)
+    if req.registry_eligible:
+        # Entity projections: a search of configurations alone asks for none.
+        request.update(
+            _requested_field_params(_parse_component_result_fields(req.result_fields))
+        )
     if req.query_text:
         request["query"] = req.query_text
     domain_filter = _normalized_domain_filter(req.domain_filter)
     if domain_filter:
         request["domain_filter"] = domain_filter
-    area_filter = (req.area_filter or "").strip()
-    if area_filter:
-        request["area_filter"] = area_filter
-    state_filter = (req.state_filter or "").strip()
-    if state_filter:
-        request["state_filter"] = state_filter
-    if req.include_disabled:
-        request["include_disabled"] = True
+    optional = {
+        "area_filter": (req.area_filter or "").strip(),
+        "state_filter": (req.state_filter or "").strip(),
+        "include_disabled": req.include_disabled,
+        **req.entity_filters,
+    }
+    request.update({key: value for key, value in optional.items() if value})
     if req.entry_references and req.body_eligible and req.parsed_search_types is None:
         # The component's default surfaces include integration settings, which
         # it searches only when Core's valid_entity_id accepts the query.
         del request["search_types"]
     return request
+
+
+def _requested_field_params(parsed_result_fields: list[str] | None) -> dict[str, Any]:
+    """The request's ``result_fields`` (membership) and ``registry_fields``,
+    each only when a name of it was asked for."""
+    params = {
+        "result_fields": list(_requested_membership(parsed_result_fields)),
+        "registry_fields": _registry_fields(parsed_result_fields),
+    }
+    return {key: names for key, names in params.items() if names}
 
 
 def _dashboard_split_requested(req: _ResolvedSearch) -> bool:
@@ -243,14 +148,9 @@ def _dashboard_split_requested(req: _ResolvedSearch) -> bool:
 
 
 def _dashboard_split_serviceable(req: _ResolvedSearch) -> bool:
-    """True when the split can serve the request; False ⇒ legacy serves it whole.
-
-    Nothing is left for the component command once ``dashboard`` is stripped:
-    an explicit ``search_types`` pin also drops the entity surface, so
-    ``search_types=["dashboard"]`` would send an empty request and leave the
-    split as a dashboards leg wearing a component envelope — the legacy path
-    already produces exactly that, with its own bucket.
-    """
+    """False when nothing is left for the component command once ``dashboard``
+    is stripped (``search_types=["dashboard"]``): the dashboards leg alone
+    serves the call."""
     serves_body = req.body_eligible and bool(_component_body_search_types(req))
     return req.registry_eligible or serves_body
 
@@ -259,9 +159,7 @@ def _dashboard_split_serviceable(req: _ResolvedSearch) -> bool:
 class _DashboardLeg:
     """The dashboards surface's contribution to a component-served ha_search.
 
-    ``records`` are legacy-shaped (``url_path`` / ``title`` /
-    ``score``), NOT component records — they never pass through
-    ``_normalize_component_config_record``. ``failed`` is the leg's own
+    ``records`` carry ``url_path`` / ``title``. ``failed`` is the leg's own
     "not scanned" count, reported with the deep path's wording. ``error`` is
     set only when the leg raised, in which case the bucket is empty and the
     response says so rather than reading as a clean zero.
@@ -272,37 +170,11 @@ class _DashboardLeg:
     error: str | None = None
 
 
-def _apply_entity_window(req: _ResolvedSearch, windowed: dict[str, Any]) -> None:
-    """Re-slice the over-fetched entity surface onto the caller's page.
-
-    The window fetch over-fetches every surface the request names. Entity
-    records merge with nothing, so their page is the same slice applied
-    server-side. ``entity_total_matches`` is a corpus total and
-    pagination-independent, so ``entity_has_more`` is recomputed against it
-    (and pinned, so the shaping helper never falls back to the sliced length).
-
-    No CURRENT request gets past the early return: the split needs an explicit
-    ``search_types``, which pins the call config-only
-    (``_compute_eligibility``), so the window carries no entity surface at all.
-    This is the guard that keeps the window honest if that eligibility ever
-    admits one — without it the entity page would silently be the whole
-    ``[0, offset + limit)`` prefix.
-    """
-    if not req.registry_eligible:
-        return
-    entities = _as_record_list(windowed.get("entities"))
-    total = int(windowed.get("entity_total_matches", len(entities)) or 0)
-    page = entities[req.offset : req.offset + req.limit]
-    windowed["entities"] = page
-    windowed["entity_total_matches"] = total
-    windowed["entity_has_more"] = (req.offset + len(page)) < total
-
-
 def _merge_sort_key(record: dict[str, Any]) -> str:
-    """Mirror of the component's ``_sort_key`` config tiebreak, dashboards added.
+    """Mirror of the component's ``_sort_key``, dashboards added.
 
-    The component cuts its window with ``(-score, _sort_key)`` where
-    ``_sort_key`` is ``str(entity_id or id or name or "")``
+    The component cuts its window by ``_sort_key``,
+    ``str(entity_id or name or entry_id or "")``
     (``custom_components/ha_mcp_tools/websocket_api/search.py``); those fields ride
     the wire records unchanged, so the merge reproduces the exact order that
     decided window membership. Dashboard records are outside the component
@@ -311,7 +183,6 @@ def _merge_sort_key(record: dict[str, Any]) -> str:
     """
     return str(
         record.get("entity_id")
-        or record.get("id")
         or record.get("name")
         or record.get("entry_id")
         or record.get("url_path")
@@ -324,24 +195,21 @@ def _merge_dashboard_window(
     component_result: dict[str, Any],
     dashboard_records: list[dict[str, Any]],
 ) -> tuple[dict[str, Any], list[dict[str, Any]]]:
-    """Page the window fetch and the dashboards leg as ONE score-sorted list.
+    """Page the window fetch and the dashboards leg as ONE sorted list.
 
-    The legacy contract is a global score sort across every config bucket, then
-    ``[offset : offset + limit]`` (``_deep._paginate_and_build_response``), so
+    The order is one sort across every config bucket, then
+    ``[offset : offset + limit]``, so
     the merged page has to be cut server-side. It is exact: the component
     fetched the whole ``[0, offset + limit)`` window of its own corpus, a
     superset of every component record that can reach the caller's page, and
     the leg returns its bucket unpaginated.
 
-    The cut uses the SAME total order that selected the window —
-    ``(-score, _merge_sort_key)``, mirroring the component's
-    ``(-score, _sort_key)`` — because window membership is decided by the
-    component's order: cutting the merge with any other order lets an
-    equal-score record at a window boundary repeat on one page and vanish
-    from the next as ``offset`` grows.
+    The cut uses the SAME order that selected the window, ``_merge_sort_key``
+    as the component's ``_sort_key``: any other lets a record at a window
+    boundary repeat on one page and vanish from the next as ``offset`` grows.
 
     Returns the component result rewritten for the caller's page — buckets
-    sliced, entity records re-sliced, totals and ``*_has_more`` recomputed —
+    sliced, the config total and ``config_has_more`` recomputed —
     plus the dashboards page.
     """
     tagged: list[tuple[str, dict[str, Any]]] = [
@@ -351,9 +219,7 @@ def _merge_dashboard_window(
         for record in _as_record_list(component_result.get(bucket))
     ]
     tagged.extend(("dashboards", record) for record in dashboard_records)
-    tagged.sort(
-        key=lambda item: (-(item[1].get("score") or 0), _merge_sort_key(item[1]))
-    )
+    tagged.sort(key=lambda item: _merge_sort_key(item[1]))
     page = tagged[req.offset : req.offset + req.limit]
 
     total = int(component_result.get("config_total_matches", 0) or 0) + len(
@@ -370,7 +236,6 @@ def _merge_dashboard_window(
     windowed["config_has_more"] = (req.offset + len(page)) < total or bool(
         component_result.get("config_has_more")
     )
-    _apply_entity_window(req, windowed)
 
     dashboards_page = [rec for name, rec in page if name == "dashboards"]
     if not req.include_config:
@@ -482,22 +347,20 @@ def _component_config_payload(
 ) -> dict[str, Any]:
     """Build the config-surface payload ``_apply_search_outcome`` consumes.
 
-    Component records are normalized into the legacy vocabulary; the
-    dashboards leg's records are already legacy-shaped, so they are attached
-    as-is (issue #2289).
+    The component's and the dashboards leg's records pass whole.
     """
     config_has_more = bool(component_result.get("config_has_more", False))
     payload: dict[str, Any] = {
         "total_matches": int(component_result.get("config_total_matches", 0) or 0),
         "has_more": config_has_more,
         "next_offset": (req.offset + req.limit) if config_has_more else None,
+        # The page asked for, as the legacy route's payload carries it.
+        "offset": req.offset,
+        "limit": req.limit,
     }
     for bucket in _CONFIG_BUCKETS:
         if bucket in component_result:
-            payload[bucket] = [
-                _normalize_component_config_record(bucket, rec, req.include_config)
-                for rec in _as_record_list(component_result.get(bucket))
-            ]
+            payload[bucket] = _as_record_list(component_result.get(bucket))
     if dashboard_leg is not None:
         payload["dashboards"] = dashboard_leg.records
     return payload
@@ -508,14 +371,17 @@ def _component_entity_search_mode(req: _ResolvedSearch) -> str:
     if (req.area_filter or "").strip():
         return "area_filtered_query" if req.query_text else "area_only"
     if req.query_text:
-        return "exact_match" if req.exact_match else "fuzzy_search"
-    return "domain_listing" if (req.domain_filter or "").strip() else "state_listing"
+        return "name_search"
+    if (req.domain_filter or "").strip():
+        return "domain_listing"
+    return "state_listing" if (req.state_filter or "").strip() else "filter_listing"
 
 
 def _component_listing_metadata(
     req: _ResolvedSearch, payload: dict[str, Any], component_result: dict[str, Any]
 ) -> None:
-    """Preserve public listing labels and empty-area messages without rescanning."""
+    """Echo the domain and area filter, name the matched areas, and say when they
+    hold nothing."""
     domain = _normalized_domain_filter(req.domain_filter)
     if domain:
         payload["domain_filter"] = domain
@@ -526,10 +392,6 @@ def _component_listing_metadata(
         if not payload["total_matches"]:
             qualifier = f"{domain} " if domain else ""
             payload["message"] = f"No {qualifier}entities found in area: {area}"
-    if not req.query_text:
-        match_type = "area_match" if area else payload["search_type"]
-        for entity in payload["results"]:
-            entity["match_type"] = match_type
 
 
 def _shape_component_search_response(
@@ -540,46 +402,25 @@ def _shape_component_search_response(
 ) -> dict[str, Any]:
     """Map an ``ha_mcp_tools/search`` result into the ha_search envelope.
 
-    The component returns per-surface records already scored and paginated
+    The component returns per-surface records already ordered and paginated
     (``entities`` + config buckets with ``*_total_matches`` / ``*_has_more``).
     Projection (``result_fields`` on entity records, ``fields`` on the
     response), by-domain grouping, and the flat pagination / partial-mirror
     finalisation all stay server-side and reuse the same helpers the legacy
-    path uses (``_apply_search_outcome`` and friends), so the shape is
-    identical to the legacy response by construction.
+    path uses (``_apply_search_outcome`` and friends), so the envelope
+    is the legacy one; the entity records are the component's own.
 
     ``dashboard_leg`` carries the separately-served dashboards bucket for a
     ``dashboard``-including request (issue #2289); it is injected here, before
     the count / partial-mirror finalisation, so a ``fields=`` projection and
     the enforce-mode scrub both see the merged envelope.
     """
-    response = _new_search_response(req.query, req.parsed_search_types)
+    response = _new_search_response(req)
     _emit_intent_skip_warning(response, req.body_skipped_by_intent_gate)
 
     if req.registry_eligible:
         parsed_result_fields = _parse_component_result_fields(req.result_fields)
-        # Base records contain the six documented keys plus Core's composed
-        # name where the component sends one (an older component does not).
-        # Requested enrichment fields retain the component's
-        # area/floor/labels/aliases registry join; requested membership fields
-        # append its opt-in state-derived metadata.
-        membership = _requested_membership(parsed_result_fields)
-        record_keys = (
-            *_ENTITY_RECORD_KEYS,
-            _COMPOSED_NAME_FIELD,
-            "disabled_by",
-            *_requested_enrichment(parsed_result_fields),
-            *membership,
-        )
-        conditional_keys = {_COMPOSED_NAME_FIELD, "disabled_by", *membership}
-        entities = [
-            {
-                key: rec.get(key)
-                for key in record_keys
-                if key not in conditional_keys or key in rec
-            }
-            for rec in _as_record_list(component_result.get("entities"))
-        ]
+        entities = _as_record_list(component_result.get("entities"))
         entity_has_more = bool(component_result.get("entity_has_more", False))
         entity_payload: dict[str, Any] = {
             "results": entities,
@@ -617,9 +458,7 @@ def _shape_component_search_response(
             _component_config_payload(req, component_result, dashboard_leg),
         )
 
-    # The component reports a single overall partial flag (design § 1). In-process
-    # joins are effectively never partial, but a body too large to serialize can
-    # set it — carry it through honestly rather than assuming completeness.
+    # The component reports a single overall partial flag with its reason.
     if component_result.get("partial"):
         response["partial"] = True
         reason = component_result.get("partial_reason")
@@ -656,126 +495,87 @@ class ComponentSearchMixin(LegacySearchMixin):
 
     async def _resolve_component_search_visibility(
         self,
-    ) -> tuple[bool, VisibilityWire | None]:
-        """Decide the ha_search route under the entity-visibility gate.
+    ) -> tuple[VisibilityWire | None, list[str]]:
+        """The component search's ``visibility`` param and its warnings.
 
-        Returns ``(route_component, visibility_param)`` for a caller that has
-        already confirmed the component advertises ``search``:
+        For a caller that has already confirmed the component serves
+        ``search``:
 
-        - filter inactive → ``(True, None)``: the plain component search.
-        - filter active and config serialized → ``(True, <wire dict>)`` with
-          ``allowlist_authorization: True`` (an allow match authorizes past
-          category, HA-hidden, and Assist filters) and, in enforce mode,
-          ``enforce: True`` (the component omits the config records that
+        - filter inactive → ``(None, [])``: the plain component search.
+        - filter active and config serialized → ``(<wire dict>, [])`` (an
+          allow match authorizes past category, HA-hidden, and Assist filters)
+          with, in enforce mode, ``enforce: True`` (the component omits the config records that
           reference a hidden entity).
-        - config could not be loaded → ``(False, None)``: the legacy path applies
-          the filter server-side before the counts/pagination (fail-closed to
-          legacy, matching ``visibility_state_and_wire``'s fail-closed pairing).
+        - config could not be loaded → ``(None, [warning])``: the component
+          searches with no filter and the warning ``load_hidden_set`` gives on
+          the route without the component; enforce mode's middleware still
+          applies its last good config.
 
-        ``visibility_state_and_wire`` loads the config once for both the active
-        gate and its wire form, instead of the active check and the wire fetch
-        each hitting the (memoized) config read separately.
+        ``component_visibility_state`` loads the config once for both the
+        active gate and its wire form; the component judges category names.
         """
-        active, visibility, enforce = await visibility_state_and_wire()
+        active, visibility, enforce = await component_visibility_state()
         if not active:
-            return True, None
+            return None, []
         if visibility is None:
-            return False, None
-        authorized: VisibilityWire = {**visibility, "allowlist_authorization": True}
+            return None, [VISIBILITY_UNLOADED_WARNING]
         if enforce:
-            authorized["enforce"] = True
-        return True, authorized
+            visibility["enforce"] = True
+        return visibility, []
 
     async def _ha_search_via_component(
         self,
         req: _ResolvedSearch,
-        ctx: Context | None,
         *,
         visibility: VisibilityWire | None = None,
     ) -> tuple[dict[str, Any] | None, bool]:
         """Serve ha_search from the component; ``None`` ⇒ run the legacy path.
 
-        The flag says whether the component answered: it is false for a
-        response the failure fallback took from the legacy path.
+        The flag says whether the component answered.
 
         ``visibility`` is the serialized hide config the component applies
-        in-process (``None`` ⇒ no filter: the caller routes here then only
-        when the filter is inactive).
+        in-process (``None`` ⇒ no filter: the filter is inactive, or its
+        config could not be loaded and the caller says so).
 
         A ``search_types`` naming ``dashboard`` splits the work — the command
         serves the surfaces it has, the dashboards leg serves that bucket, and
-        the two are merged (issue #2289). ``_dashboard_split_serviceable``
-        names the corner case that sends the whole call to legacy instead.
+        the two are merged (issue #2289); with nothing else requested the
+        dashboards leg alone serves it.
         """
         if _dashboard_split_requested(req):
             if not _dashboard_split_serviceable(req):
-                return None, False
+                return await self._dashboards_only_search(req), True
             return await self._component_search_with_dashboards(
-                req, ctx, visibility=visibility
+                req, visibility=visibility
             )
         try:
             raw = await self._send_component_search(req, visibility)
         except Exception as exc:  # noqa: BLE001
-            return await self._component_search_fallback(req, ctx, exc), False
+            self._component_search_failed(req, exc)
+            return None, False
         response = _shape_component_search_response(req, raw.get("result") or {})
         await _scrub_component_config_buckets(response, self._client)
         return response, True
 
-    async def _component_search_fallback(
-        self, req: _ResolvedSearch, ctx: Context | None, exc: Exception
-    ) -> dict[str, Any] | None:
-        """Apply the component-search failure taxonomy (design § 4).
-
-        Returns the legacy-served response, or ``None`` when the caller should
-        run the legacy path itself with no diagnostic:
-
-        - ``unknown_command`` (component downgraded mid-session, so the cached
-          positive caps are stale): invalidate the caps and return ``None`` so
-          the caller falls back **silently** — an expected, non-actionable
-          transition.
-        - any other ``HomeAssistantCommandError`` (a component handler bug) or a
-          ``HomeAssistantCommandTimeout`` (the component WS search timed out):
-          serve the correct result from the legacy path, append a ``warnings[]``
-          entry, and ``log.warning`` — correct results now, breakage visible.
-        - ``HomeAssistantConnectionError`` - a pooled-WS drop, or a failed
-          (re)connect: served the same way. The legacy path reads
-          ``/api/states`` over REST and the entity registry through the
-          ``send_websocket_message`` bridge, so a component-side fault degrades
-          to partial results rather than escaping. The bridge shares this
-          pooled connection, so a dead transport raises there too (#1947) and
-          the registry-unavailable warning names what was skipped. When no
-          legacy surface answers either, the legacy search raises its
-          structured error instead.
-
-        Each fallback named here runs when no component answers or with
-        ``legacy_component_fallback`` on; by default an outdated or failing component
-        is the tool's error (``component_failed``).
-        """
-        if isinstance(exc, (HomeAssistantCommandError, HomeAssistantCommandTimeout)):
-            if is_unknown_command(exc):
-                invalidate_caps(self._client)
-                component_failed("ha_mcp_tools/search", repr(exc), exc)
-                return None
-            component_failed("ha_mcp_tools/search", f"refused: {exc!r}", exc)
-            warning = f"component search path failed ({exc}); served via legacy path"
-            log_message = "ha_mcp_tools/search failed; fell back to legacy: %r"
-        else:
-            component_failed("ha_mcp_tools/search", f"not answered: {exc!r}", exc)
-            warning = (
-                f"component search connection error ({exc}); served via legacy path"
-            )
-            log_message = (
-                "ha_mcp_tools/search connection error; fell back to legacy: %r"
-            )
-        legacy = await self._legacy_ha_search(req, ctx)
-        legacy.setdefault("warnings", []).append(warning)
-        logger.warning(log_message, exc)
-        return legacy
+    def _component_search_failed(self, req: _ResolvedSearch, exc: Exception) -> None:
+        """Raise the component's failure (``component_failed``). Only with
+        ``legacy_component_fallback`` on does this return, and the caller runs the
+        legacy path. ``unknown_command`` (the component changed mid-session) also
+        drops the cached handshake."""
+        if is_unknown_command(exc):
+            invalidate_caps(self._client)
+        waited = {
+            "operation": "ha_search (reply_timeout)",
+            "timeout_seconds": req.reply_timeout,
+        }
+        timed_out = isinstance(exc, HomeAssistantCommandTimeout)
+        component_failed(
+            "ha_mcp_tools/search", repr(exc), exc, context=waited if timed_out else None
+        )
 
     async def _component_search_with_dashboards(
         self,
         req: _ResolvedSearch,
-        ctx: Context | None,
         *,
         visibility: VisibilityWire | None,
     ) -> tuple[dict[str, Any] | None, bool]:
@@ -788,8 +588,7 @@ class ComponentSearchMixin(LegacySearchMixin):
         A failing component leg takes the taxonomy's legacy fallback, which
         serves the WHOLE call — dashboards bucket included — so the dashboards
         leg is CANCELLED on that failure rather than awaited: the legacy
-        response carries its own dashboards bucket, and on the slow leg shapes
-        (an older component's per-dashboard walk, fuzzy, ``include_config``)
+        response carries its own dashboards bucket, and with ``include_config``
         waiting would delay the fallback and then re-walk the same dashboards
         inside it.
 
@@ -811,7 +610,8 @@ class ComponentSearchMixin(LegacySearchMixin):
             # search uncancellably.
             dashboard_task.cancel()
             await asyncio.wait([dashboard_task])
-            return await self._component_search_fallback(req, ctx, exc), False
+            self._component_search_failed(req, exc)
+            return None, False
         except BaseException:
             # Cancellation / shutdown of THIS coroutine: settle the leg before
             # propagating, so no cancelled task outlives the call, then
@@ -846,13 +646,34 @@ class ComponentSearchMixin(LegacySearchMixin):
         await _scrub_component_config_buckets(response, self._client)
         return response, True
 
+    async def _dashboards_only_search(self, req: _ResolvedSearch) -> dict[str, Any]:
+        """A ``search_types=["dashboard"]`` call, from the dashboards leg. In
+        enforce mode a dashboard that references a hidden entity is left out
+        before the page is cut, as the legacy route does."""
+        from ...visibility.enforcement import active_hidden_matcher, scrub_records
+
+        leg = await self._search_dashboards_leg(req)
+        records = leg.records
+        if (
+            matcher := await active_hidden_matcher(self._client, [records])
+        ) is not None:
+            records = scrub_records(records, matcher)
+        windowed, page = _merge_dashboard_window(req, {}, records)
+        return _shape_component_search_response(
+            req,
+            windowed,
+            dashboard_leg=_DashboardLeg(
+                records=page, failed=leg.failed, error=leg.error
+            ),
+        )
+
     async def _search_dashboards_leg(self, req: _ResolvedSearch) -> _DashboardLeg:
         """The dashboards bucket for a merged component search.
 
         Reuses the deep path's own dashboards surface, which is already
-        component-first (the dashboards ``search`` frame) with the legacy
-        per-dashboard walk as its fallback — so the merged route covers exactly
-        the dashboards the legacy route covers.
+        component-first (the dashboards ``search`` frame), with the legacy
+        per-dashboard walk where no component answers — so the merged route
+        covers exactly the dashboards the legacy route covers.
 
         An ordinary failure is reported through ``_DashboardLeg.error`` instead
         of raising: the other surfaces succeeded, so the call returns them and
@@ -862,7 +683,7 @@ class ComponentSearchMixin(LegacySearchMixin):
         try:
             records, failed = await self._smart_tools.search_dashboards_surface(
                 req.query_text.lower(),
-                req.exact_match,
+                True,
                 semaphore,
                 include_config=req.include_config,
             )
@@ -871,7 +692,13 @@ class ComponentSearchMixin(LegacySearchMixin):
             # ``str(asyncio.TimeoutError())`` is "" — fall back to the type name
             # so the errors[] entry never reads "dashboards: ".
             return _DashboardLeg(records=[], error=str(exc) or type(exc).__name__)
-        return _DashboardLeg(records=list(records), failed=failed)
+        return _DashboardLeg(
+            records=[
+                {key: value for key, value in record.items() if key != "score"}
+                for record in records
+            ],
+            failed=failed,
+        )
 
     async def _send_component_search(
         self,
@@ -882,9 +709,8 @@ class ComponentSearchMixin(LegacySearchMixin):
     ) -> dict[str, Any]:
         """Send one ``ha_mcp_tools/search`` command over the per-client WebSocket.
 
-        ``visibility`` (the serialized hide config) is attached only when set, so
-        a plain-``search`` component (which lacks the param in its schema) never
-        receives it. ``dashboard_split`` asks for the window fetch the dashboard
+        ``visibility`` (the serialized hide config) is attached only when a filter
+        is active. ``dashboard_split`` asks for the window fetch the dashboard
         merge pages server-side.
         """
         ws = await get_websocket_client(
@@ -895,4 +721,6 @@ class ComponentSearchMixin(LegacySearchMixin):
         request = _build_component_search_request(req, dashboard_split=dashboard_split)
         if visibility is not None:
             request["visibility"] = visibility
-        return await ws.send_command("ha_mcp_tools/search", **request)
+        return await ws.send_command(
+            "ha_mcp_tools/search", _wait_timeout=req.reply_timeout, **request
+        )

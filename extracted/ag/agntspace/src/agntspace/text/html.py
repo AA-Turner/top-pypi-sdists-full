@@ -21,6 +21,7 @@ chain and test. Neither performs network I/O.
 from __future__ import annotations
 
 import re
+from collections import Counter
 from html.parser import HTMLParser
 
 # ── Web clipper noise stripping ──────────────────────────────────────────────
@@ -315,6 +316,108 @@ def extract_readable_text_within(
         if text and len(" ".join(text.split())) >= floor:
             return text, sel.raw
     return "", None
+
+
+class _BlockTextExtractor(_HTMLTextExtractor):
+    """The whole-page extractor, also noting where each selector's elements
+    begin and end in the output. One parse serves every selector.
+
+    Only the OUTERMOST match is noted per selector: a comment marked up as
+    ``<article>`` inside the story's own ``<article>`` belongs to the story.
+    """
+
+    def __init__(self, selectors: list[_SimpleSelector]) -> None:
+        super().__init__()
+        self._selectors = selectors
+        self._open_tags: list[str] = []
+        # How many of each are open, so a stray end tag costs nothing to skip.
+        # Scanning the list instead took 22 s on 50,000 unclosed tags.
+        self._open_counts: Counter[str] = Counter()
+        # Per selector: (depth of the open match, index of its first piece).
+        self._open_match: list[tuple[int, int] | None] = [None] * len(selectors)
+        self._spans: list[list[tuple[int, int]]] = [[] for _ in selectors]
+
+    def handle_starttag(self, tag, attrs):  # type: ignore[override]
+        if tag not in _VOID_TAGS:
+            for i, sel in enumerate(self._selectors):
+                if self._open_match[i] is None and sel.matches(tag, attrs):
+                    self._open_match[i] = (len(self._open_tags), len(self._pieces))
+            self._open_tags.append(tag)
+            self._open_counts[tag] += 1
+        super().handle_starttag(tag, attrs)
+
+    def handle_endtag(self, tag):  # type: ignore[override]
+        super().handle_endtag(tag)
+        # Pop to the matching open tag (tolerates unclosed children); an end
+        # tag with nothing open is ignored.
+        if self._open_counts[tag]:
+            closed = ""
+            while closed != tag:
+                closed = self._open_tags.pop()
+                self._open_counts[closed] -= 1
+            self._close_matches(len(self._open_tags))
+
+    def _close_matches(self, depth: int) -> None:
+        for i, match in enumerate(self._open_match):
+            if match is not None and match[0] >= depth:
+                self._spans[i].append((match[1], len(self._pieces)))
+                self._open_match[i] = None
+
+    def blocks(self, index: int) -> list[str]:
+        """Text of every outermost element matching selector ``index``."""
+        self._close_matches(0)
+        return [
+            normalize_extracted_whitespace("".join(self._pieces[a:b]))
+            for a, b in self._spans[index]
+        ]
+
+
+def _prose_weight(text: str) -> int:
+    """How much running text there is: the sum of each line's length squared.
+
+    A menu is many short lines and an article is a few long ones, so squaring
+    separates the two without a line-length limit, which would have to differ
+    between scripts (a Chinese paragraph is far shorter than a Swedish one).
+    """
+    return sum(len(line) ** 2 for line in text.splitlines())
+
+
+def extract_main_text(
+    html: str,
+    selectors: list[str] | tuple[str, ...],
+    *,
+    min_share: float,
+    min_chars: int = 1,
+) -> tuple[str, str | None]:
+    """Readable text of the page's main block, or of the whole page.
+
+    For each selector, in the order given, the matching element with the most
+    running text is the candidate. It is used only when it holds at least
+    ``min_share`` of the page's running text. That is what tells the story
+    from a teaser card for another story, and an index page (many small
+    ``<article>`` elements) from an article page. When no selector qualifies
+    the whole page is returned, exactly as ``extract_readable_text`` gives it,
+    so a page without usable markup reads as it always did.
+
+    Returns ``(text, matched_selector)``; the selector is ``None`` for the
+    whole page. Never raises; an unparseable selector is skipped.
+    """
+    if not html:
+        return "", None
+    parsed = [s for s in map(parse_simple_selector, selectors) if s is not None]
+    parser = _BlockTextExtractor(parsed)
+    try:
+        parser.feed(html)
+    except Exception:
+        # Same tolerance as extract_readable_text for pathological markup.
+        pass
+    whole = parser.get_text()
+    needed = _prose_weight(whole) * min_share
+    for i, sel in enumerate(parsed):
+        best = max(parser.blocks(i), key=_prose_weight, default="")
+        if len(best) >= max(1, min_chars) and _prose_weight(best) >= needed:
+            return best, sel.raw
+    return whole, None
 
 
 def extract_readable_text(html: str) -> str:

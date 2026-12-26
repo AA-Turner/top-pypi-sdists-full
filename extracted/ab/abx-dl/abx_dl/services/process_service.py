@@ -11,11 +11,12 @@ import sys
 import tempfile
 import select
 import time
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import Future, ThreadPoolExecutor
 from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass, field
 from functools import partial
 from pathlib import Path
+from threading import Lock
 from typing import BinaryIO, ClassVar, Literal, TextIO
 from collections import defaultdict
 from collections.abc import Awaitable, Callable
@@ -73,9 +74,11 @@ STDOUT_POLL_INTERVAL = 0.05
 STDOUT_IDLE_POLL_INTERVAL = 0.5
 # Local process logs and RSS guards must not queue behind archive filesystem
 # work: enough blocked remote index appends can occupy every default worker,
-# hiding completed hook output and delaying memory enforcement. Share one
-# control worker per process, rather than creating threads for every hook.
-_PROCESS_CONTROL_EXECUTOR = ThreadPoolExecutor(max_workers=1, thread_name_prefix="abx-process-control")
+# hiding completed hook output and delaying memory enforcement. Keep their
+# workers separate too: a PID census or a wait for killed descendants must
+# never hold up the final stdout drain of every other hook in the process.
+_PROCESS_MEMORY_EXECUTOR = ThreadPoolExecutor(max_workers=1, thread_name_prefix="abx-process-memory")
+_PROCESS_OUTPUT_EXECUTOR = ThreadPoolExecutor(max_workers=1, thread_name_prefix="abx-process-output")
 SHELL_SIGNAL_STDERR_RE = re.compile(r"(?:Terminated|Killed):\s*(\d+)")
 POLITE_CLEANUP_SIGNAL_EXIT_CODES = {
     -signal.SIGINT,
@@ -365,6 +368,34 @@ def _enforce_memory_limits(checks: list[_HookMemoryCheck]) -> list[str | Excepti
     if killed:
         _wait_for_killed_descendants(killed)
     return results
+
+
+# Concurrent snapshots can use separate event loops but share the same PID
+# namespace. Collect only checks already waiting when the memory worker starts.
+# A hook arriving during a census must get a fresh one that includes its PID.
+_memory_batch_lock = Lock()
+_pending_checks: list[_HookMemoryCheck] = []
+_pending_results: Future[list[str | Exception]]
+
+
+def _sample_pending_checks() -> list[str | Exception]:
+    with _memory_batch_lock:
+        batch = _pending_checks.copy()
+        _pending_checks.clear()
+    return _enforce_memory_limits(batch)
+
+
+async def _sample_memory_checks(checks: list[_HookMemoryCheck]) -> list[str | Exception]:
+    global _pending_results
+    with _memory_batch_lock:
+        start = len(_pending_checks)
+        if not start:
+            _pending_results = _PROCESS_MEMORY_EXECUTOR.submit(_sample_pending_checks)
+        _pending_checks.extend(checks)
+        future = _pending_results
+    # Cancelling one snapshot must not cancel the other snapshots' guard.
+    results = await asyncio.shield(asyncio.wrap_future(future))
+    return results[start : start + len(checks)]
 
 
 def _open_process_spawn_files(
@@ -1513,6 +1544,7 @@ class ProcessService(BaseService):
             await graceful_kill_process(
                 started_process.subprocess,
                 grace_period=grace_period,
+                abort_signal=self._abort_signal,
             )
             return
 
@@ -1543,7 +1575,7 @@ class ProcessService(BaseService):
                 for check in checks:
                     check.in_flight = loop.create_future()
                 try:
-                    results = await loop.run_in_executor(_PROCESS_CONTROL_EXECUTOR, _enforce_memory_limits, checks)
+                    results = await _sample_memory_checks(checks)
                 except Exception as error:
                     results = [error] * len(checks)
                 for check, result in zip(checks, results, strict=True):
@@ -1670,7 +1702,7 @@ class ProcessService(BaseService):
             return data, entered, time.monotonic()
 
         requested = time.monotonic()
-        read_task = asyncio.get_running_loop().run_in_executor(_PROCESS_CONTROL_EXECUTOR, read)
+        read_task = asyncio.get_running_loop().run_in_executor(_PROCESS_OUTPUT_EXECUTOR, read)
         cancellation = None
         while not read_task.done():
             try:

@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 # *****************************************************************************
 #     Copyright (C) 2006-2020 Jorgen Stenarson. <jorgen.stenarson@bostream.nu>
 #     Copyright (C) 2020 Bassem Girgis. <brgirgis@gmail.com>
@@ -15,10 +14,19 @@ from typing import Optional
 from .logger import LOGGER
 from .socket_stream import SocketStream
 
+__all__ = [
+    "start_file_log",
+    "start_socket_log",
+    "stop_file_log",
+    "stop_logging",
+    "stop_socket_log",
+]
+
+
 _default_formatter_str = os.environ.get("PYREADLINE_FORMATTER", "%(message)s")
 
 SOCKET_HANDLER: Optional["StreamHandler[SocketStream]"] = None
-FILE_HANDLER: Optional[FileHandler] = None
+FILE_HANDLER: FileHandler | None = None
 
 
 def start_socket_log(

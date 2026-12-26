@@ -26,12 +26,14 @@ import inspect
 import os
 import shutil
 import importlib
+import stat
 import subprocess
 from collections.abc import Sequence, Callable
 
 # PEP 396: supply __version__
 from .configuration import App, Version as __version__  # noqa: F401
 from . import fileutil, log, util
+from .sandbox import sandbox_command
 
 # export API functions
 __all__ = [
@@ -401,6 +403,7 @@ ArchivePrograms: dict[str, dict[str | None, tuple[str, ...]]] = {
 }
 
 # List of programs by archive type, which don't support password use
+# The dictionary has format {ArchiveType: {ArchiveCommand: [ArchiveProgram...]}}
 NoPasswordSupportArchivePrograms: dict[str, dict[str | None, tuple[str, ...]]] = {
     'bzip2': {
         None: (
@@ -534,7 +537,7 @@ def program_supports_compression(
         # in addition to the commandline option, tar also needs the corresponding compression program
         if util.find_program(compression):
             # the compression program is available for tar
-            if (
+            if (  # noqa: SIM103
                 program == 'tar'
                 and command == 'create'
                 and compression == 'xz'
@@ -573,9 +576,11 @@ def is_archive(filename: str) -> bool:
     return mime in ArchiveMimetypes
 
 
-def get_archive_format(filename: str, verbosity: int = 0) -> tuple[str, str | None]:
+def get_archive_format(
+    filename: str, verbosity: int = 0, sandbox: bool = False
+) -> tuple[str, str | None]:
     """Detect filename archive format and optional compression."""
-    mime, compression = guess_mime(filename)
+    mime, compression = guess_mime(filename, sandbox=sandbox)
     if verbosity >= 2:
         log.log_info(
             f"archive {filename} has mime {mime} and compression {compression}"
@@ -643,7 +648,7 @@ def find_archive_program(
                     continue
                 if format == 'compress' and not util.p7zip_supports_compress(program):
                     continue
-            elif program == 'arc':
+            elif program == 'arc':  # noqa: SIM102
                 # arc program supports either ARC or FREEARC formats
                 # find out if it's the one we need
                 if util.get_arc_format(exe) != format:
@@ -664,6 +669,7 @@ def find_archive_program(
             Encoding2Mime[compression],
             command,
             program=program,
+            password=password,
             verbosity=verbosity,
         )
 
@@ -688,16 +694,7 @@ def check_program_compression(
     if not compression:
         return True
     # check if compression is supported
-    if program_supports_compression(command, program, exe, compression):
-        return True
-    if command == 'create':
-        comp_command = command
-    else:
-        comp_command = 'extract'
-    comp_prog = find_archive_program(compression, comp_command, verbosity=verbosity)
-    if comp_prog:
-        return True
-    return False
+    return program_supports_compression(command, program, exe, compression)
 
 
 def _remove_command_without_password_support(
@@ -760,7 +757,7 @@ def list_formats() -> None:
                 # display information what programs can handle this archive format
                 handlers = programs.get(None, programs.get(command))
                 print(
-                    f"   {command:>8}: - (no program found; install {util.strlist_with_or(handlers)})"  # ty: ignore[invalid-argument-type]
+                    f"   {command:>8}: - (no program found; install {util.strlist_with_or(handlers)})"
                 )
 
 
@@ -794,9 +791,15 @@ def move_outdir_orphan(outdir: str) -> tuple[bool, str]:
     entries = os.listdir(outdir)
     if len(entries) == 1:
         src = os.path.join(outdir, entries[0])
+        if os.path.islink(src):
+            return (False, f"source entry {src!r} is a link")
+        if not (os.path.isfile(src) or os.path.isdir(src)):
+            return (False, f"source entry {src!r} is not a regular file or directory")
         dst = os.path.join(os.path.dirname(outdir), entries[0])
-        if os.path.exists(dst) or os.path.islink(dst):
-            return (False, "local file exists")
+        if os.path.exists(dst):
+            return (False, f"destination {dst!r} exists")
+        if os.path.islink(dst):
+            return (False, f"destination {dst!r} is a link")
         shutil.move(src, dst)
         os.rmdir(outdir)
         return (True, entries[0])
@@ -804,9 +807,12 @@ def move_outdir_orphan(outdir: str) -> tuple[bool, str]:
 
 
 def run_archive_cmdlist(
-    archive_cmdlist: Sequence[str] | tuple[Sequence[str], dict],
+    archive_cmdlist: Sequence[str]
+    | tuple[Sequence[str], dict]
+    | tuple[Sequence[tuple[Sequence[str], dict]], dict],
     verbosity: int = 0,
     interactive: bool = True,
+    sandbox: Sequence[str] | None = None,
 ) -> int:
     """Run archive command.
 
@@ -817,10 +823,20 @@ def run_archive_cmdlist(
         cmdlist, runkwargs = archive_cmdlist
     else:
         cmdlist, runkwargs = archive_cmdlist, {}
+    if runkwargs.pop('pipeline', False):  # ty: ignore[missing-union-attribute]
+        # a pipeline is a list of (argv, kwargs) stages
+        return util.run_checked_pipeline(
+            cmdlist,  # ty: ignore[invalid-argument-type]
+            verbosity=verbosity,
+            interactive=interactive,
+            sandbox=sandbox,
+            **runkwargs,  # ty: ignore[invalid-argument-type]
+        )
     return util.run_checked(
-        cmdlist,
+        cmdlist,  # ty: ignore[invalid-argument-type]
         verbosity=verbosity,
         interactive=interactive,
+        sandbox=sandbox,
         **runkwargs,  # ty: ignore[invalid-argument-type]
     )
 
@@ -852,13 +868,18 @@ def _extract_archive(
     format: str | None = None,
     compression: str | None = None,
     password: str | None = None,
+    sandbox: bool = False,
 ) -> str:
     """Extract an archive.
 
     @return: output directory
     """
+    if sandbox:
+        archive = os.path.abspath(archive)
     if format is None:
-        format, compression = get_archive_format(archive, verbosity=verbosity)
+        format, compression = get_archive_format(
+            archive, verbosity=verbosity, sandbox=sandbox
+        )
     check_archive_format(format, compression)
     program = find_archive_program(
         format,
@@ -882,6 +903,11 @@ def _extract_archive(
             if verbosity >= 0:
                 log.log_info(f"... creating output directory `{outdir}'.")
             os.makedirs(outdir)
+    if sandbox:
+        outdir = os.path.abspath(outdir)
+        bwrap = sandbox_command(mounts_rw=[outdir], mounts_ro=[archive])
+    else:
+        bwrap = None
     try:
         cmdlist = get_archive_cmdlist(
             archive,
@@ -896,7 +922,9 @@ def _extract_archive(
             # an empty command list means the get_archive_cmdlist() function
             # already handled the command (e.g. when it's a builtin Python
             # function)
-            run_archive_cmdlist(cmdlist, verbosity=verbosity, interactive=interactive)
+            run_archive_cmdlist(
+                cmdlist, verbosity=verbosity, interactive=interactive, sandbox=bwrap
+            )
         if do_cleanup_outdir:
             target, msg = cleanup_outdir(outdir, archive)
         else:
@@ -927,10 +955,16 @@ def _create_archive(
     format: str | None = None,
     compression: str | None = None,
     password: str | None = None,
+    sandbox: bool = False,
 ) -> None:
     """Create an archive."""
+    if sandbox:
+        archive = os.path.abspath(archive)
+        filenames = [os.path.abspath(filename) for filename in filenames]
     if format is None:
-        format, compression = get_archive_format(archive, verbosity=verbosity)
+        format, compression = get_archive_format(
+            archive, verbosity=verbosity, sandbox=sandbox
+        )
     check_archive_format(format, compression)
     program = find_archive_program(
         format,
@@ -941,6 +975,11 @@ def _create_archive(
         verbosity=verbosity,
     )
     get_archive_cmdlist = get_archive_cmdlist_func(program, 'create', format)
+    if sandbox:
+        creation_dir = os.path.dirname(archive)
+        bwrap = sandbox_command(mounts_rw=[creation_dir], mounts_ro=filenames)
+    else:
+        bwrap = None
     cmdlist = get_archive_cmdlist(
         archive,
         compression,
@@ -954,7 +993,9 @@ def _create_archive(
         # an empty command list means the get_archive_cmdlist() function
         # already handled the command (e.g. when it's a builtin Python
         # function)
-        run_archive_cmdlist(cmdlist, verbosity=verbosity, interactive=interactive)
+        run_archive_cmdlist(
+            cmdlist, verbosity=verbosity, interactive=interactive, sandbox=bwrap
+        )
 
 
 def _handle_archive(
@@ -966,10 +1007,15 @@ def _handle_archive(
     format: str | None = None,
     compression: str | None = None,
     password: str | None = None,
+    sandbox: bool = False,
 ) -> None:
     """Test and list archives."""
+    if sandbox:
+        archive = os.path.abspath(archive)
     if format is None:
-        format, compression = get_archive_format(archive, verbosity=verbosity)
+        format, compression = get_archive_format(
+            archive, verbosity=verbosity, sandbox=sandbox
+        )
     check_archive_format(format, compression)
     if command not in ('list', 'test'):
         raise util.PatoolError(f"invalid archive command `{command}'")
@@ -986,11 +1032,16 @@ def _handle_archive(
     cmdlist = get_archive_cmdlist(
         archive, compression, program, verbosity, interactive, password=password
     )
+    bwrap = sandbox_command(mounts_ro=[archive]) if sandbox else None
     if cmdlist:
+        run_archive_cmdlist(
+            cmdlist, verbosity=verbosity, interactive=interactive, sandbox=bwrap
+        )
+    else:
         # an empty command list means the get_archive_cmdlist() function
         # already handled the command (e.g. when it's a builtin Python
         # function)
-        run_archive_cmdlist(cmdlist, verbosity=verbosity, interactive=interactive)
+        pass
 
 
 def get_patool_program_module(program):
@@ -1034,8 +1085,43 @@ def get_archive_cmdlist_func(program: str, command: str, format: str) -> Callabl
     return check_for_password_before_cmdlist_func_call
 
 
+def _reject_links_in_tree(path: str) -> None:
+    """Reject symbolic links and special files below path.
+
+    Extractor output is searched or compared with external tools. Links can
+    point outside the extraction directory, so refuse to run those tools on a
+    tree that contains any link or special file.
+    """
+    walk_root = os.path.realpath(path)
+    for root, dirs, files in os.walk(path, followlinks=False):
+        for name in dirs + files:
+            full = os.path.join(root, name)
+            try:
+                st_mode = os.lstat(full).st_mode
+            except OSError as err:
+                raise util.PatoolError(f"cannot stat `{full}': {err}") from err
+            if stat.S_ISLNK(st_mode):
+                raise util.PatoolError(
+                    f"archive contains symbolic link `{full}', refusing to process it"
+                )
+            if not (stat.S_ISREG(st_mode) or stat.S_ISDIR(st_mode)):
+                raise util.PatoolError(
+                    f"archive contains special file `{full}', refusing to process it"
+                )
+            if stat.S_ISDIR(st_mode) and not fileutil.is_within_directory(
+                walk_root, full
+            ):
+                raise util.PatoolError(
+                    f"archive directory `{full}' is outside the extraction directory"
+                )
+
+
 def _diff_archives(
-    archive1: str, archive2: str, verbosity: int = 0, interactive: bool = True
+    archive1: str,
+    archive2: str,
+    verbosity: int = 0,
+    interactive: bool = True,
+    sandbox: bool = False,
 ) -> int:
     """Show differences between two archives.
     @return 0 if archives are the same, else 1
@@ -1049,11 +1135,17 @@ def _diff_archives(
         raise util.PatoolError(msg)
     tmpdir1 = fileutil.tmpdir()
     try:
-        path1 = _extract_archive(archive1, outdir=tmpdir1, verbosity=-1)
+        path1 = _extract_archive(
+            archive1, outdir=tmpdir1, verbosity=-1, sandbox=sandbox
+        )
+        _reject_links_in_tree(tmpdir1)
         entries1 = os.listdir(tmpdir1)
         tmpdir2 = fileutil.tmpdir()
         try:
-            path2 = _extract_archive(archive2, outdir=tmpdir2, verbosity=-1)
+            path2 = _extract_archive(
+                archive2, outdir=tmpdir2, verbosity=-1, sandbox=sandbox
+            )
+            _reject_links_in_tree(tmpdir2)
             entries2 = os.listdir(tmpdir2)
             if len(entries1) == 1 and len(entries2) == 1:
                 # when both archives only have one single entry, compare those
@@ -1062,8 +1154,14 @@ def _diff_archives(
             else:
                 diffpath1 = path1
                 diffpath2 = path2
+            bwrap = (
+                sandbox_command(mounts_ro=[diffpath1, diffpath2]) if sandbox else None
+            )
             return util.run_checked(
-                [diff, "-urN", diffpath1, diffpath2], verbosity=1, ret_ok=(0, 1)
+                [diff, "-urN", "--", diffpath1, diffpath2],
+                verbosity=1,
+                ret_ok=(0, 1),
+                sandbox=bwrap,
             )
         finally:
             fileutil.rmtree(tmpdir2)
@@ -1077,6 +1175,7 @@ def _search_archive(
     verbosity: int = 0,
     interactive: bool = True,
     password: str | None = None,
+    sandbox: bool = False,
 ) -> int:
     """Search for given pattern in an archive."""
     grep = util.find_program("grep")
@@ -1085,9 +1184,22 @@ def _search_archive(
         raise util.PatoolError(msg)
     tmpdir = fileutil.tmpdir()
     try:
-        path = _extract_archive(archive, outdir=tmpdir, verbosity=-1, password=password)
+        path = _extract_archive(
+            archive, outdir=tmpdir, verbosity=-1, password=password, sandbox=sandbox
+        )
+        _reject_links_in_tree(tmpdir)
+        if not fileutil.is_within_directory(tmpdir, path):
+            msg = f"extracted path `{path}' is outside the temporary directory"
+            raise util.PatoolError(msg)
+        # -I skips binary files, -- terminates option parsing and -e already
+        # protects a pattern starting with "-"
+        bwrap = sandbox_command(mounts_ro=[path]) if sandbox else None
         return util.run_checked(
-            [grep, "-r", "-e", pattern, "."], ret_ok=(0, 1), verbosity=1, cwd=path
+            [grep, "-r", "-I", "-e", pattern, "--", "."],
+            ret_ok=(0, 1),
+            verbosity=1,
+            cwd=path,
+            sandbox=bwrap,
         )
     finally:
         fileutil.rmtree(tmpdir)
@@ -1099,10 +1211,15 @@ def _repack_archive(
     verbosity: int = 0,
     interactive: bool = True,
     password: str | None = None,
+    sandbox: bool = False,
 ) -> None:
     """Repackage an archive to a different format."""
-    format1, compression1 = get_archive_format(archive1, verbosity=verbosity)
-    format2, compression2 = get_archive_format(archive2, verbosity=verbosity)
+    format1, compression1 = get_archive_format(
+        archive1, verbosity=verbosity, sandbox=sandbox
+    )
+    format2, compression2 = get_archive_format(
+        archive2, verbosity=verbosity, sandbox=sandbox
+    )
     if format1 == format2 and compression1 == compression2:
         # same format and compression allows to copy the file
         if verbosity >= 0:
@@ -1114,28 +1231,23 @@ def _repack_archive(
     tmpdir = fileutil.tmpdir()
     try:
         same_format = format1 == format2 and compression1 and compression2
-        if same_format:
-            # only decompress since the format is the same
-            format = compression1
-        else:
-            format = None
+        # only decompress since the format is the same
+        format = compression1 if same_format else None
         path = _extract_archive(
             archive1,
             verbosity=verbosity,
             outdir=tmpdir,
             password=password,
             format=format,
+            sandbox=sandbox,
         )
         archive = os.path.abspath(archive2)
         files = tuple(os.listdir(path))
         olddir = os.getcwd()
         os.chdir(path)
         try:
-            if same_format:
-                # only compress since the format is the same
-                format = compression2
-            else:
-                format = None
+            # only compress since the format is the same
+            format = compression2 if same_format else None
             _create_archive(
                 archive,
                 files,
@@ -1143,6 +1255,7 @@ def _repack_archive(
                 interactive=interactive,
                 password=password,
                 format=format,
+                sandbox=sandbox,
             )
         finally:
             os.chdir(olddir)
@@ -1161,6 +1274,7 @@ def extract_archive(
     interactive: bool = True,
     password: str | None = None,
     format: str | None = None,
+    sandbox: bool = False,
 ) -> str:
     """Extract an archive file.
 
@@ -1193,6 +1307,8 @@ def extract_archive(
     :type password: str or None
     :param format: If given, use this archive format instead of auto-detection.
     :type format: str or None
+    :param sandbox: If True, run external archive programs inside a bubblewrap sandbox.
+    :type sandbox: bool
     :raise patoolib.PatoolError: If an archive does not exist or is not a regular file, or on errors while
          extracting.
     :return: The directory where the archive has been extracted.
@@ -1209,6 +1325,7 @@ def extract_archive(
         program=program,
         password=password,
         format=format,
+        sandbox=sandbox,
     )
 
 
@@ -1219,6 +1336,7 @@ def list_archive(
     interactive: bool = True,
     password: str | None = None,
     format: str | None = None,
+    sandbox: bool = False,
 ) -> None:
     """List given archive.
 
@@ -1245,6 +1363,8 @@ def list_archive(
     :type password: str or None
     :param format: If given, use this archive format instead of auto-detection.
     :type format: str or None
+    :param sandbox: If True, run external archive programs inside a bubblewrap sandbox.
+    :type sandbox: bool
     :raise patoolib.PatoolError: If an archive does not exist or is not a regular file, or on errors while
          listing.
     :return: None
@@ -1262,6 +1382,7 @@ def list_archive(
         program=program,
         password=password,
         format=format,
+        sandbox=sandbox,
     )
 
 
@@ -1272,6 +1393,7 @@ def test_archive(
     interactive: bool = True,
     password: str | None = None,
     format: str | None = None,
+    sandbox: bool = False,
 ) -> None:
     """Test given archive.
 
@@ -1298,6 +1420,8 @@ def test_archive(
     :type password: str or None
     :param format: If given, use this archive format instead of auto-detection.
     :type format: str or None
+    :param sandbox: If True, run external archive programs inside a bubblewrap sandbox.
+    :type sandbox: bool
     :raise patoolib.PatoolError: If an archive does not exist or is not a regular file, or on errors while
          testing.
     :return: None
@@ -1306,7 +1430,7 @@ def test_archive(
     fileutil.check_existing_filename(archive)
     if verbosity >= 0:
         log.log_info(f"Testing {archive} ...")
-    res = _handle_archive(
+    _handle_archive(
         archive,
         'test',
         verbosity=verbosity,
@@ -1314,10 +1438,10 @@ def test_archive(
         program=program,
         password=password,
         format=format,
+        sandbox=sandbox,
     )
     if verbosity >= 0:
         log.log_info("... tested ok.")
-    return res
 
 
 def create_archive(
@@ -1328,6 +1452,7 @@ def create_archive(
     interactive: bool = True,
     password: str | None = None,
     format: str | None = None,
+    sandbox: bool = False,
 ) -> None:
     """Create given archive with given files.
 
@@ -1357,6 +1482,8 @@ def create_archive(
     :type password: str or None
     :param format: If given, use this archive format instead of auto-detection.
     :type format: str or None
+    :param sandbox: If True, run external archive programs inside a bubblewrap sandbox.
+    :type sandbox: bool
     :raise patoolib.PatoolError: on errors while creating the archive
     :return: None
     :rtype: None
@@ -1373,6 +1500,7 @@ def create_archive(
         program=program,
         password=password,
         format=format,
+        sandbox=sandbox,
     )
     if verbosity >= 0:
         log.log_info(f"... {archive} created.")
@@ -1380,7 +1508,11 @@ def create_archive(
 
 
 def diff_archives(
-    archive1: str, archive2: str, verbosity: int = 0, interactive: bool = True
+    archive1: str,
+    archive2: str,
+    verbosity: int = 0,
+    interactive: bool = True,
+    sandbox: bool = False,
 ) -> int:
     """Compare two archives and print their differences.
 
@@ -1401,6 +1533,8 @@ def diff_archives(
          If set to False, standard input will be set to an empty string to prevent simple hangs from
          programs requiring input.
     :type interactive: bool
+    :param sandbox: If True, run external archive programs inside a bubblewrap sandbox.
+    :type sandbox: bool
     :raise patoolib.PatoolError: on errors while comparing the archives.
     :return: None
     :rtype: None
@@ -1410,7 +1544,11 @@ def diff_archives(
     if verbosity >= 0:
         log.log_info(f"Comparing {archive1} with {archive2} ...")
     res = _diff_archives(
-        archive1, archive2, verbosity=verbosity, interactive=interactive
+        archive1,
+        archive2,
+        verbosity=verbosity,
+        interactive=interactive,
+        sandbox=sandbox,
     )
     if res == 0 and verbosity >= 0:
         log.log_info("... no differences found.")
@@ -1423,6 +1561,7 @@ def search_archive(
     verbosity: int = 0,
     interactive: bool = True,
     password: str | None = None,
+    sandbox: bool = False,
 ) -> int:
     """Search pattern in archive members.
 
@@ -1447,6 +1586,8 @@ def search_archive(
          Note that the password might be written to logs that keep track of your command line
          history. If an archive program does not support passwords this option is ignored by patool.
     :type password: str or None
+    :param sandbox: If True, run external archive programs inside a bubblewrap sandbox.
+    :type sandbox: bool
     :raise patoolib.PatoolError: on errors while extracting or searching the archive
     :return: exit code of the grep program
     :rtype: int
@@ -1462,6 +1603,7 @@ def search_archive(
         verbosity=verbosity,
         interactive=interactive,
         password=password,
+        sandbox=sandbox,
     )
     if res == 1 and verbosity >= 0:
         log.log_info(f"... {pattern!r} not found")
@@ -1474,6 +1616,7 @@ def repack_archive(
     verbosity: int = 0,
     interactive: bool = True,
     password: str | None = None,
+    sandbox: bool = False,
 ) -> None:
     """Repack archive to different file and/or format.
 
@@ -1497,6 +1640,8 @@ def repack_archive(
          Note that the password might be written to logs that keep track of your command line
          history. If an archive program does not support passwords this option is ignored by patool.
     :type password: str or None
+    :param sandbox: If True, run external archive programs inside a bubblewrap sandbox.
+    :type sandbox: bool
     :raise patoolib.PatoolError: on errors while extracting or creating the archive
     :return: None
     :rtype: None
@@ -1511,6 +1656,7 @@ def repack_archive(
         verbosity=verbosity,
         interactive=interactive,
         password=password,
+        sandbox=sandbox,
     )
     if verbosity >= 0:
         log.log_info("... repacking successful.")

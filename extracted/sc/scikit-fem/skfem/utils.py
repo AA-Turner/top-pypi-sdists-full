@@ -1,8 +1,8 @@
 """This module contains utility functions such as convenient access to
 SciPy linear solvers."""
 
-import sys
 import logging
+import warnings
 from typing import Optional, Union, Tuple, Callable, Dict
 
 import numpy as np
@@ -10,16 +10,13 @@ import scipy.sparse as sp
 import scipy.sparse.csgraph as spg
 import scipy.sparse.linalg as spl
 from numpy import ndarray
+from scipy.sparse import spmatrix
 
-if "pyodide" in sys.modules:
-    from scipy.sparse.base import spmatrix
-else:
-    from scipy.sparse import spmatrix
 
 from skfem.assembly import asm, BilinearForm, LinearForm, DofsView
 from skfem.assembly.basis import AbstractBasis
 from skfem.element import ElementVector
-from skfem.generic_utils import deprecated
+from skfem.generic_utils import Removed
 
 
 logger = logging.getLogger(__name__)
@@ -77,9 +74,8 @@ def solver_eigen_scipy(**kwargs) -> EigenSolver:
     params.update(kwargs)
 
     def solver(K, M, **solve_time_kwargs):
-        params.update(solve_time_kwargs)
         from scipy.sparse.linalg import eigs
-        return eigs(K, M=M, **params)
+        return eigs(K, M=M, **{**params, **solve_time_kwargs})
 
     return solver
 
@@ -101,9 +97,8 @@ def solver_eigen_scipy_sym(**kwargs) -> EigenSolver:
     params.update(kwargs)
 
     def solver(K, M, **solve_time_kwargs):
-        params.update(solve_time_kwargs)
         from scipy.sparse.linalg import eigsh
-        return eigsh(K, M=M, **params)
+        return eigsh(K, M=M, **{**params, **solve_time_kwargs})
 
     return solver
 
@@ -112,8 +107,7 @@ def solver_direct_scipy(**kwargs) -> LinearSolver:
     """The default linear solver of SciPy."""
 
     def solver(A, b, **solve_time_kwargs):
-        kwargs.update(solve_time_kwargs)
-        return spl.spsolve(A, b, **kwargs)
+        return spl.spsolve(A, b, **{**kwargs, **solve_time_kwargs})
 
     return solver
 
@@ -132,7 +126,7 @@ def solver_iter_krylov(krylov: Optional[LinearSolver] = spl.cg,
         If True, print the norm of the iterate.
 
     Any remaining keyword arguments are passed on to the solver, in particular
-    tol and atol, the tolerances, maxiter, and M, the preconditioner.  If the
+    rtol and atol, the tolerances, maxiter, and M, the preconditioner.  If the
     last is omitted, a diagonal preconditioner is supplied using
     :func:`skfem.utils.build_pc_diag`.
 
@@ -147,16 +141,16 @@ def solver_iter_krylov(krylov: Optional[LinearSolver] = spl.cg,
             print(np.linalg.norm(x))
 
     def solver(A, b, **solve_time_kwargs):
-        kwargs.update(solve_time_kwargs)
-        if 'M' not in kwargs:
-            kwargs['M'] = build_pc_diag(A)
-        sol, info = krylov(A, b, **{'callback': callback, **kwargs})
+        params = {**kwargs, **solve_time_kwargs}
+        if 'M' not in params:
+            params['M'] = build_pc_diag(A)
+        sol, info = krylov(A, b, **{'callback': callback, **params})
         if info > 0:
             logger.warning("Iterative solver did not converge.")
         elif info == 0 and verbose:
             print(f"{krylov.__name__} converged to "
-                  + f"tol={kwargs.get('tol', 'default')} and "
-                  + f"atol={kwargs.get('atol', 'default')}")
+                  + f"rtol={params.get('rtol', 'default')} and "
+                  + f"atol={params.get('atol', 'default')}")
         return sol
 
     return solver
@@ -171,9 +165,9 @@ def solver_iter_cg(**kwargs):
     """Pure Python conjugate gradient solver (for old scipy versions)."""
 
     def solver(A, b, **solve_time_kwargs):
-        kwargs.update(solve_time_kwargs)
-        maxiters = kwargs['maxiters'] if 'maxiters' in kwargs else 500
-        tol = kwargs['tol'] if 'tol' in kwargs else 1e-10
+        params = {**kwargs, **solve_time_kwargs}
+        maxiters = params.get('maxiters', 500)
+        tol = params.get('tol', 1e-10)
         x = b
         r = b - A.dot(x)
         p = r
@@ -188,7 +182,7 @@ def solver_iter_cg(**kwargs):
                 break
             p = r + (rsnew / rsold) * p
             rsold = rsnew
-        if k == maxiters:
+        else:
             logger.warning("Iterative solver did not converge.")
         return x
 
@@ -196,6 +190,82 @@ def solver_iter_cg(**kwargs):
 
 
 # solve and condense
+
+def solver_petsc(ksp_type: Optional[str] = None,
+                 pc_type: Optional[str] = None,
+                 rtol: Optional[float] = None,
+                 atol: Optional[float] = None,
+                 maxiter: Optional[int] = None) -> LinearSolver:
+    """Linear solver from PETSc, requires petsc4py.
+
+    Accepts both SciPy matrices and PETSc matrices, e.g., from the
+    assembly on a distributed mesh, see
+    :func:`skfem.distributed.distribute`.  The settings can be
+    overridden from the command line using the PETSc options, e.g.,
+    ``python script.py -ksp_type cg -pc_type gamg -ksp_monitor``.
+
+    Parameters
+    ----------
+    ksp_type
+        The Krylov method, e.g., 'cg', 'gmres' or 'preonly'.  Default is
+        the PETSc default.
+    pc_type
+        The preconditioner, e.g., 'gamg', 'hypre', 'ilu' or 'lu'.
+        Default is the PETSc default.
+    rtol
+        Relative tolerance.
+    atol
+        Absolute tolerance.
+    maxiter
+        Maximum number of iterations.
+
+    Returns
+    -------
+    LinearSolver
+        A solver function that can be passed to :func:`solve`.
+
+    """
+    def solver(A, b, **solve_time_kwargs):
+        import petsc4py.PETSc as petsc
+        from skfem.distributed import is_petsc, to_local
+
+        temporary = []
+        if is_petsc(A):
+            Ap, bp = A, b
+        else:
+            A = A.tocsr()
+            Ap = petsc.Mat().createAIJ(size=A.shape,
+                                       csr=(A.indptr, A.indices, A.data),
+                                       comm=petsc.COMM_SELF)
+            bp = petsc.Vec().createWithArray(np.asarray(b, dtype=A.dtype),
+                                             comm=petsc.COMM_SELF)
+            temporary += [Ap, bp]
+
+        ksp = petsc.KSP().create(comm=Ap.getComm())
+        ksp.setOperators(Ap)
+        if ksp_type is not None:
+            ksp.setType(ksp_type)
+        if pc_type is not None:
+            ksp.getPC().setType(pc_type)
+        ksp.setTolerances(
+            rtol=petsc.DEFAULT if rtol is None else rtol,
+            atol=petsc.DEFAULT if atol is None else atol,
+            max_it=petsc.DEFAULT if maxiter is None else maxiter,
+        )
+        ksp.setFromOptions()
+        x = Ap.createVecRight()
+        ksp.solve(bp, x)
+        if ksp.getConvergedReason() < 0:
+            logger.warning("PETSc solver did not converge, reason={}."
+                           .format(ksp.getConvergedReason()))
+
+        out = to_local(A, x) if is_petsc(A) else x.getArray().copy()
+        for obj in [ksp, x] + temporary:
+            obj.destroy()
+        return out
+
+    return solver
+
 
 def solve_eigen(A: spmatrix,
                 M: spmatrix,
@@ -209,9 +279,12 @@ def solve_eigen(A: spmatrix,
 
     if x is not None and I is not None:
         L, X = solver(A, M, **kwargs)
-        y = np.tile(x.copy()[:, None], (1, X.shape[1]))
         if isinstance(I, tuple):
-            np.add.at(y, I[0], np.array([I[1](x) for x in X.T]).T)
+            X = np.array([I[1](x) for x in X.T]).T
+        y = np.tile(x.astype(np.result_type(x.dtype, X.dtype))[:, None],
+                    (1, X.shape[1]))
+        if isinstance(I, tuple):
+            np.add.at(y, I[0], X)
         else:
             y[I] = X
         return L, y
@@ -226,14 +299,19 @@ def solve_linear(A: spmatrix,
                  **kwargs) -> ndarray:
 
     if solver is None:
-        solver = solver_direct_scipy(**kwargs)
+        # tight tolerance because the serial default is a direct solver
+        solver = (solver_petsc(rtol=1e-10) if _is_petsc(A)
+                  else solver_direct_scipy(**kwargs))
 
     if x is not None and I is not None:
-        y = x.copy()
+        solution = solver(A, b, **kwargs)
         if isinstance(I, tuple):
-            np.add.at(y, I[0], I[1](solver(A, b, **kwargs)))
+            solution = I[1](solution)
+        y = x.astype(np.result_type(x.dtype, solution.dtype))
+        if isinstance(I, tuple):
+            np.add.at(y, I[0], solution)
         else:
-            y[I] = solver(A, b, **kwargs)
+            y[I] = solution
         return y
     return solver(A, b, **kwargs)
 
@@ -248,6 +326,10 @@ def solve(A: spmatrix,
 
     The remaining keyword arguments are passed to the solver.
 
+    For PETSc matrices assembled on a distributed mesh, see
+    :func:`skfem.distributed.distribute`, the local part of the solution
+    is returned as a NumPy array.
+
     Parameters
     ----------
     A
@@ -257,14 +339,23 @@ def solve(A: spmatrix,
         eigenvalue problem.
     solver
         Choose one of the following solvers:
-        :func:`skfem.utils.solver_direct_scipy` (default),
-        :func:`skfem.utils.solver_eigen_scipy` (default),
+        :func:`skfem.utils.solver_direct_scipy` (default, linear),
+        :func:`skfem.utils.solver_eigen_scipy` (default, eigen),
         :func:`skfem.utils.solver_iter_pcg`,
-        :func:`skfem.utils.solver_iter_krylov`.
+        :func:`skfem.utils.solver_iter_krylov`,
+        :func:`skfem.utils.solver_petsc` (default for PETSc matrices,
+        with ``rtol=1e-10``).
 
     """
-    logger.info("Solving linear system, shape={}.".format(A.shape))
-    if isinstance(b, spmatrix):
+    logger.info("Solving linear system, shape={}.".format(
+        A.getSize() if _is_petsc(A) else A.shape))
+    if _is_petsc(A):
+        # distributed system from skfem.distributed, solution is local
+        if not _is_petsc(b):
+            raise NotImplementedError("Eigenvalue problems are not "
+                                      "supported for PETSc matrices.")
+        out = solve_linear(A, b, None, None, solver, **kwargs)
+    elif isinstance(b, spmatrix):
         out = solve_eigen(A, b, x, I, solver, **kwargs)  # type: ignore
     elif isinstance(b, ndarray):
         out = solve_linear(A, b, x, I, solver, **kwargs)  # type: ignore
@@ -272,6 +363,42 @@ def solve(A: spmatrix,
         raise NotImplementedError("Provided argument types not supported")
     logger.info("Solving done.")
     return out
+
+
+def _is_petsc(A) -> bool:
+    return type(A).__module__.startswith('petsc4py')
+
+
+def _enforce_petsc(A, b, x, I, D, diag, overwrite):
+    """Enforce DOFs of a distributed PETSc system, see :func:`enforce`.
+
+    The DOF indices and the values ``x`` are local, i.e. relative to the
+    basis on the local part of the distributed mesh.
+
+    """
+    from skfem.distributed import global_indices, to_petsc_vec
+
+    if b is not None and not _is_petsc(b):
+        raise NotImplementedError("Eigenvalue problems are not supported "
+                                  "for PETSc matrices.")
+    glob = global_indices(A)
+    D = _flatten_dofs(D)
+    I = _flatten_dofs(I)
+    if (I is None) == (D is None):
+        raise Exception("Give either I or D!")
+    if D is None:
+        D = np.setdiff1d(np.arange(len(glob), dtype=np.int32), I)
+
+    Aout = A if overwrite else A.copy()
+    # only the values of the enforced DOFs are used; other values in the
+    # local array are possibly inconsistent between the processes
+    xvec = to_petsc_vec(A, None if x is None else x[D], ix=D)
+    bout = None
+    if b is not None:
+        bout = b if overwrite else b.copy()
+    Aout.zeroRowsColumns(glob[D], diag=diag, x=xvec, b=bout)
+    xvec.destroy()
+    return Aout if bout is None else (Aout, bout)
 
 
 def _flatten_dofs(S: Optional[DofsCollection]) -> Optional[ndarray]:
@@ -334,8 +461,8 @@ def enforce(A: spmatrix,
     r"""Enforce degrees-of-freedom of a linear system.
 
     An alternative to :func:`~skfem.utils.condense` which sets the matrix
-    diagonals to one and right-hand side vector to the enforced
-    degree-of-freedom value.
+    diagonals to ``diag`` and right-hand side entries to ``diag`` times
+    the enforced degree-of-freedom value.
 
     .. note::
 
@@ -348,7 +475,8 @@ def enforce(A: spmatrix,
     A
         The system matrix
     b
-        Optionally, the right hand side vector.
+        Optionally, the right hand side vector.  Unless ``overwrite`` is
+        enabled, its dtype is promoted to accommodate the values in ``x``.
     x
         The values of the enforced degrees-of-freedom. If not given, assumed
         to be zero.
@@ -357,11 +485,15 @@ def enforce(A: spmatrix,
         solve for.
     D
         Specify either this or ``I``: The set of degree-of-freedom indices to
-        enforce (rows/diagonal set to zero/one).
+        enforce (rows set to zero and diagonal set to ``diag``).
+    diag
+        The diagonal value to use for enforced degrees-of-freedom.
     overwrite
         Optionally, the original system is both modified (for performance) and
         returned (for compatibility with :func:`skfem.utils.solve`).  By
-        default, ``False``.
+        default, ``False``.  Nonzero imaginary boundary values require a
+        complex right hand side when overwriting; otherwise, ``ValueError``
+        is raised before either input is modified.
 
     Returns
     -------
@@ -369,7 +501,18 @@ def enforce(A: spmatrix,
         A linear system with the enforced rows/diagonals set to zero/one.
 
     """
+    if _is_petsc(A):
+        # the columns are also zeroed to preserve symmetry
+        return _enforce_petsc(A, b, x, I, D, diag, overwrite)
+
     b, x, I, D = _init_bc(A, b, x, I, D)
+
+    if (overwrite and b is not None and not isinstance(b, spmatrix)
+            and np.iscomplexobj(x) and not np.iscomplexobj(b)):
+        if np.any(x[D].imag != 0):
+            raise ValueError("Complex boundary values require a complex "
+                             "right hand side when overwrite=True.")
+        x = x.real
 
     Aout = A if overwrite else A.copy()
 
@@ -404,8 +547,9 @@ def enforce(A: spmatrix,
             bout = enforce(b, D=D, diag=0., overwrite=overwrite)
         else:
             # set rhs to the given value
-            bout = b if overwrite else b.copy()
-            bout[D] = x[D]
+            bout = b if overwrite else b.astype(
+                np.result_type(b.dtype, x.dtype))
+            bout[D] = x[D] * diag
         return Aout, bout
 
     return Aout
@@ -425,7 +569,8 @@ def penalize(A: spmatrix,
     A
         The system matrix
     b
-        Optionally, the right hand side vector.
+        Optionally, the right hand side vector or mass matrix.  A copied
+        vector is promoted to accommodate the penalized values.
     x
         The values of the penalized degrees-of-freedom. If not given, assumed
         to be zero.
@@ -441,7 +586,9 @@ def penalize(A: spmatrix,
     overwrite
         Optionally, the original system is both modified (for performance) and
         returned (for compatibility with :func:`skfem.utils.solve`).  By
-        default, ``False``.
+        default, ``False``.  Nonzero imaginary boundary values require a
+        complex right hand side when overwriting; otherwise, ``ValueError``
+        is raised before either input is modified.
 
     Returns
     -------
@@ -450,6 +597,9 @@ def penalize(A: spmatrix,
         very large values, 1/epsilon and x/epsilon, respectively.
 
     """
+    if _is_petsc(A):
+        raise NotImplementedError("penalize() is not supported for PETSc "
+                                  "matrices; use enforce() or condense().")
     b, x, I, D = _init_bc(A, b, x, I, D)
 
     Aout = A if overwrite else A.copy()
@@ -457,16 +607,27 @@ def penalize(A: spmatrix,
     d = Aout.diagonal()
     if epsilon is None:
         epsilon = 1e-10 / np.linalg.norm(d[D], np.inf).astype(float)
+    if b is not None and not isinstance(b, spmatrix):
+        values = x[D] / epsilon
+        if np.iscomplexobj(values) and not np.iscomplexobj(b):
+            if np.all(values.imag == 0):
+                values = values.real
+            elif overwrite:
+                raise ValueError("Complex boundary values require a complex "
+                                 "right hand side when overwrite=True.")
     d[D] = 1. / epsilon
     Aout.setdiag(d)
 
     if b is None:
         return Aout
 
-    bout = b if overwrite else b.copy()
     # Nothing needs doing for mass matrix, but RHS vector needs penalty factor
-    if not isinstance(b, spmatrix):
-        bout[D] = x[D] / epsilon
+    if isinstance(b, spmatrix):
+        bout = b if overwrite else b.copy()
+    else:
+        bout = b if overwrite else b.astype(
+            np.result_type(b.dtype, values.dtype))
+        bout[D] = values
     return Aout, bout
 
 
@@ -590,6 +751,14 @@ def condense(A: spmatrix,
         the boundary values.
 
     """
+    if _is_petsc(A):
+        # distributed matrices are not condensed; the DOFs are enforced
+        # instead which leads to the same solution
+        if b is None:
+            raise NotImplementedError("Condensing a PETSc matrix without "
+                                      "the right hand side.")
+        return _enforce_petsc(A, b, x, I, D, 1., False)
+
     b, x, I, D = _init_bc(A, b, x, I, D)
 
     ret_value: CondensedSystem = (None,)
@@ -634,6 +803,9 @@ def mpc(A: spmatrix,
         The constraint is of the form `x[S] = T @ x[M] + g`.
 
     """
+    if _is_petsc(A):
+        raise NotImplementedError("mpc() is not supported for PETSc "
+                                  "matrices; use enforce() or condense().")
     if M is None:
         M = np.array([], dtype=np.int32)
     if S is None:
@@ -697,7 +869,7 @@ def bmat(blocks, *args, **kwargs):
                     sizes.append(blocks[i][j].shape[0] + diff)
                 else:
                     sizes.append(blocks[i][j].shape[1] + diff)
-                diff += sizes[-1]
+                diff = sizes[-1]
                 break
 
     mat = sp.bmat(blocks, *args, **kwargs)
@@ -721,13 +893,32 @@ def adaptive_theta(est, theta=0.5, max=None):
         return np.nonzero(theta * max < est)[0].astype(np.int32)
 
 
-@deprecated("Basis.project")
+project = Removed(
+    "skfem.utils.project", version="13.0.0", era="pre-4.0",
+    message=("L2 projection is now a method on the basis:\n"
+             "    x = basis.project(lambda x: x[0] ** 2)\n"
+             "Basis.project is bound — write basis.project(f), "
+             "not Basis.project(f, basis)."))
+
+
 def projection(fun,
                basis_to: Optional[AbstractBasis] = None,
                basis_from: Optional[AbstractBasis] = None,
                diff: Optional[int] = None,
                I: Optional[ndarray] = None,
                expand: bool = False) -> ndarray:
+    """Perform an L2 projection (deprecated).
+
+    .. deprecated::
+        Will be removed in scikit-fem 14.0.0.  Use
+        :meth:`~skfem.assembly.CellBasis.project` instead.
+
+    """
+    warnings.warn("skfem.projection is deprecated and will be removed in "
+                  "scikit-fem 14.0.0. Use Basis.project instead, e.g., "
+                  "basis.project(lambda x: x[0] ** 2).",
+                  DeprecationWarning,
+                  stacklevel=2)
 
     @BilinearForm
     def mass(u, v, w):
@@ -769,20 +960,3 @@ def projection(fun,
         return solve_linear(*condense(M, f, I=I, expand=expand))
 
     return solve_linear(M, f)
-
-
-@deprecated("Basis.project (will be removed in the next release)")
-def project(fun,
-            basis_from: Optional[AbstractBasis] = None,
-            basis_to: Optional[AbstractBasis] = None,
-            diff: Optional[int] = None,
-            I: Optional[ndarray] = None,
-            expand: bool = False) -> ndarray:
-    return projection(
-        fun,
-        basis_to=basis_to,
-        basis_from=basis_from,
-        diff=diff,
-        I=I,
-        expand=expand,
-    )

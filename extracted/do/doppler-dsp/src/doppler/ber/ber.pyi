@@ -1,5 +1,5 @@
 # ber/ber.pyi — type stubs for the ber C extension.
-from typing import final
+from typing import Literal, final
 
 import numpy as np
 import numpy.typing as npt
@@ -58,6 +58,235 @@ class BerInterval(tuple[float, float, float, float, float, int, int]):
         """`N` (or bits, for a BER)."""
 
 @final
+class BerReport(tuple[float, float, float, float, float, float, int, int, int, int, float, float, float, float, float, float, float, float, int, int, int, int, int, int, int]):
+    """An error rate with what is needed to believe it. `ok` is 1 when
+    `BerMeter.verdict` is "ok"; NaN where the Es/N0 was not given or nothing
+    was scored.
+
+    Attributes
+    ----------
+    ser : float
+        Symbol error rate.
+    ser_lo : float
+        Its lower confidence limit.
+    ser_hi : float
+        Its upper confidence limit.
+    ber : float
+        Bit error rate, on Gray labels.
+    ber_lo : float
+        Its lower confidence limit.
+    ber_hi : float
+        Its upper confidence limit.
+    errors : int
+        Symbol errors.
+    symbols : int
+        Symbols scored.
+    bit_errors : int
+        Bit errors.
+    bits : int
+        Bits scored.
+    evm_db : float
+        EVM, the mean over bursts; NaN if none.
+    snr_db : float
+        Blind Es/N0, likewise.
+    esn0_db : float
+        The Es/N0 stated, NaN if none.
+    theory_ser : float
+        The coherent bound there, NaN if none.
+    theory_ber : float
+        Its Gray-coded bit rate.
+    loss_db : float
+        dB lost against theory: dp_ber_meter_loss().
+    loss_lo : float
+        Its lower limit.
+    loss_hi : float
+        Its upper limit.
+    start : int
+        The start asked for in the last burst.
+    lo : int
+        First symbol scored in the last burst.
+    hi : int
+        One past the last, at most the truth's end.
+    least : int
+        The fewest symbols that burst needed.
+    measured : int
+        Bursts scored.
+    refused : int
+        Bursts refused, which the rates leave out.
+    ok : int
+        1 when the verdict is DP_BER_VERDICT_OK.
+    """
+
+    @property
+    def ser(self) -> float:
+        """Symbol error rate."""
+
+    @property
+    def ser_lo(self) -> float:
+        """Its lower confidence limit."""
+
+    @property
+    def ser_hi(self) -> float:
+        """Its upper confidence limit."""
+
+    @property
+    def ber(self) -> float:
+        """Bit error rate, on Gray labels."""
+
+    @property
+    def ber_lo(self) -> float:
+        """Its lower confidence limit."""
+
+    @property
+    def ber_hi(self) -> float:
+        """Its upper confidence limit."""
+
+    @property
+    def errors(self) -> int:
+        """Symbol errors."""
+
+    @property
+    def symbols(self) -> int:
+        """Symbols scored."""
+
+    @property
+    def bit_errors(self) -> int:
+        """Bit errors."""
+
+    @property
+    def bits(self) -> int:
+        """Bits scored."""
+
+    @property
+    def evm_db(self) -> float:
+        """EVM, the mean over bursts; NaN if none."""
+
+    @property
+    def snr_db(self) -> float:
+        """Blind Es/N0, likewise."""
+
+    @property
+    def esn0_db(self) -> float:
+        """The Es/N0 stated, NaN if none."""
+
+    @property
+    def theory_ser(self) -> float:
+        """The coherent bound there, NaN if none."""
+
+    @property
+    def theory_ber(self) -> float:
+        """Its Gray-coded bit rate."""
+
+    @property
+    def loss_db(self) -> float:
+        """dB lost against theory: dp_ber_meter_loss()."""
+
+    @property
+    def loss_lo(self) -> float:
+        """Its lower limit."""
+
+    @property
+    def loss_hi(self) -> float:
+        """Its upper limit."""
+
+    @property
+    def start(self) -> int:
+        """The start asked for in the last burst."""
+
+    @property
+    def lo(self) -> int:
+        """First symbol scored in the last burst."""
+
+    @property
+    def hi(self) -> int:
+        """One past the last, at most the truth's end."""
+
+    @property
+    def least(self) -> int:
+        """The fewest symbols that burst needed."""
+
+    @property
+    def measured(self) -> int:
+        """Bursts scored."""
+
+    @property
+    def refused(self) -> int:
+        """Bursts refused, which the rates leave out."""
+
+    @property
+    def ok(self) -> int:
+        """1 when the verdict is DP_BER_VERDICT_OK."""
+
+@final
+class BerLoss(tuple[float, float, float]):
+    """Es/N0 lost against the coherent bound, in dB, with its interval.
+    `loss_db` and `lo` are NaN with no errors counted; `hi` still holds.
+
+    Attributes
+    ----------
+    loss_db : float
+        At the point estimate; NAN with no errors.
+    lo : float
+        At the rate's lower limit; NAN with no errors.
+    hi : float
+        At the rate's upper limit: the most lost.
+    """
+
+    @property
+    def loss_db(self) -> float:
+        """At the point estimate; NAN with no errors."""
+
+    @property
+    def lo(self) -> float:
+        """At the rate's lower limit; NAN with no errors."""
+
+    @property
+    def hi(self) -> float:
+        """At the rate's upper limit: the most lost."""
+
+@final
+class BerLockWindow(tuple[int, int, int, int]):
+    """When every lock flag came up and stayed up, and how often one changed
+    after that. `at` is -1 when the link did not lock.
+
+    Attributes
+    ----------
+    at : int
+        Index every flag is sustained from, or -1.
+    which : int
+        The flag that decided at.
+    changes : int
+        Changes of any flag after at.
+    first_change : int
+        Index of the first of them, or -1.
+    """
+
+    @property
+    def at(self) -> int:
+        """Index every flag is sustained from, or -1."""
+
+    @property
+    def which(self) -> int:
+        """The flag that decided at."""
+
+    @property
+    def changes(self) -> int:
+        """Changes of any flag after at."""
+
+    @property
+    def first_change(self) -> int:
+        """Index of the first of them, or -1."""
+
+BER_VERDICT: dict[int, str]
+"""Names of the ber_verdict values, keyed by code (DP_BER_VERDICT_UNMEASURED ..
+DP_BER_VERDICT_FEW_ERRORS).
+"""
+BER_ALIGN_REFUSAL: dict[int, str]
+"""Names of the ber_align_refusal values, keyed by code (DP_BER_REFUSAL_UNTRIED
+.. DP_BER_REFUSAL_WRONG_TRUTH).
+"""
+
+@final
 class BerMeter:
     """Create a meter for constellation m stopping at target_errors.
 
@@ -112,7 +341,7 @@ class BerMeter:
         >>> met.set_truth(truth)
         >>> met.align(rx, n_marker=64)
         1
-        >>> met.score(rx, hi=truth.size)
+        >>> met.score(rx)
         336
         >>> met.symbols
         336
@@ -136,6 +365,11 @@ class BerMeter:
         labels): the meter Gray-encodes each side itself when it counts bit
         errors, so handing it Gray labels would double-encode and inflate the
         rate.
+
+        After installing a different truth, call align() or measure() before
+        score(): an alignment belongs to the truth it came from, and score()
+        counts nothing against another. Installing the same one again keeps the
+        alignment. They are told apart by length and CRC-32.
 
         Parameters
         ----------
@@ -200,11 +434,11 @@ class BerMeter:
         t0 : int, default 0
             Truth index of the marker's first occurrence.
         n_marker : int, default 0
-            Marker length in symbols; 0 selects BER_SYNC_SYMS.
+            Marker length in symbols; 0 selects DP_BER_SYNC_SYMS.
         period : int, default 0
             Repeat period in symbols; 0 for a single occurrence.
         lag_span : int, default 0
-            Search half-width in symbols; 0 selects BER_LAG_SPAN.
+            Search half-width in symbols; 0 selects DP_BER_LAG_SPAN.
         pfa : float, default 0.0
             Whole-search false-alarm probability; 0 selects 1e-6.
 
@@ -234,18 +468,19 @@ class BerMeter:
         self,
         rx: npt.NDArray[np.complex64],
         lo: int = 0,
-        hi: int = 0,
+        hi: int = ...,
     ) -> int:
         """Score rx[lo:hi] against the truth and accumulate; returns the
-        symbols scored. Uses the supplied alignment VERBATIM -- no lag search,
-        no rotation search, no minimisation of any kind over the answer. Uses
-        the alignment align() last detected, together with the marker geometry
-        that found it, so a measurement cannot be handed an alignment belonging
-        to a different burst. Symbols covered by a marker occurrence are
-        excluded, as are any whose truth index falls outside the installed
-        sequence; both land in `skipped`. Before any align(), or after one that
-        failed, it scores nothing, leaves the counters alone and returns 0,
-        rather than scoring at lag 0 and phase 0.
+        symbols scored. With no hi, to the end of rx. Uses the supplied
+        alignment VERBATIM -- no lag search, no rotation search, no
+        minimisation of any kind over the answer. Uses the alignment align()
+        last detected, together with the marker geometry that found it, so a
+        measurement cannot be handed an alignment belonging to a different
+        burst. Symbols covered by a marker occurrence are excluded, as are any
+        whose truth index falls outside the installed sequence; both land in
+        `skipped`. Before any align(), after one that failed, or with another
+        truth than the one it was aligned to, it scores nothing, leaves the
+        counters alone and returns 0, rather than scoring at lag 0 and phase 0.
 
         Demodulates each symbol in the window under the alignment the last
         align() detected — its lag and absolute phase — and tallies symbol and
@@ -253,7 +488,10 @@ class BerMeter:
         used VERBATIM: no lag search, no rotation search, no minimisation of
         any kind over the answer. Symbols covered by a marker occurrence are
         excluded, as are any whose truth index falls outside the installed
-        sequence; both land in skipped.
+        sequence; both land in skipped. The EVM and the blind Es/N0 are read
+        over the part of the window that the sequence covers, so what a
+        receiver puts out before the first known symbol or after the last one
+        does not count against it.
 
         Parameters
         ----------
@@ -261,9 +499,10 @@ class BerMeter:
             Recovered symbols to score.
         lo : int, default 0
             First symbol index to score (inclusive).
-        hi : int, default 0
-            One past the last symbol index to score; clamped to rx_len. `hi =
-            0` scores nothing, so pass the window's true end.
+        hi : int, default SIZE_MAX
+            One past the last symbol index to score. Any value past the end
+            means the end, which is what Python passes when it is left out; `hi
+            = 0` is an empty window.
 
         Returns
         -------
@@ -282,7 +521,7 @@ class BerMeter:
         >>> met.set_truth(truth)
         >>> met.align(rx, n_marker=64)
         1
-        >>> met.score(rx, hi=truth.size)   # the 64 marker symbols are excluded
+        >>> met.score(rx)   # the 64 marker symbols are excluded
         736
         >>> met.errors, met.skipped
         (0, 64)
@@ -324,7 +563,7 @@ class BerMeter:
         >>> met.set_truth(truth)
         >>> met.align(rx, n_marker=64)
         1
-        >>> _ = met.score(rx, hi=truth.size)
+        >>> _ = met.score(rx)
         >>> r = met.ser()
         >>> r.errors, r.symbols
         (12, 736)
@@ -361,12 +600,202 @@ class BerMeter:
         >>> met.set_truth(truth)
         >>> met.align(rx, n_marker=64)
         1
-        >>> _ = met.score(rx, hi=truth.size)
+        >>> _ = met.score(rx)
         >>> r = met.ber()                  # as ser(), but over bits
         >>> r.errors, r.symbols
         (24, 1472)
         >>> round(r.lo, 4)
         0.009
+
+        """
+
+    def measure(
+        self,
+        rx: npt.NDArray[np.complex64],
+        esn0_db: float = ...,
+        start: int = 0,
+        n_marker: int = 0,
+        lag_span: int = 0,
+        pfa: float = 0.0,
+    ) -> BerReport:
+        """Measure one burst: place a marker, align, score, and report.
+
+        The shortest call is `measure(rx)`: the received symbols, and the known
+        ones installed by set_truth(). It accumulates, so call it once a burst
+        and read the last report.
+
+        The alignment is detected on a marker, a stretch of the truth that is
+        then left out of the score, or the burst is refused. It is never scored
+        at a guessed lag. A refused burst is counted in `refused`, its symbols
+        are in no rate, and the verdict stays "refused" until reset().
+
+        **A receiver's pull-in is scored unless you leave it out.** The symbols
+        before its loops settle are worse than the rest, and the call cannot
+        tell them from a bad receiver's. Pass as start the later of
+        dp_ber_lock_window()'s `at`, where the receiver publishes lock flags,
+        and dp_ber_settle_syms() of its loop bandwidths.
+
+        The marker lies a lag span past start and the score begins after it, at
+        symbol 456 with the defaults and no lag. A burst that ends sooner is
+        refused as "too_short", and `least` is the length it needed.
+
+        Parameters
+        ----------
+        rx : npt.NDArray[np.complex64]
+            Recovered symbols.
+        esn0_db : float, default DP_BER_ESN0_NONE
+            Matched-filter Es/N0, dB, where it is known: the report then has
+            the theory and the loss, and the verdict uses them. Left out (NaN),
+            they are NaN.
+        start : int, default 0
+            First symbol that may be scored.
+        n_marker : int, default 0
+            Marker length; 0 selects 256.
+        lag_span : int, default 0
+            Lags searched either side; 0 selects 200.
+        pfa : float, default 0.0
+            Chance that unrelated symbols align, over the whole search; 0
+            selects 1e-6.
+
+        Returns
+        -------
+        BerReport
+            The report on everything accumulated so far.
+
+        Examples
+        --------
+        >>> import numpy as np
+        >>> from doppler.ber import BerMeter
+        >>> rng = np.random.default_rng(0)
+        >>> truth = rng.integers(0, 2, size=20000).astype(np.uint8)
+        >>> noise = rng.normal(size=(2, truth.size)) * 10 ** (-4 / 20) / 2**0.5
+        >>> rx = (1.0 - 2.0 * truth + noise[0] + 1j * noise[1]).astype(
+        ...     np.complex64)
+        >>> met = BerMeter(m=2)
+        >>> met.set_truth(truth)
+        >>> rep = met.measure(rx)                 # an ideal receiver at 4 dB
+        >>> rep.ok, met.verdict, met.lag
+        (1, 'ok', 0)
+        >>> rep.ser_lo < 0.0125 < rep.ser_hi      # theory at 4 dB
+        True
+        >>> met.reset()
+        >>> rep = met.measure(rx, esn0_db=4.0)
+        >>> rep.loss_lo < 0.0 < rep.loss_hi
+        True
+
+        """
+
+    def report(self, esn0_db: float = ...) -> BerReport:
+        """The report on what has been accumulated, by measure() or score().
+
+        The verdict is the first of these that holds:
+
+        - `refused`: measure() refused a burst;
+        - `no_symbols`: nothing was scored;
+        - `evm_too_good`: the EVM is 2 dB or more under what an ideal stream
+          reads at esn0_db (dp_ber_evm_ideal_db()), so esn0_db is wrong;
+        - `beats_theory`: so few errors that a receiver on the coherent bound
+          at esn0_db makes them less than once in a million reports
+          (DP_BER_SYNC_PFA). The rate has to be 71 % under the theory with 10
+          errors counted, 36 % with 100 and 14 % with 1,000. Errors that come
+          in pairs, as from differential decoding, vary more: up to once in
+          about 1,000 reports;
+        - `snr_off`: the symbols' own Es/N0 (dp_snr_m2m4_db()) is over 3 dB
+          from esn0_db: it is wrong, or the receiver loses that much;
+        - `scattered`: the EVM is over 2 dB worse than an ideal stream's at the
+          symbols' own Es/N0, so the symbols are not where the noise alone
+          would put them: a carrier not recovered, for one. Over 30 dB it is
+          judged as at 30;
+        - `few_errors`: fewer than `target_errors`;
+        - `ok`.
+
+        Without esn0_db the three that use it are skipped.
+
+        **`ok` is not proof of a steady constellation at low Es/N0.** Where the
+        noise is as wide as a decision sector, a spinning one looks the same as
+        a still one: up to about 0 dB at BPSK, 7 at QPSK and 12 at 8PSK. Look
+        at the error rate there: a spinning stream's is near chance, `(m - 1) /
+        m`, however good the verdict.
+
+        The limits are for 544 scored symbols or more, a 1,000-symbol burst. On
+        fewer, the readings scatter more and an ideal stream may be called
+        wrong; the ber_meter report says how often. None of the checks sees a
+        window that is still settling: that is `start`'s to exclude.
+
+        Parameters
+        ----------
+        esn0_db : float, default DP_BER_ESN0_NONE
+            As in dp_ber_meter_measure().
+
+        Returns
+        -------
+        BerReport
+            The report.
+
+        Examples
+        --------
+        >>> import numpy as np
+        >>> from doppler.ber import BerMeter
+        >>> sent = np.random.default_rng(0).integers(0, 2, 2000, dtype=np.uint8)
+        >>> met = BerMeter(m=2)
+        >>> met.set_truth(sent)
+        >>> _ = met.measure((1.0 - 2.0 * sent).astype(np.complex64))
+        >>> rep = met.report()                # the same again, no new burst
+        >>> rep.errors, rep.symbols, met.verdict
+        (0, 1544, 'few_errors')
+
+        """
+
+    def marker_place(
+        self,
+        rx: npt.NDArray[np.complex64],
+        t0: int = 0,
+        n_marker: int = 0,
+        lag_span: int = 0,
+        pfa: float = 0.0,
+    ) -> int:
+        """The first stretch of the truth, from t0 on, that can fix an
+        alignment: where to put align()'s marker.
+
+        Data that repeats, such as an idle pattern or a preamble of ones, looks
+        the same at many lags, so a marker on it is refused at any Es/N0. This
+        steps over such stretches. dp_ber_marker_place() on the installed
+        truth.
+
+        Parameters
+        ----------
+        rx : npt.NDArray[np.complex64]
+            The burst to be aligned; its own noise is what the marker has to
+            stand out of.
+        t0 : int, default 0
+            The preferred start.
+        n_marker : int, default 0
+            Marker length; 0 selects 256.
+        lag_span : int, default 0
+            Lags searched either side; 0 selects 200.
+        pfa : float, default 0.0
+            False-alarm probability of the search; 0 selects 1e-6.
+
+        Returns
+        -------
+        int
+            The marker start to hand to align() as `t0`, or -1 when no stretch
+            from there on can fix an alignment.
+
+        Examples
+        --------
+        >>> import numpy as np
+        >>> from doppler.ber import BerMeter
+        >>> rng = np.random.default_rng(0)
+        >>> truth = rng.integers(0, 2, size=4000).astype(np.uint8)
+        >>> truth[:1000] = 1                    # an idle pattern first
+        >>> rx = (1.0 - 2.0 * truth).astype(np.complex64)
+        >>> met = BerMeter(m=2)
+        >>> met.set_truth(truth)
+        >>> met.align(rx), met.align_refusal    # on the idle pattern
+        (0, 'not_detected')
+        >>> met.align(rx, t0=met.marker_place(rx)), met.align_refusal
+        (1, 'none')
 
         """
 
@@ -406,6 +835,45 @@ class BerMeter:
         >>> ci = met.interval(errors=8, symbols=20000)   # external counts
         >>> round(ci.p_hat, 6), round(ci.lo, 6), round(ci.hi, 6)
         (0.00035, 0.000129, 0.000857)
+
+        """
+
+    def loss(self, esn0_db: float) -> BerLoss:
+        """Implementation loss against the coherent bound, with its interval.
+
+        dp_ber_loss_db() of ser(): the rate and both of its limits, each read
+        through the theory curve. The interval is at the meter's own
+        confidence. With no errors counted there is no loss to state, but `hi`
+        still holds: the most the receiver can be losing.
+
+        Parameters
+        ----------
+        esn0_db : float
+            Matched-filter Es/N0 of the measurement, dB.
+
+        Returns
+        -------
+        BerLoss
+            The loss in dB. A field is NAN where its rate is off the curve, as
+            dp_ber_esn0_db_for_ser() is.
+
+        Examples
+        --------
+        >>> import math
+        >>> import numpy as np
+        >>> from doppler.ber import BerMeter
+        >>> rng = np.random.default_rng(0)
+        >>> truth = rng.integers(0, 4, size=600).astype(np.uint8)
+        >>> rx = np.exp(1j * (np.pi / 2 * truth + np.pi / 4))
+        >>> met = BerMeter(m=4)
+        >>> met.set_truth(truth)
+        >>> met.align(rx.astype(np.complex64), n_marker=64)
+        1
+        >>> met.score(rx.astype(np.complex64))
+        536
+        >>> loss = met.loss(esn0_db=12.0)       # no errors in 536 symbols
+        >>> math.isnan(loss.loss_db), round(loss.hi, 2)
+        (True, 3.61)
 
         """
 
@@ -563,6 +1031,25 @@ class BerMeter:
         unsaturated. score() is meaningless unless this is True.
         """
 
+    @property
+    def verdict(self) -> Literal["unmeasured", "ok", "refused", "no_symbols", "evm_too_good", "beats_theory", "snr_off", "scattered", "few_errors"]:
+        """The first reason not to believe the last report, or "ok": "refused",
+        "no_symbols", "evm_too_good", "beats_theory", "snr_off", "scattered" or
+        "few_errors", each explained by report(). "unmeasured" before any.
+        """
+
+    @property
+    def align_refusal(self) -> Literal["untried", "none", "too_short", "not_detected", "at_edge", "ambiguous", "no_marker", "wrong_truth"]:
+        """Why the last align() was refused, by name: "none" when it was not,
+        "too_short" (a longer record or marker, or a wider lag_span),
+        "not_detected" (a longer marker, or more Es/N0), "at_edge" (a wider
+        lag_span), "ambiguous" (the marker repeats itself: marker_place() finds
+        a better one), "no_marker" (from measure(): no stretch of the truth can
+        fix a place), "wrong_truth" (none is installed, or not the one the
+        alignment came from: score() counts nothing until set_truth() installs
+        it, or align() runs again), or "untried" before any.
+        """
+
     def destroy(self) -> None:
         """Release the underlying C resources immediately.
 
@@ -618,9 +1105,9 @@ class FrameMeter:
     ----------
     target_errors : int, default 200
         frame errors to accumulate before `enough`; 0 is taken as
-        BER_TARGET_ERRORS.
+        DP_BER_TARGET_ERRORS.
     conf : float, default 0.99
-        confidence level in (0, 1); 0 is taken as BER_CONF.
+        confidence level in (0, 1); 0 is taken as DP_BER_CONF.
 
     Raises
     ------
@@ -665,7 +1152,7 @@ class FrameMeter:
 
     def add(self, sync_ok: int, crc: int) -> None:
         """Record one frame's outcome. `sync_ok` is the DETECTOR's own decision
-        (ber_align_t.ok, or burst_demod's frame offset validity) -- never a
+        (dp_ber_align_t.ok, or burst_demod's frame offset validity) -- never a
         threshold applied afterwards to a statistic. `crc` is
         dp_wfm_frame_desc_crc_ok()'s return passed straight through: 1 pass, 0
         fail, -1 the frame carries no CRC. A frame is an error when its sync
@@ -677,7 +1164,7 @@ class FrameMeter:
         ----------
         sync_ok : int
             non-zero when the frame's sync word was detected. Pass the
-            detector's own decision — `ber_align_t::ok`, or `burst_demod`'s
+            detector's own decision — `dp_ber_align_t::ok`, or `burst_demod`'s
             frame_offset validity — never a threshold applied afterwards to a
             statistic.
         crc : int
@@ -1253,4 +1740,167 @@ def ber_settle_from(
     -------
     int
         First symbol of the measurement window.
+    """
+
+def ber_qfunc(x: float) -> float:
+    """Gaussian tail `Q(x) = P(N(0,1) > x)`.
+
+    Parameters
+    ----------
+    x : float
+        Threshold in standard deviations; any real value.
+
+    Returns
+    -------
+    float
+        `0.5 * erfc(x / sqrt(2))`, between 0 and 1.
+
+    Examples
+    --------
+    >>> from doppler.ber import ber_qfunc
+    >>> ber_qfunc(0.0), round(ber_qfunc(1.959964), 4)
+    (0.5, 0.025)
+
+    """
+
+def ber_loss_db(m: int, esn0_db: float, ser: float) -> float:
+    """Implementation loss: the dB a receiver gives away against theory.
+
+    `esn0_db - dp_ber_esn0_db_for_ser(m, ser)`: how much less Es/N0 the
+    coherent bound needs for the rate measured. Positive is a loss. A loss
+    in dB is comparable across constellations and operating points; a ratio
+    of rates is not. BerMeter.loss() gives the same with its interval.
+
+    Parameters
+    ----------
+    m : int
+        Constellation order: 2, 4 or 8.
+    esn0_db : float
+        Matched-filter Es/N0 of the measurement, dB.
+    ser : float
+        Measured SYMBOL error rate. For BPSK it is the bit error rate too.
+
+    Returns
+    -------
+    float
+        The loss in dB, or NAN wherever dp_ber_esn0_db_for_ser() is: a rate
+        of 0 is not a loss of 0 dB, it is no measurement of one.
+
+    Examples
+    --------
+    >>> from doppler.ber import ber_loss_db, ber_theory_ser
+    >>> round(ber_loss_db(4, 10.0, ber_theory_ser(4, 10 ** 0.9)), 6)
+    1.0
+    >>> ber_loss_db(4, 10.0, 0.0)
+    nan
+
+    """
+
+def ber_confidence(
+    errors: int,
+    symbols: int,
+    conf: float = 0.99,
+) -> BerInterval:
+    """Confidence interval for a run stopped on an ERROR count.
+
+    Both quantiles come from doppler's own inverse regularized incomplete
+    gamma rather than a second copy of one: `det_threshold_noncoherent(q,
+    r)` returns the `b` with `marcum_q(r, 0, b) = q`, and `marcum_q(r, 0,
+    b) = Q(r, b^2/2)`, so `chi2_q(2r)/2 = 0.5 *
+    det_threshold_noncoherent(1-q, r)^2`. At `r = 1` that reduces to the
+    closed form and the interval is `[-ln(1-a/2)/N, -ln(a/2)/N]` — no
+    normal approximation anywhere, so it stays honest at the small error
+    counts where a Wald interval is worst. Verified bit-identical to
+    SciPy's `chi2.ppf` at r = 1, 2, 20, 200 and 1000.
+
+    With `r = 0` there is no point estimate, but the one-sided upper limit
+    `-ln(alpha)/N` still holds and is returned — the honest way to report
+    "no errors in N symbols".
+
+    The Gamma law is exact as errors become rare. Where they are not, as in
+    a handful of frames, the interval is wider than it need be, and its
+    upper limit is held at 1, which no rate exceeds (doppler#4120). For a
+    rate over a FIXED number of trials use dp_det_rate_interval() instead.
+
+    Parameters
+    ----------
+    errors : int
+        Errors counted, r.
+    symbols : int
+        Trials counted, N (symbols, or bits for a BER).
+    conf : float, default 0.99
+        Two-sided confidence level in (0, 1); anything else selects
+        #DP_BER_CONF (0.99).
+
+    Returns
+    -------
+    BerInterval
+        The interval. `p_hat` is `(r-1)/(N-1)` for r >= 2 and the naive
+        `r/N` at r = 1; at r = 0 it is 0 with `lo` 0 and `hi` the one-sided
+        limit; with N = 0 it is NAN, `lo` 0, `hi` 1 and `rel` infinite.
+        `rel` is `1/sqrt(r)` (infinite at r = 0). No limit is above 1.
+
+    Examples
+    --------
+    >>> from doppler.ber import ber_confidence
+    >>> r = ber_confidence(200, 100_000)
+    >>> round(r.p_hat, 5), round(r.lo, 5), round(r.hi, 5)
+    (0.00199, 0.00165, 0.00238)
+    >>> ber_confidence(1, 3).hi
+    1.0
+
+    """
+
+def ber_lock_window(
+    flags: npt.NDArray[np.uint8] | bytes | bytearray | memoryview,
+    n_flags: int,
+    limit: int = 0,
+    sustain: int = 200,
+    min_frac: float = 0.9,
+) -> BerLockWindow:
+    """When a link locked, and whether it stayed locked, in one call.
+
+    dp_ber_lock_all() over a table of flags, then dp_ber_lock_transitions()
+    of each flag from the window's start. Score from at; changes above 0
+    means the lock did not hold through the record.
+
+    Parameters
+    ----------
+    flags : npt.NDArray[np.uint8] | bytes | bytearray | memoryview
+        The flags one after another, flags_len / n_flags entries each,
+        nonzero = up. In Python, a 2-D array with one row a flag, and its
+        row count as n_flags.
+    n_flags : int
+        How many flags; 0 selects 1.
+    limit : int, default 0
+        The last index the window may open at; 0 selects the whole record.
+    sustain : int, default 200
+        Indices up in a row that open a sustained run; 0 selects 200, as
+        dp_ber_lock_symbol().
+    min_frac : float, default 0.9
+        Fraction of the rest that must stay up; <= 0 selects 0.9, as
+        dp_ber_lock_symbol().
+
+    Returns
+    -------
+    BerLockWindow
+        The window. When the link did not lock, at is -1, which is the
+        first flag that never sustained or was late, and there are no
+        changes to count. A length that is not a whole number of flags is
+        refused the same way.
+
+    Examples
+    --------
+    >>> import numpy as np
+    >>> from doppler.ber import ber_lock_window
+    >>> flags = np.zeros((2, 1000), np.uint8)
+    >>> flags[0, 100:] = 1                  # timing, up from 100
+    >>> flags[1, 300:] = 1                  # carrier, up from 300
+    >>> flags[1, 600:610] = 0               # and lost for ten symbols
+    >>> w = ber_lock_window(flags, n_flags=2)
+    >>> w.at, w.which, w.changes, w.first_change
+    (300, 1, 2, 600)
+    >>> ber_lock_window(flags, n_flags=2, limit=250).at
+    -1
+
     """

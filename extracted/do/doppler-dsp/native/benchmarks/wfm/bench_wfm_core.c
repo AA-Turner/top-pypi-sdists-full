@@ -135,8 +135,8 @@ run (int cfg, int i)
       break;
     case C_FIELD_PARSE_HEX:
       {
-        wfm_field_t f;
-        uint8_t    *owned = NULL;
+        dp_wfm_field_t f;
+        uint8_t       *owned = NULL;
         (void)dp_wfm_field_parse (hex_field, &f, &owned, NULL);
         sink += (double)f.seq.len;
         free (owned);

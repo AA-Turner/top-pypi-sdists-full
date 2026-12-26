@@ -40,23 +40,15 @@ class RunReadsMixin:
         dead incumbent ``superseded``).
         """
         src = self.get_run(source)
-        fork_name = name or f"{src.get('name') or str(src['id'])[:8]}-fork"
-        if not name and run_kw.get("authored_by") is None and not run_kw.get("description"):
-            # THE SDK composed this NAME, so say so -- but only when the caller
-            # has not declared anything. `--authored-by human` on a fork with no
-            # `--name` is the normal shape of "the researcher dictated the
-            # description", and overwriting it here made the flag silently
-            # inert on the exact path it is most used on. A description riding
-            # along is someone's words: `composed` would hand it to generation.
-            run_kw["authored_by"] = agent_session.AUTHORSHIP_COMPOSED
+        # No name made up here: `<source>-fork` would read as a chosen one, and nobody would fix it.
         kw = dict(run_kw, parent_run_id=src["id"], parent_relation="fork")
         experiment_id = src.get("experiment_id")
         if experiment_id:
             run = self.create_run(
-                experiment_id, fork_name, project_id=src.get("project_id"), **kw
+                experiment_id, name or None, project_id=src.get("project_id"), **kw
             )
         elif src.get("project_id"):
-            run = self.create_project_run(src["project_id"], fork_name, **kw)
+            run = self.create_project_run(src["project_id"], name or None, **kw)
         elif "project_id" in src:
             # Unfiled (an older CLI made it): no home to inherit.
             raise errors.build_unfiled_parent_error(source)

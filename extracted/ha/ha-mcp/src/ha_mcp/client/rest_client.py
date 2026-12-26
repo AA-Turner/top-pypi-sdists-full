@@ -8,7 +8,6 @@ import logging
 import os
 import time
 from dataclasses import dataclass
-from functools import partial
 from typing import Any, NoReturn, cast
 from urllib.parse import quote
 
@@ -49,16 +48,27 @@ from .exceptions import (
 from .exceptions import (
     HomeAssistantError as HomeAssistantError,
 )
-from .exceptions import SceneIdNotAnEntityError, websocket_close_error_type
+from .exceptions import SceneIdNotAnEntityError
 from .models import ErrorLogPage
 from .service_identifiers import service_rest_path
 from .supervisor_client import make_supervisor_httpx_client
 from .transport_errors import is_ssl_error, redirect_refusal
+from .ws_command import send_ws_command
 
 logger = logging.getLogger(__name__)
 
-# How long past a render's own timeout the client waits for Core's verdict.
-RENDER_VERDICT_GRACE_S = 2.0
+# The exceptions other modules import from here.
+__all__ = [
+    "HomeAssistantAdminRequiredError",
+    "HomeAssistantAPIError",
+    "HomeAssistantAuthError",
+    "HomeAssistantClient",
+    "HomeAssistantCommandError",
+    "HomeAssistantCommandNotSent",
+    "HomeAssistantCommandTimeout",
+    "HomeAssistantConnectionError",
+    "HomeAssistantError",
+]
 
 # Transient gateway statuses from a reverse proxy / Supervisor ingress — HA Core
 # restarting or briefly overloaded behind it. Retried for SAFE METHODS ONLY.
@@ -150,105 +160,6 @@ class SceneStorageConfigNotFoundError(HomeAssistantAPIError):
         if storage_key and storage_key != scene_id:
             msg += f" (resolved storage key: {storage_key})"
         super().__init__(msg, status_code=404)
-
-
-# Exception classes that are evidence no answer came back from Home Assistant,
-# as opposed to Home Assistant answering with a rejection. ``OSError`` covers
-# ``ConnectionResetError``; ``WebSocketException`` covers the
-# ``ConnectionClosed`` family that ``send_command`` re-raises unwrapped;
-# ``HomeAssistantCommandTimeout`` covers a socket that is still open but has
-# stopped answering, which leaves a caller just as blind as a closed one.
-_NO_ANSWER_ERRORS = (
-    HomeAssistantConnectionError,
-    HomeAssistantCommandTimeout,
-    OSError,
-    WebSocketException,
-)
-
-RENDER_NO_VERDICT_WITHOUT_REPORT_ERRORS = (
-    "No template result from Home Assistant. With report_errors=false Home "
-    "Assistant does not report a failed render (it only writes the error to "
-    "its own log), so the template most likely failed. Retry with "
-    "report_errors=true to get the error."
-)
-
-
-def _is_typed_template_error(error: str) -> bool:
-    """True for ``"UndefinedError: ..."``-style messages that name the class."""
-    name = error.partition(": ")[0]
-    return name.isidentifier() and name.endswith(("Error", "Exception"))
-
-
-def _pick_render_error(first: str, queue: asyncio.Queue[dict[str, Any]]) -> str:
-    """Choose the clearest of the ERROR events already queued after ``first``.
-
-    One failure can arrive as several events: an undefined attribute is
-    reported once bare (``'dict object' has no attribute 'split'``) and once
-    with its class (``UndefinedError: ...``). The class-named one is kept.
-    """
-    candidates = [first]
-    while True:
-        try:
-            event = queue.get_nowait().get("event") or {}
-        except asyncio.QueueEmpty, asyncio.QueueShutDown:
-            break
-        error = event.get("error")
-        if event.get("level") == "ERROR" and isinstance(error, str):
-            candidates.append(error)
-    return next((e for e in candidates if _is_typed_template_error(e)), first)
-
-
-async def _read_render_verdict(
-    queue: asyncio.Queue[dict[str, Any]],
-    template: Any,
-    wait: float,
-    report_errors: bool,
-) -> dict[str, Any]:
-    """Read ``render_template`` events up to the render's verdict."""
-    warnings: list[str] = []
-    try:
-        async with asyncio.timeout(wait):
-            while True:
-                event = (await queue.get()).get("event") or {}
-                if "result" in event:
-                    response: dict[str, Any] = {
-                        "success": True,
-                        "result": event["result"],
-                        "template": template,
-                        "listeners": event.get("listeners", {}),
-                    }
-                    break
-                error = event.get("error")
-                if not isinstance(error, str):
-                    logger.debug("render_template: unrecognised event %r", event)
-                    continue
-                if event.get("level") == "ERROR":
-                    response = {
-                        "success": False,
-                        "error": _pick_render_error(error, queue),
-                        "template": template,
-                    }
-                    break
-                if error not in warnings:
-                    warnings.append(error)
-    except TimeoutError:
-        response = {
-            "success": False,
-            "error": (
-                "Event timeout - template result not received"
-                if report_errors
-                else RENDER_NO_VERDICT_WITHOUT_REPORT_ERRORS
-            ),
-            "no_verdict": True,
-            "template": template,
-        }
-    except asyncio.QueueShutDown as e:
-        raise HomeAssistantConnectionError(
-            "WebSocket connection to Home Assistant closed while rendering the template"
-        ) from e
-    if warnings:
-        response["warnings"] = warnings
-    return response
 
 
 class HomeAssistantClient:
@@ -430,7 +341,7 @@ class HomeAssistantClient:
                     f"Failed to connect to Home Assistant: {e}"
                 ) from e
             except httpx.TimeoutException as e:
-                raise HomeAssistantConnectionError(f"Request timeout: {e}") from e
+                raise HomeAssistantConnectionError(f"Request timeout: {e!r}") from e
             except httpx.HTTPError as e:
                 raise HomeAssistantConnectionError(f"HTTP error: {e}") from e
 
@@ -577,8 +488,8 @@ class HomeAssistantClient:
         Silently returning ``[]`` here would let a genuine fetch failure
         masquerade as "this instance has zero entities", which no real,
         running Home Assistant instance produces; callers that need to
-        verify something against the live entity set (e.g. a bulk-control
-        safety check) would otherwise treat that failure as "verified,
+        verify something against the live entity set (e.g. a safety
+        check) would otherwise treat that failure as "verified,
         nothing to worry about" instead of "could not verify".
         """
         logger.debug("Fetching all entity states")
@@ -700,30 +611,28 @@ class HomeAssistantClient:
         ``http.ban`` counts; over WebSocket the refusal is only an error
         (#2546). WebSocket reports no changed states, so that list is empty.
         """
-        reply = await self.send_websocket_message(
-            {
-                "type": "call_service",
-                "domain": domain,
-                "service": service,
-                "service_data": payload,
-                "return_response": return_response,
-            }
-        )
-        if not reply.get("success"):
-            error = str(reply.get("error", "Service call failed"))
-            if service_call_unauthorized(reply.get("error_code"), error):
+        try:
+            result = await self.run_ws_command(
+                {
+                    "type": "call_service",
+                    "domain": domain,
+                    "service": service,
+                    "service_data": payload,
+                    "return_response": return_response,
+                }
+            )
+        except HomeAssistantCommandError as refusal:
+            if service_call_unauthorized(refusal.code, str(refusal)):
                 raise HomeAssistantAdminRequiredError(
                     f"Service {domain}.{service} is admin-only in Home Assistant "
                     "and this token's user is not an administrator"
-                )
-            raise HomeAssistantAPIError(
-                f"API error: 400 - {error}",
-                status_code=400,
-                response_data={"message": error},
-            )
+                ) from refusal
+            raise
         if return_response:
-            result = reply.get("result") or {}
-            return {"changed_states": [], "service_response": result.get("response")}
+            return {
+                "changed_states": [],
+                "service_response": (result or {}).get("response"),
+            }
         return []
 
     async def get_services(self) -> list[dict[str, Any]]:
@@ -1277,16 +1186,15 @@ class HomeAssistantClient:
         if not identifier.startswith("automation."):
             return identifier
         try:
-            entry = await self.send_websocket_message(
-                {"type": "config/entity_registry/get", "entity_id": identifier}
+            entry = await self.run_ws_command(
+                {"type": "config/entity_registry/get", "entity_id": identifier},
+                expected_error_codes=frozenset({"not_found"}),
             )
-        except HomeAssistantConnectionError as e:
+        except (HomeAssistantConnectionError, HomeAssistantCommandError) as e:
             logger.debug(f"Registry lookup for {identifier} failed: {e}")
-            entry = {}
-        if entry.get("success"):
-            unique_id = (entry.get("result") or {}).get("unique_id")
-            if unique_id:
-                return str(unique_id)
+            entry = None
+        if unique_id := (entry or {}).get("unique_id"):
+            return str(unique_id)
         try:
             state = await self.get_entity_state(identifier)
         except HomeAssistantAPIError as e:
@@ -1400,20 +1308,13 @@ class HomeAssistantClient:
                 "POST", self.config_path("automation", unique_id), json=config
             )
 
-            actual_entity_id = None
-            entity_not_verified = False
-            if wait_for_entity:
-                actual_entity_id = await self._poll_for_automation_entity(unique_id)
-                if not actual_entity_id:
-                    entity_not_verified = True
-
             result: dict[str, Any] = {
                 "unique_id": unique_id,
-                "entity_id": actual_entity_id,
+                "entity_id": None,
                 "result": response.get("result", "ok"),
             }
-            if entity_not_verified:
-                result["entity_not_verified"] = True
+            if wait_for_entity:
+                result.update(await self._poll_for_automation_entity(unique_id))
             return result
         except HomeAssistantAPIError as e:
             if e.status_code == 400:
@@ -1424,25 +1325,19 @@ class HomeAssistantClient:
                 ) from e
             raise
 
-    # Upper-bound budget for the WS-driven discovery wait (and its REST
-    # fallback). Preserves the 6s ceiling PR #1384 tuned for the legacy
-    # cadence loop; the WS path resolves in <1s on the happy path because
-    # ``state_changed`` fires as soon as HA hydrates the new entity. The
-    # cadence tuple itself is gone — uniform polling at ``poll_interval``
-    # is fine when the WS happy path is the primary route. #1389's
-    # cadence-measurement instrumentation also retired with the loop;
-    # the WS waiter logs `time.monotonic()` elapsed via its own debug
-    # line at ``ws_waiters._ws_wait_for_condition``.
+    # Upper bound of the discovery wait, the 6s PR #1384 tuned; it normally
+    # resolves in <1s, because ``state_changed`` fires as soon as Core has the
+    # new entity.
     POLL_BUDGET_S: float = 6.0
 
-    async def _poll_for_automation_entity(self, unique_id: str) -> str | None:
-        """Discover the entity_id assigned to a newly created automation.
+    async def _poll_for_automation_entity(self, unique_id: str) -> dict[str, Any]:
+        """What the wait for a newly stored automation's entity found, as fields
+        of the write's result: its ``entity_id``; or none, with
+        ``entity_not_verified``, and ``entity_check_error`` when the wait got no
+        answer. It never raises for that: the automation is stored.
 
-        Delegates to ``wait_for_automation_entity_by_unique_id`` which uses
-        a ``state_changed`` WebSocket subscription filtered on
-        ``new_state.attributes.id == unique_id`` and falls back to REST
-        polling of ``get_states()`` when the WebSocket is unavailable.
-        See #1152 / #1395 for context.
+        ``wait_for_automation_entity_by_unique_id`` watches ``state_changed``
+        events for ``new_state.attributes.id == unique_id``. See #1152 / #1395.
         """
         # Local import: ``ws_waiters`` imports from ``rest_client`` for
         # the typed-error classes, so a module-level import here would be
@@ -1455,20 +1350,15 @@ class HomeAssistantClient:
             )
         except HomeAssistantError as e:
             # Narrow catch: programming bugs (TypeError/KeyError/etc.) propagate.
-            # Mirrors test-side _POLLING_TRANSIENT_ERRORS in
-            # tests/src/e2e/utilities/wait_helpers.py and styleguide §
-            # "Exception Handling in Test Polling Loops".
             logger.warning(
                 f"Failed to discover entity_id for unique_id {unique_id}: {e}",
                 exc_info=True,
             )
-            return None
-
-        if entity_id is not None:
-            logger.debug(
-                f"Found actual entity_id for unique_id {unique_id}: {entity_id}"
-            )
-        return entity_id
+            return {"entity_not_verified": True, "entity_check_error": e}
+        if entity_id is None:
+            return {"entity_not_verified": True}
+        logger.debug(f"Found actual entity_id for unique_id {unique_id}: {entity_id}")
+        return {"entity_id": entity_id}
 
     async def delete_automation_config(self, identifier: str) -> dict[str, Any]:
         """
@@ -1697,21 +1587,21 @@ class HomeAssistantClient:
             "DELETE", f"/config/config_entries/subentries/flow/{flow_id}"
         )
 
-    async def list_config_subentries(self, entry_id: str) -> dict[str, Any]:
+    async def list_config_subentries(self, entry_id: str) -> list[dict[str, Any]]:
         """List subentries for a config entry."""
-        logger.debug("Listing config subentries for entry: %s", entry_id)
-        return await self.send_websocket_message(
+        rows: list[dict[str, Any]] = await self.run_ws_command(
             {"type": "config_entries/subentries/list", "entry_id": entry_id}
         )
+        return rows
 
     async def delete_config_subentry(
         self,
         entry_id: str,
         subentry_id: str,
-    ) -> dict[str, Any]:
+    ) -> None:
         """Delete a config subentry."""
         logger.debug("Deleting config subentry %s for entry %s", subentry_id, entry_id)
-        return await self.send_websocket_message(
+        await self.run_ws_command(
             {
                 "type": "config_entries/subentries/delete",
                 "entry_id": entry_id,
@@ -1739,7 +1629,7 @@ class HomeAssistantClient:
             entry's connection settings and credentials are not in it.
 
         Raises:
-            HomeAssistantAPIError: 404 if not found; Core's other errors
+            HomeAssistantAPIError: with status 404 only when it is not found.
         """
         from .config_entry_read import read_config_entry
 
@@ -1765,161 +1655,29 @@ class HomeAssistantClient:
         logger.debug(f"Deleting config entry: {entry_id}")
         return await self._request("DELETE", f"/config/config_entries/entry/{entry_id}")
 
-    async def send_websocket_message(
+    async def run_ws_command(
         self,
         message: dict[str, Any],
         *,
         expected_error_codes: frozenset[str] = frozenset(),
         listen: float | None = None,
-    ) -> dict[str, Any]:
-        """Send message via WebSocket and wait for response.
+    ) -> Any:
+        """Send a WebSocket command and return the ``result`` Core answers with.
 
-        A Home Assistant error whose code is in ``expected_error_codes`` is an
-        answer the caller handles, so it is logged at debug, not error. With
-        ``listen`` the command's events are collected and its id is released
-        (``send_command_collecting``).
+        Core's refusal raises ``HomeAssistantCommandError`` with its code;
+        see ``ws_command.send_ws_command``, also for ``listen``.
         """
-        from .websocket_client import get_websocket_client
+        return await send_ws_command(
+            self, message, expected_error_codes=expected_error_codes, listen=listen
+        )
 
-        try:
-            # Per-client WebSocket keyed to this client's credentials (base_url +
-            # token), so OAuth mode uses the token's real HA credentials, not the
-            # global sentinel settings; verify_ssl is in the key so a
-            # verify_ssl=False client never shares a default-verification one.
-            ws_client = await get_websocket_client(
-                url=self.base_url, token=self.token, verify_ssl=self.verify_ssl
-            )
-        except Exception as e:
-            # No usable connection, whatever was raised (an auth failure, the
-            # pool-lock guard's bare ``Exception``): nothing was sent.
-            logger.error(f"WebSocket transport failed ({message.get('type')}): {e}")
-            raise HomeAssistantCommandNotSent(str(e)) from e
-
-        # A command is sent once: once it went out, Home Assistant may have run
-        # it, so no failure below is retried.
-        try:
-            # render_template is a subscription; see _handle_render_template.
-            if message.get("type") == "render_template":
-                return await self._handle_render_template(ws_client, message)
-            fields = message.copy()
-            collect = partial(ws_client.send_command_collecting, listen=listen or 0)
-            send = ws_client.send_command if listen is None else collect
-            result: dict[str, Any] = await send(fields.pop("type"), **fields)
-            return result
-        except _NO_ANSWER_ERRORS as e:
-            # One error channel for "no answer came back" (#1947): the caller
-            # decides the policy. A raw close during send can carry the same
-            # size error as a close observed by the socket reader.
-            logger.error(f"WebSocket transport failed ({message.get('type')}): {e}")
-            if isinstance(e, HomeAssistantConnectionError):
-                # Re-raised unchanged so subtypes and the traceback survive.
-                raise
-            raise websocket_close_error_type(e)(str(e)) from e
-        except Exception as e:  # noqa: BLE001  # an answer or local bug is an envelope
-            # Home Assistant's own answer (or a proxy's), or a local bug.
-            error_str = str(e)
-            code = getattr(e, "code", None)
-            # Name the command in the log line: a bare "Command failed:
-            # Unknown command." is undiagnosable from a user's log
-            # (issue #1889 took a live reproduction to attribute).
-            logger.log(
-                logging.DEBUG if code in expected_error_codes else logging.ERROR,
-                f"WebSocket message failed ({message.get('type')}): {e}",
-            )
-            # Preserve HA's structured error code (e.g. ``not_found``) so callers
-            # can distinguish HA's authoritative verdict from a transient failure
-            # instead of only seeing the stringified message.
-            fields = (
-                e.refusal_fields()
-                if isinstance(e, HomeAssistantCommandError)
-                else {"error_code": code}
-            )
-            return {"success": False, "error": error_str, **fields}
-
-    async def _handle_render_template(
-        self, ws_client: Any, message: dict[str, Any]
+    async def collect_ws_command(
+        self, message: dict[str, Any], listen: float
     ) -> dict[str, Any]:
-        """Render a template, keeping the errors and warnings HA reports.
-
-        ``render_template`` opens a subscription. With ``report_errors`` HA sends
-        each template error or warning as an ``{"error", "level"}`` event,
-        possibly before the result frame (#2522). The first ERROR event or
-        ``{"result", "listeners"}`` event is the render's verdict; WARNING
-        events seen before it are returned in ``warnings`` whatever the
-        outcome. Without ``report_errors`` HA only logs a failed render and
-        never sends a verdict, so the wait runs out (``no_verdict``). The
-        subscription is released in every case, or HA keeps re-rendering the
-        template on every relevant state change for the life of the socket.
-        """
-        template = message.get("template")
-        template_timeout = message.get("timeout", 3)
-        report_errors = message.get("report_errors", True)
-        params: dict[str, Any] = {
-            "template": template,
-            "timeout": template_timeout,
-            "report_errors": report_errors,
-        }
-        if message.get("strict"):
-            params["strict"] = True
-        if message.get("variables") is not None:
-            params["variables"] = message["variables"]
-
-        try:
-            sub_id, queue = await ws_client.subscribe_command(
-                "render_template",
-                wait_timeout=template_timeout + RENDER_VERDICT_GRACE_S,
-                **params,
-            )
-        except HomeAssistantCommandError as e:
-            # A rejection of the command itself: the render exceeded its
-            # timeout, or the template/variables failed HA's schema.
-            return {
-                "success": False,
-                "error": str(e).removeprefix(
-                    "subscribe_command('render_template') failed: "
-                ),
-                **e.refusal_fields(),
-                "template": template,
-            }
-        except TimeoutError:
-            # Template-level, not transport-level: the wait budget here is the
-            # caller's own ``timeout`` (default 3s) plus ``RENDER_VERDICT_GRACE_S``, and a
-            # template that is merely slow to render leaves the socket healthy.
-            # Deliberately NOT treated as a dead transport, unlike the 30s
-            # round-trip ``HomeAssistantCommandTimeout`` in ``send_command``.
-            return {
-                "success": False,
-                "error": "Event timeout - template result not received",
-                "no_verdict": True,
-                "template": template,
-            }
-        except Exception as e:
-            if isinstance(e, _NO_ANSWER_ERRORS):
-                # Let the caller's classification decide. Returning an envelope
-                # here would route a transport death around the fail-loud policy
-                # in ``send_websocket_message`` — the very swallow this branch
-                # used to hide (#1947).
-                raise
-            # Neither Home Assistant's answer nor a dead transport: a fault on
-            # this side. Flagged so the tool does not present it as an error
-            # in the caller's template.
-            logger.exception("render_template failed on the client side")
-            return {
-                "success": False,
-                "error": str(e),
-                "client_error": True,
-                "template": template,
-            }
-
-        try:
-            return await _read_render_verdict(
-                queue,
-                template,
-                template_timeout + RENDER_VERDICT_GRACE_S,
-                report_errors,
-            )
-        finally:
-            await ws_client.release_subscription(sub_id)
+        """Core's ``result`` beside the ``events`` of ``listen`` seconds; see
+        ``ws_command.send_ws_command``."""
+        collected: dict[str, Any] = await self.run_ws_command(message, listen=listen)
+        return collected
 
     async def _resolve_script_id(self, identifier: str) -> str:
         """Resolve a script identifier to its storage key.
@@ -2089,20 +1847,20 @@ class HomeAssistantClient:
         bare_id = identifier.removeprefix(f"{domain}.")
         entity_id = f"{domain}.{bare_id}"
         answers = frozenset({"not_found", "invalid_format"})
-        result = await self.send_websocket_message(
-            {"type": "config/entity_registry/get", "entity_id": entity_id},
-            expected_error_codes=answers,
-        )
-        if result.get("success") is not False:
-            entry: dict[str, Any] = result.get("result") or {}
-            return entry
-        if result.get("error_code") in answers or (
-            identifier == bare_id and await self._config_exists(domain, bare_id)
-        ):
-            return None
-        raise HomeAssistantCommandError.from_reply(
-            result, f"Could not look up {entity_id}: {result.get('error')}"
-        )
+        try:
+            entry: dict[str, Any] | None = await self.run_ws_command(
+                {"type": "config/entity_registry/get", "entity_id": entity_id},
+                expected_error_codes=answers,
+            )
+        except HomeAssistantCommandError as refusal:
+            if refusal.code in answers or (
+                identifier == bare_id and await self._config_exists(domain, bare_id)
+            ):
+                return None
+            raise refusal.reworded(
+                f"Could not look up {entity_id}: {refusal}"
+            ) from refusal
+        return entry or {}
 
     @staticmethod
     def path_segment(value: str) -> str:

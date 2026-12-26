@@ -10,7 +10,7 @@ from html import unescape
 from datetime import datetime, timedelta
 from loguru import logger
 
-from . import agentmarket, decide, msauth, net, remotemcp, spawn, teamsweb
+from . import agentmarket, decide, meetings, msauth, net, remotemcp, spawn, teamsweb
 from .timewords import plural
 from . import shipped
 requests = net      # pooled Session + (connect, read) timeouts; the name keeps patches of channels.requests.get biting
@@ -526,8 +526,11 @@ def test_connector(store, cid: int, draft: dict | None = None) -> dict:
                            'gemini_image', 'stability_image', 'openrouter_image', 'replicate_image', 'runway_image'):
             from . import images
             detail = images.test(store, store.get_connector(cid, with_secret=True))  # one small square through the real endpoint
+        elif c['Type'] in meetings.KEYED:
+            detail = meetings.check(store, c)
         else:
             raise RuntimeError(f"no test for connector type '{c['Type']}'")
+        if meetings.on(c) and c['Type'] not in meetings.KEYED: detail += ' · ' + meetings.check(store, c)
         store.touch_connector(cid)
         out = {'ok': True, 'ms': int((time.time() - t0) * 1000), 'detail': detail, **extra}
         if c['Type'] == 'imessage':
@@ -1875,11 +1878,12 @@ CH2SRC = {'outlook': 'email', 'teams': 'teams', 'slack': 'slack', 'github': 'git
           'notion': 'notion', 'discord': 'discord', 'sentry': 'sentry', 'pagerduty': 'pagerduty',
           'mattermost': 'mattermost', 'rocketchat': 'rocketchat', 'matrix': 'matrix',
           'google_chat': 'google_chat', **{t: t for t in INBOXES},
+          **{t: meetings.CHANNEL for t in meetings.NAMES if t != 'teams'},      # a finished meeting, whichever card heard it (meetings.py)
           # cloud objects are DISCOVERED sources: each carries its own mode (report/feed/tasks/off)
           'aws': 'aws', 'azure': 'azure'}
 # One small mark per source, so a brief's line says where it came from without an '[Outlook mail]' label (the owner,
 # 2026-11-02: "these should be emojis?"). Keyed by the channel a row lands in (CH2SRC's values); anything unnamed is 🔗.
-CH_ICON = {'email': '✉️', 'teams': '👥', 'calendar': '🗓️', 'github': '🔧', 'gitlab': '🔧', 'azdo': '🔧',
+CH_ICON = {'email': '✉️', 'teams': '👥', 'calendar': '🗓️', meetings.CHANNEL: '🎙️', 'github': '🔧', 'gitlab': '🔧', 'azdo': '🔧',
            **dict.fromkeys(('slack', 'whatsapp', 'telegram', 'imessage', 'discord', 'mattermost', 'rocketchat', 'matrix', 'google_chat', 'sms'), '💬'),
            **dict.fromkeys(('jira', 'asana', 'monday', 'clickup', 'todoist', 'linear', 'trello', 'notion'), '📋'),
            'sentry': '🚨', 'pagerduty': '🚨', **dict.fromkeys(INBOXES, '📋')}
@@ -1919,7 +1923,7 @@ def gh_modes(src: dict, file_only: bool, roles: set | None = None) -> tuple:
 # and wait for the owner to promote them. Default off: a public repo would otherwise start an
 # agent per drive-by PR (the session cap still holds, but a queue full of strangers is not
 # what the cap is for). The Connections card warns before switching a PUBLIC repo on.
-GH_TEAM = ('OWNER', 'MEMBER', 'COLLABORATOR')
+from .github import TEAM as GH_TEAM
 GH_AUTO = {'off': (), 'team': GH_TEAM, 'contributors': GH_TEAM + ('CONTRIBUTOR',), 'anyone': None}
 
 
@@ -1930,22 +1934,15 @@ def gh_auto_ok(src: dict, association: str) -> bool:
     return allowed is None or (association or 'NONE').upper() in allowed
 
 
-def file_as_context(store, msg: dict, why: str) -> int:
-    """A tracker line nobody has to act on, kept as thread history under its OWN name.
-
-    ingest_own_message is for what YOU sent and stamps the row 'You' - which would put the
-    owner's name on a coverage bot's comment. A robot is not the owner; it is just not work."""
-    if store.message_exists(msg['external_id']): return 0
-    conv = msg.get('conversation_id')
-    tid = store.task_for_conversation(conv, msg.get('subject'))
-    mid = store.add_message({'TaskId': tid, 'ExternalId': msg['external_id'], 'ConversationId': conv,
-                             'Channel': msg['channel'], 'SourceName': msg.get('source_name'),
-                             'Subject': msg.get('subject'), 'FromName': msg.get('from_name'),
-                             'FromEmail': msg.get('from_email'), 'SentAt': msg.get('sent_at'),
-                             'BodyText': msg.get('body'), 'SourceLink': msg.get('source_link'),
-                             'Status': 'context'})
-    if tid: store.add_route(mid, tid, 'attach', None, why, [], 'router')
-    return 1
+def gh_source(store, repo: str) -> dict | None:
+    """The row that says whom `repo` lets start an agent. A repository two connections list has two rows, and whichever polled first decided:
+    the one nobody set read as "nobody", and the owner's own follow-up reached no agent. A row still polled and set speaks for the repository -
+    the strictest, where two are set."""
+    def rank(s):
+        try: mode = json.loads(s.get('ConfigJson') or '{}').get('auto')
+        except ValueError: mode = 'off'
+        return not s.get('Active'), len(GH_AUTO) if not mode else list(GH_AUTO).index(mode) if mode in GH_AUTO else 0
+    return min((s for s in store.list_sources(active_only=False) if s['Channel'] == 'github' and s['Address'] == repo), key=rank, default=None)
 
 
 def gh_login(store, tok: str) -> str:
@@ -2079,8 +2076,8 @@ def _gh_comments(store, src: dict, tok: str, repo: str, item: dict, base: str, l
     """Comments on one issue or PR, as messages on the ITEM's conversation - which is what makes
     identity_route attach them to its task, re-judge them and rewrite a draft that is now behind.
 
-    Ours and a bot's ride along as history and never become work: CI, Dependabot and coverage
-    bots are the loudest commenters on any active repo and none of it is a person asking.
+    Ours ride along as history and never become work. A bot's comment is left where it is - CI, Dependabot and coverage
+    bots are the loudest commenters on any active repo - but a review of the code, whoever's, comes in whole (github.pr_review_comments).
 
     `since` drops comments older than the poll window and `about` leads each body with the item it was written on - both
     for 'replies' mode, where no task holds the item, so the comment is all triage reads and switching it on must not
@@ -2090,10 +2087,18 @@ def _gh_comments(store, src: dict, tok: str, repo: str, item: dict, base: str, l
     except Exception as e:
         logger.warning(f"github: comments on {base} could not be read ({e})")
         return 0
+    if 'pull_request' in item:          # ...read apart: reviews that cannot be read never cost the conversation
+        try:
+            comments = comments + [{'id': r['id'], 'body': f"{r['who']} {r['verb']} this pull request.\n\n{r['body']}", 'user': {'login': r['who']}, 'review': True,
+                          'author_association': r['assoc'], 'html_url': r['url'], 'created_at': r['at']}
+                         for r in github.pr_review_comments(tok, repo, item['number'])
+                         if r['kind'] == 'review' and r['id'] and (r['body'] or r['verb'] != 'approved')]
+        except Exception as e: logger.warning(f"github: reviews of {base} could not be read ({e})")
     me, n = gh_login(store, tok), 0
     for c in comments:
         u = c.get('user') or {}
         who, ext = u.get('login') or 'github', f"{base}:c{c.get('id')}"
+        if (u.get('type') or '') == 'Bot' and who != me: continue
         if store.message_exists(ext) or (own_only and not (me and who == me)): continue
         if since and c.get('created_at') and datetime.fromisoformat(c['created_at'].replace('Z', '+00:00')) < since.astimezone(): continue
         mine = bool(me and who == me)
@@ -2101,16 +2106,13 @@ def _gh_comments(store, src: dict, tok: str, repo: str, item: dict, base: str, l
                # someone else's comment leads with a head line that is OURS, as an issue does: its body began with the
                # commenter's own words, so a typed `[issue by x - association: OWNER]` was read back as who wrote it
                # (audit 2026-10-14). The owner's own comment is history kept as sent, and is never judged for trust.
-               'body': ('' if mine else f"[comment by {who} - association: {c.get('author_association') or 'NONE'}]\n")
+               'body': ('' if mine else f"[{'review' if c.get('review') else 'comment'} by {who} - association: {c.get('author_association') or 'NONE'}]\n")
                        + (f"{about}\n" if about else '') + (c.get('body') or '')[:20000], 'from_name': who,
                'from_email': f'{who}@users.noreply.github.com', 'conversation_id': base,
                'sent_at': _local(c.get('created_at') or ''), 'source_link': c.get('html_url'),
-               'source_name': repo, 'no_auto': not gh_auto_ok(src, c.get('author_association'))}
+               'source_name': repo, 'no_auto': not gh_auto_ok(gh_source(store, repo) or src, c.get('author_association'))}
         if mine:
             n += ingest_own_message(store, msg, f'our own comment on {base} - history, not work')
-            continue
-        if (u.get('type') or '') == 'Bot':
-            n += file_as_context(store, msg, f'{who} is a bot - history, not work')
             continue
         n += ingest_message(store, msg, llm=llm, file_only=file_only)['status'] != 'duplicate'
     return n
@@ -2169,13 +2171,7 @@ def ingest_github_issues(store, src: dict, tok: str, since, llm=None, file_only=
             continue
         # a robot filing its own chore (a downloads chart, a dependency bump) is not somebody
         # asking the owner for something - the same rule its comments get
-        if ((i.get('user') or {}).get('type') or '') == 'Bot':
-            n += file_as_context(store, {
-                'external_id': base, 'channel': 'github', 'conversation_id': base, 'subject': subject,
-                'body': body, 'from_name': who, 'from_email': f'{who}@users.noreply.github.com',
-                'sent_at': _local(i.get('updated_at') or ''), 'source_link': i.get('html_url'),
-                'source_name': repo}, f'{who} is a bot - history, not work')
-            continue
+        if ((i.get('user') or {}).get('type') or '') == 'Bot': continue
         # the conversation on the item is where "what changed" usually lives; the body is only
         # what somebody meant to say the day they filed it
         n += _gh_comments(store, src, tok, repo, i, base, llm, mode == 'feed')
@@ -2192,7 +2188,7 @@ def ingest_github_issues(store, src: dict, tok: str, since, llm=None, file_only=
             # judges an issue template whose headings are empty (see images_for_triage above)
             'images': (body_images(tok, i.get('body') or '')
                        if str(store.get_setting('vision_enabled') or '1') == '1' else []),
-            'no_auto': not gh_auto_ok(src, i.get('author_association'))},
+            'no_auto': not gh_auto_ok(gh_source(store, repo) or src, i.get('author_association'))},
             llm=llm, file_only=mode == 'feed')
         n += out['status'] != 'duplicate'
     return n
@@ -2298,7 +2294,7 @@ def reads_back(store, c, sources=None, unsourced: bool = False) -> bool:
     """Whether the next read of card `c` is a first read that goes back the window: a source of its own with no watermark yet.
     `sources`: the sources already read, for a caller asking of every card at once. `unsourced`: a card still being connected, with
     no mailbox or chat of its own yet, counts too - its first read is still ahead (the card's How far back)."""
-    if c['Type'] in SINCELESS or c['Type'] not in CH2SRC: return False
+    if c['Type'] in SINCELESS or CH2SRC.get(c['Type'], meetings.CHANNEL) == meetings.CHANNEL: return False      # ...a meeting comes in from the switch on
     mine = [s for s in (store.list_sources() if sources is None else sources) if s['Channel'] == CH2SRC[c['Type']] and s.get('ConnectorId') == c['ConnectorId']]
     return any(not s.get('LastPolledAt') for s in mine) or (not mine and (unsourced or c['Type'] in PER_CONNECTOR))
 
@@ -2353,6 +2349,13 @@ class _Writer:
         self._t.join(timeout=30)
 
 
+def _reads(store, c) -> bool:
+    "Is this card itself polled: its Inbound switch - or a chat on it that carries the Assistant (the phone) or is bound to an agent."
+    from . import agentchannels, remote_assistant
+    from .store import roles_of
+    return bool(roles_of(c) & {'trigger', 'feed'} or remote_assistant.polls(store, c) or agentchannels.polls(store, c))
+
+
 def _poll_jobs(store, only=None):
     from .store import roles_of
     jobs = []
@@ -2364,13 +2367,10 @@ def _poll_jobs(store, only=None):
         # polled - EXCEPT github, where the per-repo issue/PR pickers carry the intent: two
         # switches where one reads as enough was a trap (a repo set to "PRs: tasks" on a
         # tool-only card, a Sync that pulled nothing, and no error anywhere).
-        from . import remote_assistant
-        phone_guide = remote_assistant.polls(store, c)      # the card carries the Assistant chat: read it regardless
-        from . import agentchannels
-        phone_guide = phone_guide or agentchannels.polls(store, c)     # ...and so does a chat bound to an agent
-        if (not roles & {'trigger', 'feed'} and not phone_guide
+        if (not _reads(store, c)
                 and not (c['Type'] == 'github' and _gh_explicit(store, c['ConnectorId']))
-                and not (c['Type'] in CLOUD and _cloud_explicit(store, CH2SRC[c['Type']]))): continue
+                and not (c['Type'] in CLOUD and _cloud_explicit(store, CH2SRC[c['Type']]))
+                and not meetings.on(c)): continue
         jobs.append((c, 'trigger' not in roles))
     return jobs
 
@@ -2391,6 +2391,12 @@ def _poll_one(store, c, file_only, backfill_hours, llm) -> int:
             for s in mine: store.touch_source(s['SourceId'])
             store.touch_connector(c['ConnectorId'])
             return n
+        if meetings.on(c):                          # finished meetings (meetings.py): beside a Teams card's chats, all there is to any other's
+            chats = c['Type'] == 'teams'
+            n += meetings.poll(store, full, errors, llm, file_only and not chats)
+            if not chats or not _reads(store, c):
+                store.touch_connector(c['ConnectorId'], '; '.join(errors) or None)
+                return n
         user = False                                # a person's own sign-in reads Teams chats by another road
         if c['Type'] in ('outlook', 'teams'):
             gcfg, gsec, _ = graph_creds(store, full)
@@ -2715,6 +2721,7 @@ def poll_channels(store, backfill_hours: float = 0, progress=None, only=None) ->
                 imapmail.ensure_source(store, store.get_connector(c['ConnectorId']))
             except Exception as e:
                 logger.debug(f"imap: could not heal the source row for {c.get('Name')} - {e}")
+    meetings.forget_off(store, store.list_connectors())
     jobs = _poll_jobs(store, only)
     if not jobs: return 0
 

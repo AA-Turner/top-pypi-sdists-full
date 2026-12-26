@@ -12,25 +12,21 @@ from types import ModuleType
 import pytest
 
 from shipmill.autonomy import Hold
-from shipmill.catch_up import CatchUp, How
-from shipmill.catch_up import catch_up as fast_forward
-from shipmill.gate import (
-    Action,
-    Decision,
-    Prechecker,
-    StateRead,
-    gate,
-    head_config,
-    trusted_sandbox,
-    watch_command,
-)
-from shipmill.gitrepo import Git
+from shipmill.domain.gate.gate_records import CatchUp, How
+from shipmill.gate import Action, Decision, Prechecker
+from shipmill.host.gate_checkout import GitCheckout
+from shipmill.host.git import Git
+from shipmill.host.landing_config import head_config
+from shipmill.host.session_sandbox import trusted_sandbox
+from shipmill.ops.checkout import catch_up as fast_forward
+from shipmill.reconcile.state_read import StateRead, watch_words
 
 from .test_gate import ISSUES, FakeClaude, cfg, host, on_hold
 from .test_gate_catch_up import GATE, REPO, Repo, no_prune
 from .test_gate_catch_up import repo as repo  # the fixture, used by the tests below
 from .test_gate_precheck import Forge
 from .test_ship_watch import ws as ws  # the fixture, used by the tests below
+from .tick_cases import gate
 
 NOW = dt.datetime(2026, 12, 9, 10, 0, tzinfo=dt.UTC)
 CONFIG = ".github/shipmill.toml"
@@ -161,15 +157,15 @@ def test_2502_the_sweeps_git_reads_run_one_ls_remote_and_one_fetch(repo: Repo) -
     assert git.landing_branch() == "main"
     assert head_config(git)["agents"] == {"prompt": "/t"}
     trusted_sandbox(git)
-    assert fast_forward(git, dry_run=False) == CatchUp("main", 0)
+    assert fast_forward(GitCheckout(git), dry_run=False) == CatchUp("main", 0)
     assert (git.count("ls-remote"), git.count("fetch"), git.config_reads()) == (1, 1, 1)
 
 
 def test_2502_the_walk_passes_the_branch_it_fetched_and_no_snapshot_flag_names_it() -> None:
     read = StateRead(bot_login="b[bot]", fetched="main")
-    assert watch_command(REPO, Path("w"), read, tier=6)[-2:] == ["--fetched", "main"]
+    assert watch_words(REPO, Path("w"), read, tier=6)[-2:] == ["--fetched", "main"]
     assert "--fetched" not in read.flags()
-    assert "--fetched" not in watch_command(REPO, Path("w"), StateRead(), tier=6)
+    assert "--fetched" not in watch_words(REPO, Path("w"), StateRead(), tier=6)
 
 
 def test_2502_watch_state_fetches_no_branch_the_gate_fetched(ws: ModuleType, tmp_path: Path) -> None:

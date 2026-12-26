@@ -109,6 +109,7 @@ class TerminalMixin:
         # Behind the open's snapshot writes too: an interrupted close may get here before
         # `_close_finalize` settled them, so shut that gate now, without waiting (plan O3).
         self._settle_open_snapshot(time.monotonic())
+        self._sent_close = (ended_at, summary, is_end_named)
         block = {**(accounting or {}), **close_facts(ended_at, self.session_id, pending_count if deferred else None)}
         body: dict[str, Any] = {
             "status": status,

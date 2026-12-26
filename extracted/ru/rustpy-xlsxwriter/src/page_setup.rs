@@ -9,11 +9,12 @@
 //! misspelled one silently doing nothing is never what was wanted.
 
 use pyo3::prelude::*;
-use pyo3::types::{PyAnyMethods, PyDict};
+use pyo3::types::{PyAnyMethods, PyDict, PyList, PyTuple};
 use rust_xlsxwriter::Worksheet;
 
-use crate::options::{extract_as, value_err};
-use crate::worksheet::xlsx_err;
+use crate::errors::xlsx_err;
+use crate::errors::{LAST_COL, LAST_ROW};
+use crate::options::{extract_as, num_as, value_err};
 
 /// Excel's own defaults, in inches, used for any margin left unset.
 const DEFAULT_MARGINS: [f64; 6] = [0.7, 0.7, 0.75, 0.75, 0.3, 0.3];
@@ -56,11 +57,22 @@ pub struct PageSetup {
     footer: Option<String>,
 }
 
+/// A list (from JSON, say) as the tuple the fixed-size options extract to.
+fn tupled<'py>(value: &Bound<'py, PyAny>) -> PyResult<Bound<'py, PyAny>> {
+    if value.is_instance_of::<PyList>() {
+        Ok(PyTuple::new(value.py(), value.try_iter()?.collect::<PyResult<Vec<_>>>()?)?.into_any())
+    } else {
+        Ok(value.clone())
+    }
+}
+
 /// A span given either as one index (`0`) or as a pair (`(0, 2)`).
 fn span<T>(value: &Bound<'_, PyAny>, key: &str) -> PyResult<(T, T)>
 where
     T: for<'a, 'p> FromPyObject<'a, 'p> + Copy,
 {
+    num_as::<Bound<'_, PyAny>>(value, key, "page_setup")?;
+    let value = &tupled(value)?;
     if let Ok(pair) = value.extract::<(T, T)>() {
         return Ok(pair);
     }
@@ -79,19 +91,11 @@ fn margins(value: &Bound<'_, PyAny>) -> PyResult<[f64; 6]> {
                 .to_string(),
         )
     })?;
-    for key in map.keys().iter() {
-        let name = crate::options::key_str(&key, "page_setup['margins']")?;
-        if !MARGIN_KEYS.contains(&name.as_str()) {
-            return Err(value_err(format!(
-                "page_setup: unknown margin '{name}' (expected one of {})",
-                MARGIN_KEYS.join(", ")
-            )));
-        }
-    }
+    crate::options::reject_unknown_keys(map, "page_setup['margins']", &MARGIN_KEYS)?;
     let mut out = DEFAULT_MARGINS;
     for (i, name) in MARGIN_KEYS.iter().enumerate() {
         if let Some(v) = map.get_item(name)? {
-            out[i] = extract_as(&v, &format!("margins.{name}"), "page_setup")?;
+            out[i] = num_as(&v, &format!("margins.{name}"), "page_setup")?;
         }
     }
     Ok(out)
@@ -112,6 +116,20 @@ fn check_span(key: &str, what: &str, first: u32, last: u32, max: u32) -> PyResul
     Ok(())
 }
 
+/// Whether a header or footer holds the `&G` / `&[Picture]` image code,
+/// `&&` being a literal ampersand.
+fn has_picture(text: &str) -> bool {
+    let mut rest = text;
+    while let Some(i) = rest.find('&') {
+        rest = &rest[i + 1..];
+        if rest.starts_with('G') || rest.starts_with("[Picture]") {
+            return true;
+        }
+        rest = rest.strip_prefix('&').unwrap_or(rest);
+    }
+    false
+}
+
 impl PageSetup {
     pub fn from_py(spec: Option<&Bound<'_, PyAny>>) -> PyResult<Self> {
         let mut setup = PageSetup::default();
@@ -126,10 +144,11 @@ impl PageSetup {
             let name = crate::options::key_str(&key, "page_setup")?;
             match name.as_str() {
                 "landscape" => setup.landscape = Some(extract_as(&value, &name, "page_setup")?),
-                "paper_size" => setup.paper_size = Some(extract_as(&value, &name, "page_setup")?),
+                "paper_size" => setup.paper_size = Some(num_as(&value, &name, "page_setup")?),
                 "margins" => setup.margins = Some(margins(&value)?),
                 "print_area" => {
-                    setup.print_area = Some(value.extract().map_err(|_| {
+                    num_as::<Bound<'_, PyAny>>(&value, &name, "page_setup")?;
+                    setup.print_area = Some(tupled(&value)?.extract().map_err(|_| {
                         value_err(
                             "page_setup: 'print_area' must be \
                          (first_row, first_col, last_row, last_col)"
@@ -140,7 +159,8 @@ impl PageSetup {
                 "repeat_rows" => setup.repeat_rows = Some(span(&value, "repeat_rows")?),
                 "repeat_columns" => setup.repeat_columns = Some(span(&value, "repeat_columns")?),
                 "fit_to_pages" => {
-                    setup.fit_to_pages = Some(value.extract().map_err(|_| {
+                    num_as::<Bound<'_, PyAny>>(&value, &name, "page_setup")?;
+                    setup.fit_to_pages = Some(tupled(&value)?.extract().map_err(|_| {
                         value_err(
                             "page_setup: 'fit_to_pages' must be (width, height); \
                          0 lets that dimension run to as many pages as it needs"
@@ -148,7 +168,7 @@ impl PageSetup {
                         )
                     })?)
                 }
-                "scale" => setup.scale = Some(extract_as(&value, &name, "page_setup")?),
+                "scale" => setup.scale = Some(num_as(&value, &name, "page_setup")?),
                 "center_horizontally" => {
                     setup.center_horizontally = Some(extract_as(&value, &name, "page_setup")?)
                 }
@@ -162,7 +182,7 @@ impl PageSetup {
                     setup.print_headings = Some(extract_as(&value, &name, "page_setup")?)
                 }
                 "first_page_number" => {
-                    setup.first_page_number = Some(extract_as(&value, &name, "page_setup")?)
+                    setup.first_page_number = Some(num_as(&value, &name, "page_setup")?)
                 }
                 "header" => setup.header = Some(extract_as(&value, &name, "page_setup")?),
                 "footer" => setup.footer = Some(extract_as(&value, &name, "page_setup")?),
@@ -194,8 +214,19 @@ impl PageSetup {
                 "page_setup: 'scale' must be 10 to 400 (percent), not {s}"
             )));
         }
+        if self.first_page_number == Some(0) {
+            return Err(value_err(
+                "page_setup: 'first_page_number' must be 1 or more".to_string(),
+            ));
+        }
         for (key, text) in [("header", &self.header), ("footer", &self.footer)] {
             let Some(text) = text else { continue };
+            if has_picture(text) {
+                return Err(value_err(format!(
+                    "page_setup: '{key}' has a picture code (&G or &[Picture]), but there is \
+                     no option to supply the image"
+                )));
+            }
             // Excel's limit counts the codes the `&[Page]` style names stand
             // for, in UTF-16 units, as the crate does.
             let expanded = [
@@ -228,10 +259,15 @@ impl PageSetup {
                 )));
             }
         }
-        let rows =
-            |key: &str, first: u32, last: u32| check_span(key, "row", first, last, 1_048_575);
+        let rows = |key: &str, first: u32, last: u32| check_span(key, "row", first, last, LAST_ROW);
         let cols = |key: &str, first: u16, last: u16| {
-            check_span(key, "column", u32::from(first), u32::from(last), 16_383)
+            check_span(
+                key,
+                "column",
+                u32::from(first),
+                u32::from(last),
+                LAST_COL as u32,
+            )
         };
         if let Some((r1, c1, r2, c2)) = self.print_area {
             rows("print_area", r1, r2)?;

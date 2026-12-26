@@ -6,11 +6,13 @@ from __future__ import annotations
 import os
 import time
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any
 
 from ....generated.held_outputs import HELD_PREFIX, SWEEP_FEATURE, SWEEP_PREFIX, OutputSweep
 from ...delivery.outbox.held.sweep_over import SWEEP_OVER_TAG
 from ...held_files import mask_path
+from ..logs.handover import ENDED_SUFFIX
 
 #: `meta` of an output whose bytes the sweep did not read: which version of the file it is (`make_file_version`), so a
 #: recovery neither sends it twice nor takes an older file of the same size for it.
@@ -20,6 +22,8 @@ VERSION_META_KEY = "file_version"
 SAID_FROM_FILES = 50
 SAID_FROM_BYTES = 50_000_000
 SAID_AFTER_SECONDS = 1.0
+#: In a window's record: the run was told that its outputs are not all stored.
+PENDING_SAID_KEY = "is_pending_said"
 #: The most a close waits to learn whether the server knows these rows. Its client has almost always asked already.
 _ASK_SECONDS = 1.0
 
@@ -40,15 +44,25 @@ class KnownFiles:
     captured: set[tuple[str, str]] = field(default_factory=set)
     #: (artifact name, `make_file_version`) of captured outputs whose bytes were not read here: sent in parts, or a pointer.
     versions: set[tuple] = field(default_factory=set)
+    #: (name, bytes printed) of logs in this outbox: a pod that took the run over queues one of the same name. The server
+    #: lists none (`recovery._is_log_stored` asks for one).
+    logs: set[tuple[str, int | None]] = field(default_factory=set)
     #: Captured outputs that went up though they looked like they hold a key: masked name to why (`meta.kept`).
     kept: dict[str, str] = field(default_factory=dict)
 
     def has(self, name: str, full: str, digest: str) -> bool:
         return (name, digest) in self.captured or digest in self.stored or digest in self.queued.get(full, ())
 
+    def has_queued(self, rel: str, key: str, stats: list) -> bool:
+        """The file of one line of the ledger, as it was then: its bytes need not be here to say so."""
+        name = OUTPUT_PREFIX + rel
+        return (name, key) in self.captured or (name, make_file_version(*stats)) in self.versions
+
     def note_op(self, op: dict) -> None:
         """One op of the run in the outbox."""
         upload, body = op.get("upload") or {}, op.get("body")
+        if (upload.get("meta") or {}).get("capture") == CAPTURE_LOG:
+            self.logs.add((upload["name"], upload["meta"].get("total_bytes")))
         if (upload.get("meta") or {}).get("capture") == CAPTURE_OUTPUTS:
             self._note_captured(upload["name"], upload.get("blob"), upload["meta"])
         elif upload.get("src_path"):
@@ -136,7 +150,13 @@ class SweepRowsMixin:
             is_over=True, kept=self._kept, missing=tuple(self._missing), missing_count=len(self._missing),
             unlisted_because=self._unlisted_because,
         )  # fmt: skip
-        return self._queue_sweep_row(sweep, tag=SWEEP_OVER_TAG)
+        self._is_over_said = self._queue_sweep_row(sweep, tag=SWEEP_OVER_TAG)
+        return self._is_over_said
+
+    def _take_back_pending(self) -> None:
+        """Another machine took this job for dead and told the run that its outputs are not all stored."""
+        if not self._is_over_said and self._entry is not None and load_record(self._entry).get(PENDING_SAID_KEY):
+            self._has_left = not self._say_sweep_over()
 
     def _note_missing(self, paths: list[str]) -> None:
         """What a recovery could not send. Not while another process of the run works in the folder: it wrote them again,
@@ -153,6 +173,64 @@ class SweepRowsMixin:
             return False
 
 
+def _say_outputs_pending(
+    client: Any, entry: Path, record: dict, *, journal: Any = None, key: dict[str, str] | None = None
+) -> None:
+    """Before the run reads `crashed`: its outputs are not all stored, until the recovery says they are. Once for a
+    window. With no network, or no ``client``, it goes with the run's other writes, through ``journal`` or the outbox its
+    record names, which keeps ``key`` or the client's while it waits. One that lands after "all stored" changes nothing
+    (`fold_sweeps`)."""
+    if record.get(PENDING_SAID_KEY) or _is_offline_record(record) or not should_say_sweeps(client, journal):
+        return
+    plan = _load_plan(record)
+    sweep = OutputSweep(
+        entry.stem, host=record.get("host"), root=mask_path(str(record.get("root"))),
+        file_count=len(plan.files) if plan is not None else None,
+        is_held_open=_helper_alive(record) and not Path(str(entry) + ENDED_SUFFIX).exists(),
+    )  # fmt: skip
+    run_id = str(record["run_id"])
+    row = make_sweep_row(sweep)
+    try:
+        if client is None or not _is_sent(client, run_id, row):
+            journal = journal or _open_journal(client, record, key)
+            if journal is None or not entry.exists():  # over meanwhile, and the run says so
+                return
+            journal.append_http(
+                "POST", f"/v1/runs/{run_id}/artifacts", row, run_ref=run_id, blocking=False, should_wait_for_lock=True,
+            )  # fmt: skip
+        rewrite_record(entry, **{PENDING_SAID_KEY: True})
+    except Exception:  # noqa: BLE001 -- the report, or the recovery, matters more
+        pass
+
+
+def _is_sent(client: Any, run_id: str, row: dict) -> bool:
+    """False: it can still go later. Raises what the server refuses for good."""
+    from ...delivery.ops.classify import classify
+
+    try:
+        client.transport.post(f"/v1/runs/{run_id}/artifacts", row)
+        return True
+    except Exception as exc:
+        if classify(exc) == "permanent":
+            raise
+        return False
+
+
+def _open_journal(client: Any, record: dict, key: dict[str, str] | None) -> Any:
+    from ...delivery.journal.journal import Journal
+    from ...delivery.outbox.kept_key import KeptKey, keep_key_while_queued
+
+    folder = record.get("journal_dir")
+    if not folder or not os.path.isdir(folder):
+        return None
+    journal = Journal(folder, context=record.get("context") or {})
+    if client is not None:
+        keep_key_while_queued(journal, client.settings)
+    elif key and (kept := KeptKey.find(folder)) is not None:
+        journal.key_keeper = lambda: kept.save_if_missing(key)
+    return journal
+
+
 def should_say_sweeps(client: Any, journal: Any = None) -> bool:
     """Whether the run's server reads these rows. An older one only stores them, so no answer counts as a yes. An offline
     run's machine is never watched for them."""
@@ -167,4 +245,7 @@ def should_say_sweeps(client: Any, journal: Any = None) -> bool:
             return client.supports_feature(SWEEP_FEATURE) is not False
     except Exception:  # noqa: BLE001 -- not told in time
         return True
+from probe.sdk.capture.outputs.host_registry import _helper_alive, load_record, rewrite_record  # noqa: E402 -- pieces need each other; the front door loads this one first
+from probe.sdk.capture.outputs.log import CAPTURE_LOG  # noqa: E402 -- pieces need each other; the front door loads this one first
 from probe.sdk.capture.outputs.queue import CAPTURE_OUTPUTS, OUTPUT_PREFIX  # noqa: E402 -- pieces need each other; the front door loads this one first
+from probe.sdk.capture.outputs.recovery import _is_offline_record, _load_plan  # noqa: E402 -- pieces need each other; the front door loads this one first

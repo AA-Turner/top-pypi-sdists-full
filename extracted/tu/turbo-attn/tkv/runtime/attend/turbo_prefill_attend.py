@@ -410,7 +410,7 @@ class TurboPrefillAttend:
                 device=device,
             )
             if bound and splits > bound:
-                return 1
+                return bound
         return splits
 
     # ── Inline bypass path ────────────────────────────────────────────

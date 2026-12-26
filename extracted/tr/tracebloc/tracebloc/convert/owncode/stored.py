@@ -4,7 +4,8 @@ sized by ``self.<attr>`` after the store is sized by the parameter."""
 from __future__ import annotations
 
 import ast
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable, Iterator, Mapping
+from typing import cast
 
 from tracebloc.convert.owncode.source_tree import dotted
 
@@ -39,12 +40,17 @@ class ClassMembers(dict[str, ast.FunctionDef]):
     ``attributes`` are the names a class body assigns; ``opaque`` says one of
     those assignments is a value the code cannot read (a call, a descriptor,
     a lambda), so an attribute or a helper it names cannot be followed.
+    ``classes`` are the names a method can refer to the class by (its own, and
+    each local base as the class names it, alias included), which it can pass
+    on to code that writes to the class.
     """
 
     def __init__(self) -> None:
         super().__init__()
         self.attributes: set[str] = set()
         self.opaque = False
+        self.classes: set[str] = set()  # the class's own name and its local bases'
+        self.modules: set[str] = set()  # names its module imports: ``nn``, ``torch``
 
 
 def targets_of(node: ast.Assign | ast.AnnAssign) -> list[ast.expr]:
@@ -62,8 +68,7 @@ def decorated(body: ast.FunctionDef) -> bool:
     ``classmethod``: any other can make the method a data descriptor, which changes
     a value on store or load."""
     return any(
-        (dotted(d) or [""])[-1] not in ("staticmethod", "classmethod")
-        for d in body.decorator_list
+        (dotted(d) or [""])[-1] not in ("staticmethod", "classmethod") for d in body.decorator_list
     )
 
 
@@ -107,8 +112,240 @@ def _runs_outside(
     )
 
 
+def _names_by_name(node: ast.AST) -> bool:
+    """Whether ``node`` names a call that writes an attribute by name, called or
+    not: ``reg = self.register_buffer; reg("n", t)`` writes as the call does."""
+    return (isinstance(node, ast.Name) and node.id in _BY_NAME) or (
+        isinstance(node, ast.Attribute) and node.attr in _BY_NAME
+    )
+
+
+def _constructs(value: ast.expr, shadowed: set[str], modules: frozenset[str] | set[str]) -> bool:
+    """Whether ``value`` builds a new object: a literal, or a call to a bare
+    capitalised name the method never binds (``Box()``). A call to anything else
+    (``m.get(k)``, ``next(it)``, ``copy.copy(Net)``, ``getattr(...)``), or to a
+    name the method binds (a nested ``def Box``, a parameter, a lambda), can hand
+    back the class."""
+    if isinstance(value, (ast.Constant, ast.List, ast.Dict, ast.Set, ast.Tuple)):
+        return True
+    if not isinstance(value, ast.Call):
+        return False
+    func = value.func
+    if isinstance(func, ast.Name):
+        return func.id[:1].isupper() and func.id not in shadowed
+    # ``nn.Linear(...)``: a capitalised name off a root the module imports and the
+    # method never binds. A module-level object (``factory = Factory()``) is no
+    # module: its ``factory.Make()`` may hand back the class. A capitalised part
+    # before the last (``Net.Make()``,
+    # ``mods.Net.Make()``) may be a factory handing the class back.
+    parts = dotted(func)
+    return bool(
+        parts
+        and len(parts) > 1
+        and parts[-1][:1].isupper()
+        and all(part[:1].islower() for part in parts[:-1])
+        and parts[0] != "self"
+        and parts[0] in modules
+        and parts[0] not in shadowed
+    )
+
+
+def _own_scope(body: ast.FunctionDef) -> Iterator[ast.AST]:
+    """The nodes of ``body`` that bind in its own scope: a nested ``def``, lambda
+    or class is yielded but not entered, as its names are its own."""
+    stack: list[ast.AST] = list(reversed(body.body))
+    while stack:
+        node = stack.pop()
+        yield node
+        if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda, ast.ClassDef)):
+            stack.extend(reversed(list(ast.iter_child_nodes(node))))
+
+
+def _made_here(body: ast.FunctionDef, modules: frozenset[str] | set[str] = frozenset()) -> set[str]:
+    """Names ``body`` binds only to a new object (``_constructs``). An alias
+    (``k = Net``), a loop or ``with`` target, an import, a parameter, a ``global``
+    or ``nonlocal`` or any second binding of the name is not one: it may be the
+    class. Only an assignment in the method's own scope builds one, but a store of
+    the name anywhere (a nested ``def``, a default's walrus) is a second binding:
+    its ``box.n = ...`` there is not the object built here."""
+    shadowed = {
+        n.id for n in ast.walk(body) if isinstance(n, ast.Name) and not isinstance(n.ctx, ast.Load)
+    }
+    other = {a.arg for a in ast.walk(body) if isinstance(a, ast.arg)}
+    other |= _bound_names(body, plain=False)  # an import, ``def``, handler, pattern or ``global``
+    shadowed |= other
+    binds: dict[str, int] = {}
+    built: set[str] = set()
+    for node in ast.walk(body):
+        if isinstance(node, ast.Name) and isinstance(node.ctx, (ast.Store, ast.Del)):
+            binds[node.id] = binds.get(node.id, 0) + 1
+    for node in _own_scope(body):
+        target, value = None, None
+        if isinstance(node, ast.Assign) and len(node.targets) == 1:
+            target, value = node.targets[0], node.value
+        elif isinstance(node, ast.AnnAssign):
+            target, value = node.target, node.value
+        if (
+            isinstance(target, ast.Name)
+            and value is not None
+            and _constructs(value, shadowed, modules)
+        ):
+            built.add(target.id)
+    return {n for n in built if binds[n] == 1} - other
+
+
+def _built_fields(
+    bodies: list[ast.FunctionDef],
+    reserved: set[str],
+    modules: frozenset[str] | set[str] = frozenset(),
+) -> set[str]:
+    """The ``self.<attr>`` fields every store of which, in any of ``bodies``, is a
+    plain assignment of a new object (``self.encoder = nn.Linear(...)``), and the
+    class body does not bind (``reserved``). A write to ``self.<attr>.n`` then lands on
+    that object, never on the class or on ``self``."""
+    stores: dict[str, int] = {}
+    built: dict[str, int] = {}
+    for body in bodies:
+        shadowed = _module_shadowed(body)
+        for node in ast.walk(body):
+            if (
+                isinstance(node, ast.Attribute)
+                and isinstance(node.ctx, ast.Store)
+                and isinstance(node.value, ast.Name)
+                and node.value.id == "self"
+            ):
+                stores[node.attr] = stores.get(node.attr, 0) + 1
+            if isinstance(node, ast.Assign) and len(node.targets) == 1:
+                target, value = node.targets[0], node.value
+            elif isinstance(node, ast.AnnAssign) and node.value is not None:
+                target, value = node.target, node.value
+            else:
+                continue
+            if (
+                isinstance(target, ast.Attribute)
+                and isinstance(target.value, ast.Name)
+                and target.value.id == "self"
+                and _constructs(value, shadowed, modules)
+            ):
+                built[target.attr] = built.get(target.attr, 0) + 1
+    return {a for a, n in stores.items() if built.get(a) == n} - reserved
+
+
+def _module_shadowed(body: ast.FunctionDef) -> set[str]:
+    """Names ``body`` binds in any way: a parameter, an import, a ``def`` or a store."""
+    names = {a.arg for a in ast.walk(body) if isinstance(a, ast.arg)}
+    names |= _bound_names(body)
+    return names
+
+
+def _writes_elsewhere(node: ast.AST, fresh: set[str], fields: frozenset[str] = frozenset()) -> bool:
+    """Whether ``node`` stores an attribute on something other than ``self``
+    itself, a ``self.<field>`` in ``fields`` (``_built_fields``) or a name
+    ``_made_here``: the class (``self.__class__.n``, ``Net.n``, an alias of
+    it), or anything reached through contents (``self.owner.n``,
+    ``items[0].n``), where a descriptor then answers what ``self.n`` reads."""
+    if isinstance(node, ast.Attribute) and node.attr == "__class__":
+        return True
+    if not (isinstance(node, ast.Attribute) and isinstance(node.ctx, ast.Store)):
+        return False
+    owner = node.value
+    if (
+        isinstance(owner, ast.Attribute)
+        and isinstance(owner.value, ast.Name)
+        and owner.value.id == "self"
+        and owner.attr in fields
+    ):
+        return False
+    return not (isinstance(owner, ast.Name) and owner.id in {"self", *fresh})
+
+
+#: Calls that read a class without storing anything on it.
+_READS_CLASS = {"super", "isinstance", "issubclass"}
+#: Attributes of a class that are another class: handing one out is handing out that class.
+_OTHER_CLASSES = {"__base__", "__bases__", "__mro__", "__subclasses__", "mro"}
+
+
+def _checked_names(arg: ast.expr) -> Iterator[ast.expr]:
+    """The names ``isinstance``'s class argument reads: ``Net``, ``(Net, Other)``,
+    ``Net | Other``. A call inside it is not read, it runs."""
+    if isinstance(arg, (ast.Tuple, ast.List)):
+        for item in arg.elts:
+            yield from _checked_names(item)
+    elif isinstance(arg, ast.BinOp) and isinstance(arg.op, ast.BitOr):
+        yield from _checked_names(arg.left)
+        yield from _checked_names(arg.right)
+    else:
+        yield arg
+
+
+def _inert(annotation: ast.expr) -> Iterator[ast.AST]:
+    """The nodes of an annotation that only name: a call in it runs, so it and
+    what it receives are left out."""
+    stack: list[ast.AST] = [annotation]
+    while stack:
+        node = stack.pop()
+        if not isinstance(node, ast.Call):
+            yield node
+            stack.extend(ast.iter_child_nodes(node))
+
+
+def _hands_out_class(
+    body: ast.FunctionDef, classes: set[str], bound_on_class: Iterable[str] = ()
+) -> bool:
+    """Whether ``body`` lets the class itself escape by name: ``stamp(Net)``,
+    ``k = Net``, ``mod.Net``, ``[Net]``. Whatever then holds it can install a data descriptor
+    on it, out of sight. Reading through it (``Net.n``), constructing it
+    (``Net()``), an annotation and ``super(Net, self)`` / ``isinstance(x, Net)`` do not
+    hand it out. ``bound_on_class`` are members that carry the class when read off it
+    (a decorated method, a classmethod), so reading one hands it out too."""
+    quiet: set[int] = set()
+    loud = _OTHER_CLASSES | set(bound_on_class)
+    rebound = _bound_names(body) | {a.arg for a in ast.walk(body) if isinstance(a, ast.arg)}
+    for node in ast.walk(body):
+        if isinstance(node, (ast.Import, ast.ImportFrom)):  # ``from net import Net as K``
+            classes = classes | {
+                a.asname for a in node.names if a.asname and a.name.split(".")[-1] in classes
+            }
+        if isinstance(node, ast.Attribute) and node.attr not in loud:
+            quiet.add(id(node.value))
+        elif isinstance(node, ast.Call):
+            quiet.add(id(node.func))
+            if (
+                isinstance(node.func, ast.Name)
+                and node.func.id in _READS_CLASS
+                and node.func.id not in rebound
+            ):
+                for arg in node.args:
+                    quiet.update(id(n) for n in _checked_names(arg))
+        elif isinstance(node, (ast.arg, ast.AnnAssign)) and node.annotation:
+            quiet.update(id(n) for n in _inert(node.annotation))
+    if body.returns:
+        quiet.update(id(n) for n in _inert(body.returns))
+
+    def named(n: ast.AST) -> bool:
+        if isinstance(n, ast.Name):
+            return n.id in classes and isinstance(n.ctx, ast.Load)
+        if isinstance(n, ast.Attribute):  # ``module.Net``
+            return n.attr in classes and isinstance(n.ctx, ast.Load)
+        return False
+
+    return any(named(n) and id(n) not in quiet for n in ast.walk(body))
+
+
+def _decorated(methods: Iterable[str]) -> set[str]:
+    """The methods a class read can bind to the class: any with a decorator."""
+    if not isinstance(methods, dict):
+        return set()
+    members = cast("dict[str, ast.FunctionDef]", methods)
+    return {name for name, fn in members.items() if fn.decorator_list}
+
+
 def _writes_indirectly(
-    bodies: Iterable[ast.FunctionDef], methods: Iterable[str] = ()
+    bodies: Iterable[ast.FunctionDef],
+    methods: Iterable[str] = (),
+    classes: set[str] | None = None,
+    reserved: Iterable[str] = (),
+    modules: frozenset[str] | set[str] = frozenset(),
 ) -> bool:
     """Whether any of ``bodies`` can change an attribute of ``self`` out of
     sight: ``setattr``/``delattr``/``vars``, ``__dict__``/``__setattr__``, a
@@ -124,6 +361,7 @@ def _writes_indirectly(
         if isinstance(n, ast.Attribute) and isinstance(n.ctx, ast.Store)
     }
     trusted = frozenset({m.split("@")[0] for m in methods} - fields)
+    fields_built = frozenset(_built_fields(bodies, set(reserved), modules))
     by_name: dict[str, list[ast.FunctionDef]] = {}
     for body in bodies:
         by_name.setdefault(body.name, []).append(body)
@@ -133,8 +371,18 @@ def _writes_indirectly(
             return True
         if receiver and receiver[0].arg != "self":
             return True  # another receiver name stores or reads where nothing looks
+        if any(
+            isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda))
+            and n is not body
+            and any(a.arg == "self" for a in ast.walk(n.args) if isinstance(a, ast.arg))
+            for n in ast.walk(body)
+        ):
+            return True  # a nested ``self`` is another object: its field writes land elsewhere
+        if classes and _hands_out_class(body, classes, _decorated(methods)):
+            return True
+        fresh = _made_here(body, modules)
         for node in ast.walk(body):
-            if isinstance(node, ast.Call) and (dotted(node.func) or [""])[-1] in _BY_NAME:
+            if _names_by_name(node) or _writes_elsewhere(node, fresh, fields_built):
                 return True
             if isinstance(node, ast.Call) and _runs_outside(node, trusted, by_name):
                 return True
@@ -142,9 +390,7 @@ def _writes_indirectly(
                 return True
             if isinstance(node, ast.Delete):
                 return True
-        attributed = {
-            id(n.value) for n in ast.walk(body) if isinstance(n, ast.Attribute)
-        }
+        attributed = {id(n.value) for n in ast.walk(body) if isinstance(n, ast.Attribute)}
         for node in ast.walk(body):
             if (
                 isinstance(node, ast.Name)
@@ -156,12 +402,14 @@ def _writes_indirectly(
     return False
 
 
-def _bound_names(init: ast.FunctionDef) -> set[str]:
-    """Every name ``__init__`` binds, by any statement or pattern."""
+def _bound_names(init: ast.FunctionDef, plain: bool = True) -> set[str]:
+    """Every name ``__init__`` binds, by any statement or pattern; ``plain=False``
+    leaves out the names a plain store or ``del`` binds."""
     found: set[str] = set()
     for node in ast.walk(init):
         if isinstance(node, ast.Name) and isinstance(node.ctx, (ast.Store, ast.Del)):
-            found.add(node.id)
+            if plain:
+                found.add(node.id)
         elif isinstance(node, ast.ExceptHandler) and node.name:
             found.add(node.name)
         elif isinstance(node, (ast.Import, ast.ImportFrom)):
@@ -192,7 +440,13 @@ def stored_parameters(
         getattr(methods, "opaque", False)
         or has_hook(methods)
         or attributes & ACCESS_HOOKS
-        or _writes_indirectly(bodies, methods)
+        or _writes_indirectly(
+            bodies,
+            methods,
+            getattr(methods, "classes", None),
+            attributes,
+            getattr(methods, "modules", frozenset()),
+        )
     ):
         return {}
     stores: dict[str, int] = {}

@@ -130,6 +130,7 @@ def deliver_note_change(journal: Any, client: Any, op: dict, op_path: Path) -> d
     from ..classify import get_access_refusal
     from ..ops import NOTE_REFUSAL_KEY
 
+    from ....reads.notes_cap import get_refused_note_message
     from ....settings.key_refusal import credential_refused
 
     op.pop(NOTE_REFUSAL_KEY, None)
@@ -149,6 +150,10 @@ def deliver_note_change(journal: Any, client: Any, op: dict, op_path: Path) -> d
             # Probe's answer about this change (over the cap, a name that resolves to none or two): it
             # waits for the person, who may well make it by hand meanwhile.
             op[NOTE_REFUSAL_KEY] = exc.reason or f"http_{status}"
+            sent = op.get("note_sent")  # a create's too, which names no version (`_get_sent`)
+            message = get_refused_note_message(exc, str(sent.get("text") or "") if isinstance(sent, dict) else "")
+            if message is not None:
+                raise errors.ValidationError(message, status=status) from exc
         raise
 
 

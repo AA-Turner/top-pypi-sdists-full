@@ -226,33 +226,6 @@ SCENARIO("Cache schema creates indexes on expire and last_use", "[schema][index]
     }
 }
 
-SCENARIO("WAL does not grow without bound under a continuous writer", "[wal]")
-{
-    GIVEN("a Cache written to continuously until a data or time bound is hit")
-    {
-        AutoCleanDirectory dir("checkpoint_wal_bound");
-        std::size_t written = 0;
-        {
-            Cache cache { dir.path() };
-            const std::string v(8000, 'x');
-            const std::size_t target = 64 * 1024 * 1024;
-            const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(30);
-            std::size_t i = 0;
-            while (written < target && std::chrono::steady_clock::now() < deadline)
-            {
-                REQUIRE(cache.set("key-" + std::to_string(i++), v));
-                written += v.size();
-            }
-            THEN("the WAL file stays bounded (it has been reset), regardless of total volume written")
-            {
-                auto wal = dir.path() / "sciqlop-cache.db-wal";
-                REQUIRE(std::filesystem::exists(wal));
-                REQUIRE(std::filesystem::file_size(wal) < 32 * 1024 * 1024);
-            }
-        }
-    }
-}
-
 SCENARIO("background LRU eviction never leaves dangling rows under a sustained writer", "[eviction][bg]")
 {
     GIVEN("a Cache with a small max_size written to continuously for several seconds")

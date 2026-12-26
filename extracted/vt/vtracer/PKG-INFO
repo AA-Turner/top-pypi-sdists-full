@@ -1,12 +1,11 @@
 Metadata-Version: 2.4
 Name: vtracer
-Version: 1.0.0
+Version: 1.1.0
 Classifier: Programming Language :: Rust
 Classifier: Programming Language :: Python :: 3
 Classifier: Topic :: Multimedia :: Graphics
 Summary: Raster to vector graphics converter — Python bindings for the vtracer framework.
 Keywords: svg,vectorization,raster,computer-graphics
-Home-Page: http://www.visioncortex.org/vtracer
 Author-email: Chris Tsang <tyt2y7@gmail.com>
 License: MIT OR Apache-2.0
 Requires-Python: >=3.8
@@ -24,11 +23,11 @@ Project-URL: Repository, https://github.com/visioncortex/vtracer/
   </p>
 
   <h3>
-    <a href="https://github.com/visioncortex/vtracer/releases/download/1.0.0-alpha.4/VTracer_1.0.0-alpha.4_x64-setup.exe">Windows App</a>
+    <a href="https://github.com/visioncortex/vtracer/releases/download/1.1.0/VTracer_1.1.0_x64-setup.exe">Windows App</a>
     <span> | </span>
-    <a href="https://github.com/visioncortex/vtracer/releases/download/1.0.0-alpha.4/VTracer_1.0.0-alpha.4_universal.dmg">macOS App</a>
+    <a href="https://github.com/visioncortex/vtracer/releases/download/1.1.0/VTracer_1.1.0_universal.dmg">macOS App</a>
     <span> | </span>
-    <a href="https://github.com/visioncortex/vtracer/releases/download/1.0.0-alpha.4/VTracer_1.0.0-alpha.4_x64.AppImage">Linux App</a>
+    <a href="https://github.com/visioncortex/vtracer/releases/tag/1.1.0">Linux App</a>
   </h3>
 
 </div>
@@ -89,7 +88,7 @@ properties, plus the presets `Config.bw()`, `Config.poster()`, `Config.photo()`:
 |---|---|---|
 | `clustering` | `"color-cluster"` | `"color-cluster"`, `"bw"`, or `"watershed"` |
 | `hierarchical` | `"stacked"` | `"stacked"` or `"cutout"` (mosaic) |
-| `mode` | `"spline"` | `"pixel"`, `"polygon"`, `"spline"` |
+| `mode` | `"spline"` | `"pixel"`, `"polygon"`, `"spline"`, `"lineart"` |
 | `filter_speckle` | `4` | discard patches smaller than X px |
 | `color_precision` | `6` | significant bits per channel |
 | `layer_difference` | `16` | color diff between gradient layers |

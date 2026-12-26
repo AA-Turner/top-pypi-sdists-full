@@ -503,7 +503,7 @@ def _get_home_tried(entry: dict) -> "str | None":
 
 
 def _rescue_waiting_runs() -> bool:
-    """The backstop for a run waiting for its chat's project when `probe session home set`'s own ask was missed (its
+    """The backstop for a run waiting for its chat's project when `probe session project set`'s own ask was missed (its
     drain exits while it waits; daemon-files-runs D20, P24): wake or start a drain of each queue whose run's chat has a
     project now. True while any run still waits (the next look must not back off). Never raises."""
     from ... import session_marker

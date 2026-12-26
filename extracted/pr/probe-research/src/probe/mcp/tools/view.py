@@ -61,6 +61,8 @@ class _ViewData:
     #: the view as `_Req.after`; without the second, a walk past the page re-read it forever (#5436).
     page_after: str | None = None
     next_page_after: str | None = None
+    #: Lower-cased ids of other work the caller named (`compare_to`): shown even when its own session created it.
+    named_ids: frozenset[str] = frozenset()
 
 
 _VIEWS: dict[tuple[str, str], str] = {
@@ -79,6 +81,8 @@ _VIEWS: dict[tuple[str, str], str] = {
     # Phase 6: the run's resolved owner/repo@sha, plus the diff against another run via
     # view_options={"compare_to": ...} (see the builder for why it rides this view, not `reproduce`).
     (EntityType.RUN, View.CODE): "_view_run_code",
+    # What differs between this run and others: the reading `probe run compare` prints.
+    (EntityType.RUN, View.COMPARE): "_view_run_compare",
     # Metric views saved on the run: the id a chart or follow-up read names one by; listed nowhere else.
     (EntityType.RUN, View.VIEWS): "_view_run_views",
     # One trial's begin/end FILESYSTEM diff (sandbox-state bundle); needs `view_options.trial`.
@@ -228,7 +232,7 @@ _VIEW_OPTIONS: dict[tuple[str, str], set[str]] = {
     # like the artifact `requirement` filter). `grep` is literal and case-insensitive (a regex would
     # answer wrongly on the first bracket in a code-heavy transcript). The recording agent is NOT a
     # filter: `session:<agent>/<id>` names it, and a `source` filter could only contradict the ref.
-    (EntityType.SESSION, View.TRANSCRIPT): {"grep", "context_lines", "start_line"},
+    (EntityType.SESSION, View.TRANSCRIPT): {"grep", "context_lines", "start_line", "last_lines"},
     (EntityType.ARTIFACT, View.CONTENT): {"grep", "context_lines", "start_line"},
     # The filters `_view_project_code` always read and documented. The entry was MISSING, so
     # `_checked_view_options` rejected them all ("accepts no view options") while the docstring
@@ -245,6 +249,8 @@ _VIEW_OPTIONS: dict[tuple[str, str], set[str]] = {
     # `compare_to` names the other run (`run:<uuid-or-slug>`, prefix optional); resolved server-side
     # by GET /v1/runs/{ref}/code/compare.
     (EntityType.RUN, View.CODE): {"compare_to"},
+    # The same name, one run or a list of them; required, so the builder says what to send.
+    (EntityType.RUN, View.COMPARE): {"compare_to"},
     # `depth` (1-5) adds the upstream walk, resolved server-side by GET /v1/runs/{ref}/upstream?depth=N (0255).
     (EntityType.RUN, View.LINEAGE): {"depth"},
     # The sandbox-state diff route's own query parameters. `trial` is REQUIRED there (`Query(...)`),

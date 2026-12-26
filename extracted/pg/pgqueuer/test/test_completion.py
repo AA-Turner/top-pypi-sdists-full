@@ -157,13 +157,19 @@ async def test_completion_exit_waits_for_uncancelled_waiter(apgdriver: db.Driver
 async def test_completion_exit_polls_for_lost_notify(
     driver: InMemoryDriver,
     queries: InMemoryQueries,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Exit keeps polling until a job whose NOTIFY never came resolves (#885)."""
     (jid,) = await queries.enqueue(["fetch"], [None], [0])
 
+    async def lose_event(operation: str) -> None:
+        pass
+
+    monkeypatch.setattr(queries, "emit_table_changed", lose_event)
+
     async def cancel_later() -> None:
         await asyncio.sleep(0.2)
-        await queries.mark_job_as_cancelled([jid])  # emits no table_changed
+        await queries.mark_job_as_cancelled([jid])
 
     async def watch() -> asyncio.Future[JOB_STATUS]:
         async with CompletionWatcher(
@@ -383,3 +389,19 @@ async def test_completion_empty_waiters_skips_job_status(
         await asyncio.sleep(0.08)
 
     assert calls == []
+
+
+async def test_failed_enter_leaves_no_poll_task(
+    queries: InMemoryQueries, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async def refuse(*_args: object) -> None:
+        raise ConnectionError("no listen")
+
+    watcher = CompletionWatcher(queries=queries)
+    monkeypatch.setattr(watcher.listener, "add_listener", refuse)
+
+    with pytest.raises(ConnectionError):
+        async with watcher:
+            pass
+
+    assert not watcher.task_manager.tasks

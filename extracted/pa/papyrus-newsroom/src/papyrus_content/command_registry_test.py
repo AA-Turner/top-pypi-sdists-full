@@ -663,7 +663,7 @@ def test_system_read_verbs_are_reads_and_operator_verbs_are_cli_only():
     assert {verb.words for verb in reads} == {"system deployments show", "system costs show", "system corpora show", "system config show"}
     assert all(verb.access == "read" and verb.command.writes == "reads" for verb in reads)
     operators = [verb for verb in GRAMMAR if verb.cli_function.startswith("system_cli:")]
-    assert len(operators) == 27 and all(verb.lane == OPERATOR_WRITE and not verb.route and verb.noun == "system" for verb in operators)
+    assert len(operators) == 28 and all(verb.lane == OPERATOR_WRITE and not verb.route and verb.noun == "system" for verb in operators)
     assert {verb.words for verb in GRAMMAR if verb.noun == "system" and verb.lane == OPERATOR_WRITE} - {verb.words for verb in operators} == {"system search-document rebuild", "system config start-spime-history", "system config set-spime-mode", "system authority digest", "system release verify", *ANALYSIS_WRITES}
 
 
@@ -866,8 +866,10 @@ DOMAIN_VERBS = {
     "context": "places the pending References into a finished topic analysis's clusters and stores the result: a derived record, not a list, show or create (PPY-2a8d9a)",
     "model": "Fits (or, with --dry-run, previews) a topic analysis: neither a list nor a show nor a create, and it is the plan of record's own verb (PPY-2bb2a9).",
     "coverage": "what the newsroom has already published or is drafting about a lead, found by keywords, shared References and topic clusters: a read that is neither a search of one field nor a list of one kind of record (PPY-1ef7bb)",
+    "dismiss": "sets one finding of a saved version's check aside with a recorded reason and who decided: neither a delete of the finding (the check keeps it) nor an update of the version's text",
     "adopt": "make a candidate Concept an accepted one: neither create nor approve",
     "assemble": "make or refill one list's coming issue now, the assembler's own run: a draft Announcement and email Delivery filled from the Stories that qualify; neither a create nor an update of one record (PPY-dc5d9e)",
+    "attach-pdf": "store an uploaded PDF as an attachment of a Reference and replace its captured text with the PDF's text: neither a create of the attachment alone nor an update of the text",
     "request": "ask a person for a file the agent could not fetch: it reads and writes nothing",
     "apply": "put a chosen picture on a Story: it changes the Story, not the picture",
     "check-lenses": "run the four review lenses' checks on a Story's current version: neither a check of one thing nor a list of findings of one kind",

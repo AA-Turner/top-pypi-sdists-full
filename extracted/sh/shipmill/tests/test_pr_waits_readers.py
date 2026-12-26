@@ -12,11 +12,14 @@ from typing import Any
 
 import pytest
 
+from shipmill.domain.gate.gate_records import WaitedItem
 from shipmill.errors import ReleaseError
-from shipmill.gate import StateRead, WatchState, state_dir
-from shipmill.gitrepo import Git
+from shipmill.forge.change_check import PAGE, waited_items, waited_query
+from shipmill.forge.triage_reads import read_states
+from shipmill.gate import state_dir, watch_state
+from shipmill.host.git import Git
 from shipmill.model import ItemRef
-from shipmill.walk import PAGE, WaitedItem, waited_items, waited_query
+from shipmill.reconcile.state_read import StateRead
 
 from .test_gate import checkout
 from .test_shipmill_link import no_comments, pr
@@ -40,7 +43,7 @@ def graphql_states(ws: ModuleType, state: str) -> Any:
         closed = None if state == "OPEN" else "2026-12-10T10:00:00Z"
         node = {"__typename": "PullRequest", "state": state, "closedAt": closed}
         data = {f"r{i}": {"issueOrPullRequest": node} for i, ref in enumerate(ordered) if ref == BLOCKER}
-        states: dict[Any, str] = ws.TRIAGE.read_states(data, ordered)[0]
+        states: dict[Any, str] = read_states(data, ordered)[0]
         return states
 
     return read
@@ -129,7 +132,7 @@ def test_s137_6_the_gates_read_stays_one_gh_api_graphql_call(checkout: Git) -> N
         calls.append(cmd)
         return json.dumps({"data": {"w0": {"updatedAt": UPDATED, "closed": True, "closedAt": CLOSED}}})
 
-    read = WatchState(REPO, checkout.root, StateRead(), state_dir(checkout), NOW, gh).waited_items([ItemRef("o/r", 1)])
+    read = watch_state(REPO, checkout.root, StateRead(), state_dir(checkout), NOW, gh).waited_items([ItemRef("o/r", 1)])
     assert read[ItemRef("o/r", 1)].closed_at == dt.datetime(2026, 12, 10, 10, tzinfo=dt.UTC)
     assert len(calls) == 1 and calls[0][:3] == ["gh", "api", "graphql"]
 

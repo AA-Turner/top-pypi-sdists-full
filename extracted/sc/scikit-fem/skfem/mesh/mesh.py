@@ -1,15 +1,17 @@
 import logging
-import importlib
+import warnings
 
 from dataclasses import dataclass, replace
 from os import PathLike
-from typing import Callable, Dict, List, Optional, Tuple, Type, Union
+from pathlib import Path
+from typing import Any, Callable, Dict, List, Optional, Tuple, Type, Union
 
 import numpy as np
 from numpy import ndarray
 
 from ..element import BOUNDARY_ELEMENT_MAP, Element
-from ..generic_utils import OrientedBoundary
+from ..generic_utils import OrientedBoundary, Removed
+from ._tags import Subdomains, Boundaries, Paths
 
 
 logger = logging.getLogger(__name__)
@@ -38,6 +40,9 @@ class Mesh:
     # off this behaviour and, hence, this flag exists.
     sort_t: bool = False
     validate: bool = True  # run validation check if log_level<=DEBUG
+    # set by skfem.distributed.distribute for the local part of a mesh
+    _dist: Optional[Any] = None
+    _paths: Optional[Dict[str, ndarray]] = None
 
     @property
     def p(self):
@@ -88,11 +93,16 @@ class Mesh:
 
     @property
     def subdomains(self):
-        return self._subdomains
+        return self._subdomains or None
 
     @property
     def boundaries(self):
-        return self._boundaries
+        return self._boundaries or None
+
+    @property
+    def paths(self):
+        """Named paths, i.e. subsets of edges, of a 3D mesh."""
+        return self._paths or None
 
     @property
     def facets(self):
@@ -194,8 +204,18 @@ class Mesh:
     def dim(self):
         return self.elem.refdom.dim()
 
+    def gdim(self):
+        return self.doflocs.shape[0]
+
     def boundary_facets(self) -> ndarray:
-        """Return an array of boundary facet indices."""
+        """Return an array of boundary facet indices.
+
+        For a distributed mesh, the facets on the interfaces between
+        the processes are excluded.
+
+        """
+        if self._dist is not None:
+            return self._dist.boundary_facets
         return np.nonzero(self.f2t[1] == -1)[0].astype(np.int32)
 
     def boundary_edges(self) -> ndarray:
@@ -238,8 +258,7 @@ class Mesh:
             If ``True``, consider only facets on the boundary of the domain.
 
         """
-        return replace(
-            self,
+        return self._replace(
             _boundaries={
                 **({} if self._boundaries is None else self._boundaries),
                 **{name: self.facets_satisfying(test_or_set, boundaries_only)
@@ -263,8 +282,7 @@ class Mesh:
             subdomain.
 
         """
-        return replace(
-            self,
+        return self._replace(
             _subdomains={
                 **({} if self._subdomains is None else self._subdomains),
                 **{name: (self.elements_satisfying(test)
@@ -272,6 +290,54 @@ class Mesh:
                    for name, test in subdomains.items()},
             },
         )
+
+    def with_paths(self,
+                   paths: Dict[str, Union[Callable[[ndarray], ndarray],
+                                          ndarray]],
+                   boundaries_only: bool = False):
+        """Return a copy of the mesh with named paths.
+
+        A path is a set of edges of a 3D mesh, e.g., a curve along which
+        :class:`~skfem.assembly.EdgeBasis` integrates, or along which
+        :meth:`~skfem.assembly.CellBasis.get_dofs` finds DOFs.
+
+        Parameters
+        ----------
+        paths
+            A dictionary of index arrays or lambda functions with the names of
+            the paths as keys.  The midpoint of the edge should return
+            ``True`` for the corresponding lambda function if the edge belongs
+            to the path.  An index array can be oriented, see
+            :meth:`~skfem.mesh.Mesh.edges_satisfying`.
+        boundaries_only
+            If ``True``, consider only edges on the boundary of the domain.
+
+        Examples
+        --------
+        >>> import numpy as np
+        >>> from skfem import MeshTet
+        >>> m = MeshTet().refined(2).with_paths({
+        ...     'axis': lambda x: np.isclose(x[0], 0) & np.isclose(x[1], 0),
+        ... })
+        >>> m.paths['axis']
+        array([ 0,  3, 36, 37], dtype=int32)
+
+        """
+        self._check_paths_supported()
+        return self._replace(
+            _paths={
+                **({} if self._paths is None else self._paths),
+                **{name: (self.edges_satisfying(test_or_set, boundaries_only)
+                          if callable(test_or_set) else test_or_set)
+                   for name, test_or_set in paths.items()},
+            },
+        )
+
+    def _check_paths_supported(self):
+        if self.dim() != 3:
+            raise ValueError("Paths are supported only for meshes with "
+                             "three-dimensional elements; use boundaries "
+                             "for the edges of a two-dimensional mesh.")
 
     def _build_default_tags(self):
 
@@ -318,6 +384,11 @@ class Mesh:
                                                        .flatten()))
                 for name, boundary in boundaries.items()
             },
+            **{
+                f"skfem:p:{name}": indicator(np.unique(self.edges[:, path]
+                                                       .flatten()))
+                for name, path in (self._paths or {}).items()
+            },
         }
 
     def _encode_cell_data(self) -> Dict[str, List[ndarray]]:
@@ -356,6 +427,16 @@ class Mesh:
             t2f_mask[(r, columns[c])] = 1
             return (1 << np.arange(self.refdom.nfacets)) @ t2f_mask
 
+        def encode_path(path: ndarray) -> ndarray:
+            """Return an int per cell with bit-flags for its local edges.
+
+            Similar to ``encode_boundary``, the bit ``i`` is set if the local
+            edge ``i`` of the cell belongs to the path.  Each edge is flagged
+            in all the cells sharing it.  The orientation is not stored.
+            """
+            return ((1 << np.arange(self.t2e.shape[0]))
+                    @ np.isin(self.t2e, path).astype(np.int64))
+
         return {
             **{
                 f"skfem:s:{name}": [
@@ -368,15 +449,21 @@ class Mesh:
                 f"skfem:b:{name}": [encode_boundary(boundary)]
                 for name, boundary in boundaries.items()
             },
+            **{
+                f"skfem:p:{name}": [encode_path(path)]
+                for name, path in (self._paths or {}).items()
+            },
         }
 
     def _decode_cell_data(self, cell_data: Dict[str, List[ndarray]]):
 
         subdomains = {}
         boundaries = {}
+        paths = {}
 
         for name, data in cell_data.items():
-            subnames = name.split(":")
+            # the name of the tag may contain colons
+            subnames = name.split(":", 2)
             if subnames[0] != "skfem":
                 continue
             if subnames[1] == "s":
@@ -386,14 +473,22 @@ class Mesh:
                     (1 << np.arange(self.refdom.nfacets))[:, None]
                     & data[0].astype(np.int32)
                 ).astype(bool)
-                facets = np.sort(self.t2f[mask])
                 cells = mask.nonzero()[1]
+                order = np.argsort(self.t2f[mask], kind='stable')
+                facets = self.t2f[mask][order]
+                cells = cells[order]
                 ori = np.arange(2) @ (self.f2t[:, facets] == cells)
                 boundaries[subnames[2]] = (
                     OrientedBoundary(facets, ori) if ori.any() else facets
                 )
+            elif subnames[1] == "p" and self.dim() == 3:
+                mask = (
+                    (1 << np.arange(self.t2e.shape[0]))[:, None]
+                    & data[0].astype(np.int64)
+                ).astype(bool)
+                paths[subnames[2]] = np.unique(self.t2e[mask]).astype(np.int32)
 
-        return boundaries, subdomains
+        return boundaries, subdomains, paths
 
     def boundary_nodes(self) -> ndarray:
         """Return an array of boundary node indices."""
@@ -446,7 +541,7 @@ class Mesh:
             facets = np.intersect1d(facets, self.boundary_facets())
         if normal is not None:
             tind = self.f2t[0, facets]
-            mapping = self._mapping()
+            mapping = self.mapping()
             normals = mapping.normals(np.zeros((self.dim(), 1)),
                                       tind,
                                       facets,
@@ -454,6 +549,296 @@ class Mesh:
             ori = 1 * (np.dot(normal, normals) < 0)
             return OrientedBoundary(facets, ori)
         return facets
+
+    def edges_satisfying(self,
+                         test: Callable[[ndarray], ndarray],
+                         boundaries_only: bool = False,
+                         tangent: Optional[Any] = None) -> ndarray:
+        """Return edges whose midpoints satisfy some condition.
+
+        Parameters
+        ----------
+        test
+            A function which returns ``True`` for the edge midpoints that are
+            to be included in the return set.
+        boundaries_only
+            If ``True``, include only boundary edges.
+        tangent
+            If given, used to orient the set of edges: an array of shape
+            ``(3,)`` or a function returning the direction at the edge
+            midpoints.  The result is then an
+            :class:`~skfem.generic_utils.OrientedBoundary` where ``ori == 1``
+            means that the edge is traversed from ``edges[1]`` to
+            ``edges[0]``.
+
+        """
+        midp = self.p[:, self.edges].mean(axis=1)
+        edges = np.nonzero(test(midp))[0].astype(np.int32)
+        if boundaries_only:
+            edges = np.intersect1d(edges, self.boundary_edges())
+        if tangent is not None:
+            if callable(tangent):
+                tangent = tangent(midp[:, edges])
+            tangent = np.asarray(tangent, dtype=np.float64)
+            if tangent.ndim == 1:
+                tangent = tangent[:, None]
+            direction = (self.p[:, self.edges[1, edges]]
+                         - self.p[:, self.edges[0, edges]])
+            ori = 1 * (np.sum(tangent * direction, axis=0) < 0)
+            return OrientedBoundary(edges, ori)
+        return edges
+
+    def _find_edges(self, pairs: ndarray) -> ndarray:
+        """Return the indices of the edges with the given vertices.
+
+        Parameters
+        ----------
+        pairs
+            An array of shape ``(2, n)``, the vertex indices of the edges in
+            any order.
+
+        Returns
+        -------
+        ndarray
+            The edge indices, ``-1`` if there is no such edge.
+
+        """
+        pairs = np.sort(np.asarray(pairs, dtype=np.int64).reshape(2, -1),
+                        axis=0)
+        out = np.full(pairs.shape[1], -1, dtype=np.int32)
+        valid = (pairs >= 0).all(axis=0)
+        if not valid.any():
+            return out
+        e = self.edges.astype(np.int64)
+        nv = max(int(e.max()), int(pairs.max())) + 1
+        keys = e[0] * nv + e[1]  # sorted since edges are lexicographic
+        queries = pairs[0, valid] * nv + pairs[1, valid]
+        ix = np.clip(np.searchsorted(keys, queries), 0, len(keys) - 1)
+        found = keys[ix] == queries
+        out[np.nonzero(valid)[0][found]] = ix[found]
+        return out
+
+    def _path_pairs(self, path: ndarray) -> ndarray:
+        """Return the vertex pairs of a path in the traversal order."""
+        pairs = self.edges[:, path]
+        if isinstance(path, OrientedBoundary):
+            pairs = np.where(path.ori == 1, pairs[::-1], pairs)
+        return pairs
+
+    def _path_from_pairs(self, pairs: ndarray, oriented: bool) -> ndarray:
+        """Inverse of ``_path_pairs``; drops the pairs which are not edges.
+
+        """
+        edges = self._find_edges(pairs)
+        keep = edges >= 0
+        edges, pairs = edges[keep], pairs[:, keep]
+        if oriented:
+            ori = 1 * (pairs[0] > pairs[1])
+            ix = np.argsort(edges, kind='stable')
+            edges, ori = edges[ix], ori[ix]
+            edges, first = np.unique(edges, return_index=True)
+            return OrientedBoundary(edges.astype(np.int32), ori[first])
+        return np.unique(edges).astype(np.int32)
+
+    def _with_remapped_paths(self, old, node_map):
+        """Translate the paths of ``old`` to ``self``.
+
+        Parameters
+        ----------
+        old
+            The mesh before renumbering or removing the nodes.
+        node_map
+            Maps the vertex indices of ``old`` to the vertex indices of
+            ``self``; ``-1`` for the removed vertices.
+
+        """
+        if not old.paths:
+            return self._replace(_paths=None) if self.paths else self
+        paths = {}
+        for name, path in old.paths.items():
+            pairs = node_map[old._path_pairs(path)]
+            paths[name] = self._path_from_pairs(
+                pairs,
+                isinstance(path, OrientedBoundary),
+            )
+        return self._replace(_paths=paths)
+
+    def _with_refined_paths(self, old):
+        """Translate the paths of ``old`` to the refined mesh ``self``.
+
+        Assumes that the vertices of ``old`` keep their indices and that
+        the split edges are split from the middle.
+
+        """
+        if not old.paths:
+            return self._replace(_paths=None)
+        from scipy.spatial import cKDTree
+
+        nv = self.nvertices
+        tree = cKDTree(self.p[:, :nv].T)
+        tol = 1e-8 * np.max(np.linalg.norm(
+            np.diff(old.p[:, old.edges], axis=1)[:, 0],
+            axis=0,
+        ))
+        mapping = old.mapping()
+
+        paths = {}
+        for name, path in old.paths.items():
+            pairs = old._path_pairs(path)
+            # the midpoints of the original edges in the old geometry
+            # (curved for high order meshes)
+            midp = mapping.H(np.array([[.5]]),
+                             eind=np.asarray(path))[:, :, 0]
+            # refinement may also place the new vertex at the straight
+            # midpoint, e.g., MeshTet2.refined
+            linp = .5 * (old.p[:, pairs[0]] + old.p[:, pairs[1]])
+            dist, ix = tree.query(midp.T)
+            dist2, ix2 = tree.query(linp.T)
+            use = dist2 < dist
+            midp[:, use] = linp[:, use]
+            for _ in range(32):
+                dist, ix = tree.query(midp.T)
+                split = (dist <= tol) & (ix != pairs[0]) & (ix != pairs[1])
+                if not split.any():
+                    break
+                m = ix[split]
+                pairs = np.hstack((
+                    pairs[:, ~split],
+                    np.vstack((pairs[0, split], m)),
+                    np.vstack((m, pairs[1, split])),
+                ))
+                midp = .5 * (self.p[:, pairs[0]] + self.p[:, pairs[1]])
+            new_path = self._path_from_pairs(
+                pairs,
+                isinstance(path, OrientedBoundary),
+            )
+            if len(new_path) < pairs.shape[1]:
+                logger.warning("Some edges of the path '{}' were lost "
+                               "in refinement.".format(name))
+            paths[name] = new_path
+        return self._replace(_paths=paths)
+
+    _TOPOLOGY_CACHE = ('_facets', '_t2f', '_f2t', '_edges', '_t2e', '_f2e')
+
+    def _replace(self, **changes):
+        """Like ``dataclasses.replace`` but keep the cached topology.
+
+        The facets, edges and their incidence arrays depend only on ``t``.
+        They are copied to the new mesh unless ``t`` changes.
+
+        """
+        return replace(self, **changes)._copy_topology(self)
+
+    def _copy_topology(self, src):
+        """Copy the cached topology of ``src`` if the connectivity matches."""
+        if self.t is src.t or (self.t.shape == src.t.shape
+                               and np.array_equal(self.t, src.t)):
+            for attr in self._TOPOLOGY_CACHE:
+                if attr in src.__dict__ and attr not in self.__dict__:
+                    self.__dict__[attr] = src.__dict__[attr]
+        return self
+
+    def _refined_via(self, linear_type, marked=None):
+        """Refine a high order mesh using the corresponding linear mesh.
+
+        The tags are kept since the vertices, the facets and the elements
+        of both meshes are numbered identically.
+
+        """
+        tags = {'_boundaries': self._boundaries,
+                '_subdomains': self._subdomains}
+        m1 = replace(linear_type.from_mesh(self), **tags)._copy_topology(self)
+        m1 = m1.refined() if marked is None else m1.refined(marked)
+        out = type(self).from_mesh(m1)
+        return replace(out,
+                       _boundaries=m1._boundaries,
+                       _subdomains=m1._subdomains)._copy_topology(m1)
+
+    def _facet_sides(self, facets: ndarray, points: ndarray) -> ndarray:
+        """Return the signed side of the points w.r.t. the facets.
+
+        The sign is positive if the point is on the side of the normal
+        defined by the vertex order of ``self.facets``.
+
+        """
+        f = self.facets[:, facets]
+        p = self.p
+        x0 = p[:, f[0]]
+        if self.dim() == 1:
+            n = np.ones((1, len(facets)))
+        elif self.dim() == 2:
+            d = p[:, f[1]] - x0
+            n = np.array([d[1], -d[0]])
+        elif self.dim() == 3:
+            n = np.cross(p[:, f[1]] - x0, p[:, f[2]] - x0, axis=0)
+        else:
+            raise NotImplementedError
+        return np.sum(n * (points - x0), axis=0)
+
+    def _transfer_boundaries(self, old, child, parent):
+        """Translate the boundaries of ``old`` to ``self``.
+
+        Parameters
+        ----------
+        old
+            The original mesh.
+        child
+            An array of facet indices of ``self``.
+        parent
+            For each facet in ``child``, the facet of ``old`` that contains
+            it, e.g., the facet before refinement.
+
+        Returns
+        -------
+        dict
+            The new boundaries.  The orientation of
+            :class:`~skfem.generic_utils.OrientedBoundary` is preserved,
+            i.e. the traces are taken from the same side of the facets.
+
+        """
+        child = np.asarray(child, dtype=np.int32).ravel()
+        parent = np.asarray(parent, dtype=np.int32).ravel()
+        boundaries = {}
+        for name, b in (old.boundaries or {}).items():
+            sel = np.isin(parent, b)
+            c, par = child[sel], parent[sel]
+            c, first = np.unique(c, return_index=True)
+            par = par[first]
+            if not isinstance(b, OrientedBoundary):
+                boundaries[name] = c
+                continue
+            ori_old = np.zeros(old.nfacets, dtype=np.int64)
+            ori_old[np.asarray(b)] = b.ori
+            # the element of 'old' on the side of the traces
+            tel = old.f2t[ori_old[par], par]
+            nv = old.refdom.nnodes
+            side_old = self._facet_sides(
+                c, old.p[:, old.t[:nv, tel]].mean(axis=1))
+            side_new = self._facet_sides(
+                c, self.p[:, self.t[:nv, self.f2t[0, c]]].mean(axis=1))
+            ori = 1 * ((side_old > 0) != (side_new > 0))
+            # only one element available: no choice
+            ori[self.f2t[1, c] == -1] = 0
+            boundaries[name] = OrientedBoundary(c, ori)
+        return boundaries
+
+    @staticmethod
+    def _tags_from_arrays(tags, oris):
+        """Inverse of ``_tags_to_arrays``."""
+        return {
+            k: OrientedBoundary(v, oris[k]) if k in oris else v
+            for k, v in tags.items()
+        }
+
+    @staticmethod
+    def _tags_to_arrays(tags):
+        """Split possibly oriented tags into indices and orientations."""
+        tags = {} if tags is None else tags
+        return (
+            {k: np.asarray(v) for k, v in tags.items()},
+            {k: v.ori for k, v in tags.items()
+             if isinstance(v, OrientedBoundary)},
+        )
 
     def facets_around(self, elements, flip=False) -> OrientedBoundary:
         """Return the oriented set of facets around a set of elements.
@@ -511,9 +896,16 @@ class Mesh:
         return vertices, edges
 
     def _mapping(self):
-        from skfem.mapping import MappingAffine, MappingIsoparametric
+        from skfem.mapping import (MappingAffine, MappingIsoparametric,
+                                   MappingManifold)
         if not hasattr(self, '_cached_mapping'):
-            if self.affine:
+            if self.doflocs.shape[0] > self.dim():
+                self._cached_mapping = MappingManifold(
+                    self,
+                    self.elem(),
+                    self.bndelem,
+                )
+            elif self.affine:
                 self._cached_mapping = MappingAffine(self)
             else:
                 self._cached_mapping = MappingIsoparametric(
@@ -601,6 +993,14 @@ class Mesh:
         #         k: v.astype(np.int32)
         #         for k, v in self._subdomains.items()
         #     }
+
+        # wrap tags using TagDict
+        object.__setattr__(self, "_boundaries",
+                           Boundaries(self.boundaries or {}))
+        object.__setattr__(self, "_subdomains",
+                           Subdomains(self.subdomains or {}))
+        object.__setattr__(self, "_paths",
+                           Paths(self.paths or {}))
 
         # run validation
         if self.validate and logger.getEffectiveLevel() <= logging.DEBUG:
@@ -697,15 +1097,106 @@ class Mesh:
             ]
         raise NotImplementedError
 
+    # nodes closer than this, relative to the size of the mesh, are the same
+    _MERGE_TOL = 1e-10
+
+    @staticmethod
+    def _merge_points(p, tol=_MERGE_TOL):
+        """Find the points that coincide up to a tolerance.
+
+        Parameters
+        ----------
+        p
+            The points, one per column.
+        tol
+            The largest difference of the coordinates of coincident points,
+            relative to the size of the bounding box.
+
+        Returns
+        -------
+        first
+            Indices of the unique points, sorted by the coordinates.
+        inverse
+            For each column of ``p``, the index of its unique point.
+
+        """
+        labels = np.zeros((p.shape[1], p.shape[0]), dtype=np.int64)
+        if p.size > 0:
+            atol = tol * np.ptp(p, axis=1).max()
+            for i, x in enumerate(p):
+                # a gap in the sorted coordinates starts a new label; rounding
+                # would separate close values at the ends of its intervals
+                order = np.argsort(x, kind='stable')
+                labels[order[1:], i] = np.cumsum(np.diff(x[order]) > atol)
+        _, first, inverse = np.unique(
+            labels.view([('', labels.dtype)] * labels.shape[1]),
+            return_index=True, return_inverse=True)
+        return first, inverse.flatten().astype(np.int32)
+
+    def _has_extra_nodes(self) -> bool:
+        """Check if ``self.doflocs`` has other columns than the vertices."""
+        if self.elem is Element:
+            return False
+        elem = self.elem()
+        return (elem.nodal_dofs == 0
+                or len(elem.doflocs) > elem.refdom.nnodes)
+
+    def _with_nodes_of(self, old, elements=None):
+        """Copy the nodes of high order and discontinuous meshes.
+
+        Parameters
+        ----------
+        old
+            The mesh before renumbering the vertices or removing elements.
+        elements
+            For each element of ``self``, the corresponding element of
+            ``old``.  By default, the elements are the same.
+
+        """
+        if not old._has_extra_nodes():
+            return self
+        ix = old.dofs.element_dofs
+        if elements is not None:
+            ix = ix[:, elements]
+        doflocs = np.zeros((old.doflocs.shape[0], self.dofs.N))
+        doflocs[:, self.dofs.element_dofs] = old.doflocs[:, ix]
+        return self._replace(doflocs=doflocs)
+
+    def _shares_nodes(self, other) -> bool:
+        """Check if :meth:`remove_duplicate_nodes` would join two meshes."""
+        p1, p2 = [m.p[:, :m.nvertices] if m._has_extra_nodes() else m.p
+                  for m in (self, other)]
+        p = np.hstack((p1, p2))
+        gap = np.maximum(p1.min(axis=1) - p2.max(axis=1),
+                         p2.min(axis=1) - p1.max(axis=1))
+        if np.any(gap > self._MERGE_TOL * np.ptp(p, axis=1).max()):
+            # disjoint bounding boxes
+            return False
+        _, ix = self._merge_points(p)
+        n = p1.shape[1]
+        return len(np.intersect1d(ix[:n], ix[n:])) > 0
+
     def __add__(self, other):
-        """Join two meshes."""
+        """Join two meshes.
+
+        The duplicate nodes are kept, i.e. the parts are not connected; use
+        :meth:`~skfem.mesh.Mesh.remove_duplicate_nodes` to merge the nodes.
+
+        """
         cls = type(self)
-        if not isinstance(other, cls):
+        if not isinstance(other, cls) or other.elem is not self.elem:
+            # e.g. MeshTri2 is a subclass of MeshTri1
             raise TypeError("Can only join meshes with same type.")
-        p = np.hstack((self.p.round(decimals=8),
-                       other.p.round(decimals=8)))
-        t = np.hstack((self.t, other.t + self.p.shape[1]))
-        return cls(*self._remove_duplicate_nodes(p, t))
+        if self._shares_nodes(other):
+            warnings.warn("The joined meshes have common nodes which are no "
+                          "longer merged since scikit-fem 13.0.0, i.e. the "
+                          "parts are not connected. To connect them, use "
+                          "(m1 + m2).remove_duplicate_nodes().",
+                          UserWarning, stacklevel=2)
+        p = np.hstack((self.p, other.p))
+        t = np.hstack((self.dofs.element_dofs,
+                       other.dofs.element_dofs + self.doflocs.shape[1]))
+        return cls(p, t)
 
     def __repr__(self):
         rep = ""
@@ -713,20 +1204,30 @@ class Mesh:
         rep += "  Number of elements: {}\n".format(self.nelements)
         rep += "  Number of vertices: {}\n".format(self.nvertices)
         rep += "  Number of nodes: {}".format(self.p.shape[1])
-        if self.subdomains is not None:
+        if self.subdomains is not None and len(self.subdomains) > 0:
             rep += "\n  Named subdomains [# elements]: {}".format(
                 ', '.join(
                     map(lambda k: '{} [{}]'.format(k, len(self.subdomains[k])),
                         list(self.subdomains.keys()))
                 )
             )
-        if self.boundaries is not None:
+        if self.boundaries is not None and len(self.boundaries) > 0:
             rep += "\n  Named boundaries [# facets]: {}".format(
                 ', '.join(
                     map(lambda k: '{} [{}]'.format(k, len(self.boundaries[k])),
                         list(self.boundaries.keys()))
                 )
             )
+        if self.paths is not None and len(self.paths) > 0:
+            rep += "\n  Named paths [# edges]: {}".format(
+                ', '.join(
+                    map(lambda k: '{} [{}]'.format(k, len(self.paths[k])),
+                        list(self.paths.keys()))
+                )
+            )
+        if self.dim() != self.gdim():
+            rep += "\n  Topological dimension: {}".format(self.dim())
+            rep += "\n  Geometric dimension: {}".format(self.gdim())
         return rep
 
     def __str__(self):
@@ -739,6 +1240,10 @@ class Mesh:
              **kwargs) -> None:
         """Export the mesh and fields using meshio.
 
+        .. deprecated::
+            Due for removal in 14.0.0; use :meth:`save_gmsh` or
+            :meth:`save_vtk`, or meshio directly.
+
         Parameters
         ----------
         filename
@@ -750,12 +1255,13 @@ class Mesh:
             Data related to the elements of the mesh.
 
         """
-        from skfem.io.meshio import to_file
-        return to_file(self,
-                       filename,
-                       point_data,
-                       cell_data,
-                       **kwargs)
+        from skfem.io.meshio import _to_file, DEPRECATION
+        warnings.warn(DEPRECATION, DeprecationWarning, stacklevel=2)
+        return _to_file(self,
+                        filename,
+                        point_data,
+                        cell_data,
+                        **kwargs)
 
     @classmethod
     def load(cls,
@@ -763,6 +1269,10 @@ class Mesh:
              out: Optional[List[str]] = None,
              **kwargs):
         """Load a mesh using meshio.
+
+        .. deprecated::
+            Due for removal in 14.0.0; use :meth:`load_gmsh` or
+            :meth:`load_vtk`, or meshio directly.
 
         Parameters
         ----------
@@ -773,44 +1283,165 @@ class Mesh:
             the corresponding data.  E.g., ``['point_data', 'cell_data']``.
 
         """
-        from skfem.io.meshio import from_file
-        return from_file(filename,
-                         out,
-                         **kwargs)
+        from skfem.io.meshio import _from_file, DEPRECATION
+        warnings.warn(DEPRECATION, DeprecationWarning, stacklevel=2)
+        return _from_file(filename,
+                          out,
+                          **kwargs)
+
+    @classmethod
+    def load_gmsh(cls, file):
+        """Load a mesh from a Gmsh MSH file (versions 2.2 and 4.1).
+
+        Physical groups of elements become subdomains, physical groups of
+        facets boundaries and, for 3D meshes, physical groups of lines
+        paths; see :mod:`skfem.io.gmsh` for the conventions.  The point and
+        cell data of the file are returned by :func:`skfem.io.gmsh.load`.
+
+        Parameters
+        ----------
+        file
+            A path or a binary file object.
+
+        Returns
+        -------
+        Mesh
+            The mesh.  When called on a subclass, e.g.
+            ``MeshQuad.load_gmsh(...)``, only the cells of that type are
+            read, which allows reading the parts of mixed meshes and the
+            corners of quadratic cells.  When called on :class:`Mesh`, the
+            type is detected and mixed meshes raise an error.
+
+        """
+        from skfem.io.gmsh import load
+        return load(file, cls)[0]
+
+    def save_gmsh(self,
+                  file,
+                  point_data: Optional[Dict[str, ndarray]] = None,
+                  cell_data: Optional[Dict[str, ndarray]] = None) -> None:
+        """Save the mesh to a Gmsh MSH 4.1 ASCII file.
+
+        Subdomains, boundaries and paths become physical groups; see
+        :mod:`skfem.io.gmsh` for the conventions.
+
+        Parameters
+        ----------
+        file
+            A path or a binary file object.
+        point_data
+            Arrays with a row per node of ``self.doflocs``.
+        cell_data
+            Arrays with a row per element.
+
+        """
+        from skfem.io.gmsh import save
+        save(file, self, point_data, cell_data)
+
+    @classmethod
+    def load_vtk(cls, file):
+        """Load a mesh from a VTK file, legacy (.vtk) or XML (.vtu).
+
+        Subdomains, boundaries and paths are read from the ``skfem:*`` cell
+        data; see :mod:`skfem.io.vtk` for the conventions.  The point and
+        cell data of the file are returned by :func:`skfem.io.vtk.load`.
+
+        Parameters
+        ----------
+        file
+            A path or a binary file object.
+
+        Returns
+        -------
+        Mesh
+            The mesh; see :meth:`load_gmsh` for calling on subclasses.
+
+        """
+        from skfem.io.vtk import load
+        return load(file, cls)[0]
+
+    def save_vtk(self,
+                 file,
+                 point_data: Optional[Dict[str, ndarray]] = None,
+                 cell_data: Optional[Dict[str, ndarray]] = None,
+                 binary: bool = True,
+                 compression: Optional[str] = 'zlib') -> None:
+        """Save the mesh to a VTK file, legacy (.vtk) or XML (.vtu).
+
+        Subdomains, boundaries and paths are written as ``skfem:*`` cell
+        data; see :mod:`skfem.io.vtk` for the conventions.
+
+        Parameters
+        ----------
+        file
+            A path or a binary file object; the suffix .vtk selects the
+            legacy format, otherwise XML is written.
+        point_data
+            Arrays with a row per node of ``self.doflocs``, e.g. the nodal
+            values of a piecewise linear solution.
+        cell_data
+            Arrays with a row per element.
+        binary
+            Write binary (default) or ASCII data.
+        compression
+            ``'zlib'`` (default) or ``None``; only for binary .vtu.
+
+        """
+        from skfem.io.vtk import save
+        save(file, self, point_data, cell_data, binary=binary,
+             compression=compression)
 
     @classmethod
     def from_dict(cls, data):
 
         if 'p' not in data or 't' not in data:
             raise ValueError("Dictionary must contain keys 'p' and 't'.")
-        else:
-            data['p'] = np.ascontiguousarray(np.array(data['p']).T)
-            data['t'] = np.ascontiguousarray(np.array(data['t']).T)
-        if 'boundaries' in data and data['boundaries'] is not None:
-            data['boundaries'] = {k: np.array(v)
-                                  for k, v in data['boundaries'].items()}
-        if 'subdomains' in data and data['subdomains'] is not None:
-            data['subdomains'] = {k: np.array(v)
-                                  for k, v in data['subdomains'].items()}
-        data['doflocs'] = data.pop('p')
-        data['_subdomains'] = data.pop('subdomains')
-        data['_boundaries'] = data.pop('boundaries')
-        return cls(**data)
+        data = dict(data)
+        doflocs = np.ascontiguousarray(np.array(data.pop('p')).T)
+        t = np.ascontiguousarray(np.array(data.pop('t')).T)
+
+        def tags(name, oriname=None):
+            values = data.pop(name, None)
+            oris = (data.pop(oriname, None) if oriname else None) or {}
+            if values is None:
+                return None
+            return cls._tags_from_arrays(
+                {k: np.array(v, dtype=np.int32) for k, v in values.items()},
+                {k: np.array(v, dtype=np.int32) for k, v in oris.items()},
+            )
+
+        return cls(
+            doflocs=doflocs,
+            t=t,
+            _boundaries=tags('boundaries', 'boundary_orientations'),
+            _subdomains=tags('subdomains'),
+            _paths=tags('paths', 'path_orientations'),
+            **data,
+        )
 
     def to_dict(self):
+        """Return a JSON-serializable dictionary, see :meth:`from_dict`."""
 
-        boundaries = None
-        subdomains = None
-        if self.boundaries is not None:
-            boundaries = {k: v.tolist() for k, v in self.boundaries.items()}
-        if self.subdomains is not None:
-            subdomains = {k: v.tolist() for k, v in self.subdomains.items()}
-        return {
+        def tags(values):
+            arrays, oris = self._tags_to_arrays(values)
+            return ({k: v.tolist() for k, v in arrays.items()},
+                    {k: v.tolist() for k, v in oris.items()})
+
+        boundaries, boundary_oris = tags(self.boundaries)
+        subdomains, _ = tags(self.subdomains)
+        out = {
             'p': self.p.T.tolist(),
             't': self.t.T.tolist(),
             'boundaries': boundaries,
             'subdomains': subdomains,
         }
+        if boundary_oris:
+            out['boundary_orientations'] = boundary_oris
+        if self.paths:
+            out['paths'], path_oris = tags(self.paths)
+            if path_oris:
+                out['path_orientations'] = path_oris
+        return out
 
     @classmethod
     def from_mesh(cls, mesh, t: Optional[ndarray] = None):
@@ -827,10 +1458,15 @@ class Mesh:
         """
         from skfem.assembly import Dofs
 
-        mapping = mesh._mapping()
-        nelem = cls.elem
-        dofs = Dofs(mesh, nelem())
-        locs = mapping.F(nelem.doflocs.T)
+        mapping = mesh.mapping()
+        nelem = cls.elem()
+        dofs = Dofs(mesh, nelem)
+        src = nelem._dof_sources(mesh)
+        if src is None:
+            locs = mapping.F(nelem.doflocs.T)
+        else:
+            # the DOFs of reoriented entities are reordered
+            locs = mapping.F(nelem.doflocs[src].transpose(2, 1, 0))
         doflocs = np.zeros((locs.shape[0], dofs.N))
 
         assert dofs.element_dofs is not None
@@ -868,33 +1504,56 @@ class Mesh:
             if arg is None:
                 continue
             p[i] = arg(self.p)
-        return replace(self, doflocs=p)
+        return self._replace(doflocs=p)
 
-    def refined(self, times_or_ix: Union[int, ndarray] = 1):
+    def refined(self,
+                times_or_ix: Union[int, ndarray] = 1,
+                skip_boundaries: bool = False,
+                skip_subdomains: bool = False,
+                skip_paths: bool = False):
         """Return a refined mesh.
+
+        The named boundaries, subdomains and paths are translated to the
+        refined mesh.  This requires, e.g., finding the facets or the edges
+        of the refined mesh which can be skipped if the tags are not needed.
 
         Parameters
         ----------
         times_or_ix
             Either an integer giving the number of uniform refinements or an
             array of element indices for adaptive refinement.
+        skip_boundaries
+            Optionally, drop the named boundaries instead of retagging.
+        skip_subdomains
+            Optionally, drop the named subdomains instead of retagging.
+        skip_paths
+            Optionally, drop the named paths instead of retagging.
 
         """
-        m = self
-        has_boundaries = self.boundaries is not None
-        has_subdomains = self.subdomains is not None
-        if isinstance(times_or_ix, int):
+        skip: Dict[str, Any] = {}
+        if skip_boundaries and self.boundaries:
+            skip['_boundaries'] = None
+        if skip_subdomains and self.subdomains:
+            skip['_subdomains'] = None
+        if skip_paths and self.paths:
+            skip['_paths'] = None
+        m = self._replace(**skip) if skip else self
+        has_boundaries = bool(m.boundaries)
+        has_subdomains = bool(m.subdomains)
+        if (isinstance(times_or_ix, (int, np.integer))
+                and not isinstance(times_or_ix, (bool, np.bool_))):
             for _ in range(times_or_ix):
                 mtmp = m._uniform()
+                if m._paths or mtmp._paths:
+                    mtmp = mtmp._with_refined_paths(m)
                 # fix subdomains for remaining mesh types
-                if m._subdomains is not None and mtmp._subdomains is None:
+                if m._subdomains and len(mtmp._subdomains) == 0:
                     N = int(mtmp.t.shape[1] / m.t.shape[1])
                     new_t = np.zeros((N, m.t.shape[1]), dtype=np.int32)
                     new_t[0] = np.arange(m.t.shape[1], dtype=np.int32)
                     for itr in range(N - 1):
                         new_t[itr + 1] = new_t[itr] + m.t.shape[1]
-                    mtmp = replace(
-                        mtmp,
+                    mtmp = mtmp._replace(
                         _subdomains={
                             name: np.sort(new_t[:, ixs].flatten())
                             for name, ixs in m._subdomains.items()
@@ -902,11 +1561,14 @@ class Mesh:
                     )
                 m = mtmp
         else:
-            m = m._adaptive(times_or_ix)
-        if has_boundaries and m.boundaries is None:
+            mtmp = m._adaptive(times_or_ix)
+            if m._paths or mtmp._paths:
+                mtmp = mtmp._with_refined_paths(m)
+            m = mtmp
+        if has_boundaries and not m.boundaries:
             logger.warning("Named boundaries invalidated by a call to "
                            "Mesh.refined()")
-        if has_subdomains and self.subdomains is None:
+        if has_subdomains and not m.subdomains:
             logger.warning("Named subdomains invalidated by a call to "
                            "Mesh.refined()")
         return m
@@ -917,17 +1579,23 @@ class Mesh:
         Parameters
         ----------
         factors
-            Scale each dimension by a factor.
+            Scale each dimension by a factor.  A scalar scales all
+            dimensions by the same factor.
 
         """
-        if isinstance(factors, float):
-            # for backwards compatibility
+        if np.ndim(factors) == 0:
             factors = self.doflocs.shape[0] * [factors]
-        return replace(
-            self,
+        self._check_dim(factors, 'factors')
+        return self._replace(
             doflocs=np.array([self.doflocs[itr] * factors[itr]
                               for itr in range(len(factors))]),
         )
+
+    def _check_dim(self, arr, name):
+        if len(arr) != self.doflocs.shape[0]:
+            raise ValueError("The length of '{}' ({}) must match the mesh "
+                             "dimension ({})."
+                             .format(name, len(arr), self.doflocs.shape[0]))
 
     def translated(self, diffs):
         """Return a new translated mesh.
@@ -935,12 +1603,15 @@ class Mesh:
         Parameters
         ----------
         diffs
-            Translate the mesh by a vector. Must have same size as the mesh
-            dimension.
+            Translate the mesh by a vector.  Must have same size as the mesh
+            dimension.  If a callable, then doflocs are passed to it for
+            the creation of the bector.
 
         """
-        return replace(
-            self,
+        if callable(diffs):
+            diffs = diffs(self.doflocs)
+        self._check_dim(diffs, 'diffs')
+        return self._replace(
             doflocs=np.array([self.doflocs[itr] + diffs[itr]
                               for itr in range(len(diffs))]),
         )
@@ -958,7 +1629,7 @@ class Mesh:
         >>> m2 = m1.mirrored((1, 0, 0))
         >>> m3 = m1.mirrored((0, 1, 0))
         >>> m4 = m1.mirrored((0, 0, 1))
-        >>> m = m1 + m2 + m3 + m4
+        >>> m = (m1 + m2 + m3 + m4).remove_duplicate_nodes()
         >>> (m.nvertices, m.nelements)
         (20, 20)
 
@@ -1040,7 +1711,7 @@ class Mesh:
         cls = type(self)
         m = cls.init_refdom().refined(nrefs)
         X = m.p
-        x = self._mapping().F(m.p)
+        x = self.mapping().F(m.p)
 
         # create connectivity for the new mesh
         nt = self.nelements
@@ -1135,6 +1806,13 @@ class Mesh:
             for projecting doflocs because trace may lead to a lower
             dimensional mesh.  Useful example is ``lambda p: p[1:]``.
 
+        Returns
+        -------
+        mesh : mtype
+            The trace mesh.
+        facets : ndarray
+            The normalized version of the input facet array.
+
         """
         facets = self.normalize_facets(facets)
         p, t, _ = self._reix(self.facets[:, facets])
@@ -1143,11 +1821,150 @@ class Mesh:
             t
         ), facets
 
+    @staticmethod
+    def _p0(refdom):
+        from ..element import (ElementLineP0, ElementTriP0, ElementQuad0,
+                               ElementTetP0, ElementHex0)
+        from ..refdom import RefLine, RefTri, RefQuad, RefTet, RefHex
+        from .mesh_line_1 import MeshLine1
+        from .mesh_tri_1 import MeshTri1
+        from .mesh_quad_1 import MeshQuad1
+        from .mesh_tet_1 import MeshTet1
+        from .mesh_hex_1 import MeshHex1
+        types = {
+            RefLine: (MeshLine1, ElementLineP0),
+            RefTri: (MeshTri1, ElementTriP0),
+            RefQuad: (MeshQuad1, ElementQuad0),
+            RefTet: (MeshTet1, ElementTetP0),
+            RefHex: (MeshHex1, ElementHex0),
+        }
+        if refdom not in types:
+            raise NotImplementedError("Reference domain {} not supported."
+                                      .format(refdom))
+        return types[refdom]
+
+    @staticmethod
+    def _label(n, tags, names):
+        y = np.zeros(n)
+        for i, name in enumerate(names):
+            y[tags[name]] = i + 1
+        return y
+
+    def boundary_tags(self, names=None):
+        """Visualize named boundaries as a piecewise constant field.
+
+        The facets form a mesh of one dimension lower, e.g. ``MeshLine1`` for
+        ``MeshTri1`` or ``MeshTri1`` for ``MeshTet1``.  Each of its elements
+        gets the value ``i + 1`` if it belongs to the boundary ``names[i]``
+        and ``0`` if it has no name.
+        A facet in several boundaries gets the value of the last one.
+        For example, ``plot(*m.boundary_tags())``.
+
+        Parameters
+        ----------
+        names
+            Optional list of boundary names.  By default all of
+            ``self.boundaries`` and the facets on the boundary of the domain
+            without a name; otherwise only the facets of the given
+            boundaries.
+
+        Returns
+        -------
+        CellBasis
+            A piecewise constant basis on the facets.
+        ndarray
+            The values.
+
+        """
+        from ..assembly import Basis
+        tags = self.boundaries if self.boundaries is not None else {}
+        facets = [self.boundary_facets()] if names is None else []
+        names = list(tags) if names is None else list(names)
+        facets = np.unique(np.concatenate(facets
+                                          + [tags[k] for k in names]))
+        mtype, elem = self._p0(self.brefdom)
+        mesh, facets = self.trace(facets, mtype=mtype)
+        ix = np.zeros(self.facets.shape[1], dtype=np.int64) - 1
+        ix[facets] = np.arange(len(facets))
+        return (Basis(mesh, elem()),
+                self._label(len(facets),
+                            {k: ix[tags[k]] for k in names},
+                            names))
+
+    def subdomain_tags(self, names=None):
+        """Visualize named subdomains as a piecewise constant field.
+
+        Each element gets the value ``i + 1`` if it belongs to the subdomain
+        ``names[i]`` and ``0`` if it has no name.  An element in several
+        subdomains gets the value of the last one.  For example,
+        ``plot(*m.subdomain_tags())``.
+
+        Parameters
+        ----------
+        names
+            Optional list of subdomain names; by default all of
+            ``self.subdomains``.
+
+        Returns
+        -------
+        CellBasis
+            A piecewise constant basis on the mesh.
+        ndarray
+            The values.
+
+        """
+        from ..assembly import Basis
+        tags = self.subdomains if self.subdomains is not None else {}
+        names = list(tags) if names is None else list(names)
+        _, elem = self._p0(self.refdom)
+        return (Basis(self, elem()),
+                self._label(self.nelements, tags, names))
+
+    def path_tags(self, names=None):
+        """Visualize named paths as a piecewise constant field.
+
+        The edges of the paths form a :class:`~skfem.mesh.MeshLine1` embedded
+        in 3D.  Each of its elements gets the value ``i + 1`` if it belongs
+        to the path ``names[i]``.  An edge in several paths gets the value of
+        the last one.  For example, ``plot(*m.path_tags())``.
+
+        Parameters
+        ----------
+        names
+            Optional list of path names; by default all of ``self.paths``.
+
+        Returns
+        -------
+        CellBasis
+            A piecewise constant basis on the edges.
+        ndarray
+            The values.
+
+        """
+        from ..assembly import Basis
+        from ..element import ElementLineP0
+        from .mesh_line_1 import MeshLine1
+        tags = self.paths if self.paths is not None else {}
+        names = list(tags) if names is None else list(names)
+        if len(names) == 0:
+            raise ValueError("No paths to visualize; use Mesh.with_paths.")
+        edges = np.unique(np.concatenate([np.asarray(tags[k], dtype=np.int64)
+                                          for k in names]))
+        p, t, _ = self._reix(self.edges[:, edges])
+        mesh = MeshLine1(p, t)
+        ix = np.zeros(self.nedges, dtype=np.int64) - 1
+        ix[edges] = np.arange(len(edges))
+        return (Basis(mesh, ElementLineP0()),
+                self._label(len(edges),
+                            {k: ix[np.asarray(tags[k])] for k in names},
+                            names))
+
     def restrict(self,
                  elements,
                  return_mapping=False,
                  skip_boundaries=False,
-                 skip_subdomains=False):
+                 skip_subdomains=False,
+                 skip_paths=False):
         """Restrict the mesh to a subset of elements.
 
         Parameters
@@ -1161,13 +1978,15 @@ class Mesh:
             Optionally, skip retagging boundaries.
         skip_subdomains
             Optionally, skip retagging subdomains.
+        skip_paths
+            Optionally, skip retagging paths.
 
         """
         elements = self.normalize_elements(elements)
         p, t, ix = self._reix(self.t[:, elements])
 
         new_subdomains = None
-        if not skip_subdomains and self.subdomains is not None:
+        if not skip_subdomains and self.subdomains:
             # map from old to new element index
             newt = np.zeros(self.t.shape[1], dtype=np.int32) - 1
             newt[elements] = np.arange(len(elements), dtype=np.int32)
@@ -1178,29 +1997,52 @@ class Mesh:
                 for k in self.subdomains
             }
 
-        new_boundaries = None
-        if not skip_boundaries and self.boundaries is not None:
-            # map from old to new facet index
-            newf = np.zeros(self.facets.shape[1], dtype=np.int32) - 1
-            facets = np.unique(self.t2f[:, elements])
-            newf[facets] = np.arange(len(facets), dtype=np.int32)
-            new_boundaries = {k: newf[self.boundaries[k]]
-                              for k in self.boundaries}
-            # filter facets not existing in the new mesh, value is -1
-            new_boundaries = {k: v[v >= 0]
-                              for k, v in new_boundaries.items()}
-
         out = replace(
             self,
             doflocs=p,
             t=t,
-            _boundaries=new_boundaries,
+            _boundaries=None,
             _subdomains=new_subdomains,
-        )
+            _paths=None,
+        )._with_nodes_of(self, elements)
+
+        if not skip_boundaries and self.boundaries:
+            # the facets of the new mesh are the facets of 'elements' in
+            # the same order since the vertex renumbering is monotonic
+            facets = np.unique(self.t2f[:, elements])
+            out = out._replace(_boundaries=out._transfer_boundaries(
+                self,
+                np.arange(len(facets), dtype=np.int32),
+                facets,
+            ))
+
+        if not skip_paths and self.paths:
+            node_map = np.full(self.nvertices, -1, dtype=np.int32)
+            node_map[ix] = np.arange(len(ix), dtype=np.int32)
+            out = out._with_remapped_paths(self, node_map)
 
         if return_mapping:
             return out, ix
         return out
+
+    def distributed(self, comm=None):
+        """Split the mesh between MPI processes and return the local part.
+
+        Requires ``petsc4py``, ``mpi4py`` and ``pymetis``.  The forms
+        assembled using a basis on the local part become distributed
+        PETSc matrices and vectors, see
+        :func:`skfem.distributed.distribute` for details.  For large
+        meshes, consider ``distribute(lambda: ...)`` which builds the
+        global mesh only on the first process.
+
+        Parameters
+        ----------
+        comm
+            The communicator, by default ``petsc4py.PETSc.COMM_WORLD``.
+
+        """
+        from skfem.distributed import distribute
+        return distribute(self, comm=comm)
 
     def remove_elements(self, elements):
         """Construct a new mesh by removing elements.
@@ -1218,21 +2060,82 @@ class Mesh:
                                           elements))
 
     def remove_unused_nodes(self):
-        p, t, _ = self._reix(self.t)
-        return replace(
+        p, t, ix = self._reix(self.t)
+        node_map = np.full(self.nvertices, -1, dtype=np.int32)
+        node_map[ix] = np.arange(len(ix), dtype=np.int32)
+        out = replace(
             self,
             doflocs=p,
             t=t,
-        )
+        )._with_nodes_of(self)
+        return (out._with_remapped_boundaries(self, node_map)
+                ._with_remapped_paths(self, node_map))
 
-    def remove_duplicate_nodes(self):
-        p, t = self._remove_duplicate_nodes(self.doflocs,
-                                            self.t)
-        return replace(
+    def remove_duplicate_nodes(self, tol: float = _MERGE_TOL):
+        """Merge the vertices that coincide, e.g., after joining two meshes.
+
+        Parameters
+        ----------
+        tol
+            The largest difference of the coordinates of the merged vertices,
+            relative to the size of the mesh.  Use ``0`` to merge only the
+            vertices whose coordinates are equal.
+
+        """
+        extra = self._has_extra_nodes()
+        if extra and self.elem.nodal_dofs == 0:
+            raise NotImplementedError("The vertices of {} cannot be merged."
+                                      .format(type(self).__name__))
+        # the other nodes of high order meshes follow the vertices
+        p = self.doflocs[:, :self.nvertices] if extra else self.doflocs
+        first, node_map = self._merge_points(p, tol)
+        out = replace(
             self,
-            doflocs=p,
-            t=t,
-        )
+            doflocs=p[:, first],
+            t=node_map[self.t],
+        )._with_nodes_of(self)
+        if extra and not np.allclose(
+                out.doflocs[:, out.dofs.element_dofs],
+                self.doflocs[:, self.dofs.element_dofs],
+                rtol=0., atol=1e-8 * np.ptp(p, axis=1).max()):
+            warnings.warn("Some of the merged facets or edges have different "
+                          "high order nodes, i.e. the parts do not match and "
+                          "the geometry was changed.",
+                          UserWarning, stacklevel=2)
+        return (out._with_remapped_boundaries(self, node_map)
+                ._with_remapped_paths(self, node_map))
+
+    def _with_remapped_boundaries(self, old, node_map):
+        """Translate the boundary facets of ``old`` to ``self``.
+
+        Parameters
+        ----------
+        old
+            The mesh before renumbering the nodes.
+        node_map
+            Maps the vertex indices of ``old`` to the vertex indices of
+            ``self``.
+
+        """
+        if not old.boundaries:
+            return self
+        new_facets = np.sort(self.facets, axis=0)
+        nf = new_facets.shape[1]
+        parent = np.unique(np.concatenate([np.asarray(b)
+                                           for b in old.boundaries.values()]))
+        queries = np.sort(node_map[old.facets[:, parent]], axis=0)
+        _, inv = np.unique(np.hstack((new_facets, queries)),
+                           axis=1, return_inverse=True)
+        inv = inv.flatten()
+        lookup = np.full(inv.max() + 1, -1, dtype=np.int32)
+        lookup[inv[:nf]] = np.arange(nf, dtype=np.int32)
+        child = lookup[inv[nf:]]
+        found = child >= 0
+        return self._replace(_boundaries=self._transfer_boundaries(
+            old,
+            child[found],
+            parent[found],
+        ))
 
     def element_finder(self, mapping=None):
         """Return a function handle from location to element index.
@@ -1245,19 +2148,33 @@ class Mesh:
         """
         raise NotImplementedError
 
-    def draw(self, visuals='matplotlib', **kwargs):
-        """Convenience wrapper for skfem.visuals."""
-        if not isinstance(visuals, str):
-            logger.warning("First argument, 'visuals', must be a string.")
-        mod = importlib.import_module('skfem.visuals.{}'.format(visuals))
-        return mod.draw(self, **kwargs)
+    def draw(self, visuals=None, **kwargs):
+        """Convenience wrapper for :mod:`skfem.visuals`.
 
-    def plot(self, x, visuals='matplotlib', **kwargs):
-        """Convenience wrapper for skfem.visuals."""
-        if not isinstance(visuals, str):
-            logger.warning("Second argument, 'visuals', must be a string.")
-        mod = importlib.import_module('skfem.visuals.{}'.format(visuals))
-        return mod.plot(self, x, **kwargs)
+        Parameters
+        ----------
+        visuals
+            The backend, e.g. ``'matplotlib'``, ``'svg'`` or ``'web'``.
+            Defaults to :func:`skfem.visuals.get_default_backend`.
+
+        """
+        from skfem.visuals import get_backend
+        return get_backend(visuals).draw(self, **kwargs)
+
+    def plot(self, x, visuals=None, **kwargs):
+        """Convenience wrapper for :mod:`skfem.visuals`.
+
+        Parameters
+        ----------
+        x
+            The field(s) to plot; see :func:`skfem.visuals.data.sample`.
+        visuals
+            The backend, e.g. ``'matplotlib'``, ``'svg'`` or ``'web'``.
+            Defaults to :func:`skfem.visuals.get_default_backend`.
+
+        """
+        from skfem.visuals import get_backend
+        return get_backend(visuals).plot(self, x, **kwargs)
 
     def normalize_nodes(self, nodes) -> ndarray:
         """Generate an array of node indices.
@@ -1269,6 +2186,9 @@ class Mesh:
             behavior based on the type of this parameter.
 
         """
+        if (isinstance(nodes, (int, np.integer))
+                and not isinstance(nodes, (bool, np.bool_))):
+            return np.array([nodes])
         if isinstance(nodes, tuple):
             return self.normalize_nodes(
                 lambda x: np.linalg.norm(x - np.array(list(nodes))[:, None],
@@ -1298,7 +2218,8 @@ class Mesh:
             behavior based on the type of this parameter.
 
         """
-        if isinstance(facets, int):
+        if (isinstance(facets, (int, np.integer))
+                and not isinstance(facets, (bool, np.bool_))):
             # Make  normalize_facets([1,2,3]) have the same behavior as
             # normalize_facets(np.array([1,2,3]))
             return np.array([facets])
@@ -1328,6 +2249,43 @@ class Mesh:
                 raise ValueError("Boundary '{}' not found.".format(facets))
         raise NotImplementedError
 
+    def normalize_edges(self, edges) -> ndarray:
+        """Generate an array of edge indices.
+
+        Parameters
+        ----------
+        edges
+            Criteria of which edges to include.  An array of edge indices, a
+            function of the edge midpoints (see
+            :meth:`~skfem.mesh.Mesh.edges_satisfying`), the name of a path
+            in ``self.paths`` or a list/tuple/set of these.  If ``None``,
+            use all the edges of all the paths.
+
+        """
+        if (isinstance(edges, (int, np.integer))
+                and not isinstance(edges, (bool, np.bool_))):
+            return np.array([edges], dtype=np.int32)
+        if isinstance(edges, ndarray):
+            # assume the edges have already been normalized
+            return edges
+        if edges is None:
+            if not self.paths:
+                raise ValueError("No paths defined; use Mesh.with_paths "
+                                 "or give the edges explicitly.")
+            return self.normalize_edges(list(self.paths))
+        if isinstance(edges, (tuple, list, set)):
+            return np.unique(
+                np.concatenate(
+                    [np.asarray(self.normalize_edges(e)) for e in edges]
+                )
+            ).astype(np.int32)
+        if callable(edges):
+            return self.edges_satisfying(edges)
+        if isinstance(edges, str):
+            # assume string is the label of a path in the mesh
+            return self._paths[edges]
+        raise NotImplementedError
+
     def normalize_elements(self, elements) -> ndarray:
         """Generate an array of element indices.
 
@@ -1338,9 +2296,11 @@ class Mesh:
             behavior based on the type of this parameter.
 
         """
-        if isinstance(elements, bool) and elements:
-            return np.arange(self.nelements, dtype=np.int32)
-        if isinstance(elements, int):
+        if isinstance(elements, (bool, np.bool_)):
+            if elements:
+                return np.arange(self.nelements, dtype=np.int32)
+            return np.array([], dtype=np.int32)
+        if isinstance(elements, (int, np.integer)):
             # Make  normalize_elements([1,2,3]) have the same behavior as
             # normalize_elements(np.array([1,2,3]))
             return np.array([elements])
@@ -1372,31 +2332,94 @@ class Mesh:
 
         data = np.load(filename)
 
+        def tags(prefix):
+            n = len(prefix)
+            return cls._tags_from_arrays(
+                {key[n + 1:]: data[key] for key in data.files
+                 if key[:n + 1] == prefix + '_'},
+                {key[n + 2:]: data[key] for key in data.files
+                 if key[:n + 2] == prefix + 'o_'},
+            )
+
         return cls(
             data['doflocs'],
             data['t'],
-            _boundaries={
-                key[2:]: data[key]
-                for key in data.files
-                if key[:2] == 'b_'
-            },
-            _subdomains={
-                key[2:]: data[key]
-                for key in data.files
-                if key[:2] == 's_'
-            },
+            _boundaries=tags('b'),
+            _subdomains=tags('s'),
+            _paths=tags('p'),
         )
+
+    def _tagged_arrays(self) -> Dict[str, ndarray]:
+        """All tags as arrays; the orientations are stored separately.
+
+        The keys are ``b_<name>`` for boundaries, ``s_<name>`` for
+        subdomains, ``p_<name>`` for paths, and ``bo_<name>``/``po_<name>``
+        for the orientations of oriented boundaries/paths.
+
+        """
+        out = {}
+        for prefix, tags in (('b', self.boundaries),
+                             ('s', self.subdomains),
+                             ('p', self.paths)):
+            arrays, oris = self._tags_to_arrays(tags)
+            out.update({prefix + '_' + k: v for k, v in arrays.items()})
+            out.update({prefix + 'o_' + k: v for k, v in oris.items()})
+        return out
 
     def save_npz(self, filename: str):
 
-        boundaries = {} if self.boundaries is None else self.boundaries
-        subdomains = {} if self.subdomains is None else self.subdomains
-        boundaries = {'b_' + key: value for key, value in boundaries.items()}
-        subdomains = {'s_' + key: value for key, value in subdomains.items()}
         np.savez(
             filename,
             doflocs=self.doflocs,
             t=self.t,
-            **boundaries,
-            **subdomains,
+            **self._tagged_arrays(),
         )
+
+    def save_npy(self, path: Union[str, PathLike]):
+        """Save the mesh as a directory of ``.npy`` files.
+
+        Each array is stored in its own file (``doflocs.npy``, ``t.npy``,
+        ``b_<name>.npy`` for boundaries, ``s_<name>.npy`` for subdomains,
+        ``p_<name>.npy`` for paths, ``bo_<name>.npy`` and ``po_<name>.npy``
+        for the orientations of boundaries and paths) under ``path``, which
+        is created if missing. Avoids the meshio round-trip of :meth:`save`
+        and the single-archive bundling of :meth:`save_npz`; useful for
+        meshes with millions of nodes.
+        """
+        path = Path(path)
+        path.mkdir(parents=True, exist_ok=True)
+        np.save(path / "doflocs.npy", self.doflocs, allow_pickle=False)
+        np.save(path / "t.npy", self.t, allow_pickle=False)
+        for key, value in self._tagged_arrays().items():
+            np.save(path / (key + ".npy"), np.asarray(value),
+                    allow_pickle=False)
+
+    @classmethod
+    def load_npy(cls, path: Union[str, PathLike]):
+        """Load a mesh from a directory of ``.npy`` files written by
+        :meth:`save_npy`."""
+        path = Path(path)
+
+        def tags(prefix):
+            n = len(prefix)
+            return cls._tags_from_arrays(
+                {p.stem[n + 1:]: np.load(p, allow_pickle=False)
+                 for p in sorted(path.glob(prefix + "_*.npy"))},
+                {p.stem[n + 2:]: np.load(p, allow_pickle=False)
+                 for p in sorted(path.glob(prefix + "o_*.npy"))},
+            )
+
+        return cls(
+            np.load(path / "doflocs.npy", allow_pickle=False),
+            np.load(path / "t.npy", allow_pickle=False),
+            _boundaries=tags('b'),
+            _subdomains=tags('s'),
+            _paths=tags('p'),
+        )
+
+    refine = Removed(
+        version="3.0.0",
+        era="pre-3.0",
+        message=("Use Mesh.refined which returns "
+                 "a new mesh rather than mutates "
+                 "the original mesh."))

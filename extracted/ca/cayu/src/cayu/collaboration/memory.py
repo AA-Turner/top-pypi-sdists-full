@@ -30,14 +30,20 @@ from cayu.collaboration._planning_records import (
     planning_record_projection,
     prepare_planning_scan,
 )
+from cayu.collaboration._transaction_reads import TransactionReads
 from cayu.collaboration.base import CollaborationStore, Key, Table
 from cayu.collaboration.participants import CollaborationUnavailable
+from cayu.sessions._external_content import ExternalContent
+
+# Not a record family: a text is no contract, and no scan reads it.
+_TEXTS = cast("Table", "texts")
 
 
 class _MemoryRepository:
     def __init__(self, rows: dict[tuple[Table, Key], object], *, scope: str) -> None:
         self.rows = rows
         self.scope = scope
+        self.reads = TransactionReads()
 
     async def now_ms(self) -> int:
         return time.time_ns() // 1_000_000
@@ -53,6 +59,7 @@ class _MemoryRepository:
         return value
 
     async def put(self, table: Table, key: Key, value: ContractValue, *, insert: bool) -> None:
+        self.reads.forget(table, key)
         if insert and (table, key) in self.rows:
             raise CollaborationUnavailable("Collaboration unique record already exists.")
         if table in PLANNING_RECORD_FAMILIES:
@@ -87,11 +94,26 @@ class _MemoryRepository:
                 self.rows["history_uses", (*history, *key)] = True
 
     async def delete(self, table: Table, key: Key) -> None:
+        self.reads.forget(table, key)
         if table == "operations":
             for entry in tuple(self.rows):
                 if entry[0] == "history_uses" and entry[1][3:] == key:
                     del self.rows[entry]
         self.rows.pop((table, key), None)
+
+    async def get_text(self, owner_key: str) -> str | None:
+        return cast("str | None", self.rows.get((_TEXTS, (owner_key,))))
+
+    async def put_text(self, content: ExternalContent) -> None:
+        self.rows[_TEXTS, (content.owner_key,)] = content.body
+
+    async def delete_texts(self, prefix: str) -> int:
+        released = 0
+        for entry, body in tuple(self.rows.items()):
+            if entry[0] == _TEXTS and str(entry[1][0]).startswith(prefix):
+                released += len(cast("str", body).encode("utf-8"))
+                del self.rows[entry]
+        return released
 
     async def history_in_use(self, family, participant_id, revision):
         return any(
@@ -396,7 +418,10 @@ class InMemoryCollaborationStore(CollaborationStore):
         async with self._lock:
             if self._owners.closed and asyncio.current_task() not in self._owners.pending:
                 raise CollaborationUnavailable("Collaboration store is closing.")
-            rows = deepcopy(self._scopes.get(scope, {}))
+            # Stored documents are never changed in place: every write replaces its
+            # row with a new snapshot and every read returns a copy. So copying the
+            # table isolates this transaction.
+            rows = dict(self._scopes.get(scope, {}))
             yield _MemoryRepository(rows, scope=scope)
             if write:
                 self._scopes[scope] = rows

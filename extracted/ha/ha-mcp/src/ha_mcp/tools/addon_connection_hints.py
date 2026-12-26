@@ -1,11 +1,15 @@
 """Failure guidance for Supervisor calls and the app HTTP and WebSocket proxies."""
 
 import json
+import re
+from collections.abc import Iterator
+from contextlib import contextmanager
 from typing import Any
 
 from .._vendor.fastmcp.exceptions import ToolError
 from ..client.rest_client import HomeAssistantClient
 from ..errors import ErrorCode
+from .helpers import structured_error_body, tool_error_from_response
 
 _SUPERVISOR_AVAILABILITY_SUGGESTION = (
     "Check Home Assistant connection and Supervisor availability"
@@ -30,6 +34,20 @@ def supervisor_error_parts(error: ToolError) -> tuple[str | None, str | None, st
         payload.get("outcome"),
         str(details.get("details") or details.get("message") or raw),
     )
+
+
+@contextmanager
+def errors_with_app_state(addon: dict[str, Any]) -> Iterator[None]:
+    """Add the state Supervisor reports for the app to each tool error raised
+    inside: a stopped app can fail like one that is merely unreachable."""
+    try:
+        yield
+    except ToolError as exc:
+        payload = structured_error_body(exc)
+        if payload is None:
+            raise
+        payload["state"] = addon.get("state")
+        raise tool_error_from_response(payload) from exc
 
 
 def add_supervisor_error_suggestions(error_details: dict[str, Any]) -> None:
@@ -86,3 +104,19 @@ def addon_connection_failure_suggestions(
         f"Verify Home Assistant is reachable at {client.base_url}",
         "Check network connectivity from the MCP host to HA Core",
     ]
+
+
+def refusal_names_a_repository(detail: str, repos: list[dict[str, Any]]) -> bool:
+    """Whether Supervisor's refusal names one of the store's built-in
+    repositories, which it holds under a name, not a URL: it resolves an alias
+    of one (the official apps repository's URLs to ``core``) and refuses the
+    add by that name. A held URL can appear in any refusal (git's own error
+    quotes the command), so URLs do not count."""
+    names = [row.get("source") for row in repos]
+    return any(
+        isinstance(name, str)
+        and name
+        and "/" not in name
+        and re.search(rf"(?<![\w./:#-]){re.escape(name)}(?![\w./:#-])", detail)
+        for name in names
+    )

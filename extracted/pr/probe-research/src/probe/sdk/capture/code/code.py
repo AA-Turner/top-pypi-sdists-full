@@ -55,7 +55,7 @@ def wire_name(path: str) -> str:
     """The name a manifest path travels under to the server: NFC, which the
     server canonicalises to and echoes. The manifest keeps the path as the
     filesystem spelled it (already POSIX, see ``_posix``); restore and
-    snapshot-show map back through this same function."""
+    `probe code show` map back through this same function."""
     return unicodedata.normalize("NFC", path)
 
 

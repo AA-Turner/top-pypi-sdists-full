@@ -2063,6 +2063,7 @@ fn test_ws_handshake_callback_401_logs_peer_and_path() {
         false,
         Arc::new(Mutex::new(AuthFailureThrottle::default())),
         Some("198.51.100.9:5555".parse().expect("literal socket address")),
+        None,
     );
     // RFC-valid upgrade headers (ST-016): the request must pass the
     // handshake validation to reach the auth check.
@@ -2512,4 +2513,156 @@ async fn oversized_output_chunk_is_refused() {
     );
     assert!(server.send_output("x".repeat(1024 * 1024)).is_ok());
     assert!(server.send_output("x".repeat(10 * 1024 * 1024)).is_err());
+}
+
+/// A daemon that is slow to answer `new-window`.
+struct SlowPaneFactory;
+
+impl SessionFactory for SlowPaneFactory {
+    fn create_session(
+        &self,
+        _session_id: &str,
+        _cols: u16,
+        _rows: u16,
+        _shell_command: Option<&str>,
+    ) -> std::result::Result<SessionFactoryResult, StreamingError> {
+        Err(StreamingError::SessionNotFound("unused".to_string()))
+    }
+    fn setup_session(
+        &self,
+        _session_id: &str,
+        _session: &Arc<StreamSessionState>,
+    ) -> std::result::Result<(), StreamingError> {
+        Ok(())
+    }
+    fn teardown_session(&self, _session_id: &str) {}
+    fn pane_create(
+        &self,
+        _mux_session: &str,
+        _name: Option<&str>,
+    ) -> std::io::Result<(String, String)> {
+        std::thread::sleep(std::time::Duration::from_secs(2));
+        Ok(("@1".to_string(), "%1".to_string()))
+    }
+}
+
+/// STREAMCONN-08: waiting on the daemon does not hold a runtime worker.
+#[tokio::test]
+async fn pane_create_does_not_block_the_runtime() {
+    use crate::streaming::protocol::ClientMessage;
+
+    let server = Arc::new(StreamingServer::with_factory(
+        "127.0.0.1:0".to_string(),
+        crate::streaming::StreamingConfig {
+            allow_pane_create: true,
+            ..Default::default()
+        },
+        Arc::new(SlowPaneFactory),
+    ));
+    let session = Arc::new(StreamSessionState::new(
+        "viewer".to_string(),
+        Arc::new(RwLock::new(Terminal::new(80, 24))),
+        None,
+        false,
+    ));
+
+    let started = std::time::Instant::now();
+    let ticked = async {
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        started.elapsed()
+    };
+    let create = async {
+        server
+            .handle_client_message(
+                &session,
+                super::ConnCtx {
+                    transport_label: "ws-test",
+                    client_id: uuid::Uuid::new_v4(),
+                    read_only: false,
+                },
+                &mut None,
+                &mut None,
+                &mut false,
+                ClientMessage::PaneCreateRequest {
+                    correlation_id: "c".to_string(),
+                    session_id: "$0".to_string(),
+                    name: None,
+                },
+            )
+            .await
+    };
+    let (replies, waited) = tokio::join!(create, ticked);
+    assert!(
+        matches!(replies.as_slice(), [ServerMessage::PaneCreated { .. }]),
+        "{replies:?}"
+    );
+    assert!(
+        waited < std::time::Duration::from_secs(1),
+        "a 20 ms timer waited {waited:?}"
+    );
+}
+
+/// STREAMCONN-13: a preset never lands in the shared default session.
+#[test]
+fn a_preset_with_an_invalid_session_id_gets_its_own() {
+    let params = ConnectionParams::from_uri_query(Some("preset=p&session=a.b"));
+    assert!(
+        params.session_id.starts_with("preset-"),
+        "{}",
+        params.session_id
+    );
+    // Without a preset the documented fallback stays.
+    let params = ConnectionParams::from_uri_query(Some("session=a.b"));
+    assert_eq!(params.session_id, "default");
+}
+
+/// STREAMCONN-18
+#[test]
+fn csp_connect_origin_refuses_non_ascii_and_semicolons() {
+    for origin in [
+        "https://b\u{fc}cher.example",
+        "https://a.example;",
+        "https://a.example:443;x",
+    ] {
+        assert!(validate_csp_connect_origin(origin).is_err(), "{origin}");
+    }
+    for origin in [
+        "https://xn--bcher-kva.example",
+        "https://*.example.com:8443",
+    ] {
+        assert!(validate_csp_connect_origin(origin).is_ok(), "{origin}");
+    }
+}
+
+/// STREAMCONN-21: only a `?metadata=1` connection reaches the reserved id.
+#[tokio::test]
+async fn the_reserved_metadata_id_cannot_be_claimed() {
+    let spawns = Arc::new(AtomicUsize::new(0));
+    let server = Arc::new(StreamingServer::with_factory(
+        "127.0.0.1:0".to_string(),
+        crate::streaming::StreamingConfig::default(),
+        Arc::new(CountingFactory {
+            spawns: Arc::clone(&spawns),
+        }),
+    ));
+    assert!(server.resolve_session(&params_for("metadata")).is_err());
+    assert_eq!(spawns.load(Ordering::Relaxed), 0);
+
+    // The listener's own state is not joinable either.
+    let listener_state = Arc::new(StreamSessionState::new(
+        "metadata".to_string(),
+        Arc::new(RwLock::new(Terminal::new(80, 24))),
+        None,
+        false,
+    ));
+    server
+        .sessions
+        .insert("metadata".to_string(), listener_state)
+        .expect("metadata listener");
+    assert!(server.resolve_session(&params_for("metadata")).is_err());
+    // The connection path has its own lookup of registered sessions.
+    assert!(server
+        .resolve_session_off_runtime(&params_for("metadata"))
+        .await
+        .is_err());
 }

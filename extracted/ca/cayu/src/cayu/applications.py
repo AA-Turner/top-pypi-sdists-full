@@ -123,6 +123,7 @@ from cayu.artifacts.resources import (
     ResourceOwnerUnavailable,
     ResourceTransferReceipt,
 )
+from cayu.budgets._binding_options import require_budget_binding_options
 from cayu.budgets._store_ledgers import resolve_budget_ledger
 from cayu.budgets.base import (
     BudgetLedger,
@@ -230,9 +231,9 @@ from cayu.collaboration.peer_content import (
     PeerAppendKey,
     PeerContentExposureItem,
     PeerContentExposureRequest,
-    PeerContentPayload,
     PeerContentUnavailable,
     PeerModelAttemptOrigin,
+    released_peer_texts,
 )
 from cayu.collaboration.planning import RequestPlanningControl, RequestPlanningRequest
 from cayu.collaboration.prepared_admission import (
@@ -623,6 +624,7 @@ from cayu.sessions.context_views import (
     ContextViewPublicationRequest,
     ContextViewReadback,
     ContextViewSelectionRequest,
+    ContextViewTooLarge,
     ParticipantSessionBinding,
     ParticipantSessionCreationReceipt,
     ParticipantSessionCreationRequest,
@@ -630,8 +632,12 @@ from cayu.sessions.context_views import (
     RecipientSessionCreationReceipt,
     RecipientSessionCreationRequest,
     json_commitment,
+    new_creation_receipt,
+    new_recipient_receipt,
+    new_session_binding,
     project_context_view_extensions,
     require_independent_context_view_material,
+    source_view_commitment,
 )
 from cayu.sessions.event_delivery import (
     PersistedEventSideEffectClaim,
@@ -886,6 +892,7 @@ if TYPE_CHECKING:
         CloudWebhookReceiver,
         DeliveryStep,
     )
+    from cayu.sessions._external_content import ExternalContentRef
     from cayu.sessions._participant_discovery import (
         ParticipantSessionCursor,
         ParticipantSessionReference,
@@ -1022,6 +1029,7 @@ class CayuApp(
         budget_ledger: BudgetLedger | None = None,
         budget_binding_receiver: BudgetBindingReceiver | None = None,
         enable_common_root_budget_binding: bool = False,
+        allow_unaccounted_external_tools: bool = False,
         event_watcher_store: EventWatcherStore | None = None,
         runtime_hooks: Iterable[RuntimeHook] | None = None,
         loop_policies: Iterable[LoopPolicy] | None = None,
@@ -1120,18 +1128,11 @@ class CayuApp(
             raise TypeError("budget_store must be a BudgetStore.")
         if budget_ledger is not None and not isinstance(budget_ledger, BudgetLedger):
             raise TypeError("budget_ledger must be a BudgetLedger.")
-        if (
-            budget_binding_receiver is not None
-            and not isinstance(budget_binding_receiver, BudgetBindingReceiver)
-            and not callable(getattr(budget_binding_receiver, "register", None))
-        ):
-            raise TypeError("budget_binding_receiver must implement BudgetBindingReceiver.")
-        if type(enable_common_root_budget_binding) is not bool:
-            raise TypeError("enable_common_root_budget_binding must be bool.")
-        if enable_common_root_budget_binding and budget_binding_receiver is None:
-            raise ValueError(
-                "A trusted budget binding receiver is required when common-root binding is enabled."
-            )
+        require_budget_binding_options(
+            receiver=budget_binding_receiver,
+            enabled=enable_common_root_budget_binding,
+            allow_unaccounted_external_tools=allow_unaccounted_external_tools,
+        )
         # Without its own, an app on a task store from ``open_application_stores`` keeps
         # progress and saved steps in the stores built beside it (``cayu._store_task_progress``,
         # ``cayu._store_task_steps``).
@@ -1408,6 +1409,9 @@ class CayuApp(
         self.budget_ledger = resolve_budget_ledger(budget_ledger, self.session_store)
         self.budget_binding_receiver = budget_binding_receiver
         self.enable_common_root_budget_binding = enable_common_root_budget_binding
+        #: Whether EXTERNAL tools run under common-root binding, although what they spend
+        #: downstream is not counted against the root budget.
+        self.allow_unaccounted_external_tools = allow_unaccounted_external_tools
         self._event_watcher_supervisor = EventWatcherSupervisor()
         self.event_watcher_store = resolve_event_watcher_store(
             event_watcher_store, self.session_store
@@ -1652,7 +1656,9 @@ class CayuApp(
             resources=tool_resources,
             secret_redactor=self._secret_redactor,
             tool_timeout_seconds=self._tool_timeout_seconds,
-            strict_common_budget_admission=self.enable_common_root_budget_binding,
+            strict_common_budget_admission=(
+                self.enable_common_root_budget_binding and not self.allow_unaccounted_external_tools
+            ),
             fork_lineage_tool_allowed=self._fork_lineage_tool_allowed,
             knowledge_flags=knowledge_flag_store,
             knowledge_checks=knowledge_check_binding,
@@ -1912,13 +1918,13 @@ class CayuApp(
             event_writer=self._event_writer,
             session_control=self._session_control,
             foreground_gate_policy_owner=self._foreground_gate_policy_owner,
-            background_interruption_coordinator=self._background_interruption_coordinator,
             secret_redactor=self._secret_redactor,
             clock=self._clock,
         )
 
         self._interruption_cleanup = SessionInterruptionCleanup(
             session_store=self._runtime_session_store,
+            session_control=self._session_control,
             session_finalization=self._session_finalization,
             recovery_ownership=self._recovery_ownership,
             pending_tool_round_recovery=self._pending_tool_round_recovery,
@@ -2310,6 +2316,7 @@ class CayuApp(
         self._bind_model_slots(model_slots)
         # Last: an application whose construction failed never holds the handoff.
         attention.bind_handoff(self, self.human_attention_handoff)
+        self._participant_coordinator.register_store_timeout()
 
     @asynccontextmanager
     async def _acquire_peer_exposure_for_model_attempt(
@@ -2428,11 +2435,10 @@ class CayuApp(
                             )
                         )
                     raise
-                if (
-                    type(projections) is not tuple
-                    or len(projections) != len(parts)
-                    or any(type(projection) is not PeerContentPayload for projection in projections)
-                ):
+                texts = await released_peer_texts(
+                    self.session_store, session.id, projections, exposure_items, parts
+                )
+                if texts is None:
                     for exposure_request in exposure_requests:
                         await self.session_store.record_peer_content_exposure(
                             exposure_request.model_copy(
@@ -2443,11 +2449,8 @@ class CayuApp(
                             )
                         )
                     raise PeerContentUnavailable()
-                projections = tuple(
-                    PeerContentPayload.model_validate(projection) for projection in projections
-                )
-                for part, projection in zip(parts, projections, strict=True):
-                    projected_part = part.model_copy(update={"text": projection.text})
+                for part, text in zip(parts, texts, strict=True):
+                    projected_part = part.model_copy(update={"text": text})
                     model_request.messages[:] = [
                         message.model_copy(
                             update={
@@ -2506,6 +2509,17 @@ class CayuApp(
         context: MandateAccessContext,
     ) -> RequestSnapshot | None:
         return await self._request_coordinator.inspect(expected, context=context)
+
+    @_tracked_entrance
+    async def read_collaboration_request_text(
+        self,
+        expected: RequestCommand,
+        *,
+        context: MandateAccessContext,
+        content: ExternalContentRef | None = None,
+    ) -> str:
+        """Read a request's complete text, or the long prompt its plan names in ``content``."""
+        return await self._request_coordinator.read_text(expected, context=context, content=content)
 
     @_tracked_entrance
     async def lookup_collaboration_request(
@@ -3643,16 +3657,10 @@ class CayuApp(
                     raise PermissionError("Resource preparation authority is not authenticated.")
                 if resource_preparation.permit.intent.request.participant != participant:
                     raise PermissionError("Resource preparation belongs to another recipient.")
-        input_artifact_ids = set(creation.input_artifact_ids)
-        retained_artifact_ids = {
-            material_id
-            for transfer in creation.resource_transfers
-            for material_id in transfer.command.intent.receipt.material_ids
-        }
-        if not input_artifact_ids <= retained_artifact_ids:
-            raise PermissionError(
-                "Recipient input references artifacts without exact retained transfers."
-            )
+        from cayu.sessions._fork_history import child_attachments, stored_history
+
+        history: tuple[Message, ...] = ()
+        attachments = child_attachments(creation, history)
         source_commitment = None
         if creation.mode == "fork":
             view = creation.selected_view
@@ -3688,24 +3696,16 @@ class CayuApp(
             if readback.view != manifest:
                 raise ValueError("Selected context-view receipt conflicts with durable readback.")
             manifest = readback.view
+            history = stored_history(readback)
+            attachments = child_attachments(creation, history)
             require_independent_context_view_material(
                 manifest,
+                body=readback.body,
                 qualified_resources=tuple(
                     item.command.intent.receipt for item in creation.resource_transfers
                 ),
             )
-            source_commitment = (
-                "sha256:"
-                + sha256(
-                    canonical_bounded_durable_json_bytes(
-                        manifest.model_dump(mode="json"),
-                        "selected context-view manifest",
-                        max_bytes=8 * 1024 * 1024,
-                        max_nodes=8192,
-                        max_nesting=64,
-                    )
-                ).hexdigest()
-            )
+            source_commitment = source_view_commitment(manifest)
         participant_creation = creation.participant_request
 
         def build_receipt(
@@ -3739,7 +3739,7 @@ class CayuApp(
                     )
                 ).hexdigest()
             )
-            return RecipientSessionCreationReceipt(
+            return new_recipient_receipt(
                 session_id=session.id,
                 session_instance_id=session.instance_id,
                 recipient=participant,
@@ -3767,7 +3767,8 @@ class CayuApp(
                     recipient_selection=creation.selected_view,
                     recipient_receipt_validator=build_receipt,
                     recipient_resource_owner=resource_owner,
-                    recipient_attachments=creation.input_attachments,
+                    recipient_attachments=attachments,
+                    recipient_history=history,
                     recipient_preparation=preparation,
                 )
 
@@ -3830,24 +3831,13 @@ class CayuApp(
         except (TypeError, ValueError, json.JSONDecodeError) as exc:
             raise ResourceOwnerUnavailable("Recipient transfer evidence is malformed.") from exc
         selected_view = metadata.get("selected_view")
-        source_view_commitment = None
+        source_commitment = None
         if selected_view is not None:
             if not isinstance(selected_view, dict) or not isinstance(
                 selected_view.get("view"), dict
             ):
                 raise ResourceOwnerUnavailable("Recipient context-view evidence is malformed.")
-            source_view_commitment = (
-                "sha256:"
-                + sha256(
-                    canonical_bounded_durable_json_bytes(
-                        selected_view["view"],
-                        "selected context-view manifest",
-                        max_bytes=8 * 1024 * 1024,
-                        max_nodes=8192,
-                        max_nesting=64,
-                    )
-                ).hexdigest()
-            )
+            source_commitment = source_view_commitment(selected_view["view"])
         transfer_commitments = tuple(
             item.get("operation_digest")
             for item in metadata.get("resource_transfers", ())
@@ -3862,7 +3852,7 @@ class CayuApp(
             durable.binding.creation_key != "recipient:" + receipt.creation_key
             or metadata.get("mode") != receipt.mode
             or metadata.get("recipient") != receipt.recipient.model_dump(mode="json")
-            or source_view_commitment != receipt.source_view_commitment
+            or source_commitment != receipt.source_view_commitment
             or transfer_commitments != receipt.resource_transfer_commitments
             or preparation_commitments != receipt.resource_preparation_commitments
         ):
@@ -3949,18 +3939,7 @@ class CayuApp(
             raise ValueError("Recipient creation evidence conflicts with its receipt.")
         source_commitment = None
         if creation.selected_view is not None:
-            source_commitment = (
-                "sha256:"
-                + sha256(
-                    canonical_bounded_durable_json_bytes(
-                        creation.selected_view.view.model_dump(mode="json"),
-                        "selected context-view manifest",
-                        max_bytes=8 * 1024 * 1024,
-                        max_nodes=8192,
-                        max_nesting=64,
-                    )
-                ).hexdigest()
-            )
+            source_commitment = source_view_commitment(creation.selected_view.view)
         material = {
             "session_id": session.id,
             "session_instance_id": session.instance_id,
@@ -4018,6 +3997,7 @@ class CayuApp(
         recipient_receipt_validator=None,
         recipient_resource_owner: LocalArtifactResourceOwner | None = None,
         recipient_attachments: tuple[FileAttachment, ...] = (),
+        recipient_history: tuple[Message, ...] = (),
         recipient_preparation: FreshRecipientPreparation
         | ForkRecipientCreationPreparation
         | ResourceRecipientCreationPreparation
@@ -4079,6 +4059,7 @@ class CayuApp(
             creation,
             resource_owner=recipient_resource_owner,
             attachments=recipient_attachments,
+            history=recipient_history,
         )
         if recipient_preparation is not None:
             from cayu.sessions._recipient_preparation import require_prepared_creation_material
@@ -4116,40 +4097,13 @@ class CayuApp(
         execution_profile_commitment = json_commitment(profile_json, "execution_profile")
         creation_target = None
 
-        if recipient_metadata_json is not None:
-            from cayu.sessions._recipient_admission import admit_recipient_creation
-
-            creation_target = await admit_recipient_creation(
-                self,
-                creation,
-                participant,
-                context,
-                snapshot,
-                initial_input_commitment,
-                execution_profile_commitment,
-                expected_target=(
-                    None if recipient_preparation is None else recipient_preparation.creation
-                ),
-            )
-            admitted = creation_target.permit.intent.request
-            authorization_material.update(
-                lifecycle_revision=admitted.expected_lifecycle_revision,
-                configuration_revision=admitted.expected_configuration_revision,
-                admission_generation=admitted.admission_generation,
-            )
-            authorization_commitment = (
-                "sha256:"
-                + sha256(
-                    canonical_durable_json_bytes(authorization_material, "participant_authority")
-                ).hexdigest()
-            )
-
         from cayu.sessions._participant_run_configuration import participant_configuration_json
 
         def binding_factory(
             session: Session,
         ) -> tuple[ParticipantSessionBinding, ParticipantSessionCreationReceipt]:
-            binding = ParticipantSessionBinding(
+            binding = new_session_binding(
+                recipient_metadata_json,
                 application_scope=participant.owner.application_scope,
                 participant=participant,
                 session_id=session.id,
@@ -4202,7 +4156,7 @@ class CayuApp(
                     )
                 ).hexdigest()
             )
-            receipt = ParticipantSessionCreationReceipt(
+            receipt = new_creation_receipt(
                 binding=binding,
                 requested_session_id=requested_session_id,
                 initial_input_commitment=initial_input_commitment,
@@ -4211,6 +4165,40 @@ class CayuApp(
                 receipt_commitment=receipt_commitment,
             )
             return binding, receipt
+
+        if recipient_metadata_json is not None:
+            from cayu.sessions._recipient_admission import (
+                admit_recipient_creation,
+                require_child_record_fits,
+            )
+
+            require_child_record_fits(
+                binding_factory, recipient_receipt_validator, requested_session_id
+            )
+            creation_target = await admit_recipient_creation(
+                self,
+                creation,
+                participant,
+                context,
+                snapshot,
+                initial_input_commitment,
+                execution_profile_commitment,
+                expected_target=(
+                    None if recipient_preparation is None else recipient_preparation.creation
+                ),
+            )
+            admitted = creation_target.permit.intent.request
+            authorization_material.update(
+                lifecycle_revision=admitted.expected_lifecycle_revision,
+                configuration_revision=admitted.expected_configuration_revision,
+                admission_generation=admitted.admission_generation,
+            )
+            authorization_commitment = (
+                "sha256:"
+                + sha256(
+                    canonical_durable_json_bytes(authorization_material, "participant_authority")
+                ).hexdigest()
+            )
 
         from cayu.sessions.creation_fence import SessionCreationExcluded
 
@@ -4229,12 +4217,14 @@ class CayuApp(
                 recipient_receipt_validator=recipient_receipt_validator,
                 **({"creation_target": creation_target} if creation_target is not None else {}),
             )
-        except SessionCreationExcluded as rejected:
+        except (SessionCreationExcluded, ContextViewTooLarge) as rejected:
             if creation_target is not None:
                 from cayu.sessions._recipient_admission import settle_recipient_creation
 
                 try:
-                    await settle_recipient_creation(self, creation_target)
+                    await settle_recipient_creation(
+                        self, creation_target, exclude=isinstance(rejected, ContextViewTooLarge)
+                    )
                 except BaseException as cleanup:
                     if cleanup.__context__ is rejected:
                         cleanup.__context__ = None
@@ -4477,8 +4467,12 @@ class CayuApp(
                     )
                 )
                 return
+            from cayu.sessions._fork_history import fork_execution_request
+
             stream = self._run_private(
-                request,
+                await fork_execution_request(
+                    self.session_store, request, creation_receipt, session
+                ),
                 expected_execution_profile=expected_profile,
                 participant_execution_key=execution.execution_key,
                 participant_session_instance_id=execution.session_instance_id,
@@ -9288,6 +9282,11 @@ class CayuApp(
         *,
         context: CollaborationAccessContext | None = None,
     ) -> AsyncIterator[Event]:
+        """Record a person's decision on a waiting call, then run or deny the call.
+
+        The session keeps the decision, who made it and any edited arguments; what an
+        application need not store, and when to keep the request, is under ``ToolApprovalRequest``.
+        """
         request = copy_public_tool_approval_request(request)
         session_id = await self._resolve_public_session_id(request.session_id)
         await self._recovery_coordinator.require_human_review_resolution_authority(

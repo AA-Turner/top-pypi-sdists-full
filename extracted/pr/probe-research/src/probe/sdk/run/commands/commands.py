@@ -7,6 +7,7 @@ answered and done on the beat thread. Why: DESIGN.md."""
 from __future__ import annotations
 
 import collections
+import contextlib
 import enum
 import logging
 import os
@@ -29,7 +30,7 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
-#: The built-in kinds a script registers by `CommandKind`; any other kind is the script's own `StrEnum` member.
+#: The built-in kinds a script registers by `CommandKind`; any other kind is a member of the script's own string enum.
 RUN_KINDS = (CommandKind.CHECKPOINT, CommandKind.CONFIG, CommandKind.STOP, CommandKind.PAUSE, CommandKind.RESUME)
 #: A custom kind's value (`probe_contracts.records.command.CUSTOM_NAME_PATTERN`).
 _CUSTOM_NAME = re.compile(r"^[a-z][a-z0-9_]{0,63}$")
@@ -51,7 +52,8 @@ class CommandBox:
     next safe point. Shared by the beat thread (fills it) and the training thread (empties it)."""
 
     def __init__(self) -> None:
-        self.lock = threading.Lock()
+        #: Reentrant: a signal handler that logs may interrupt the training thread while it holds this.
+        self.lock = threading.RLock()
         #: Signalled when the beat thread queues an ask: a paused safe point waits on it (`wait_for_due`).
         self.arrived = threading.Condition(self.lock)
         self.handlers: dict[str, Callable[..., Any]] = {}
@@ -94,12 +96,12 @@ def _hold_here(*_args: Any) -> None:
 
 def check_kind(kind: enum.Enum) -> str:
     if not isinstance(kind, enum.Enum) or not isinstance(kind.value, str):
-        raise TypeError(f"run.on takes an enum member (CommandKind.CHECKPOINT, or a member of your own StrEnum: "
-                        f"class TrainerCommand(StrEnum): EVAL_NOW = 'eval_now'), not {kind!r}")  # fmt: skip
+        raise TypeError(f"run.on takes an enum member (CommandKind.CHECKPOINT, or a member of your own enum: "
+                        f"class TrainerCommand(str, Enum): EVAL_NOW = 'eval_now'), not {kind!r}")  # fmt: skip
     if isinstance(kind, CommandKind):
         if kind not in RUN_KINDS:
             raise ValueError(f"{kind.value} is not asked of a run's script: register checkpoint, config, stop, pause or "
-                             "your own StrEnum's kinds")  # fmt: skip
+                             "your own enum's kinds")  # fmt: skip
         if kind is CommandKind.RESUME:
             raise ValueError("resume comes with pause: register CommandKind.PAUSE")
         return kind.value
@@ -122,7 +124,7 @@ class RunCommandsMixin:
         artifact's id, or a dict), ``CommandKind.CONFIG`` (``handler(values)``; the values are then recorded on
         ``run.config``), ``CommandKind.STOP`` (``handler()``, a graceful stop; ``--force`` signals the process
         itself), ``CommandKind.PAUSE`` with no handler (``run.log()`` then holds when paused, until resumed or
-        stopped: call it once per step, from the training loop), or a member of your own ``StrEnum``
+        stopped: call it once per step, from the training loop), or a member of your own ``(str, Enum)``
         (``handler(payload)``). Asked with ``probe run send``."""
         key = check_kind(kind)
         if kind is CommandKind.PAUSE:
@@ -318,9 +320,10 @@ class RunCommandsMixin:
 
     def _take_due_commands(self) -> list[dict]:
         """Every claimed command waiting, taken off the queue (a sync point hands them to every rank)."""
-        with self._commands.lock:
-            taken = list(self._commands.due)
-            self._commands.due.clear()
+        due, taken = self._commands.due, []
+        while due:
+            with contextlib.suppress(IndexError):  # one C call each: a signal handler that logs may take the rest
+                taken.append(due.popleft())
         return taken
 
     def _refuse_commands(self, commands: list[dict], reason: str) -> None:

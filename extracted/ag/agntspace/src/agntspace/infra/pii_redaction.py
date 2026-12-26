@@ -121,7 +121,7 @@ from __future__ import annotations
 
 import re
 import threading
-from collections.abc import Iterable
+from collections.abc import Iterable, Iterator
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -138,18 +138,64 @@ _RE_BEARER = re.compile(
     r"(?i)(?:authorization\s*:\s*)?bearer\s+([A-Za-z0-9._\-+/=]{16,})",
 )
 
+# Where a vendor token may start: not in the middle of a word. Without this,
+# the end of an ordinary word reads as a prefix ("risk-to-humanity-and-more"
+# holds ``sk-`` plus 20 allowed characters) and links lose half their address.
+#
+# Only a Latin letter blocks a match. A digit, ``_``, ``-`` or a script written
+# without spaces does not, because a key can follow those directly. A letter
+# that closes an escape ("%3D", a literal "\n", a terminal colour) is not part
+# of a word either, so the key after it is still caught. When in doubt this
+# redacts: a lost link is an annoyance, a key on disk is an incident.
+_LATIN_LETTER = r"A-Za-z\u00c0-\u00d6\u00d8-\u00f6\u00f8-\u024f\u0300-\u036f\u1e00-\u1eff"
+
+
+def _word_start(prefix: str) -> str:
+    """``prefix`` (a fixed-width pattern), only where a token may start.
+
+    The check looks back from AFTER the prefix. Leading with it would cost the
+    regex engine its fast search for the literal, on every log line."""
+    return (
+        prefix
+        + rf"(?<!%[Cc][3-9]%[89ABab][0-9A-Fa-f]{prefix})"  # URL-encoded letter: p%C3%A5sk-
+        + r"(?:"
+        + rf"(?<![{_LATIN_LETTER}]{prefix})"
+        + rf"|(?<=%[0-9A-Fa-f][0-9A-Fa-f]{prefix})"  # URL escape: %3D
+        + rf"|(?<=%25[0-9A-Fa-f][0-9A-Fa-f]{prefix})"  # the same, encoded twice: %253D
+        + rf"|(?<==[0-7][0-9A-Fa-f]{prefix})"  # quoted-printable mail: =3D
+        + rf"|(?<=\\[bfnrt]{prefix})"  # a literal \n or \t in quoted text
+        + rf"|(?<=\\x[0-7][0-9A-Fa-f]{prefix})"
+        + rf"|(?<=\\u00[0-7][0-9A-Fa-f]{prefix})"
+        + rf"|(?<=[\[;0-9]m{prefix})"  # terminal colour: ESC[32m
+        + r")"
+    )
+
+
 # Vendor API key prefixes — public conventions. Format: prefix + base64-ish
 # body. ≥20 char body cuts false positives on short identifiers like ``sk-1``.
+#
+# A prefix that can end an ordinary word goes through ``_word_start``. The
+# others have no word to collide with, so they match anywhere: a boundary
+# there would only miss a key glued to its label. The test file lists which
+# group each kind is in, and a new kind must be added to one of them.
+#
+# A shape that is a long run FOLLOWED BY something (JWT, Discord, Telegram and
+# ``_RE_EMAIL``) has the rest in one optional group. Written plainly, a run
+# without the rest fails and is scanned again from each of its characters:
+# 100,000 characters without a space held the caller for 13 seconds. With the
+# optional group the run is read once and passed over. Such a match is not a
+# hit, so read these patterns through ``_hits`` / ``_is_hit`` only. It finds the
+# same text: a later start in the same run has the same rest and fails too.
 _TOKEN_PATTERNS: list[tuple[str, re.Pattern]] = [
     # Anthropic
     ("anthropic_token",
-     re.compile(r"sk-ant-[A-Za-z0-9_-]{20,}")),
+     re.compile(_word_start(r"sk-ant-") + r"[A-Za-z0-9_-]{20,}")),
     # OpenAI (matches both legacy `sk-` and project `sk-proj-`)
     ("openai_token",
-     re.compile(r"sk-(?:proj-)?[A-Za-z0-9_\-T]{20,}")),
+     re.compile(_word_start(r"sk-") + r"(?:proj-)?[A-Za-z0-9_-]{20,}")),
     # GitHub PAT / fine-grained PAT
     ("github_token",
-     re.compile(r"gh[pousr]_[A-Za-z0-9]{20,}")),
+     re.compile(_word_start(r"gh[pousr]_") + r"[A-Za-z0-9]{20,}")),
     # Slack bot/user/app tokens
     ("slack_token",
      re.compile(r"xox[baprs]-[A-Za-z0-9-]{20,}")),
@@ -162,7 +208,7 @@ _TOKEN_PATTERNS: list[tuple[str, re.Pattern]] = [
      re.compile(r"AKIA[A-Z0-9]{16}")),
     # JWT (3 base64-url segments separated by dots; standard shape)
     ("jwt_token",
-     re.compile(r"eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}")),
+     re.compile(r"eyJ[A-Za-z0-9_-]{10,}(\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,})?")),
     # xAI (Grok) API keys
     ("xai_token",
      re.compile(r"xai-[A-Za-z0-9]{20,}")),
@@ -174,24 +220,26 @@ _TOKEN_PATTERNS: list[tuple[str, re.Pattern]] = [
      re.compile(r"sy[tr]_[A-Za-z0-9_\-=]{20,}")),
     # Google OAuth refresh tokens (canonical `1//` prefix)
     ("google_oauth_refresh",
-     re.compile(r"1//[A-Za-z0-9_\-]{20,}")),
+     re.compile(_word_start(r"1//") + r"[A-Za-z0-9_\-]{20,}")),
     # Stripe live secret / restricted keys
     ("stripe_secret",
-     re.compile(r"(?:sk|rk)_live_[A-Za-z0-9]{20,}")),
+     re.compile(_word_start(r"[sr]k_live_") + r"[A-Za-z0-9]{20,}")),
     # Webhook signing secrets (Stripe/GitHub/generic `whsec_` convention)
     ("webhook_secret",
      re.compile(r"whsec_[A-Za-z0-9]{20,}")),
     # Discord bot tokens: base64(user_id).timestamp.hmac — three dot segments
     # of distinctive lengths. Scanned before the Telegram digit:body pattern.
     ("discord_token",
-     re.compile(r"[MNO][A-Za-z0-9_-]{23,}\.[A-Za-z0-9_-]{6,}\.[A-Za-z0-9_-]{27,}")),
+     re.compile(
+         _word_start(r"[MNO]")
+         + r"[A-Za-z0-9_-]{23,}(\.[A-Za-z0-9_-]{6,}\.[A-Za-z0-9_-]{27,})?")),
     # Telegram bot tokens: <digits>:<base64url body>. Deliberately NOT anchored
     # with \b — the token appears in the URL path as `bot<digits>:<body>`
     # (no word boundary after `bot`), which is exactly the leak vector
     # (an httpx error message carries `api.telegram.org/bot<TOKEN>/...`).
     # Last in the token group so more-specific vendor prefixes match first.
     ("telegram_token",
-     re.compile(r"\d{6,}:[A-Za-z0-9_-]{30,}")),
+     re.compile(r"\d{6,}(:[A-Za-z0-9_-]{30,})?")),
 ]
 
 # Credit card — 13-19 digits with optional space/dash separators.
@@ -217,10 +265,20 @@ _RE_PHONE_US = re.compile(
 
 # Email — simplified RFC 5322. Liberal enough to catch most real
 # addresses, conservative enough to avoid grabbing arbitrary
-# `<word>@<word>` strings.
+# `<word>@<word>` strings. The domain is optional for speed only: read this
+# through ``_hits`` / ``_is_hit``, as explained at ``_TOKEN_PATTERNS``.
 _RE_EMAIL = re.compile(
-    r"[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}",
+    r"[A-Za-z0-9._%+\-]+(@[A-Za-z0-9.\-]+\.[A-Za-z]{2,})?",
 )
+
+
+def _is_hit(m: re.Match) -> bool:
+    """False for a run that was read past, not found (see ``_TOKEN_PATTERNS``)."""
+    return not m.re.groups or m.lastindex is not None
+
+
+def _hits(pattern: re.Pattern, text: str) -> Iterator[re.Match]:
+    return (m for m in pattern.finditer(text) if _is_hit(m))
 
 
 # ── Known-value registry (§9.19 second half) ─────────────────────────
@@ -411,6 +469,8 @@ def redact(text: str, stats: RedactionStats | None = None) -> str:
     # Pass 2 — vendor API tokens.
     for kind, pat in _TOKEN_PATTERNS:
         def _tok_sub(m: re.Match, k: str = kind) -> str:
+            if not _is_hit(m):
+                return m.group(0)
             stats.api_tokens[k] = stats.api_tokens.get(k, 0) + 1
             return f"[REDACTED:{k}]"
         out = pat.sub(_tok_sub, out)
@@ -439,9 +499,12 @@ def redact(text: str, stats: RedactionStats | None = None) -> str:
 
     # Pass 6 — email (last because patterns inside emails could match earlier).
     def _email_sub(m: re.Match) -> str:
+        if not _is_hit(m):
+            return m.group(0)
         stats.emails += 1
         return "[REDACTED:email]"
-    out = _RE_EMAIL.sub(_email_sub, out)
+    if "@" in out:  # most lines have none, and the pattern stops at every word
+        out = _RE_EMAIL.sub(_email_sub, out)
 
     return out
 
@@ -463,7 +526,7 @@ def find_spans(text: str) -> list[tuple[str, int, int]]:
         return all(b <= s0 or a >= e0 for _k, s0, e0 in taken)
 
     def add(kind: str, pattern: re.Pattern, check: Any = None) -> None:
-        for m in pattern.finditer(text):
+        for m in _hits(pattern, text):
             if (check is None or check(m)) and free(m.start(), m.end()):
                 taken.append((kind, m.start(), m.end()))
 

@@ -293,11 +293,15 @@ class ErrorMappingMixin:
         if resp.status_code == 401 and resp.headers.get(RUN_TOKEN_ENDED_HEADER) == "ended":
             error.is_run_token_ended = True
             error.reason = error.reason or RUN_TOKEN_ENDED_REASON
+        if isinstance(error, errors.ValidationError):
+            error.series_limit_run = resp.headers.get(SERIES_LIMIT_RUN_HEADER)
         return _with_retry_after(error, resp)
 
 #: On the 401 of a run token whose generation ended (its job's last writer ended, 24 h after a quiet one, or
 #: `--revoke-all`; twin: app/accounts/auth/tokens/run_tokens.py `ENDED_TOKEN_HEADERS`).
 RUN_TOKEN_ENDED_HEADER = "X-Probe-Run-Token"
+#: On a refused `/v1/series/latest` (twin: app/runs/telemetry/series/router.py).
+SERIES_LIMIT_RUN_HEADER = "X-Series-Limit-Run"
 #: The refusal reason its dead letter is filed under when the server named none.
 RUN_TOKEN_ENDED_REASON = "run_token_ended"
 

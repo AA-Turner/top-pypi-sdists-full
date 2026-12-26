@@ -49,9 +49,9 @@
 
 #include "doppler/RateConverter/RateConverter_core.h"
 #include "doppler/dp_complex.h"
-#include "doppler/ratesync/ratesync_core.h" /* dttl_inphase_ted */
+#include "doppler/ratesync/ratesync_core.h" /* dp_dttl_inphase_ted */
 #include "doppler/resamp/resamp_core.h"
-#include "doppler/symsync/symsync_core.h" /* dttl_ted, dp_symsync_ted_slope */
+#include "doppler/symsync/symsync_core.h" /* dp_dttl_ted, dp_symsync_ted_slope */
 #include "dp_rng_test.h"
 #include "dp_test.h"
 #include "ratesync_model.h"
@@ -90,7 +90,7 @@ typedef struct
 /* One edge position: the best built arm and the optimum, each at its own
    best bank sample. */
 static int
-evaluate (const double *g, size_t d, size_t first, const resamp_state_t *rs,
+evaluate (const double *g, size_t d, size_t first, const dp_resamp_state_t *rs,
           size_t s, size_t edge, cell_t *c)
 {
   size_t nt = rs->num_taps;
@@ -249,8 +249,8 @@ opt_arm (const double *g, size_t d, size_t first, size_t nt, const double *r,
 
 /* The arms for a symbol whose edge is on the bank grid. */
 static int
-build_arms (const double *g, size_t d, size_t first, const resamp_state_t *rs,
-            size_t s, arms_t *A)
+build_arms (const double *g, size_t d, size_t first,
+            const dp_resamp_state_t *rs, size_t s, arms_t *A)
 {
   size_t nt = rs->num_taps;
   double r[MAXT], tmp[MAXT];
@@ -376,12 +376,12 @@ det_run (const double *g, size_t d, size_t first, const arms_t *A, size_t s,
       e[0] = creal (conj (mb) * (yb - prev_b));
       /* DTTL as RateSync runs it: the library's own detector on the built
          arm's mid, on-time and previous on-time strobes. */
-      e[3] = dttl_ted ((float _Complex)mb, (float _Complex)yb,
-                       (float _Complex)prev_b);
+      e[3] = dp_dttl_ted ((float _Complex)mb, (float _Complex)yb,
+                          (float _Complex)prev_b);
       /* The same on the in-phase rail alone: what RateSync runs under
-         RATESYNC_TED_DTTL_INPHASE, and AsyncDsssReceiver with it. */
-      e[4]   = dttl_inphase_ted ((float _Complex)mb, (float _Complex)yb,
-                                 (float _Complex)prev_b);
+         DP_RATESYNC_TED_DTTL_INPHASE, and AsyncDsssReceiver with it. */
+      e[4]   = dp_dttl_inphase_ted ((float _Complex)mb, (float _Complex)yb,
+                                    (float _Complex)prev_b);
       e[1]   = creal (conj (mo) * (y - prev_o));
       e[2]   = creal (conj (y) * dy);
       prev_o = y;
@@ -419,8 +419,8 @@ det_run (const double *g, size_t d, size_t first, const arms_t *A, size_t s,
 }
 
 static int
-detectors (const double *g, size_t d, size_t first, const resamp_state_t *rs,
-           size_t s)
+detectors (const double *g, size_t d, size_t first,
+           const dp_resamp_state_t *rs, size_t s)
 {
   static const char *const name[NDET]
       = { "gardner, built arm", "gardner, best arm", "derivative, best arm" };
@@ -483,11 +483,11 @@ detectors (const double *g, size_t d, size_t first, const resamp_state_t *rs,
  * the rectangle in white noise at sps samples a symbol.
  */
 static const plan_t dttl_plans[] = { { 8.0, 8 } };
-#define DTTL_BN 0.005 /* ASYNC_DSSS_RX_DEMOD_BN_TIMING */
+#define DTTL_BN 0.005 /* DP_ASYNC_DSSS_RX_DEMOD_BN_TIMING */
 
 static int
-dttl_rows (const double *g, size_t d, size_t first, const resamp_state_t *rs,
-           size_t s)
+dttl_rows (const double *g, size_t d, size_t first,
+           const dp_resamp_state_t *rs, size_t s)
 {
   arms_t A;
   DP_REQUIRE (build_arms (g, d, first, rs, s, &A) == 0);
@@ -498,9 +498,10 @@ dttl_rows (const double *g, size_t d, size_t first, const resamp_state_t *rs,
   static const char *name[3]
       = { "dttl, built arm", "dttl, in-phase only", "gardner, built arm" };
   const double k[3] = {
-    dp_symsync_ted_slope (SYMSYNC_TED_DTTL, SYMSYNC_PULSE_IANDD, 0.0, 8),
-    dp_symsync_ted_slope (SYMSYNC_TED_DTTL, SYMSYNC_PULSE_IANDD, 0.0, 8),
-    dp_symsync_ted_slope (SYMSYNC_TED_GARDNER, SYMSYNC_PULSE_IANDD, 0.0, 8),
+    dp_symsync_ted_slope (DP_SYMSYNC_TED_DTTL, DP_SYMSYNC_PULSE_IANDD, 0.0, 8),
+    dp_symsync_ted_slope (DP_SYMSYNC_TED_DTTL, DP_SYMSYNC_PULSE_IANDD, 0.0, 8),
+    dp_symsync_ted_slope (DP_SYMSYNC_TED_GARDNER, DP_SYMSYNC_PULSE_IANDD, 0.0,
+                          8),
   };
   double kd[3];
   for (int i = 0; i < 3; i++)
@@ -558,16 +559,16 @@ db10 (double x)
 }
 
 static int detectors (const double *g, size_t d, size_t first,
-                      const resamp_state_t *rs, size_t s);
+                      const dp_resamp_state_t *rs, size_t s);
 
 static int
 run_plan (plan_t pl, int check)
 {
   dp_RateConverter_state_t *rc = dp_RateConverter_create_matched (
-      (double)pl.m / pl.sps, 1, RC_PULSE_IANDD, 0.0, 1, (double)pl.m, 1024);
+      (double)pl.m / pl.sps, 1, DP_RC_PULSE_IANDD, 0.0, 1, (double)pl.m, 1024);
   DP_REQUIRE (rc != NULL);
-  const resamp_state_t *rs
-      = (const resamp_state_t *)rc->stage_ptrs[rc->n_stages - 1];
+  const dp_resamp_state_t *rs
+      = (const dp_resamp_state_t *)rc->stage_ptrs[rc->n_stages - 1];
   static double g[GLEN];
   size_t        first = 0;
   size_t        d     = measure_g (rc, g, &first);

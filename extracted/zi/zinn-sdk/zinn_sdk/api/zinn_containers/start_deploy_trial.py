@@ -77,12 +77,12 @@ def sync_detailed(
 ) -> Response[DeployTrialStarted | Error]:
     """Deploy a public Git repository with no account, live for 24 hours.
 
-     `npx zinn deploy` with no key calls this. Builds the repository with `zinn:auto` on the free plan in
-    Zinn® Deploy's house trial organisation and answers with the app's live address and a claim token,
-    shown ONCE (only its hash is kept). Open the `claim_url` signed in to keep the app in your own
-    organisation; an unclaimed trial is deleted when it expires. Anonymous and bounded: 3 trials per
-    client address per day, a total cap on live trials, the free plan's own limits and the abuse scan.
-    Refused while trials are switched off.
+     `npx @zinn-digital/zinn deploy` with no key calls this. Builds the repository with `zinn:auto` on
+    the free plan in Zinn® Deploy's house trial organisation and answers with the app's live address and
+    a claim token, shown ONCE (only its hash is kept). Open the `claim_url` signed in to keep the app in
+    your own organisation; an unclaimed trial is deleted when it expires. Anonymous and bounded: 3
+    trials per client address per day, a total cap on live trials, the free plan's own limits and the
+    abuse scan. Refused while trials are switched off.
 
     Args:
         body (StartDeployTrialBody):
@@ -113,12 +113,12 @@ def sync(
 ) -> DeployTrialStarted | Error | None:
     """Deploy a public Git repository with no account, live for 24 hours.
 
-     `npx zinn deploy` with no key calls this. Builds the repository with `zinn:auto` on the free plan in
-    Zinn® Deploy's house trial organisation and answers with the app's live address and a claim token,
-    shown ONCE (only its hash is kept). Open the `claim_url` signed in to keep the app in your own
-    organisation; an unclaimed trial is deleted when it expires. Anonymous and bounded: 3 trials per
-    client address per day, a total cap on live trials, the free plan's own limits and the abuse scan.
-    Refused while trials are switched off.
+     `npx @zinn-digital/zinn deploy` with no key calls this. Builds the repository with `zinn:auto` on
+    the free plan in Zinn® Deploy's house trial organisation and answers with the app's live address and
+    a claim token, shown ONCE (only its hash is kept). Open the `claim_url` signed in to keep the app in
+    your own organisation; an unclaimed trial is deleted when it expires. Anonymous and bounded: 3
+    trials per client address per day, a total cap on live trials, the free plan's own limits and the
+    abuse scan. Refused while trials are switched off.
 
     Args:
         body (StartDeployTrialBody):
@@ -144,12 +144,12 @@ async def asyncio_detailed(
 ) -> Response[DeployTrialStarted | Error]:
     """Deploy a public Git repository with no account, live for 24 hours.
 
-     `npx zinn deploy` with no key calls this. Builds the repository with `zinn:auto` on the free plan in
-    Zinn® Deploy's house trial organisation and answers with the app's live address and a claim token,
-    shown ONCE (only its hash is kept). Open the `claim_url` signed in to keep the app in your own
-    organisation; an unclaimed trial is deleted when it expires. Anonymous and bounded: 3 trials per
-    client address per day, a total cap on live trials, the free plan's own limits and the abuse scan.
-    Refused while trials are switched off.
+     `npx @zinn-digital/zinn deploy` with no key calls this. Builds the repository with `zinn:auto` on
+    the free plan in Zinn® Deploy's house trial organisation and answers with the app's live address and
+    a claim token, shown ONCE (only its hash is kept). Open the `claim_url` signed in to keep the app in
+    your own organisation; an unclaimed trial is deleted when it expires. Anonymous and bounded: 3
+    trials per client address per day, a total cap on live trials, the free plan's own limits and the
+    abuse scan. Refused while trials are switched off.
 
     Args:
         body (StartDeployTrialBody):
@@ -178,12 +178,12 @@ async def asyncio(
 ) -> DeployTrialStarted | Error | None:
     """Deploy a public Git repository with no account, live for 24 hours.
 
-     `npx zinn deploy` with no key calls this. Builds the repository with `zinn:auto` on the free plan in
-    Zinn® Deploy's house trial organisation and answers with the app's live address and a claim token,
-    shown ONCE (only its hash is kept). Open the `claim_url` signed in to keep the app in your own
-    organisation; an unclaimed trial is deleted when it expires. Anonymous and bounded: 3 trials per
-    client address per day, a total cap on live trials, the free plan's own limits and the abuse scan.
-    Refused while trials are switched off.
+     `npx @zinn-digital/zinn deploy` with no key calls this. Builds the repository with `zinn:auto` on
+    the free plan in Zinn® Deploy's house trial organisation and answers with the app's live address and
+    a claim token, shown ONCE (only its hash is kept). Open the `claim_url` signed in to keep the app in
+    your own organisation; an unclaimed trial is deleted when it expires. Anonymous and bounded: 3
+    trials per client address per day, a total cap on live trials, the free plan's own limits and the
+    abuse scan. Refused while trials are switched off.
 
     Args:
         body (StartDeployTrialBody):

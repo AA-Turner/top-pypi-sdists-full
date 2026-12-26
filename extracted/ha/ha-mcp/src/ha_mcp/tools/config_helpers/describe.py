@@ -17,9 +17,15 @@ from typing import Any, NoReturn
 
 from ha_mcp._vendor.fastmcp.exceptions import ToolError
 
+from ...client.exceptions import HomeAssistantCommandError
 from ...errors import ErrorCode, create_error_response
-from ..component_api import COMPONENT_INSTALL_HINT
-from ..component_helper_collections import fetch_helper_schemas, read_helper_item
+from ..component_advice import component_remedy
+from ..component_helper_collections import (
+    fetch_helper_schemas,
+    read_helper_item,
+    storage_helper_types,
+)
+from ..flow_helper_lookup import flow_helper_entry_id
 from ..helpers import exception_to_structured_error, raise_tool_error
 from ..integration_flow_steps import (
     FlowTarget,
@@ -29,7 +35,6 @@ from ..integration_flow_steps import (
 )
 from ..no_component import no_component_only
 from .listing import listed_items
-from .schemas import SIMPLE_HELPER_TYPES
 
 
 def _untyped(core_fields: list[dict[str, Any]]) -> list[str]:
@@ -64,6 +69,8 @@ def refuse_menu_choice(menu_choice: str, why: str, **context: Any) -> NoReturn:
 async def _describe_flow(
     client: Any, helper_type: str, menu_choice: str | None, entry_id: str | None
 ) -> dict[str, Any]:
+    if entry_id is not None:
+        entry_id = await flow_helper_entry_id(client, helper_type, entry_id)
     target = (
         await options_target(client, entry_id, helper_type)
         if entry_id is not None
@@ -102,18 +109,18 @@ async def _stored_item_from_core_list(
     """Without the component: the item from Core's ``<type>/list``."""
     item_id: Any = helper_id
     if "." in helper_id:  # the list is keyed by the entity's unique_id
-        entry = await client.send_websocket_message(
-            {"type": "config/entity_registry/get", "entity_id": helper_id}
-        )
-        registered = entry.get("result") if isinstance(entry, dict) else None
-        item_id = registered.get("unique_id") if isinstance(registered, dict) else None
-        if not item_id:
-            return None
-    result = await client.send_websocket_message({"type": f"{helper_type}/list"})
-    items = listed_items(result.get("result") if isinstance(result, dict) else result)
-    return next(
-        (i for i in items if isinstance(i, dict) and i.get("id") == item_id), None
-    )
+        try:
+            entry = await client.run_ws_command(
+                {"type": "config/entity_registry/get", "entity_id": helper_id},
+                expected_error_codes=frozenset({"not_found"}),
+            )
+        except HomeAssistantCommandError as refusal:
+            if refusal.code == "not_found":
+                return None
+            raise
+        item_id = entry["unique_id"]
+    items = listed_items(await client.run_ws_command({"type": f"{helper_type}/list"}))
+    return next((item for item in items if item["id"] == item_id), None)
 
 
 async def _describe_simple(
@@ -135,7 +142,7 @@ async def _describe_simple(
                 "through the ha_mcp_tools component, which is not installed "
                 "or does not serve it. Send the fields under Home "
                 "Assistant's own names: it validates the write, and its "
-                f"error names a wrong or missing field. {COMPONENT_INSTALL_HINT}"
+                f"error names a wrong or missing field. {component_remedy()}"
             ),
         }
     if helper_id:
@@ -167,7 +174,7 @@ async def _describe_helper(
     entity_id (its stored item is returned under ``stored``).
     """
     # ha_config_list_helpers checked the type: not storage means a helper flow.
-    if helper_type not in SIMPLE_HELPER_TYPES:
+    if helper_type not in await storage_helper_types(client):
         described = await _describe_flow(client, helper_type, menu_choice, helper_id)
     else:
         if menu_choice:

@@ -2,7 +2,7 @@ use super::format::{
     clamp_restored_grid_dims, MAX_RESTORED_COLS, MAX_RESTORED_ROWS, MIN_RESTORED_COLS,
     MIN_RESTORED_ROWS,
 };
-use super::restore::agent_of_invocation;
+use super::restore::{agent_of_invocation, move_screen_to_history};
 use super::save::{
     kept_snapshots, lastgood_path, maintain_snapshot_history_in, state_has_panes, SNAPSHOT_LIMIT,
 };
@@ -812,6 +812,82 @@ fn restore_composes_the_typed_launch_argv_with_the_session_resume() {
     );
 }
 
+/// Everything `pane` still holds, oldest line first: a restored live pane's
+/// saved screen is in its scrollback on Windows and on its screen elsewhere.
+fn history_and_screen(tree: &MuxTree, pane: PaneId) -> String {
+    let terminal = tree.pane(pane).unwrap().terminal();
+    let terminal = terminal.read();
+    let grid = terminal.grid();
+    let mut text = String::new();
+    for index in 0..grid.scrollback_len() {
+        let line = grid.scrollback_line(index).expect("line in range");
+        text.extend(line.iter().map(|cell| cell.c()));
+        text.push('\n');
+    }
+    text + &terminal.content()
+}
+
+/// The Windows restore step: the text goes to the scrollback in order, once,
+/// and the screen is blank with the cursor home, as ConPTY's copy is.
+#[test]
+fn moving_the_screen_to_history_keeps_every_line_and_blanks_the_screen() {
+    let mut term = par_term_emu_core::terminal::Terminal::with_scrollback(20, 4, 100);
+    term.process(b"one\r\ntwo\r\n\r\nfour\r\nfive");
+    move_screen_to_history(&mut term).deliver();
+    assert_eq!(term.content().trim(), "");
+    assert_eq!((term.cursor().col, term.cursor().row), (0, 0));
+    let history: Vec<String> = (0..term.grid().scrollback_len())
+        .map(|i| term.grid().scrollback_line(i).unwrap())
+        .map(|line| line.iter().map(|cell| cell.c()).collect::<String>())
+        .map(|line| line.trim_end().to_string())
+        .collect();
+    assert_eq!(history, ["one", "two", "", "four", "five"]);
+    move_screen_to_history(&mut term).deliver();
+    assert_eq!(
+        term.grid().scrollback_len(),
+        5,
+        "a blank screen adds nothing"
+    );
+}
+
+/// ConPTY repaints the whole screen as a restored pane's shell starts. The
+/// saved text must still be there afterwards, and the new prompt on screen.
+#[cfg(windows)]
+#[test]
+fn a_restored_screen_survives_the_new_shells_first_paint() {
+    let settle = |tree: &MuxTree, pane: PaneId| {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+        while !tree
+            .pane(pane)
+            .unwrap()
+            .terminal()
+            .read()
+            .content()
+            .contains('>')
+        {
+            assert!(std::time::Instant::now() < deadline, "no prompt appeared");
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        // The repaint can follow the first prompt.
+        std::thread::sleep(std::time::Duration::from_millis(1500));
+    };
+    let mut tree = MuxTree::new(Box::new(ShellPaneFactory::default()));
+    let session = tree.new_session("kept", 80, 24).unwrap();
+    let window = tree.session(session).unwrap().windows[0];
+    let pane = tree.window(window).unwrap().panes()[0];
+    settle(&tree, pane);
+    tree.pane(pane)
+        .unwrap()
+        .with_terminal_mut(|term| term.process(b"\r\nSAVED-LINE\r\n"));
+    let state = tree.collect_persist_capture().capture_with_table(None);
+    drop(tree);
+    let restored =
+        MuxTree::from_persist_state(&state, Box::new(ShellPaneFactory::default())).unwrap();
+    settle(&restored, pane);
+    let text = history_and_screen(&restored, pane);
+    assert_eq!(text.matches("SAVED-LINE").count(), 1, "{text}");
+}
+
 /// Two panes of one state file claim the same live conversation (card
 /// 01a256cf: a resumed session in a worktree pane while the original pane
 /// kept its older claim). Restoring both would run two agents against one
@@ -878,17 +954,12 @@ fn two_panes_claiming_one_conversation_resume_it_only_once() {
         "the winner keeps its claim"
     );
     assert_eq!(claim_of(loser), None, "the loser carries no claim");
-    let screen = restored.pane(loser).unwrap().terminal().read().content();
+    let screen = history_and_screen(&restored, loser);
     assert!(
         screen.contains("already resumed in %") && screen.contains(&format!("%{}", resumed[0].0)),
         "the loser says where its session went: {screen:?}"
     );
-    let winner_screen = restored
-        .pane(resumed[0])
-        .unwrap()
-        .terminal()
-        .read()
-        .content();
+    let winner_screen = history_and_screen(&restored, resumed[0]);
     assert!(
         !winner_screen.contains("already resumed"),
         "the winner prints no note: {winner_screen:?}"
@@ -2910,39 +2981,31 @@ fn a_deferred_snapshot_carries_post_capture_output_and_a_stable_quiet_revision()
         text.contains("AFTER-CAPTURE"),
         "the write-time snapshot carries post-capture output; screen: {text:?}"
     );
-    let rev1 = saved.grid_rev.clone().expect("the pane names a revision");
-    // A quiet second save keeps the same revision file on disk. The
-    // fixture's panes run real shells whose startup output can still be
-    // landing (measured on a hosted runner during the 0.100.0 cut: two
-    // lines of shell noise advanced the generation between the saves),
-    // so wait for the generation to hold still before capturing and keep
-    // the capture only if it held — the same rule
-    // `two_phase_capture_matches_one_shot` applies to its captures.
+    assert!(saved.grid_rev.is_some(), "the pane names a revision");
+    // A quiet second save keeps the same revision file on disk. Startup
+    // output can still land between two saves (a shell's, or ConPTY's setup
+    // on Windows), so a pair counts only when the generation held across it.
     let generation = || tree.pane(pane_id).unwrap().update_generation();
-    let mut quiet = None;
-    let mut gen = generation();
+    let save = || {
+        let state = tree.try_to_persist_state().expect("capture reserves");
+        write_job(SaveOrigin::Command, &state, &target).unwrap();
+        load_at(&target).sessions[0].windows[0].panes[0]
+            .grid_rev
+            .clone()
+    };
     for _ in 0..120 {
+        let before = generation();
+        let (first, second) = (save(), save());
+        if generation() == before {
+            assert_eq!(
+                first, second,
+                "a quiet pane's revision is stable across saves"
+            );
+            return;
+        }
         std::thread::sleep(std::time::Duration::from_millis(50));
-        let now = generation();
-        if now != gen {
-            gen = now;
-            continue;
-        }
-        let candidate = tree.try_to_persist_state().expect("capture reserves");
-        if generation() == gen {
-            quiet = Some(candidate);
-            break;
-        }
-        gen = generation();
     }
-    let quiet = quiet.expect("the pane's generation held still within the wait window");
-    write_job(SaveOrigin::Command, &quiet, &target).unwrap();
-    let saved2 = &load_at(&target).sessions[0].windows[0].panes[0];
-    assert_eq!(
-        saved2.grid_rev.as_deref(),
-        Some(rev1.as_str()),
-        "a quiet pane's revision is stable across saves"
-    );
+    panic!("the pane's generation never held across two saves");
 }
 
 #[test]
@@ -5701,6 +5764,10 @@ fn a_nul_in_a_saved_variable_does_not_stop_the_pane_spawning() {
 #[test]
 fn an_unusable_state_that_cannot_be_moved_is_reported_unmovable() {
     use std::os::unix::fs::PermissionsExt;
+    // SAFETY: geteuid takes no arguments and cannot fail.
+    if unsafe { libc::geteuid() } == 0 {
+        return; // Root writes to a read-only directory.
+    }
     let (dir, target) = temp_target("unmovable");
     fs::write(&target, b"{ not json").expect("corrupt");
     fs::set_permissions(dir.path(), fs::Permissions::from_mode(0o500)).expect("read-only");

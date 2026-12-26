@@ -24,7 +24,8 @@ class ResellerDomainOrderCreate:
         sld (str): The label before the extension, e.g. `acme`.
         tld (str): The extension without the dot, e.g. `com`.
         years (int | Unset):  Default: 1.
-        auth_code (str | Unset): The losing registrar's EPP code; required for a transfer.
+        auth_code (str | Unset): The losing registrar's EPP code; required for a transfer, except a .uk name (Nominet
+            transfers by registrar tag, no code).
         registrant (None | ResellerDomainOrderCreateRegistrantType0 | Unset): The domain owner block for a register or
             transfer.
     """

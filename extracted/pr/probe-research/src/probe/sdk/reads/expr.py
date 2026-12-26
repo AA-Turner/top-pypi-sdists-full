@@ -2,7 +2,7 @@
 
 Expression views are computed at READ time from series already logged on a run:
 no points stored, nothing paid until viewed, always current. The dashboard renders
-and deletes them but never authors one; this module and `probe views create` are
+and deletes them but never authors one; this module and `probe metrics view create` are
 the authoring surface (an agent session or a script):
 
     from probe import expr

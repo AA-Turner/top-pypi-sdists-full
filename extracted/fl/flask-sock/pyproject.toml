@@ -1,6 +1,6 @@
 [project]
 name = "flask-sock"
-version = "1.0.0"
+version = "1.0.1"
 authors = [
     { name = "Miguel Grinberg", email = "miguel.grinberg@gmail.com" },
 ]
@@ -15,7 +15,7 @@ license = "MIT"
 requires-python = ">=3.6"
 dependencies = [
     "flask >= 2",
-    "simple-websocket >= 1.2.1",
+    "simple-websocket",
 ]
 
 [project.readme]

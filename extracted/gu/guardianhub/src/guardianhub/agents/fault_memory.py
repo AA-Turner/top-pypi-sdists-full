@@ -363,6 +363,14 @@ async def load_fault_memory(tenant_id: Optional[str], lineage_key: Optional[str]
                          lessons=[l for l in (Lesson.from_bullet(r) for r in lessons or []) if l])
     if not tenant_id:
         return memory
+    # What an administrator told this run to leave out (ignored_memories.py): asked here, before `ledger` is made,
+    # because runs are read from the ledger and not through a memory manager
+    from guardianhub.agents import ignored_memories as im
+    try:
+        ignored = await im.ignored_by(tenant_id, exclude_session) if ledger is None else im.NOTHING
+    except im.ChoiceUnknown as e:
+        logger.warning(f"⚠️ [FAULT_MEMORY] nothing used, what to ignore could not be read ({e})")
+        return FaultMemory(lineage_key=lineage_key, fingerprint=fingerprint, template_id=template_id)
     if ledger is None:
         from guardianhub.agents.mission_ledger import MissionLedgerClient
         ledger = MissionLedgerClient(tenant_id)
@@ -387,7 +395,7 @@ async def load_fault_memory(tenant_id: Optional[str], lineage_key: Optional[str]
             logger.warning(f"⚠️ [FAULT_MEMORY] {lin}: missions not read ({e})")
     if not found:
         return memory
-    missions = sorted((m for sid, m in found.items() if sid != exclude_session),
+    missions = sorted((m for sid, m in found.items() if sid != exclude_session and sid not in ignored),
                       key=lambda m: str(m.get("created_at") or ""), reverse=True)[:limit]
 
     async def step(session_id: str, step_id: str) -> Any:

@@ -1,6 +1,6 @@
 """A tag proves itself with the wrapper release that pins it, and is compared with what is already PUBLISHED.
 
-publish.yml's `proof` job runs the wrapper's tests on the tagged core. Two errors made it red or blind on the day of a release, both found by
+publish.yml promotes the round of the line that ran the wrapper's tests on this core. Two errors made it red or blind on the day of a release, both found by
 replaying the real data (not by reading):
 
   1. On a tag or a manual run the list of tests was compared with `origin/main`. A core release is cut from a release branch, not from main
@@ -44,11 +44,6 @@ SERIES_COMMIT = "063dde5e829e465bd3fccb2857b399d130c6b7d4"
 SERIES_RUN_71 = 46313359597
 SERIES_COMMIT_71 = "6f09ecfbd218413d0bae815aab37cdc3a57fce8e"
 PROOF = {"wrapper_commit": SHA_NEW, "series_run": SERIES_RUN}
-# What THIS tree's ci/wrapper-proof.json holds, and the core version it proves: on the release branch, the wrapper release that pins this core
-# and the final candidate's run. Placeholders until the run is green: the proof file is refused (series_run 0) and this test is red, so the branch cannot ship.
-THIS_TREE_WRAPPER = "fae71bb2c9e1b915b1e58473e89dbea787ea608c"
-THIS_TREE_RUN = 51523376831
-THIS_PROOF_VERSION = "77.92.0"
 
 # The `released` versions of PUBLISHED.json of the core at tag v70.83.0 (commit 8ebfd09 of oss-invisible/core), in file order.
 CORE_RELEASED_AT_70_83_0 = """
@@ -150,6 +145,17 @@ def test_the_previous_release_subcommand_prints_the_tag_and_is_red_without_one(t
     assert capsys.readouterr().out.strip().splitlines()[-1] == "v0.59.0"
 
 
+def test_a_declared_commit_that_still_says_a_published_number_is_compared_with_that_release(tmp_path, capsys):
+    """The proof of core 77.92.0 named a wrapper commit of main that still said 77.65.2, published: the release before it read as 77.65.0, whose list had
+    no row of the newer suites."""
+    ledger = tmp_path / "PUBLISHED.json"
+    ledger.write_text(json.dumps(_published(WRAPPER_RELEASED_AT_0_60_0 + ["0.60.0"])), encoding="utf-8")
+    pyproject = tmp_path / "pyproject.toml"
+    pyproject.write_text(PYPROJECT_B39B7F65, encoding="utf-8")
+    assert _run(["previous-release", "--published", str(ledger), "--pyproject", str(pyproject)]) == 0
+    assert capsys.readouterr().out.strip().splitlines()[-1] == "v0.60.0"
+
+
 def test_the_version_a_release_proves_is_the_tag_or_the_tree(tmp_path):
     mod = _load_script()
     assert mod.proof_version("push", "tag", "v70.83.0") == "70.83.0"
@@ -173,19 +179,16 @@ def _write_proof(path: Path, value) -> Path:
 
 
 def test_the_proof_file_of_this_tree_is_well_formed_and_names_the_wrapper_that_pins_this_core():
+    """scripts/release_proof.py writes the file from the release plan of the run, and nothing else does: a second copy of its values in this
+    test was a step by hand in every release. That the commit it names pins this core, and that its run proved that commit on the engine of
+    the seal, is judged with the two in hand (`check-wrapper-proof` and `check-release-plan`) where a release is (`proof_scope`: a pull request
+    from a `release/*` branch or one that changes the proof or the version, a push to main or a release line, the merge group).
+    The tests below hold those steps."""
     mod = _load_script()
-    assert mod.read_wrapper_proof(ROOT / "ci" / "wrapper-proof.json") == THIS_TREE_WRAPPER
-    assert mod.read_proof(ROOT / "ci" / "wrapper-proof.json") == {"wrapper_commit": THIS_TREE_WRAPPER, "series_run": THIS_TREE_RUN}
-    # Two cases, and no third. THE PROOF IS OF THE VERSION OF THE TREE: _version.py is the number the wrapper release pins. THE VERSION OF THE TREE
-    # IS NOT PUBLISHED YET (a line is open, the release pull request has not rewritten the proof): the proof is of the last published version.
-    # A release itself takes neither on trust: `check-wrapper-proof` refuses a wrapper that does not pin the version of the tag.
-    tree = mod.tree_version(ROOT)
-    if tree != THIS_PROOF_VERSION:
-        published = json.loads((ROOT / "PUBLISHED.json").read_text(encoding="utf-8"))
-        assert tree not in [e["version"] for e in published["released"]], (
-            f"{tree} is published and the proof is still of {THIS_PROOF_VERSION}")
-        assert mod.previous_release(published, tree) == "v" + THIS_PROOF_VERSION, (
-            f"the tree is {tree}, not published: the proof is of the last published version, not of {THIS_PROOF_VERSION}")
+    path = ROOT / "ci" / "wrapper-proof.json"
+    proof = mod.read_proof(path)
+    assert sorted(proof) == ["series_run", "wrapper_commit"]
+    assert mod.read_wrapper_proof(path) == proof["wrapper_commit"]
 
 
 @pytest.mark.parametrize("content", [
@@ -968,18 +971,18 @@ VERIFY_SERIES_RUN = ROOT / "scripts" / "verify_series_run.sh"
 
 # The variables that `proof-scope` reads (scripts/wrapper_on_this_core.py), declared for every run of the step so that the test never takes the
 # event of the runner it runs on (a pull request of a CI branch is `not-judged`, and the step then exits 0 without judging anything). The scope is
-# one where the version proof IS judged: the tag path (wrapper-proof.yml) is a push of a tag; the pull request path (ci.yml) is a pull request from
+# one where the version proof IS judged: the release path (publish.yml) is a push of a release line; the pull request path (ci.yml) is a pull request from
 # a `release/*` branch.
 _JUDGED_SCOPE = {
-    "wrapper-proof.yml": {"GITHUB_EVENT_NAME": "push", "GITHUB_REF": "refs/tags/v76.90.0", "GITHUB_REF_TYPE": "tag", "GITHUB_HEAD_REF": ""},
-    "ci.yml": {"GITHUB_EVENT_NAME": "pull_request", "GITHUB_REF": "refs/pull/1/merge", "GITHUB_REF_TYPE": "branch", "GITHUB_HEAD_REF": "release/76.90.0"},
+    "publish.yml": {"GITHUB_EVENT_NAME": "push", "GITHUB_REF": "refs/heads/release/76.x", "GITHUB_REF_TYPE": "branch", "GITHUB_HEAD_REF": "", "GITHUB_BASE_REF": ""},
+    "ci.yml": {"GITHUB_EVENT_NAME": "pull_request", "GITHUB_REF": "refs/pull/1/merge", "GITHUB_REF_TYPE": "branch", "GITHUB_HEAD_REF": "release/76.90.0", "GITHUB_BASE_REF": "main"},
 }
 
 
 def _series_step(tmp_path: Path, proof: dict, run: dict, artifacts: dict, plan_zip: bytes | None, seal=SEAL,
                  workflow="ci.yml", job="wrapper-job-needed") -> subprocess.CompletedProcess:
     """Executes the step `the series run it names ran that wrapper commit` of ``job`` of ``workflow`` (ci.yml's `wrapper-job-needed`, the pull
-    request and push path; wrapper-proof.yml's `series-run`, the tag path) in a copy of the tree, with a `gh` that answers from files."""
+    request and push path; publish.yml's `gate`, the release path) in a copy of the tree, with a `gh` that answers from files."""
     jobs = _load_workflow(workflow)["jobs"]
     assert job in jobs, f"{workflow} has no job `{job}`"
     steps = [x for x in jobs[job]["steps"] if x.get("name") == "the series run it names ran that wrapper commit"]
@@ -1072,24 +1075,17 @@ def test_the_series_step_runs_on_every_event_in_the_same_light_job_with_the_jobs
 # ----------------------------------------------------------------------------- the tag asks the series run too
 
 def test_the_tag_path_runs_the_same_series_step_in_a_job_with_no_condition_and_upload_waits_for_it():
+    """The release path is publish.yml on a push of a release line: its `gate` runs the text ci.yml runs, whenever a version is asked for."""
     ci_step = _step("ci.yml", "wrapper-job-needed", "the series run it names ran that wrapper commit")
-    jobs = _load_workflow("wrapper-proof.yml")["jobs"]
-    assert "series-run" in jobs, "wrapper-proof.yml has no `series-run` job: the tag repeats only the form of ci/wrapper-proof.json"
-    job = jobs["series-run"]
-    assert "if" not in job and "needs" not in job and not job.get("continue-on-error"), "the series job of the tag can be skipped or red without a stop"
-    assert "uses" not in job and job["runs-on"] == "ubuntu-latest" and job["timeout-minutes"] <= 5
-    steps = job["steps"]
-    checkout = steps[0]
-    assert re.fullmatch(r"actions/checkout@[0-9a-f]{40}", str(checkout.get("uses", ""))), "the job does not start with the pinned checkout"
-    assert not (checkout.get("with") or {}).get("ref") and not (checkout.get("with") or {}).get("repository"), (
-        "the checkout is not the commit the tag names")
-    tag_step = [x for x in steps if x.get("name") == ci_step["name"]]
-    assert len(tag_step) == 1, f"the series job has {len(tag_step)} steps named like ci.yml's, not one"
-    assert tag_step[0]["run"] == ci_step["run"] and tag_step[0]["env"] == ci_step["env"], "the tag runs another text than ci.yml"
-    assert not any(x.get("continue-on-error") or "if" in x for x in steps)
     publish = _load_workflow("publish.yml")["jobs"]
-    assert publish["proof"]["uses"] == "./.github/workflows/wrapper-proof.yml"
-    assert "proof" in publish["upload"]["needs"], "upload does not wait for the proof job that carries the series job"
+    job = publish["gate"]
+    assert "if" not in job and not job.get("continue-on-error"), "the gate can be skipped, or be red without a stop"
+    steps = job["steps"]
+    tag_step = [x for x in steps if x.get("name") == ci_step["name"]]
+    assert len(tag_step) == 1, f"`gate` has {len(tag_step)} steps named like ci.yml's, not one"
+    assert tag_step[0]["run"] == ci_step["run"] and tag_step[0]["env"] == ci_step["env"], "the release runs another text than ci.yml"
+    assert tag_step[0]["if"] == "steps.asked.outputs.asked == 'yes'" and not tag_step[0].get("continue-on-error")
+    assert "gate" in publish["upload"]["needs"], "upload does not wait for the job that carries the series step"
 
 
 def test_the_two_called_wrapper_workflows_do_not_ask_the_series_themselves():
@@ -1103,7 +1099,7 @@ LISTED_ONE = {"total_count": 1, "artifacts": [{"id": 777, "name": "release-plan"
 
 def _tag_step(tmp_path, run, plan, proof=None):
     proof = proof or {"wrapper_commit": SHA_NEW, "series_run": 45900000001}
-    return _series_step(tmp_path, proof, run, LISTED_ONE, _zip_of(plan), workflow="wrapper-proof.yml", job="series-run")
+    return _series_step(tmp_path, proof, run, LISTED_ONE, _zip_of(plan), workflow="publish.yml", job="gate")
 
 
 def test_the_tag_step_is_green_with_a_candidates_plan(tmp_path):

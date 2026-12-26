@@ -12,6 +12,11 @@ from ..losses import LossKind
 class ResumeGuardMixin:
     """Part of Run: its methods run with `self` the Run; compose() folds them into Run."""
 
+    @property
+    def _resume_drops(self) -> int:
+        """Calls dropped below the resume point."""
+        return self._resume_drop_mark.get()
+
     def arm_resume_guard(
         self, last_step: int, *, key_floors: dict[tuple[str, str], int] | None = None
     ) -> None:
@@ -26,8 +31,7 @@ class ResumeGuardMixin:
         be read) keeps the one floor, ``last_step``, for every key."""
         self._resume_from_step = last_step
         self._resume_key_floors = key_floors
-        with self._steps_lock:
-            self._auto_step_floor = last_step + 1
+        self._auto_step_floor = last_step + 1
 
     def is_resumed_step(self, step: int | None) -> bool:
         """Whether a sample ``step`` is at or below the resume point: the first execution already sent its
@@ -104,8 +108,8 @@ class ResumeGuardMixin:
         )
         return (
             overwrite,
-            f"a new run: `probe exec{project} --parent {ref} --relation retry -- <command>`",
-            f"`probe run fork {ref} --step {step}` (or client.fork_run(...)), then run the job "
+            f"a new run: `probe exec{project} --parent {ref} --relation retry --name \"<title>\" -- <command>`",
+            f"`probe run fork {ref} --step {step} --name \"<title>\"` (or client.fork_run(...)), then run the job "
             "under the fork",
         )
 
@@ -142,9 +146,8 @@ class ResumeGuardMixin:
         # NOT counted on client.dropped_writes: that counts writes the OUTBOX
         # lost, and finish() reports any rise as data loss (#2014). A resume
         # drop is the design working; the run's own `_resume_drops` counts it.
-        with self._steps_lock:
-            self._resume_drops += 1
-            drops = self._resume_drops
+        with self._resume_lock:
+            drops = self._resume_drop_mark.take_next(lambda count: count + 1)
             if drops == 1:
                 self._resume_first_dropped = step
                 self._resume_first_drop_at = _now()
@@ -174,7 +177,7 @@ class ResumeGuardMixin:
     def _note_resumed(self, step: int) -> None:
         """The first write past the resume point after drops: one line, and the
         span's final counts."""
-        with self._steps_lock:
+        with self._resume_lock:
             if self._resume_announced or step <= (self._resume_from_step or 0):
                 return
             self._resume_announced = True
@@ -193,7 +196,7 @@ class ResumeGuardMixin:
         each other's counts), never under the caller's open span or unit: it
         belongs to the run, and the server sets a span's coordinate once."""
         rank = _global_rank()
-        with self._steps_lock:
+        with self._resume_lock:
             # One consistent snapshot: log() on another thread may be adding a
             # drop while this writes (#2044 review).
             resumed = self._resume_resumed_at
@@ -233,7 +236,7 @@ class ResumeGuardMixin:
         `running`, often with a stale count. Always written (one keyed,
         non-blocking upsert) rather than only when "something is missing": that
         bookkeeping raced with log() on other threads (#2044 review)."""
-        with self._steps_lock:
+        with self._resume_lock:
             drops = self._resume_drops
         if drops:
             self._write_resume_span(closing=True)

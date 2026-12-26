@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import types
 import json
+import os
 import re
 import subprocess
 import threading
@@ -53,20 +54,31 @@ def roomy_budget(monkeypatch):
     monkeypatch.setattr(ror, "REFRESH_BUDGET_SECONDS", 60.0)
 
 
-@pytest.fixture
-def indexed(tmp_path):
+def _index(tmp_path, *, wait):
+    """``wait``: the real clock between the index and an edit. Otherwise the files
+    are set a few seconds back, so that an edit made at once is later too."""
     src = tmp_path / "proj"
     src.mkdir()
     (src / "app.py").write_text("def handle_order(x):\n    return x + 1\n")
     (src / "util.py").write_text("def handle_refund(x):\n    return x - 1\n")
+    if not wait:
+        then = time.time() - 5
+        for name in ("app.py", "util.py"):
+            os.utime(src / name, (then, then))
     _git(src, "init", "-q")
     _git(src, "add", ".")
     _git(src, "commit", "-qm", "one")
     store = tmp_path / "store"
     res = index_folder(str(src), use_ai_summaries=False, storage_path=str(store))
     assert res["success"] is True
-    time.sleep(1.1)  # later mtimes than the index recorded
+    if wait:
+        time.sleep(1.1)  # later mtimes than the index recorded
     return src, res["repo"], str(store)
+
+
+@pytest.fixture
+def indexed(tmp_path):
+    return _index(tmp_path, wait=False)
 
 
 def _names(repo, store, query):
@@ -75,8 +87,8 @@ def _names(repo, store, query):
     }
 
 
-def test_a_renaming_commit_is_refreshed_before_the_answer(indexed, roomy_budget):
-    src, repo, store = indexed
+def test_a_renaming_commit_is_refreshed_before_the_answer(tmp_path, roomy_budget):
+    src, repo, store = _index(tmp_path, wait=True)
     (src / "app.py").write_text("def process_order(x):\n    return x + 2\n")
     _git(src, "add", ".")
     _git(src, "commit", "-qm", "rename")
@@ -277,7 +289,7 @@ def test_the_walk_rule_stops_at_the_deadline_and_says_so(indexed, monkeypatch):
 
     monkeypatch.setattr(_if, "_walk_refusal", slow_rule)
     cands = dict.fromkeys(f"node_modules/m{i}.js" for i in range(40))
-    out, complete = ror._indexable(Path(src), index, cands, time.monotonic() + 0.3)
+    out, complete = ror._indexable(Path(src), _if.WalkRule(index, src), cands, time.monotonic() + 0.3)
     assert out == []
     assert complete is False
     assert 0 < len(asked) < 40, "the deadline cut the walk rule short"

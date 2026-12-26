@@ -42,7 +42,7 @@ foreach(_f ${WFM_PLAN_DSP_SOURCES})
     string(APPEND _wfm_plan_dsp_concat "${_wfm_plan_dsp_h}")
 endforeach()
 string(SHA256 _wfm_plan_dsp_full "${_wfm_plan_dsp_concat}")
-string(SUBSTRING "${_wfm_plan_dsp_full}" 0 16 WFM_PLAN_DSP_HASH_U64)
+string(SUBSTRING "${_wfm_plan_dsp_full}" 0 16 DP_WFM_PLAN_DSP_HASH_U64)
 configure_file(
     ${CMAKE_SOURCE_DIR}/native/inc/doppler/wfm/wfm_plan_dsp_hash.h.in
     ${CMAKE_BINARY_DIR}/native/inc/doppler/wfm/wfm_plan_dsp_hash.h @ONLY)
@@ -89,7 +89,7 @@ target_include_directories(test_wfm_synth_data PRIVATE
     ${CMAKE_SOURCE_DIR}/native/inc ${CMAKE_SOURCE_DIR}/native/tests)
 add_test(NAME test_wfm_synth_data COMMAND test_wfm_synth_data)
 
-# The frame renderer: a WFM_SYNTH_FRAMES synth plays finished frames of samples
+# The frame renderer: a DP_WFM_SYNTH_FRAMES synth plays finished frames of samples
 # drawn from a frame callback (dp_wfm_synth_attach_frames). Linked as the data test
 # is, because the synth's noise add lives with the composer's DSP.
 add_executable(test_wfm_synth_frames
@@ -304,7 +304,7 @@ add_test(NAME test_wfm_keywords COMMAND test_wfm_keywords)
 # ── the composer in libdoppler, on EVERY platform ────────────────────────────
 # wfm_compose_core used to be folded in only by the foreach inside the
 # old POSIX-only block (gone since #1575), so on Windows libdoppler shipped
-# without wfm_compose_* and every consumer failed to link (`undefined symbol:
+# without dp_wfm_compose_* and every consumer failed to link (`undefined symbol:
 # dp_wfm_compose_create` in wfmgen_demo, wfmgen_frame_demo,
 # dsss_burst_receiver_demo and validate_wfmgen_certify). It is defined
 # unguarded above and references nothing POSIX-only -- checked: no wfm_sink_*
@@ -413,10 +413,10 @@ add_library(wfmgen_core OBJECT ${CMAKE_SOURCE_DIR}/native/src/app/wfmgen.c)
 target_include_directories(wfmgen_core PUBLIC
     ${CMAKE_SOURCE_DIR}/native/inc
     ${CMAKE_SOURCE_DIR}/native/inc/doppler/wfm
-    # configure-time doppler/version.h (DOPPLER_VERSION for --version)
+    # configure-time doppler/version.h (DP_DOPPLER_VERSION for --version)
     ${CMAKE_BINARY_DIR}/native/inc)
 
-# Weak no-op fallbacks for the wfm_stream_sink_* symbols wfmgen references, so
+# Weak no-op fallbacks for the dp_wfm_stream_sink_* symbols wfmgen references, so
 # the pure-C core is self-contained and links everywhere with no special
 # flags (ELF + Mach-O). libdoppler_stream provides the strong overrides.
 add_library(wfm_sink_stub_core OBJECT

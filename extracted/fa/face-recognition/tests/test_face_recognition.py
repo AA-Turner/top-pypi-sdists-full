@@ -9,6 +9,8 @@ Tests for `face_recognition` module.
 """
 
 
+import click
+import csv
 import unittest
 import os
 import numpy as np
@@ -159,6 +161,35 @@ class Test_face_recognition(unittest.TestCase):
         self.assertEqual(len(encodings), 1)
         self.assertEqual(len(encodings[0]), 128)
 
+    def test_face_encodings_cnn_detector_model(self):
+        img = api.load_image_file(os.path.join(os.path.dirname(__file__), 'test_images', 'obama.jpg'))
+        encodings = api.face_encodings(img, detector='cnn')
+
+        self.assertEqual(len(encodings), 1)
+        self.assertEqual(len(encodings[0]), 128)
+
+    def test_face_encodings_cnn_detector_with_known_locations(self):
+        img = api.load_image_file(os.path.join(os.path.dirname(__file__), 'test_images', 'obama.jpg'))
+        locations = api.face_locations(img, model='cnn')
+        encodings = api.face_encodings(img, known_face_locations=locations, detector='cnn')
+
+        self.assertEqual(len(encodings), 1)
+        self.assertEqual(len(encodings[0]), 128)
+
+    def test_non_contiguous_image_arrays(self):
+        # frame[:, :, ::-1] (BGR -> RGB) returns a non-contiguous view, which dlib rejects on its own
+        img = api.load_image_file(os.path.join(os.path.dirname(__file__), 'test_images', 'obama.jpg'))
+        flipped_view = img[:, :, ::-1]
+        flipped_copy = np.ascontiguousarray(flipped_view)
+        self.assertFalse(flipped_view.flags['C_CONTIGUOUS'])
+
+        self.assertEqual(api.face_locations(flipped_view), api.face_locations(flipped_copy))
+        self.assertEqual(api.face_landmarks(flipped_view), api.face_landmarks(flipped_copy))
+
+        encodings = api.face_encodings(flipped_view)
+        self.assertEqual(len(encodings), 1)
+        np.testing.assert_allclose(encodings[0], api.face_encodings(flipped_copy)[0])
+
     def test_face_distance(self):
         img_a1 = api.load_image_file(os.path.join(os.path.dirname(__file__), 'test_images', 'obama.jpg'))
         img_a2 = api.load_image_file(os.path.join(os.path.dirname(__file__), 'test_images', 'obama2.jpg'))
@@ -285,6 +316,21 @@ class Test_face_recognition(unittest.TestCase):
         self.assertEqual(result.exit_code, 0)
         self.assertTrue(target_string in result.output)
 
+    def test_csv_result_fields(self):
+        runner = CliRunner()
+
+        @click.command()
+        def emit_rows():
+            face_recognition_cli.print_result('a,b.jpg', 'Lee, "Jo"', 0.25, True)
+            face_recognition_cli.print_result('plain.jpg', 'unknown_person', None, True)
+            face_recognition_cli.print_result('plain.jpg', 'Jo', None)
+
+        result = runner.invoke(emit_rows)
+        self.assertEqual(result.exit_code, 0)
+        lines = result.output.splitlines()
+        self.assertEqual(next(csv.reader(lines)), ['a,b.jpg', 'Lee, "Jo"', '0.25'])
+        self.assertEqual(lines[1:], ['plain.jpg,unknown_person,None', 'plain.jpg,Jo'])
+
     def test_command_line_interface_show_distance(self):
         target_string = 'obama.jpg,obama,0.0'
         runner = CliRunner()
@@ -342,3 +388,21 @@ class Test_face_recognition(unittest.TestCase):
         result = runner.invoke(face_detection_cli.main, args=[image_file, "--model", "cnn"])
         self.assertEqual(result.exit_code, 0)
         self.assertTrue(target_string in result.output)
+
+    def test_image_files_in_folder_anchored_regex(self):
+        import re
+        pattern = r'.*\.(jpg|jpeg|png)\Z'
+
+        should_match = ['photo.jpg', 'photo.jpeg', 'photo.png',
+                        'PHOTO.JPG', 'photo.JPEG', 'photo.PNG']
+        for name in should_match:
+            self.assertIsNotNone(
+                re.match(pattern, name, flags=re.I),
+                "Expected '{}' to match the image pattern".format(name))
+
+        should_not_match = ['photo.jpg.bak', 'notes.jpegdoc', 'archive.tar.jpg.gz',
+                            'photo.jpg\n', 'photo.png\n']
+        for name in should_not_match:
+            self.assertIsNone(
+                re.match(pattern, name, flags=re.I),
+                "Expected '{}' NOT to match the image pattern".format(name))

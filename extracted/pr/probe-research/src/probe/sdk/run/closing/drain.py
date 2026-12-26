@@ -2,6 +2,7 @@
 its waiting uploads first."""
 
 from __future__ import annotations
+import math
 import os
 import time
 from typing import Any
@@ -47,6 +48,14 @@ _FINISH_BACKOFF = (0.5, 4.0)
 #: to the deadline does not leave the terminal write no time at all. At most a
 #: quarter of a short deadline.
 _CLOSE_RESERVE_SECONDS = 5.0
+
+
+def get_status_deadline(ending: Any, deadline: float) -> float:
+    """Until when a close under ``ending`` may send its status: ``deadline``, but one the process makes its own way
+    keeps its `LATE_CLOSE_FLOOR_SECONDS`, the grace over or not."""
+    from ..launch.preempt import LATE_CLOSE_FLOOR_SECONDS
+
+    return deadline if ending.exit_code is not None else max(deadline, time.monotonic() + LATE_CLOSE_FLOOR_SECONDS)
 
 
 def _close_reserve(timeout: float) -> float:
@@ -175,6 +184,7 @@ class CloseDrainMixin:
         run's expired token could have written (#1679).
         """
         from ....foundation.durable import durable
+        from ...delivery.transport.deadlines import deadline_scope
 
         mine = self._client.journal.run_ops(self.id)
         this_attempt = self._client.journal.run_ops(self.id, min_epoch=self.write_epoch)
@@ -187,12 +197,16 @@ class CloseDrainMixin:
         delays = durable.backoff_delays(None, _FINISH_BACKOFF)
         delivered = 0
         while True:
+            drain_deadline = self._cap_by_ending(drain_deadline)
             report = None
             left = drain_deadline - time.monotonic()
             try:
-                report = self._client._drain_for_close(
-                    self.id, lock_timeout=max(0.0, min(left, _FINISH_LOCK_POLL_SECONDS))
-                )
+                with deadline_scope(drain_deadline):  # the caller's scope never heard of a SIGTERM
+                    report = self._client._drain_for_close(
+                        self.id, lock_timeout=max(0.0, min(left, _FINISH_LOCK_POLL_SECONDS)),
+                        # One pass sends the whole queue: a SIGTERM meanwhile ends it, and the next has its deadline.
+                        should_stop=lambda: self._cap_by_ending(drain_deadline) < drain_deadline,
+                    )
                 delivered += report.delivered
             except Exception:  # noqa: BLE001 -- drain records last_error itself
                 pass
@@ -212,13 +226,36 @@ class CloseDrainMixin:
                 continue
             if report is not None and report.delivered:
                 delays = durable.backoff_delays(None, _FINISH_BACKOFF)  # progress: stay prompt
-            time.sleep(
+            self._sleep_unless_ending(
                 durable.honor_retry_after(
                     next(delays),
                     None if report is None else report.retry_after,
                     ceiling=left,
                 )
             )
+
+    def _sleep_unless_ending(self, seconds: float) -> None:
+        """The pause before the next pass, in steps short enough that a SIGTERM meanwhile ends it inside a small budget."""
+        from ..launch import preempt
+
+        until = time.monotonic() + seconds
+        step = _FINISH_BACKOFF[0] if preempt.is_watching() else seconds
+        while (left := self._cap_by_ending(until) - time.monotonic()) > 0:
+            time.sleep(min(left, step))
+
+    def _cap_by_ending(self, limit: float | None) -> float | None:
+        """When a wait of this close ends (monotonic): ``limit``, or sooner once a SIGTERM that came after `finish()`
+        began is ending the process. It then keeps the reserve a close begun by that SIGTERM keeps, for the direct
+        close and the spill (launch/DESIGN.md). Worked out once, when first seen: the reserve shrinks with what is left."""
+        from ..launch import preempt
+
+        ending = preempt.ending()
+        if ending is None or self._is_finish_for_sigterm:  # that close's own limit came from the ending
+            return limit
+        if self._ending_wait_limit is None:
+            left = ending.close_timeout(math.inf)
+            self._ending_wait_limit = time.monotonic() + left - _close_reserve(left)
+        return self._ending_wait_limit if limit is None else min(limit, self._ending_wait_limit)
 
     # -- the worker's close (D1, D2, R6, R15) --------------------------------------------------
     def _delivers_by_worker(self) -> bool:
@@ -312,10 +349,12 @@ class CloseDrainMixin:
             return self._hand_close_to_worker(left)
         # Plan D21: the key passed in code goes to the service again, before the wait needs it.
         self._client._hand_key_to_service()
+        result = self._wait_for_worker(wait_limit)
+        wait_limit, stall_seconds = _stored.cap_limits(self._cap_by_ending, wait_limit, stall_seconds)
         return self._settle_wait(
-            self._wait_for_worker(wait_limit), status, summary, accounting, should_warn, verdict_sent,
-            wait_limit=wait_limit, queue_only=queue_only, stall_seconds=stall_seconds, warn_by=warn_by,
-            deadline=deadline,
+            result, status, summary, accounting, should_warn, verdict_sent,
+            wait_limit=wait_limit, queue_only=queue_only, stall_seconds=stall_seconds,
+            warn_by=warn_by, deadline=deadline,
         )
 
     def _close_now(
@@ -407,6 +446,7 @@ class CloseDrainMixin:
             self.id,
             kick_own=lambda: self._client._kick_drainer(force=True),
             deadline=wait_limit,
+            cap_deadline=lambda limit: self._cap_by_ending(limit),
             min_epoch=self.write_epoch,
             on_poll=getattr(self._client, "_say_team_slowed", None),
             **stop_limits,
@@ -424,6 +464,7 @@ class CloseDrainMixin:
         from ...delivery.outbox.waiter import DeliveryIncomplete, WaitOutcome, get_recovery_server, render_drain_command
         from ...delivery.transport.deadlines import deadline_scope
         from ..launch import preempt
+        from .close import SERVICE_STOPS_WITH_JOB, _is_service_fate_shared
 
         self.stop_heartbeat()  # R6: the beat ends with the wait
         landed_row = self._read_landed_unsent_close(result, wait_limit) if result.outcome == WaitOutcome.UNSENT else None
@@ -440,7 +481,11 @@ class CloseDrainMixin:
             )
             return row if isinstance(row, dict) else self._make_unread_row()
         left = result.pending + result.held
-        lost_with = None if verdict_sent or not left else self._get_lost_with_machine()
+        lost_with = None
+        if left:
+            lost_with = self._get_lost_with_machine()
+            if lost_with is None and preempt.ending() is not None and _is_service_fate_shared():
+                lost_with = SERVICE_STOPS_WITH_JOB  # H2: the service that would send the queued close goes too
         if self._leased() and not (queue_only and lost_with):  # a spent limit's sliver goes to the close itself
             with deadline_scope(deadline if wait_limit is None else wait_limit):  # past it: the beat's 1 s floor
                 self._draining_beat()  # the worker keeps sending: the lease stays live meanwhile
@@ -454,14 +499,19 @@ class CloseDrainMixin:
             # The queued close (a lease's release) is one of them: what is lost is the rest, the run's data.
             terminal = self._latest_terminal_patch()
             lost = max(0, left - int(terminal is not None and terminal[0] == "pending"))
+            # Counted again: what the server refused during the wait would go unsaid.
+            refused = {"dead_lettered": result.failed, "set_aside": result.set_aside}
+            accounting = {**accounting, **{key: count for key, count in refused.items() if count}}
             ending = preempt.ending()
             # Bounded like any close's terminal write: past an explicit limit it may not hold the job for minutes, and
             # past a spent one only for what is left of Ray's kill (PR16: it only queued, and died with the disk).
             budget = _SPENT_LIMIT_DIRECT_CLOSE_SECONDS if queue_only else DIRECT_CLOSE_SECONDS
-            with deadline_scope(ending.deadline if ending is not None else time.monotonic() + budget):
+            by = get_status_deadline(ending, ending.deadline) if ending is not None else time.monotonic() + budget
+            with deadline_scope(by):
                 return self._close_preempted_directly(
                     status, summary, lost, result.delivered, accounting, lost_with,
                     spill_deadline=0.0 if queue_only and ending is None else None,  # no time for a spill at all
+                    is_verdict_sent=verdict_sent, has_verdict_landed=verdict_sent and terminal is None and not self._was_verdict_dropped,
                 )
         if result.is_still_sending:
             if getattr(self, "_left_without_token", None):  # nothing here sends them (`record_left_without_token`)
@@ -502,6 +552,7 @@ class CloseDrainMixin:
         stop = time.monotonic() + _stored.STALL_SECONDS if wait_limit is None else wait_limit
         try:
             while True:
+                stop = self._cap_by_ending(stop)
                 row = self._read_fresh_row(wait_limit=stop)
                 if isinstance(row, dict) and _is_close_on_row(row, body):
                     break
@@ -526,8 +577,9 @@ class CloseDrainMixin:
         once nothing is stored, or no read answers, for that long (plan D1 = A). A server or team without
         the ingest queue serves no `ingest`: the row as is. None when no read answered (the caller decides)."""
         stored = _stored.wait_for_stored_data(
-            lambda: self._fetch_row_unless_gone(wait_limit=wait_limit), row,
+            lambda: self._fetch_row_unless_gone(wait_limit=self._cap_by_ending(wait_limit)), row,
             run_ref=self.id, write_epoch=self.write_epoch, deadline=wait_limit, stall_seconds=stall_seconds,
+            cap_deadline=self._cap_by_ending,
         )
         return stored if isinstance(stored, dict) else None
 

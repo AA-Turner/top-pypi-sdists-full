@@ -31,7 +31,7 @@ from cayu.collaboration.exports import (
     SessionExportUnavailable,
 )
 from cayu.collaboration.peer_content import PeerContentReceipt
-from cayu.collaboration.prepared_admission import FreshRecipientAdmissionTarget
+from cayu.collaboration.prepared_admission import CreatedRecipientAdmissionTarget
 from cayu.collaboration.requests import RequestControlReceipt
 from cayu.events import EventType
 
@@ -56,7 +56,7 @@ async def read_retired_export_native(
     )
     intent = prepare_contract(ProducerExportRecord, intent, redactor=redactor)
     prepared = command.admission.prepared
-    assert prepared is not None and isinstance(prepared.target, FreshRecipientAdmissionTarget)
+    assert prepared is not None and isinstance(prepared.target, CreatedRecipientAdmissionTarget)
     request = intent.request
     if intent.registration != command.operation or (
         request.ref.session_id,
@@ -69,6 +69,9 @@ async def read_retired_export_native(
         )
     from cayu.collaboration._producer_export_absence import read_exclusion
 
+    if raw is None and intent.state == "prepared" and allow_pending:
+        # Its cleanup has not reached this owner yet, for example after a crash.
+        return None
     future = read_exclusion(raw, command, closure, intent, redactor=redactor)
     if future is not None:
         return future
@@ -307,6 +310,7 @@ async def retire_producer_export_native(exports, command, closure, intent, *, au
     )
     key = operation_key(settlement_request.operation)
     settlement = SettlementRecord(settlement=receipt)
+    conflict = SessionExportConflict()
     for _ in range(4):
         root = await exports.root(session)
         observed = await exports._record(session, request)
@@ -335,4 +339,5 @@ async def retire_producer_export_native(exports, command, closure, intent, *, au
                 return observed
             if not isinstance(error, SessionExportConflict):
                 raise
-    raise SessionExportConflict()
+            conflict = error
+    raise conflict

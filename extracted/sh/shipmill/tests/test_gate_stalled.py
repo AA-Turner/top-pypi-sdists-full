@@ -15,30 +15,30 @@ import pytest
 
 from shipmill.app import Identity
 from shipmill.autonomy import Hold
-from shipmill.claude_auth import ClaudeAuth
-from shipmill.claude_token import Token
 from shipmill.cli import _gate_exit
+from shipmill.domain.gate.credential import ClaudeAuth, Token
+from shipmill.domain.gate.gate_records import End
+from shipmill.domain.gate.item_identity import fingerprint
+from shipmill.domain.gate.watch_row import WatchRow as Finding
 from shipmill.errors import ReleaseError
 from shipmill.gate import (
     RECORD,
     Action,
-    Finding,
     Launch,
     Process,
     Running,
     busy,
-    ended_dead,
-    fingerprint,
-    gate,
     load_launch,
     save_launch,
     state_dir,
-    stop_group,
     tick_record,
 )
 from shipmill.github_auth import GitHubAuth
-from shipmill.gitrepo import Git
-from shipmill.walk import CURSOR, HANDED, End
+from shipmill.host.claude_session import stop_group
+from shipmill.host.git import Git
+from shipmill.store.gate_records import HANDED
+from shipmill.store.session_log import ended_dead
+from shipmill.store.walk_records import CURSOR
 
 from .test_app import REPO
 from .test_gate import ISSUES, NO_PRUNE, NOW, FakeClaude, bg
@@ -58,6 +58,7 @@ from .test_gate_headless import (
     unread,
 )
 from .test_gate_running import INIT, SAID, stream, written
+from .tick_cases import gate
 
 __all__ = ["checkout"]  # the fixture, imported for the tests below
 

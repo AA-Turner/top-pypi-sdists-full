@@ -1,24 +1,26 @@
-import sys
 from collections.abc import Callable
-from typing import Any, Dict, Optional
+from typing import Any
 
-is_ironpython = "IronPython" in sys.version
+__all__ = ["execfile", "is_callable", "is_ironpython"]
+
+
+#: 4.0 does not run on IronPython. Other projects import this name.
+is_ironpython = False
 
 
 def is_callable(x: Any) -> bool:
-    return isinstance(x, Callable)
+    return isinstance(x, Callable)  # type: ignore[arg-type]
 
 
 def execfile(
     fname: str,
-    glob: Dict[str, Any],
-    loc: Optional[Dict[str, Any]] = None,
+    glob: dict[str, Any],
+    loc: dict[str, Any] | None = None,
 ) -> None:
     loc = loc if (loc is not None) else glob
 
     with open(
         fname,
-        "r",
         encoding="utf-8",
     ) as file:
         file_contents = file.read()

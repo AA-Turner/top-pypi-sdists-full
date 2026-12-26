@@ -20,6 +20,7 @@ here breaks the plan job.
 
 import json
 import os
+import re
 import subprocess
 import time
 from collections import Counter
@@ -28,7 +29,8 @@ from pathlib import Path
 from hyperi_ci.release_rules import classify_commit, default_type_bump
 
 _COMMIT_SEPARATOR = "----END----"
-_COMMIT_FMT = f"%H%n%s%n%b%n{_COMMIT_SEPARATOR}"
+# %B, because %s folds a breaking line right under the subject into it.
+_COMMIT_FMT = f"%H%n%B%n{_COMMIT_SEPARATOR}"
 
 # Highest bump first, for rendering the mix in a warning.
 _BUMP_RENDER_ORDER = ("major", "minor", "patch")
@@ -55,6 +57,11 @@ SOURCE_SUFFIXES = frozenset(
         ".hpp",
     }
 )
+#: Scripts and infrastructure, which the quality job lints under ``docs/`` too.
+_SCRIPT_SUFFIXES = frozenset(
+    {".sh", ".bash", ".ps1", ".mjs", ".cjs", ".tf", ".tofu", ".hcl"}
+)
+_DOCKERFILE = re.compile(r"(^|\.)(docker|container)file([.-]|$)", re.IGNORECASE)
 _IMAGE_SUFFIXES = frozenset({".png", ".jpg", ".jpeg", ".gif", ".svg"})
 _HARMLESS_NAMES = frozenset(
     {
@@ -141,6 +148,38 @@ def event_payload() -> dict:
             return json.load(fh)
     except (OSError, ValueError):
         return {}
+
+
+def pull_request_commits() -> list[tuple[str, str]] | None:
+    """Return each commit the pull request adds, with its message as written.
+
+    :func:`git_log` folds the first paragraph into one line and splits on a
+    marker a message can hold, so a check an outsider may try to pass reads this.
+
+    Returns:
+        ``(hash, message)`` pairs, or None when git cannot list them.
+    """
+    pr = event_payload().get("pull_request") or {}
+    head = str((pr.get("head") or {}).get("sha") or "")
+    base = str((pr.get("base") or {}).get("sha") or "")
+    git_range = f"{base}..HEAD"
+    # The payload's base can be older than the main this merge was built on.
+    if head and git_out(["rev-parse", "--verify", "-q", "HEAD^2"], Path.cwd()) == head:
+        git_range = "HEAD^1..HEAD^2"
+    elif not base:
+        return None
+    result = subprocess.run(
+        ["git", "log", "-z", "--format=%H%n%B", git_range],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        check=False,
+    )
+    if result.returncode != 0:
+        return None
+    records = (r.partition("\n") for r in result.stdout.split("\0") if r.strip())
+    return [(sha, message) for sha, _, message in records]
 
 
 def commits_in_range(
@@ -301,20 +340,21 @@ def is_harmless_path(path: str) -> bool:
     """Return True for a file no quality or test job can be affected by.
 
     Docs, images and repo metadata, by exact name. Anything else, a workflow or
-    a config file included, counts as code, and so does any source suffix,
-    under ``docs/`` or named ``LICENCE.py`` alike.
+    a config file included, counts as code, and so does any source or script
+    suffix, under ``docs/`` or named ``LICENCE.py`` alike.
     """
     posix = path.strip().replace("\\", "/")
     name = posix.rsplit("/", 1)[-1]
     suffix = Path(name).suffix.lower()
-    if suffix in SOURCE_SUFFIXES:
+    if suffix in SOURCE_SUFFIXES | _SCRIPT_SUFFIXES or name.startswith("Dockerfile"):
         return False
     return (
-        posix.startswith("docs/")
-        or suffix in DOC_SUFFIXES
+        suffix in DOC_SUFFIXES
         or suffix in _IMAGE_SUFFIXES
         or name in _HARMLESS_NAMES
         or name.startswith(_HARMLESS_NAME_PREFIX)
+        # A name with no suffix may be a script.
+        or bool(posix.startswith("docs/") and suffix and not _DOCKERFILE.search(name))
     )
 
 

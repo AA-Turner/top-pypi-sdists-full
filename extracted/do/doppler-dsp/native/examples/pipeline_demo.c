@@ -24,9 +24,6 @@
 #include <doppler/doppler.h>
 #include <doppler/stream/stream.h>
 
-#include "doppler/dp_complex.h"
-#include "doppler/dp_thread.h"
-#include "doppler/timing/timing_core.h"
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -46,7 +43,7 @@ DP_THREAD_FN (producer_thread, arg)
   (void)arg;
   printf ("Producer: starting...\n");
 
-  dp_push_t *ctx = dp_push_create (ENDPOINT, CF64);
+  dp_push_t *ctx = dp_push_create (ENDPOINT, DP_CF64);
   if (!ctx)
     {
       fputs ("Producer: dp_push_create failed\n", stderr);

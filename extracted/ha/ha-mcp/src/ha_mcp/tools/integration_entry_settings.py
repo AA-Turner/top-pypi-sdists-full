@@ -11,20 +11,21 @@ from __future__ import annotations
 
 from typing import Any, NoReturn
 
+from ..client.exceptions import NO_ANSWER_ERRORS
 from ..client.rest_client import (
-    _NO_ANSWER_ERRORS,
+    HomeAssistantCommandError,
     HomeAssistantCommandNotSent,
     HomeAssistantCommandTimeout,
-    HomeAssistantConnectionError,
 )
 from ..errors import ErrorCode, create_error_response
 from .config_entry_flow import refuse_component_entry
 from .config_flows_in_progress import ignore_flow, reject_ignore_conflicts
 from .core_contract import command_payload
+from .core_refusals import raise_core_refusal
 from .helpers import (
     APPLIED_BUT_UNVERIFIED,
-    raise_core_refusal,
     raise_tool_error,
+    read_or_warn,
     validate_identifier_not_empty,
 )
 
@@ -60,8 +61,10 @@ async def set_entry_settings_or_ignore(
         ignore,
         "ignore",
         suggestions=[
-            "Pass the title the ignored entry keeps, e.g. the discovery's "
-            "context.title_placeholders name."
+            (
+                "Pass the title the ignored entry keeps, e.g. the discovery's "
+                "context.title_placeholders name."
+            )
         ],
     )
     return await ignore_flow(client, str(domain).strip().lower(), str(flow_id), title)
@@ -83,8 +86,10 @@ def _reject_conflicts(entry_id: str | None, others: dict[str, Any]) -> None:
                 "entry_settings applies with entry_id (and subentry_id to rename "
                 "a subentry) only" + (f"; drop {', '.join(given)}" if given else ""),
                 suggestions=[
-                    "Example: ha_set_integration(entry_id='abc123', "
-                    "entry_settings={'title': 'Kitchen', 'pref_disable_polling': True})"
+                    (
+                        "Example: ha_set_integration(entry_id='abc123', "
+                        "entry_settings={'title': 'Kitchen', 'pref_disable_polling': True})"
+                    )
                 ],
             )
         )
@@ -101,12 +106,12 @@ async def update_entry_settings(
     }
     entry = await client.get_config_entry(entry_id)
     refuse_component_entry(entry.get("domain"), action="change", entry_id=entry_id)
-    result = await send_settings_write(client, message, {"entry_id": entry_id})
-    if not result.get("success"):
+    try:
+        answer = await send_settings_write(client, message, {"entry_id": entry_id})
+    except HomeAssistantCommandError as refusal:
         raise_core_refusal(
-            "Home Assistant refused the entry settings", result, {"entry_id": entry_id}
+            "Home Assistant refused the entry settings", refusal, {"entry_id": entry_id}
         )
-    answer = result.get("result") or {}
     response: dict[str, Any] = {
         "success": True,
         "entry_id": entry_id,
@@ -115,8 +120,10 @@ async def update_entry_settings(
     }
     if answer.get("require_restart"):
         response["warnings"] = [
-            "Home Assistant could not reload the entry with its new settings; "
-            "restart Home Assistant to apply them."
+            (
+                "Home Assistant could not reload the entry with its new settings; "
+                "restart Home Assistant to apply them."
+            )
         ]
     return response
 
@@ -169,37 +176,36 @@ async def update_subentry(
     }
     entry = await client.get_config_entry(entry_id)
     refuse_component_entry(entry.get("domain"), action="change", entry_id=entry_id)
-    result = await send_settings_write(client, message, context)
-    if not result.get("success"):
-        raise_core_refusal(
-            "Home Assistant refused the subentry settings", result, context
-        )
     try:
-        listed = await client.list_config_subentries(entry_id)
-    except HomeAssistantConnectionError as exc:
-        listed = {"success": False, "error": str(exc)}
-    rows = listed.get("result") if listed.get("success") else None
-    subentry = next(
-        (row for row in rows or [] if row.get("subentry_id") == subentry_id), None
+        await send_settings_write(client, message, context)
+    except HomeAssistantCommandError as refusal:
+        raise_core_refusal(
+            "Home Assistant refused the subentry settings", refusal, context
+        )
+    warnings: list[str] = []
+    rows: list[dict[str, Any]] = await read_or_warn(
+        client.list_config_subentries(entry_id),
+        [],
+        warnings,
+        "the subentry back after its update",
     )
+    subentry = next((row for row in rows if row["subentry_id"] == subentry_id), None)
     response: dict[str, Any] = {"success": True, **context, "subentry": subentry}
-    if subentry is None:
-        response["warnings"] = [
-            "The subentry was updated, but reading it back failed: "
-            f"{listed.get('error')}"
-        ]
+    if warnings:
+        response["warnings"] = warnings
     return response
 
 
 async def send_settings_write(
     client: Any, message: dict[str, Any], context: dict[str, Any]
 ) -> dict[str, Any]:
-    """Send a settings write; a lost answer is reported as possibly applied."""
+    """Core's result of a settings write; a lost answer is reported as possibly
+    applied, a refusal raises."""
     try:
-        result: dict[str, Any] = await client.send_websocket_message(message)
+        result: dict[str, Any] = await client.run_ws_command(message)
     except HomeAssistantCommandNotSent:
         raise
-    except (TimeoutError, *_NO_ANSWER_ERRORS) as exc:
+    except (TimeoutError, *NO_ANSWER_ERRORS) as exc:
         _raise_no_answer(exc, message["type"], context)
     return result
 

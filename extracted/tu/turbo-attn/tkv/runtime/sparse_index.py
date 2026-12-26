@@ -125,12 +125,11 @@ def _sm_count(index: int) -> int:
 def index_group_size(heads: int, num_tokens: int, device: torch.device) -> int:
     """Returns tokens per sequence sharing a key tile during scoring.
 
-    A step of no more tokens than SMs groups a row's tokens up to one 16-row
-    tensor-core tile (``_MMA_ROWS // heads``, e.g. 4 tokens at ``heads = 4``),
-    so ``M = 2..4`` speculative verify tokens share a single KV read instead of
-    splitting into two groups, while persistent CTAs still select every token
-    in parallel. Above ``sms`` tokens (prefill chunks), every group is sized to
-    ``widest``.
+    A step groups a sequence's tokens up to ``MAX_STAGED_ROWS // heads``
+    (e.g. up to 16 tokens at ``heads = 4``), so speculative verify steps
+    (``M = 2..16``) read each key tile once across the whole verify block
+    instead of splitting into multiple groups while the non-cooperative
+    selection kernel still selects every token in parallel.
     """
     heads = max(1, int(heads))
     widest = max(1, MAX_STAGED_ROWS // heads)
@@ -141,7 +140,7 @@ def index_group_size(heads: int, num_tokens: int, device: torch.device) -> int:
     num_tokens = int(num_tokens)
     if num_tokens > sms:
         return widest
-    return max(1, min(widest, _MMA_ROWS // heads, num_tokens))
+    return max(1, min(widest, num_tokens))
 
 
 def max_groups(num_tokens: int, num_rows: int, group: int) -> int:
@@ -844,12 +843,132 @@ def _score_select_reference(
                 csr.block_table[t, kept] = tail_page
 
 
+def build_union_pages(
+    selected_ids: torch.Tensor,
+    block_table: torch.Tensor,
+    seq_len: torch.Tensor,
+    *,
+    page_size: int,
+    union_pages: torch.Tensor | None = None,
+    page_token_mask: torch.Tensor | None = None,
+    indptr: torch.Tensor | None = None,
+    last_page_len: torch.Tensor | None = None,
+    num_union: torch.Tensor | None = None,
+) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]:
+    """Build the sorted union page list and per-page 16-bit token mask for a verify block.
+
+    Merges ``selected_ids`` ``(M, K)`` (ascending int64 block-table columns per verify
+    token, ``-1`` padded, ``1 <= M <= 16``) and appends the frontier pages containing
+    the ``M`` verify tokens in ascending order so packed causal verify with
+    ``page_token_mask`` matches per-token sparse decode identically.
+    """
+    m, k = int(selected_ids.shape[0]), int(selected_ids.shape[1])
+    dev = selected_ids.device
+    max_fp = (m + int(page_size) - 1) // int(page_size) + 1
+    max_union = max(1, m * k + max_fp)
+    if union_pages is None:
+        union_pages = torch.empty(max_union, dtype=torch.int32, device=dev)
+    if page_token_mask is None:
+        page_token_mask = torch.empty(union_pages.shape[0], dtype=torch.int16, device=dev)
+    if indptr is None:
+        indptr = torch.empty(2, dtype=torch.int32, device=dev)
+    if last_page_len is None:
+        last_page_len = torch.empty(1, dtype=torch.int32, device=dev)
+    if num_union is None:
+        num_union = torch.empty(1, dtype=torch.int32, device=dev)
+    if selected_ids.is_cuda:
+        from tkv.kernels.cuda_sparse_topk import tq_build_union_pages
+
+        tq_build_union_pages(
+            selected_ids,
+            block_table,
+            seq_len,
+            union_pages,
+            page_token_mask,
+            indptr,
+            last_page_len,
+            num_union,
+            page_size=int(page_size),
+        )
+        return union_pages, page_token_mask, indptr, last_page_len, num_union
+    _build_union_pages_reference(
+        selected_ids,
+        block_table,
+        seq_len,
+        union_pages,
+        page_token_mask,
+        indptr,
+        last_page_len,
+        num_union,
+        int(page_size),
+    )
+    return union_pages, page_token_mask, indptr, last_page_len, num_union
+
+
+def _build_union_pages_reference(
+    selected_ids: torch.Tensor,
+    block_table: torch.Tensor,
+    seq_len: torch.Tensor,
+    union_pages: torch.Tensor,
+    page_token_mask: torch.Tensor,
+    indptr: torch.Tensor,
+    last_page_len: torch.Tensor,
+    num_union: torch.Tensor,
+    page_size: int,
+) -> None:
+    m, k = int(selected_ids.shape[0]), int(selected_ids.shape[1])
+    width = int(block_table.shape[1])
+    seq = max(1, int(seq_len[0]))
+    first_pos = max(0, seq - m)
+    last_pos = seq - 1
+    first_fp = first_pos // page_size
+    last_fp = last_pos // page_size
+    n_fp = last_fp - first_fp + 1
+
+    pre_masks: dict[int, int] = {}
+    fp_masks = [0] * n_fp
+    for r in range(m):
+        vis = max(1, seq - m + 1 + r)
+        live_r, tail_r = divmod(vis, page_size)
+        if tail_r > 0 and first_fp <= live_r <= last_fp:
+            fp_masks[live_r - first_fp] |= 1 << r
+        for j in range(k):
+            col = int(selected_ids[r, j])
+            if col < 0:
+                continue
+            if col < first_fp:
+                pre_masks[col] = pre_masks.get(col, 0) | (1 << r)
+            elif first_fp <= col <= last_fp:
+                fp_masks[col - first_fp] |= 1 << r
+
+    max_u = int(union_pages.shape[0])
+    pre_cols = sorted(pre_masks.keys())[: max(0, max_u - n_fp)]
+    u = 0
+    for col in pre_cols:
+        union_pages[u] = int(block_table[0, min(col, width - 1)])
+        page_token_mask[u] = pre_masks[col] if pre_masks[col] < 32768 else pre_masks[col] - 65536
+        u += 1
+    for f in range(n_fp):
+        if u >= max_u:
+            break
+        col = first_fp + f
+        union_pages[u] = int(block_table[0, min(col, width - 1)])
+        mv = fp_masks[f]
+        page_token_mask[u] = mv if mv < 32768 else mv - 65536
+        u += 1
+    indptr[0] = 0
+    indptr[1] = u
+    num_union[0] = u
+    last_page_len[0] = (seq - 1) % page_size + 1
+
+
 __all__ = [
     "MAX_INDEX_DIM",
     "MAX_STAGED_ROWS",
     "SparseIndexBuffers",
     "SparseIndexCsr",
     "SparseIndexPlan",
+    "build_union_pages",
     "index_group_size",
     "max_groups",
     "plan_sparse_index",

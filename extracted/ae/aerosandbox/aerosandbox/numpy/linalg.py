@@ -12,7 +12,7 @@ from aerosandbox.numpy.determine_type import (
     _casadi_axis,
     is_casadi_type,
 )
-from aerosandbox.numpy.array import _to_casadi, asarray, max, ravel
+from aerosandbox.numpy.array import _to_casadi, asarray, max, min, ravel
 from aerosandbox.numpy.linalg_top_level import dot
 from aerosandbox.numpy.typing import ArrayLike, Array, Scalar, VectorLike
 from numpy.linalg import *
@@ -119,8 +119,12 @@ def solve(A: ArrayLike, b: ArrayLike) -> Array:
         b_np = cast(_onp.ndarray, b)
         return _onp.linalg.solve(A_np, b_np)
 
-    else:
+    if any(isinstance(x, _cas.SX) for x in (A, b)):
         return _cas.solve(A, b)
+
+    # If no solver is named, CasADi up to 3.8.2 takes special ones for triangular matrices, whose derivatives are wrong:
+    # https://github.com/casadi/casadi/pull/4553
+    return _cas.solve(A, b, "qr")
 
 
 @_accepts_numpy_arguments(_onp.linalg.inv)
@@ -147,7 +151,7 @@ def inv(A: ArrayLike) -> Array:
         return _onp.linalg.inv(A_np)
 
     else:
-        return _cas.inv(A)
+        return solve(A, _onp.eye(A.shape[0]))
 
 
 @_accepts_numpy_arguments(_onp.linalg.pinv)
@@ -173,8 +177,10 @@ def pinv(A: ArrayLike) -> Array:
         A_np = cast(_onp.ndarray, A)
         return _onp.linalg.pinv(A_np)
 
+    elif A.shape[0] >= A.shape[1]:
+        return solve(A.T @ A, A.T)
     else:
-        return _cas.pinv(A)
+        return solve(A @ A.T, A).T
 
 
 @_accepts_numpy_arguments(_onp.linalg.det)
@@ -270,7 +276,7 @@ def norm(
             else:
                 ord = "fro"
 
-        is_inf_ord = ord == "inf" or (not isinstance(ord, str) and _onp.isinf(ord))
+        is_inf_ord = ord == "inf" or ord == _onp.inf
 
         if axis is None:
             ### Matrix norms, matching numpy.linalg.norm() conventions.
@@ -280,19 +286,11 @@ def norm(
                 norm = _cas.mmax(sum(abs(x), axis=0))
             elif is_inf_ord:  # Maximum row sum
                 norm = _cas.mmax(sum(abs(x), axis=1))
-            elif ord == 2:
-                raise NotImplementedError(
-                    "The spectral norm (`ord=2`) of a matrix is not implemented for CasADi types.\n"
-                    "For the Frobenius norm, use `ord='fro'`; for vector norms, specify `axis`."
-                )
             else:
-                try:
-                    norm = sum(abs(x) ** ord, axis=axis) ** (1 / ord)
-                except Exception as e:
-                    raise ValueError(
-                        "Couldn't interpret `ord` sensibly! Tried to interpret it as a floating-point order "
-                        "as a last-ditch effort, but that didn't work."
-                    ) from e
+                raise NotImplementedError(
+                    f"For CasADi types, a matrix has only the norms of order 1, `inf` and 'fro', not {ord!r}. (Order 2 is "
+                    f"the spectral norm.) For the norms of its rows or columns, specify `axis`."
+                )
         else:
             ### Vector norms (either of a 1D-like array, or along the given axis).
             if ord == 1:
@@ -303,6 +301,8 @@ def norm(
                 norm = sum(x**2, axis=axis) ** 0.5
             elif is_inf_ord:
                 norm = max(abs(x), axis=axis)
+            elif ord == -_onp.inf:
+                norm = min(abs(x), axis=axis)
             elif ord == "fro" or ord == "frobenius":
                 if axis_specified_by_user:
                     raise ValueError(
@@ -338,13 +338,13 @@ def inv_symmetric_3x3(
 ) -> tuple[Scalar, Scalar, Scalar, Scalar, Scalar, Scalar]:
     """Explicitly compute the inverse of a symmetric 3x3 matrix.
 
-    Input matrix (note symmetry)::
+    Input matrix (note symmetry):
 
         [m11, m12, m13]
         [m12, m22, m23]
         [m13, m23, m33]
 
-    Output matrix (note symmetry)::
+    Output matrix (note symmetry):
 
         [a11, a12, a13]
         [a12, a22, a23]

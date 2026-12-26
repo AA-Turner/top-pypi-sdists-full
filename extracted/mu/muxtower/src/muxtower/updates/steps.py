@@ -1,7 +1,7 @@
 """The commands of one update, per install kind: what fetches (every network step, before anything changes), what
 installs (offline, from what was fetched, in place), and what checks the result (the design:
-`plans/hub-update/DESIGN.md` §2.1). Proved in scratch homes on pipx 1.4.3, 1.17.10 and 1.21.4 (each backend, with
-pipx's shared libraries fresh, older than 30 days, or gone) and uv 0.13:
+`plans/hub-update/DESIGN.md` §2.1). Proved in scratch homes on pipx 1.0.0, 1.1.0, 1.4.3, 1.17.10 and 1.21.4
+(each backend, with pipx's shared libraries fresh, older than 30 days, or gone) and uv 0.13:
 
 - pipx: `pipx upgrade` in the existing venv, pinned through its environment (`PIP_CONSTRAINT`, and `UV_CONSTRAINT`
   with `UV_OFFLINE` for a venv pipx made with its uv backend). Never `--pip-args` (pipx keeps those in its record:
@@ -93,7 +93,9 @@ def plan(
         )
     wheels = work / "wheels"
     fetch = [py, "-m", "pip", "download", *PIP_FLAGS, "--no-cache-dir", "-d", str(wheels), requirement]
-    offline = {"PIP_NO_INDEX": "1", "PIP_FIND_LINKS": str(wheels)}
+    # The install takes none of the owner's pip settings (`run_command` drops their variables with the config file): a
+    # `target`, `prefix`, `root` or `user` there sends it outside the environment. The fetch does: their index, proxy.
+    offline = {"PIP_CONFIG_FILE": os.devnull, "PIP_NO_INDEX": "1", "PIP_FIND_LINKS": str(wheels)}
     check = [py, "-m", "pip", "check", "--disable-pip-version-check"]
     if install.kind == InstallKind.PIPX:
         assert tool is not None  # noqa: S101 - eligibility found it
@@ -113,7 +115,9 @@ def plan(
             # nothing pipx's own subprocesses would find first
             env["PATH"] = home["PATH"] = os.pathsep.join([*folders, str(Path(uv).parent)])
         return Plan(
-            fetch=[*runpip, "install", "--refresh-package", PACKAGE, "--target", str(work / "stage"), requirement]
+            # Some pipx versions rewrite the main package record on seeing its name in a runpip install,
+            # even as the value of --refresh-package. Keep both names out of positional arguments.
+            fetch=[*runpip, "install", f"--refresh-package={PACKAGE}", "--target", str(work / "stage"), "-r", str(pin)]
             if uv_backed
             else [*runpip, "download", "--no-input", "--no-cache-dir", "-d", str(wheels), requirement],
             fetch_env=home,

@@ -1,6 +1,6 @@
 """Reading, writing, clearing, copying and searching cell contents."""
 
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import closing
 
 from openpyxl.cell.cell import Cell, MergedCell
@@ -28,6 +28,7 @@ from excel_mcp.text_budget import CHARS_PER_CELL, TextBudget
 from excel_mcp.values import CellValue, date_number_format, to_cell, to_json, typed_value
 from excel_mcp.workspace import sheet_names
 from excel_mcp.xlfn import display_formula
+from excel_mcp.xlsb.worksheet import BinaryWorksheet
 
 
 class RangeData(BaseModel):
@@ -107,6 +108,9 @@ def used_range(sheet: Worksheet) -> CellRange:
 
 def streamed_cells(sheet: ReadOnlyWorksheet) -> Iterator[tuple[int, int, object]]:
     """Cells that hold a value as (row, column, value), row by row, in constant memory."""
+    if isinstance(sheet, BinaryWorksheet):
+        yield from sheet.stored_values()
+        return
     # A wrong <dimension> in the file would otherwise cut the pass short.
     sheet.reset_dimensions()
     for row_number, row in enumerate(sheet.iter_rows(values_only=True), start=1):
@@ -151,11 +155,11 @@ def store_value(cell: Cell, value: CellValue) -> None:
         cell.data_type = "s"
 
 
-def read_window(sheet: ReadOnlyWorksheet, ref: str | None) -> CellRange:
+def read_window(ref: str | None, used_range: Callable[[], CellRange]) -> CellRange:
     """The range to read: ``ref`` (whole columns and rows allowed), else the used range."""
     if ref is None:
-        return streamed_used_range(sheet)
-    return parse_clamped_range(ref, lambda: streamed_used_range(sheet))
+        return used_range()
+    return parse_clamped_range(ref, used_range)
 
 
 def _displayed(value: CellValue) -> CellValue:
@@ -181,7 +185,7 @@ def store_typed(cell: Cell, text: str, names: list[str]) -> None:
 
 
 def read_range(sheet: ReadOnlyWorksheet, ref: str | None, max_cells: int) -> RangeData:
-    target = read_window(sheet, ref)
+    target = read_window(ref, lambda: streamed_used_range(sheet))
     if target.cols > max_cells:
         raise LimitExceededError(
             f"Range {target} has {target.cols} columns; at most {max_cells} cells can be "

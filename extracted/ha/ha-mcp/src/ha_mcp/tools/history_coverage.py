@@ -10,14 +10,13 @@ succeeded: one that gets no answer becomes a warning naming what was not read.
 from datetime import UTC, datetime
 from typing import Any
 
-from ..client.rest_client import HomeAssistantConnectionError
-from .component_api import (
-    ask_component,
-    component_failed,
-    component_unusable_warning,
-    get_component_caps,
+from ..client.rest_client import (
+    HomeAssistantCommandError,
+    HomeAssistantConnectionError,
 )
-from .helpers import core_error_message
+from .component_advice import component_unusable_warning
+from .component_api import ask_component, component_failed, get_component_caps
+from .core_refusals import failure_text
 from .no_component import no_component_only
 
 _SHORT_TERM_PERIOD = "5minute"
@@ -40,28 +39,26 @@ MIGRATING = (
 def _oldest_state_reason(status: dict[str, Any], start_ts: float) -> list[str]:
     """The recorder's oldest state and purge settings, when the window starts before it."""
     oldest = status["oldest_state"]
-    # A component released before the field came answers without it.
-    if status.get("migration_in_progress"):
+    if status["migration_in_progress"]:
         return [MIGRATING]
     if oldest is None:
         return ["The recorder holds no states."]
     if start_ts >= oldest:
         return []
     return [
-        f"The recorder's oldest state is from {when(oldest)} (auto_purge: "
-        f"{status['auto_purge']}, purge_keep_days: {status['purge_keep_days']})."
+        (
+            f"The recorder's oldest state is from {when(oldest)} (auto_purge: "
+            f"{status['auto_purge']}, purge_keep_days: {status['purge_keep_days']})."
+        )
     ]
 
 
 async def _core_read(client: Any, message: dict[str, Any]) -> tuple[Any, str | None]:
     """A Core command's result, or the reason there is none."""
     try:
-        reply = await client.send_websocket_message(message)
-    except HomeAssistantConnectionError as lost:
-        return None, str(lost)
-    if reply.get("success"):
-        return reply.get("result"), None
-    return None, core_error_message(reply.get("error", "Unknown error"))
+        return await client.run_ws_command(message), None
+    except (HomeAssistantConnectionError, HomeAssistantCommandError) as failure:
+        return None, failure_text(failure)
 
 
 def _usable(status: dict[str, Any], entity_ids: list[str]) -> bool:
@@ -90,14 +87,10 @@ async def _recorder_status(
     and with ``legacy_component_fallback`` on it counts as no component, like
     a reply without the bridge's fields.
     """
-    try:
-        params = {"statistic_ids": statistic_ids} if statistic_ids else {}
-        status = await ask_component(
-            client, "recorder_status", entity_ids=entity_ids, **params
-        )
-    except HomeAssistantConnectionError as exc:
-        component_failed("ha_mcp_tools/recorder_status", repr(exc), exc)
-        status = None
+    params = {"statistic_ids": statistic_ids} if statistic_ids else {}
+    status = await ask_component(
+        client, "recorder_status", entity_ids=entity_ids, **params
+    )
     if (
         status is not None
         and _usable(status, entity_ids)
@@ -235,8 +228,10 @@ async def empty_statistics_warnings(
         return []
     if metadata_failure is not None:
         warnings = [
-            f"No statistics returned for: {', '.join(empty)}. Their metadata was "
-            "not read, so it is unknown whether they exist."
+            (
+                f"No statistics returned for: {', '.join(empty)}. Their metadata was "
+                "not read, so it is unknown whether they exist."
+            )
         ]
         return warnings + await _statistics_issues(client, empty)
     unknown = [i for i in empty if i not in metadata]
@@ -256,9 +251,10 @@ async def statistics_coverage_warnings(
     metadata_failure: str | None,
     period: str,
     start_ts: float,
-) -> list[str]:
+) -> tuple[list[str], dict[str, Any] | None]:
     """``empty_statistics_warnings``, plus 5-minute rows whose first period
-    starts at least one period after ``start_ts``."""
+    starts at least one period after ``start_ts``, and for those what the
+    recorder keeps."""
     warnings = await empty_statistics_warnings(
         client,
         [i for i in statistic_ids if not rows_by_id.get(i)],
@@ -266,7 +262,7 @@ async def statistics_coverage_warnings(
         metadata_failure,
     )
     if period != _SHORT_TERM_PERIOD:
-        return warnings
+        return warnings, None
     late = {
         i: rows_by_id[i][0]["start"] / 1000
         for i in statistic_ids
@@ -282,11 +278,12 @@ async def statistics_coverage_warnings(
         status, unread = await _recorder_status(client, [], statistic_ids=list(late))
         warnings.extend(unread)
         if status is not None:
-            warnings.extend(
-                f"First short-term statistic for {i}: {when(first)}."
-                for i, first in status["first_short_term_statistics"].items()
-            )
-            warnings.append(
-                f"The recorder's auto_purge: {status['auto_purge']}, purge_keep_days: {status['purge_keep_days']}."
-            )
-    return warnings
+            return warnings, {
+                "first_short_term_statistics": {
+                    i: when(first)
+                    for i, first in status["first_short_term_statistics"].items()
+                },
+                "auto_purge": status["auto_purge"],
+                "purge_keep_days": status["purge_keep_days"],
+            }
+    return warnings, None

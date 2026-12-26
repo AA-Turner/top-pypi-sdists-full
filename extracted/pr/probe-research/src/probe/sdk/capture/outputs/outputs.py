@@ -142,6 +142,7 @@ from typing import Any
 from ..logs import stream as _logstream
 from ....foundation.safe_warn import safe_warn as _diagnostics
 from ....foundation.compose.compose import compose
+from ....generated.held_outputs import SHARED_FOLDER
 from probe.sdk.capture.outputs.host_registry import CaptureRegistryMixin, _registry, _warn_shared, log_owned_here
 from ..logs import early as _early
 from probe.sdk.capture.outputs.log import (
@@ -155,9 +156,11 @@ from probe.sdk.capture.outputs.log import (
     warn_log_unsaved,
 )
 from probe.sdk.capture.outputs.held_outputs import HeldOutputsMixin
+from probe.sdk.capture.outputs.liveness.liveness import LifeLock
 from probe.sdk.capture.outputs.queue import OutputQueueMixin
 from probe.sdk.capture.outputs.plan import RecoveryPlanMixin, SweepPlan
 from probe.sdk.capture.outputs.unfinished import SweepRowsMixin
+from probe.sdk.delivery.outbox.left_records import LeftRecords
 from probe.sdk.capture.outputs.sweep import BUDGET_ENV, OutputSweepMixin, _walk, _warn_unreachable_patterns
 
 CAPTURE_ENV = _early.OUTPUTS_ENV
@@ -204,7 +207,7 @@ def target_root(*, outputs: str | os.PathLike | None = None, cwd: str | None = N
 
 # -- process-wide hooks -------------------------------------------------------------------
 _live: set["OutputCapture"] = set()
-_live_lock = threading.Lock()
+_live_lock = threading.RLock()
 _atexit_installed = False
 
 
@@ -212,7 +215,7 @@ def _reset_after_fork() -> None:
     # A thread may have held the lock at the fork; the child's copy would stay
     # locked forever, with no thread left to release it.
     global _live_lock
-    _live_lock = threading.Lock()
+    _live_lock = threading.RLock()
 
 
 if hasattr(os, "register_at_fork"):
@@ -291,6 +294,8 @@ class OutputCapture(
         self._log_path: str | None = None
         self._helper_pid: int | None = None
         self._helper_lock: str | None = None
+        #: Held until the window is over, or this process is.
+        self._life_lock: LifeLock | None = None
         #: The live stream of the log (plan item (h)): asked for, and running.
         self._live = False
         self._streamer: _logstream.LogStreamer | None = None
@@ -298,6 +303,10 @@ class OutputCapture(
         self._sweep_done = False
         #: `finalize` left the record to `end_window`.
         self.is_record_kept = False
+        #: It says that the close is over, and goes once what this window queued is sent, whoever sends it.
+        self.is_left_to_outbox = False
+        #: The writes with this window's files and log.
+        self._queued_ids: set[str] = set()
         #: A recovery's: the only files it may send. None: the log only.
         self._plan: SweepPlan | None = None
         #: A recovery's: the dead job's folder, held open since it died.
@@ -311,7 +320,7 @@ class OutputCapture(
         self._kept: dict[str, str] = {}
         #: The sweep ended with a file neither queued nor named, or its end could not be queued.
         self._has_left = False
-        self._is_sweep_said = False
+        self._is_sweep_said = self._is_over_said = False
         self._sweep_file_count = 0
         self._lock = threading.Lock()
         #: One window's name in the registry. Unique per window, not per
@@ -501,8 +510,9 @@ class OutputCapture(
         except KeyboardInterrupt. Returns a summary, or None when already done.
         ``should_sweep=False`` (S6b: the output folder stopped answering) queues the log and closes the sweep
         uncaptured, said in one warning: no later call would come, and a sweep at exit could hang on that folder.
-        ``should_keep_record``: the caller still sends what this queued, and calls `end_window` after that; a process
-        killed in between is recovered too."""
+        The record stays until what this queued is sent: only this machine's outbox has it before that.
+        ``should_keep_record``: the caller sends it, so a process killed at that is a killed job, with a recovery and a
+        report. Else that is the outbox's. Both call `end_window` when their close is over."""
         if os.getpid() != self.pid or not self._lock.acquire(blocking=False):
             return None  # a forked copy, or another thread is closing this window
         try:
@@ -511,7 +521,9 @@ class OutputCapture(
             return self._finalize(log_path, log_stats, budget, should_sweep)
         finally:
             is_done = self._log_done and self._sweep_done
-            if not self.recovery:
+            if not self.recovery and not self.is_left_to_outbox:
+                if is_done and should_sweep and not self._has_left:
+                    self._take_back_pending()
                 if not is_done or self._has_left:
                     # A recovery finishes it when this process ends, which is then no death.
                     self._rewrite_record(is_close_over=True, is_planned=self._sweep_done)
@@ -519,7 +531,7 @@ class OutputCapture(
                     self.is_record_kept = True
                     self._rewrite_record(is_swept=True)
                 else:
-                    self._unregister()
+                    self._leave_to_outbox()
             self._lock.release()
 
     @property
@@ -528,10 +540,28 @@ class OutputCapture(
         return bool(self.sweeps) and not self._sweep_done
 
     def end_window(self) -> None:
-        """What `finalize` queued is sent, or is the outbox's: nothing is left for a recovery."""
-        if os.getpid() == self.pid and self.is_record_kept:
-            self.is_record_kept = False
+        """The close is over. The record goes when all is sent, else whoever sends the last of it drops it."""
+        if os.getpid() != self.pid or not self.is_record_kept:
+            return
+        if not self.is_left_to_outbox and self._left_records.has_unsent(self._queued_ids):
+            self._leave_to_outbox()
+        self.is_record_kept = False
+        if not self.is_left_to_outbox or not self._left_records.has_unsent(self._queued_ids):
             self._unregister()
+        elif self._life_lock is not None:
+            self._life_lock.unlock()
+
+    @property
+    def _left_records(self) -> LeftRecords:
+        return LeftRecords(self.journal.outbox_root)
+
+    def _leave_to_outbox(self) -> None:
+        """The note first: a record that says so and has none is one whose writes are sent."""
+        if self._entry is None or not self._queued_ids or not self._left_records.save(self._entry, self._queued_ids):
+            self._unregister()
+            return
+        self.is_record_kept = self.is_left_to_outbox = True
+        self._rewrite_record(is_swept=True, is_close_over=True)
 
     def release_console(self) -> None:
         """Hand back the process's console tee and this window's live slot: this machine's own work, never the
@@ -603,6 +633,7 @@ class OutputCapture(
                     self._has_left = True  # nobody can say which files were the job's
                 elif shared and not self.recovery:
                     summary["skipped_shared_folder"] = shared
+                    self._unlisted_because = SHARED_FOLDER
                     _warn_shared(self.run_id, shared, self.root)
                 else:
                     summary.update(self._sweep(deadline))

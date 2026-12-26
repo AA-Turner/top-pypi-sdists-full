@@ -1402,6 +1402,7 @@ class NodeConversationNodeModelConfigNodeModelConfigPrimary(BaseModel):
         "claude-5-opus",
         "claude-5.5-opus",
         "claude-5-sonnet",
+        "claude-5.6-sonnet",
         "claude-5.5-sonnet",
         "claude-5.5-haiku",
         "claude-4.5-haiku",
@@ -2178,6 +2179,7 @@ class NodeSubagentNodeModelConfigNodeModelConfigPrimary(BaseModel):
         "claude-5-opus",
         "claude-5.5-opus",
         "claude-5-sonnet",
+        "claude-5.6-sonnet",
         "claude-5.5-sonnet",
         "claude-5.5-haiku",
         "claude-4.5-haiku",
@@ -4112,6 +4114,7 @@ class NodeEndNodeModelConfigNodeModelConfigPrimary(BaseModel):
         "claude-5-opus",
         "claude-5.5-opus",
         "claude-5-sonnet",
+        "claude-5.6-sonnet",
         "claude-5.5-sonnet",
         "claude-5.5-haiku",
         "claude-4.5-haiku",
@@ -4633,6 +4636,7 @@ class NodeFunctionNodeModelConfigNodeModelConfigPrimary(BaseModel):
         "claude-5-opus",
         "claude-5.5-opus",
         "claude-5-sonnet",
+        "claude-5.6-sonnet",
         "claude-5.5-sonnet",
         "claude-5.5-haiku",
         "claude-4.5-haiku",
@@ -4712,6 +4716,16 @@ class NodeFunctionNode(BaseModel):
 
     name: Optional[str] = None
     """Optional name for display purposes"""
+
+    node_exec_settings_override: Optional[bool] = None
+    """
+    Defaults to true for each function node submitted when creating or updating a
+    flow or component. When true, the node's wait_for_result,
+    speak_before_execution, speak_during_execution, enable_typing_sound, and
+    instruction override the tool as a group. Set to false to inherit all five
+    settings from the tool, including when resubmitting an existing node. Responses
+    include the effective values.
+    """
 
     speak_before_execution: Optional[bool] = None
     """During voice calls, finish speaking before starting this function.
@@ -5171,6 +5185,7 @@ class NodeCodeNodeModelConfigNodeModelConfigPrimary(BaseModel):
         "claude-5-opus",
         "claude-5.5-opus",
         "claude-5-sonnet",
+        "claude-5.6-sonnet",
         "claude-5.5-sonnet",
         "claude-5.5-haiku",
         "claude-4.5-haiku",
@@ -5677,6 +5692,7 @@ class NodeEscalateChatNodeModelConfigNodeModelConfigPrimary(BaseModel):
         "claude-5-opus",
         "claude-5.5-opus",
         "claude-5-sonnet",
+        "claude-5.6-sonnet",
         "claude-5.5-sonnet",
         "claude-5.5-haiku",
         "claude-4.5-haiku",
@@ -6411,6 +6427,7 @@ class NodeTransferCallNodeModelConfigNodeModelConfigPrimary(BaseModel):
         "claude-5-opus",
         "claude-5.5-opus",
         "claude-5-sonnet",
+        "claude-5.6-sonnet",
         "claude-5.5-sonnet",
         "claude-5.5-haiku",
         "claude-4.5-haiku",
@@ -6944,6 +6961,7 @@ class NodePressDigitNodeModelConfigNodeModelConfigPrimary(BaseModel):
         "claude-5-opus",
         "claude-5.5-opus",
         "claude-5-sonnet",
+        "claude-5.6-sonnet",
         "claude-5.5-sonnet",
         "claude-5.5-haiku",
         "claude-4.5-haiku",
@@ -7441,6 +7459,7 @@ class NodeBranchNodeModelConfigNodeModelConfigPrimary(BaseModel):
         "claude-5-opus",
         "claude-5.5-opus",
         "claude-5-sonnet",
+        "claude-5.6-sonnet",
         "claude-5.5-sonnet",
         "claude-5.5-haiku",
         "claude-4.5-haiku",
@@ -7935,6 +7954,7 @@ class NodeSMSNodeModelConfigNodeModelConfigPrimary(BaseModel):
         "claude-5-opus",
         "claude-5.5-opus",
         "claude-5-sonnet",
+        "claude-5.6-sonnet",
         "claude-5.5-sonnet",
         "claude-5.5-haiku",
         "claude-4.5-haiku",
@@ -8601,6 +8621,7 @@ class NodeExtractDynamicVariablesNodeModelConfigNodeModelConfigPrimary(BaseModel
         "claude-5-opus",
         "claude-5.5-opus",
         "claude-5-sonnet",
+        "claude-5.6-sonnet",
         "claude-5.5-sonnet",
         "claude-5.5-haiku",
         "claude-4.5-haiku",
@@ -9028,6 +9049,7 @@ class NodeAgentSwapNodeModelConfigNodeModelConfigPrimary(BaseModel):
         "claude-5-opus",
         "claude-5.5-opus",
         "claude-5-sonnet",
+        "claude-5.6-sonnet",
         "claude-5.5-sonnet",
         "claude-5.5-haiku",
         "claude-4.5-haiku",
@@ -9572,6 +9594,7 @@ class NodeMcpNodeModelConfigNodeModelConfigPrimary(BaseModel):
         "claude-5-opus",
         "claude-5.5-opus",
         "claude-5-sonnet",
+        "claude-5.6-sonnet",
         "claude-5.5-sonnet",
         "claude-5.5-haiku",
         "claude-4.5-haiku",
@@ -10391,6 +10414,7 @@ class NodeBridgeTransferNodeModelConfigNodeModelConfigPrimary(BaseModel):
         "claude-5-opus",
         "claude-5.5-opus",
         "claude-5-sonnet",
+        "claude-5.6-sonnet",
         "claude-5.5-sonnet",
         "claude-5.5-haiku",
         "claude-4.5-haiku",
@@ -10749,6 +10773,7 @@ class NodeCancelTransferNodeModelConfigNodeModelConfigPrimary(BaseModel):
         "claude-5-opus",
         "claude-5.5-opus",
         "claude-5-sonnet",
+        "claude-5.6-sonnet",
         "claude-5.5-sonnet",
         "claude-5.5-haiku",
         "claude-4.5-haiku",

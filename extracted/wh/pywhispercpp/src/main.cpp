@@ -17,6 +17,8 @@
 
 #include "whisper.h"
 
+#include <stdexcept>
+
 
 #define STRINGIFY(x) #x
 #define MACRO_STRINGIFY(x) STRINGIFY(x)
@@ -58,32 +60,34 @@ struct whisper_model_loader_wrapper {
 
 };
 
-struct whisper_context_wrapper whisper_init_from_file_with_params_wrapper(
-        const char * path_model,
-        struct whisper_context_params cparams){
-    struct whisper_context * ctx = whisper_init_from_file_with_params(path_model, cparams);
+// whisper.cpp returns NULL when a model cannot be loaded (truncated or corrupt file,
+// unsupported format). Raise instead of handing Python a context that segfaults on first use.
+static struct whisper_context_wrapper wrap_context(struct whisper_context * ctx){
+    if (ctx == nullptr) {
+        throw std::runtime_error("whisper.cpp failed to load the model (file missing, truncated or corrupt?)");
+    }
     struct whisper_context_wrapper ctw_w;
     ctw_w.ptr = ctx;
     return ctw_w;
+}
+
+struct whisper_context_wrapper whisper_init_from_file_with_params_wrapper(
+        const char * path_model,
+        struct whisper_context_params cparams){
+    return wrap_context(whisper_init_from_file_with_params(path_model, cparams));
 }
 
 struct whisper_context_wrapper whisper_init_from_buffer_with_params_wrapper(
         void * buffer,
         size_t buffer_size,
         struct whisper_context_params cparams){
-    struct whisper_context * ctx = whisper_init_from_buffer_with_params(buffer, buffer_size, cparams);
-    struct whisper_context_wrapper ctw_w;
-    ctw_w.ptr = ctx;
-    return ctw_w;
+    return wrap_context(whisper_init_from_buffer_with_params(buffer, buffer_size, cparams));
 }
 
 struct whisper_context_wrapper whisper_init_with_params_wrapper(
         struct whisper_model_loader_wrapper * loader,
         struct whisper_context_params cparams){
-    struct whisper_context * ctx = whisper_init_with_params(loader->ptr, cparams);
-    struct whisper_context_wrapper ctw_w;
-    ctw_w.ptr = ctx;
-    return ctw_w;
+    return wrap_context(whisper_init_with_params(loader->ptr, cparams));
 };
 
 void whisper_free_wrapper(struct whisper_context_wrapper * ctx_w){
@@ -281,8 +285,13 @@ int whisper_full_n_tokens_wrapper(struct whisper_context_wrapper * ctx, int i_se
      return whisper_full_n_tokens(ctx->ptr, i_segment);
 }
 
-const char * whisper_full_get_token_text_wrapper(struct whisper_context_wrapper * ctx, int i_segment, int i_token){
-    return whisper_full_get_token_text(ctx->ptr, i_segment, i_token);
+py::bytes whisper_full_get_token_text_wrapper(struct whisper_context_wrapper * ctx, int i_segment, int i_token){
+    const char * c_array = whisper_full_get_token_text(ctx->ptr, i_segment, i_token);
+    size_t length = strlen(c_array);
+    // CJK vocabularies contain byte-fallback pieces, so a single token's text can
+    // be a fragment of a UTF-8 sequence. Return raw bytes (as whisper_full_get_segment_text
+    // already does) and let the caller decode after concatenating tokens.
+    return py::bytes(c_array, length);
 }
 
 whisper_token whisper_full_get_token_id_wrapper(struct whisper_context_wrapper * ctx, int i_segment, int i_token){
@@ -1259,7 +1268,9 @@ PYBIND11_MODULE(_pywhispercpp, m) {
     m.def("whisper_full_get_segment_text", &whisper_full_get_segment_text_wrapper, "Get the text of the specified segment");
     m.def("whisper_full_n_tokens", &whisper_full_n_tokens_wrapper, "Get number of tokens in the specified segment.");
 
-    m.def("whisper_full_get_token_text", &whisper_full_get_token_text_wrapper, "Get the token text of the specified token in the specified segment.");
+    m.def("whisper_full_get_token_text", &whisper_full_get_token_text_wrapper, "Get the raw bytes of the token text for the specified token in the specified segment.\n"
+                                                                                "CJK vocabularies contain byte-fallback pieces, so a token's bytes may be a partial\n"
+                                                                                "UTF-8 sequence: concatenate the token bytes before decoding.");
     m.def("whisper_full_get_token_id", &whisper_full_get_token_id_wrapper, "Get the token text of the specified token in the specified segment.");
 
     m.def("whisper_full_get_token_data", &whisper_full_get_token_data_wrapper, "Get token data for the specified token in the specified segment.\n"

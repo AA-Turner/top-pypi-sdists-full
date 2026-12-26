@@ -2671,8 +2671,9 @@ __global__ void tq_splitk_reduce_kernel_split(
                          + s * o_stride_split_p
                          + qo_head_idx * o_stride_head_p
                          + ch_off * 32;
-            pm[j] = partial_lse[loff + 0];
-            pd[j] = partial_lse[loff + 1];
+            const float2 lse2 = *reinterpret_cast<const float2*>(partial_lse + loff);
+            pm[j] = lse2.x;
+            pd[j] = lse2.y;
             // Lane-strided layout: lane k owns elements (ch_off+i)*32+k.
             // Successive lanes load successive fp32 → 4 sectors / instr.
             // A null split's O is read and never used.
@@ -2893,8 +2894,9 @@ __global__ void tq_splitk_reduce_rot_kernel(
             const int oo = batch_idx * o_stride_batch_p
                          + s * o_stride_split_p
                          + qo_head_idx * o_stride_head_p;
-            pm[j] = partial_lse[loff + 0];
-            pd[j] = partial_lse[loff + 1];
+            const float2 lse2 = *reinterpret_cast<const float2*>(partial_lse + loff);
+            pm[j] = lse2.x;
+            pd[j] = lse2.y;
             #pragma unroll
             for (int i = 0; i < VEC; ++i) po[j][i] = partial_o[oo + i * 32 + tx];
         } else {
@@ -3697,7 +3699,8 @@ torch::Tensor tq_decode_splitk_mtp(
     int ring_w = 0,
     int ring_entries = 0,
     int norm_stride = 0,
-    int reduce_nwarps = 1
+    int reduce_nwarps = 1,
+    c10::optional<torch::Tensor> page_token_mask_opt = c10::nullopt
 #if TQ_ALIBI
     , c10::optional<torch::Tensor> alibi_slopes_opt = c10::nullopt
 #endif
@@ -3716,6 +3719,7 @@ torch::Tensor tq_decode_splitk_mtp(
         sliding_window, aging_scores_out_opt, aging_window_start, w_track, lse_out_opt,
         attn_sink_opt, q_prescale_opt, oscar_q_opt, oscar_out_opt, vec_dequant, ring_q_opt,
         ring_s_opt, ring_tag_opt, ring_w, ring_entries, norm_stride, reduce_nwarps,
+        page_token_mask_opt,
 #if TQ_ALIBI
         alibi_slopes_opt, c10::nullopt, c10::nullopt
 #elif TQ_RELBIAS

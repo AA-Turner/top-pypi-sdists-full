@@ -23,7 +23,7 @@ _EXTRA_BUNDLES: tuple[str, ...] = ("REQUESTS_CA_BUNDLE", "CURL_CA_BUNDLE")
 #: Every variable that names a CA file, folder or folder list (`_get_usable`).
 CA_ENV_NAMES: tuple[str, ...] = tuple(name for name, _, _ in _OPENSSL_PAIR) + _EXTRA_BUNDLES
 
-_lock = threading.Lock()
+_lock = threading.RLock()
 #: Env values -> the context built from them, newest last, at most CACHE_SLOTS (None: empty).
 #: One entry per process, except the daemon host, where each session's run has its own.
 _cached: dict[tuple[str | None, ...], ssl.SSLContext] | None = None
@@ -48,7 +48,7 @@ def _reset_lock_after_fork() -> None:
     # A fork mid-build (a DataLoader worker) would leave the child's lock held forever and its
     # first client hung. The cached context itself is safe to inherit.
     global _lock, _building
-    _lock = threading.Lock()
+    _lock = threading.RLock()
     _building = {}  # its builders are the parent's threads: none runs here
 
 

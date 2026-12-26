@@ -97,6 +97,10 @@ RECORDS = (
 RENAME_TOOLS = (
     "scripts/codemod_correlator_rename.py",
     "src/doppler/tests/test_codemod_correlator_rename.py",
+    "scripts/prefix-names.txt",
+    "src/doppler/tests/test_rename_prefix_gate.py",
+    # The guide that shows a caller the second one.
+    "docs/guide/c-names.md",
 )
 
 # `.cmake`: a hand-owned `<obj>_extra.cmake` names C functions in its

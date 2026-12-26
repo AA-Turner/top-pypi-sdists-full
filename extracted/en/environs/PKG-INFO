@@ -1,6 +1,6 @@
 Metadata-Version: 2.5
 Name: environs
-Version: 15.3.0
+Version: 15.3.1
 Summary: simplified environment variable parsing
 Author-email: Steven Loria <oss@stevenloria.com>
 Requires-Python: >=3.11

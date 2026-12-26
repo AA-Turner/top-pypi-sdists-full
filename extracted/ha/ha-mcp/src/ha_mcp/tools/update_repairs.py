@@ -2,14 +2,14 @@
 
 from typing import Any
 
+from ..client.exceptions import (
+    NO_ANSWER_ERRORS,
+    HomeAssistantCommandError,
+)
 from ..errors import ErrorCode, create_error_response
 from .config_entry_flow import COMPONENT_DOMAIN, is_component_domain
-from .helpers import (
-    core_error_message,
-    raise_tool_error,
-    validate_identifier_not_empty,
-    ws_failure_code,
-)
+from .core_refusals import failure_text, refusal_code
+from .helpers import raise_tool_error, validate_identifier_not_empty
 from .integration_flow_steps import (
     FlowOutcome,
     FlowTarget,
@@ -46,8 +46,10 @@ def _repair_items(
                 "{'domain': ..., 'issue_id': ...} objects"
                 + (", exactly one." if action == "fix_repair" else "."),
                 suggestions=[
-                    "Read domain and issue_id from ha_get_overview's repairs "
-                    "(include_dismissed_repairs=True lists ignored ones too)",
+                    (
+                        "Read domain and issue_id from ha_get_overview's repairs "
+                        "(include_dismissed_repairs=True lists ignored ones too)"
+                    ),
                 ],
                 context={"action": action},
             )
@@ -66,26 +68,25 @@ async def set_repairs_ignored(
     results: list[dict[str, Any]] = []
     for item in items:
         context = {"domain": item["domain"], "issue_id": item["issue_id"]}
-        reply = await client.send_websocket_message(
-            {"type": "repairs/ignore_issue", **context, "ignore": ignore},
-            expected_error_codes=frozenset({_UNKNOWN_ISSUE}),
-        )
-        if reply.get("success"):
-            results.append({"success": True, **context, "ignored": ignore})
-            continue
-        code = reply.get("error_code")
-        results.append(
-            create_error_response(
-                ErrorCode.RESOURCE_NOT_FOUND
-                if code == _UNKNOWN_ISSUE
-                else ws_failure_code(reply),
-                core_error_message(reply.get("error", "")),
-                context={**context, "ha_error_code": code},
-                suggestions=["Use ha_get_overview() to list Repairs issues"]
-                if code == _UNKNOWN_ISSUE
-                else None,
+        try:
+            await client.run_ws_command(
+                {"type": "repairs/ignore_issue", **context, "ignore": ignore},
+                expected_error_codes=frozenset({_UNKNOWN_ISSUE}),
             )
-        )
+        except HomeAssistantCommandError as refusal:
+            unknown = refusal.code == _UNKNOWN_ISSUE
+            results.append(
+                create_error_response(
+                    ErrorCode.RESOURCE_NOT_FOUND if unknown else refusal_code(refusal),
+                    str(refusal),
+                    context={**context, "ha_error_code": refusal.code},
+                    suggestions=["Use ha_get_overview() to list Repairs issues"]
+                    if unknown
+                    else None,
+                )
+            )
+        else:
+            results.append({"success": True, **context, "ignored": ignore})
     succeeded = sum(1 for r in results if r["success"])
     failed = len(items) - succeeded
     return {
@@ -128,28 +129,55 @@ _CONTINUE_NEXT_FLOW = (
 )
 
 
-def _finished(target: FlowTarget, outcome: FlowOutcome) -> dict[str, Any]:
-    """A fix flow that ended in ``create_entry`` (Core deleted the issue) or
-    handed over to another flow."""
+async def _issue_gone(
+    client: Any, target: FlowTarget, warnings: list[str]
+) -> bool | None:
+    """Whether Core no longer holds the issue once its fix flow ended; None,
+    with a warning, when Core's answer could not be read (the flow ran)."""
+    try:
+        await client.run_ws_command(
+            {
+                "type": "repairs/get_issue_data",
+                "domain": target.domain,
+                "issue_id": target.issue_id,
+            },
+            expected_error_codes=frozenset({_UNKNOWN_ISSUE}),
+        )
+        return False
+    except NO_ANSWER_ERRORS as err:
+        reason = str(err) or type(err).__name__
+    except HomeAssistantCommandError as refusal:
+        if refusal.code == _UNKNOWN_ISSUE:
+            return True
+        reason = failure_text(refusal)
+    warnings.append(
+        f"The fix flow ended, but whether Home Assistant still holds the issue "
+        f"could not be read ({reason})"
+    )
+    return None
+
+
+async def _finished(
+    client: Any, target: FlowTarget, outcome: FlowOutcome
+) -> dict[str, Any]:
+    """A fix flow that ended or handed over to another flow; ``fixed`` is
+    whether Core removed the issue (Core deletes it unless the flow aborted)."""
     step = outcome.step
-    fixed = step.get("type") == "create_entry"
+    warnings = list(outcome.warnings)
+    fixed = await _issue_gone(client, target, warnings)
     response: dict[str, Any] = {
         "success": True,
         "domain": target.domain,
         "issue_id": target.issue_id,
         "fixed": fixed,
         "step": step,
-        "message": "Home Assistant fixed the issue and removed it from Repairs."
-        if fixed
-        else "The fix flow ended without fixing the issue.",
     }
     if next_flow := step.get("next_flow"):
         response["next_flow"] = next_flow
     if outcome.new_flows:
         response["new_flows"] = outcome.new_flows
     if next_flow or outcome.new_flows:
-        response["message"] += " " + _CONTINUE_NEXT_FLOW
-    warnings = list(outcome.warnings)
+        response["message"] = _CONTINUE_NEXT_FLOW
     if outcome.unsent:
         warnings.append(unsent_answers_warning(outcome.unsent))
     if warnings:
@@ -187,4 +215,4 @@ async def fix_repair(
             "issue_id": issue_id,
             **await step_response(client, target, outcome),
         }
-    return _finished(target, outcome)
+    return await _finished(client, target, outcome)

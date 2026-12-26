@@ -74,6 +74,16 @@ def _arm_side_joints(field: CreateField, values: list[str]) -> list[dict]:
     return arms
 
 
+def _arm_right_or_both(field: CreateField, values: list[str]) -> tuple[str, ...]:
+    last = None
+    for value in values:
+        choice = value.strip().lower()
+        if choice not in ("right", "both"):
+            raise ValueError(f"--arm is right or both, got {value!r}")
+        last = choice
+    return ("right",) if last == "right" else ("left", "right")
+
+
 def _bool_csv_or_none(field: CreateField, value: str) -> list[bool] | None:
     mask = cmd.parse_delta_mask(value)
     return None if mask == cmd.CLEAR else mask
@@ -82,10 +92,12 @@ def _bool_csv_or_none(field: CreateField, value: str) -> list[bool] | None:
 # Core's flag parsers (create_fields.PARSERS) that a family Core declares names, by name. Each
 # only splits and converts what the CLI got.
 PARSERS: dict[str, Callable[[CreateField, Any], Any]] = {
+    "camera_key_view": lambda field, values: cmd.parse_cameras(values) or [],
     "camera_key_slot": _camera_key_slot,
     "camera_key_feature": lambda field, values: cmd.parse_feature_cameras(values),
     "camera_key_role": _camera_key_role,
     "camera_key_view_crop": _camera_key_view_crop,
+    "arm_right_or_both": _arm_right_or_both,
     "arm_side_joints": _arm_side_joints,
     "bool_csv_or_none": _bool_csv_or_none,
     "store_false": lambda field, value: False,

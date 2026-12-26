@@ -12,7 +12,7 @@ _PATHS = re.compile(
 _TEAM_NOTE = re.compile(r"/v1/team-note(?:/sync|/apply/(?:paragraph|span))?/?")
 _FIELDS = frozenset({
     "name", "description", "question", "notes", "document", "body", "conclusion", "outcome_reason", "markdown", "html",
-    "expected_name", "expected_document",
+    "expected_name", "expected_document", "expected_description",
 })
 _TEAM_FIELDS = frozenset({"body", "text", "old_text", "new_text"})
 

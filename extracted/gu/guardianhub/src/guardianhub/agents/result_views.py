@@ -13,8 +13,8 @@ An agent:
                                                    sutram_url=sutram_url, agent="lexguard-compliance-service",
                                                    specs_dir=SPECS)
 
-post_result registers the agent's default node with the tenant's SDUI registry when the tenant has none of that name
-(a tenant admin's edit always wins), then posts a timeline event of kind 'result', data = {node, payload}, which
+post_result registers the agent's default node with the tenant's SDUI registry when the tenant has none of that name,
+or an older default (a tenant admin's edit always wins), then posts a timeline event of kind 'result', data = {node, payload}, which
 Studio draws with the node. It returns {node, payload} for the step's outcome. Best effort: it never raises.
 
 Payloads carry amounts and statuses, never personal identifiers; the timeline keeps at most MAX_RESULT_CHARS of data.
@@ -72,10 +72,19 @@ def _headers(tenant_id: str) -> Dict[str, str]:
     return {"X-Tenant-ID": str(tenant_id), **agent_auth_headers()}
 
 
+def _older(node: Any, spec: Dict[str, Any]) -> bool:
+    """The tenant's node was registered from another version of this spec. An edited node is compared by the default it
+    keeps, not by the tenant's layout."""
+    node = node if isinstance(node, dict) else {}
+    kept = (node.get("props") or {}).get("agent_default") or node
+    return bool(kept.get("uiSchema")) and (kept.get("jsonSchema"), kept["uiSchema"]) != (spec["json_schema"], spec["ui_schema"])
+
+
 async def ensure_node(tenant_id: str, name: str, specs_dir: Union[str, Path], *, description: str = "",
                       tool_registry_url: Optional[str] = None, client: Optional[httpx.AsyncClient] = None) -> bool:
-    """Registers the agent's default node with the tenant's SDUI registry when it has none of that name (a tenant
-    admin's edit always wins). Cached per tenant and node. Never raises."""
+    """Registers the agent's default node with the tenant's SDUI registry when it has none of that name, or brings the
+    agent's newer layout. The registry decides: it never replaces what a tenant admin edited, and answers 409 when the
+    node is not the agent's to change. Cached per tenant and node. Never raises."""
     if not tenant_id or (tenant_id, name) in _registered:
         return bool(tenant_id)
     spec = node_spec(specs_dir, name)
@@ -87,12 +96,14 @@ async def ensure_node(tenant_id: str, name: str, specs_dir: Union[str, Path], *,
     client = client or httpx.AsyncClient(timeout=10.0)
     try:
         r = await client.get(f"{base}/sdui/nodes/by-slug", params={"slug": f"/admin/nodes/{name}"}, headers=headers)
-        if r.status_code == 404:
+        if r.status_code == 404 or (r.status_code == 200 and _older(r.json(), spec)):
+            new = r.status_code == 404
             r = await client.post(f"{base}/sdui/nodes/schema", headers=headers, json={
                 "node_slug": name, "name": name, "title": spec["ui_schema"].get("label") or name,
                 "description": description or "the agent's default result view", "category": "result", **spec})
-            r.raise_for_status()
-            logger.info(f"🧩 [RESULT_VIEW] {tenant_id}: registered SDUI node {name}")
+            if new or r.status_code != 409:
+                r.raise_for_status()
+                logger.info(f"🧩 [RESULT_VIEW] {tenant_id}: {'registered' if new else 'sent the newer'} SDUI node {name}")
         elif r.status_code != 200:
             logger.warning(f"⚠️ [RESULT_VIEW] {tenant_id}: node {name} lookup answered {r.status_code}")
             return False

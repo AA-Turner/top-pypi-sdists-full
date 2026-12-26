@@ -46,12 +46,12 @@ CUT_EXTENSION = "probe.cut"
 #: Test-only: "off" sends every request from this process (the suite's fakes stand in for HTTP).
 RELAY_ENV = "PROBE_API_RELAY"
 #: Through the drop folder, one body file at a time per process (D-N1-13): its extra disk is one part.
-_BODY_FILE_SLOT = threading.BoundedSemaphore(1)
+_BODY_FILE_SLOT = threading.RLock()  # reentrant: a signal handler's send on the same thread goes ahead
 
 
 def _reset_body_file_slot() -> None:
     global _BODY_FILE_SLOT
-    _BODY_FILE_SLOT = threading.BoundedSemaphore(1)  # a fork while a parent thread held it (a DataLoader worker)
+    _BODY_FILE_SLOT = threading.RLock()  # a fork while a parent thread held it (a DataLoader worker)
 
 
 if hasattr(os, "register_at_fork"):  # POSIX only

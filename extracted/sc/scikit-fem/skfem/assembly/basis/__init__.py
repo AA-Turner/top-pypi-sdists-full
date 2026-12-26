@@ -2,9 +2,15 @@ from .abstract_basis import AbstractBasis  # noqa
 from .cell_basis import CellBasis  # noqa
 from .facet_basis import FacetBasis  # noqa
 from .interior_facet_basis import InteriorFacetBasis  # noqa
+from .edge_basis import EdgeBasis  # noqa
+from skfem.generic_utils import deprecated_alias
 
 # aliases
 Basis = CellBasis
-InteriorBasis = CellBasis  # backwards compatibility
-ExteriorFacetBasis = FacetBasis  # backwards compatibility
-BoundaryFacetBasis = FacetBasis  # backwards compatibility
+InteriorBasis = CellBasis
+
+# deprecated aliases, warn on instantiation
+BoundaryFacetBasis = deprecated_alias(FacetBasis, "BoundaryFacetBasis",
+                                      "FacetBasis", "14.0.0")
+ExteriorFacetBasis = deprecated_alias(FacetBasis, "ExteriorFacetBasis",
+                                      "FacetBasis", "14.0.0")

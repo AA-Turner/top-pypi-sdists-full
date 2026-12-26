@@ -4,8 +4,7 @@ use clap::Parser;
 use indexmap::IndexMap;
 
 use super::models_common::{
-    catalog_providers, load_merged_aliases, load_project_config_layers_optional,
-    models_cache_ttl_hours,
+    catalog_providers, load_project_config_layers_optional, models_cache_ttl_hours,
 };
 use super::output;
 use crate::build::policy::{Matcher, ModelList, PolicyInput, RouteEnv, resolve_policy_in};
@@ -32,7 +31,7 @@ pub struct PromptingArgs {
 
 pub fn run(args: &PromptingArgs, ctx: &MarsContext, json: bool) -> Result<i32, MarsError> {
     let project_config = load_project_config_layers_optional(&ctx.layout)?;
-    let merged = load_merged_aliases(
+    let aliases = models::Aliases::load(
         &ctx.layout,
         project_config
             .as_ref()
@@ -44,7 +43,7 @@ pub fn run(args: &PromptingArgs, ctx: &MarsContext, json: bool) -> Result<i32, M
     let target = resolve_prompt_ref(
         &args.reference,
         ctx,
-        &merged,
+        &aliases,
         project_config.as_ref(),
         refresh,
     )?;
@@ -124,7 +123,7 @@ impl PromptTarget {
 fn resolve_prompt_ref(
     input_ref: &str,
     ctx: &MarsContext,
-    aliases: &IndexMap<String, ModelAlias>,
+    aliases: &models::Aliases,
     project_config: Option<&crate::config::LoadedProjectConfig>,
     refresh: models::ModelsRefreshControl,
 ) -> Result<PromptTarget, MarsError> {
@@ -133,6 +132,7 @@ fn resolve_prompt_ref(
     }
 
     Ok(aliases
+        .merged
         .get(input_ref)
         .map(|alias| prompt_target_for_model(input_ref, alias, ctx, project_config, refresh))
         .unwrap_or_else(PromptTarget::unknown))
@@ -140,101 +140,54 @@ fn resolve_prompt_ref(
 
 struct PromptAgent {
     name: String,
-    file_stem: String,
     profile: AgentProfile,
 }
 
-#[derive(Debug, Clone, Copy)]
-enum PromptAgentMatch {
-    FileStem,
-    ProfileName,
-}
-
+/// The installed agent whose filename is `input_ref`.
 fn resolve_prompt_agent(
     input_ref: &str,
     ctx: &MarsContext,
 ) -> Result<Option<PromptAgent>, MarsError> {
-    let mut agents = load_prompt_agents(ctx)?;
-
-    for match_kind in [PromptAgentMatch::FileStem, PromptAgentMatch::ProfileName] {
-        if let Some(index) = agents
-            .iter()
-            .position(|agent| prompt_agent_matches(agent, input_ref, match_kind))
-        {
-            return Ok(Some(agents.remove(index)));
-        }
-    }
-
-    Ok(None)
-}
-
-fn load_prompt_agents(ctx: &MarsContext) -> Result<Vec<PromptAgent>, MarsError> {
     let lock = crate::lock::load(&ctx.layout)?;
-    let mars_dir = ctx.layout.store();
-    let mut agents = Vec::new();
-
     for (dest_path, item) in lock.canonical_flat_items() {
         if item.kind != ItemKind::Agent {
             continue;
         }
-
-        let disk_path = dest_path.resolve(mars_dir);
-        let content = match std::fs::read_to_string(&disk_path) {
-            Ok(content) => content,
-            Err(err) => {
-                output::warn(
-                    "content-skipped",
-                    format!("skipping {}: {err}", disk_path.display()),
-                );
-                continue;
-            }
+        let disk_path = dest_path.resolve(ctx.layout.store());
+        let Some(name) = disk_path
+            .file_stem()
+            .and_then(|stem| stem.to_str())
+            .filter(|stem| stem.eq_ignore_ascii_case(input_ref))
+        else {
+            continue;
         };
-
-        let profile = match mars_schema::agent::read(&content).into_valid() {
-            Ok(valid) => valid.fields,
-            Err(error) => {
-                output::warn(
-                    "content-skipped",
-                    format!("skipping {}: {}", disk_path.display(), error.message()),
-                );
-                continue;
+        let read = std::fs::read_to_string(&disk_path)
+            .map_err(|error| error.to_string())
+            .and_then(|content| {
+                mars_schema::agent::read(&content)
+                    .into_valid()
+                    .map_err(|error| error.message().to_owned())
+            });
+        match read {
+            Ok(valid) => {
+                return Ok(Some(PromptAgent {
+                    name: name.to_owned(),
+                    profile: valid.fields,
+                }));
             }
-        };
-
-        let stem = prompt_path_stem(&disk_path);
-        let agent_name = profile.name.as_deref().unwrap_or(stem.as_str());
-        agents.push(PromptAgent {
-            name: agent_name.to_string(),
-            file_stem: stem,
-            profile,
-        });
+            Err(why) => output::warn(
+                "content-skipped",
+                format!("skipping {}: {why}", disk_path.display()),
+            ),
+        }
     }
-
-    Ok(agents)
-}
-
-fn prompt_agent_matches(
-    agent: &PromptAgent,
-    lookup_name: &str,
-    match_kind: PromptAgentMatch,
-) -> bool {
-    match match_kind {
-        PromptAgentMatch::FileStem => agent.file_stem.eq_ignore_ascii_case(lookup_name),
-        PromptAgentMatch::ProfileName => agent.name.eq_ignore_ascii_case(lookup_name),
-    }
-}
-
-fn prompt_path_stem(path: &std::path::Path) -> String {
-    path.file_stem()
-        .and_then(|s| s.to_str())
-        .unwrap_or("unknown")
-        .to_string()
+    Ok(None)
 }
 
 fn prompt_target_for_agent(
     agent: PromptAgent,
     ctx: &MarsContext,
-    aliases: &IndexMap<String, ModelAlias>,
+    aliases: &models::Aliases,
     project_config: Option<&crate::config::LoadedProjectConfig>,
     refresh: models::ModelsRefreshControl,
 ) -> Result<PromptTarget, MarsError> {
@@ -253,7 +206,7 @@ fn prompt_target_for_agent(
         Some(agent.name.clone()),
         PromptRefKind::Agent,
         &policy.routing,
-        aliases,
+        &aliases.merged,
     );
     let guide = list
         .entries()
@@ -262,7 +215,7 @@ fn prompt_target_for_agent(
             entry.when.as_ref().map(|when| {
                 let kind = match entry.matcher {
                     Matcher::Alias => "alias",
-                    Matcher::Name if aliases.contains_key(&entry.token) => "alias",
+                    Matcher::Name if aliases.merged.contains_key(&entry.token) => "alias",
                     _ => "model",
                 };
                 format!("- {kind} `{}`: {when}", entry.token)

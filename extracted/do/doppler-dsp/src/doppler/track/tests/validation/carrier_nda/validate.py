@@ -29,7 +29,7 @@ This report measures the LAWS those two state in prose — the ones a point
 assertion cannot express — and section 1's claim table says, for every prose
 claim in the header, which of the three carries it.
 
-One surface deliberately does NOT appear here: ``carrier_nda_disc()`` is
+One surface deliberately does NOT appear here: ``dp_carrier_nda_disc()`` is
 ``JM_FORCEINLINE`` with no binding at all, so every claim about the
 discriminator itself is reported **C-ONLY** with the C section that covers it
 (see §2.1's note and finding `disc_forceinline_no_binding`). Measuring the loop
@@ -102,12 +102,12 @@ NSYM = 8000
 ESNO_SEEDS = (7, 11, 13, 17, 19, 23, 29, 31)
 ESNO_DECIM = 64
 
-#: The lock EMA's shipped coefficient (`CARRIER_NDA_LOCK_ALPHA`) and the
+#: The lock EMA's shipped coefficient (`DP_CARRIER_NDA_LOCK_ALPHA`) and the
 #: analytic H0 standard deviation the header derives from it:
 #: ``sqrt(Var_look * alpha/(2-alpha))`` with ``Var_look = 1/2`` exactly, for
-#: every M. `CARRIER_NDA_LOCK_NORM_SD` is that number as a macro; the C test's
-#: section 15 pins the macro against the closed form, so this file re-derives
-#: it rather than copying the digits.
+#: every M. `DP_CARRIER_NDA_LOCK_NORM_SD` is that number as a macro; the C
+#: test's section 15 pins the macro against the closed form, so this file
+#: re-derives it rather than copying the digits.
 ALPHA = 0.05
 ANALYTIC_SD = sqrt(0.5 * ALPHA / (2.0 - ALPHA))
 
@@ -487,7 +487,7 @@ def residual_carrier(y, m: int) -> float:
     row — the symbol sequence dominates the phase — and duly reported
     8.1e-4 cyc/sample of "residual carrier" on a stream whose tracked
     frequency was correct to 1.2e-7. Limiting the sample and raising it to
-    the Mth power is exactly what `carrier_nda_disc` does, and it strips
+    the Mth power is exactly what `dp_carrier_nda_disc` does, and it strips
     the modulation for the same reason: what is left is M times the
     residual carrier phase, so the slope divided by M is the answer. The
     constant-modulus rows are unaffected by the change, which is the check
@@ -645,7 +645,8 @@ CLAIM_MAP: list[tuple[str, str, str]] = [
     ),
     (
         "C19",
-        "lifecycle: m in {2,4,8}, `sps % n == 0`, `sps/n <= BOXCAR_MAX_LEN`; "
+        "lifecycle: m in {2,4,8}, `sps % n == 0`, "
+        "`sps/n <= DP_BOXCAR_MAX_LEN`; "
         "init == create; destroy may be NULL",
         "C §1 §2 + §2.11",
     ),
@@ -671,7 +672,7 @@ CLAIM_MAP: list[tuple[str, str, str]] = [
         "C23",
         "a NaN or degenerate arm sample yields zero, never a NaN into the "
         "loop filter",
-        "**C-ONLY** — C §9 (`carrier_nda_disc(0)` is exactly zero)",
+        "**C-ONLY** — C §9 (`dp_carrier_nda_disc(0)` is exactly zero)",
     ),
     (
         "C24",
@@ -767,7 +768,8 @@ def section_summary() -> None:
         "section this audit added; each was proved by sabotaging the "
         "implementation and watching it go red before it was trusted. "
         "**C-ONLY** marks a claim no binding can reach — chiefly everything "
-        "about `carrier_nda_disc` itself, which is `JM_FORCEINLINE` and has "
+        "about `dp_carrier_nda_disc` itself, which is `JM_FORCEINLINE` and "
+        "has "
         f"no Python face (**{R.ref('disc_forceinline_no_binding')}**)."
     )
     R.md()
@@ -804,6 +806,8 @@ class Data:
     settle_n: list = field(default_factory=list)
     ref: dict = field(default_factory=dict)
     life: dict = field(default_factory=dict)
+    interval: tuple[float, float, int] = (0.0, 0.0, 0)
+    hold: dict = field(default_factory=dict)
 
 
 def characterise() -> Data:
@@ -909,7 +913,7 @@ def characterise() -> Data:
         "The discriminator's own claims — the `{1, 1/2, 1/4}` scaling, the "
         "S-curve slope of 2, the `+-1` bound, the exact zero on a "
         "degenerate sample — are **C-ONLY** "
-        f"(**{R.ref('disc_forceinline_no_binding')}**). `carrier_nda_disc` "
+        f"(**{R.ref('disc_forceinline_no_binding')}**). `dp_carrier_nda_disc` "
         "is `JM_FORCEINLINE` and no binding reaches it, so measuring the "
         "loop and reporting it as the detector would be measuring whatever "
         "the binding happens to expose. `test_carrier_nda_core.c` sections "
@@ -1828,6 +1832,81 @@ def characterise() -> Data:
         f"with no lag is C-only (**{R.ref('get_nco_freq_readout')}**)."
     )
     R.md()
+
+    R.md("### 2.12 How often the block lock decides")
+    R.md()
+    c = loop(2)
+    c.set_block_lock(34, 1e-3, 3, 7)
+    ends, was = [], c.lock
+    for i, v in enumerate(noise_only(4000)):
+        c.steps(np.array([v], np.complex64))
+        if c.lock != was:
+            was = c.lock
+            ends.append(i)
+    d.interval = (float(np.mean(np.diff(ends))), c.lock_interval, len(ends))
+    R.md(
+        f"`lock_interval` is the time a sized verify count needs. Over "
+        f"{d.interval[2]} decisions of a 34-update block on noise the "
+        f"statistic changed every {d.interval[0]:g} samples, and "
+        f"`lock_interval` reads {d.interval[1]:g}."
+    )
+    R.md()
+
+    R.md("### 2.13 Held through a dropout")
+    R.md()
+    # Two loops on one signal, then on the same noise: one held, one left to
+    # run. The mark is taken on the signal, and noise arrives before the
+    # caller knows, so the hold has something to go back over.
+    f0, f1, late, gone = 0.004, 0.005, 400, 8000
+    sig, lost = tone(f0, 6000, snr_db=10.0), noise_only(gone)
+    held, free = loop(2), loop(2)
+    for c in (held, free):
+        c.steps(sig)
+        c.hold_here()
+        c.steps(lost[:late])
+    mark = loop(2)
+    mark.steps(sig)
+    held.set_coast(True)
+    back = held.norm_freq
+    held.steps(lost[late:])
+    free.steps(lost[late:])
+    d.hold = {
+        "marked": mark.norm_freq,
+        "back": back,
+        "held": held.norm_freq,
+        "free": free.norm_freq,
+        "locked": held.locked,
+    }
+    # The signal comes back somewhere else: one that stayed at the mark would
+    # look right at the old frequency whether the hold had ended or not.
+    held.set_coast(False)
+    held.steps(tone(f1, 6000, snr_db=10.0))
+    d.hold |= {"moved": f1, "again": held.norm_freq}
+    R.table(
+        ["", "`norm_freq`, held", "left to run"],
+        [
+            [
+                f"marked on the signal, which is at {f0:g}",
+                f"{d.hold['marked']:.5f}",
+                f"{d.hold['marked']:.5f}",
+            ],
+            [
+                f"after {gone:,} samples of noise",
+                f"{d.hold['held']:.5f}",
+                f"{d.hold['free']:.5f}",
+            ],
+            [
+                f"the hold off, the signal back at {f1:g}",
+                f"{d.hold['again']:.5f}",
+                "",
+            ],
+        ],
+    )
+    R.md(
+        f"The hold began {late} samples into the noise and went back to the "
+        "mark. While held the lock is down."
+    )
+    R.md()
     return d
 
 
@@ -1978,7 +2057,7 @@ def review(d: Data) -> None:
     R.find(
         "disc_forceinline_no_binding",
         "C-ONLY",
-        "`carrier_nda_disc` is `JM_FORCEINLINE` and has no binding, so "
+        "`dp_carrier_nda_disc` is `JM_FORCEINLINE` and has no binding, so "
         "every claim about the discriminator itself — the `{1, 1/2, 1/4}` "
         "scaling that equalises the S-curve slope, the slope of 2, the "
         "`+-1` bound, exact zero on a degenerate sample, and the twenty "
@@ -2422,6 +2501,27 @@ def limits(d: Data) -> None:
         d.life["resume"],
         f"and a {d.life['state_bytes']}-byte state blob resumes the loop "
         f"bit-exactly in a fresh instance",
+    )
+    R.limit(
+        d.interval[2] > 100 and d.interval[0] == d.interval[1],
+        f"`lock_interval` is the samples between two block-lock decisions "
+        f"({d.interval[0]:g} counted over {d.interval[2]} decisions)",
+    )
+    h = d.hold
+    R.limit(
+        h["marked"] == h["back"] == h["held"]
+        and abs(h["free"] - h["marked"]) > 1e-4
+        and not h["locked"],
+        f"`set_coast(True)` goes back to the frequency `hold_here()` marked "
+        f"and keeps it to the bit through noise, unlocked; left to run the "
+        f"loop walks off by {abs(h['free'] - h['marked']):.1e}",
+    )
+    R.limit(
+        abs(h["again"] - h["moved"]) < 2e-4
+        and abs(h["marked"] - h["moved"]) > 5e-4,
+        "`set_coast(False)` lets it follow the signal again: back at "
+        f"{h['moved']:g}, it is found to "
+        f"{abs(h['again'] - h['moved']):.1e}",
     )
 
 

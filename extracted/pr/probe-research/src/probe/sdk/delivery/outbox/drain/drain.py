@@ -46,6 +46,7 @@ def drain(
     should_take_unreported: bool = False,
     should_use_kept_keys: bool = False,
     limits: "DrainLimits | None" = None,
+    should_stop: Callable[[], bool] | None = None,
     _include_receipts: bool = True,
 ) -> DrainReport:
     """Deliver queued ops, FIFO within each run and runs round-robin (plan 1.6); one pass per
@@ -63,6 +64,7 @@ def drain(
     files' dead letters, since only the worker sends `outbox.drained`. ``should_use_kept_keys``: `probe outbox drain`
     only: a credential queue's writes go with the key it keeps (D6.2, `get_kept_env`), never put in `os.environ`.
     ``limits``: that command's too: what it may still start, and the keys refused since it began.
+    ``should_stop``: a `finish()`'s, asked between two ops on the draining thread; True ends the pass there.
     ``senders``: the worker's `SenderClients`, kept across passes (I13); without one a pass builds
     its own and closes them at its end. ``client_factory``: tests. ``on_error`` may raise to keep
     the op as it was; ``on_delivered`` runs after a delivery is durable and cannot fail it.
@@ -70,7 +72,7 @@ def drain(
     if _include_receipts and not journal.receipt_enabled:
         namespaces = journal.namespaces()
         if len(namespaces) > 1:
-            return _drain_namespaces(
+            combined = _drain_namespaces(
                 namespaces,
                 run_ref=run_ref,
                 client_factory=client_factory,
@@ -90,7 +92,10 @@ def drain(
                 should_take_unreported=should_take_unreported,
                 should_use_kept_keys=should_use_kept_keys,
                 limits=limits,
+                should_stop=should_stop,
             )
+            _drop_sent_records(journal)
+            return combined
     options = DrainOptions(
         run_ref=run_ref,
         client_factory=client_factory,
@@ -109,12 +114,28 @@ def drain(
         should_take_unreported=should_take_unreported,
         should_use_kept_keys=should_use_kept_keys,
         limits=limits,
+        should_stop=should_stop,
     )
     report = DrainPass(journal, options).run()
     kept = KeptKey.find(journal.dir) if not report.remaining else None
     if kept is not None:
         kept.clear_if_empty()  # a credential queue's key leaves the disk with its last write, receipt ones too (D6.2)
+    if _include_receipts:
+        _drop_sent_records(journal)
     return report
+
+
+def _drop_sent_records(journal: Journal) -> None:
+    """The records of the runs that ended before their files were sent (`left_records/`). One look when there are none."""
+    from ..left_records import LeftRecords
+
+    left = LeftRecords(journal.outbox_root)
+    if not left.path.is_dir():
+        return
+    from ....capture.outputs.liveness.left_windows import drop_left_window
+    from ...sink import get_state_folder, run_on_home
+
+    left.drop_sent(lambda entry: run_on_home(lambda: drop_left_window(entry), False, get_state_folder()))
 
 
 def _drain_namespaces(
@@ -138,6 +159,7 @@ def _drain_namespaces(
     should_take_unreported=False,
     should_use_kept_keys=False,
     limits=None,
+    should_stop=None,
 ) -> DrainReport:
     """One pass per namespace (the root queue and its credential queues), reports summed."""
     combined = DrainReport()
@@ -174,6 +196,7 @@ def _drain_namespaces(
             should_take_unreported=should_take_unreported,
             should_use_kept_keys=should_use_kept_keys,
             limits=limits,
+            should_stop=should_stop,
             _include_receipts=False,
         )
         _add_part_report(combined, part)
@@ -275,6 +298,7 @@ class DrainOptions:
     should_take_unreported: bool = False
     should_use_kept_keys: bool = False
     limits: "DrainLimits | None" = None
+    should_stop: Callable[[], bool] | None = None
 
 
 if TYPE_CHECKING:
@@ -423,6 +447,9 @@ class DrainPass(_DrainPassParts):
         ops queued behind it: `_partition`). False ends the pass."""
         if path in self.consumed:
             return True  # delivered inside an earlier op's batch
+        if self.options.should_stop is not None and self.options.should_stop():
+            self.report.deadline_reached = True
+            return False
         if self.parallel and path not in self.prefetched and self.cursor <= position:
             if not self._send_upload_window(position):
                 return False

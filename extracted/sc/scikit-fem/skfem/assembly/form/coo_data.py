@@ -1,16 +1,12 @@
+import warnings
 import logging
-import sys
 
 from dataclasses import dataclass, replace
 from typing import Tuple, Any, Optional
 
 import numpy as np
 from numpy import ndarray
-
-if "pyodide" in sys.modules:
-    from scipy.sparse.coo import coo_matrix
-else:
-    from scipy.sparse import coo_matrix
+from scipy.sparse import coo_matrix
 
 
 logger = logging.getLogger(__name__)
@@ -18,6 +14,17 @@ logger = logging.getLogger(__name__)
 
 @dataclass
 class COOData:
+    """Assembled finite element data in coordinate format.
+
+    ``local_shape`` lists the number of local basis functions in the same
+    order as the global ``shape``, e.g., ``(Nbfun_v, Nbfun_u)`` for a
+    bilinear form whose rows correspond to the test function ``v`` and
+    columns to the trial function ``u``.  The entries of ``data`` are stored
+    with the element index running fastest and the local indices in reverse
+    order, i.e. ``data`` is a flattened array of shape
+    ``local_shape[::-1] + (nelems,)``.
+
+    """
 
     indices: ndarray
     data: ndarray
@@ -31,37 +38,59 @@ class COOData:
             shape: Tuple[int, ...],
             local_shape: Optional[Tuple[int, ...]]
     ):
-        K = coo_matrix((data, (indices[0], indices[1])), shape=shape)
-        K.eliminate_zeros()
-        return K.tocsr()
+        # explicit zeros are kept on purpose: the elemental matrices are not
+        # exactly symmetric in floating point, so dropping exact zeros could
+        # make the sparsity pattern of a symmetric problem nonsymmetric
+        return coo_matrix((data, (indices[0], indices[1])),
+                          shape=shape).tocsr()
 
     def __radd__(self, other):
         return self.__add__(other)
 
-    def __array__(self):
+    def __array__(self, dtype=None, copy=None):
         # allow passing a list of COOData objects to, e.g., np.concatenate
-        return self.toarray()
+        out = self.toarray()
+        if dtype is not None:
+            out = out.astype(dtype, copy=False)
+        return out
 
     def tolocal(self, basis=None):
         """Return an array of local finite element matrices.
 
+        The result has the shape ``(nelems,) + local_shape`` and is indexed
+        like the global matrix, e.g., ``out[e, i, j]`` is the entry related
+        to the ``i``'th test function and the ``j``'th trial function in
+        element ``e``.
+
         Parameters
         ----------
         basis
-            Optionally, sum local facet matrices to form elemental matrices if
-            the corresponding :class:`skfem.assembly.FacetBasis` is provided.
+            Optionally, the basis used in the assembly, e.g.,
+            :class:`~skfem.assembly.FacetBasis`.  The local matrices are then
+            summed to the elements of the mesh they are related to, i.e.
+            ``basis.tind``, which makes sense if the local basis functions
+            are those of the element, e.g., the traces of the basis
+            functions from one side of the facets.  The result has the shape
+            ``(basis.mesh.nelements,) + local_shape``.
 
         """
         if self.local_shape is None:
             raise NotImplementedError("Cannot build local matrices if "
                                       "local_shape is not specified.")
 
-        local = np.moveaxis(self.data.reshape(self.local_shape + (-1,),
-                                              order='C'), -1, 0)
+        # data is laid out as local_shape[::-1] + (nelems,); reverse all axes
+        local = self.data.reshape(self.local_shape[::-1] + (-1,)).T
         if basis is not None:
-            out = np.zeros((basis.mesh.nfacets,) + local.shape[1:])
-            out[basis.find] = local
-            local = np.sum(out[basis.mesh.t2f], axis=0)
+            tind = basis.tind
+            if tind is None:
+                tind = np.arange(basis.mesh.nelements)
+            if len(tind) != local.shape[0]:
+                raise ValueError("The basis does not correspond to the "
+                                 "local matrices.")
+            out = np.zeros((basis.mesh.nelements,) + local.shape[1:],
+                           dtype=local.dtype)
+            np.add.at(out, tind, local)
+            local = out
 
         return local
 
@@ -69,7 +98,7 @@ class COOData:
         """Reverse of :meth:`COOData.tolocal`."""
         return replace(
             self,
-            data=np.moveaxis(local, 0, -1).flatten('C'),
+            data=np.asarray(local).T.flatten('C'),
         )
 
     def inverse(self):
@@ -116,15 +145,26 @@ class COOData:
         return out
 
     def topetsc(self, dofs=None):
-        """Convert to PETSc matrix.
+        """Convert to PETSc matrix or vector.
 
         Parameters
         ----------
         dofs
-            If given, then the matrix will be distributed ("mpiaij" in
-            PETSc jargon).  Otherwise, a local matrix is returned.
+            Deprecated and due for removal in 14.0.0.  If given, then the
+            matrix will be distributed ("mpiaij" in PETSc jargon).
+            Otherwise, a local matrix is returned.  Use
+            :meth:`skfem.mesh.Mesh.distributed` instead: then the forms
+            assemble directly into distributed PETSc matrices.
 
         """
+        if dofs is not None:
+            warnings.warn("COOData.topetsc(dofs) is deprecated and will be "
+                          "removed in 14.0.0. Use Mesh.distributed() and "
+                          "Form.assemble instead.", DeprecationWarning,
+                          stacklevel=2)
+        return self._topetsc(dofs)
+
+    def _topetsc(self, dofs=None):
         import petsc4py.PETSc as petsc
 
         if len(self.shape) == 1:
@@ -166,10 +206,26 @@ class COOData:
             mat.setISLocalMat(locmat)
             mat.assemble()
             mat.convert("mpiaij")
+            # the mapping is lost in the conversion; it is used, e.g.,
+            # in skfem.utils.enforce to map the local DOF indices
+            mat.setLGMap(dofs._lgmap)
 
             return mat
 
         raise NotImplementedError
+
+    def _todistributed(self, dofs) -> Any:
+        """Assemble over all processes of a distributed mesh.
+
+        Scalar for 0-tensor (summed over the processes), PETSc vector for
+        1-tensor and PETSc matrix for 2-tensor.
+
+        """
+        if len(self.shape) == 0:
+            if dofs._comm.size == 1:
+                return self.todefault()
+            return dofs._comm.tompi4py().allreduce(self.todefault())
+        return self._topetsc(dofs)
 
     def astuple(self):
         return self.indices, self.data, self.shape
@@ -222,7 +278,16 @@ class COOData:
         maxiters
             The maximum number of iterations before forced termination.
 
+        .. deprecated:: 13.0.0
+           Use :func:`~skfem.utils.solve` together with
+           :func:`~skfem.utils.solver_iter_cg` instead, e.g.,
+           ``solve(*condense(A, b, D=D), solver=solver_iter_cg())``.
+
         """
+        warnings.warn("COOData.solve is deprecated. Use skfem.utils.solve "
+                      "with solver_iter_cg instead, e.g., "
+                      "solve(*condense(A, b, D=D), solver=solver_iter_cg()).",
+                      DeprecationWarning, stacklevel=2)
         x = b
         r = b - self.dot(x, D=D)
         p = r
@@ -237,6 +302,6 @@ class COOData:
                 break
             p = r + (rsnew / rsold) * p
             rsold = rsnew
-        if k == maxiters:
+        else:
             logger.warning("Iterative solver did not converge.")
         return x

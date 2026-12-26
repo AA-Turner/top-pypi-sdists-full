@@ -51,7 +51,7 @@ class DropCause(StrEnum):
 
 
 #: `_say_team_slowed`'s claim-and-say, one step across threads and clients; held for no file read.
-_SLOWED_LOCK = threading.Lock()
+_SLOWED_LOCK = threading.RLock()
 #: The queues this process already said were slowed: two clients of one queue say it once.
 _SLOWED_SAID: set[str] = set()
 
@@ -59,7 +59,7 @@ _SLOWED_SAID: set[str] = set()
 def _reset_slowed_lock() -> None:
     """A forked child's lock: one held by another thread at the fork is never released there."""
     global _SLOWED_LOCK
-    _SLOWED_LOCK = threading.Lock()
+    _SLOWED_LOCK = threading.RLock()
 
 
 if hasattr(os, "register_at_fork"):

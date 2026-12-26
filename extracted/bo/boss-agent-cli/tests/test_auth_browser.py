@@ -12,6 +12,7 @@ from boss_agent_cli.auth.browser import (
 	_NETWORKIDLE_GRACE_MS,
 	_is_cookie_domain,
 	_safe_user_agent,
+	_find_zhipin_page,
 	_warm_home_for_runtime,
 	login_via_cdp,
 	login_via_browser,
@@ -383,6 +384,14 @@ def test_zhipin_url_and_cookie_domain_use_exact_host_validation() -> None:
 	assert not _is_cookie_domain("not-zhipin.com", ".zhipin.com")  # 子串匹配会误放行
 
 
+def test_find_zhipin_page_rejects_http_tabs() -> None:
+	http_page = MagicMock(url="http://www.zhipin.com/web/geek/job")
+	https_page = MagicMock(url="https://www.zhipin.com/web/geek/recommend")
+
+	assert _find_zhipin_page([http_page, https_page]) is https_page
+	assert _find_zhipin_page([http_page]) is None
+
+
 def _make_logged_and_empty_contexts() -> tuple[MagicMock, MagicMock]:
 	logged_ctx = MagicMock()
 	logged_ctx.cookies.return_value = [
@@ -677,6 +686,8 @@ def _evaluate_router(probe_result):
 
 	def _route(script, arg=None):
 		if "fetch(" in script:
+			if isinstance(probe_result, dict) and "__auth_response_url__" not in probe_result:
+				return {**probe_result, "__auth_response_url__": "https://www.zhipin.com/wapi/zpuser/info"}
 			return probe_result
 		return "UA"
 
@@ -686,9 +697,9 @@ def _evaluate_router(probe_result):
 @pytest.mark.parametrize(
 	("probe_result", "expected"),
 	[
-		({"code": 0, "zpData": {"name": "x"}}, "valid"),
-		({"code": 37, "message": "stoken 已过期"}, "stale"),
-		({"code": 5, "message": "未登录"}, "stale"),
+		({"code": 0, "zpData": {"name": "x"}, "__auth_response_url__": "https://www.zhipin.com/wapi/zpuser/info"}, "valid"),
+		({"code": 37, "message": "stoken 已过期", "__auth_response_url__": "https://www.zhipin.com/wapi/zpuser/info"}, "stale"),
+		({"code": 5, "message": "未登录", "__auth_response_url__": "https://www.zhipin.com/wapi/zpuser/info"}, "stale"),
 		({"code": -1, "message": "TypeError: Failed to fetch"}, "unverified"),
 		("not-a-dict", "unverified"),
 	],
@@ -700,6 +711,15 @@ def test_probe_reused_session_classifies_user_info_response(probe_result, expect
 	page.evaluate.return_value = probe_result
 	assert _probe_reused_session(page, platform="zhipin") == expected
 	page.evaluate.assert_called_once()
+
+
+@pytest.mark.parametrize("response_url", ["http://www.zhipin.com/wapi/zpuser/info", "https://evil.example/wapi/zpuser/info"])
+def test_probe_reused_session_rejects_unsafe_response_url(response_url):
+	from boss_agent_cli.auth.browser import _probe_reused_session
+
+	page = MagicMock()
+	page.evaluate.return_value = {"code": 0, "zpData": {"name": "x"}, "__auth_response_url__": response_url}
+	assert _probe_reused_session(page, platform="zhipin") == "unverified"
 
 
 def test_probe_reused_session_raises_on_platform_risk():

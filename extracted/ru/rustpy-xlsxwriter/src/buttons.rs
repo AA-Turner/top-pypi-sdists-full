@@ -5,8 +5,8 @@ use pyo3::prelude::*;
 use pyo3::types::PyDict;
 use rust_xlsxwriter::{Button, Worksheet};
 
+use crate::errors::xlsx_err;
 use crate::options::{opt_at, reject_unknown_keys, value_err};
-use crate::worksheet::xlsx_err;
 
 const KEYS: [&str; 7] = [
     "caption", "macro", "row", "col", "width", "height", "alt_text",
@@ -35,7 +35,7 @@ pub fn warn_without_vba(
         }
     };
     if !has_vba && buttons.map(any).transpose()?.unwrap_or(false) {
-        crate::helpers::warn_py(
+        crate::errors::warn_py(
             py,
             "buttons: no vba_project given, so the buttons have no macro to run",
         )?;
@@ -66,6 +66,10 @@ impl Buttons {
             reject_unknown_keys(map, &at, &KEYS)?;
             let name: String = opt_at(map, "macro", &at)?
                 .ok_or_else(|| value_err(format!("{at}: needs 'macro', the macro it runs")))?;
+            // Excel writes the button with no macro to run, and clicking it errors.
+            if name.trim().is_empty() {
+                return Err(value_err(format!("{at}: 'macro' is empty")));
+            }
             let mut button = Button::new().set_macro(name);
             if let Some(caption) = opt_at::<String>(map, "caption", &at)? {
                 button = button.set_caption(caption);
@@ -82,8 +86,8 @@ impl Buttons {
                 button = button.set_alt_text(alt);
             }
             let (row, col) = (
-                crate::options::opt_at(map, "row", &at)?.unwrap_or(0),
-                crate::options::opt_at(map, "col", &at)?.unwrap_or(0),
+                crate::options::opt_num_at(map, "row", &at)?.unwrap_or(0),
+                crate::options::opt_num_at(map, "col", &at)?.unwrap_or(0),
             );
             crate::charts::check_extent(
                 &at,

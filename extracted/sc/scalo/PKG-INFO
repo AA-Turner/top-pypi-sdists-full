@@ -1,7 +1,7 @@
 Metadata-Version: 2.4
 Name: scalo
-Version: 2.32.55
-Summary: Pre-integrated config, telemetry, CNSA 2.0 post-quantum TLS and deployment artefacts for at-scale services. It handles the enterprise requirements around your app and still runs locally.
+Version: 2.32.56
+Summary: Python DevOps in a package
 Keywords: observability,structured-logging,configuration,dynaconf,prometheus,opentelemetry,metrics,tracing,secrets-management,vault,kafka,cel,asyncio,httpx,fastapi,kubernetes,docker,containerization
 Author: HyperI Team
 Author-email: HyperI Team <dev@hyperi.io>
@@ -28,7 +28,7 @@ Requires-Dist: typer>=0.29.3
 Requires-Dist: rich>=15.0.0
 Requires-Dist: dulwich>=1.2.15
 Requires-Dist: anyio>=4.14.2
-Requires-Dist: grippo>=0.5.10,<0.6
+Requires-Dist: grippo>=0.5.11,<0.6
 Requires-Dist: fastapi>=0.165.2 ; extra == 'api'
 Requires-Dist: starlette>=1.10.0 ; extra == 'api'
 Requires-Dist: pydantic>=2.14.4 ; extra == 'api'
@@ -129,7 +129,7 @@ Description-Content-Type: text/markdown
 
 # scalo
 
-Pre-integrated config, telemetry, CNSA 2.0 post-quantum TLS and deployment artefacts for at-scale services. It handles the enterprise requirements around your app and still runs locally.
+Python DevOps in a package
 
 scalo pre-integrates what an enterprise app or service at scale needs into a single package: auto-configuration, best-practice logging, telemetry, CNSA 2.0 post-quantum TLS as standard and generated deployment artefacts, all integrated and opinionated. Focus on what your app needs to do, then attach scalo for the enterprise requirements you'll be asked to meet. It still falls back to local for simple use cases and testing.
 
@@ -151,8 +151,11 @@ Config, logging, TLS and the service CLI are in the core package, and the rest a
 A service is one subclass:
 
 ```console
+# needs Python 3.15 or later
 uv add scalo
 ```
+
+On an older Python, pip and uv can install an old scalo release with no warning.
 
 ```python
 from scalo.cli import ServiceApp, VersionInfo
@@ -172,7 +175,7 @@ if __name__ == "__main__":
     Greeter().cli()
 ```
 
-`GREETER_TARGET=team python greeter.py run` logs `hello` with `target=team`, and `python greeter.py config-check` validates the config without starting anything.
+`GREETER_TARGET=team uv run python greeter.py run` logs `hello` with `target=team`, and `uv run python greeter.py config-check` validates the config without starting anything.
 
 Each extra adds one capability:
 
@@ -194,4 +197,4 @@ The `api` conventions are operation ids, ETag and If-Match, problem+json errors 
 
 Pick the secrets backend you use rather than `secrets`, since the AWS, GCP and Azure backends each bring a cloud SDK.
 
-Docs and source are at <https://github.com/hyperi-io/scalo-py>. Needs the Python version that `requires-python` sets in `pyproject.toml`. Licensed Apache-2.0: <https://github.com/hyperi-io/scalo-py/blob/main/LICENSE>.
+Docs and source are at <https://github.com/hyperi-io/scalo-py>. Licensed Apache-2.0: <https://github.com/hyperi-io/scalo-py/blob/main/LICENSE>.

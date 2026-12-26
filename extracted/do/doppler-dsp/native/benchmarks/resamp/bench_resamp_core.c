@@ -44,9 +44,9 @@ main (void)
   for (size_t i = 0; i < maxblock; i++)
     in[i] = CMPLXF (1.0f, 0.0f);
 
-  resamp_state_t *probe   = dp_resamp_create (1.0001);
-  size_t          nphases = dp_resamp_get_num_phases (probe);
-  size_t          ntaps   = dp_resamp_get_num_taps (probe);
+  dp_resamp_state_t *probe   = dp_resamp_create (1.0001);
+  size_t             nphases = dp_resamp_get_num_phases (probe);
+  size_t             ntaps   = dp_resamp_get_num_taps (probe);
   dp_resamp_destroy (probe);
 
   jm_bench_t bench = { 0 };
@@ -74,7 +74,7 @@ main (void)
           size_t       max_out
               = (rate >= 1.0) ? (size_t)(block * rate + 16) : block + 16;
 
-          resamp_state_t *obj = dp_resamp_create (rate);
+          dp_resamp_state_t *obj = dp_resamp_create (rate);
           if (!obj)
             continue;
 
@@ -119,8 +119,8 @@ main (void)
     {
       CREATES = 64
     };
-    resamp_state_t *objs[CREATES];
-    double          times[ITERATIONS];
+    dp_resamp_state_t *objs[CREATES];
+    double             times[ITERATIONS];
     for (int rep = 0; rep < ITERATIONS; rep++)
       {
         const uint64_t t0 = jm_bench_now_ns ();

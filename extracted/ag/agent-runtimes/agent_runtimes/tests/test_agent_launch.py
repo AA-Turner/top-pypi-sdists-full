@@ -1140,6 +1140,13 @@ def _start_recorded(
         return answers[question]
 
     monkeypatch.setattr(launch, "_select", select)
+
+    def tree(question: str, rows: list, default: str) -> str:
+        # The start's tree: each line as its text.
+        asked.append((question, [row.text for row in rows]))
+        return answers[question]
+
+    monkeypatch.setattr("agent_runtimes.agent.start_lists._ask_tree", tree)
     return client, asked
 
 
@@ -1160,12 +1167,11 @@ def test_a_default_set_is_offered_and_a_new_agent_lists_the_specs(
     started.relay.stop()
     label = launch.default_agent_label("crawler")
     assert [q for q, _ in asked] == [first, env]
-    # No session, no agent: the two groups say so, the launches under them.
-    assert [one.strip() for one in asked[0][1] if "Launch" in one] == [
-        f"Launch default agent ({label})",
-        "Launch a new agent",
+    # No agent: the tree says so, the launches under it.
+    assert [one for one in asked[0][1] if "New agent" in one] == [
+        f"+ New agent · default ({label})",
+        "+ New agent",
     ]
-    assert "No open or paused session." in asked[0][1]
     assert "No agent of yours on Datalayer yet." in asked[0][1]
     assert picked == [] and client.created["agent_spec_id"] == "crawler"
     # A new agent: the spec list, then the environment.
@@ -1178,6 +1184,69 @@ def test_a_default_set_is_offered_and_a_new_agent_lists_the_specs(
     started.relay.stop()
     assert [q for q, _ in asked] == [first, env]
     assert picked == ["list"] and client.created["agent_spec_id"] == "terra"
+
+
+def test_a_draft_picked_is_launched_as_its_own_agent(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    picked: List[str] = []
+    first = START_QUESTION
+    env = ENVIRONMENT_ASKED
+    # A draft written whole (the Studio's): its spec is sent with the launch.
+    client, asked = _start_recorded(
+        monkeypatch, {first: "agent:01DRAFT", env: "ai-agents-env"}, []
+    )
+    client.agents = [_own_agent("01DRAFT", "Website helper", "draft", "")]
+    spec = {"id": "website-helper", "name": "Website helper"}
+    client.get_agent = lambda uid: {"uid": uid, "made_by": "spec"}
+    client.get_agent_definition = lambda uid: {"spec": spec}
+    started = launch.launch_cloud(
+        None, pick_agent=lambda: _kept(picked, "list", "terra")
+    )
+    started.relay.stop()
+    # The tree, then the environment: no spec list, no Agent made or deleted.
+    assert [q for q, _ in asked] == [first, env]
+    assert "└─ + Launch it" in asked[0][1]
+    assert picked == [] and client.agents_made == [] and client.agents_deleted == []
+    assert client.created["agent_uid"] == "01DRAFT"
+    assert client.created["agentspec"] == spec
+    # A draft made from the catalogue: launched by its agentspec's id.
+    client, asked = _start_recorded(
+        monkeypatch, {first: "agent:01DRAFT", env: "ai-agents-env"}, []
+    )
+    client.agents = [_own_agent("01DRAFT", "Crawler", "draft", "")]
+    client.get_agent = lambda uid: {"uid": uid, "made_by": "catalogue"}
+    client.get_agent_definition = lambda uid: {"spec": {"id": "crawler"}}
+    started = launch.launch_cloud(
+        None, pick_agent=lambda: _kept(picked, "list", "terra")
+    )
+    started.relay.stop()
+    assert client.agents_made == [] and "agentspec" not in client.created
+    assert client.created["agent_spec_id"] == "crawler"
+    assert client.created["agent_uid"] == "01DRAFT"
+
+
+def test_a_draft_refused_at_launch_stays_a_draft(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    client, _ = _start_recorded(
+        monkeypatch,
+        {START_QUESTION: "agent:01DRAFT", ENVIRONMENT_ASKED: "ai-agents-env"},
+        [],
+    )
+    client.agents = [_own_agent("01DRAFT", "Crawler", "draft", "")]
+    client.get_agent = lambda uid: {"uid": uid, "made_by": "catalogue"}
+    client.get_agent_definition = lambda uid: {"spec": {"id": "crawler"}}
+
+    def refuse(**kwargs: Any) -> Any:
+        raise RuntimeError("No credits left.")
+
+    client.create_runtime = refuse  # type: ignore[method-assign]
+    with pytest.raises(launch.CloudRefused) as refused:
+        launch.launch_cloud(None, pick_agent=lambda: "terra")
+    assert "No credits left." in str(refused.value)
+    assert "stays a draft" in str(refused.value)
+    assert client.agents_deleted == []
 
 
 def test_without_a_default_or_running_agents_the_specs_are_listed_first(
@@ -1215,8 +1284,8 @@ def test_running_agents_are_asked_before_any_spec_and_go_back_without_one(
     # Every agent of yours, of any spec, then a new one; a running one picked:
     # a new session on it, no spec, no environment.
     assert [q for q, _ in asked] == [START_QUESTION]
-    assert asked[0][1][-1].strip() == "Launch a new agent"
-    assert sum("new session" in one for one in asked[0][1]) == 2
+    assert asked[0][1][-1] == "+ New agent"
+    assert sum(one == "└─ + New session" for one in asked[0][1]) == 2
     assert picked == [] and back.runtime_name == "01aa" and client.created == {}
     # --spec: only that spec's agents are offered, as running runtimes.
     first = "You have agents on Datalayer."

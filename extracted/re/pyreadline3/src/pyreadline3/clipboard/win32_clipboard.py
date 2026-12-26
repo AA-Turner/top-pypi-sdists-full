@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 # *****************************************************************************
 #     Copyright (C) 2003-2006 Jack Trainor.
 #     Copyright (C) 2006-2020 Jorgen Stenarson. <jorgen.stenarson@bostream.nu>
@@ -35,8 +34,6 @@
 
 from ctypes import (
     addressof,
-    c_buffer,
-    c_char_p,
     c_int,
     c_size_t,
     c_void_p,
@@ -48,10 +45,12 @@ from ctypes import (
     wintypes,
     wstring_at,
 )
-from typing import Union
 
 from ..keysyms.win32_constants import CF_UNICODETEXT, GHND
 from ..unicode_helper import ensure_unicode
+
+__all__ = ["get_clipboard_text", "set_clipboard_text"]
+
 
 OpenClipboard = windll.user32.OpenClipboard
 OpenClipboard.argtypes = [wintypes.HWND]
@@ -63,15 +62,9 @@ GetClipboardData = windll.user32.GetClipboardData
 GetClipboardData.argtypes = [wintypes.UINT]
 GetClipboardData.restype = wintypes.HANDLE
 
-GetClipboardFormatName = windll.user32.GetClipboardFormatNameA
-GetClipboardFormatName.argtypes = [wintypes.UINT, c_char_p, c_int]
-
 SetClipboardData = windll.user32.SetClipboardData
 SetClipboardData.argtypes = [wintypes.UINT, wintypes.HANDLE]
 SetClipboardData.restype = wintypes.HANDLE
-
-EnumClipboardFormats = windll.user32.EnumClipboardFormats
-EnumClipboardFormats.argtypes = [c_int]
 
 CloseClipboard = windll.user32.CloseClipboard
 CloseClipboard.argtypes = []
@@ -91,29 +84,6 @@ _strncpy.restype = c_wchar_p
 _strncpy.argtypes = [c_wchar_p, c_wchar_p, c_size_t]
 
 
-def _enum() -> None:
-    OpenClipboard(0)
-
-    q = EnumClipboardFormats(0)
-    while q:
-        q = EnumClipboardFormats(q)
-
-    CloseClipboard()
-
-
-def _get_format_name(format_str: str) -> bytes:
-    buffer = c_buffer(100)
-    bufferSize = sizeof(buffer)
-
-    OpenClipboard(0)
-
-    GetClipboardFormatName(format_str, buffer, bufferSize)
-
-    CloseClipboard()
-
-    return buffer.value
-
-
 def get_clipboard_text() -> str:
     text = ""
 
@@ -129,7 +99,7 @@ def get_clipboard_text() -> str:
     return text
 
 
-def set_clipboard_text(text: Union[str, bytes]) -> None:
+def set_clipboard_text(text: str | bytes) -> None:
     buffer = create_unicode_buffer(ensure_unicode(text))
     buffer_size = sizeof(buffer)
 
@@ -149,8 +119,3 @@ def set_clipboard_text(text: Union[str, bytes]) -> None:
         EmptyClipboard()
         SetClipboardData(CF_UNICODETEXT, h_global_mem)
         CloseClipboard()
-
-
-if __name__ == "__main__":
-    txt = get_clipboard_text()  # display last text clipped
-    print(txt)

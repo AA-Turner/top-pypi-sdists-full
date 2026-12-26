@@ -35,7 +35,9 @@ from sarj_python_lint.rules.no_analytical_aggregation_in_postgres_store import (
     NoAnalyticalAggregationInPostgresStore,
 )
 from sarj_python_lint.rules.no_any_mapping_types import NoAnyMappingTypes
+from sarj_python_lint.rules.no_assert_all_of_possibly_empty import NoAssertAllOfPossiblyEmpty
 from sarj_python_lint.rules.no_async_function_cache import NoAsyncFunctionCache
+from sarj_python_lint.rules.no_bare_mock_call_assertion import NoBareMockCallAssertion
 from sarj_python_lint.rules.no_base_http_middleware import NoBaseHttpMiddleware
 from sarj_python_lint.rules.no_before_validator_input_mutation import NoBeforeValidatorInputMutation
 from sarj_python_lint.rules.no_blanket_suppression import NoBlanketSuppression
@@ -80,6 +82,8 @@ from sarj_python_lint.rules.no_frozen_after_validator_field_write import (
 from sarj_python_lint.rules.no_generic_json_parser import NoGenericJsonParser
 from sarj_python_lint.rules.no_generic_single_export_module import NoGenericSingleExportModule
 from sarj_python_lint.rules.no_guarded_flag_pair import NoGuardedFlagPair
+from sarj_python_lint.rules.no_hand_run_coroutine_test import NoHandRunCoroutineTest
+from sarj_python_lint.rules.no_hidden_blocking_call_in_async import NoHiddenBlockingCallInAsync
 from sarj_python_lint.rules.no_hidden_constructor_fallback import (
     NoHiddenConstructorFallback,
 )
@@ -128,6 +132,7 @@ from sarj_python_lint.rules.no_select_star import NoSelectStar
 from sarj_python_lint.rules.no_service_behavior_in_settings import NoServiceBehaviorInSettings
 from sarj_python_lint.rules.no_shallow_container_type_guard import NoShallowContainerTypeGuard
 from sarj_python_lint.rules.no_single_arm_class_match import NoSingleArmClassMatch
+from sarj_python_lint.rules.no_single_class_wildcard_match import NoSingleClassWildcardMatch
 from sarj_python_lint.rules.no_sql_absence_sentinel import NoSqlAbsenceSentinel
 from sarj_python_lint.rules.no_string_concat_in_loop import NoStringConcatInLoop
 from sarj_python_lint.rules.no_stringified_nominal_id import NoStringifiedNominalId
@@ -137,6 +142,7 @@ from sarj_python_lint.rules.no_task_spawn_in_constructor import NoTaskSpawnInCon
 from sarj_python_lint.rules.no_tautological_expect import NoTautologicalExpect
 from sarj_python_lint.rules.no_test_comments import NoTestComments
 from sarj_python_lint.rules.no_test_method_grafting import NoTestMethodGrafting
+from sarj_python_lint.rules.no_trailing_bare_return import NoTrailingBareReturn
 from sarj_python_lint.rules.no_transport_error_text_in_log import NoTransportErrorTextInLog
 from sarj_python_lint.rules.no_typed_doc_sections import NoTypedDocSections
 from sarj_python_lint.rules.no_uninspected_speech_handle_await import NoUninspectedSpeechHandleAwait
@@ -198,6 +204,7 @@ from sarj_python_lint.rules.prefer_namedtuple_over_tuple_return import (
     PreferNamedtupleOverTupleReturn,
 )
 from sarj_python_lint.rules.prefer_native_string_check import PreferNativeStringCheck
+from sarj_python_lint.rules.prefer_no_key_update_lock import PreferNoKeyUpdateLock
 from sarj_python_lint.rules.prefer_nominal_id_types import PreferNominalIdTypes
 from sarj_python_lint.rules.prefer_nominal_index_key import PreferNominalIndexKey
 from sarj_python_lint.rules.prefer_non_nullable_collection import (
@@ -344,6 +351,7 @@ from sarj_python_lint.rules.no_invalid_pydantic_bypass import NoInvalidPydanticB
 from sarj_python_lint.rules.no_invalid_pydantic_validator_return import NoInvalidPydanticValidatorReturn
 from sarj_python_lint.rules.no_json_schema_example_values import NoJsonSchemaExampleValues
 from sarj_python_lint.rules.no_keyed_accessor_helper import NoKeyedAccessorHelper
+from sarj_python_lint.rules.no_length_assert_before_unpacking import NoLengthAssertBeforeUnpacking
 from sarj_python_lint.rules.no_literal_flag_argument import NoLiteralFlagArgument
 from sarj_python_lint.rules.no_logical_or_fallback import NoLogicalOrFallback
 from sarj_python_lint.rules.no_magic_arithmetic import NoMagicArithmetic
@@ -355,6 +363,7 @@ from sarj_python_lint.rules.no_mutable_module_state import NoMutableModuleState
 from sarj_python_lint.rules.no_nested_pool_acquisition import NoNestedPoolAcquisition
 from sarj_python_lint.rules.no_nominal_rebrand import NoNominalRebrand
 from sarj_python_lint.rules.no_none_passthrough_parameter import NoNonePassthroughParameter
+from sarj_python_lint.rules.no_nonempty_only_assertion import NoNonemptyOnlyAssertion
 from sarj_python_lint.rules.no_nonlocal_statement import NoNonlocalStatement
 from sarj_python_lint.rules.no_nullable_collaborator import NoNullableCollaborator
 from sarj_python_lint.rules.no_nullable_tenant_scope import NoNullableTenantScope
@@ -400,6 +409,7 @@ from sarj_python_lint.rules.no_work_verb_get_route import NoWorkVerbGetRoute
 from sarj_python_lint.rules.numeric_literal_separators import NumericLiteralSeparators
 from sarj_python_lint.rules.prefer_application_model_joins import PreferApplicationModelJoins
 from sarj_python_lint.rules.prefer_bulk_upsert import PreferBulkUpsert
+from sarj_python_lint.rules.prefer_connection_execute import PreferConnectionExecute
 from sarj_python_lint.rules.prefer_contextvar_token_with import PreferContextvarTokenWith
 from sarj_python_lint.rules.prefer_coordinated_state_owner import PreferCoordinatedStateOwner
 from sarj_python_lint.rules.prefer_dataclass_slots import PreferDataclassSlots
@@ -485,6 +495,15 @@ _AUTHORING_REGISTRY: Mapping[str, type[Rule]] = MappingProxyType(
         NoMatchForEarlyReturn.id: NoMatchForEarlyReturn,
         NoUnusedPrivateDefault.id: NoUnusedPrivateDefault,
         NoSingleArmClassMatch.id: NoSingleArmClassMatch,
+        NoSingleClassWildcardMatch.id: NoSingleClassWildcardMatch,
+        NoHandRunCoroutineTest.id: NoHandRunCoroutineTest,
+        NoNonemptyOnlyAssertion.id: NoNonemptyOnlyAssertion,
+        NoLengthAssertBeforeUnpacking.id: NoLengthAssertBeforeUnpacking,
+        NoAssertAllOfPossiblyEmpty.id: NoAssertAllOfPossiblyEmpty,
+        NoHiddenBlockingCallInAsync.id: NoHiddenBlockingCallInAsync,
+        NoTrailingBareReturn.id: NoTrailingBareReturn,
+        NoBareMockCallAssertion.id: NoBareMockCallAssertion,
+        PreferConnectionExecute.id: PreferConnectionExecute,
         PytestLargeTableAsCases.id: PytestLargeTableAsCases,
         NoAppImportPerTestCase.id: NoAppImportPerTestCase,
         PreferContextvarTokenWith.id: PreferContextvarTokenWith,
@@ -865,6 +884,7 @@ _AUTHORING_REGISTRY: Mapping[str, type[Rule]] = MappingProxyType(
         NoUnnecessaryDocstring.id: NoUnnecessaryDocstring,
         NoUnusedValueMarker.id: NoUnusedValueMarker,
         NoUnusedUnderscoredKeywordParameter.id: NoUnusedUnderscoredKeywordParameter,
+        PreferNoKeyUpdateLock.id: PreferNoKeyUpdateLock,
         PreferNominalIdTypes.id: PreferNominalIdTypes,
         NoAnyMappingTypes.id: NoAnyMappingTypes,
         NoImportRetentionConstant.id: NoImportRetentionConstant,

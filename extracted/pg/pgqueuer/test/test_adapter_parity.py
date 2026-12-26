@@ -15,7 +15,7 @@ from __future__ import annotations
 import uuid
 from collections.abc import Awaitable, Sequence
 from datetime import UTC, datetime, timedelta
-from typing import Literal, TypeAlias, assert_never, cast
+from typing import Any, Literal, TypeAlias, assert_never, cast
 
 import pytest
 
@@ -290,6 +290,14 @@ async def test_queue_size_order_matches(apgdriver: AsyncpgDriver) -> None:
     assert norm_value(await memory.queue_size()) == norm_value(await postgres.queue_size())
 
 
+async def test_enqueue_takes_bytes_like(apgdriver: AsyncpgDriver) -> None:
+    accepted: Any = memoryview(b"1")
+    for q in pair(apgdriver):
+        await q.enqueue("ep", accepted)
+        (job,) = await q.dequeue(1, ep(), owner(), None, timeout())
+        assert job.payload == b"1"
+
+
 Conflict = Literal["raise", "skip", "update_priority"]
 
 
@@ -320,6 +328,18 @@ async def test_dedupe_conflict_consumes_job_id(
 ) -> None:
     memory, postgres = pair(apgdriver)
     assert await id_gap(memory, conflict) == await id_gap(postgres, conflict)
+
+
+async def test_worker_budget_counts_only_requested_entrypoints(apgdriver: AsyncpgDriver) -> None:
+    memory, postgres = pair(apgdriver)
+
+    async def run(q: Repository) -> list[str]:
+        await q.enqueue(["other", "ep"], [None, None], [0, 0])
+        other = {QueueEntrypoint("other"): EntrypointExecutionParameter(0)}
+        await q.dequeue(1, other, owner(), 1, timeout())
+        return [str(job.entrypoint) for job in await q.dequeue(1, ep(), owner(), 1, timeout())]
+
+    assert await run(memory) == await run(postgres) == ["ep"]
 
 
 async def test_requeue_keeps_dedupe_key(apgdriver: AsyncpgDriver) -> None:
@@ -555,3 +575,15 @@ async def test_throughput_timeseries_unaligned_bucket_matches(
     memory_rows, postgres_rows = await run(memory), await run(postgres)
     assert memory_rows == postgres_rows
     assert sum(count for _, count in postgres_rows) == sum(count for _, count in bucket_rows())
+
+
+async def test_job_log_history_limit_keeps_the_last_entries(apgdriver: AsyncpgDriver) -> None:
+    memory, postgres = pair(apgdriver)
+
+    async def run(q: Repository) -> list[str]:
+        job_id = as_id(await q.enqueue("ep", None))
+        (job,) = await q.dequeue(1, ep(), owner(), None, timeout())
+        await q.log_jobs([(job, "exception", None)])
+        return [entry.status for entry in await q.job_log_history(job_id, limit=2)]
+
+    assert await run(memory) == await run(postgres) == ["picked", "exception"]

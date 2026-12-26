@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import asyncio
-import json
 from collections.abc import Awaitable, Callable
 from contextlib import AsyncExitStack
 from datetime import UTC, datetime
@@ -19,6 +18,7 @@ from cayu.collaboration._capabilities import (
     require_capability,
 )
 from cayu.collaboration._contracts import (
+    MAX_EXCHANGED_TEXT_BYTES,
     CollaborationConflict,
     CollaborationContractError,
     ContractValue,
@@ -29,10 +29,13 @@ from cayu.collaboration._contracts import (
     ExpectedOperation,
     InitiatorBinding,
     ObjectRef,
+    OperationRef,
     OwnerRef,
+    admit_input,
     snapshot_input,
 )
-from cayu.collaboration._diagnostics import safe_failure
+from cayu.collaboration._diagnostics import is_store_contention, safe_failure
+from cayu.collaboration._host_ownership import _seconds
 from cayu.collaboration._ownership import _MutationOwners
 from cayu.collaboration._preparation import prepare_contract
 from cayu.collaboration._session_export_authority import acquire_export_authority
@@ -41,10 +44,18 @@ from cayu.collaboration._session_export_bounds import (
     initiator_bytes,
     probe_initiator,
 )
+from cayu.collaboration._session_export_output import (
+    OutputTooLarge,
+    output_bytes,
+    output_commitment,
+    prepare_output,
+)
 from cayu.collaboration._session_export_participant import ExportParticipantAdapter
 from cayu.collaboration._session_export_publication import publish_export_mutation
 from cayu.collaboration._session_export_runtime import capture_runtime_export
 from cayu.collaboration._session_export_store import (
+    EXPORT_RESERVATION_BYTES,
+    INLINE_OUTPUT_BYTES,
     NAMESPACE_KEY,
     ROOT_KEY,
     ExportFutureExclusion,
@@ -54,8 +65,10 @@ from cayu.collaboration._session_export_store import (
     SettlementRecord,
     digest,
     encoded,
+    load_output,
     operation_key,
     read_scope,
+    selected_source_size,
     source_digest,
 )
 from cayu.collaboration.access import CollaborationAccessDenied
@@ -67,6 +80,7 @@ from cayu.collaboration.exports import (
     SessionExportAuthorization,
     SessionExportCapacityExceeded,
     SessionExportConflict,
+    SessionExportContended,
     SessionExportDenied,
     SessionExportIntent,
     SessionExportNamespace,
@@ -77,6 +91,7 @@ from cayu.collaboration.exports import (
     SessionExportRuntimeOrigin,
     SessionExportSettlementReceipt,
     SessionExportSettlementRequest,
+    SessionExportStoreBusy,
     SessionExportUnavailable,
 )
 from cayu.collaboration.mandates import MandateDenied, MandateResolver, ResourceSelectorOwner
@@ -97,15 +112,18 @@ from cayu.collaboration.releases import (
 )
 from cayu.events import Event, EventType, event_with_runtime_payload_authority
 from cayu.messages import TextPart
+from cayu.sessions._external_content import ExternalContentRef
 from cayu.sessions.records import Session
 from cayu.sessions.store import SessionStore
 from cayu.vaults.redaction import SecretRedactor
 
 T = TypeVar("T")
 V = TypeVar("V", bound=ContractValue)
-_RESERVATION_BYTES = 64 * 1024
 _EXPORT_FAMILY = FamilyVersion(family="session.export", version=1)
+# Subclasses first: the first match names the detached copy.
 _EXPORT_ERRORS = (
+    SessionExportContended,
+    SessionExportStoreBusy,
     SessionExportConflict,
     SessionExportDenied,
     SessionExportCapacityExceeded,
@@ -137,8 +155,11 @@ def _safe_export_error(error: BaseException, redactor: SecretRedactor) -> BaseEx
                 else RuntimeError("Shared export failure evidence already represented.")
             )
         else:
-            kind = next((kind for kind in _EXPORT_ERRORS if isinstance(value, kind)), None)
-            result = kind() if kind is not None else safe_failure(value, redactor=redactor)
+            if isinstance(value, SessionExportCapacityExceeded):
+                result = SessionExportCapacityExceeded(value.reason)
+            else:
+                kind = next((kind for kind in _EXPORT_ERRORS if isinstance(value, kind)), None)
+                result = kind() if kind is not None else safe_failure(value, redactor=redactor)
         if value.__cause__ is not None:
             result.__cause__ = copy(value.__cause__, depth + 1)
         if value.__context__ is not None:
@@ -151,8 +172,18 @@ def _safe_export_error(error: BaseException, redactor: SecretRedactor) -> BaseEx
     return result
 
 
-class _Output(ContractValue):
-    payload_json: str
+def _future_publication(records: dict[str, object]) -> bytes:
+    """Encode a record's largest later form before validating it as a contract.
+
+    Both the encoder and contract validation stop at the envelope limit. Validation
+    doesn't say why it refused, so the size has to be measured first.
+    """
+    try:
+        return encoded(snapshot_input(records))
+    except DurableValueError as error:
+        if error.code != "json_value_too_large":
+            raise
+        raise SessionExportCapacityExceeded("record_too_large") from None
 
 
 class SessionExportCoordinator:
@@ -182,6 +213,8 @@ class SessionExportCoordinator:
         if registration is not None:
             if type(registration) is not SessionExportRegistration:
                 raise SessionExportDenied()
+            _seconds(registration.observation_timeout_s)
+            self.owners.observation_timeout = registration.observation_timeout_s
             self.owner = self.prepare(OwnerRef, registration.owner)
             self.limits = self.prepare(ExportLimits, registration.limits)
             self.policy_ref = self.prepare(ObjectRef, registration.policy.ref)
@@ -190,7 +223,7 @@ class SessionExportCoordinator:
                     raise SessionExportDenied()
                 self.mandate_ref = self.prepare(ObjectRef, registration.mandates.ref)
             if len(registration.resource_owners) > 32:
-                raise SessionExportCapacityExceeded()
+                raise SessionExportCapacityExceeded("registration")
             for resource_owner in registration.resource_owners:
                 if not isinstance(resource_owner, ResourceSelectorOwner):
                     raise SessionExportDenied()
@@ -203,7 +236,7 @@ class SessionExportCoordinator:
                 or len(registration.readers) > 64
                 or len(registration.release_readers) > 64
             ):
-                raise SessionExportCapacityExceeded()
+                raise SessionExportCapacityExceeded("registration")
             for projector in registration.projectors:
                 ref = self.prepare(ObjectRef, projector.ref)
                 if ref in self.projectors:
@@ -227,34 +260,12 @@ class SessionExportCoordinator:
 
     def output(self, value: object) -> dict[str, Any]:
         try:
-            plain = snapshot_input(value)
-            canonical = encoded(plain)
-        except DurableValueError as error:
-            # The bounded snapshot/encoder can reject bytes before the smaller
-            # export limit. Keep that positive size evidence distinct from
-            # malformed values, secrets, authorization, and callback failures.
-            if error.code != "json_value_too_large":
-                raise
-            raise SessionExportCapacityExceeded() from None
-        if type(plain) is not dict:
+            plain = prepare_output(value, redactor=self.redactor)
+        except OutputTooLarge:
+            raise SessionExportCapacityExceeded("projection_too_large") from None
+        if plain is None:
             raise SessionExportDenied()
-        if len(canonical) > 8192:
-            raise SessionExportCapacityExceeded()
-
-        def check(item: object) -> None:
-            if type(item) is str:
-                self.prepare(_Output, {"payload_json": item})
-            elif type(item) is dict:
-                for key, child in item.items():
-                    check(key)
-                    check(child)
-            elif isinstance(item, (list, tuple)):
-                for child in item:
-                    check(child)
-
-        check(plain)
-        prepared = self.prepare(_Output, {"payload_json": canonical.decode()})
-        return json.loads(prepared.payload_json)
+        return plain
 
     def capabilities(self) -> CapabilityDescriptor:
         """Bridge native owner-method qualification to the shared family contract.
@@ -540,7 +551,11 @@ class SessionExportCoordinator:
             failure = SessionExportUnavailable()
             failure.__cause__ = _safe_export_error(error, self.redactor)
         except Exception as error:
-            failure = SessionExportUnavailable()
+            failure = (
+                SessionExportStoreBusy()
+                if is_store_contention(error)
+                else SessionExportUnavailable()
+            )
             failure.__cause__ = _safe_export_error(error, self.redactor)
         assert failure is not None
         raise failure
@@ -690,22 +705,27 @@ class SessionExportCoordinator:
                 except Exception:
                     reconciled = await self.root(session)
                     await self.check_current_time(session, authorization)
-                    if reconciled is None or reconciled.namespace.limits != self.limits:
+                    if reconciled is None:
                         raise
+                    if reconciled.namespace.limits != self.limits:
+                        raise SessionExportConflict() from None
                     return reconciled.namespace
                 return namespace
 
+        expected = encoded(
+            {
+                "context": snapshot_input(context),
+                "owner": snapshot_input(self.owner),
+                "limits": snapshot_input(self.limits),
+            }
+        )
         return await self.observed(
             operation,
-            key=("initialize", session_id),
+            # Callers with different access may initialize one session at once: each
+            # is authorized on its own and the store elects a single namespace.
+            key=("initialize", session_id, expected),
             wait_for_settlement=wait_for_settlement,
-            expected=encoded(
-                {
-                    "context": snapshot_input(context),
-                    "owner": snapshot_input(self.owner),
-                    "limits": snapshot_input(self.limits),
-                }
-            ),
+            expected=expected,
         )
 
     def validate_namespace(self, root: ExportRoot, request: SessionExportRequest) -> None:
@@ -759,6 +779,8 @@ class SessionExportCoordinator:
                 if replay and result.validation_failure is not None:
                     from cayu.collaboration._export_validation_failure import validation_error
 
+                    # Access can expire during the read; the reason is evidence too.
+                    await self.check_current_time(session, authorization)
                     raise validation_error(result.validation_failure.reason)
                 if not allow_prepared or result.state != "prepared":
                     raise SessionExportUnavailable()
@@ -824,7 +846,7 @@ class SessionExportCoordinator:
             preparation = self.prepare(ExportPreparation, raw)
             if (
                 preparation.admission.request != request
-                or preparation.reserved_bytes != _RESERVATION_BYTES
+                or preparation.reserved_bytes != EXPORT_RESERVATION_BYTES
                 or preparation.admission.permit.intent.request.target.owner != self.owner
             ):
                 raise SessionExportConflict()
@@ -840,8 +862,7 @@ class SessionExportCoordinator:
             or expected.schema_version != 1
             or expected.receipt_stage != "published"
             or expected.intent.limits != root.namespace.limits
-            or record.reserved_bytes != _RESERVATION_BYTES
-            or expected.intent.output_commitment != digest(json.loads(record.payload_json))
+            or record.reserved_bytes != record.expected_reservation
         ):
             raise SessionExportConflict()
         return record
@@ -853,7 +874,14 @@ class SessionExportCoordinator:
         context: SessionExportAccessContext,
         invocation=None,
         wait_for_settlement: bool = False,
+        owed_exports: Callable[[], Awaitable[tuple[OperationRef, ...]]] | None = None,
+        require_admissible: Callable[[], Awaitable[None]] | None = None,
     ) -> SessionExportReceipt:
+        """Publish one export for its owner.
+
+        ``owed_exports`` reads which others' reservations stay free. An export it leaves
+        out must never be admitted later, so its own ``require_admissible`` must refuse.
+        """
         self.ready()
         request = self.prepare(SessionExportRequest, request)
         context = self.prepare(SessionExportAccessContext, context)
@@ -962,10 +990,11 @@ class SessionExportCoordinator:
                         request,
                         authorization,
                         source_tuple,
-                        reserved_bytes=_RESERVATION_BYTES,
+                        reserved_bytes=EXPORT_RESERVATION_BYTES,
                         selected_source=selected_tuple
                         if request.source_selection == "assistant_visible_text_v1"
                         else None,
+                        require_admissible=require_admissible,
                     )
                     if isinstance(admitted, ExportRecord):
                         return await self.finish_admission(session, admitted, authorization)
@@ -973,14 +1002,17 @@ class SessionExportCoordinator:
                     historical_authorization = preparation.admission.authorization
                     await self.check_current_time(session, historical_authorization)
 
-                from cayu.collaboration._session_export_store import source_bytes
+                from cayu.collaboration._export_validation_failure import (
+                    _ProjectionRejected,
+                    _ProjectionTooLarge,
+                    _SourceTooLarge,
+                    retain_validation_failure,
+                    validation_error,
+                )
 
-                if len(source_bytes(source_tuple)) > 32 * 1024:
-                    from cayu.collaboration._export_validation_failure import (
-                        _SourceTooLarge,
-                        retain_validation_failure,
-                    )
-
+                # Only what the projector receives counts. Private parts of a selected
+                # row are committed, but are neither projected nor stored again.
+                if selected_source_size(selected_tuple) > MAX_EXCHANGED_TEXT_BYTES:
                     await retain_validation_failure(
                         self, session, preparation, "source_too_large", authorization, source_tuple
                     )
@@ -994,17 +1026,7 @@ class SessionExportCoordinator:
                     try:
                         output = self.output(raw_output)
                     except SessionExportCapacityExceeded:
-                        from cayu.collaboration._export_validation_failure import (
-                            _ProjectionTooLarge,
-                        )
-
                         raise _ProjectionTooLarge() from None
-                    if len(encoded(output)) > 8192:
-                        from cayu.collaboration._export_validation_failure import (
-                            _ProjectionTooLarge,
-                        )
-
-                        raise _ProjectionTooLarge()
                     checked = self.output(output)
                     if (
                         projector.validate(
@@ -1014,35 +1036,26 @@ class SessionExportCoordinator:
                         )
                         is not True
                     ):
-                        from cayu.collaboration._export_validation_failure import (
-                            _ProjectionRejected,
-                        )
-
                         raise _ProjectionRejected("validator_rejected")
-                    if encoded(checked) != encoded(output):
+                    if output_bytes(checked) != output_bytes(output):
                         raise SessionExportConflict()
                     return output
 
                 release_receipt = None
-                if request.mode == "reviewed_prose":
-                    output, release_receipt = await self.released_output(
-                        request, source_commitment, release_guard
-                    )
-                    await self.check_current_time(session, authorization, release_receipt)
-                else:
-                    from cayu.collaboration._export_validation_failure import (
-                        _ProjectionRejected,
-                        _ProjectionTooLarge,
-                        retain_validation_failure,
-                    )
-
-                    try:
-                        output = await asyncio.to_thread(project)
-                    except (_ProjectionRejected, _ProjectionTooLarge) as error:
-                        await retain_validation_failure(
-                            self, session, preparation, error.reason, authorization, source_tuple
+                try:
+                    if request.mode == "reviewed_prose":
+                        output, release_receipt = await self.released_output(
+                            request, source_commitment, release_guard
                         )
-                        raise
+                        await self.check_current_time(session, authorization, release_receipt)
+                    else:
+                        output = await asyncio.to_thread(project)
+                except (_ProjectionRejected, _ProjectionTooLarge) as error:
+                    await retain_validation_failure(
+                        self, session, preparation, error.reason, authorization, source_tuple
+                    )
+                    raise
+                canonical = output_bytes(output)
                 assert self.owner is not None and self.limits is not None
                 expected = self.prepare(
                     ExpectedOperation[SessionExportIntent],
@@ -1059,7 +1072,7 @@ class SessionExportCoordinator:
                             request=request,
                             limits=self.limits,
                             source_commitment=source_commitment,
-                            output_commitment=digest(output),
+                            output_commitment=output_commitment(canonical),
                             authorization=historical_authorization,
                             release_receipt=release_receipt,
                         ),
@@ -1069,16 +1082,25 @@ class SessionExportCoordinator:
                 receipt = self.prepare(
                     SessionExportReceipt, {"expected": expected, "event_id": event.id}
                 )
-                record = self.prepare(
-                    ExportRecord,
-                    {
-                        "receipt": receipt,
-                        "payload_json": encoded(output).decode(),
-                        "reserved_bytes": _RESERVATION_BYTES,
-                        "admission": None if preparation is None else preparation.admission,
-                    },
+                record = self.output_record(receipt, canonical, preparation)
+                # What a reviewed record takes depends on the current approval, which can
+                # change, so only the size of its pinned text is retained as final.
+                closing = None if request.mode == "reviewed_prose" else preparation
+                if record is None:
+                    await retain_validation_failure(
+                        self, session, closing, "record_too_large", authorization, source_tuple
+                    )
+                    raise validation_error("record_too_large")
+                contents = (
+                    {}
+                    if isinstance(record.payload_json, str)
+                    else {operation_key(request.ref.operation): canonical.decode()}
                 )
-                self.preflight_settlement(record)
+                # A preparation already holds the slot and the records' own charge.
+                charge = record.reserved_bytes - (
+                    0 if preparation is None else preparation.reserved_bytes
+                )
+                conflict = SessionExportConflict()
                 for _ in range(4):
                     root = await self.root(session)
                     if root is None:
@@ -1091,21 +1113,38 @@ class SessionExportCoordinator:
                         return await self.finish_admission(session, existing, authorization)
                     if root.namespace.limits != self.limits:
                         raise SessionExportConflict()
-                    if preparation is None and (
-                        root.export_count >= self.limits.max_exports
-                        or root.pending_count >= self.limits.max_pending
-                        or root.retained_bytes + record.reserved_bytes
+                    # Counted after the root is read: an export admitted since then changes
+                    # the root, so this publication conflicts and is counted again.
+                    owed = await self.unreserved_exports(session, owed_exports) if contents else 0
+                    if (preparation is None and root.export_count >= self.limits.max_exports) or (
+                        charge
+                        and root.retained_bytes + charge + owed * EXPORT_RESERVATION_BYTES
                         > self.limits.max_retained_bytes
                     ):
-                        raise SessionExportCapacityExceeded()
+                        # What others are owed can fall, and this refusal is final. So don't
+                        # retain it for one that was excluded or admitted since the count.
+                        if owed and await self.unreserved_exports(session, owed_exports) < owed:
+                            continue
+                        # The retained total never falls, so waiting can't clear this.
+                        await retain_validation_failure(
+                            self,
+                            session,
+                            closing,
+                            "retained_capacity",
+                            authorization,
+                            source_tuple,
+                        )
+                        raise validation_error("retained_capacity")
+                    if preparation is None and root.pending_count >= self.limits.max_pending:
+                        raise SessionExportCapacityExceeded("pending_capacity")
                     desired = (
-                        root
+                        root.model_copy(update={"retained_bytes": root.retained_bytes + charge})
                         if preparation is not None
                         else root.model_copy(
                             update={
                                 "export_count": root.export_count + 1,
                                 "pending_count": root.pending_count + 1,
-                                "retained_bytes": root.retained_bytes + record.reserved_bytes,
+                                "retained_bytes": root.retained_bytes + charge,
                             }
                         )
                     )
@@ -1123,6 +1162,7 @@ class SessionExportCoordinator:
                             expected_old=None
                             if preparation is None
                             else preparation.model_dump(mode="json"),
+                            contents=contents,
                         )
                         return await self.finish_admission(session, record, authorization)
                     except Exception as error:
@@ -1133,7 +1173,8 @@ class SessionExportCoordinator:
                             return await self.finish_admission(session, existing, authorization)
                         if not isinstance(error, SessionExportConflict):
                             raise
-                raise SessionExportConflict()
+                        conflict = error
+                raise conflict
 
         return await self.observed(
             operation,
@@ -1183,13 +1224,82 @@ class SessionExportCoordinator:
         # Only this registered owner can authenticate the approval. The caller's
         # request and an identically shaped public receipt grant no permission.
         raw = await stack.enter_async_context(reader.acquire(expected))
-        content = self.prepare(ReleasedContent, raw)
+        try:
+            content = admit_input(raw, max_bytes=ReleasedContent.max_input_bytes).plain
+        except (ValueError, TypeError, AttributeError):
+            content = None
         if (
-            content.receipt.expected != expected
-            or sha256(content.text.encode("utf-8")).hexdigest() != release.text_commitment
+            type(content) is not dict
+            or content.keys() != {"receipt", "text"}
+            or type(content["text"]) is not str
+        ):
+            raise CollaborationContractError("Invalid or unsafe collaboration contract.")
+        # The text can exceed a contract envelope, so only its receipt is prepared as
+        # one. output() checks the text itself, as it checks a projector's.
+        receipt = self.prepare(ContentReleaseReceipt, content["receipt"])
+        text = content["text"]
+        try:
+            output = self.output({"text": text})
+        except SessionExportCapacityExceeded:
+            output = None
+        if (
+            receipt.expected != expected
+            or sha256(text.encode("utf-8")).hexdigest() != release.text_commitment
         ):
             raise SessionExportDenied()
-        return self.output({"text": content.text}), content.receipt
+        if output is None:
+            # Only text that is exactly the approved text refuses this request for good.
+            from cayu.collaboration._export_validation_failure import _ProjectionTooLarge
+
+            raise _ProjectionTooLarge()
+        return output, receipt
+
+    async def unreserved_exports(
+        self,
+        session: Session,
+        owed_exports: Callable[[], Awaitable[tuple[OperationRef, ...]]] | None,
+    ) -> int:
+        """How many of the exports still owed have no record yet, and so no reservation."""
+        if owed_exports is None:
+            return 0
+        operations = await owed_exports()
+        with read_scope(session.id):
+            records = [
+                await self.store.load_session_operation(session.id, operation_key(operation))
+                for operation in operations
+            ]
+        return records.count(None)
+
+    def output_record(
+        self, receipt: SessionExportReceipt, canonical: bytes, preparation: ExportPreparation | None
+    ) -> ExportRecord | None:
+        """Build the record inline if it fits, as released versions read it, else by name.
+
+        None means that neither form leaves room for the mandatory settlement.
+        """
+        payloads: list[str | ExternalContentRef] = []
+        if len(canonical) <= INLINE_OUTPUT_BYTES:
+            payloads.append(canonical.decode())
+        if self.store.external_content_version == 1:
+            payloads.append(ExternalContentRef.of(canonical.decode()))
+        for payload in payloads:
+            value = {
+                "receipt": receipt,
+                "payload_json": payload,
+                "reserved_bytes": EXPORT_RESERVATION_BYTES
+                + (0 if isinstance(payload, str) else payload.byte_length),
+                "admission": None if preparation is None else preparation.admission,
+            }
+            try:
+                _future_publication(
+                    {operation_key(receipt.expected.intent.request.ref.operation): value}
+                )
+                record = self.prepare(ExportRecord, value)
+                self.preflight_settlement(record)
+            except SessionExportCapacityExceeded:
+                continue
+            return record
+        return None
 
     def event(
         self, session_id: str, kind: EventType, expected: ExpectedOperation[SessionExportIntent]
@@ -1223,50 +1333,42 @@ class SessionExportCoordinator:
             acceptance=acceptance,
             event_id="f" * 36,
         )
-        # Synthetic bound probes are not business identity and do not use workload secrets.
-        future = prepare_contract(
-            ExportRecord,
-            {**snapshot_input(record), "state": "released", "settlement": settlement},
-            redactor=SecretRedactor(),
-        )
-        publication = encoded(
+        future = {**snapshot_input(record), "state": "released", "settlement": settlement}
+        publication = _future_publication(
             {
-                operation_key(request.ref.operation): snapshot_input(future),
-                operation_key(operation): snapshot_input(SettlementRecord(settlement=settlement)),
+                operation_key(request.ref.operation): future,
+                operation_key(operation): SettlementRecord(settlement=settlement),
             }
         )
+        # Synthetic bound probes are not business identity and do not use workload secrets.
+        prepare_contract(ExportRecord, future, redactor=SecretRedactor())
         allowance = MAX_INITIATOR_BYTES - len(initiator_bytes(settlement.initiator))
         # A publication carries the same settlement in its source snapshot and
         # exact settlement record. Both copies need their full byte allowance.
         if len(publication) + 2 * allowance > 64 * 1024:
-            raise SessionExportCapacityExceeded()
+            raise SessionExportCapacityExceeded("record_too_large")
 
     def preflight_preparation(self, preparation: ExportPreparation) -> None:
         from cayu.collaboration._session_export_store import ExportValidationFailure
 
-        future = prepare_contract(
-            ExportPreparation,
-            {
-                **snapshot_input(preparation),
-                "state": "excluded",
-                "excluded_by": probe_initiator(),
-                "exclusion_mandate_commitment": "f" * 64,
-                "validation_failure": snapshot_input(
-                    ExportValidationFailure(
-                        request=preparation.admission.request,
-                        source_commitment=preparation.admission.source_commitment,
-                        reason="projection_too_large",
-                    )
-                ),
-            },
-            redactor=SecretRedactor(),
+        future = {
+            **snapshot_input(preparation),
+            "state": "excluded",
+            "excluded_by": probe_initiator(),
+            "exclusion_mandate_commitment": "f" * 64,
+            "validation_failure": ExportValidationFailure(
+                request=preparation.admission.request,
+                source_commitment=preparation.admission.source_commitment,
+                reason="projection_too_large",
+            ),
+        }
+        publication = _future_publication(
+            {operation_key(preparation.admission.request.ref.operation): future}
         )
-        publication = encoded(
-            {operation_key(preparation.admission.request.ref.operation): snapshot_input(future)}
-        )
+        prepare_contract(ExportPreparation, future, redactor=SecretRedactor())
         allowance = MAX_INITIATOR_BYTES - len(initiator_bytes(probe_initiator()))
         if len(publication) + allowance > 64 * 1024:
-            raise SessionExportCapacityExceeded()
+            raise SessionExportCapacityExceeded("record_too_large")
 
     async def publish(
         self,
@@ -1281,6 +1383,7 @@ class SessionExportCoordinator:
         additional_records=None,
         release_receipt=None,
         expected_old=None,
+        contents=None,
     ):
         await publish_export_mutation(
             self.store,
@@ -1294,6 +1397,7 @@ class SessionExportCoordinator:
             source=source,
             additional_records=additional_records,
             expected_old=expected_old,
+            contents=contents,
         )
 
     async def lookup(
@@ -1302,8 +1406,14 @@ class SessionExportCoordinator:
         *,
         context: SessionExportAccessContext,
         expose: bool = False,
+        finish: bool = False,
         wait_for_settlement: bool = False,
     ):
+        """Read a publication back; never dispatch one.
+
+        ``finish`` also settles its participant admission, as a replayed export does. That
+        can still be open when the publication committed and the rest of its call was lost.
+        """
         self.ready(access="readback")
         request = self.prepare(SessionExportRequest, request)
         context = self.prepare(SessionExportAccessContext, context)
@@ -1357,7 +1467,9 @@ class SessionExportCoordinator:
                     if expose:
                         if record.state == "retired":
                             raise SessionExportUnavailable()
-                        payload = self.output(json.loads(record.payload_json))
+                        payload = self.output(await load_output(self.store, session.id, record))
+                        # Access can expire while stored text is read.
+                        await self.check_current_time(session, authorization)
                         if request.mode == "reviewed_prose":
                             current, release = await self.released_output(
                                 request,
@@ -1371,6 +1483,8 @@ class SessionExportCoordinator:
                                 raise SessionExportConflict()
                             await self.check_current_time(session, authorization, release)
                         return payload
+                    if finish:
+                        await self.finish_admission(session, record, authorization)
                     return ExactMatch[SessionExportReceipt](receipt=record.receipt)
             except BaseException as error:
                 if error is not readback_failure:
@@ -1590,6 +1704,7 @@ class SessionExportCoordinator:
                     },
                 )
                 settlement = SettlementRecord(settlement=receipt)
+                conflict = SessionExportConflict()
                 for _ in range(4):
                     root = await self.root(session)
                     replay = await read_settlement(session, authorization)
@@ -1605,6 +1720,9 @@ class SessionExportCoordinator:
                         replay = await read_settlement(session, authorization)
                         if replay is not None:
                             return replay
+                        if current is not None and current.state == "pending":
+                            # The export's own admission settled meanwhile.
+                            raise SessionExportContended()
                         raise SessionExportConflict()
                     desired = root.model_copy(update={"pending_count": root.pending_count - 1})
                     try:
@@ -1629,7 +1747,8 @@ class SessionExportCoordinator:
                             return replay
                         if not isinstance(error, SessionExportConflict):
                             raise
-                raise SessionExportConflict()
+                        conflict = error
+                raise conflict
 
         return await self.observed(
             operation,

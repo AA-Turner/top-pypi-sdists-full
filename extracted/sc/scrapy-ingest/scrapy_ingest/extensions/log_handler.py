@@ -10,7 +10,16 @@ from datetime import datetime, timezone
 _lock = threading.Lock()
 _early: logging.Handler | None = None
 _buf: list = []
-_skip = ("urllib3.", "requests.", "scrapy_ingest.", "psycopg2.")
+_DEFAULT_LOG_SKIP = (
+    "urllib3.",
+    "requests.",
+    "scrapy_ingest.",
+    "psycopg2.",
+    "opensearch",
+    "opensearchpy.",
+    "elastic_transport.",
+    "elasticsearch.",
+)
 _stdout_wrap = None
 
 
@@ -66,9 +75,11 @@ def _entry(record: logging.LogRecord) -> dict:
     }
 
 
-def _keep(record: logging.LogRecord, min_level=logging.INFO) -> bool:
+def _keep(
+    record: logging.LogRecord, min_level: int, skip: tuple[str, ...]
+) -> bool:
     return record.levelno >= min_level and not any(
-        record.name.startswith(p) for p in _skip
+        record.name.startswith(p) for p in skip
     )
 
 
@@ -85,13 +96,14 @@ class _BufferHandler(logging.Handler):
 class IngestLogHandler(logging.Handler):
     """Writes Scrapy/user log records into the shared DataCollector."""
 
-    def __init__(self, collector, level=logging.INFO):
+    def __init__(self, collector, level=logging.INFO, *, skip=_DEFAULT_LOG_SKIP):
         super().__init__(level)
         self.collector = collector
+        self._skip = skip
         self._busy = False
 
     def emit(self, record):
-        if self._busy or not _keep(record, self.level):
+        if self._busy or not _keep(record, self.level, self._skip):
             return
         self._busy = True
         try:
@@ -115,7 +127,7 @@ def install_early():
             root.setLevel(logging.INFO)
 
 
-def drain_early(collector, min_level=logging.INFO):
+def drain_early(collector, min_level=logging.INFO, *, skip=_DEFAULT_LOG_SKIP):
     """Replay buffered startup logs into the crawl collector."""
     global _early
     with _lock:
@@ -127,7 +139,7 @@ def drain_early(collector, min_level=logging.INFO):
             if handler in root.handlers:
                 root.removeHandler(handler)
     for record in records:
-        if _keep(record, min_level):
+        if _keep(record, min_level, skip):
             collector.add_log(_entry(record))
 
 

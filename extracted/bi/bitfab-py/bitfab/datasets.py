@@ -10,6 +10,7 @@ from typing import Any, Literal, TypedDict
 from urllib.parse import quote, urlencode
 
 from bitfab.http import HttpClient
+from bitfab.traces import TraceAssertionsResult, _from_wire_assertions_read
 
 
 class DatasetGraderRef(TypedDict):
@@ -44,6 +45,12 @@ class SaveDatasetResult(TypedDict):
 class DatasetTraceIds(TypedDict):
     datasetId: str
     traceIds: list[str]
+
+
+class DatasetTraceAssertions(TraceAssertionsResult):
+    """One dataset trace's assertions, shaped like ``traces.get_assertions`` plus the ``traceId`` they belong to."""
+
+    traceId: str
 
 
 class AddDatasetTracesResult(TypedDict):
@@ -281,6 +288,26 @@ class DatasetsClient:
             cursor = page.get("nextCursor")
             if cursor is None:
                 return {"datasetId": page["datasetId"], "traceIds": trace_ids}
+            query["cursor"] = cursor
+
+    def get_assertions(self, dataset_id: str) -> list[DatasetTraceAssertions]:
+        """Every assertion on the dataset's traces, one entry per trace in the
+        order ``list_traces`` returns them, including traces with none.
+
+        Each entry is what ``traces.get_assertions`` returns for that trace,
+        plus its ``traceId``: draft, confirmed, and rejected assertions alike,
+        with or without a category. Reads 100 traces per request and fetches
+        every page automatically."""
+        traces: list[DatasetTraceAssertions] = []
+        query = {"limit": "100"}
+        while True:
+            page = self._http_client.get(
+                f"{_dataset_path(dataset_id, '/assertions')}?{urlencode(query)}"
+            )
+            traces.extend(_from_wire_assertions_read(entry) for entry in page["traces"])
+            cursor = page.get("nextCursor")
+            if cursor is None:
+                return traces
             query["cursor"] = cursor
 
     def add_traces(

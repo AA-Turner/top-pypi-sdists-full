@@ -21,6 +21,7 @@ from tn.spanish.rules.utils import (
     DECIMAL_SEPARATOR,
     DIGIT,
     data_labels,
+    link_round_millions,
     restrict,
     shift_cardinal_gender,
     shift_number_gender,
@@ -85,7 +86,9 @@ class Money(Processor):
         for gender, graph in integers.items():
             integer_v[gender, "one"] = self.verbalize_field("integer_part", one @ graph)
             integer_v[gender, "zero"] = self.verbalize_field("integer_part", zero @ graph)
-            integer_v[gender, "other"] = self.verbalize_field("integer_part", restrict(graph, one | zero))
+            integer_v[gender, "other"] = self.verbalize_field(
+                "integer_part", link_round_millions(restrict(graph, one | zero)),
+            )
         decimal_integers = {"masc": decimal.integer_graph, "fem": shift_cardinal_gender(decimal.integer_graph)}
         decimal_fractions = {"masc": decimal.fractional_graph, "fem": shift_number_gender(decimal.fractional_graph)}
         decimal_v = {}
@@ -113,6 +116,8 @@ class Money(Processor):
         if not deterministic:
             conjunction |= pynutil.add_weight(pynutil.insert(pynini.union("con ", "y ")), 0.001)
 
+        zero_cents_v = self.verbalize_field("fractional_part", pynutil.delete(pynini.union("0", "00")), leading_space=True)
+
         def currency_v(symbol, name):
             return self.verbalize_field("currency", pynini.cross(symbol, name), leading_space=True)
 
@@ -137,7 +142,9 @@ class Money(Processor):
                     singular, plural = currencies[symbol]["major"]
                     name = singular if number == "one" else plural
                     tail = insert_space + currency_v(symbol, name)
-                    if number != "zero":
+                    if number == "zero":
+                        tail += pynini.closure(zero_cents_v, 0, 1)
+                    else:
                         # "cinco dólares cincuenta centavos" or "cinco dólares cincuenta".
                         cents_v = pynutil.add_weight(
                             self.verbalize_field("fractional_part", bare_cents[gender], leading_space=True), 0.0001,
@@ -145,7 +152,7 @@ class Money(Processor):
                         minor = minor_v(symbol)
                         if minor is not None:
                             cents_v |= minor
-                        tail += pynini.closure(insert_space + conjunction + cents_v, 0, 1)
+                        tail += pynini.closure(insert_space + conjunction + cents_v | zero_cents_v, 0, 1)
                     tails.append(tail)
                 branches.append(integer_v[gender, number] + pynini.union(*tails))
 

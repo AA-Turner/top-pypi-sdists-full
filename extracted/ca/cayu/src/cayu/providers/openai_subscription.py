@@ -48,6 +48,7 @@ from cayu.providers._http import (
     credential_safe_post_completion_failure,
     credential_safe_provider_exception,
     credential_sanitization_values,
+    safe_overflow_transport_fields,
     safe_provider_exception_type_name,
     sanitize_provider_cancellation,
     validate_base_url,
@@ -716,6 +717,11 @@ class OpenAISubscriptionProvider(ModelProvider):
             endpoint_supported=self.hosted_web_search_supported,
             model_catalog=self.model_catalog,
         )
+        if any(tool.billed_search_ceiling is not None for tool in hosted_tools):
+            raise HostedToolCapabilityError(
+                "The OpenAI subscription backend has no established limit on web searches; "
+                "leave out OpenAIWebSearch max_uses."
+            )
 
     def request_footprint_options(self, request: ModelRequest) -> dict[str, Any]:
         # The request-aware options include the tool_choice the payload sends,
@@ -1305,7 +1311,6 @@ def _safe_subscription_context_overflow(
     extra_header_values: tuple[str, ...] = (),
 ) -> ModelContextOverflowError:
     message = "OpenAI subscription context window exceeded."
-    del credentials, extra_header_values
     return ModelContextOverflowError(
         message,
         provider=provider_name,
@@ -1319,6 +1324,13 @@ def _safe_subscription_context_overflow(
             field_name="error_code",
         ),
         request_id=None,
+    )._with_transport_fields(
+        safe_overflow_transport_fields(
+            exc,
+            credential_sanitization_values(
+                *_subscription_credential_values(credentials), *extra_header_values
+            ),
+        )
     )
 
 

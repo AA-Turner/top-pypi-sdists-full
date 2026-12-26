@@ -117,6 +117,12 @@ class PendingAction(BaseModel):
         "empty): the rest is on its screen. None is recommended then, and approve without an option is refused (409). "
         "null: not known to, or from a node older than this field",
     )
+    can_deny: bool | None = Field(
+        default=None,
+        description="false: no key muxtower could send says no to it (deny sends nothing): offer no Deny; one of its "
+        "`options` may be a no, else it is told so in its terminal. null: deny answers it, or not known, or from a "
+        "node older than this field",
+    )
     request_id: str | None = Field(
         default=None,
         description="the id of this request, where it has one (a linked server's own, or one made of a "
@@ -311,6 +317,11 @@ class HeldInputKind(StrEnum):
     FIRST = "first"
 
 
+class HeldPictureTrouble(StrEnum):
+    MISSING = "missing"
+    UNREADABLE = "unreadable"
+
+
 class HeldInputView(BaseModel):
     id: str
     delivery: HeldInputDelivery
@@ -330,6 +341,12 @@ class HeldInputView(BaseModel):
         description="its first line, cut short; null: no words in it (pictures), held through a login (it may be a "
         "code), or from a node older than this field",
     )
+    picture_trouble: HeldPictureTrouble | None = Field(
+        default=None,
+        description="why it cannot go: `missing`: a picture of it is no longer on its machine, or is damaged (cancel "
+        "it and send it again); `unreadable`: one cannot be read now, for a minute already (tried again by itself). "
+        "It never goes without its pictures",
+    )
 
 
 class UnansweredPrompt(BaseModel):
@@ -341,11 +358,16 @@ class UnansweredPrompt(BaseModel):
 
 
 class UnsentInput(BaseModel):
-    """The owner's message typed into its agent's input box, still there after its Enter and one more
-    (`terminal/submit.py`): typed but not sent. POST …/unsent/{id}/send presses Enter alone; DELETE lets it be."""
+    """A message awaiting the owner's decision. POST …/unsent/{id}/send acts on it and DELETE dismisses it."""
 
     id: str
     at: datetime
+    linked_retry: bool | None = Field(
+        default=None,
+        description="True when a linked send may have arrived and retrying sends the whole message again. "
+        "False when the message remains in the terminal input box and Send presses Enter alone. "
+        "Older daemons omit this distinction.",
+    )
 
 
 class Session(BaseModel):
@@ -431,8 +453,7 @@ class Session(BaseModel):
     )
     unsent: UnsentInput | None = Field(
         default=None,
-        description="the owner's last message sits in its agent's input box, typed but not sent (its Enter was not "
-        "taken, nor one more); gone once the box changes",
+        description="a message left in the terminal input box or a linked message whose delivery is uncertain",
     )
     unanswered: UnansweredPrompt | None = Field(
         default=None, description="its last turn ended with no reply to the owner's last message: that message"

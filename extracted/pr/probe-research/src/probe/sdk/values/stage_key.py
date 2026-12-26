@@ -88,7 +88,7 @@ def warn_if_stage_not_applied(stage: str | None, row: Mapping[str, Any] | None) 
 
 
 _WARNED: set[str] = set()
-_WARNED_LOCK = threading.Lock()
+_WARNED_LOCK = threading.RLock()
 
 
 def warn_stage_once(kind: str, message: str) -> None:

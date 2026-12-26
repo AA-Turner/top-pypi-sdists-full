@@ -50,6 +50,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
 
+from agntspace.agent_runs import job_code
 from agntspace.agent_runs.ci_store import RETENTION_DAYS
 from agntspace.agent_runs.continuous import ContinuousLearning
 from agntspace.agent_runs.github_app import FEATURES, AppError, GitHubApp
@@ -75,6 +76,7 @@ from agntspace.agent_runs.repeats import (
     summary_jobs_of,
 )
 from agntspace.agent_runs.repeats import for_page as repeats_for_page
+from agntspace.infra.pii_redaction import redact
 from agntspace.integrations.gh_cli import find_gh
 
 log = logging.getLogger(__name__)
@@ -89,6 +91,10 @@ TODAY_EVERY_S = 60
 TODAY_LOOKBACK_H = 24
 TODAY_MAX_PAGES = 8
 LOCAL_EVERY_S = 5
+# One job's running code is read at most this often, however many pages show it.
+CODE_EVERY_S = 4
+# How long an answer waits for the runner's log before it is sent without it.
+LOG_WAIT_S = 1.5
 # arch:deterministic — a WSL distribution's good read is kept on automation.db when its runners change, and
 # otherwise refreshed this often (s), so "last read" after a restart is at most this old without a write per poll
 LOCAL_READ_REFRESH_S = 900
@@ -1225,6 +1231,11 @@ class CiSource:
         # current, instead of dropping the runners and the repositories they serve.
         self._local_at: str | None = None
         self._wsl_last: dict[str, dict] = {}
+        # Running code (job_code.py): the last answer per job, and workflow files by commit, which never change.
+        self._code: dict[tuple[str, int], tuple[float, dict]] = {}
+        self._workflow_text: OrderedDict[tuple[str, str, str], str] = OrderedDict()
+        self._code_lock = asyncio.Lock()
+        self._log_reads: dict[tuple[str, int], asyncio.Task] = {}
         # Those reads are also kept on automation.db (ci_store.ci_local_reads) and restored once, so a
         # restart while wsl.exe is hung still has them. distribution -> (runner signature, time it was kept)
         self._wsl_restored = False
@@ -2887,6 +2898,145 @@ class CiSource:
             "rate": self.rate,
             "stretched": self._stretch() > 1,
         }
+
+    # ── the code a running job executes ──
+
+    def running_jobs(self, which: str, repo: str = "") -> list[tuple[str, dict, dict]]:
+        """``(repository, run, job)`` for each running job with this GitHub job id, runner name or job name."""
+        want = which.strip().lower()
+        rows = [
+            (st["repo"], run, job)
+            for st in self.snapshot()["repos"] if not repo or st["repo"].lower() == repo.strip().lower()
+            for run in st["live"] for job in run.get("jobs") or [] if job.get("status") == "in_progress"
+        ]
+        for key in ("id", "runner", "name"):
+            hits = [r for r in rows if want and str(r[2].get(key) or "").lower() == want]
+            if hits:
+                return hits
+        return []
+
+    async def running_code(self, repo: str, run: dict, job: dict) -> dict:
+        """What this job executes now: its step, that step's code, and the runner's log where one can be read.
+
+        A part that is missing says why (``code_missing``, ``log_missing``); nothing
+        stands in for it. Answers are kept for a few seconds, so several open pages
+        ask GitHub and the runner once.
+        """
+        key = (repo, int(job["id"]))
+        async with self._code_lock:
+            now = time.monotonic()
+            self._code = {k: v for k, v in self._code.items() if now - v[0] < CODE_EVERY_S}
+            if key not in self._code:
+                self._code[key] = (now, await self._read_code(repo, run, job))
+            return copy.deepcopy(self._code[key][1])
+
+    async def _read_code(self, repo: str, run: dict, job: dict) -> dict:
+        out: dict[str, Any] = {
+            "repo": repo, "run_id": run["id"], "job_id": job["id"], "job": job.get("name"), "url": job.get("url"),
+            "status": job.get("status"), "conclusion": job.get("conclusion"), "runner": job.get("runner"),
+            "started": job.get("started"), "steps": [], "step": None,
+            "code": None, "code_missing": None, "log": None, "log_missing": None,
+        }
+        # A busy computer can take many seconds to answer for its log. The code does not wait for
+        # it: the read goes on, the answer says so, and a later ask picks the lines up.
+        key = (repo, int(job["id"]))
+        self._log_reads = {k: t for k, t in self._log_reads.items() if k == key or not t.done()}
+        asked = time.monotonic()
+        log_read = self._log_reads.get(key)
+        if log_read is None:
+            log_read = self._log_reads[key] = asyncio.create_task(self._read_job_log(job))
+        try:
+            # This one job: a run's whole list can hold a hundred, and takes seconds.
+            fresh = await self._fetch(f"repos/{repo}/actions/jobs/{job['id']}") or {}
+            out["status"] = fresh.get("status") or out["status"]
+            out["conclusion"] = fresh.get("conclusion")
+            out["steps"] = [
+                {"number": s.get("number"), "name": s.get("name"), "status": s.get("status"),
+                 "conclusion": s.get("conclusion"), "started": s.get("started_at")}
+                for s in fresh.get("steps") or []
+            ]
+            step, nth = job_code.current_step(out["steps"])
+            out["step"] = step
+            if step is None:
+                out["code_missing"] = {"reason": "no_step"}
+            else:
+                out["code"] = await self._step_code(repo, run, str(job.get("name") or ""), str(step.get("name") or ""), nth)
+                if out["code"] is None:
+                    # "Set up job", "Post …": the runner's own work, or a name the file does not hold once.
+                    out["code_missing"] = {"reason": "not_in_file"}
+        except GitHubError as exc:
+            out["code_missing"] = {"reason": f"ci_github:{exc.code}", "message": str(exc)}
+        await asyncio.wait({log_read}, timeout=max(0.0, LOG_WAIT_S - (time.monotonic() - asked)))
+        if log_read.done():
+            del self._log_reads[key]
+            out["log"], out["log_missing"] = log_read.result()
+        else:
+            out["log_missing"] = {"reason": "reading"}
+        return out
+
+    async def _step_code(self, repo: str, run: dict, job: str, step: str, nth: int) -> dict | None:
+        """The step's code in the workflow file at the run's commit; follows one of the repository's own reusable workflows."""
+        import yaml  # noqa: PLC0415
+
+        workflows = self._repo_state(repo).get("workflows") or []
+        path = next((str(w.get("path") or "") for w in workflows if w.get("id") == run.get("workflow_id")), "")
+        sha = str(run.get("head_sha") or "")
+        for _ in range(3):  # arch:deterministic — GitHub nests reusable workflows; a file may name itself
+            if not sha or not re.fullmatch(r"\.github/workflows/[^/?#]+\.ya?ml", path):
+                return None  # dynamic workflows (Dependabot, Pages) have no file
+            try:
+                text = await self._workflow_at(repo, path, sha)
+                found = job_code.find_job(text, job)
+                if found is None:
+                    return None
+                if "uses" not in found:
+                    code = job_code.find_step(text, found["steps"], step, nth)
+                    if code is None:
+                        return None
+                    end = code["line"] + code["text"].count("\n")
+                    return {**code, "text": redact(code["text"]), "path": path, "sha": sha,
+                            "url": f"https://github.com/{repo}/blob/{sha}/{path}#L{code['line']}-L{end}"}
+            except (yaml.YAMLError, binascii.Error, ValueError):
+                return None
+            path, job = found["uses"].removeprefix("./"), found["job"]
+        return None
+
+    async def _workflow_at(self, repo: str, path: str, sha: str) -> str:
+        key = (repo, path, sha)
+        if key not in self._workflow_text:
+            data = await self._fetch(f"repos/{repo}/contents/{path}?ref={sha}")
+            self._workflow_text[key] = base64.b64decode(str((data or {}).get("content") or "")).decode("utf-8", "replace")
+            while len(self._workflow_text) > 32:
+                self._workflow_text.popitem(last=False)
+        self._workflow_text.move_to_end(key)
+        return self._workflow_text[key]
+
+    async def _read_job_log(self, job: dict) -> tuple[dict | None, dict | None]:
+        """``(log, why not)`` for a job on one of this computer's WSL runners."""
+        slot = next((s for s in (self.local or {}).get("slots") or [] if s.get("name") and s["name"] == job.get("runner")), None)
+        if slot is None:
+            return None, {"reason": "cloud" if job.get("location") == "cloud" else "other_machine"}
+        distro, unit = str(slot.get("distro") or ""), str(slot.get("unit") or "")
+        if not distro or not valid_distro(distro) or not job_code.UNIT.match(unit):
+            return None, {"reason": "not_readable"}
+        try:
+            since = int(datetime.fromisoformat(str(job.get("started")).replace("Z", "+00:00")).timestamp())
+        except ValueError:
+            return None, {"reason": "not_written"}
+        try:
+            code, text, err = await _run(
+                ["wsl", "-d", distro, "--", "python3", "-I", "-", unit, str(since)], stdin=job_code.LOG_SCRIPT, timeout=20,
+            )
+        except OSError as exc:  # WSL itself is gone
+            return None, {"reason": "ci_local:no_output", "message": str(exc)[:300]}
+        if "##READ" not in text:
+            reason = "timeout" if code == _TIMED_OUT else "no_output"
+            return None, {"reason": f"ci_local:{reason}", "message": err.strip()[:300]}
+        page = job_code.split_read(text)
+        if page is None:
+            return None, {"reason": "not_written"}
+        log = job_code.parse_log(redact(page[1]))
+        return {**log, "written": datetime.fromtimestamp(page[0], UTC).isoformat()}, None
 
     def summary(self) -> dict:
         """Compact counts for the ``agent_runs_summary`` agent tool."""

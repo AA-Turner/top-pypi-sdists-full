@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.16)
-project(doppler VERSION 0.93.0 LANGUAGES C)
+project(doppler VERSION 0.94.0 LANGUAGES C)
 
 set(CMAKE_C_STANDARD 99)
 set(CMAKE_C_STANDARD_REQUIRED ON)
@@ -772,6 +772,8 @@ target_sources(doppler_lib_static PRIVATE $<TARGET_OBJECTS:frame_meter_core>)
 add_subdirectory(native/src/ber_meter)
 target_sources(doppler_lib PRIVATE $<TARGET_OBJECTS:ber_core>)
 target_sources(doppler_lib_static PRIVATE $<TARGET_OBJECTS:ber_core>)
+target_sources(doppler_lib PRIVATE $<TARGET_OBJECTS:snr_core>)
+target_sources(doppler_lib_static PRIVATE $<TARGET_OBJECTS:snr_core>)
 target_sources(doppler_lib PRIVATE $<TARGET_OBJECTS:ber_meter_core>)
 target_sources(doppler_lib_static PRIVATE $<TARGET_OBJECTS:ber_meter_core>)
 add_subdirectory(native/src/acc_q8)
@@ -872,8 +874,6 @@ add_subdirectory(native/src/source)
 target_sources(doppler_lib PRIVATE $<TARGET_OBJECTS:source_core>)
 target_sources(doppler_lib_static PRIVATE $<TARGET_OBJECTS:source_core>)
 add_subdirectory(native/src/snr)
-target_sources(doppler_lib PRIVATE $<TARGET_OBJECTS:snr_core>)
-target_sources(doppler_lib_static PRIVATE $<TARGET_OBJECTS:snr_core>)
 add_subdirectory(native/src/sample_clock)
 add_subdirectory(native/src/resample)
 add_subdirectory(native/src/ofdm)
@@ -982,7 +982,7 @@ target_sources(doppler_lib_static PRIVATE $<TARGET_OBJECTS:conv_core>)
 # rs_core, the outer code, on the same argument as conv_core: native/inc/doppler/rs
 # is an installed header whose every function is out-of-line, and `ccsds_tm`
 # holds only the CCSDS configuration of it -- so without this line
-# ccsds_tm_rs_* resolve inside the archive and the field operations do not.
+# dp_ccsds_tm_rs_* resolve inside the archive and the field operations do not.
 target_sources(doppler_lib PRIVATE $<TARGET_OBJECTS:rs_core>)
 target_sources(doppler_lib_static PRIVATE $<TARGET_OBJECTS:rs_core>)
 
@@ -1003,7 +1003,7 @@ target_include_directories(test_tlm_bound_real
                            PRIVATE ${CMAKE_SOURCE_DIR}/native/inc)
 add_test(NAME test_tlm_bound_real COMMAND test_tlm_bound_real)
 
-# The detection module's free functions (marcum_q, det_* sizing) live in
+# The detection module's free functions (marcum_q, dp_det_* sizing) live in
 # module-level TUs, so jm emits no C test target for them — register the
 # module-level test here (per-object tests are jm-generated in their own
 # component CMakeLists).
@@ -1039,7 +1039,7 @@ add_test(NAME test_util_core COMMAND test_util_core)
 
 # mpsk is function-only in the same sense: the constellation map/demap pair
 # and the differential variants are module-level TUs, and the decision rule
-# itself (mpsk_slice, mpsk_phi0, the Gray helpers) is inline in the header
+# itself (dp_mpsk_slice, dp_mpsk_phi0, the Gray helpers) is inline in the header
 # with no TU at all. jm emits no C test target, so it is registered here.
 # Links mpsk_core for the out-of-line array functions; the slicer assertions
 # compile the header copy, which is what mpsk_receiver and mpsk_rx_loops.h
@@ -1323,6 +1323,16 @@ target_include_directories(test_dp_edge PRIVATE ${CMAKE_SOURCE_DIR}/native/inc
                                                 ${CMAKE_SOURCE_DIR}/native/tests)
 add_test(NAME test_dp_edge COMMAND test_dp_edge)
 
+# native/tests/dp_pass_test.h's satellite pass: its closed forms, the turning
+# Earth and the limits, each against an independent form.
+add_executable(test_dp_pass native/tests/test_dp_pass.c)
+target_link_libraries(test_dp_pass PRIVATE doppler_lib_static
+                                           ${DP_MATH_LIBRARY})
+target_include_directories(test_dp_pass PRIVATE ${CMAKE_SOURCE_DIR}/native/inc
+                                                ${CMAKE_SOURCE_DIR}/native/tests)
+target_compile_options(test_dp_pass PRIVATE -O2)
+add_test(NAME test_dp_pass COMMAND test_dp_pass)
+
 # native/tests/dp_s415_test.h's realistic draw at the 415.1-B-1 point
 # (#3359): one test per claim the draw decides, over the scene above.
 add_executable(test_dp_s415_draw native/tests/test_dp_s415_draw.c)
@@ -1471,7 +1481,7 @@ add_test(NAME test_dp_tx COMMAND test_dp_tx)
 # the real receiver's every-M loop until 2026-07-27 -- which a fully scattered 8PSK
 # stream passes.
 add_executable(test_dp_sym native/tests/test_dp_sym.c)
-target_link_libraries(test_dp_sym PRIVATE ber_core snr_core mpsk_core ${DP_MATH_LIBRARY})
+target_link_libraries(test_dp_sym PRIVATE ber_core detection_core snr_core mpsk_core ${DP_MATH_LIBRARY})
 target_include_directories(test_dp_sym
                            PRIVATE ${CMAKE_SOURCE_DIR}/native/inc
                                    ${CMAKE_SOURCE_DIR}/native/tests)
@@ -1561,7 +1571,7 @@ target_include_directories(test_dp_thread
 add_test(NAME test_dp_thread COMMAND test_dp_thread)
 
 # native/inc/doppler/dp_interleave.h is the block-interleaving permutation, shared by
-# the WFM_STAGE_INTERLEAVE frame-stage kernel and the Interleaver object --
+# the DP_WFM_STAGE_INTERLEAVE frame-stage kernel and the Interleaver object --
 # header-only for the reason dp_crc16.h gives, so neither grows a link-line
 # dependency for arithmetic. Owned by no object, so registered here. Links
 # nothing.
@@ -1879,6 +1889,9 @@ endif()
 install(DIRECTORY ${CMAKE_SOURCE_DIR}/native/inc/doppler/
     DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/doppler
     FILES_MATCHING PATTERN "*.h"
+    # An object's internals, for the library's own sources and tests: no
+    # installed header includes one (`make installed-headers-check`).
+    PATTERN "*_private.h" EXCLUDE
     PATTERN "pyex_common.h" EXCLUDE)
 # The configured version header, which declares dp_doppler_version(). It was
 # generated into the build tree and installed nowhere, so the function was

@@ -26,9 +26,11 @@ from tplinkrouterc6u import (
     BlockedDevice,
     DeviceIsolationStatus,
     IsolatedDevice,
+    ParentalControlProfile,
+    ParentalControlDevice,
     RouterPortStatus,
 )
-from tplinkrouterc6u.common.exception import ClientError
+from tplinkrouterc6u.common.exception import ClientError, SessionExpired
 
 
 class TestTPLinkClient(TestCase):
@@ -383,7 +385,7 @@ class TestTPLinkClient(TestCase):
         self.assertEqual(status.devices[4].packets_sent, 134815)
         self.assertEqual(status.devices[4].packets_received, 2953078)
         self.assertEqual(status.devices[4].active, True)
-        self.assertTrue(client._easymesh)  # get_status no longer probes EasyMesh
+        self.assertIsNone(client._easymesh)  # get_status no longer probes EasyMesh
         for device in status.devices:
             self.assertIsNone(device.ap_name)
 
@@ -505,7 +507,7 @@ class TestTPLinkClient(TestCase):
         self.assertEqual(status.devices[3].hostname, '')
         self.assertEqual(status.devices[3].packets_sent, None)
         self.assertEqual(status.devices[3].packets_received, None)
-        self.assertTrue(client._easymesh)  # get_status no longer probes EasyMesh
+        self.assertIsNone(client._easymesh)  # get_status no longer probes EasyMesh
         for device in status.devices:
             self.assertIsNone(device.ap_name)
 
@@ -713,7 +715,7 @@ class TestTPLinkClient(TestCase):
         self.assertEqual(status.devices[6].hostname, '')
         self.assertEqual(status.devices[6].packets_sent, 134815)
         self.assertEqual(status.devices[6].packets_received, 2953078)
-        self.assertTrue(client._easymesh)  # get_status no longer probes EasyMesh
+        self.assertIsNone(client._easymesh)  # get_status no longer probes EasyMesh
         for device in status.devices:
             self.assertIsNone(device.ap_name)
 
@@ -811,7 +813,7 @@ class TestTPLinkClient(TestCase):
         self.assertEqual(sixg.type, Connection.HOST_6G)
         self.assertEqual(sixg.type.get_band(), '6G')
 
-        self.assertTrue(client._easymesh)  # get_status no longer probes EasyMesh
+        self.assertIsNone(client._easymesh)  # get_status no longer probes EasyMesh
 
     def test_get_status_skips_mlo_secondary_link_in_statistics(self) -> None:
         """BE450: statistics rows for MLO radio links use a rotating LAA MAC (HA #416)."""
@@ -1038,7 +1040,7 @@ class TestTPLinkClient(TestCase):
         self.assertEqual(device.online_time, 34990.64)
         self.assertEqual(device.traffic_usage, 19594852347)
         self.assertEqual(device.signal, -60)
-        self.assertTrue(client._easymesh)  # get_status no longer probes EasyMesh
+        self.assertIsNone(client._easymesh)  # get_status no longer probes EasyMesh
         self.assertIsNone(device.ap_name)
 
     def test_get_status_with_game_accelerator_alt_keys(self) -> None:
@@ -1109,7 +1111,7 @@ class TestTPLinkClient(TestCase):
         self.assertTrue(device.active)
         self.assertEqual(device.traffic_usage, 987654321)
         self.assertEqual(device.signal, -55)
-        self.assertTrue(client._easymesh)  # get_status no longer probes EasyMesh
+        self.assertIsNone(client._easymesh)  # get_status no longer probes EasyMesh
         self.assertIsNone(device.ap_name)
 
     def test_get_status_primary_list_inactive_when_smart_network_online_time_zero(self) -> None:
@@ -1208,10 +1210,10 @@ class TestTPLinkClient(TestCase):
                 raise ClientException('unexpected path: {}'.format(path))
 
         client = TPLinkRouterTest('', '')
-        self.assertTrue(client._easymesh)
+        self.assertIsNone(client._easymesh)
         status = client.get_status()
 
-        self.assertTrue(client._easymesh)
+        self.assertIsNone(client._easymesh)
         self.assertFalse(any('easymesh_network' in path for path in requested))
         self.assertEqual(len(status.devices), 1)
         self.assertIsNone(status.devices[0].ap_name)
@@ -1521,7 +1523,7 @@ class TestTPLinkClient(TestCase):
 
         self.assertEqual(client.get_mesh_nodes(), [])
         self.assertTrue(client._easymesh)
-        self.assertTrue(client._onemesh)
+        self.assertIsNone(client._onemesh)
         self.assertEqual(calls, [easymesh_device_list_path])
         # Empty EasyMesh must not fall through to OneMesh on later polls either
         self.assertEqual(client.get_mesh_nodes(), [])
@@ -1881,7 +1883,7 @@ class TestTPLinkClient(TestCase):
         self.assertEqual(status.mem_usage, 0.47)
         self.assertEqual(status.cpu_usage, 0.25)
         self.assertEqual(len(status.devices), 0)
-        self.assertTrue(client._easymesh)  # get_status no longer probes EasyMesh
+        self.assertIsNone(client._easymesh)  # get_status no longer probes EasyMesh
 
     def test_set_wifi(self) -> None:
         check_url = ''
@@ -1995,7 +1997,6 @@ class TestTPLinkClient(TestCase):
         client, calls = self._reservation_router([])
         result = client.add_ipv4_reservation('02:00:00:00:00:16', '10.0.0.116', 'auto')
         self.assertIsNone(result)
-        # load (pre-check) -> insert -> load (verify)
         self.assertEqual(len(calls), 3)
         check_url, check_data = calls[1]
         self.assertEqual(check_url, 'admin/dhcps?form=reservation')
@@ -2057,7 +2058,6 @@ class TestTPLinkClient(TestCase):
         ])
         result = client.update_ipv4_reservation('2e:6b:b3:ec:42:40', macaddr='aa:60:27:17:8d:45')
 
-        # load -> update -> load (verify)
         self.assertEqual(len(calls), 3)
         path, data = calls[1]
         self.assertEqual(path, 'admin/dhcps?form=reservation')
@@ -2093,7 +2093,6 @@ class TestTPLinkClient(TestCase):
         client, _ = self._reservation_router(rows)
         with self.assertRaises(ClientException):
             client.update_ipv4_reservation('00:11:22:33:44:55', ipaddr='10.0.0.1')
-        # MAC or IP already used by another row
         with self.assertRaises(ClientException):
             client.update_ipv4_reservation('02-00-00-00-00-16', macaddr='02-00-00-00-00-17')
         with self.assertRaises(ClientException):
@@ -2121,7 +2120,6 @@ class TestTPLinkClient(TestCase):
         ])
         client.delete_ipv4_reservation('AA-BB-CC-DD-EE-FF')
 
-        # load -> remove -> load (verify)
         self.assertEqual(len(calls), 3)
         load_path, load_data = calls[0]
         self.assertIn('form=reservation', load_path)
@@ -2303,7 +2301,7 @@ class TestTPLinkClient(TestCase):
         client, calls, state = self._access_control_router([])
         client.block_device('02:00:00:00:00:01', 'pr-test')
 
-        # load (pre-check) -> insert -> load (verify); never the enable or mode forms.
+        # block_device must not flip Access Control enable/mode.
         self.assertEqual([path for path, _ in calls], ['admin/access_control?form=black_list'] * 3)
         body = dict(parse_qsl(calls[1][1]))
         self.assertEqual(body['operation'], 'insert')
@@ -2360,7 +2358,7 @@ class TestTPLinkClient(TestCase):
         ])
         client.unblock_device('02:00:00:00:00:01')
 
-        # load -> remove -> load (verify); never the enable or mode forms.
+        # unblock_device must not flip Access Control enable/mode.
         self.assertEqual([path for path, _ in calls], ['admin/access_control?form=black_list'] * 3)
         body = dict(parse_qsl(calls[1][1]))
         self.assertEqual(body['operation'], 'remove')
@@ -2490,6 +2488,182 @@ class TestTPLinkClient(TestCase):
         with self.assertRaises(ClientException) as ctx:
             client.set_device_isolation(True)
         self.assertIn('did not store', str(ctx.exception))
+
+    PC_LIST_PATH = 'admin/smart_network?form=patrol_owner_list'
+    PC_BLOCK_PATH = 'admin/smart_network?form=patrol_owner_block'
+    # Archer C6 v2.0 fw 1.3.7: owner_id and minutes as strings, flags as JSON bools.
+    PC_PROFILE_ROW = {
+        'workday_bed_time_begin': '0',
+        'weekend_daily_time': '120',
+        'client_list': [
+            {'mac': '02-00-00-00-00-01', 'name': 'Hue', 'device_id': '020000000001',
+             'owner_id': '0', 'client_type': 'other'},
+            {'mac': '02-00-00-00-00-02', 'name': 'Phone', 'device_id': '020000000002',
+             'owner_id': '0', 'client_type': 'phone'},
+        ],
+        'enable_workday_bed_time': False,
+        'workday_daily_time': '90',
+        'workday_bed_time_end': '720',
+        'website_list': {},
+        'weekend_bed_time_begin': '0',
+        'internet_blocked': True,
+        'weekend_bed_time_end': '720',
+        'name': 'Kids',
+        'enable_weekend_bed_time': False,
+        'enable_weekend_time_limit': True,
+        'enable_workday_time_limit': False,
+        'owner_id': '0',
+        'key': '0',
+    }
+
+    def _parental_router(self, rows: list | dict | None = None, drop_writes: bool = False,
+                         list_error: str | None = None, write_exc: Exception | None = None):
+        """Return (client, calls, table) for admin/smart_network patrol forms."""
+        calls = []
+        table = rows if isinstance(rows, dict) else [
+            dict(r) for r in (rows if rows is not None else [self.PC_PROFILE_ROW])]
+        router_class = self.router_class
+        list_path = self.PC_LIST_PATH
+        block_path = self.PC_BLOCK_PATH
+
+        class TPLinkRouterTest(router_class):
+            def request(self, path: str, data: str,
+                        ignore_response: bool = False, ignore_errors: bool = False) -> dict | list | None:
+                calls.append((path, data))
+                body = dict(parse_qsl(data))
+                op = body.get('operation')
+                if path == list_path:
+                    if list_error is not None:
+                        # What plain request() raises for an error envelope.
+                        raise ClientError('Response with error; errorcode {}'.format(list_error))
+                    if op != 'load':
+                        raise AssertionError('unexpected list operation {}'.format(op))
+                    return table if isinstance(table, dict) else [dict(r) for r in table]
+                if path == block_path and op == 'write':
+                    if not drop_writes:
+                        for row in table:
+                            if row['owner_id'] == body['owner_id']:
+                                row['internet_blocked'] = body['internet_blocked'] == 'true'
+                    if write_exc is not None:
+                        raise write_exc
+                    return {}
+                raise AssertionError('unexpected request {} {}'.format(path, data))
+
+        return TPLinkRouterTest('', ''), calls, table
+
+    def test_get_parental_controls(self) -> None:
+        client, calls, _ = self._parental_router()
+        profiles = client.get_parental_controls()
+        self.assertEqual(calls, [(self.PC_LIST_PATH, 'operation=load')])
+        self.assertNotIn('operation=', self.PC_LIST_PATH)
+        self.assertEqual(len(profiles), 1)
+        profile = profiles[0]
+        self.assertIsInstance(profile, ParentalControlProfile)
+        self.assertEqual(profile.owner_id, '0')
+        self.assertEqual(profile.name, 'Kids')
+        self.assertIs(profile.internet_blocked, True)
+        self.assertEqual([d.macaddr for d in profile.devices], ['02-00-00-00-00-01', '02-00-00-00-00-02'])
+        self.assertIsInstance(profile.devices[0], ParentalControlDevice)
+        self.assertEqual(profile.devices[1].hostname, 'Phone')
+        self.assertEqual(profile.devices[1].client_type, 'phone')
+        self.assertIs(profile.workday_time_limit_enable, False)
+        self.assertEqual(profile.workday_daily_time, 90)
+        self.assertIs(profile.weekend_time_limit_enable, True)
+        self.assertEqual(profile.weekend_daily_time, 120)
+        self.assertIs(profile.workday_bed_time_enable, False)
+        self.assertEqual(profile.workday_bed_time_begin, 0)
+        self.assertEqual(profile.workday_bed_time_end, 720)
+        self.assertIs(profile.weekend_bed_time_enable, False)
+        self.assertEqual(profile.weekend_bed_time_begin, 0)
+        self.assertEqual(profile.weekend_bed_time_end, 720)
+
+    def test_get_parental_controls_optional_fields(self) -> None:
+        client, _, _ = self._parental_router(rows=[{'owner_id': 3, 'name': 'Bare'}])
+        profile = client.get_parental_controls()[0]
+        self.assertEqual(profile.owner_id, '3')
+        self.assertIsNone(profile.internet_blocked)
+        self.assertEqual(profile.devices, [])
+        self.assertIsNone(profile.workday_daily_time)
+        self.assertIsNone(profile.weekend_bed_time_enable)
+
+    def test_get_parental_controls_ax_hour_masks_leave_bedtime_none(self) -> None:
+        # Archer AX patrol_owner_list stores Allowed Time as mon_time…sun_time, not C6 bedtime minutes.
+        row = {
+            'owner_id': '0', 'name': 'Tablet', 'internet_blocked': False,
+            'enable_workday_time_limit': True, 'workday_daily_time': '120',
+            'mon_time': [1] * 24, 'sun_time': [0] * 24,
+        }
+        client, _, _ = self._parental_router(rows=[row])
+        profile = client.get_parental_controls()[0]
+        self.assertIs(profile.workday_time_limit_enable, True)
+        self.assertEqual(profile.workday_daily_time, 120)
+        self.assertIsNone(profile.workday_bed_time_enable)
+        self.assertIsNone(profile.workday_bed_time_begin)
+        self.assertIsNone(profile.weekend_bed_time_enable)
+
+    def test_get_parental_controls_empty(self) -> None:
+        client, _, _ = self._parental_router(rows={})
+        self.assertEqual(client.get_parental_controls(), [])
+
+    def test_get_parental_controls_skips_empty_mac(self) -> None:
+        row = dict(self.PC_PROFILE_ROW, client_list=[{'mac': '', 'name': 'x'}, {'name': 'no mac'}])
+        client, _, _ = self._parental_router(rows=[row])
+        self.assertEqual(client.get_parental_controls()[0].devices, [])
+
+    def test_get_parental_controls_without_owner_id(self) -> None:
+        client, _, _ = self._parental_router(rows=[{'name': 'Broken'}])
+        with self.assertRaises(ClientError):
+            client.get_parental_controls()
+
+    def test_get_parental_controls_error(self) -> None:
+        client, _, _ = self._parental_router(list_error='no such callback')
+        with self.assertRaises(ClientError) as ctx:
+            client.get_parental_controls()
+        self.assertIn('no such callback', str(ctx.exception))
+
+    def test_set_parental_control_internet_blocked(self) -> None:
+        client, calls, table = self._parental_router()
+        client.set_parental_control_internet_blocked('0', False)
+        self.assertEqual(calls, [
+            (self.PC_LIST_PATH, 'operation=load'),
+            (self.PC_BLOCK_PATH, 'operation=write&owner_id=0&internet_blocked=false'),
+            (self.PC_LIST_PATH, 'operation=load'),
+        ])
+        self.assertIs(table[0]['internet_blocked'], False)
+
+        calls.clear()
+        client.set_parental_control_internet_blocked(0, True)
+        self.assertEqual(calls[1], (self.PC_BLOCK_PATH, 'operation=write&owner_id=0&internet_blocked=true'))
+        self.assertIs(table[0]['internet_blocked'], True)
+
+    def test_set_parental_control_internet_blocked_unknown_profile(self) -> None:
+        client, calls, _ = self._parental_router()
+        with self.assertRaises(ClientException) as ctx:
+            client.set_parental_control_internet_blocked('7', True)
+        self.assertIn('Unknown', str(ctx.exception))
+        self.assertEqual(calls, [(self.PC_LIST_PATH, 'operation=load')])
+
+    def test_set_parental_control_internet_blocked_not_persisted(self) -> None:
+        client, _, _ = self._parental_router(drop_writes=True)
+        with self.assertRaises(ClientException) as ctx:
+            client.set_parental_control_internet_blocked('0', False)
+        self.assertIn('did not store', str(ctx.exception))
+
+    def test_set_parental_control_internet_blocked_unreadable_readback(self) -> None:
+        row = dict(self.PC_PROFILE_ROW, internet_blocked='')
+        client, _, _ = self._parental_router(rows=[row], drop_writes=True)
+        with self.assertRaises(ClientError):
+            client.set_parental_control_internet_blocked('0', True)
+
+    def test_set_parental_control_internet_blocked_write_session_expired(self) -> None:
+        # The write may already have stored the flag; SessionExpired must still surface.
+        row = dict(self.PC_PROFILE_ROW, internet_blocked=False)
+        client, calls, table = self._parental_router(
+            rows=[row], write_exc=SessionExpired('session expired'))
+        with self.assertRaises(SessionExpired):
+            client.set_parental_control_internet_blocked('0', True)
+        self.assertIs(table[0]['internet_blocked'], True)
+        self.assertEqual(len(calls), 2)
 
     # Port status from Archer BE230 v1.2 (TplinkRouterV1_11); see issue #274.
     # lan1 is unconnected but the firmware still fills speed=10 / duplex=HALF.
@@ -3333,7 +3507,7 @@ class TestTPLinkClient(TestCase):
         self.assertEqual(result.wan_ipv4_addr, '0.0.0.0')
         self.assertEqual(result.wan_ipv4_gateway, '0.0.0.0')
         self.assertEqual(result.lan_macaddr, '06-E6-97-9E-23-F5')
-        self.assertTrue(client._easymesh)  # get_status no longer probes EasyMesh
+        self.assertIsNone(client._easymesh)  # get_status no longer probes EasyMesh
 
     def test_get_status_wifi_disabled(self) -> None:
         """Test that get_status gracefully handles when WiFi is disabled and wireless statistics fail."""
@@ -3374,7 +3548,7 @@ class TestTPLinkClient(TestCase):
                 if path == 'admin/status?form=all&operation=read':
                     return loads(response_status)['data']
                 elif path == 'admin/wireless?form=statistics':
-                    # Simulate the error that occurs when WiFi is disabled
+                    # Disabled Wi-Fi makes this form fail; get_status must keep the rest of the snapshot.
                     from tplinkrouterc6u.common.exception import ClientError
                     raise ClientError('TplinkRouter - An unknown response - Expecting value: line 1 column 1 (char 0)')
                 raise ClientException()
@@ -3382,7 +3556,6 @@ class TestTPLinkClient(TestCase):
         client = TPLinkRouterTest('', '')
         result = client.get_status()
 
-        # Should complete successfully without crashing
         self.assertIsInstance(result, Status)
         self.assertEqual(result.wan_macaddr, '06-E6-97-9E-23-F6')
         self.assertEqual(result.lan_macaddr, '06-E6-97-9E-23-F5')
@@ -3395,10 +3568,9 @@ class TestTPLinkClient(TestCase):
         self.assertEqual(result.clients_total, 1)
         self.assertEqual(result.wifi_2g_enable, False)
         self.assertEqual(result.wifi_5g_enable, False)
-        # Devices list should only contain wired devices
         self.assertEqual(len(result.devices), 1)
         self.assertEqual(result.devices[0].type, Connection.WIRED)
-        self.assertTrue(client._easymesh)  # get_status no longer probes EasyMesh
+        self.assertIsNone(client._easymesh)  # get_status no longer probes EasyMesh
         self.assertIsNone(result.devices[0].ap_name)
 
     def test_vpn_status(self) -> None:
@@ -3637,7 +3809,10 @@ class TestTPLinkClient(TestCase):
 
     def test_set_vpn_client_device(self) -> None:
         device_list = [
-            {'mac': 'AA:BB:CC:DD:EE:FF', 'name': 'DeviceA', 'client_type': 'other', 'access': 'on'},
+            {
+                'mac': 'AA:BB:CC:DD:EE:FF', 'name': 'DeviceA', 'client_type': 'other',
+                'access': 'on', 'server_des': 'VPN A', 'server_key': 'key-a',
+            },
             {'mac': '11:22:33:44:55:66', 'name': 'DeviceB', 'client_type': 'other', 'access': 'off'},
         ]
         router_class = self.router_class
@@ -3653,13 +3828,42 @@ class TestTPLinkClient(TestCase):
         client = TPLinkRouterTest('', '')
         client.set_vpn_client_device('AA-BB-CC-DD-EE-FF', False)
 
-        parsed = dict(parse_qsl(client.captured_data))
+        parsed = dict(parse_qsl(client.captured_data, keep_blank_values=True))
         self.assertEqual(parsed.get('operation'), 'update')
         self.assertEqual(parsed.get('key'), 'AA:BB:CC:DD:EE:FF')  # raw API format
-        new_obj = loads(parsed['new'])
-        old_obj = loads(parsed['old'])
-        self.assertEqual(new_obj['access'], 'off')
-        self.assertEqual(old_obj['access'], 'on')
+        self.assertEqual(parsed.get('name'), 'DeviceA')
+        self.assertEqual(parsed.get('mac'), 'AA:BB:CC:DD:EE:FF')
+        self.assertEqual(parsed.get('access'), 'off')
+        self.assertEqual(parsed.get('client_type'), 'other')
+        self.assertEqual(parsed.get('server_des'), 'VPN A')
+        self.assertEqual(parsed.get('server_key'), 'key-a')
+        self.assertNotIn('new', parsed)
+        self.assertNotIn('old', parsed)
+
+    def test_set_vpn_client_device_null_fields_become_blank(self) -> None:
+        device_list = [
+            {'mac': 'AA:BB:CC:DD:EE:FF', 'name': None, 'client_type': None,
+             'access': 'on', 'server_des': None, 'server_key': None},
+        ]
+        router_class = self.router_class
+
+        class TPLinkRouterTest(router_class):
+            captured_data = None
+
+            def request(self, path, data, ignore_response=False, ignore_errors=False):
+                if 'admin/vpn?form=vpn_user_list' in path and 'operation=update' not in data:
+                    return device_list
+                self.captured_data = data
+
+        client = TPLinkRouterTest('', '')
+        client.set_vpn_client_device('AA-BB-CC-DD-EE-FF', False)
+
+        parsed = dict(parse_qsl(client.captured_data, keep_blank_values=True))
+        self.assertEqual(parsed.get('name'), '')
+        self.assertEqual(parsed.get('client_type'), '')
+        self.assertEqual(parsed.get('server_des'), '')
+        self.assertEqual(parsed.get('server_key'), '')
+        self.assertNotIn('None', client.captured_data)
 
     def test_set_vpn_client_device_not_found_raises(self) -> None:
         device_list = [
@@ -3779,7 +3983,6 @@ class TestAuthMinimal(TestCase):
         self.client.ee = '010001'
 
     def test_prepare_data_signature_state(self):
-        # Verify conditional signature logic (True for login, False for active session)
         with patch.object(self.client._encryption, 'aes_encrypt', return_value='enc'), \
              patch.object(self.client._encryption, 'get_signature', return_value='sign') as mock_sign:
 
@@ -3802,7 +4005,6 @@ class TestWifiGeneric(TestCase):
 
     @patch('tplinkrouterc6u.client.c6u.post')
     def test_get_wifi(self, mock_post):
-        # Test generic Wi-Fi info retrieval for Guest 2G
         mock_data = {
             'enable': 'on',
             'ssid': 'Generic_Guest',
@@ -3820,7 +4022,6 @@ class TestWifiGeneric(TestCase):
 
     @patch('tplinkrouterc6u.client.c6u.post')
     def test_get_wifi_prefixed(self, mock_post):
-        # Test handling of prefixed keys (e.g. from 'all' form)
         mock_data = {
             'wireless_2g_enable': 'on',
             'wireless_2g_ssid': 'Host_2G'
@@ -3850,7 +4051,6 @@ class TestWifiGeneric(TestCase):
 
     @patch('tplinkrouterc6u.client.c6u.post')
     def test_set_wifi_enhanced(self, mock_post):
-        # Verify set_wifi still builds correct data strings
         with patch.object(self.client, 'request') as mock_request:
             self.client.set_wifi(
                 wifi=Connection.GUEST_2G,
@@ -3964,3 +4164,78 @@ class TestIPv4ListEnvelope(TestCase):
         self.assertEqual(len(client.get_ipv4_dhcp_leases()), 1)
         mock_request.return_value = {'dhcp_clients': [lease]}
         self.assertEqual(len(client.get_ipv4_dhcp_leases()), 1)
+
+
+class TestJsonRequestPayload(TestCase):
+    @patch('tplinkrouterc6u.client.c6u.post')
+    def test_vpn_client_device_update_keeps_blank_fields(self, mock_post: Mock) -> None:
+        """Flat VPN fields must survive JSON transport even when empty."""
+        load = Mock()
+        load.json.return_value = {'success': True, 'data': [
+            {'mac': 'AA:BB:CC:DD:EE:FF', 'name': 'DeviceA', 'client_type': '',
+             'access': 'on', 'server_des': '', 'server_key': ''},
+        ]}
+        update = Mock()
+        update.json.return_value = {'success': True, 'data': {}}
+        mock_post.side_effect = [load, update]
+        client = TplinkRouterV1_11('http://192.168.0.1', 'password')
+        client._logged = True
+        client._stok = 'stok'
+        client._sysauth = 'sysauth'
+
+        client.set_vpn_client_device('AA-BB-CC-DD-EE-FF', False)
+
+        body = loads(mock_post.call_args_list[1].kwargs['data'])
+        self.assertEqual(body['operation'], 'update')
+        self.assertEqual(body['access'], 'off')
+        self.assertEqual(body['client_type'], '')
+        self.assertEqual(body['server_des'], '')
+        self.assertEqual(body['server_key'], '')
+
+    @patch('tplinkrouterc6u.client.c6u.post')
+    def test_vpn_client_device_update_quotes_url_params(self, mock_post: Mock) -> None:
+        """Delimiter characters in flat fields must not break the URL query."""
+        load = Mock()
+        load.json.return_value = {'success': True, 'data': [
+            {'mac': 'AA:BB:CC:DD:EE:FF', 'name': 'TV#1&x=2', 'client_type': '',
+             'access': 'on', 'server_des': '', 'server_key': ''},
+        ]}
+        update = Mock()
+        update.json.return_value = {'success': True, 'data': {}}
+        mock_post.side_effect = [load, update]
+        client = TplinkRouterV1_11('http://192.168.0.1', 'password')
+        client._logged = True
+        client._stok = 'stok'
+        client._sysauth = 'sysauth'
+
+        client.set_vpn_client_device('AA-BB-CC-DD-EE-FF', False)
+
+        url = mock_post.call_args_list[1].args[0]
+        query = dict(parse_qsl(url.split('?', 1)[1], keep_blank_values=True))
+        self.assertEqual(query['name'], 'TV#1&x=2')
+        self.assertEqual(query['access'], 'off')
+        self.assertEqual(query['server_des'], '')
+
+    @patch('tplinkrouterc6u.client.c6u.post')
+    def test_set_vpn_still_omits_blank_readback_fields(self, mock_post: Mock) -> None:
+        # JSON writes other than vpn_user_list must keep dropping empty keys so
+        # set_vpn() does not start sending blank username/password from read-back.
+        load = Mock()
+        load.json.return_value = {'success': True, 'data': {
+            'enabled': 'off', 'proto': 'udp', 'username': '', 'password': '',
+        }}
+        write = Mock()
+        write.json.return_value = {'success': True, 'data': {}}
+        mock_post.side_effect = [load, write]
+        client = TplinkRouterV1_11('http://192.168.0.1', 'password')
+        client._logged = True
+        client._stok = 'stok'
+        client._sysauth = 'sysauth'
+
+        client.set_vpn(VPN.OPEN_VPN, True)
+
+        body = loads(mock_post.call_args_list[1].kwargs['data'])
+        self.assertEqual(body['operation'], 'write')
+        self.assertEqual(body['enabled'], 'on')
+        self.assertNotIn('username', body)
+        self.assertNotIn('password', body)

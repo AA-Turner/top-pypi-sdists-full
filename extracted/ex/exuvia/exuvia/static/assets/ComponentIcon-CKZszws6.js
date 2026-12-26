@@ -1,0 +1,1 @@
+import{j as t,I as c}from"./index-D9M74Uw8.js";import{u as a}from"./Token-CGEJ113a.js";function p({content:n,...o}){return n!==void 0?n:t.jsx(f,{...o})}function f({slot:n,state:o,fallback:i,color:e}){const{icon:r,variant:s,size:u}=a(n,o,i);return r==null?null:t.jsx(c,{icon:r,variant:s,size:u,color:e})}export{p as C};

@@ -16,43 +16,22 @@ import shipmill
 from shipmill.agents import AgentsConfig
 from shipmill.autonomy import Hold
 from shipmill.cli import _parser
+from shipmill.domain.gate.prompt import gate_paragraph, headless_paragraph
+from shipmill.domain.gate.session_launch import HEADLESS_DENIED, HEADLESS_TOOLS, SANDBOX_REFUSED
+from shipmill.domain.items.origin import GATE_ENV as GATE_SESSION
+from shipmill.domain.items.origin import SESSION_ENV
 from shipmill.errors import ReleaseError
-from shipmill.gate import (
-    GATE_SESSION,
-    HEADLESS_DENIED,
-    HEADLESS_TOOLS,
-    MAINTAINER,
-    RECORD,
-    SANDBOX_REFUSED,
-    SESSION_ENV,
-    STATE_FILES,
-    Action,
-    ClaudeCli,
-    Sandboxer,
-    gate,
-    gate_paragraph,
-    headless_paragraph,
-    prompt,
-    sandbox_for,
-    state_dir,
-    trusted_sandbox,
-)
-from shipmill.gitrepo import Git
+from shipmill.gate import RECORD, STATE_FILES, Action, state_dir
+from shipmill.host.claude_session import ClaudeCli
+from shipmill.host.git import Git
+from shipmill.host.sandbox import DEFAULT_DOMAINS, DENIED, GH_CONFIG, TOKEN_CACHES, Where, launch, project_folder
+from shipmill.host.session_sandbox import Sandboxer, sandbox_for, trusted_sandbox
 from shipmill.launchd import build, cli_fix, read_job
-from shipmill.sandbox import (
-    DEFAULT_DOMAINS,
-    DENIED,
-    GH_CONFIG,
-    TOKEN_CACHES,
-    Domain,
-    SandboxConfig,
-    SandboxPath,
-    Where,
-    launch,
-    project_folder,
-)
+from shipmill.policy.roles import GATE_MAINTAINER as MAINTAINER
+from shipmill.policy.sandbox import Domain, SandboxConfig, SandboxPath
 
 from . import source_tree
+from .prompt_text import prompt
 from .test_app import APP_ID, REPO
 from .test_gate import ISSUES, NO_PRUNE, NOW, FakeClaude, bg
 from .test_gate_headless import (
@@ -69,6 +48,7 @@ from .test_gate_headless import (
     snapshot,
 )
 from .test_launchd import nothing, tools
+from .tick_cases import gate
 
 KEY = f"app-{APP_ID}.pem"
 GIT = ["git", "-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "init.defaultBranch=main"]
@@ -107,7 +87,7 @@ NONE_DECLARED = SandboxConfig()
 
 def sandboxer(git: Git, home: Path, config: SandboxConfig = NONE_DECLARED) -> Sandboxer:
     """The host confines, whatever it is: no test runs the real Linux probe (S-087-17)"""
-    return sandbox_for(git, REPO, home, declared(config), lambda: None)
+    return sandbox_for(git, REPO, home, STATE_FILES, declared(config), lambda: None)
 
 
 def tick(
@@ -480,8 +460,16 @@ def _imported(module: object, node: ast.expr) -> object:
     return getattr(_imported(module, node.value), node.attr)
 
 
-def _module_value(stem: str, node: ast.expr) -> object:
-    """node as shipmill.<stem> has it, the module imported only when a name is read"""
+def _module_value(path: Path, node: ast.expr) -> object:
+    """node as the module at path has it, imported only when a name is read; a name one of its
+    functions imports, from the module it comes from"""
+    if isinstance(node, ast.Name):
+        for found in source_tree.nodes(path):
+            if isinstance(found, ast.ImportFrom) and found.module is not None and found.level == 0:
+                for alias in found.names:
+                    if (alias.asname or alias.name) == node.id:
+                        return getattr(importlib.import_module(found.module), alias.name)
+    stem = ".".join(path.relative_to(SRC).with_suffix("").parts)
     return _imported(importlib.import_module(f"shipmill.{stem}"), node)
 
 
@@ -496,9 +484,7 @@ def test_s087_6_state_files_names_every_entry_the_code_keeps_in_the_state_dir() 
     writes it; the token caches and gh-config stay the session's, as S-087-6 says"""
     found: set[str] = set()
     for path in source_tree.files():
-        if path.parent != SRC:  # the package's own modules, not its subpackages'
-            continue
-        found |= _state_entries(path, functools.partial(_module_value, path.stem))
+        found |= _state_entries(path, functools.partial(_module_value, path))
     for path in sorted(SKILLS.glob("*/scripts/*.py")):
         found |= _state_entries(path, functools.partial(_literal_value, _literals(path)))
     sessions = {n for n in found if n == GH_CONFIG or n.startswith(TOKEN_CACHES)}

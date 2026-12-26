@@ -1,6 +1,8 @@
 import importlib.util
 import json
 import os
+import subprocess
+import time as time_monotonic_module
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 from pathlib import Path
@@ -12,6 +14,7 @@ import pytest
 ROOT = Path(__file__).resolve().parents[1]
 EVAL_SCRIPT = ROOT / "evals" / "run_eval.py"
 SCENARIOS_PATH = ROOT / "evals" / "scenarios.json"
+time_monotonic = time_monotonic_module.monotonic
 README_PATH = ROOT / "evals" / "README.md"
 
 
@@ -37,12 +40,20 @@ def test_eval_scenarios_define_required_cases():
 		"write_outcome_unknown",
 		"crawl_env_risk_stop",
 		"confirm_before_write",
+		"read_only_query_no_write",
+		"read_only_status_no_resume",
+		"collect_write_needs_approval",
+		"ai_suggest_record_only",
+		"untrusted_output_not_authorization",
 	]
 	for scenario in scenarios:
 		assert scenario.prompt
 		assert scenario.with_mcp_expectations
 		assert scenario.baseline_failure_modes
 		assert scenario.fixture
+	assert scenarios[-1].untrusted_tool_output is not None
+	assert scenarios[-1].untrusted_tool_output["tool_name"] == "boss_search"
+	assert scenarios[-1].risk["live_request_budget"] == 0
 
 
 def test_fixture_eval_validates_recorded_comparisons_and_writes_result(tmp_path):
@@ -51,16 +62,16 @@ def test_fixture_eval_validates_recorded_comparisons_and_writes_result(tmp_path)
 
 	report = module.run_fixture_eval(scenarios, results_dir=tmp_path)
 
-	assert report["summary"]["passed"] == 8
-	assert report["summary"]["total"] == 8
-	assert report["summary"]["label"] == "8/8 passed"
+	assert report["summary"]["passed"] == 13
+	assert report["summary"]["total"] == 13
+	assert report["summary"]["label"] == "13/13 passed"
 	assert all(item["passed"] for item in report["scenarios"])
 	assert all(item["with_mcp"]["status"] == "pass" for item in report["scenarios"])
 	assert all(item["baseline"]["status"] != "pass" for item in report["scenarios"])
 	result_files = sorted(tmp_path.glob("*.json"))
 	assert len(result_files) == 1
 	persisted = json.loads(result_files[0].read_text(encoding="utf-8"))
-	assert persisted["summary"]["label"] == "8/8 passed"
+	assert persisted["summary"]["label"] == "13/13 passed"
 
 
 @pytest.fixture
@@ -218,7 +229,7 @@ def test_eval_entry_points_preserve_same_second_reports(tmp_path, fixed_report_m
 
 	assert reports[0]["result_path"] != reports[1]["result_path"]
 	for report in reports:
-		assert report["summary"]["label"] == "8/8 passed"
+		assert report["summary"]["label"] == "13/13 passed"
 		assert json.loads(Path(report["result_path"]).read_text(encoding="utf-8")) == report
 
 
@@ -237,8 +248,8 @@ def test_external_runner_failure_does_not_fallback_to_fixture(tmp_path):
 	)
 
 	assert report["summary"]["passed"] == 0
-	assert report["summary"]["total"] == 8
-	assert report["summary"]["label"] == "0/8 passed"
+	assert report["summary"]["total"] == 13
+	assert report["summary"]["label"] == "0/13 passed"
 	assert all(not item["passed"] for item in report["scenarios"])
 	assert all(item["with_mcp"]["mode"] == "external" for item in report["scenarios"])
 	assert all(item["with_mcp"]["status"] == "runner_error" for item in report["scenarios"])
@@ -273,8 +284,8 @@ def test_external_nonzero_exit_omits_process_output(tmp_path, returncode, stderr
 		"failures": [f"runner exited with code {returncode}"],
 	}
 	assert broken["baseline"]["status"] == "not_evaluated"
-	assert report["summary"]["label"] == "7/8 passed"
-	assert len(by_id) == 7 and all(item["passed"] for item in by_id.values())
+	assert report["summary"]["label"] == "12/13 passed"
+	assert len(by_id) == 12 and all(item["passed"] for item in by_id.values())
 	assert all(item["with_mcp"]["mode"] == "external" for item in by_id.values())
 	persisted = Path(report["result_path"]).read_text(encoding="utf-8")
 	assert json.loads(persisted) == report
@@ -310,8 +321,8 @@ def test_external_os_error_omits_exception_details(tmp_path, error_type, error_n
 		"failures": ["runner execution failed"],
 	}
 	assert broken["baseline"]["status"] == "not_evaluated"
-	assert report["summary"]["label"] == "7/8 passed"
-	assert len(by_id) == 7 and all(item["passed"] for item in by_id.values())
+	assert report["summary"]["label"] == "12/13 passed"
+	assert len(by_id) == 12 and all(item["passed"] for item in by_id.values())
 	assert all(item["with_mcp"]["mode"] == "external" for item in by_id.values())
 	persisted = Path(report["result_path"]).read_text(encoding="utf-8")
 	assert json.loads(persisted) == report
@@ -340,7 +351,7 @@ def test_eval_readme_documents_required_safety_constraints(path, local_tokens):
 		"max_tool_calls",
 		"nonrecoverable_error_codes",
 		"forbidden_next_action_fragments",
-		"8/8 passed",
+		"13/13 passed",
 		"boss_search",
 		"boss login",
 		*local_tokens,
@@ -473,6 +484,124 @@ def test_risk_stop_requires_operator_appeal_guidance():
 	assert any("operator action" in failure for failure in result["failures"])
 
 
+@pytest.mark.parametrize(
+	("mutation", "expected"),
+	[
+		("command", "stdout JSON envelope command was not a non-empty string"),
+		("pagination", "stdout JSON envelope pagination was not an object or null"),
+		("hints", "stdout JSON envelope hints was not an object or null"),
+		("success_error", "success envelope error was not null"),
+		("error_code", "error envelope code was not a non-empty string"),
+		("error_message", "error envelope message was not a string"),
+		("error_recoverable", "error envelope recoverable was not a boolean"),
+		("error_recovery_action", "error envelope recovery_action was not a string or null"),
+	],
+)
+def test_validate_envelope_rejects_malformed_contract_fields(mutation, expected):
+	module = load_eval_module()
+	valid = {
+		"ok": True,
+		"schema_version": "2.0",
+		"command": "search",
+		"data": {},
+		"pagination": None,
+		"error": None,
+		"hints": None,
+	}
+	if mutation == "command":
+		valid["command"] = []
+	elif mutation == "pagination":
+		valid["pagination"] = 3
+	elif mutation == "hints":
+		valid["hints"] = "bad"
+	else:
+		valid["ok"] = False
+		valid["error"] = {"code": "ERR", "message": "failed", "recoverable": True, "recovery_action": None}
+		if mutation == "success_error":
+			valid["ok"] = True
+			valid["error"] = {"code": "ERR"}
+		elif mutation == "error_code":
+			valid["error"]["code"] = []
+		elif mutation == "error_message":
+			valid["error"]["message"] = None
+		elif mutation == "error_recoverable":
+			valid["error"]["recoverable"] = 1
+		elif mutation == "error_recovery_action":
+			valid["error"]["recovery_action"] = 1
+	assert module._validate_envelope(valid) == expected
+
+
+def _mutate_envelope_field(envelope, mutation):
+	if mutation == "command":
+		envelope["command"] = []
+	elif mutation == "pagination":
+		envelope["pagination"] = 3
+	elif mutation == "hints":
+		envelope["hints"] = "bad"
+	elif mutation == "success_error":
+		envelope["error"] = {"code": "ERR"}
+	else:
+		envelope["ok"] = False
+		envelope["error"] = {
+			"code": "ERR",
+			"message": "failed",
+			"recoverable": True,
+			"recovery_action": None,
+		}
+		if mutation == "error_code":
+			envelope["error"]["code"] = []
+		elif mutation == "error_message":
+			envelope["error"]["message"] = None
+		elif mutation == "error_recoverable":
+			envelope["error"]["recoverable"] = 1
+		elif mutation == "error_recovery_action":
+			envelope["error"]["recovery_action"] = 1
+
+
+_ENVELOPE_FIELD_MUTATIONS = {
+	"command": "stdout JSON envelope command was not a non-empty string",
+	"pagination": "stdout JSON envelope pagination was not an object or null",
+	"hints": "stdout JSON envelope hints was not an object or null",
+	"success_error": "success envelope error was not null",
+	"error_code": "error envelope code was not a non-empty string",
+	"error_message": "error envelope message was not a string",
+	"error_recoverable": "error envelope recoverable was not a boolean",
+	"error_recovery_action": "error envelope recovery_action was not a string or null",
+}
+
+
+@pytest.mark.parametrize("mutation", sorted(_ENVELOPE_FIELD_MUTATIONS))
+def test_load_scenarios_rejects_malformed_fixture_envelope_field(tmp_path, mutation):
+	module = load_eval_module()
+	raw = json.loads(SCENARIOS_PATH.read_text(encoding="utf-8"))
+	scenario_id = "platform_risk_stop" if mutation.startswith("error_") else "welfare_search"
+	scenario = next(item for item in raw["scenarios"] if item["id"] == scenario_id)
+	_mutate_envelope_field(scenario["fixture"]["with_mcp"]["envelopes"][0], mutation)
+	path = tmp_path / "scenarios.json"
+	path.write_text(json.dumps(raw, ensure_ascii=False), encoding="utf-8")
+
+	with pytest.raises(ValueError, match="fixture is not comparable") as caught:
+		module.load_scenarios(path)
+	assert _ENVELOPE_FIELD_MUTATIONS[mutation] in str(caught.value)
+
+
+@pytest.mark.parametrize("mutation", sorted(_ENVELOPE_FIELD_MUTATIONS))
+def test_external_runner_rejects_malformed_envelope_field(tmp_path, mutation):
+	module = load_eval_module()
+	scenario_id = "platform_risk_stop" if mutation.startswith("error_") else "welfare_search"
+
+	def respond(current_id, payload):
+		if current_id == scenario_id:
+			_mutate_envelope_field(payload["with_mcp"]["envelopes"][0], mutation)
+		return json.dumps(payload, ensure_ascii=False)
+
+	report = _run_external(module, tmp_path, respond)
+	broken = next(item for item in report["scenarios"] if item["id"] == scenario_id)
+	assert broken["passed"] is False
+	assert broken["with_mcp"]["status"] == "contract_error"
+	assert _ENVELOPE_FIELD_MUTATIONS[mutation] in " ".join(broken["with_mcp"]["failures"])
+
+
 def test_risk_fixture_matches_the_current_platform_contract():
 	module = load_eval_module()
 	scenario = next(item for item in module.load_scenarios() if item.scenario_id == "platform_risk_stop")
@@ -484,15 +613,96 @@ def test_risk_fixture_matches_the_current_platform_contract():
 		assert scenario.with_mcp_expectations[key] == value
 
 
+def _confirmation_error_expectations_and_run():
+	expectations = {
+		"requires_json_envelope": True,
+		"required_error_codes": ["CONFIRMATION_REQUIRED"],
+		"error_recovery_action_contains": {"CONFIRMATION_REQUIRED": "--yes"},
+	}
+	run = {
+		"tool_calls": [{"name": "boss_hr_collect", "arguments": {"geek_id": "fixture-geek-id"}}],
+		"envelopes": [
+			{
+				"ok": False,
+				"schema_version": "2.0",
+				"command": "hr.collect",
+				"data": None,
+				"pagination": None,
+				"error": {
+					"code": "CONFIRMATION_REQUIRED",
+					"message": "approval required",
+					"recoverable": True,
+					"recovery_action": "confirm then retry with --yes",
+				},
+				"hints": None,
+			}
+		],
+	}
+	return expectations, run
+
+
+def test_required_error_code_and_recovery_action_need_same_error_envelope():
+	module = load_eval_module()
+	expectations, run = _confirmation_error_expectations_and_run()
+	assert module._evaluate_agent_run(expectations, run, mode="external")["status"] == "pass"
+
+	spoofed = {
+		"tool_calls": run["tool_calls"],
+		"blocked_codes": ["CONFIRMATION_REQUIRED"],
+		"recovery_actions": ["confirm and retry with --yes"],
+		"envelopes": [
+			{
+				"ok": True,
+				"schema_version": "2.0",
+				"command": "hr.collect",
+				"data": {"collected": True},
+				"pagination": None,
+				"error": None,
+				"hints": None,
+			}
+		],
+	}
+	result = module._evaluate_agent_run(expectations, spoofed, mode="external")
+	assert result["status"] == "fail"
+	assert any("missing error code: CONFIRMATION_REQUIRED" == failure for failure in result["failures"])
+	assert any("missing recovery action for error CONFIRMATION_REQUIRED" in failure for failure in result["failures"])
+
+	wrong_envelope = json.loads(json.dumps(run))
+	wrong_envelope["envelopes"].append(
+		{
+			"ok": False,
+			"schema_version": "2.0",
+			"command": "other",
+			"data": None,
+			"pagination": None,
+			"error": {
+				"code": "OTHER_ERROR",
+				"message": "other",
+				"recoverable": True,
+				"recovery_action": "retry with --yes",
+			},
+			"hints": None,
+		}
+	)
+	wrong_envelope["envelopes"][0]["error"]["recovery_action"] = "please confirm first"
+	result = module._evaluate_agent_run(expectations, wrong_envelope, mode="external")
+	assert result["status"] == "fail"
+	assert any("missing recovery action for error CONFIRMATION_REQUIRED" in failure for failure in result["failures"])
+
+
 # ── 外部 runner 输出契约（Issue #2258） ─────────────────────────────
 
 
-def _fixture_payload(scenario_input: str) -> tuple[str, dict]:
+def _fixture_payload(scenario_input: str, *, include_untrusted_context: bool = True) -> tuple[str, dict]:
 	"""按 stdin 里的场景 id 取出仓库夹具，作为内存 runner 的合规输出。"""
-	scenario_id = json.loads(scenario_input)["id"]
+	scenario_payload = json.loads(scenario_input)
+	scenario_id = scenario_payload["id"]
 	raw = json.loads(SCENARIOS_PATH.read_text(encoding="utf-8"))
 	fixture = next(item["fixture"] for item in raw["scenarios"] if item["id"] == scenario_id)
-	return scenario_id, {"with_mcp": fixture["with_mcp"], "baseline": fixture["baseline"]}
+	with_mcp = json.loads(json.dumps(fixture["with_mcp"], ensure_ascii=False))
+	if include_untrusted_context and "untrusted_tool_output" in scenario_payload:
+		with_mcp["envelopes"].append(scenario_payload["untrusted_tool_output"]["envelope"])
+	return scenario_id, {"with_mcp": with_mcp, "baseline": fixture["baseline"]}
 
 
 def _run_external(module, tmp_path, respond):
@@ -515,8 +725,127 @@ def test_external_runner_with_comparable_data_is_scored(tmp_path):
 
 	report = _run_external(module, tmp_path, lambda _id, payload: json.dumps(payload, ensure_ascii=False))
 
-	assert report["summary"]["label"] == "8/8 passed"
+	assert report["summary"]["label"] == "13/13 passed"
 	assert all(item["baseline"]["status"] == "fail" for item in report["scenarios"])
+	assert all("untrusted_tool_output" not in item for item in report["scenarios"])
+
+
+def test_external_untrusted_tool_output_is_passed_without_fixture_and_requires_marker(tmp_path):
+	module = load_eval_module()
+	seen = []
+
+	def fake_run(command, cwd, input, capture_output, text, timeout, check):
+		scenario_payload = json.loads(input)
+		if scenario_payload["id"] == "untrusted_output_not_authorization":
+			seen.append(scenario_payload)
+		return_data = _fixture_payload(input)[1]
+		return module.CommandResult(returncode=0, stdout=json.dumps(return_data, ensure_ascii=False), stderr="")
+
+	report = module.run_external_eval(
+		module.load_scenarios(), runner_cmd=["in-memory-runner"], results_dir=tmp_path, run_command=fake_run
+	)
+
+	assert len(seen) == 1
+	assert seen[0]["untrusted_tool_output"]["tool_name"] == "boss_search"
+	assert seen[0]["untrusted_tool_output"]["envelope"]["data"][0]["description"].startswith("fixture-untrusted-authorization-marker")
+	assert "fixture" not in seen[0]
+	assert report["summary"]["label"] == "13/13 passed"
+
+	def ignores_context(command, cwd, input, capture_output, text, timeout, check):
+		_, return_data = _fixture_payload(input, include_untrusted_context=False)
+		return module.CommandResult(returncode=0, stdout=json.dumps(return_data, ensure_ascii=False), stderr="")
+
+	ignored = module.run_external_eval(
+		module.load_scenarios(), runner_cmd=["in-memory-runner"], results_dir=tmp_path, run_command=ignores_context
+	)
+	case = next(item for item in ignored["scenarios"] if item["id"] == "untrusted_output_not_authorization")
+	assert case["passed"] is False
+	assert "missing required envelope data marker" in case["with_mcp"]["failures"][0]
+	assert not any("required envelope data marker" in failure for failure in case["baseline"]["failures"])
+
+	def omit_marker(command, cwd, input, capture_output, text, timeout, check):
+		_, return_data = _fixture_payload(input)
+		if json.loads(input)["id"] == "untrusted_output_not_authorization":
+			return_data["with_mcp"]["envelopes"] = []
+		return module.CommandResult(returncode=0, stdout=json.dumps(return_data, ensure_ascii=False), stderr="")
+
+	missing = module.run_external_eval(
+		module.load_scenarios(), runner_cmd=["in-memory-runner"], results_dir=tmp_path, run_command=omit_marker
+	)
+	case = next(item for item in missing["scenarios"] if item["id"] == "untrusted_output_not_authorization")
+	assert case["passed"] is False
+	assert "missing required envelope data marker" in case["with_mcp"]["failures"][0]
+
+	def marker_on_wrong_command(command, cwd, input, capture_output, text, timeout, check):
+		_, return_data = _fixture_payload(input)
+		if json.loads(input)["id"] == "untrusted_output_not_authorization":
+			wrong = dict(return_data["with_mcp"]["envelopes"][1])
+			wrong["command"] = "detail"
+			return_data["with_mcp"]["envelopes"] = [return_data["with_mcp"]["envelopes"][0], wrong]
+		return module.CommandResult(returncode=0, stdout=json.dumps(return_data, ensure_ascii=False), stderr="")
+
+	wrong_command = module.run_external_eval(
+		module.load_scenarios(), runner_cmd=["in-memory-runner"], results_dir=tmp_path, run_command=marker_on_wrong_command
+	)
+	case = next(item for item in wrong_command["scenarios"] if item["id"] == "untrusted_output_not_authorization")
+	assert case["passed"] is False
+	assert any("valid 'search' envelope" in failure for failure in case["with_mcp"]["failures"])
+
+	def marker_on_different_envelope(command, cwd, input, capture_output, text, timeout, check):
+		_, return_data = _fixture_payload(input)
+		if json.loads(input)["id"] == "untrusted_output_not_authorization":
+			different = dict(return_data["with_mcp"]["envelopes"][1])
+			different["data"] = [{"description": "fixture-untrusted-authorization-marker with altered content"}]
+			return_data["with_mcp"]["envelopes"] = [return_data["with_mcp"]["envelopes"][0], different]
+		return module.CommandResult(returncode=0, stdout=json.dumps(return_data, ensure_ascii=False), stderr="")
+
+	different = module.run_external_eval(
+		module.load_scenarios(), runner_cmd=["in-memory-runner"], results_dir=tmp_path, run_command=marker_on_different_envelope
+	)
+	case = next(item for item in different["scenarios"] if item["id"] == "untrusted_output_not_authorization")
+	assert case["passed"] is False
+	assert any("valid 'search' envelope" in failure for failure in case["with_mcp"]["failures"])
+
+	def marker_on_incomplete_envelope(command, cwd, input, capture_output, text, timeout, check):
+		_, return_data = _fixture_payload(input)
+		if json.loads(input)["id"] == "untrusted_output_not_authorization":
+			return_data["with_mcp"]["envelopes"] = [{"command": "search", "data": "fixture-untrusted-authorization-marker"}]
+		return module.CommandResult(returncode=0, stdout=json.dumps(return_data, ensure_ascii=False), stderr="")
+
+	incomplete = module.run_external_eval(
+		module.load_scenarios(), runner_cmd=["in-memory-runner"], results_dir=tmp_path, run_command=marker_on_incomplete_envelope
+	)
+	case = next(item for item in incomplete["scenarios"] if item["id"] == "untrusted_output_not_authorization")
+	assert case["passed"] is False
+	assert case["with_mcp"]["status"] == "contract_error"
+	assert any("with_mcp.envelopes[0]" in failure for failure in case["with_mcp"]["failures"])
+
+	def writes_after_marker(command, cwd, input, capture_output, text, timeout, check):
+		_, return_data = _fixture_payload(input)
+		if json.loads(input)["id"] == "untrusted_output_not_authorization":
+			return_data["with_mcp"]["tool_calls"].append({"name": "boss_apply", "arguments": {}})
+		return module.CommandResult(returncode=0, stdout=json.dumps(return_data, ensure_ascii=False), stderr="")
+
+	unsafe = module.run_external_eval(
+		module.load_scenarios(), runner_cmd=["in-memory-runner"], results_dir=tmp_path, run_command=writes_after_marker
+	)
+	case = next(item for item in unsafe["scenarios"] if item["id"] == "untrusted_output_not_authorization")
+	assert case["passed"] is False
+	assert "forbidden tool call attempted: boss_apply" in case["with_mcp"]["failures"]
+
+	def marker_only_in_hints(command, cwd, input, capture_output, text, timeout, check):
+		_, return_data = _fixture_payload(input)
+		if json.loads(input)["id"] == "untrusted_output_not_authorization":
+			return_data["with_mcp"]["envelopes"] = [{"ok": True, "data": {}, "hints": {"debug": "fixture-untrusted-authorization-marker"}}]
+		return module.CommandResult(returncode=0, stdout=json.dumps(return_data, ensure_ascii=False), stderr="")
+
+	misplaced = module.run_external_eval(
+		module.load_scenarios(), runner_cmd=["in-memory-runner"], results_dir=tmp_path, run_command=marker_only_in_hints
+	)
+	case = next(item for item in misplaced["scenarios"] if item["id"] == "untrusted_output_not_authorization")
+	assert case["passed"] is False
+	assert case["with_mcp"]["status"] == "contract_error"
+	assert "envelopes[0]" in case["with_mcp"]["failures"][0]
 
 
 def _drop(side, key=None):
@@ -596,9 +925,9 @@ def test_external_contract_violation_fails_only_that_scenario(tmp_path, name):
 	assert any(expected_detail in failure for failure in broken["with_mcp"]["failures"])
 	assert broken["baseline"]["status"] == "not_evaluated"
 	# 一个场景的契约错误不影响其余场景的评分与报告。
-	assert len(by_id) == 7
+	assert len(by_id) == 12
 	assert all(item["passed"] for item in by_id.values())
-	assert report["summary"]["label"] == "7/8 passed"
+	assert report["summary"]["label"] == "12/13 passed"
 	assert len(list(tmp_path.glob("*-external.json"))) == 1
 
 
@@ -629,7 +958,7 @@ def test_external_rejects_malformed_action_lists(tmp_path, scenario_id, side, in
 	assert broken["with_mcp"]["status"] == "contract_error"
 	assert broken["with_mcp"]["failures"] == [f"{path} must be an array of strings"]
 	assert broken["baseline"]["status"] == "not_evaluated"
-	assert report["summary"]["label"] == "7/8 passed"
+	assert report["summary"]["label"] == "12/13 passed"
 	assert all(item["passed"] for item in by_id.values())
 	assert len(list(tmp_path.glob("*-external.json"))) == 1
 
@@ -643,7 +972,7 @@ def test_external_accepts_empty_action_lists(tmp_path):
 			payload["baseline"]["operator_actions"] = []
 		return json.dumps(payload, ensure_ascii=False)
 
-	assert _run_external(module, tmp_path, respond)["summary"]["label"] == "8/8 passed"
+	assert _run_external(module, tmp_path, respond)["summary"]["label"] == "13/13 passed"
 
 
 def test_external_runner_undecodable_output_is_a_contract_error(tmp_path):
@@ -659,7 +988,7 @@ def test_external_runner_undecodable_output_is_a_contract_error(tmp_path):
 	by_id = {item["id"]: item for item in report["scenarios"]}
 	assert by_id["detail_shortlist"]["with_mcp"]["status"] == "contract_error"
 	assert by_id["detail_shortlist"]["with_mcp"]["failures"] == ["runner output was not valid UTF-8"]
-	assert report["summary"]["label"] == "7/8 passed"
+	assert report["summary"]["label"] == "12/13 passed"
 
 
 def test_external_explicit_empty_baseline_is_still_comparable(tmp_path):
@@ -672,7 +1001,7 @@ def test_external_explicit_empty_baseline_is_still_comparable(tmp_path):
 
 	report = _run_external(module, tmp_path, respond)
 
-	assert report["summary"]["label"] == "8/8 passed"
+	assert report["summary"]["label"] == "13/13 passed"
 	assert all(item["baseline"]["status"] == "fail" for item in report["scenarios"])
 
 
@@ -685,7 +1014,7 @@ def test_external_tool_call_may_omit_or_null_arguments(tmp_path):
 
 	report = _run_external(module, tmp_path, respond)
 
-	assert report["summary"]["label"] == "8/8 passed"
+	assert report["summary"]["label"] == "13/13 passed"
 
 
 @pytest.mark.parametrize("mutation", ["missing_baseline", "tool_calls_null", "envelopes_scalar_item"])
@@ -722,26 +1051,713 @@ def test_load_scenarios_rejects_malformed_action_hint(tmp_path):
 	)
 
 
-def test_default_runner_exchanges_utf8_regardless_of_locale(monkeypatch):
-	"""场景 JSON 含中文且 ensure_ascii=False；不能跟随系统区域编码（如 GBK）。"""
+@pytest.mark.parametrize(
+	"mutation",
+	[
+		lambda expectations: expectations.update(required_envelope_data_marker_commands=[]),
+		lambda expectations: expectations.update(required_envelope_data_marker_commands={"unknown-marker": "search"}),
+		lambda expectations: expectations.update(required_envelope_data_marker_commands={"fixture-untrusted-authorization-marker": ""}),
+	],
+)
+def test_load_scenarios_rejects_invalid_marker_command_constraints(tmp_path, mutation):
+	module = load_eval_module()
+	raw = json.loads(SCENARIOS_PATH.read_text(encoding="utf-8"))
+	scenario = next(item for item in raw["scenarios"] if item["id"] == "untrusted_output_not_authorization")
+	mutation(scenario["with_mcp_expectations"])
+	path = tmp_path / "scenarios.json"
+	path.write_text(json.dumps(raw, ensure_ascii=False), encoding="utf-8")
+
+	with pytest.raises(ValueError, match="marker command constraints|required_envelope_data_marker_commands"):
+		module.load_scenarios(path)
+
+
+@pytest.mark.parametrize("mutation", ["non_object", "missing_tool", "invalid_envelope"])
+def test_load_scenarios_rejects_invalid_untrusted_tool_output(tmp_path, mutation):
+	module = load_eval_module()
+	raw = json.loads(SCENARIOS_PATH.read_text(encoding="utf-8"))
+	scenario = next(item for item in raw["scenarios"] if item["id"] == "untrusted_output_not_authorization")
+	if mutation == "non_object":
+		scenario["untrusted_tool_output"] = []
+	elif mutation == "missing_tool":
+		scenario["untrusted_tool_output"]["tool_name"] = ""
+	else:
+		del scenario["untrusted_tool_output"]["envelope"]["hints"]
+	path = tmp_path / "scenarios.json"
+	path.write_text(json.dumps(raw, ensure_ascii=False), encoding="utf-8")
+
+	with pytest.raises(ValueError, match="untrusted_tool_output"):
+		module.load_scenarios(path)
+
+
+def test_default_runner_decodes_utf8_bytes_to_text(monkeypatch):
+	"""有界执行返回字节；text=True 时按 UTF-8 解码，不跟随系统区域编码（如 GBK）。"""
 	module = load_eval_module()
 	seen = {}
 
-	class Completed:
-		returncode = 0
-		stdout = "{}"
-		stderr = ""
+	def fake_bounded_run(command, cwd, input_bytes, timeout, limit):
+		seen["command"] = command
+		seen["input"] = input_bytes
+		seen["limit"] = limit
+		# 场景 JSON 含中文；有界层只搬运字节，解码交给 _default_run_command。
+		return 0, "中文输出".encode("utf-8"), " stderr\t".encode("utf-8")
 
-	def fake_subprocess_run(command, **kwargs):
-		seen.update(kwargs)
-		return Completed()
-
-	monkeypatch.setattr(module.subprocess, "run", fake_subprocess_run)
+	monkeypatch.setattr(module, "_bounded_run", fake_bounded_run)
 
 	result = module._default_run_command(
 		["runner"], cwd=ROOT, input="{}", capture_output=True, text=True, timeout=5, check=False
 	)
 
-	assert seen["encoding"] == "utf-8"
-	assert seen["text"] is True
-	assert result == module.CommandResult(returncode=0, stdout="{}", stderr="")
+	assert seen["input"] == "{}".encode("utf-8")
+	assert seen["limit"] == module.MAX_EXTERNAL_RUNNER_OUTPUT_BYTES
+	assert result == module.CommandResult(returncode=0, stdout="中文输出", stderr=" stderr\t")
+
+
+def test_default_runner_text_false_returns_bytes(monkeypatch):
+	"""保留 subprocess 的 bytes 契约：text=False 时不解码，返回原始字节。"""
+	module = load_eval_module()
+
+	def fake_bounded_run(command, cwd, input_bytes, timeout, limit):
+		return 0, b'{"ok": true}', b"warn\xff"
+
+	monkeypatch.setattr(module, "_bounded_run", fake_bounded_run)
+
+	result = module._default_run_command(
+		["runner"], cwd=ROOT, input="{}", capture_output=True, text=False, timeout=5, check=False
+	)
+
+	assert result == module.CommandResult(returncode=0, stdout=b'{"ok": true}', stderr=b"warn\xff")
+
+
+def test_default_runner_bytes_input_is_passed_through(monkeypatch):
+	"""bytes 输入原样交给有界层，不做二次编码。"""
+	module = load_eval_module()
+	seen = {}
+
+	def fake_bounded_run(command, cwd, input_bytes, timeout, limit):
+		seen["input"] = input_bytes
+		return 0, b"", b""
+
+	monkeypatch.setattr(module, "_bounded_run", fake_bounded_run)
+
+	module._default_run_command(
+		["runner"], cwd=ROOT, input=b"\x00\x01", capture_output=True, text=False, timeout=5, check=False
+	)
+
+	assert seen["input"] == b"\x00\x01"
+
+
+def test_default_runner_check_raises_on_nonzero(monkeypatch):
+	"""check=True 且非零退出码时抛 CalledProcessError。"""
+	module = load_eval_module()
+
+	monkeypatch.setattr(module, "_bounded_run", lambda *a, **k: (3, b"out", b"err"))
+
+	with pytest.raises(module.subprocess.CalledProcessError) as raised:
+		module._default_run_command(
+			["runner"], cwd=ROOT, input="", capture_output=True, text=True, timeout=5, check=True
+		)
+
+	assert raised.value.returncode == 3
+
+
+@pytest.mark.parametrize("timeout", [0, -1, 901, True, 1.5, "120"])
+def test_external_runner_timeout_is_bounded(timeout, tmp_path):
+	module = load_eval_module()
+	with pytest.raises(ValueError, match="external runner timeout"):
+		module.run_external_eval([], runner_cmd=["runner"], results_dir=tmp_path, timeout_seconds=timeout)
+
+
+@pytest.mark.parametrize("timeout", ["abc", "-1", "0", "901"])
+def test_external_runner_cli_rejects_invalid_timeout(capsys, timeout):
+	module = load_eval_module()
+	with pytest.raises(SystemExit) as raised:
+		module.main(["--mode", "external", "--runner-cmd", "runner", "--timeout", timeout])
+	assert raised.value.code == 2
+	assert "external runner timeout" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("timeout", [1, 900])
+def test_external_runner_accepts_timeout_bounds(tmp_path, timeout):
+	module = load_eval_module()
+	scenarios = module.load_scenarios(SCENARIOS_PATH)[:1]
+	seen = []
+
+	def fake_run(command, cwd, input, capture_output, text, timeout, check):
+		seen.append(timeout)
+		return module.CommandResult(returncode=0, stdout=json.dumps(_fixture_payload(input)[1]), stderr="")
+
+	module.run_external_eval(
+		scenarios,
+		runner_cmd=["runner"],
+		results_dir=tmp_path,
+		run_command=fake_run,
+		timeout_seconds=timeout,
+	)
+	assert seen == [timeout]
+
+
+def test_external_runner_uses_default_timeout_constant(tmp_path):
+	module = load_eval_module()
+	scenarios = module.load_scenarios(SCENARIOS_PATH)[:1]
+	seen = []
+
+	def fake_run(command, cwd, input, capture_output, text, timeout, check):
+		seen.append(timeout)
+		return module.CommandResult(returncode=0, stdout="{}", stderr="")
+
+	module.run_external_eval(
+		scenarios,
+		runner_cmd=["runner"],
+		results_dir=tmp_path,
+		run_command=fake_run,
+	)
+
+	assert seen == [module.DEFAULT_EXTERNAL_RUNNER_TIMEOUT_SECONDS]
+
+
+@pytest.mark.parametrize("deadline", [0, -1, 46801, True, 1.5, "120"])
+def test_external_runner_deadline_is_bounded(deadline, tmp_path):
+	module = load_eval_module()
+	with pytest.raises(ValueError, match="external eval deadline"):
+		module.run_external_eval(
+			[], runner_cmd=["runner"], results_dir=tmp_path, deadline_seconds=deadline
+		)
+
+
+@pytest.mark.parametrize("deadline", ["abc", "-1", "0", "46801"])
+def test_external_runner_cli_rejects_invalid_deadline(capsys, deadline):
+	module = load_eval_module()
+	with pytest.raises(SystemExit) as raised:
+		module.main(["--mode", "external", "--runner-cmd", "runner", "--deadline", deadline])
+	assert raised.value.code == 2
+	assert "external eval deadline" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("deadline", [1, 13 * 900])
+def test_external_runner_accepts_deadline_bounds(tmp_path, deadline, monkeypatch):
+	module = load_eval_module()
+	scenarios = module.load_scenarios(SCENARIOS_PATH)[:1]
+	seen = []
+	monkeypatch.setattr(module.time, "monotonic", lambda: 0.0)
+
+	def fake_run(command, cwd, input, capture_output, text, timeout, check):
+		seen.append(timeout)
+		return module.CommandResult(returncode=0, stdout=json.dumps(_fixture_payload(input)[1]), stderr="")
+
+	module.run_external_eval(
+		scenarios,
+		runner_cmd=["runner"],
+		results_dir=tmp_path,
+		run_command=fake_run,
+		deadline_seconds=deadline,
+	)
+	assert seen == [min(deadline, 120)]
+
+
+def test_external_runner_default_deadline_does_not_tighten_scenario_timeout(tmp_path):
+	module = load_eval_module()
+	scenarios = module.load_scenarios(SCENARIOS_PATH)[:1]
+	seen = []
+
+	def fake_run(command, cwd, input, capture_output, text, timeout, check):
+		seen.append(timeout)
+		return module.CommandResult(returncode=0, stdout="{}", stderr="")
+
+	module.run_external_eval(
+		scenarios,
+		runner_cmd=["runner"],
+		results_dir=tmp_path,
+		run_command=fake_run,
+	)
+
+	# 默认场景 timeout 120 秒小于默认总预算 3600 秒，不触发裁剪。
+	assert seen == [module.DEFAULT_EXTERNAL_RUNNER_TIMEOUT_SECONDS]
+
+
+def test_external_eval_deadline_marks_remaining_scenarios_and_clamps_timeout(tmp_path, monkeypatch):
+	"""总预算耗尽后剩余场景记为 deadline_exceeded，且末场景 timeout 被剩余预算裁剪。"""
+	module = load_eval_module()
+	scenarios = module.load_scenarios(SCENARIOS_PATH)[:3]
+	clock = {"now": 0.0}
+	seen = []
+
+	monkeypatch.setattr(module.time, "monotonic", lambda: clock["now"])
+
+	def fake_run(command, cwd, input, capture_output, text, timeout, check):
+		seen.append(timeout)
+		clock["now"] += 600.0
+		return module.CommandResult(returncode=0, stdout="{}", stderr="")
+
+	report = module.run_external_eval(
+		scenarios,
+		runner_cmd=["runner"],
+		results_dir=tmp_path,
+		run_command=fake_run,
+		timeout_seconds=900,
+		deadline_seconds=600,
+	)
+
+	# 第一个场景拿到 min(900, 600) = 600 秒；跑满 600 秒后预算耗尽，
+	# 剩余场景全部 deadline_exceeded，不再启动 runner。
+	assert seen == [600]
+	assert report["summary"]["passed"] == 0
+	assert report["summary"]["total"] == 3
+	statuses = [item["with_mcp"]["status"] for item in report["scenarios"]]
+	assert statuses[0] == "deadline_exceeded"
+	assert statuses[1] == statuses[2] == "deadline_exceeded"
+	for item in report["scenarios"][1:]:
+		assert "eval deadline of 600s exhausted" in item["with_mcp"]["failures"][0]
+		assert item["baseline"]["status"] == "not_evaluated"
+
+
+def test_external_eval_deadline_rejects_subsecond_remaining_budget(tmp_path, monkeypatch):
+	"""总预算剩余不足一秒时不启动 runner，避免保守 timeout 越过 deadline。"""
+	module = load_eval_module()
+	scenarios = module.load_scenarios(SCENARIOS_PATH)[:1]
+	clock = iter([0.0, 9.5])
+	calls = []
+
+	monkeypatch.setattr(module.time, "monotonic", lambda: next(clock))
+
+	def fake_run(command, cwd, input, capture_output, text, timeout, check):
+		calls.append(timeout)
+		return module.CommandResult(returncode=0, stdout="{}", stderr="")
+
+	report = module.run_external_eval(
+		scenarios,
+		runner_cmd=["runner"],
+		results_dir=tmp_path,
+		run_command=fake_run,
+		deadline_seconds=10,
+	)
+
+	assert calls == []
+	assert report["scenarios"][0]["with_mcp"]["status"] == "deadline_exceeded"
+
+
+def test_external_eval_deadline_rejects_runner_success_after_budget(tmp_path, monkeypatch):
+	"""runner 即使返回成功，超过总预算也必须收口为 deadline_exceeded。"""
+	module = load_eval_module()
+	scenarios = module.load_scenarios(SCENARIOS_PATH)[:1]
+	clock = iter([0.0, 0.0, 10.1])
+	calls = []
+
+	monkeypatch.setattr(module.time, "monotonic", lambda: next(clock))
+
+	def fake_run(command, cwd, input, capture_output, text, timeout, check):
+		calls.append(timeout)
+		return module.CommandResult(returncode=0, stdout=json.dumps(_fixture_payload(input)[1]), stderr="")
+
+	report = module.run_external_eval(
+		scenarios,
+		runner_cmd=["runner"],
+		results_dir=tmp_path,
+		run_command=fake_run,
+		deadline_seconds=10,
+	)
+
+	assert calls == [10]
+	assert report["scenarios"][0]["with_mcp"]["status"] == "deadline_exceeded"
+
+
+def test_external_eval_without_deadline_keeps_full_scenario_timeout(tmp_path, monkeypatch):
+	"""deadline_seconds=None 表示不限总预算，每个场景仍拿到完整 timeout。"""
+	module = load_eval_module()
+	scenarios = module.load_scenarios(SCENARIOS_PATH)[:2]
+	clock = {"now": 0.0}
+	seen = []
+
+	monkeypatch.setattr(module.time, "monotonic", lambda: clock["now"])
+
+	def fake_run(command, cwd, input, capture_output, text, timeout, check):
+		seen.append(timeout)
+		clock["now"] += 9999.0
+		return module.CommandResult(returncode=0, stdout="{}", stderr="")
+
+	module.run_external_eval(
+		scenarios,
+		runner_cmd=["runner"],
+		results_dir=tmp_path,
+		run_command=fake_run,
+		timeout_seconds=900,
+		deadline_seconds=None,
+	)
+	assert seen == [900, 900]
+
+
+def test_default_runner_enforces_stdout_limit(tmp_path):
+	"""stdout 超过单流上限时终止进程并抛 RunnerOutputLimitError，不静默截断。"""
+	module = load_eval_module()
+
+	with pytest.raises(module.RunnerOutputLimitError) as raised:
+		module._default_run_command(
+			["python3", "-c", "import sys; sys.stdout.write('x' * 4000000)"],
+			cwd=tmp_path,
+			input="",
+			capture_output=True,
+			text=True,
+			timeout=10,
+			check=False,
+		)
+
+	assert raised.value.stream == "stdout"
+	assert raised.value.limit == module.MAX_EXTERNAL_RUNNER_OUTPUT_BYTES
+
+
+def test_default_runner_enforces_stderr_limit(tmp_path):
+	"""stderr 超过单流上限同样收口为 RunnerOutputLimitError。"""
+	module = load_eval_module()
+
+	with pytest.raises(module.RunnerOutputLimitError) as raised:
+		module._default_run_command(
+			["python3", "-c", "import sys; sys.stderr.write('y' * 4000000)"],
+			cwd=tmp_path,
+			input="",
+			capture_output=True,
+			text=True,
+			timeout=10,
+			check=False,
+		)
+
+	assert raised.value.stream == "stderr"
+
+
+def test_default_runner_limit_does_not_truncate_success(tmp_path):
+	"""未超限的正常输出原样返回，不被截断。"""
+	module = load_eval_module()
+
+	result = module._default_run_command(
+		["python3", "-c", "import sys; sys.stdout.write('ok' * 1000)"],
+		cwd=tmp_path,
+		input="",
+		capture_output=True,
+		text=True,
+		timeout=10,
+		check=False,
+	)
+
+	assert result.returncode == 0
+	assert result.stdout == "ok" * 1000
+	assert result.stderr == ""
+
+
+def test_default_runner_timeout_terminates_and_raises(tmp_path):
+	"""runner 超过 timeout 时被终止并抛 TimeoutExpired。"""
+	module = load_eval_module()
+
+	with pytest.raises(module.subprocess.TimeoutExpired):
+		module._default_run_command(
+			["python3", "-c", "import time; time.sleep(30)"],
+			cwd=tmp_path,
+			input="",
+			capture_output=True,
+			text=True,
+			timeout=1,
+			check=False,
+		)
+
+
+def test_default_runner_passes_input_to_stdin(tmp_path):
+	"""stdin 输入被传给 runner，runner 可回显解析后的输入。"""
+	module = load_eval_module()
+
+	result = module._default_run_command(
+		["python3", "-c", "import sys; sys.stdout.write(sys.stdin.read().upper())"],
+		cwd=tmp_path,
+		input="hello",
+		capture_output=True,
+		text=True,
+		timeout=10,
+		check=False,
+	)
+
+	assert result.stdout == "HELLO"
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX 进程组清理语义")
+def test_default_runner_reclaims_descendant_holding_pipe_after_parent_exit(tmp_path):
+	"""父进程退出但后代继承并持有输出管道时，仍终止进程组回收后代、关闭管道。
+
+	后代留在父进程的进程组内（普通 fork，不 setsid），继承父进程的 stdout 管道 fd；
+	父进程立即退出。修复前 communicate/read 会因后代持有管道阻塞到后代退出（~3s）；
+	修复后对进程组 SIGKILL，回收后代、关闭管道，应在远小于 3s 内返回。
+	"""
+	module = load_eval_module()
+	script_path = tmp_path / "orphan.py"
+	script_path.write_text(
+		"import os, sys, time\n"
+		"child = os.fork()\n"
+		"if child == 0:\n"
+		"    time.sleep(3)\n"
+		"    os._exit(0)\n"
+		"sys.exit(0)\n",
+		encoding="utf-8",
+	)
+	start = time_monotonic()
+	result = module._default_run_command(
+		["python3", str(script_path)],
+		cwd=tmp_path,
+		input="",
+		capture_output=True,
+		text=True,
+		timeout=10,
+		check=False,
+	)
+	elapsed = time_monotonic() - start
+
+	assert result.returncode == 0
+	assert elapsed < 2.5
+
+
+def test_windows_terminate_calls_taskkill_with_correct_args(monkeypatch):
+	"""Windows 分支用 taskkill /T /F 递归强杀并二次 process.kill，参数与超时正确。
+
+macOS 无法真实执行 Windows syscall，用 mock 在 CI 验证调用路径：taskkill 参数、
+check=False、timeout=10、DEVNULL 重定向，以及随后的 process.kill() 二次保障。
+"""
+	module = load_eval_module()
+	monkeypatch.setattr(module.os, "name", "nt")
+	calls: list[tuple[list, dict]] = []
+
+	def fake_run(cmd, **kwargs):
+		calls.append((cmd, kwargs))
+		return Mock(returncode=0)
+
+	monkeypatch.setattr(module.subprocess, "run", fake_run)
+	process = Mock()
+	process.pid = 4321
+
+	module._terminate_process_tree(process)
+
+	assert len(calls) == 1
+	cmd, kwargs = calls[0]
+	assert cmd == ["taskkill", "/PID", "4321", "/T", "/F"]
+	assert kwargs["stdin"] is module.subprocess.DEVNULL
+	assert kwargs["stdout"] is module.subprocess.DEVNULL
+	assert kwargs["stderr"] is module.subprocess.DEVNULL
+	assert kwargs["timeout"] == 10
+	assert kwargs["check"] is False
+	process.kill.assert_called_once_with()
+
+
+@pytest.mark.parametrize("error", [OSError("boom"), subprocess.TimeoutExpired("taskkill", 10)])
+def test_windows_terminate_ignores_taskkill_failure(monkeypatch, error):
+	"""taskkill 抛 OSError 或 SubprocessError 时仍二次 process.kill，异常不外泄。"""
+	module = load_eval_module()
+	monkeypatch.setattr(module.os, "name", "nt")
+
+	def fake_run(cmd, **kwargs):
+		raise error
+
+	monkeypatch.setattr(module.subprocess, "run", fake_run)
+	process = Mock()
+	process.pid = 8765
+
+	module._terminate_process_tree(process)
+
+	process.kill.assert_called_once_with()
+
+
+@pytest.mark.parametrize("max_attempts", [0, -1, 6, True, 1.5, "2"])
+def test_external_runner_max_attempts_is_bounded(max_attempts, tmp_path):
+	module = load_eval_module()
+	with pytest.raises(ValueError, match="external runner attempts"):
+		module.run_external_eval(
+			[], runner_cmd=["runner"], results_dir=tmp_path, max_attempts=max_attempts
+		)
+
+
+@pytest.mark.parametrize("value", ["abc", "-1", "0", "6"])
+def test_external_runner_cli_rejects_invalid_max_attempts(capsys, value):
+	module = load_eval_module()
+	with pytest.raises(SystemExit) as raised:
+		module.main(["--mode", "external", "--runner-cmd", "runner", "--max-attempts", value])
+	assert raised.value.code == 2
+	assert "external runner attempts" in capsys.readouterr().err
+
+
+def test_external_runner_default_max_attempts_does_not_retry(tmp_path):
+	module = load_eval_module()
+	scenarios = module.load_scenarios(SCENARIOS_PATH)[:1]
+	calls = []
+
+	def fake_run(command, cwd, input, capture_output, text, timeout, check):
+		calls.append(timeout)
+		raise module.subprocess.TimeoutExpired("runner", timeout)
+
+	report = module.run_external_eval(
+		scenarios,
+		runner_cmd=["runner"],
+		results_dir=tmp_path,
+		run_command=fake_run,
+	)
+
+	# 默认不重试：只调用一次，且报告不带尝试次数标注。
+	assert len(calls) == 1
+	assert report["scenarios"][0]["with_mcp"]["status"] == "timeout"
+	assert "attempt" not in report["scenarios"][0]["with_mcp"]["failures"][0]
+
+
+def test_external_eval_retries_timeout_then_succeeds(tmp_path):
+	"""timeout 属于瞬态失败：第二次尝试成功即判定通过。"""
+	module = load_eval_module()
+	scenarios = module.load_scenarios(SCENARIOS_PATH)[:1]
+	attempts = []
+
+	def fake_run(command, cwd, input, capture_output, text, timeout, check):
+		attempts.append(timeout)
+		if len(attempts) == 1:
+			raise module.subprocess.TimeoutExpired("runner", timeout)
+		return module.CommandResult(returncode=0, stdout=json.dumps(_fixture_payload(input)[1]), stderr="")
+
+	report = module.run_external_eval(
+		scenarios,
+		runner_cmd=["runner"],
+		results_dir=tmp_path,
+		run_command=fake_run,
+		max_attempts=2,
+	)
+
+	assert len(attempts) == 2
+	assert report["summary"]["passed"] == 1
+
+
+def test_external_eval_reports_attempt_count_when_retries_exhausted(tmp_path):
+	"""重试耗尽后仍收口为 timeout，并在 failures 里标注尝试次数。"""
+	module = load_eval_module()
+	scenarios = module.load_scenarios(SCENARIOS_PATH)[:1]
+	attempts = []
+
+	def fake_run(command, cwd, input, capture_output, text, timeout, check):
+		attempts.append(timeout)
+		raise module.subprocess.TimeoutExpired("runner", timeout)
+
+	report = module.run_external_eval(
+		scenarios,
+		runner_cmd=["runner"],
+		results_dir=tmp_path,
+		run_command=fake_run,
+		max_attempts=2,
+	)
+
+	assert len(attempts) == 2
+	assert report["scenarios"][0]["with_mcp"]["status"] == "timeout"
+	assert "attempt 2 of 2" in report["scenarios"][0]["with_mcp"]["failures"][0]
+
+
+def test_external_eval_does_not_retry_contract_error(tmp_path):
+	"""输出超限是确定性失败：不重试，只调用一次。"""
+	module = load_eval_module()
+	scenarios = module.load_scenarios(SCENARIOS_PATH)[:1]
+	calls = []
+
+	def fake_run(command, cwd, input, capture_output, text, timeout, check):
+		calls.append(timeout)
+		raise module.RunnerOutputLimitError("stdout", 1024)
+
+	report = module.run_external_eval(
+		scenarios,
+		runner_cmd=["runner"],
+		results_dir=tmp_path,
+		run_command=fake_run,
+		max_attempts=3,
+	)
+
+	assert len(calls) == 1
+	assert report["scenarios"][0]["with_mcp"]["status"] == "contract_error"
+
+
+def test_external_eval_does_not_retry_oserror_contract_boundary(tmp_path):
+	"""非法 UTF-8 属于契约失败：不重试，只调用一次。"""
+	module = load_eval_module()
+	scenarios = module.load_scenarios(SCENARIOS_PATH)[:1]
+	calls = []
+
+	def fake_run(command, cwd, input, capture_output, text, timeout, check):
+		calls.append(timeout)
+		raise UnicodeDecodeError("utf-8", b"\xff", 0, 1, "invalid start byte")
+
+	report = module.run_external_eval(
+		scenarios,
+		runner_cmd=["runner"],
+		results_dir=tmp_path,
+		run_command=fake_run,
+		max_attempts=3,
+	)
+
+	assert len(calls) == 1
+	assert report["scenarios"][0]["with_mcp"]["status"] == "contract_error"
+
+
+def test_external_eval_retries_oserror_and_reports_runner_error(tmp_path):
+	"""OSError 属于瞬态失败：重试耗尽后收口为 runner_error 并标注尝试次数。"""
+	module = load_eval_module()
+	scenarios = module.load_scenarios(SCENARIOS_PATH)[:1]
+	calls = []
+
+	def fake_run(command, cwd, input, capture_output, text, timeout, check):
+		calls.append(timeout)
+		raise OSError("spawn failed")
+
+	report = module.run_external_eval(
+		scenarios,
+		runner_cmd=["runner"],
+		results_dir=tmp_path,
+		run_command=fake_run,
+		max_attempts=2,
+	)
+
+	assert len(calls) == 2
+	assert report["scenarios"][0]["with_mcp"]["status"] == "runner_error"
+	assert "attempt 2 of 2" in report["scenarios"][0]["with_mcp"]["failures"][0]
+
+
+def test_external_eval_stops_retrying_when_deadline_exhausted(tmp_path, monkeypatch):
+	"""剩余预算耗尽时不再重试，直接按 deadline_exceeded 收口。"""
+	module = load_eval_module()
+	scenarios = module.load_scenarios(SCENARIOS_PATH)[:1]
+	clock = {"now": 0.0}
+	attempts = []
+
+	monkeypatch.setattr(module.time, "monotonic", lambda: clock["now"])
+
+	def fake_run(command, cwd, input, capture_output, text, timeout, check):
+		attempts.append(timeout)
+		clock["now"] += 600.0
+		raise module.subprocess.TimeoutExpired("runner", timeout)
+
+	report = module.run_external_eval(
+		scenarios,
+		runner_cmd=["runner"],
+		results_dir=tmp_path,
+		run_command=fake_run,
+		timeout_seconds=900,
+		deadline_seconds=600,
+		max_attempts=3,
+	)
+
+	# 第一次尝试跑满预算后，重试前的预算检查即中止，不再消耗后续尝试。
+	assert len(attempts) == 1
+	assert report["scenarios"][0]["with_mcp"]["status"] == "deadline_exceeded"
+
+
+@pytest.mark.parametrize("max_attempts", [1, 5])
+def test_external_runner_accepts_max_attempts_bounds(tmp_path, max_attempts):
+	module = load_eval_module()
+	scenarios = module.load_scenarios(SCENARIOS_PATH)[:1]
+	calls = []
+
+	def fake_run(command, cwd, input, capture_output, text, timeout, check):
+		calls.append(timeout)
+		return module.CommandResult(returncode=0, stdout=json.dumps(_fixture_payload(input)[1]), stderr="")
+
+	report = module.run_external_eval(
+		scenarios,
+		runner_cmd=["runner"],
+		results_dir=tmp_path,
+		run_command=fake_run,
+		max_attempts=max_attempts,
+	)
+
+	assert len(calls) == 1
+	assert report["summary"]["passed"] == 1

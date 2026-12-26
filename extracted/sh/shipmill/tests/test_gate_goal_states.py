@@ -6,13 +6,13 @@ from types import ModuleType
 
 import pytest
 
-from shipmill.gate import Action, decide, parse_findings
-from shipmill.state import intake as intake_module
+from shipmill.gate import Action, decide
 
 from . import watch_out
 from .test_gate import DAY, NOW, OBSERVE
 from .test_status_plan_waits import BOT
 from .test_watch_goal_states import spec106_lines
+from .watch_lines import parse_findings
 
 ACTIONS = (
     "GOAL_OVERDUE",
@@ -28,11 +28,6 @@ ACTIONS = (
 @pytest.fixture(scope="module")
 def ws() -> ModuleType:
     return watch_out
-
-
-@pytest.fixture(scope="module")
-def ist() -> ModuleType:
-    return intake_module
 
 
 def test_s106_26_the_gate_starts_a_session_for_each_spec_106_action(ws: ModuleType) -> None:

@@ -8,7 +8,7 @@ import numpy as np
 
 
 # Set this first for easier replacement
-version = "2024.0.13"
+version = "2024.0.14"
 
 # read the contents of the README file into the PyPI description
 this_directory = Path(__file__).parent
@@ -30,8 +30,7 @@ extensions = [
         depends=[
             "src/quaternion.c",
             "src/quaternion.h",
-            "src/numpy_quaternion.c",
-            "src/npy_2_compat.h"
+            "src/numpy_quaternion.c"
         ],
         include_dirs=[
             np.get_include(),

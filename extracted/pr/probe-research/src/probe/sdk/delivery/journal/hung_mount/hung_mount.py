@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import _thread
 import contextvars
 import os
 import queue
@@ -12,6 +13,7 @@ from typing import Any, Callable
 
 from probe.foundation.compat.compat import StrEnum
 from probe.foundation.durable.durable import AppendLockBusy
+from probe.foundation.signal_safe import run_uninterrupted
 
 #: How long a caller waits past the bound for the helper's answer: a write the busy lock turned away is spilled then.
 HAND_BACK_SECONDS = 1.0
@@ -128,12 +130,11 @@ class AppendHelper:
 
     def __init__(self, directory: Any) -> None:
         self.directory = directory
-        #: Guards the thread's start and end. Reentrant, and the helper never waits for it: a signal handler that logs may
-        #: interrupt a caller holding it, and then waits for the helper.
-        self._lock = threading.RLock()
         self._jobs: queue.SimpleQueue[_Job] = queue.SimpleQueue()
         self._running: _Job | None = None
-        self._thread: threading.Thread | None = None
+        #: The ident of the thread that runs the jobs, under "thread": it takes and leaves the seat itself, in one C call
+        #: each and with no lock, for a signal handler that logs may interrupt a caller anywhere here and wait for it.
+        self._seat: dict[str, int] = {}
 
     def run(self, work: Callable[[], Any], *, bound: float, landing: Any,
             on_late_error: Callable[[BaseException], None] | None = None, can_skip: bool = False) -> Any:
@@ -142,13 +143,10 @@ class AppendHelper:
         `OutboxNotAnswering` when nothing was claimed in ``bound`` + `HAND_BACK_SECONDS`, or at once while the
         helper is stuck."""
         job = _Job(work, bound, on_late_error)
-        with self._lock:
-            if self._is_stuck():
-                raise OutboxNotAnswering(self.directory, bound)
-            has_thread = self._start()
-            if has_thread:
-                self._jobs.put(job)
-        if not has_thread:
+        if self._is_stuck():
+            raise OutboxNotAnswering(self.directory, bound)
+        self._jobs.put(job)  # before the thread is looked for: one that leaves looks here again after it left
+        if not self._start() and job.settle_fate(JobState.ABANDONED) is JobState.ABANDONED:
             if can_skip:  # work its caller may go without never blocks this thread (`sink.run_on_home`)
                 raise OutboxNotAnswering(self.directory, bound)
             return work()  # no thread could start (the interpreter is exiting): as before, on this thread
@@ -179,32 +177,31 @@ class AppendHelper:
                                         or time.monotonic() >= running.get_give_up_at())
 
     def _start(self) -> bool:
-        """The thread, started once (the caller holds `_lock`); False when none can start. A thread that died
-        is replaced: queued work never waits on a dead one."""
-        if self._thread is not None and self._thread.is_alive():
+        """A thread for the queued work, unless one runs; False when none can start. Not a `threading.Thread`: starting
+        one takes a lock of `threading`'s, which a signal handler may have interrupted."""
+        if "thread" in self._seat:
             return True
         try:
-            thread = threading.Thread(target=self._run_jobs, name="probe-outbox-append", daemon=True)
-            thread.start()
+            _thread.start_new_thread(self._run_jobs, ())
         except RuntimeError:  # interpreter shutdown, a thread limit
             return False
-        self._thread = thread
         return True
 
     def _run_jobs(self) -> None:
+        me = threading.get_ident()
+        while not self._jobs.empty() and self._seat.setdefault("thread", me) == me:  # else another one has it
+            try:
+                self._run_until_idle()
+            finally:
+                self._seat.pop("thread", None)
+
+    def _run_until_idle(self) -> None:
         while True:
             job = None  # the last one's work holds its client, which must not wait here for the next
             try:
                 job = self._jobs.get(timeout=IDLE_EXIT_SECONDS)
             except queue.Empty:
-                if self._lock.acquire(blocking=False):  # else a caller is handing work over
-                    try:
-                        if self._jobs.empty():
-                            self._thread = None  # `run` starts another under this lock when work comes
-                            return
-                    finally:
-                        self._lock.release()
-                continue
+                return
             self._running = job
             if job.is_abandoned:
                 self._running = None
@@ -225,37 +222,28 @@ class AppendHelper:
 
 
 _HELPERS: dict[str, AppendHelper] = {}
-_HELPERS_LOCK = threading.Lock()
-
-
-def _reset_after_fork() -> None:
-    """A forked child starts with no helpers and a free lock: another thread may have held it at the fork."""
-    global _HELPERS_LOCK
-    _HELPERS_LOCK = threading.Lock()
-    _HELPERS.clear()
 
 
 if hasattr(os, "register_at_fork"):
-    os.register_at_fork(after_in_child=_reset_after_fork)
+    os.register_at_fork(after_in_child=_HELPERS.clear)
 
 
 def get_append_helper(directory: Any) -> AppendHelper:
     """This process's helper for the outbox at ``directory`` (a forked child gets its own: the thread is not in it)."""
     key = f"{os.getpid()}:{directory}"
-    helper = _HELPERS.get(key)
-    if helper is None:
-        with _HELPERS_LOCK:
-            helper = _HELPERS.setdefault(key, AppendHelper(directory))
-    return helper
+    return _HELPERS.get(key) or _HELPERS.setdefault(key, AppendHelper(directory))
 
 
 def run_bounded(directory: Any, work: Callable[[], Any], *, bound: float | None, landing: Any,
                 on_late_error: Callable[[BaseException], None] | None = None, can_skip: bool = False) -> Any:
-    """``work()`` within ``bound`` seconds on the outbox's helper (`AppendHelper.run`); on this thread when there is
-    no bound (None: `PROBE_OUTBOX_LOCK_TIMEOUT_SEC` of 0) or this already is a helper. A bound of 0 still runs on the
+    """``work()`` within ``bound`` seconds on the outbox's helper (`AppendHelper.run`); on this thread when this already
+    is a helper, and for as long as it takes, out of a signal handler's way, when there is no bound (None:
+    `PROBE_OUTBOX_LOCK_TIMEOUT_SEC` of 0). A bound of 0 still runs on the
     helper: its caller waits `HAND_BACK_SECONDS` (`sink.run_on_home`). ``can_skip``: when no helper thread can start,
     `OutboxNotAnswering` rather than ``work()`` on this thread."""
-    if bound is None or getattr(_current, "job", None) is not None:
+    if getattr(_current, "job", None) is not None:
         return work()
+    if bound is None:
+        return run_uninterrupted(work)
     return get_append_helper(directory).run(work, bound=bound, landing=landing, on_late_error=on_late_error,
                                             can_skip=can_skip)

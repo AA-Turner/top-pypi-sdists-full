@@ -8,6 +8,7 @@ from .._vendor.websockets.exceptions import (
     ConnectionClosed,
     InvalidProxyStatus,
     InvalidStatus,
+    WebSocketException,
 )
 from ..error_wording import config_resource_not_found
 
@@ -53,19 +54,24 @@ class HomeAssistantNotReached(HomeAssistantConnectionError):
 class HomeAssistantCommandNotSent(HomeAssistantConnectionError):
     """A WS command that provably never left the process.
 
-    Raised by ``HomeAssistantWebSocketClient.send_command``'s entry guard (socket not
-    authenticated) and by ``send_websocket_message`` when no attempt obtained a client
-    (raised from the acquisition error, so a rejected token survives as ``__cause__``).
+    Raised, among others, by the entry guards (socket not ready) of
+    ``send_command``, ``subscribe_events``, ``subscribe_command`` and
+    ``send_command_collecting``, by ``send_json_message`` when no socket is
+    left to send on, and by ``run_ws_command`` when it cannot obtain a
+    client (raised from the acquisition error, so a rejected token survives as
+    ``__cause__``).
     A subclass of ``HomeAssistantConnectionError``, so broad handlers are unaffected,
     yet a write consumer can catch it FIRST: the write provably never happened, so a
     legacy first fire cannot double-apply. Check ``__cause__`` before such a fallback:
     resending a rejected token over REST adds a 401 toward Home Assistant's IP ban. A
-    ``send_json_message`` failure is NOT this type: ``websocket.send()`` raising does
-    not prove the frame was untransmitted (bytes may already be on the socket when the
-    close surfaces), so send_command re-raises the original exception and the consumer
-    treats it as ambiguous. A post-send socket close (mid-await) likewise raises a plain
-    ``HomeAssistantConnectionError`` (the close handler sets it on the pending future),
-    so type alone distinguishes never-sent from sent-then-dropped/ambiguous.
+    ``websocket.send()`` failure is NOT this type: it does not prove the frame was
+    untransmitted (bytes may already be on the socket when the close surfaces), so
+    the WebSocket client's methods re-raise the original exception
+    (``run_ws_command`` wraps it in a ``HomeAssistantConnectionError``, the
+    original as ``__cause__``) and the consumer treats it as ambiguous. A post-send
+    socket close (mid-await) likewise raises a plain ``HomeAssistantConnectionError``
+    (the close handler sets it on the pending future), so type alone distinguishes
+    never-sent from sent-then-dropped/ambiguous.
     """
 
 
@@ -73,9 +79,9 @@ class HomeAssistantAuthError(HomeAssistantError):
     """Authentication error with Home Assistant.
 
     Sibling of ``HomeAssistantAPIError`` (not a subclass). The codebase has
-    18 ``except HomeAssistantAPIError`` sites (ws_waiters polling,
-    tools_integrations registry lookups, etc.) that deliberately rely on
-    auth errors NOT matching so they can propagate to a paired
+    ``except HomeAssistantAPIError`` sites (ws_waiters polling, among
+    others) that deliberately rely on auth errors NOT
+    matching so they can propagate to a paired
     ``except (HomeAssistantConnectionError, HomeAssistantAuthError): raise``
     block. Subclassing AuthError under APIError silently swallowed those
     auth errors as part of the local "this entity is not registered yet"
@@ -142,6 +148,10 @@ def http_failure_status(error: BaseException) -> int | None:
     return None
 
 
+# Stands in for the text of a refusal that came without one.
+_NO_REASON = "Home Assistant refused the command without giving a reason"
+
+
 class HomeAssistantCommandError(HomeAssistantError):
     """WebSocket command returned success=False.
 
@@ -155,6 +165,8 @@ class HomeAssistantCommandError(HomeAssistantError):
     defaults to ``None`` for exceptions raised without a code (older raise
     sites, string error payloads, or direct construction in tests), which
     keeps the single-positional-argument constructor backward-compatible.
+    A ``TemplateRenderError`` carries Core's ``template_error`` also when Core
+    reported the failure as an event, which has no code.
 
     The ``translation_*`` fields are Core's, when it sent them.
     ``empty_error_message`` marks a refusal whose message was blank, which is
@@ -178,22 +190,19 @@ class HomeAssistantCommandError(HomeAssistantError):
         self.translation_placeholders = translation_placeholders
         self.empty_error_message = empty_error_message
 
-    @classmethod
-    def from_reply(
-        cls, reply: dict[str, Any], message: str | None = None
-    ) -> HomeAssistantCommandError:
-        """The refusal a pooled reply carries, the inverse of ``refusal_fields``."""
-        return cls(
-            str(reply.get("error")) if message is None else message,
-            reply.get("error_code"),
-            translation_key=reply.get("translation_key"),
-            translation_domain=reply.get("translation_domain"),
-            translation_placeholders=reply.get("translation_placeholders"),
-            empty_error_message=bool(reply.get("empty_error_message")),
+    def reworded(self, message: str) -> HomeAssistantCommandError:
+        """The same refusal under another message."""
+        return HomeAssistantCommandError(
+            message,
+            self.code,
+            translation_key=self.translation_key,
+            translation_domain=self.translation_domain,
+            translation_placeholders=self.translation_placeholders,
+            empty_error_message=self.empty_error_message,
         )
 
     def refusal_fields(self) -> dict[str, Any]:
-        """Fields accompanying the human-readable error on a pooled response."""
+        """Core's code and the native fields it sent beside the message."""
         fields: dict[str, Any] = {"error_code": self.code}
         if self.empty_error_message:
             fields["empty_error_message"] = True
@@ -206,11 +215,12 @@ class HomeAssistantCommandError(HomeAssistantError):
         return fields
 
     @classmethod
-    def from_ws_error(cls, error: Any, prefix: str) -> HomeAssistantCommandError:
-        """Preserve the native fields in a WebSocket refusal."""
+    def from_ws_error(cls, error: Any) -> HomeAssistantCommandError:
+        """Core's refusal in its own words, with the native fields it sent."""
         if not isinstance(error, dict):
-            return cls(f"{prefix}: {error}")
-        message = error.get("message", error)
+            return cls(str(error) or _NO_REASON)
+        sent = error.get("message")
+        message = sent if isinstance(sent, str) else ""
         key, domain, placeholders = (
             error.get(field)
             for field in (
@@ -220,15 +230,42 @@ class HomeAssistantCommandError(HomeAssistantError):
             )
         )
         return cls(
-            f"{prefix}: {message}",
+            message if message.strip() else _NO_REASON,
             error.get("code"),
             translation_key=key if isinstance(key, str) else None,
             translation_domain=domain if isinstance(domain, str) else None,
             translation_placeholders=(
                 placeholders if isinstance(placeholders, dict) else None
             ),
-            empty_error_message=isinstance(message, str) and not message.strip(),
+            empty_error_message=isinstance(sent, str) and not sent.strip(),
         )
+
+
+class TemplateRenderError(HomeAssistantCommandError):
+    """Core's failure of a ``render_template``: the error it reported, or its
+    refusal of the command with Core's own code. ``warnings`` are the template
+    warnings Core sent before it."""
+
+    def __init__(
+        self,
+        message: str,
+        code: str | None = "template_error",
+        *,
+        warnings: list[str] | None = None,
+        **native: Any,
+    ) -> None:
+        super().__init__(message, code, **native)
+        self.warnings = warnings or []
+
+
+class TemplateRenderTimeout(HomeAssistantError):
+    """Core sent no verdict on a ``render_template`` within the render's own
+    timeout. The socket is healthy, so this is not one of ``NO_ANSWER_ERRORS``.
+    ``warnings`` are the template warnings Core sent before."""
+
+    def __init__(self, message: str, warnings: list[str] | None = None) -> None:
+        super().__init__(message)
+        self.warnings = warnings or []
 
 
 class HomeAssistantCommandTimeout(HomeAssistantError):
@@ -240,3 +277,19 @@ class HomeAssistantCommandTimeout(HomeAssistantError):
     wait result) catch this type directly. Replaces a bare ``Exception("Command timeout")``
     string-match pattern (#1382 Patch76 review).
     """
+
+
+# Exception classes that are evidence no answer came back from Home Assistant,
+# as opposed to Home Assistant answering with a rejection. ``OSError`` covers
+# ``ConnectionResetError``; ``WebSocketException`` covers the
+# ``ConnectionClosed`` family that ``send_command`` re-raises unwrapped;
+# ``HomeAssistantCommandTimeout`` covers a socket that is still open but has
+# stopped answering, which leaves a caller just as blind as a closed one. A
+# template that sent no verdict (``TemplateRenderTimeout``) is not here: Core
+# took the command and the socket answers.
+NO_ANSWER_ERRORS = (
+    HomeAssistantConnectionError,
+    HomeAssistantCommandTimeout,
+    OSError,
+    WebSocketException,
+)

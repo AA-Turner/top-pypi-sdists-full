@@ -7,6 +7,7 @@ from aerosandbox.common import (
 from aerosandbox.numpy.typing import Vectorizable
 from aerosandbox.geometry.polygon import Polygon
 from aerosandbox.geometry.airfoil.airfoil_families import (
+    _add_leading_edge,
     get_NACA_coordinates,
     get_UIUC_coordinates,
     get_file_coordinates,
@@ -56,7 +57,7 @@ def _normalize_and_fit(coordinates: bytes) -> dict[str, Any]:
     The coordinates (an Nx2 array of float64) are given as bytes, since those can be compared.
     """
     airfoil = Airfoil(coordinates=np.frombuffer(coordinates).reshape(-1, 2))
-    normalization = airfoil.normalize(return_dict=True)
+    normalization = _add_leading_edge(airfoil).normalize(return_dict=True)
     normalization["airfoil"] = normalization["airfoil"].to_kulfan_airfoil(
         n_weights_per_side=8,
         normalize_coordinates=False,  # No need to redo this
@@ -66,7 +67,15 @@ def _normalize_and_fit(coordinates: bytes) -> dict[str, Any]:
 
 class Airfoil(Polygon):
     """
-    An airfoil. See constructor docstring for usage details.
+    An airfoil, given by its name (such as "naca2412" or "sd7037"), its coordinates, or a file.
+
+    To get its lift, drag and moment, use `get_aero_from_neuralfoil()`.
+
+    Examples
+    --------
+    >>> airfoil = asb.Airfoil("naca2412")
+    >>> aero = airfoil.get_aero_from_neuralfoil(alpha=5, Re=1e6, mach=0)
+    >>> CL, CD, CM = aero["CL"], aero["CD"], aero["CM"]
     """
 
     def __init__(
@@ -89,17 +98,18 @@ class Airfoil(Polygon):
             of the parameter:
 
             If `coordinates` is an Nx2 array of the [x, y] coordinates that define the airfoil,
-            these are used as-is. Points are expected to be provided in standard airfoil order:
+            these are used as-is. Points are expected to be provided in standard airfoil order,
+            or in the opposite one, which is then turned around:
 
-                * Points should start on the upper surface at the trailing edge, continue forward
-                  over the upper surface, wrap around the nose, continue aft over the lower
-                  surface, and then end at the trailing edge on the lower surface.
+            * Points should start on the upper surface at the trailing edge, continue forward
+              over the upper surface, wrap around the nose, continue aft over the lower
+              surface, and then end at the trailing edge on the lower surface.
 
-                * The trailing edge need not be closed, but many analyses implicitly assume that
-                  this gap is small.
+            * The trailing edge need not be closed, but many analyses implicitly assume that
+              this gap is small.
 
-                * Take care to ensure that the point at the leading edge of the airfoil, usually
-                  (0, 0), is not duplicated.
+            * Take care to ensure that the point at the leading edge of the airfoil, usually
+              (0, 0), is not duplicated.
 
             If `coordinates` is provided as a string, it is assumed to be the filepath to a *.dat
             file containing the coordinates; we attempt to load coordinates from this.
@@ -108,13 +118,13 @@ class Airfoil(Polygon):
             attempt to auto-populate the coordinates based on the `name` parameter provided, in
             the following order of priority:
 
-                * If `name` is a 4-digit NACA airfoil (e.g., "naca2412"), coordinates will be
-                  created based on the analytical equation.
+            * If `name` is a 4-digit NACA airfoil (e.g., "naca2412"), coordinates will be
+              created based on the analytical equation.
 
-                * If `name` is the name of an airfoil in the UIUC airfoil database (e.g., "s1223",
-                  "e216", "dae11"), coordinates will be loaded from that. The name of the *.dat
-                  file is matched without regard to case, spaces, hyphens and underscores, so
-                  "SD7037" and "Clark Y" work too.
+            * If `name` is the name of an airfoil in the UIUC airfoil database (e.g., "s1223",
+              "e216", "dae11"), coordinates will be loaded from that. The name of the *.dat
+              file is matched without regard to case, spaces, hyphens and underscores, so
+              "SD7037" and "Clark Y" work too.
         """
         ### Handle the airfoil name
         self.name = name
@@ -141,15 +151,10 @@ class Airfoil(Polygon):
             try:  # If coordinates is a string, assume it's a filepath to a .dat file
                 self.coordinates = get_file_coordinates(filepath=coordinates)
             except (OSError, FileNotFoundError, TypeError, UnicodeDecodeError):
-                if hasattr(
-                    coordinates, "shape"
-                ):  # Handles NumPy arrays, CasADi types, etc.
-                    array = coordinates
-                else:  # Try to coerce other array-likes (e.g., a list of [x, y] pairs) to an array.
-                    try:
-                        array = np.asarray(coordinates, dtype=float)
-                    except (TypeError, ValueError):
-                        array = None  # Couldn't be interpreted as coordinates; warns below.
+                try:  # Handles all array-likes, such as a list of [x, y] pairs. CasADi types stay.
+                    array = np.asarray(coordinates, dtype=float)
+                except (TypeError, ValueError):
+                    array = None  # Couldn't be interpreted as coordinates; warns below.
 
                 if array is not None:
                     shape = array.shape
@@ -171,6 +176,8 @@ class Airfoil(Polygon):
                 UserWarning,
                 stacklevel=2,
             )
+        elif not np.is_casadi_type(self.coordinates) and super().area() < 0:
+            self.coordinates = self.coordinates[::-1]  # Start on the upper surface
 
         ### Handle deprecated keyword arguments
         unexpected = deprecated_keyword_arguments.keys() - {
@@ -223,10 +230,7 @@ class Airfoil(Polygon):
                     """
                     print_default_warning()
                     Cl_inc = np.pi * np.sind(2 * alpha)
-                    beta = (1 - mach) ** 2
-
-                    Cl = Cl_inc * beta
-                    return Cl
+                    return Cl_inc / np.fabs(1 - mach**2) ** 0.5  # Prandtl-Glauert
 
                 def default_CD_function(alpha, Re, mach=0, deflection=0):
                     """
@@ -239,11 +243,7 @@ class Airfoil(Polygon):
                     t_over_c = 0.12
                     FF = 1 + 2 * t_over_c * 100 * t_over_c**4
 
-                    Cd_inc = 2 * Cf * FF * (1 + (np.sind(alpha) * 180 / np.pi / 5) ** 2)
-                    beta = (1 - mach) ** 2
-
-                    Cd = Cd_inc * beta
-                    return Cd
+                    return 2 * Cf * FF * (1 + (np.sind(alpha) * 180 / np.pi / 5) ** 2)
 
                 def default_CM_function(alpha, Re, mach=0, deflection=0):
                     """
@@ -289,7 +289,8 @@ class Airfoil(Polygon):
         N2 : float
             The shape factor corresponding to the trailing edge of the airfoil.
         normalize_coordinates : bool
-            Whether to normalize the coordinates (via `Airfoil.normalize()`) before fitting.
+            Whether to normalize the coordinates before fitting: via `Airfoil.normalize()`, after adding
+            the leading edge, which mostly lies between two of the points.
         use_leading_edge_modification : bool
             Whether to include Kulfan's leading-edge modification (LEM) term in the fit.
 
@@ -347,9 +348,9 @@ class Airfoil(Polygon):
         In other words, when this function is run, the following functions will be added (or
         overwritten) on the instance:
 
-            * Airfoil.CL_function(alpha, Re, mach)
-            * Airfoil.CD_function(alpha, Re, mach)
-            * Airfoil.CM_function(alpha, Re, mach)
+        * Airfoil.CL_function(alpha, Re, mach)
+        * Airfoil.CD_function(alpha, Re, mach)
+        * Airfoil.CM_function(alpha, Re, mach)
 
         Where alpha is in degrees.
 
@@ -1354,9 +1355,9 @@ class Airfoil(Polygon):
 
         The new coordinates are such that:
 
-            - The leading edge (LE) is at (0, 0)
-            - The trailing edge (TE) is at (1, 0)
-            - The chord length is equal to 1
+        - The leading edge (LE) is at (0, 0)
+        - The trailing edge (TE) is at (1, 0)
+        - The chord length is equal to 1
 
         The trailing-edge (TE) point is defined as the midpoint of the line segment connecting
         the first and last coordinate points (the upper- and lower-surface TE points,
@@ -1728,10 +1729,14 @@ class Airfoil(Polygon):
         x = self.x() * scale_x
         y = self.y() * scale_y
 
-        if scale_x < 0:
-            TE_index = np.argmax(x)
-            x = np.concatenate([x[TE_index::-1], x[-2 : TE_index - 1 : -1]])
-            y = np.concatenate([y[TE_index::-1], y[-2 : TE_index - 1 : -1]])
+        if scale_x < 0:  # Start at the new trailing edge, which was the leading edge
+            i = np.argmax(x)
+            # If the old trailing edge was closed, its two points are one at the new leading edge.
+            is_closed = np.allclose([x[0], y[0]], [x[-1], y[-1]])
+            x, y = [
+                np.concatenate([v[i::-1], v[i:][::-1][int(is_closed) :]])
+                for v in (x, y)
+            ]
 
         if scale_y < 0:
             x = x[::-1]

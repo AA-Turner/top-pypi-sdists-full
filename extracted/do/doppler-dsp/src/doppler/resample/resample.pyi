@@ -16,6 +16,12 @@ class Resampler:
     several threads at once. A bank passed in is copied, so changing the array
     afterwards changes nothing.
 
+    bank NULL is dp_Resampler_create()'s bank; otherwise it is
+    dp_Resampler_create_custom()'s copy. dbank, when given, is attached as the
+    second bank (dp_resamp_set_dbank()), read beside the first at the same arm
+    by dp_Resampler_execute_ctrl_pair(), so its shape must be the bank's: the
+    built-in one's (4096 x 19) when bank is NULL.
+
     Parameters
     ----------
     rate : float, default 1.0
@@ -69,7 +75,7 @@ class Resampler:
         x : npt.NDArray[np.complex64]
             CF32 input samples.
         out : npt.NDArray[np.complex64] | None
-            Output buffer; must hold at least RESAMPLER_MAX_OUT samples.
+            Output buffer; must hold at least DP_RESAMPLER_MAX_OUT samples.
 
         Returns
         -------
@@ -96,7 +102,7 @@ class Resampler:
         Returns
         -------
         int
-            Always RESAMPLER_MAX_OUT.
+            Always DP_RESAMPLER_MAX_OUT.
         """
 
     def execute_ctrl(
@@ -120,7 +126,7 @@ class Resampler:
             Anything numpy can safely widen to float64 is accepted (float32, a
             plain list); a complex array is refused rather than truncated.
         out : npt.NDArray[np.complex64] | None
-            Output buffer; must hold at least RESAMPLER_MAX_OUT samples.
+            Output buffer; must hold at least DP_RESAMPLER_MAX_OUT samples.
 
         Returns
         -------
@@ -159,7 +165,7 @@ class Resampler:
         Returns
         -------
         int
-            Always RESAMPLER_MAX_OUT.
+            Always DP_RESAMPLER_MAX_OUT.
         """
 
     def execute_ctrl_pair(
@@ -855,22 +861,23 @@ class HalfbandDecimatorR2C:
 
 @final
 class CIC:
-    """Create a CIC decimation filter of CIC_N stages. Allocates the state
-    struct on the heap and pre-computes the normalisation right-shift (CIC_N *
-    log2(R) bits). All integrator and comb accumulators are zeroed; the first
+    """Create a CIC decimation filter of DP_CIC_N stages. Allocates the state
+    struct on the heap and pre-computes the normalisation right-shift (DP_CIC_N
+    * log2(R) bits). All integrator and comb accumulators are zeroed; the first
     output arrives after R input samples. Returns NULL for invalid R or OOM.
-    The filter is built at CIC_PRECISION_DEFAULT with that precision's
-    headroom, so its input is bounded at CIC_PAPR_WIDE (dp_cic_set_precision(),
-    dp_cic_set_headroom_bits()). A component at or beyond it is clipped at the
-    boundary before any filtering; the sample stream gives no sign of it, so
-    check the sticky clipped flag. Unlike doppler's floating-point blocks this
-    one is not scale-free -- scale the input into range first.
+    The filter is built at DP_CIC_PRECISION_DEFAULT with that precision's
+    headroom, so its input is bounded at DP_CIC_PAPR_WIDE
+    (dp_cic_set_precision(), dp_cic_set_headroom_bits()). A component at or
+    beyond it is clipped at the boundary before any filtering; the sample
+    stream gives no sign of it, so check the sticky clipped flag. Unlike
+    doppler's floating-point blocks this one is not scale-free -- scale the
+    input into range first.
 
     Parameters
     ----------
     R : int, default 16
-        Decimation ratio. Must be a power of two from 2 to CIC_R_MAX. Returns
-        NULL for R=0, non-power-of-two, or a ratio above that cap.
+        Decimation ratio. Must be a power of two from 2 to DP_CIC_R_MAX.
+        Returns NULL for R=0, non-power-of-two, or a ratio above that cap.
 
     Examples
     --------
@@ -901,10 +908,10 @@ class CIC:
 
     def reconfigure(self, R: int) -> None:
         """Change the decimation ratio in place and reset all filter state.
-        Recomputes the normalisation shift (CIC_N * log2(R)) and zeros all
+        Recomputes the normalisation shift (DP_CIC_N * log2(R)) and zeros all
         accumulators so the filter behaves exactly like a freshly created one
         with the new R. Silently ignores R values that are not a power-of-two
-        in `[2, 2048]` (`CIC_R_MAX`) — the state is left unchanged in that
+        in `[2, 2048]` (`DP_CIC_R_MAX`) — the state is left unchanged in that
         case.
 
         Parameters
@@ -929,11 +936,11 @@ class CIC:
     ) -> NDArray[np.complex64]:
         """Decimate a block of CF32 samples through the CIC pipeline. Each
         sample is converted to the filter's integer word (dp_cic_get_bits()),
-        pushed through CIC_N integrators (unsigned wrapping), and when the
-        phase counter reaches R the integrated value is passed through CIC_N
+        pushed through DP_CIC_N integrators (unsigned wrapping), and when the
+        phase counter reaches R the integrated value is passed through DP_CIC_N
         one-sample combs and converted back to CF32. State persists between
-        calls. A fresh or reset filter starts from silence: its first CIC_N - 1
-        outputs are the filter filling with the input, and silence in gives
+        calls. A fresh or reset filter starts from silence: its first DP_CIC_N
+        - 1 outputs are the filter filling with the input, and silence in gives
         exact zeros out from the first one. Feeding blocks that are multiples
         of R gives predictable output counts (exactly n_in/R samples per
         block).
@@ -1047,13 +1054,13 @@ class CIC:
 
     @property
     def R(self) -> int:
-        """Decimation ratio, a power of two in `[2, CIC_R_MAX]`; config, set by
-        create and dp_cic_reconfigure().
+        """Decimation ratio, a power of two in `[2, DP_CIC_R_MAX]`; config, set
+        by create and dp_cic_reconfigure().
         """
 
     @property
     def shift(self) -> int:
-        """Normalizing right-shift in bits, `CIC_N * log2(R)`; derived from
+        """Normalizing right-shift in bits, `DP_CIC_N * log2(R)`; derived from
         R.
         """
 
@@ -1082,7 +1089,7 @@ class CIC:
         headroom doubles `step`. Setting `precision` puts it back to that
         precision's own (1 at 16, 2 at 32 and 64). Setting it resets the
         filter. Raises ValueError, changing nothing, outside 0 to
-        CIC_HEADROOM_BITS_MAX.
+        DP_CIC_HEADROOM_BITS_MAX.
 
         Raises
         ------
@@ -1090,7 +1097,7 @@ class CIC:
             On assignment, if ``dp_cic_set_headroom_bits`` refuses the value by
             returning non-zero. The exception message is ``CIC: headroom_bits
             is outside what dp_cic_headroom_bits_ok() accepts (0 to
-            CIC_HEADROOM_BITS_MAX)``, with the return code appended.
+            DP_CIC_HEADROOM_BITS_MAX)``, with the return code appended.
         """
     @headroom_bits.setter
     def headroom_bits(self, value: int) -> None: ...
@@ -1516,7 +1523,7 @@ class RateConverter:
         `full_scale` is 2**cic_headroom_bits when the plan has a CIC, and
         `step` doubles with each bit. Setting `cic_precision` puts it back to
         that precision's own. Setting it resets the converter. Raises
-        ValueError, changing nothing, outside 0 to CIC_HEADROOM_BITS_MAX.
+        ValueError, changing nothing, outside 0 to DP_CIC_HEADROOM_BITS_MAX.
 
         Raises
         ------
@@ -1524,8 +1531,8 @@ class RateConverter:
             On assignment, if ``dp_RateConverter_set_cic_headroom_bits``
             refuses the value by returning non-zero. The exception message is
             ``RateConverter: cic_headroom_bits is outside what
-            dp_cic_headroom_bits_ok() accepts (0 to CIC_HEADROOM_BITS_MAX)``,
-            with the return code appended.
+            dp_cic_headroom_bits_ok() accepts (0 to
+            DP_CIC_HEADROOM_BITS_MAX)``, with the return code appended.
         """
     @cic_headroom_bits.setter
     def cic_headroom_bits(self, value: int) -> None: ...
@@ -1622,6 +1629,40 @@ class MatchedRateConverter:
     """Create a rate converter whose terminal stage IS a matched filter,
     choosing which arms the bank is built from.
 
+    Plans the same cheap cascade as dp_RateConverter_create(), then puts a
+    pulse-shaped polyphase bank on the **terminal** stage instead of the
+    default Kaiser one. The cascade therefore does rate conversion and matched
+    filtering in a single dot product, and that stage's polyphase arm is the
+    fractional timing delay — which is what makes
+    dp_RateConverter_execute_ctrl() a timing control port rather than just a
+    Doppler knob.
+
+    Three things this does that plain create() cannot:
+
+    - **The terminal fractional stage always exists.** The ordinary planner
+      drops it for an exact power-of-two decimation, and again when the
+      correction lands within 1e-6 of 1.0 — so `rate = 2/64` plans a bare
+      `CIC(32)` with nothing steerable at the end. Here the terminal stage is
+      simultaneously the matched filter and the timing element, so it is
+      appended (at rate 1.0 if there is no rate left to correct).
+    - **The bank is sized by the POST-decimation rate.** Matched-filtering at
+      the input rate costs taps proportional to the input samples per symbol
+      (4225 taps/arm at 256 samples/symbol — 17 MB of bank); after the integer
+      stages have done the bulk decimation it is ~`2*span*pulse_sps` taps,
+      constant in the input rate.
+    - **CIC droop folds into the bank**, exactly rather than approximately: the
+      Molnar-Vucic compensator (ciccompmf) runs at the decimated rate, which IS
+      the terminal stage's tap grid, so the fold is a per-arm convolution and
+      costs no extra stage. `compensate` therefore adds no FIR on this path.
+
+    Measured on RRC-BPSK (beta 0.35, span 8, two outputs per symbol), best-case
+    timing phase, noiseless: a halfband cascade reaches -60 dB EVM; a CIC
+    cascade reaches **-50 dB with `compensate = 1` and only -22 dB without**,
+    so on this path compensation is not a refinement — it is 28 dB, for six
+    extra taps per arm and no extra pass over the data. Folded or appended
+    agree to within 0.6 dB, i.e. the fold gives up nothing to a separate comp
+    FIR.
+
     Parameters
     ----------
     rate : float, default 1.0
@@ -1647,9 +1688,10 @@ class MatchedRateConverter:
         matched filter has a symbol duration, and the planner still knows
         nothing of symbols.
     num_phases : int, default 1024
-        Terminal-stage arms; a power of two from 2 to RESAMP_MAX_PHASES (2^32),
-        the most the terminal resampler's 32-bit phase word can address. Sets
-        the fractional timing resolution to `1/num_phases` of an output period.
+        Terminal-stage arms; a power of two from 2 to DP_RESAMP_MAX_PHASES
+        (2^32), the most the terminal resampler's 32-bit phase word can
+        address. Sets the fractional timing resolution to `1/num_phases` of an
+        output period.
     arms : Literal["sampled", "symbol", "unit_noise"], default "sampled"
         Which arms the bank is built from. "sampled" samples the pulse at each
         arm's lag, which is what Gardner and the DTTL read. "symbol" and
@@ -1675,6 +1717,13 @@ class MatchedRateConverter:
         filter is a 2-3 tap sum here and barely opens the eye (measured on the
         timing loop this feeds: lock statistic -0.34 at 2 samples/symbol
         against +0.95 at 4). Use pulse_sps >= 4, or pulse="rrc".``.
+
+    Notes
+    -----
+    Keep the INPUT inside dp_RateConverter_get_full_scale() whenever the plan
+    contains a CIC stage — see the file header. The clip is silent, and it
+    costs 25 dB of the EVM quoted above for reasons that have nothing to do
+    with the matched filter.
 
     Examples
     --------
@@ -2010,7 +2059,7 @@ class MatchedRateConverter:
         `full_scale` is 2**cic_headroom_bits when the plan has a CIC, and
         `step` doubles with each bit. Setting `cic_precision` puts it back to
         that precision's own. Setting it resets the converter. Raises
-        ValueError, changing nothing, outside 0 to CIC_HEADROOM_BITS_MAX.
+        ValueError, changing nothing, outside 0 to DP_CIC_HEADROOM_BITS_MAX.
 
         Raises
         ------
@@ -2018,8 +2067,8 @@ class MatchedRateConverter:
             On assignment, if ``dp_RateConverter_set_cic_headroom_bits``
             refuses the value by returning non-zero. The exception message is
             ``RateConverter: cic_headroom_bits is outside what
-            dp_cic_headroom_bits_ok() accepts (0 to CIC_HEADROOM_BITS_MAX)``,
-            with the return code appended.
+            dp_cic_headroom_bits_ok() accepts (0 to
+            DP_CIC_HEADROOM_BITS_MAX)``, with the return code appended.
         """
     @cic_headroom_bits.setter
     def cic_headroom_bits(self, value: int) -> None: ...
@@ -2153,7 +2202,7 @@ class Farrow:
         delay-line filling transient and should be discarded. Because the
         offset is held constant this is the open-loop use of the interpolator —
         a timing loop instead steers mu per sample via
-        farrow_push()/farrow_eval().
+        dp_farrow_push()/dp_farrow_eval().
 
         Parameters
         ----------

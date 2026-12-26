@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: WeTextProcessing
-Version: 1.3.0
+Version: 1.3.1
 Summary: WeTextProcessing, including TN & ITN
 Author-email: Zhendong Peng <pzd17@tsinghua.org.cn>, Xingchen Song <sxc19@tsinghua.org.cn>
 Project-URL: Homepage, https://github.com/wenet-e2e/WeTextProcessing
@@ -49,6 +49,10 @@ For background and motivation, read [WeTextProcessing: Production First & Produc
 TN converts written expressions into their spoken forms, for example `12` → `十二`. It is commonly used before speech synthesis.
 
 <div align=center><img src="https://user-images.githubusercontent.com/13466943/193439861-acfba531-13d1-4fca-b2f2-6e47fc10f195.png" alt="Cover" width="50%"/></div>
+
+Watch an 84-second narrated explainer of English text normalization: the tagger, token reordering and the verbalizer.
+
+https://github.com/user-attachments/assets/dd67a70f-b40d-4e5e-b845-9480ef3497da
 
 ### Inverse text normalization
 

@@ -264,7 +264,7 @@ impl Terminal {
                 let ctx = crate::terminal::damage::row_operation_ctx(self);
                 edit::handle_csi_edit(ctx.scroll.rows, ctx.cursor, ctx.margins, action, params);
             }
-            'P' | 'Q' | 'R' => {
+            'P'..='R' => {
                 // With #: XTPUSHCOLORS / XTPOPCOLORS / XTREPORTCOLORS. Bare Q
                 // is unused and bare R is the CPR reply an application would
                 // echo, not something we act on.
@@ -328,7 +328,10 @@ impl Terminal {
         {
             return;
         }
-        for _ in 0..count {
+        // One screenful at most, as in VTE: repeats past it only add
+        // scrollback, and `CSI 65535 b` is 8 bytes of output.
+        let (cols, rows) = self.size();
+        for _ in 0..count.min(cols.saturating_mul(rows)) {
             vte::Perform::print(self, c);
         }
     }
@@ -393,8 +396,20 @@ fn handle_csi_erase_dispatch(
     // with LineClrWrapped + ResetWrap — "with the right part
     // cleared, we can't be wrapping"; ClearLine (EL 2) resets
     // the pending wrap; ClearLeft (EL 1) clears neither.
+    // ED 0 and 2 erase the right part too; ED 1 keeps the wrap, as EL 1 does.
     let right_erase = match action {
         'X' => Some(true),
+        'J' => match params
+            .iter()
+            .next()
+            .and_then(|p| p.first())
+            .copied()
+            .unwrap_or(0)
+        {
+            0 => Some(true),
+            2 => Some(false),
+            _ => None,
+        },
         'K' => match params
             .iter()
             .next()

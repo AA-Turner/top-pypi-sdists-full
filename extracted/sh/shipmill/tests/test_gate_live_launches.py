@@ -15,9 +15,11 @@ import pytest
 
 from shipmill.agents import AgentsConfig, Mode
 from shipmill.autonomy import Hold
-from shipmill.claude_token import Token
 from shipmill.config import Table
 from shipmill.domain.gate.claim import Claim, ClaimNumber, Holder, Until
+from shipmill.domain.gate.credential import Token
+from shipmill.domain.gate.gate_records import End, Hand, Handed
+from shipmill.domain.gate.gate_session import GateSession
 from shipmill.errors import ReleaseError
 from shipmill.gate import (
     LIVE,
@@ -29,18 +31,17 @@ from shipmill.gate import (
     Launch,
     Launches,
     Process,
-    gate,
     load_launch,
     load_launches,
     save_launch,
     save_launches,
-    session_log,
     state_dir,
     tick_record,
 )
-from shipmill.gitrepo import Git
-from shipmill.sandbox import Sandbox
-from shipmill.walk import HANDED, End, Hand, Handed
+from shipmill.host.git import Git
+from shipmill.host.sandbox import Sandbox
+from shipmill.store.gate_records import HANDED, load_handed, save_handed
+from shipmill.store.session_log import SessionLog
 
 from .claims_hub import FakeHub, take
 from .test_gate import NO_PRUNE, FakeClaude, bg
@@ -48,6 +49,7 @@ from .test_gate_ended_hands import ENDS
 from .test_gate_headless import STARTED, Reads
 from .test_gate_walk import NOW, REPO
 from .test_sandbox_launch import checkout
+from .tick_cases import gate
 
 # the fixture, imported for the tests below: a clone with a commit, since a launch above
 # max_sessions 1 adds a worktree at it (S-116-10)
@@ -106,7 +108,7 @@ def running(*alive: uuid.UUID) -> Callable[[int], str | None]:
 
 def logged(git: Git, session: uuid.UUID, *events: object, at: dt.datetime) -> None:
     """session's stream-json log of events, last written at at"""
-    log = session_log(state_dir(git), str(session))
+    log = SessionLog.of(state_dir(git), str(session)).path
     log.parent.mkdir(parents=True, exist_ok=True)
     log.write_text("".join(json.dumps(e) + "\n" for e in events), encoding="utf-8")
     os.utime(log, (at.timestamp(), at.timestamp()))
@@ -389,10 +391,10 @@ def test_s116_4_an_ended_live_launch_records_its_end_on_its_hands_releases_its_c
     newest = launch(NEWEST, "NEW #842", claims=Claimed(holder(NEWEST), (842,), until(30).value))
     save_launches(state / RECORD, Launches(newest, (other,)))
     hands = {
-        "ISSUES NEW #900": Hand(str(OTHER), NOW - 20 * MINUTE),
-        "ISSUES NEW #842": Hand(str(NEWEST), NOW - 20 * MINUTE),
+        "ISSUES NEW #900": Hand(GateSession(str(OTHER)), NOW - 20 * MINUTE),
+        "ISSUES NEW #842": Hand(GateSession(str(NEWEST)), NOW - 20 * MINUTE),
     }
-    Handed(hands).save(state / HANDED)
+    save_handed(state / HANDED, Handed(hands))
     logged(checkout, OTHER, *ENDS[end], at=NOW - 2 * MINUTE)
     logged(checkout, NEWEST, *ENDS[End.OK][:1], at=NOW - MINUTE)
 
@@ -402,7 +404,7 @@ def test_s116_4_an_ended_live_launch_records_its_end_on_its_hands_releases_its_c
     assert decision.running is not None and decision.running.session == str(NEWEST)
     found = load_launches(state / RECORD)
     assert found == Launches(newest, ())  # the ended one left live; the newest is untouched
-    after = Handed.load(state / HANDED).hands
+    after = load_handed(state / HANDED).hands
     assert after["ISSUES NEW #842"] == hands["ISSUES NEW #842"]  # the running one's hand: no end
     if kept:
         assert after["ISSUES NEW #900"].ended is end
@@ -436,7 +438,7 @@ def test_s116_4_a_dry_run_reads_each_launch_and_writes_nothing(checkout: Git) ->
     state = state_dir(checkout)
     other, newest = launch(OTHER, "NEW #900"), launch(NEWEST, "NEW #842")
     save_launches(state / RECORD, Launches(newest, (other,)))
-    Handed({"ISSUES NEW #900": Hand(str(OTHER), NOW - 20 * MINUTE)}).save(state / HANDED)
+    save_handed(state / HANDED, Handed({"ISSUES NEW #900": Hand(GateSession(str(OTHER)), NOW - 20 * MINUTE)}))
     before = {name: (state / name).read_bytes() for name in (RECORD, HANDED)}
     logged(checkout, OTHER, *ENDS[End.OK], at=NOW - 2 * MINUTE)
     logged(checkout, NEWEST, *ENDS[End.OK][:1], at=NOW - MINUTE)
@@ -490,7 +492,7 @@ def test_s116_5_a_stalled_live_launch_whose_process_is_gone_next_tick_ends_error
     state = state_dir(checkout)
     other = launch(OTHER, "NEW #900")
     save_launches(state / RECORD, Launches(launch(NEWEST, "NEW #842"), (other,)))
-    Handed({"ISSUES NEW #900": Hand(str(OTHER), NOW - 20 * MINUTE)}).save(state / HANDED)
+    save_handed(state / HANDED, Handed({"ISSUES NEW #900": Hand(GateSession(str(OTHER)), NOW - 20 * MINUTE)}))
     logged(checkout, OTHER, *ENDS[End.OK], at=NOW - 40 * MINUTE)
     logged(checkout, NEWEST, *ENDS[End.OK][:1], at=NOW - MINUTE)
     config = agents(max_sessions=2, stall_minutes=30)
@@ -498,6 +500,6 @@ def test_s116_5_a_stalled_live_launch_whose_process_is_gone_next_tick_ends_error
     run(checkout, config, started=running(NEWEST, OTHER), stop=Stops())
     run(checkout, config, started=running(NEWEST), claude=filled(), stop=Stops())
 
-    assert Handed.load(state / HANDED).hands["ISSUES NEW #900"].ended is End.ERROR  # stopped: error (spec 048)
+    assert load_handed(state / HANDED).hands["ISSUES NEW #900"].ended is End.ERROR  # stopped: error (spec 048)
     found = load_launches(state / RECORD)
     assert found is not None and found.others == ()

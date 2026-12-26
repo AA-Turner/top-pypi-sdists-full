@@ -3,6 +3,8 @@ from __future__ import annotations
 from collections import Counter
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from concurrent.futures import Future, ThreadPoolExecutor
+from contextlib import suppress
+from contextvars import copy_context
 from dataclasses import dataclass, replace
 from enum import StrEnum
 from functools import partial
@@ -13,7 +15,7 @@ import shutil
 import subprocess  # ruff: ignore[suspicious-subprocess-import] -- latest updates execute a fixed uvx argv.
 import threading
 from types import MappingProxyType
-from typing import TYPE_CHECKING, Self, TypeGuard
+from typing import TYPE_CHECKING, Final, Literal, Protocol, Self, TypeGuard
 import weakref
 
 from ._meta import __version__ as __version__
@@ -62,6 +64,7 @@ from .libs.diagnostics import (
     to_sarif as to_sarif,
     to_text as to_text,
 )
+from .libs.diagnostics.failure import failure_text
 from .libs.filesystem import is_link_like
 from .libs.linting.analysis import analyze as analyze_paths, baseline_alternates, report_from_tools
 from .libs.linting.complexity_baseline import ComplexityBaselineResolver
@@ -91,6 +94,8 @@ if TYPE_CHECKING:
     from .libs.linting.runner import GroupedPaths
 
 
+type _AnalysisFailureKind = Literal["baseline-failure", "invalid-input", "stale-baseline-digest"]
+
 _INVALID_EXIT = 2
 _INTERRUPTED_EXIT = 130
 _NO_UPSTREAM_RULES = UpstreamRules()
@@ -115,6 +120,7 @@ class Status(StrEnum):
 class AnalysisMode(StrEnum):
     POLICY = "policy"
     CORPUS = "corpus"
+    BASELINE = "baseline"
     OBSERVE = "observe"
     RAW = "raw"
 
@@ -412,6 +418,13 @@ class Standards:
             return _failed_analysis(self.root, "invalid-input", str(exc))
 
         def native_analysis() -> tuple[ToolReport, ...]:
+            baseline_guards = (
+                normalized_mode is AnalysisMode.BASELINE
+                and adopted is not None
+                and adopted.terraform_guard_contracts is not None
+                and bool(selected_groups.iac)
+                and (rule_selection is None or "no-terraform-guard-blocks" in rule_selection.ids_for(RuleEngine.IAC))
+            )
             native = analyze_paths(
                 active_selected,
                 root=self.root,
@@ -420,7 +433,7 @@ class Standards:
                 rule_selection=rule_selection,
                 python_jobs=_native_python_workers(jobs),
                 staged=staged,
-                use_guard_contracts=normalized_mode in _POLICY_OR_OBSERVE_MODES,
+                use_guard_contracts=normalized_mode in _POLICY_OR_OBSERVE_MODES or baseline_guards,
                 module_summaries=adopted is not None and adopted.terraform_module_summaries,
             )
             if rule_selection is None:
@@ -882,9 +895,9 @@ def _prepared_coverage(adopted: Manifest | None, receipts: Sequence[Path]) -> tu
 def _with_stale_baseline(
     report: AnalysisReport, budget: diagnostic_baseline.Budget, adopted: Manifest | None
 ) -> AnalysisReport:
-    if adopted is None or (expected := diagnostic_baseline.newer_catalog_digest(budget)) is None:
+    if adopted is None or not diagnostic_baseline.has_stale_catalog_digest(budget, report.root):
         return report
-    problem = diagnostic_baseline.STALE_DIGEST.format(expected=expected, name=adopted.diagnostic_baseline)
+    problem = diagnostic_baseline.STALE_DIGEST.format(name=adopted.diagnostic_baseline)
     return report_from_tools(
         report.root,
         (*report.tools, *_failed_analysis(report.root, "stale-baseline-digest", problem).tools),
@@ -892,7 +905,7 @@ def _with_stale_baseline(
     )
 
 
-def _failed_analysis(root: Path, kind: str, message: str) -> AnalysisReport:
+def _failed_analysis(root: Path, kind: _AnalysisFailureKind, message: str) -> AnalysisReport:
     issue = ExecutionIssue("sarj-standards", kind, message)
     tool = ToolReport("sarj-standards", Completion.FAILED, issues=(issue,))
     return AnalysisReport(root, Completion.FAILED, Conclusion.INCONCLUSIVE, (tool,))
@@ -943,7 +956,7 @@ def _analysis_changed_scope(
     overlap = proved and staged and not initial_import.locks_index()
     reported = paths.intersection(Path(source).relative_to(root).as_posix() for source in sources if overlap)
     with ThreadPoolExecutor(max_workers=1, thread_name_prefix="format-proof") as worker:
-        early = worker.submit(_format_only_paths, root, reported, staged=staged)
+        early = worker.submit(copy_context().run, _format_only_paths, root, reported, staged=staged)
         scope = diagnostic_baseline.changed_line_scope(root, staged=staged, paths=paths)
         if proved and isinstance(scope, diagnostic_baseline.KnownChangedLines):
             equivalent = (
@@ -996,14 +1009,27 @@ def _with_shell_format_severity(
     return report_from_tools(report.root, tools, coverage=report.coverage)
 
 
-def _revision_report(analysis: Callable[..., AnalysisReport], root: Path, blobs: Mapping[str, bytes]) -> AnalysisReport:
+class _RevisionAnalysis(Protocol):
+    def __call__(self, paths: Sequence[str], /, *, revision: Mapping[Path, bytes]) -> AnalysisReport: ...
+
+
+def _revision_report(analysis: _RevisionAnalysis, root: Path, blobs: Mapping[str, bytes]) -> AnalysisReport:
     return analysis(sorted(blobs), revision={(root / path).resolve(): raw for path, raw in blobs.items()})
 
 
+_KILLED_FIRST: Final = "1000"
+
+
 def _send_revision_report(
-    sender: Connection, analysis: Callable[..., AnalysisReport], root: Path, blobs: Mapping[str, bytes]
+    sender: Connection, analysis: _RevisionAnalysis, root: Path, blobs: Mapping[str, bytes]
 ) -> None:
+    _offer_memory_first(Path("/proc/self/oom_score_adj"))
     sender.send(_revision_report(analysis, root, blobs))
+
+
+def _offer_memory_first(score: Path) -> None:
+    with suppress(OSError):
+        score.write_text(_KILLED_FIRST, encoding="ascii")
 
 
 def _drain(receiver: Connection, received: Future[object]) -> None:
@@ -1023,7 +1049,7 @@ class _Speculation:
     receive: Callable[[], object]
 
     @classmethod
-    def start(cls, root: Path, analysis: Callable[..., AnalysisReport], blobs: Mapping[str, bytes]) -> Self:
+    def start(cls, root: Path, analysis: _RevisionAnalysis, blobs: Mapping[str, bytes]) -> Self:
         context = multiprocessing.get_context("spawn")
         receiver, sender = context.Pipe(duplex=False)
         process = context.Process(target=_send_revision_report, args=(sender, analysis, root, blobs), daemon=True)
@@ -1038,7 +1064,7 @@ class _Speculation:
     def take(self, blobs: Mapping[str, bytes]) -> AnalysisReport | None:
         try:
             report = self.receive() if blobs == self.blobs else None
-        except EOFError:
+        except EOFError, OSError:
             return None
         finally:
             self.process.terminate()
@@ -1055,7 +1081,7 @@ def _differs(path: Path, base: bytes) -> bool:
 @dataclass(frozen=True, slots=True)
 class _BaseAnalysis:
     root: Path
-    analysis: Callable[..., AnalysisReport]
+    analysis: _RevisionAnalysis
     staged: bool
     speculation: _Speculation | None
 
@@ -1063,7 +1089,7 @@ class _BaseAnalysis:
     def start(
         cls,
         root: Path,
-        analysis: Callable[..., AnalysisReport],
+        analysis: _RevisionAnalysis,
         python_files: Sequence[str],
         *,
         staged: bool,
@@ -1230,7 +1256,7 @@ def _with_tracked_terraform_tests(root: Path, selected: Sequence[str]) -> list[s
 def _selection_policy(root: Path, adopted: Manifest | None, normalized_mode: AnalysisMode) -> Policy:
     return (
         Policy.corpus_from_manifest(root, adopted)
-        if normalized_mode is AnalysisMode.CORPUS
+        if normalized_mode in {AnalysisMode.CORPUS, AnalysisMode.BASELINE}
         else (
             Policy.observe_from_manifest(root, adopted)
             if normalized_mode is AnalysisMode.OBSERVE
@@ -1249,11 +1275,16 @@ def _grouped_analysis(
     policy: Policy,
     repository: Callable[[], tuple[ToolReport, ...]] | None,
 ) -> AnalysisReport:
+    from .libs.linting import repository_process  # ruff: ignore[import-outside-top-level] -- only grouped analysis hands early results to its workers.
+    from .libs.linting.process import wait_for_fixes  # ruff: ignore[import-outside-top-level] -- only grouped analysis can overlap safe fixes.
+
     def external_then_sql() -> tuple[ToolReport, ...]:
         reports = external()
+        wait_for_fixes()
         sql_pass.run()
         return reports
 
+    native = repository_process.with_started_checks(native)
     tools = analyze_groups(root, native, external_then_sql, jobs=jobs, repository=repository)
     return sql_pass.merge(report_from_tools(root, tools), policy=policy)
 
@@ -1365,7 +1396,7 @@ def _with_library_policy(
     try:
         policy = _filter_tool_report(_policy_report(root, active_selected, python_paths=python_paths), selection_policy)
     except (OSError, TypeError, ValueError, ManifestPolicyError) as exc:
-        issue = ExecutionIssue("sarj-library-policy", "policy-failure", f"{type(exc).__name__}: {exc}")
+        issue = ExecutionIssue("sarj-library-policy", "policy-failure", failure_text(exc))
         policy = ToolReport("sarj-library-policy", Completion.FAILED, issues=(issue,))
     return report_from_tools(root, (*native.tools, policy), coverage=native.coverage)
 
@@ -1430,7 +1461,7 @@ def _repository_reports(analyze: Callable[[], ToolReport | None]) -> tuple[ToolR
         issue = ExecutionIssue(
             "repo-standards",
             "integration-failure",
-            f"{type(exc).__name__}: {exc}",
+            failure_text(exc),
         )
         repository = ToolReport("repo-standards", Completion.FAILED, issues=(issue,))
     return () if repository is None else (repository,)

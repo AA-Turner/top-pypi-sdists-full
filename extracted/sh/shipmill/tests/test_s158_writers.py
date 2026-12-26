@@ -10,15 +10,26 @@ from contextlib import closing
 from pathlib import Path
 from typing import Any
 
-from shipmill import item_cache, item_marks, merge_gate, model
+import pytest
+
+from shipmill import item_marks, model
+from shipmill.commands.script_pr__gate import (
+    PULL_FACT_KEYS,
+    Asked,
+    Exit,
+    Place,
+    PrGate,
+    listing_verdicts,
+    record_pull,
+)
 from shipmill.forge import item_facts
 from shipmill.forge.gate_threads import pull_field
-from shipmill.item_cache import Cache, NoReads
-from shipmill.scripts import pr_gate
+from shipmill.store.cache import Cache, NoReads
+from shipmill.store.codec import EXTRACTION
+from shipmill.store.files import NAME, state_folder
 
-from . import items, threads
+from . import gate_command, items, threads
 from . import watch_out as watch
-from .in_process import script_run
 
 READ_AT = dt.datetime(2026, 12, 15, 10, 0, tzinfo=dt.UTC)
 HEAD = "a" * 40
@@ -83,8 +94,8 @@ def row_of(folder: Path, ref: model.ItemRef) -> model.Known | None:
 def test_item_cache_pr_gates_read_of_a_pull_request_writes_its_facts_in_full(tmp_path: Path) -> None:
     clone = checkout(tmp_path)
     err = io.StringIO()
-    pr_gate.record_pull(thread(), str(clone), READ_AT, err)
-    folder = item_cache.state_folder(clone)
+    record_pull(thread(), str(clone), READ_AT, err)
+    folder = state_folder(clone)
     assert folder is not None
     known = row_of(folder, model.ItemRef("acme/widget", 9))
     assert err.getvalue() == ""
@@ -103,12 +114,12 @@ def test_item_cache_pr_gates_read_of_a_pull_request_writes_its_facts_in_full(tmp
 def test_s158_31_pr_gates_read_records_the_login_it_extracted_with(tmp_path: Path) -> None:
     """#3098: pr_gate.py's row records the --bot-login its facts were extracted with, folded"""
     clone = checkout(tmp_path)
-    pr_gate.record_pull(thread(), str(clone), READ_AT, io.StringIO(), "Shipmill-Acme[bot]")
-    folder = item_cache.state_folder(clone)
+    record_pull(thread(), str(clone), READ_AT, io.StringIO(), "Shipmill-Acme[bot]")
+    folder = state_folder(clone)
     assert folder is not None
-    with closing(sqlite3.connect(folder / item_cache.NAME)) as db:
+    with closing(sqlite3.connect(folder / NAME)) as db:
         rows = db.execute("SELECT key, login, extraction FROM items").fetchall()
-    assert rows == [("acme/widget#9", "shipmill-acme[bot]", item_cache.EXTRACTION)]
+    assert rows == [("acme/widget#9", "shipmill-acme[bot]", EXTRACTION)]
 
 
 def test_2960_a_thread_read_holding_only_its_newest_comments_writes_nothing(tmp_path: Path) -> None:
@@ -116,8 +127,8 @@ def test_2960_a_thread_read_holding_only_its_newest_comments_writes_nothing(tmp_
     err = io.StringIO()
     capped = thread()
     capped["comments"]["pageInfo"]["hasPreviousPage"] = True
-    pr_gate.record_pull(capped, str(clone), READ_AT, err)
-    folder = item_cache.state_folder(clone)
+    record_pull(capped, str(clone), READ_AT, err)
+    folder = state_folder(clone)
     assert folder is not None and row_of(folder, model.ItemRef("acme/widget", 9)) is None
     assert err.getvalue() == "item cache: not written: #9's read holds only its newest comments\n"
 
@@ -125,14 +136,14 @@ def test_2960_a_thread_read_holding_only_its_newest_comments_writes_nothing(tmp_
 def test_item_cache_a_thread_read_without_the_facts_writes_nothing(tmp_path: Path) -> None:
     clone = checkout(tmp_path)
     older = {k: v for k, v in thread().items() if k != "mergeStateStatus"}
-    pr_gate.record_pull(older, str(clone), READ_AT, io.StringIO())
-    folder = item_cache.state_folder(clone)
+    record_pull(older, str(clone), READ_AT, io.StringIO())
+    folder = state_folder(clone)
     assert folder is not None and not folder.exists()
 
 
 def test_item_cache_the_thread_read_asks_for_the_facts() -> None:
     field = pull_field(9)
-    for key in pr_gate.PULL_FACT_KEYS:
+    for key in PULL_FACT_KEYS:
         assert key in field
 
 
@@ -160,15 +171,22 @@ def test_item_cache_the_triage_read_extracts_an_issues_facts(tmp_path: Path) -> 
 
 def test_s158_8_the_tick_passes_no_cache_to_the_triage_read_and_pr_gate(tmp_path: Path) -> None:
     assert not watch.triage_asked(watch.watch(tmp_path)).keep_facts
-    ticked = merge_gate.gates_command([3, 4], "acme/widget", tmp_path, None, cache=False)
-    assert "--no-cache" in ticked
-    assert "--no-cache" not in merge_gate.gate_command(3, "acme/widget", tmp_path, "shipmill-acme[bot]")
+    seen: list[Asked] = []
+
+    def judge(asked: Asked, place: Place) -> PrGate:
+        seen.append(asked)
+        return PrGate("script pr-gate", Exit.READY, ())
+
+    listing_verdicts("acme/widget", lambda: None, judge)([3, 4], tmp_path, None)
+    assert [asked.cache for asked in seen] == [False]
+    assert Asked(prs=(3,), repo="acme/widget", bot_login="shipmill-acme[bot]").cache  # as the merge asks it
 
 
-def test_s158_8_pr_gate_takes_no_cache() -> None:
-    proc = script_run("pr_gate.py", pr_gate.main, "--help")  # main in this process (#3141)
-    assert proc.returncode == 0, proc.stderr
-    assert "--no-cache" in proc.stdout
+def test_s158_8_pr_gate_takes_no_cache(capsys: pytest.CaptureFixture[str]) -> None:
+    with pytest.raises(SystemExit) as left:
+        gate_command.main(["--help"])
+    assert left.value.code == 0
+    assert "--no-cache" in capsys.readouterr().out
 
 
 def top_fields(selection: str) -> set[str]:

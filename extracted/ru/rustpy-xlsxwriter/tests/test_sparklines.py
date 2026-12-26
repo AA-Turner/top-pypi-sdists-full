@@ -9,6 +9,7 @@ import re
 import zipfile
 
 import pytest
+from conftest import sheet_xml
 
 from rustpy_xlsxwriter import FastExcel, write_worksheet, write_worksheets
 
@@ -20,25 +21,19 @@ ROWS = [
 
 def _write(tmp_path, spec, rows=None, **kwargs):
     path = tmp_path / "s.xlsx"
-    write_worksheet(
-        rows if rows is not None else ROWS, str(path), sparklines=spec, **kwargs
-    )
+    write_worksheet(rows if rows is not None else ROWS, str(path), sparklines=spec, **kwargs)
     return path
-
-
-def _xml(path):
-    return zipfile.ZipFile(path).read("xl/worksheets/sheet1.xml").decode()
 
 
 def _lines(path):
     """``(source range, target cell)`` for each sparkline."""
-    return re.findall(r"<xm:f>(.*?)</xm:f><xm:sqref>(.*?)</xm:sqref>", _xml(path))
+    return re.findall(r"<xm:f>(.*?)</xm:f><xm:sqref>(.*?)</xm:sqref>", sheet_xml(path))
 
 
 def _group(path):
     # The plural <sparklineGroups> container wraps it, so anchor on the
     # attribute boundary rather than the tag prefix.
-    m = re.search(r"<x14:sparklineGroup[ >][^>]*>", _xml(path))
+    m = re.search(r"<x14:sparklineGroup[ >][^>]*>", sheet_xml(path))
     return m.group(0) if m else ""
 
 
@@ -115,8 +110,15 @@ def test_point_toggles(tmp_path):
     group = _group(
         _write(
             tmp_path,
-            {"trend": {"from": "q1", "to": "q4", "high_point": True,
-                       "low_point": True, "markers": True}},
+            {
+                "trend": {
+                    "from": "q1",
+                    "to": "q4",
+                    "high_point": True,
+                    "low_point": True,
+                    "markers": True,
+                }
+            },
         )
     )
     assert 'high="1"' in group
@@ -126,31 +128,37 @@ def test_point_toggles(tmp_path):
 
 def test_color(tmp_path):
     path = _write(tmp_path, {"trend": {"from": "q1", "to": "q4", "color": "#FF0000"}})
-    assert 'colorSeries rgb="FFFF0000"' in _xml(path)
+    assert 'colorSeries rgb="FFFF0000"' in sheet_xml(path)
 
 
 def test_color_survives_a_style(tmp_path):
     spec = {"trend": {"from": "q1", "to": "q4", "color": "#FF0000", "style": 5}}
-    assert 'colorSeries rgb="FFFF0000"' in _xml(_write(tmp_path, spec))
+    assert 'colorSeries rgb="FFFF0000"' in sheet_xml(_write(tmp_path, spec))
 
 
 # --- validation -------------------------------------------------------------
 
 
 def test_unknown_target_column_warns(tmp_path):
-    with pytest.warns(UserWarning, match="sparklines on sheet 'Sheet1': unknown column in 'nope'"):
+    with pytest.warns(
+        UserWarning, match=r"sparklines\['nope'\] on sheet 'Sheet1': unknown column 'nope'"
+    ):
         path = _write(tmp_path, {"nope": {"from": "q1", "to": "q4"}})
     assert _lines(path) == []
 
 
 def test_unknown_span_column_warns(tmp_path):
-    with pytest.warns(UserWarning, match=r"\('q1'\.\.'q9'\)"):
+    with pytest.warns(
+        UserWarning, match=r"sparklines\['trend'\] on sheet 'Sheet1': unknown column 'q9'"
+    ):
         path = _write(tmp_path, {"trend": {"from": "q1", "to": "q9"}})
     assert _lines(path) == []
 
 
 def test_reversed_span_raises(tmp_path):
-    with pytest.raises(ValueError, match="sparklines on sheet 'Sheet1': 'q4' comes after 'q1' in the data"):
+    with pytest.raises(
+        ValueError, match="sparklines on sheet 'Sheet1': 'q4' comes after 'q1' in the data"
+    ):
         _write(tmp_path, {"trend": {"from": "q4", "to": "q1"}})
 
 
@@ -160,7 +168,7 @@ def test_needs_from_and_to(tmp_path):
 
 
 def test_unknown_key_raises(tmp_path):
-    with pytest.raises(ValueError, match="unknown key 'kind' for 'trend'"):
+    with pytest.raises(ValueError, match=r"sparklines\['trend'\]: unknown key 'kind'"):
         _write(tmp_path, {"trend": {"from": "q1", "to": "q4", "kind": "line"}})
 
 
@@ -184,9 +192,7 @@ def test_rule_must_be_a_dict(tmp_path):
 
 def test_builder(tmp_path):
     path = tmp_path / "b.xlsx"
-    FastExcel(path).sheet(
-        "S", ROWS, sparklines={"trend": {"from": "q1", "to": "q4"}}
-    ).save()
+    FastExcel(path).sheet("S", ROWS, sparklines={"trend": {"from": "q1", "to": "q4"}}).save()
     assert len(_lines(path)) == 2
 
 

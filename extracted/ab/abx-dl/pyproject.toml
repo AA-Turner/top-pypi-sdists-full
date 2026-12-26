@@ -1,6 +1,6 @@
 [project]
 name = "abx-dl"
-version = "1.14.147"
+version = "1.14.170"
 requires-python = ">=3.12,<3.15"
 description = "All-in-one CLI tool to download and extract content from URLs"
 authors = [
@@ -56,9 +56,9 @@ classifiers = [
 dependencies = [
     "rich-click>=1.8.0",
     "rich>=13.0.0",
-    "abxbus==2.5.109",
-    "abxpkg==1.13.239",
-    "abx-plugins==1.14.372",
+    "abxbus==2.5.110",
+    "abxpkg==1.13.240",
+    "abx-plugins==1.14.413",
     "pydantic>=2.0.0",
     "pydantic-settings>=2.0.0",
     "platformdirs>=4.0.0",
@@ -184,17 +184,12 @@ explicit_package_bases = true
 
 [tool.pyright]
 include = [
+    "bin",
+    "conftest.py",
+    "pdm_build.py",
     "abx_dl",
     "tests",
     "server",
-]
-extraPaths = [
-    "abx-plugins",
-    "../abx-plugins",
-    "abxpkg",
-    "../abxpkg",
-    "abxbus",
-    "../abxbus",
 ]
 exclude = [
     ".venv",

@@ -8,11 +8,11 @@
 //! handler has: a logo already in memory with no file to point at.
 
 use pyo3::prelude::*;
-use pyo3::types::{PyAnyMethods, PyDict, PyList};
+use pyo3::types::{PyAnyMethods, PyDict, PyList, PyTuple};
 use rust_xlsxwriter::{Image, Worksheet};
 
+use crate::errors::{xlsx_err, LAST_COL, LAST_ROW};
 use crate::options::{extract_as, opt_at, reject_unknown_keys, value_err};
-use crate::worksheet::xlsx_err;
 
 const KEYS: [&str; 11] = [
     "path",
@@ -87,7 +87,7 @@ fn build(map: &Bound<'_, PyDict>, index: usize) -> PyResult<Placed> {
     // scale of 0 or less, writes NaN into the drawing, and loops for as long
     // as it takes to count the rows a vast one covers.
     let scale = |key: &str| -> PyResult<Option<f64>> {
-        let s = opt_at::<f64>(map, key, &at)?;
+        let s = crate::options::opt_num_at::<f64>(map, key, &at)?;
         match s {
             Some(v) if !(v.is_finite() && v > 0.0) => Err(value_err(format!(
                 "{at}: '{key}' must be a finite number above 0, not {v}"
@@ -133,8 +133,8 @@ fn build(map: &Bound<'_, PyDict>, index: usize) -> PyResult<Placed> {
     }
 
     let at = format!("images[{index}]");
-    let row = crate::options::opt_at(map, "row", &at)?.unwrap_or(0);
-    let col = crate::options::opt_at(map, "col", &at)?.unwrap_or(0);
+    let row = crate::options::opt_num_at(map, "row", &at)?.unwrap_or(0);
+    let col = crate::options::opt_num_at(map, "col", &at)?.unwrap_or(0);
     // A fitted image is checked against its cell in `apply`, once the cell's
     // size is final.
     let size = |px: f64, dpi: f64, s: Option<f64>| px * s.unwrap_or(1.0) * 96.0 / dpi;
@@ -271,17 +271,22 @@ impl Cell<'_, '_> {
         // As `apply_column_widths` reads them: a per-column width over the
         // uniform one, and an invalid width skipped.
         let valid = |w: &f64| w.is_finite() && *w >= 0.0;
+        // `apply_column_widths` has run already and refused a bad type.
         let given = match self.column_widths {
-            Some(spec) => match spec.cast::<PyDict>() {
-                Ok(dict) => dict.get_item(name)?,
-                Err(_) => spec.cast::<PyList>().ok().and_then(|l| l.get_item(i).ok()),
-            },
-            None => None,
+            Some(spec) if spec.cast::<PyDict>().is_ok() => spec.get_item(name).ok(),
+            Some(spec) if spec.cast::<PyList>().is_ok() || spec.cast::<PyTuple>().is_ok() => {
+                spec.get_item(i).ok()
+            }
+            _ => None,
         };
-        let given = given.map(|w| w.extract::<f64>()).transpose()?.filter(valid);
+        let given = given
+            .filter(|w| !w.is_none())
+            .map(|w| w.extract::<f64>())
+            .transpose()?
+            .filter(valid);
         let given = given.or(self.column_width.filter(valid));
         Ok(
-            match given.map(|w| w.min(crate::helpers::MAX_COLUMN_WIDTH)) {
+            match given.map(|w| w.min(crate::column_widths::MAX_COLUMN_WIDTH)) {
                 // The crate's character-width-to-pixel conversion for its
                 // default font, capped at Excel's 255 characters.
                 Some(w) if w < 1.0 => Some((w * 12.0).round() as u32),
@@ -347,10 +352,10 @@ fn check_fit(index: usize, placed: &Placed, width: Option<u32>, height: u32) -> 
             "{at}: 'fit_to_cell' fills its cell's {size}, which reaches past Excel's last {what}"
         )))
     };
-    if fills.0 && col == 16_383 {
+    if fills.0 && col as usize == LAST_COL {
         return past("width", "column");
     }
-    if fills.1 && row == 1_048_575 {
+    if fills.1 && row == LAST_ROW {
         return past("height", "row");
     }
     Ok(())

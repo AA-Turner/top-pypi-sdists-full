@@ -530,6 +530,46 @@ CarrierNdaObj_set_block_lock (CarrierNdaObject *self, PyObject *args,
 }
 
 static PyObject *
+CarrierNdaObj_hold_here (CarrierNdaObject *self, PyObject *Py_UNUSED (ignored))
+{
+  if (!self->handle)
+    {
+      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      return NULL;
+    }
+  if (!self->handle)
+    {
+      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      return NULL;
+    }
+  dp_carrier_nda_hold_here (self->handle);
+  Py_RETURN_NONE;
+}
+
+static PyObject *
+CarrierNdaObj_set_coast (CarrierNdaObject *self, PyObject *args,
+                         PyObject *kwds)
+{
+  if (!self->handle)
+    {
+      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      return NULL;
+    }
+  static char *_kwlist[] = { "coast", NULL };
+  int          coast_raw = 0;
+  if (!PyArg_ParseTupleAndKeywords (args, kwds, "p", _kwlist, &coast_raw))
+    return NULL;
+  bool coast = (int)coast_raw;
+  if (!self->handle)
+    {
+      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      return NULL;
+    }
+  dp_carrier_nda_set_coast (self->handle, coast);
+  Py_RETURN_NONE;
+}
+
+static PyObject *
 CarrierNdaObj_reset (CarrierNdaObject *self, PyObject *Py_UNUSED (ignored))
 {
   if (!self->handle)
@@ -713,6 +753,17 @@ CarrierNda_getprop_block_thresh (CarrierNdaObject *self,
   return PyFloat_FromDouble (dp_carrier_nda_get_block_thresh (self->handle));
 }
 static PyObject *
+CarrierNda_getprop_lock_interval (CarrierNdaObject *self,
+                                  void             *Py_UNUSED (closure))
+{
+  if (!self->handle)
+    {
+      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      return NULL;
+    }
+  return PyFloat_FromDouble (dp_carrier_nda_get_lock_interval (self->handle));
+}
+static PyObject *
 CarrierNda_getprop_m (CarrierNdaObject *self, void *Py_UNUSED (closure))
 {
   if (!self->handle)
@@ -765,7 +816,7 @@ static PyGetSetDef CarrierNda_getset[] = {
     NULL },
   { "lock", (getter)CarrierNda_getprop_lock, NULL,
     "Lock-signal EMA: Re((z/|z|)^M) smoothed per sample by "
-    "CARRIER_NDA_LOCK_ALPHA.\n",
+    "DP_CARRIER_NDA_LOCK_ALPHA.\n",
     NULL },
   { "locked", (getter)CarrierNda_getprop_locked, NULL,
     "Current lock decision: True after the verify count of consecutive "
@@ -787,6 +838,8 @@ static PyGetSetDef CarrierNda_getset[] = {
     NULL },
   { "block_thresh", (getter)CarrierNda_getprop_block_thresh, NULL,
     "The block lock's threshold on R (0 when the EMA decides).\n", NULL },
+  { "lock_interval", (getter)CarrierNda_getprop_lock_interval, NULL,
+    "Samples between two decisions of the block lock.\n", NULL },
   { "m", (getter)CarrierNda_getprop_m, NULL,
     "Constellation order the discriminator strips.\n", NULL },
   { "n", (getter)CarrierNda_getprop_n, NULL,
@@ -1017,16 +1070,17 @@ static PyMethodDef CarrierNdaObj_methods[] = {
     "\n"
     "Set the loop's update period: t_upd samples a loop update.\n"
     "\n"
-    "For a composer that updates the loop once a block (carrier_nda_update()\n"
-    "once a sum, carrier_nda_wipeoff() once a sample). The loop is designed\n"
-    "per update: `bn` becomes the noise bandwidth times the update period\n"
-    "(`B_L * t_upd / fs`), and the filter's output, a frequency in cycles an\n"
-    "update, is spread over the update's samples (carrier_nda_steer()). The\n"
-    "frequency readouts follow. The configured `bn` and `zeta` are kept. On\n"
-    "a running loop the integrator, which holds cycles an update, is\n"
-    "rescaled by the new period over the old, so the tracked frequency\n"
-    "(cycles a sample) and the command held for the next sample are\n"
-    "unchanged by the call; the NCO and the lock are not touched.\n"
+    "For a composer that updates the loop once a block\n"
+    "(dp_carrier_nda_update() once a sum, dp_carrier_nda_wipeoff() once a\n"
+    "sample). The loop is designed per update: `bn` becomes the noise\n"
+    "bandwidth times the update period (`B_L * t_upd / fs`), and the\n"
+    "filter's output, a frequency in cycles an update, is spread over the\n"
+    "update's samples (dp_carrier_nda_steer()). The frequency readouts\n"
+    "follow. The configured `bn` and `zeta` are kept. On a running loop the\n"
+    "integrator, which holds cycles an update, is rescaled by the new period\n"
+    "over the old, so the tracked frequency (cycles a sample) and the\n"
+    "command held for the next sample are unchanged by the call; the NCO and\n"
+    "the lock are not touched.\n"
     "\n"
     "dp_carrier_nda_steps() runs the loop once a sample, so it is defined at\n"
     "the default 1 only: at any other period it writes nothing and returns\n"
@@ -1064,7 +1118,7 @@ static PyMethodDef CarrierNdaObj_methods[] = {
     "One parametrization covers the three forms:\n"
     "\n"
     "- `alpha = 1, gamma_d = 0`: one update's own `|z|^2`, the limiter (the\n"
-    "  default; carrier_nda_disc()'s arithmetic, exactly);\n"
+    "  default; dp_carrier_nda_disc()'s arithmetic, exactly);\n"
     "- `alpha < 1, gamma_d = 0`: the average, the averaged form;\n"
     "- `gamma_d > 0`: the average less the noise, clamped between the design\n"
     "  point's signal share, `avg * gamma_d/(gamma_d + 1)`, and the average\n"
@@ -1072,9 +1126,9 @@ static PyMethodDef CarrierNdaObj_methods[] = {
     "\n"
     "At update SNR `gamma` the limiter's gain falls with the SNR, the\n"
     "averaged form's is `gamma/(gamma + 1)`, and the unit form's is 1 while\n"
-    "the caller's noise power holds (carrier_nda_update()). The clamp keeps\n"
-    "the unit form's gain at most the design point's 1, and its sign the\n"
-    "average's, at boot or when the noise estimate is off.\n"
+    "the caller's noise power holds (dp_carrier_nda_update()). The clamp\n"
+    "keeps the unit form's gain at most the design point's 1, and its sign\n"
+    "the average's, at boot or when the noise estimate is off.\n"
     "\n"
     "Every form but the limiter is derived at M = 2 only and refused at M =\n"
     "4 and 8. Setting a form clears the running average; the loop's other\n"
@@ -1126,7 +1180,8 @@ static PyMethodDef CarrierNdaObj_methods[] = {
     "Parameters\n"
     "----------\n"
     "len : int\n"
-    "    Updates a block, 2 to CARRIER_NDA_BLOCK_MAX_LEN; or 0 for the EMA.\n"
+    "    Updates a block, 2 to DP_CARRIER_NDA_BLOCK_MAX_LEN; or 0 for the\n"
+    "    EMA.\n"
     "pfa : float, default 1e-3\n"
     "    The false-alarm rate a block, in (0, 1/2): at 1/2 or more the\n"
     "    threshold is at or under 0 and the lock declares on noise as often\n"
@@ -1150,6 +1205,72 @@ static PyMethodDef CarrierNdaObj_methods[] = {
     ">>> c.set_block_lock(31, 1e-3, 2, 3)\n"
     ">>> round(c.block_thresh, 3)   # the Beta(15.5, 15.5) upper 1e-3 point\n"
     "0.518\n" },
+  { "hold_here", (PyCFunction)CarrierNdaObj_hold_here, METH_NOARGS,
+    "hold_here() -> None\n"
+    "\n"
+    "Mark the point a coast returns to: this frequency, and the averages\n"
+    "and the lock's block as they are.\n"
+    "\n"
+    "Call while the loop is known to be on its signal. The updates between\n"
+    "the last mark and the loss were made on noise, and set_coast() undoes\n"
+    "them. A retune of the update period carries the mark with it. A new\n"
+    "seed, a reset, or a new denominator or lock drops it.\n"
+    "\n"
+    "Examples\n"
+    "--------\n"
+    ">>> import numpy as np\n"
+    ">>> from doppler.track import CarrierNda\n"
+    ">>> x = np.exp(2j * np.pi * 0.01 * "
+    "np.arange(4000)).astype(np.complex64)\n"
+    ">>> loop = CarrierNda(bn=0.01, sps=8, n=4, m=2)\n"
+    ">>> for block in np.split(x, 4):        # as the samples arrive\n"
+    "...     _ = loop.steps(block)\n"
+    "...     if loop.locked:                 # still on the signal: mark it\n"
+    "...         loop.hold_here()\n"
+    ">>> loop.locked, round(loop.norm_freq, 4)\n"
+    "(True, 0.01)\n" },
+  { "set_coast", (PyCFunction)(void *)CarrierNdaObj_set_coast,
+    METH_VARARGS | METH_KEYWORDS,
+    "set_coast(coast) -> None\n"
+    "\n"
+    "Hold the loop through a dropout, or run it (the default).\n"
+    "\n"
+    "On entry the loop goes back to the last hold_here(), if there is one,\n"
+    "and the NCO runs at that integrator's frequency from the phase it has\n"
+    "now: the phase at the mark is old, and going back to it would throw\n"
+    "away the phase the signal returns on. While held the carrier is still\n"
+    "wiped off, and no update is made, so the lock has no new evidence: it\n"
+    "is down, and needs its whole count to declare again. Setting the value\n"
+    "it already has changes nothing.\n"
+    "\n"
+    "Parameters\n"
+    "----------\n"
+    "coast : bool\n"
+    "    True to hold, False to run. C: nonzero or 0.\n"
+    "\n"
+    "Examples\n"
+    "--------\n"
+    ">>> import numpy as np\n"
+    ">>> from doppler.track import CarrierNda\n"
+    ">>> x = np.exp(2j * np.pi * 0.01 * "
+    "np.arange(4000)).astype(np.complex64)\n"
+    ">>> rng = np.random.default_rng(1)\n"
+    ">>> noise = rng.standard_normal(4000).astype(np.complex64)\n"
+    ">>> loop = CarrierNda(bn=0.01, sps=8, n=4, m=2)\n"
+    ">>> _ = loop.steps(x)\n"
+    ">>> loop.locked, round(loop.norm_freq, 4)\n"
+    "(True, 0.01)\n"
+    ">>> loop.hold_here()                    # on the signal: mark it\n"
+    ">>> good = loop.norm_freq\n"
+    ">>> _ = loop.steps(noise)               # it is gone, and the loop "
+    "walks\n"
+    ">>> loop.norm_freq == good\n"
+    "False\n"
+    ">>> loop.set_coast(True)\n"
+    ">>> _ = loop.steps(noise)               # held: no walk\n"
+    ">>> loop.norm_freq == good, loop.locked\n"
+    "(True, False)\n"
+    ">>> loop.set_coast(False)               # it is back\n" },
   { "reset", (PyCFunction)CarrierNdaObj_reset, METH_NOARGS,
     "reset() -> None\n"
     "\n"

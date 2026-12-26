@@ -232,7 +232,7 @@ def make_signal(
             raise ValueError(
                 f"idx must be {nsym} symbol indices in 0..{m - 1}"
             )
-    snr_db = 100.0  # >= WFM_SYNTH_SNR_CLEAN: no AWGN generated at all
+    snr_db = 100.0  # >= DP_WFM_SYNTH_SNR_CLEAN: no AWGN generated at all
     if esn0_db is not None:
         snr_db = esn0_db + (REAL_ESNO_OFFSET_DB if real else 0.0)
     src = Synth(
@@ -574,7 +574,7 @@ def coherent_errors(y, idx, m, settle, lag_span=40):
     # sign the meter defines, and it silently dropped every symbol between the
     # window start and the marker's end instead of just the marker's own.
     rx = np.ascontiguousarray(y, dtype=np.complex64)
-    meter.score(rx, lo=settle, hi=rx.size)
+    meter.score(rx, lo=settle)
     return (int(meter.errors), int(meter.symbols)) if meter.symbols else None
 
 

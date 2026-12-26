@@ -15,7 +15,7 @@ class CompositeBasis(AbstractBasis):
             if len(basis.W) != nqp:
                 raise ValueError("Each Basis must have the same "
                                  "number of quadrature points.")
-            if bases[0].element_dofs.shape[1] != nelem:
+            if basis.element_dofs.shape[1] != nelem:
                 raise ValueError("Each Basis must have the same "
                                  "number of elements.")
             if isinstance(basis.elem, ElementComposite):
@@ -76,7 +76,8 @@ class CompositeBasis(AbstractBasis):
                         if k == i:
                             tmp.append(self.bases[i].basis[j][0])
                         else:
-                            tmp.append(self.bases[i].basis[j][0].zeros())
+                            # zeros with the shape of the k'th field
+                            tmp.append(self.bases[k].basis[0][0].zeros())
                     bases.append(tuple(tmp))
 
             self._basis = bases
@@ -101,7 +102,21 @@ class CompositeBasis(AbstractBasis):
             Nbfun += basis.Nbfun
         return Nbfun
 
+    def split_indices(self):
+        """Return indices for the components, i.e. the bases."""
+        if self.equal_dofnum:
+            return [np.arange(self.N, dtype=np.int32) for _ in self.bases]
+        offsets = np.cumsum([0] + [basis.N for basis in self.bases])
+        return [np.arange(offsets[i], offsets[i + 1], dtype=np.int32)
+                for i in range(len(self.bases))]
+
+    def split_bases(self):
+        """Return the bases."""
+        return list(self.bases)
+
     def split(self, x):
+        if self.equal_dofnum:
+            return [(x, basis) for basis in self.bases]
         return list(zip(
             np.split(x, np.cumsum([basis.N
                                    for basis in self.bases])[:-1]),
@@ -116,14 +131,7 @@ class CompositeBasis(AbstractBasis):
         return rep
 
     def interpolate(self, x):
-
-        # find slice indices
-        ixs = [0]
-        for basis in self.bases:
-            ixs.append(basis.N + ixs[-1])
-
-        return tuple(basis.interpolate(x[ixs[itr]:ixs[itr + 1]])
-                     for itr, basis in enumerate(self.bases))
+        return tuple(basis.interpolate(y) for y, basis in self.split(x))
 
     def get_dofs(self, *args, **kwargs):
         raise NotImplementedError

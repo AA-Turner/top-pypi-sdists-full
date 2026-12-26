@@ -180,7 +180,8 @@ class CaptureMixin:
         detached drainer. The console tee is handed back here (this machine's own); the rest on the home's helper
         (`sink.run_on_home`): a home that stopped answering skips it after one hand-back, never holding the close
         for ``budget``; an output folder that does not answer still gets its log queued, its outputs said
-        uncaptured (S6b). ``should_keep_record``: `_end_capture` ends the window, once this close has sent it."""
+        uncaptured (S6b). ``should_keep_record``: this process sends it (`OutputCapture.finalize`). `_end_capture` ends the
+        window."""
         capture = self._capture
         if capture is None:
             return None

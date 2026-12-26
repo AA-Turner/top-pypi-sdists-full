@@ -24,7 +24,7 @@ from cayu.collaboration.access import CollaborationAccessDenied
 from cayu.collaboration.base import REQUEST_FAMILY
 from cayu.collaboration.mandates import MandateAccessContext
 from cayu.collaboration.participants import CollaborationUnavailable
-from cayu.collaboration.prepared_admission import FreshRecipientAdmissionTarget
+from cayu.collaboration.prepared_admission import CreatedRecipientAdmissionTarget
 from cayu.collaboration.request_access import RequestReceivingAuthorization
 from cayu.collaboration.requests import RequestControlCommand, RequestControlReceipt
 from cayu.execution_profiles import (
@@ -81,7 +81,7 @@ def _require_delivery_configuration(app: CayuApp, command: ProducerOutputRegistr
     disclosure grant; those must still be resolved at each actual dispatch.
     """
     from cayu.collaboration._producer_acceptance import ProducerOutputAcceptanceReader
-    from cayu.collaboration._session_export_coordinator import _RESERVATION_BYTES
+    from cayu.collaboration._session_export_store import EXPORT_RESERVATION_BYTES
 
     exports = app._session_export_coordinator
     registration = exports.ready()
@@ -89,7 +89,8 @@ def _require_delivery_configuration(app: CayuApp, command: ProducerOutputRegistr
     # Serial delivery can reuse pending capacity, but cannot reuse these slots.
     if (
         registration.limits.max_exports < len(command.destinations)
-        or registration.limits.max_retained_bytes < len(command.destinations) * _RESERVATION_BYTES
+        or registration.limits.max_retained_bytes
+        < len(command.destinations) * EXPORT_RESERVATION_BYTES
     ):
         raise CollaborationUnavailable("Producer delivery capacity is not qualified.")
     from cayu.collaboration._producer_export_absence import preflight_exclusion_capacity
@@ -146,7 +147,7 @@ async def register_producer_output(
     if not app._run_limit_controller._supports_producer_budget_readback():
         raise CollaborationUnavailable("Producer accounting readback is not qualified.")
     prepared = command.admission.prepared
-    assert prepared is not None and isinstance(prepared.target, FreshRecipientAdmissionTarget)
+    assert prepared is not None and isinstance(prepared.target, CreatedRecipientAdmissionTarget)
     if (
         context.participant != prepared.recipient
         or execution.execution_key != command.execution_key

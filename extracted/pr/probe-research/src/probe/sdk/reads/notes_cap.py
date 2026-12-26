@@ -6,16 +6,18 @@ the message), but nothing warned BEFORE the wall: `anthrogen/assignment-modeling
 the budget a signal before the cliff.
 
 Caps are TOKENS (o200k_base), all published by the server (`notes_limit_tokens` /
-`notes_tokens` / `notes_remaining_tokens`; unprefixed on a sub-note and the team note):
+`notes_ceiling_tokens` / `notes_tokens` / `notes_remaining_tokens`; unprefixed on a sub-note
+and the team note). The limit is the size a note should fit; a write is refused past the
+ceiling, a little above it, and one in between is saved and asked for one rewrite:
 team note 30,000, every other note 1,000 since research-os 2026-10-25 (server setting
 `notes_max_tokens`). Nothing is hardcoded here. The `*_chars` fields measure a looser
 character backstop and are never read for advice. A note written before a cap was
-lowered stays readable; only a write that leaves it over is refused (422).
+lowered stays readable; only a write that leaves it past the ceiling is refused (422).
 
 The threshold is a FRACTION (`NOTES_WARN_FRACTION`), not an absolute: caps differ 30x,
 move server-side, and the advice differs by kind (compact a maintained document; move a
-run's annotation prose up to its experiment or project). One tier only: the message
-carries exact figures, so a second "critical" level would need a second number to defend.
+run's annotation prose up to its experiment or project). At the limit the advice is one
+rewrite, in words, not tokens: a writer told to cut 3 tokens cut 3, and its next edit bounced.
 
 Rationale in full: DESIGN.md in this folder.
 """
@@ -23,21 +25,23 @@ Rationale in full: DESIGN.md in this folder.
 from __future__ import annotations
 
 import math
+import re
+from collections.abc import Iterator
 
 from ...foundation.safe_warn import safe_warn
 
 #: Warn once this fraction of the cap is left: 0.40 starts the advice at 60% FULL.
-#: Raised from 0.20 on purpose: the refusal at the cap carries no compaction advice
-#: (the write raises before the success path), so this warning is the ONLY place it
-#: appears and must leave room to act: 60% of 1,000 tokens leaves 400.
+#: Raised from 0.20 on purpose, to leave room to act: 60% of 1,000 tokens leaves 400.
 NOTES_WARN_FRACTION = 0.40
 
 #: Keys the server publishes on every notes-carrying response (one place for CLI and SDK).
-#: TOKENS, the unit the cap refuses in. A server that predates token caps publishes
+#: TOKENS, the unit the server refuses in. A server that predates token caps publishes
 #: only `notes_*_chars`, and then nothing here speaks: the client cannot tell from
 #: the numbers whether that pair is the cap or the looser character backstop.
 REMAINING_KEY = "notes_remaining_tokens"
 LIMIT_KEY = "notes_limit_tokens"
+#: What a write is refused past. Absent from an older server and the team note, which refuse at the limit.
+CEILING_KEY = "notes_ceiling_tokens"
 #: Tokens held. Null when the server could not count it (backfill not reached), with `REMAINING_KEY` null too.
 TOKENS_KEY = "notes_tokens"
 
@@ -46,6 +50,7 @@ TOKENS_KEY = "notes_tokens"
 UNPREFIXED_KEYS = {
     "remaining_tokens": REMAINING_KEY,
     "limit_tokens": LIMIT_KEY,
+    "ceiling_tokens": CEILING_KEY,
     "tokens": TOKENS_KEY,
 }
 
@@ -68,6 +73,19 @@ def notes_limit(response: object) -> int | None:
     if limit is None or limit <= 0:
         return None
     return limit
+
+
+def get_notes_ceiling(response: object) -> int | None:
+    """The tokens a write is refused past: the published ceiling, else the cap (`CEILING_KEY`), or None."""
+    limit = notes_limit(response)
+    ceiling = _count(response.get(CEILING_KEY)) if isinstance(response, dict) else None
+    return limit if limit is None or ceiling is None else max(limit, ceiling)
+
+
+def _get_used(response: dict, remaining: int, limit: int) -> int:
+    """The note's real size: `remaining` stops at 0, so over the cap only the count says it."""
+    stored = _count(response.get(TOKENS_KEY))
+    return limit - remaining if stored is None else stored
 
 
 def notes_fullness(response: object) -> tuple[int, int] | None:
@@ -140,28 +158,104 @@ MOVE_UP_ACTION = (
 )
 
 
-#: What a document at its cap says: different in kind from the warning (below the cap a
-#: write lands; at it NOTHING is stored, so the reader must learn it is closed, not tight).
-FULL_PREFIX = "is FULL"
+#: What an over-size 422 says, whatever the server's age: the entity note's phrase ("the 1,000-token notes limit",
+#: older: "the 4000-character notes limit") and the sub-note body's own sentence.
+_OVER_CAP_PHRASES = ("notes limit", "sub-note body exceeds the")
+_NAMED_LIMIT = re.compile(r"([\d,]+)-(token|character)")
+#: A cap said only in characters, in tokens: the server's own ratio (`NOTES_CHARS_PER_TOKEN`).
+_CHARS_PER_TOKEN = 5
+#: How many words of a full note to keep, per 100 tokens of its cap: about 80% of it, so the next edits fit.
+_KEEP_WORDS_PERCENT = 60
+_KEEP_PERCENT = 80
+#: The parts named, and how much of a heading.
+_LONGEST_PARTS = 2
+_PART_TITLE_CHARS = 60
+_HEADING = re.compile(r"#{1,6}\s+(?P<hash>\S.*)|\*\*(?P<bold>[^*]+)\*\*:?")
 
 
-def full_note_message(kind: str, label: str | None = None) -> str:
-    """What to print when a write was REFUSED because the document is at its cap.
+def _split_parts(text: str) -> Iterator[tuple[str, int]]:
+    """(heading, words under it) for each part of a note; the text before the first heading is its "opening". A
+    heading is `# X`, or a line that is only `**X**`; none inside a code fence."""
+    title, words, is_code = "opening", 0, False
+    for line in text.splitlines():
+        stripped = line.strip()
+        if stripped.startswith(("```", "~~~")):
+            is_code = not is_code
+        found = None if is_code else _HEADING.fullmatch(stripped)
+        if found is None:
+            words += len(stripped.split())
+            continue
+        yield title, words
+        title, words = (found["hash"] or found["bold"]).strip("#*:. "), 0
+    yield title, words
 
-    The refusal (422, SDK re-raises, CLI exits non-zero) skips `headroom_warning`, so
-    this is that advice for the failure path. No counts: nothing was read back, and an
-    earlier number would be stale.
-    """
-    what = f"{kind} notes ({label})" if label else f"{kind} notes"
-    action = COMPACT_ACTION if kind in DOCUMENT_KINDS else MOVE_UP_ACTION
-    return (
-        f"{what} {FULL_PREFIX} — nothing further will be stored here until it is "
-        f"compacted. {action[0].upper()}{action[1:]}."
-    )
+
+def _shorten_title(title: str) -> str:
+    """A heading as a message may print it, whoever wrote it: no terminal codes, what looks like a key hidden as in
+    the saved note, then cut."""
+    from ..redaction import default_scrub
+
+    title = default_scrub({"notes": "".join(char for char in title if char.isprintable())})["notes"]
+    return title if len(title) <= _PART_TITLE_CHARS else title[: _PART_TITLE_CHARS - 1].rstrip() + "…"
+
+
+def _describe_longest_parts(text: str) -> str:
+    """` Longest parts: Results 240 words, Setup 180.`, or "" for a note without headings."""
+    parts = list(_split_parts(text))
+    if len(parts) == 1:
+        return ""
+    longest = [part for part in sorted(parts, key=lambda part: -part[1]) if part[1]][:_LONGEST_PARTS]
+    named = [f"{_shorten_title(title)} {words:,}" for title, words in longest]
+    if not named:
+        return ""
+    unit = "word" if longest[0][1] == 1 else "words"
+    return f" Longest parts: {', '.join([f'{named[0]} {unit}', *named[1:]])}."
+
+
+def _describe_cut(text: str, limit: int) -> str:
+    """`it to about 600 words` for a cap of 1,000 tokens; `about 25% of it` for a text so dense (few spaces, long
+    numbers) that it has no more words than that, or would still be over with them. No text: not known, so words."""
+    words, target = len(text.split()), max(1, limit * _KEEP_WORDS_PERCENT // 100)
+    # At least 1: every caller's note is at its cap or past it, even where this machine cannot count it.
+    size = max(1, (tokens_past_cap(text, limit) or 0) / limit, len(text) / (limit * _CHARS_PER_TOKEN))
+    if not text or (target < words and size * target / words <= 1):
+        return f"it to about {target:,} words"
+    cut = 100 - _KEEP_PERCENT / size
+    by_fives = math.ceil(cut / 5) * 5
+    return f"about {by_fives if by_fives < 100 else min(99, math.ceil(cut))}% of it"
+
+
+def make_full_note_message(text: str, limit: int) -> str:
+    """What a note at or over its cap says: saved, and due for ONE rewrite."""
+    return (f"This note is full: cut {_describe_cut(text, limit)} before you add more."
+            f"{_describe_longest_parts(text)}")
+
+
+def make_refused_note_message(text: str, limit: int) -> str:
+    """What to print when `text` was refused for its size; `limit` is the cap in tokens."""
+    return (f"Not saved: this note is too long. Cut {_describe_cut(text, limit)}, then try again."
+            f"{_describe_longest_parts(text)}")
+
+
+def get_cap_in_tokens(limit: int, *, is_chars: bool) -> int:
+    """A cap in tokens, from one the server named in characters (its backstop, or a cap before token caps)."""
+    return limit // _CHARS_PER_TOKEN if is_chars else limit
+
+
+def get_refused_note_message(refusal: BaseException, text: str) -> str | None:
+    """`make_refused_note_message` for a server's 422 on `text`, or None when it refused for another reason.
+
+    Read from its words, not the status: every 4xx raises the same way, and only these mean "too long"."""
+    said = str(refusal)
+    named = _NAMED_LIMIT.search(said) if any(phrase in said for phrase in _OVER_CAP_PHRASES) else None
+    if named is None:
+        return None
+    limit = get_cap_in_tokens(int(named[1].replace(",", "")), is_chars=named[2] == "character")
+    return make_refused_note_message(text, limit)
 
 
 def headroom_warning(response: object, *, kind: str, label: str | None = None) -> str | None:
-    """The sentence to show after a successful notes write, or None if it is fine.
+    """The sentence to show beside a note just read or written, or None if it is fine.
 
     `label` names the document when known (the CLI resolved a slug or petname; the SDK has only an opaque id).
     """
@@ -171,21 +265,14 @@ def headroom_warning(response: object, *, kind: str, label: str | None = None) -
     remaining, limit = fullness
     if remaining > limit * NOTES_WARN_FRACTION:
         return None
-    used = limit - remaining
-    # FLOOR, never round: "100% full" beside "8 left" is believed; 100% must mean the next write is refused.
+    if remaining == 0:
+        return make_full_note_message(str(response.get("notes") or response.get("body") or ""), limit)
+    used = _get_used(response, remaining, limit)
+    # FLOOR, never round: "100% full" beside "8 left" is believed; 100% must mean the note is full.
     percent = math.floor(100 * used / limit)
     action = COMPACT_ACTION if kind in DOCUMENT_KINDS else MOVE_UP_ACTION
     what = f"{kind} notes ({label})" if label else f"{kind} notes"
-    if remaining == 0:
-        # Reachable on a SUCCESS (an edit can land exactly on the cap): closed, not tight.
-        return (
-            f"{what} {FULL_PREFIX} ({used:,} of {limit:,} tokens). Nothing "
-            f"further will be stored here until it is compacted — {action}."
-        )
-    return (
-        f"{what} is {percent}% full ({used:,} of {limit:,} tokens, "
-        f"{remaining:,} left). Writes are refused at the cap — {action}."
-    )
+    return f"{what} is {percent}% full ({used:,} of {limit:,} tokens, {remaining:,} left) — {action}."
 
 
 #: The line riding a note HANDED TO A READER (`headroom_warning` fires only after a write).
@@ -213,7 +300,7 @@ def read_advisory(response: object, *, version: object = None) -> str | None:
     if fullness is None:
         return None
     remaining, limit = fullness
-    used = limit - remaining
+    used = _get_used(response, remaining, limit)
     percent = math.floor(100 * used / limit)
     where = f"notes v{version}" if version is not None else "notes"
     # An excerpt, pinned version or collapsed projection is not the stored bytes; an edit composed against one targets text the document lacks.
@@ -260,7 +347,7 @@ def edit_match_count(document: str, old_text: str) -> int:
 # notes, a sweep's in its experiment's). The old doors stay callable so older scripts
 # and skills do not fail: the text is dropped, never sent, and the caller is told once.
 
-#: Why a file's `notes` goes nowhere (CLI stderr line, SDK warning, `probe artifact set` refusal).
+#: Why a file's `notes` goes nowhere (CLI stderr line, SDK warning).
 FILE_NOTES_REMOVED = "notes on files were removed; say what a file is in its run's notes"
 #: The same for a sweep group's `notes`.
 GROUP_NOTES_REMOVED = "notes on sweep groups were removed; use the experiment's notes"

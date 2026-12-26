@@ -571,7 +571,8 @@ def _memory_summary(result: Any) -> str:
     return type(result).__name__
 
 
-_ITEM_ID_KEYS = ("id", "lesson_id", "episode_id", "fact_id", "doc_id", "key", "uuid", "name")
+_ITEM_ID_KEYS = ("id", "bullet_id", "lesson_id", "episode_id", "fact_id", "doc_id", "key", "uuid", "name",
+                 "session_id")
 _ITEM_SCORE_KEYS = ("score", "similarity", "confidence", "relevance")
 _ITEM_TITLE_KEYS = ("title", "summary", "lesson", "name", "text", "document", "content", "description")
 MAX_PICKED = 10
@@ -591,7 +592,7 @@ def _as_mapping(item: Any) -> Dict[str, Any]:
 
 
 def picked_items(result: Any) -> List[Dict[str, Any]]:
-    """Which items a memory read returned, by identity only: {id, score, title} (title cut to 120 chars), at most
+    """Which items a memory read returned, by identity only: {id, score, title, fit} (title cut to 120 chars; fit: why it was recalled), at most
     MAX_PICKED. Lets the mission view say which episodes or lessons were used without storing memory contents."""
     items: Any = result
     if isinstance(result, dict):
@@ -609,7 +610,8 @@ def picked_items(result: Any) -> List[Dict[str, Any]]:
         title = next((str(m[k]) for k in _ITEM_TITLE_KEYS if isinstance(m.get(k), str) and m[k].strip()), "")
         title = " ".join(title.split())
         entry = {k: v for k, v in {"id": ident, "score": round(float(score), 3) if score is not None else None,
-                                   "title": title[:119] + "…" if len(title) > 120 else title or None}.items() if v is not None}
+                                   "title": title[:119] + "…" if len(title) > 120 else title or None,
+                                   "fit": m.get("fit")}.items() if v is not None}
         if entry:
             out.append(entry)
     return out
@@ -622,6 +624,8 @@ def memory_op(store: str, kind: str = "read"):
     score and a short title, never the memory contents) and a
     child span under the running phase or step in the mission's Langfuse trace. Outside a mission (no
     obs.MISSION context) the method runs untouched. The ledger write is sent in the background.
+    A list read leaves out what a person told this run to ignore (ignored_memories.py); when that cannot be known the
+    read gives nothing.
     """
     def decorator(fn: Callable[..., Awaitable[Any]]) -> Callable[..., Awaitable[Any]]:
         op = f"{store}.{fn.__name__}"
@@ -635,15 +639,26 @@ def memory_op(store: str, kind: str = "read"):
             counts[op] = counts.get(op, 0) + 1
             span = obs.start_span(f"memory.{op}", ctx["session_id"], input={"kind": kind, "args": sorted(kwargs)},
                                   parent_span_id=ctx.get("span_id"))
-            error, result = None, None
+            error, result, left_out, unknown = None, None, 0, False
             try:
                 result = await fn(*args, **kwargs)
+                if kind == "read" and isinstance(result, list) and result:
+                    from guardianhub.agents import ignored_memories as im
+                    try:
+                        kept = im.keep(result, await im.ignored_by(ctx.get("tenant_id"), ctx["session_id"]))
+                    except im.ChoiceUnknown as e:
+                        logger.warning(f"⚠️ [MEMORY] {op}: nothing used, what to ignore could not be read ({e})")
+                        kept, unknown = [], True
+                    left_out, result = len(result) - len(kept), kept
                 return result
             except BaseException as e:   # CancelledError too: the read cancelled with its activity (aiops recon, 10 Dec)
                 error = f"{type(e).__name__}: {e}" if str(e) else type(e).__name__
                 raise
             finally:
                 summary = error or _memory_summary(result)
+                if left_out:
+                    summary += (f", {left_out} not used: what to ignore could not be read" if unknown
+                                else f", {left_out} left out by an administrator")
                 obs.end_span(span, output={"summary": summary}, error=error)
                 if ledger_enabled() and ctx.get("tenant_id"):
                     phase = str(ctx.get("phase") or "mission").replace(":", "_")
@@ -651,7 +666,9 @@ def memory_op(store: str, kind: str = "read"):
                     fields = {"status": "FAILED" if error else "COMPLETED", "attained": error is None,
                               "summary": f"{kind} x{counts[op]}: {summary}"[:500],
                               "step_name": f"Memory {kind}: {op}", "tool_name": op, "agent_name": ctx.get("agent"),
-                              **({"data": {"picked": picked, "kind": kind, "store": store}} if picked else {}),
+                              **({"data": {"picked": picked, "kind": kind, "store": store,
+                                           **({"left_out": left_out} if left_out else {})}}
+                                 if picked or left_out else {}),
                               **({"error": error[:2000]} if error else {})}
 
                     async def _write(session=ctx["session_id"], tenant=ctx["tenant_id"],

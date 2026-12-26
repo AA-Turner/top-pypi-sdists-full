@@ -6,6 +6,7 @@ import base64
 import copy
 import json
 import logging
+import math
 import os
 import random
 import shutil
@@ -17,11 +18,12 @@ from numbers import Integral
 from types import MappingProxyType
 
 # FileLock removed - no longer needed with threaded parallel processing
-from typing import Any, Dict, List, Optional, Set, Tuple, Union
+from typing import Any, Dict, List, Optional, Sequence, Set, Tuple, Union
 
 import numpy as np
 
 from openevolve.config import DatabaseConfig
+from openevolve.lexicase import EpsilonLexicaseSelector
 from openevolve.population import (
     ArchiveDecision,
     MigrationMove,
@@ -33,6 +35,9 @@ from openevolve.utils.code_utils import calculate_edit_distance
 from openevolve.utils.metrics_utils import get_fitness_score, safe_numeric_average
 
 logger = logging.getLogger(__name__)
+
+# Where an LLM call is made, and so which counter its usage goes into
+USAGE_SOURCES = ("proposal", "evaluator", "novelty")
 
 
 @contextmanager
@@ -46,19 +51,30 @@ def _strategy_boundary():
 
 
 def _safe_sum_metrics(metrics: Dict[str, Any]) -> float:
-    """Safely sum only numeric metric values, ignoring strings and other types"""
-    numeric_values = [
-        v for v in metrics.values() if isinstance(v, (int, float)) and not isinstance(v, bool)
-    ]
+    """Safely sum only numeric metric values, ignoring strings, bools, and NaNs"""
+    numeric_values = []
+    for v in metrics.values():
+        if isinstance(v, (int, float)) and not isinstance(v, bool):
+            fval = float(v)
+            if not math.isnan(fval):
+                numeric_values.append(fval)
     return sum(numeric_values) if numeric_values else 0.0
 
 
 def _safe_avg_metrics(metrics: Dict[str, Any]) -> float:
     """Safely calculate average of only numeric metric values"""
-    numeric_values = [
-        v for v in metrics.values() if isinstance(v, (int, float)) and not isinstance(v, bool)
-    ]
+    numeric_values = []
+    for v in metrics.values():
+        if isinstance(v, (int, float)) and not isinstance(v, bool):
+            fval = float(v)
+            if not math.isnan(fval):
+                numeric_values.append(fval)
     return sum(numeric_values) / max(1, len(numeric_values)) if numeric_values else 0.0
+
+
+def _is_number(value: Any) -> bool:
+    """True for an int or float; a bool flag, None or a string is not a score"""
+    return isinstance(value, (int, float)) and not isinstance(value, bool)
 
 
 def _copy_field_value(value: Any) -> Any:
@@ -81,6 +97,13 @@ def _copy_field_value(value: Any) -> Any:
         return tuple(_copy_field_value(v) for v in value)
     if is_dataclass(value) and not isinstance(value, type):
         return asdict(value)
+    if isinstance(value, np.generic):
+        # numpy scalars (np.float64, np.int64, np.bool_, ...) are not JSON
+        # serializable; evaluators that return them would otherwise break
+        # checkpointing, which json.dumps() the Program.to_dict() output.
+        return value.item()
+    if isinstance(value, np.ndarray):
+        return value.tolist()
     return copy.deepcopy(value)
 
 
@@ -162,6 +185,149 @@ class Program:
 _PROGRAM_FIELD_NAMES = tuple(f.name for f in fields(Program))
 
 
+def _cosine_similarity_vectors(vec1: List[float], vec2: List[float]) -> float:
+    """Cosine similarity between two embedding vectors.
+
+    Adapted from SakanaAI/ShinkaEvolve (Apache-2.0 License)
+    Original source: https://github.com/SakanaAI/ShinkaEvolve/blob/main/shinka/database/dbase.py#L1452
+    """
+    if not vec1 or not vec2 or len(vec1) != len(vec2):
+        return 0.0
+
+    arr1 = np.array(vec1, dtype=np.float32)
+    arr2 = np.array(vec2, dtype=np.float32)
+
+    norm_a = np.linalg.norm(arr1)
+    norm_b = np.linalg.norm(arr2)
+
+    if norm_a == 0 or norm_b == 0:
+        return 0.0
+
+    return float(np.dot(arr1, arr2) / (norm_a * norm_b))
+
+
+def llm_judge_novelty(program: Program, similar_program: Program, novelty_llm: Any) -> bool:
+    """Ask the novelty LLM whether ``program`` is novel relative to ``similar_program``.
+
+    Safe to call from both sync and async contexts (a parallel worker iteration runs
+    inside a live event loop). Returns True when the judge is unavailable or its
+    answer cannot be parsed, so callers err on the side of admitting a candidate.
+    """
+    import asyncio
+
+    from openevolve.novelty_judge import NOVELTY_SYSTEM_MSG, NOVELTY_USER_MSG
+
+    if novelty_llm is None:
+        return True
+
+    user_msg = NOVELTY_USER_MSG.format(
+        language=program.language,
+        existing_code=similar_program.code,
+        proposed_code=program.code,
+    )
+
+    try:
+        # Check if we're already in an event loop
+        try:
+            asyncio.get_running_loop()
+            # We're in an async context, need to run in a new thread
+            import concurrent.futures
+
+            with concurrent.futures.ThreadPoolExecutor() as executor:
+                future = executor.submit(
+                    asyncio.run,
+                    novelty_llm.generate_with_context(
+                        system_message=NOVELTY_SYSTEM_MSG,
+                        messages=[{"role": "user", "content": user_msg}],
+                    ),
+                )
+                content: str = future.result()
+        except RuntimeError:
+            # No event loop running, safe to use asyncio.run()
+            content: str = asyncio.run(
+                novelty_llm.generate_with_context(
+                    system_message=NOVELTY_SYSTEM_MSG,
+                    messages=[{"role": "user", "content": user_msg}],
+                )
+            )
+
+        if content is None:
+            logger.warning("Novelty LLM returned empty response")
+            return True
+
+        content = content.strip()
+
+        # Parse the response
+        parsed_content = content.upper().replace("NOT_NOVEL", "NOT NOVEL")
+        NOVEL_i = parsed_content.find("NOVEL")
+        NOT_NOVEL_i = parsed_content.find("NOT NOVEL")
+
+        if NOVEL_i == -1 and NOT_NOVEL_i == -1:
+            logger.warning(f"Unexpected novelty LLM response: {content}")
+            return True  # Assume novel if we can't parse
+
+        if NOVEL_i != -1 and NOT_NOVEL_i != -1:
+            # Both found, take the one that appears first
+            is_novel = NOVEL_i < NOT_NOVEL_i
+        elif NOVEL_i != -1:
+            is_novel = True
+        else:
+            is_novel = False
+
+        return is_novel
+
+    except Exception as e:
+        logger.error(f"Error in novelty LLM check: {e}")
+
+    return True
+
+
+def evaluate_novelty(
+    program: Program,
+    programs: Dict[str, Program],
+    island_ids,
+    embedding_client,
+    similarity_threshold: float,
+    novelty_llm: Any,
+) -> Tuple[bool, Optional[List[float]]]:
+    """Decide whether ``program`` is novel against ``island_ids``.
+
+    This is the exact decision rule used by :meth:`ProgramDatabase._is_novel`, but it
+    operates on plain mappings so it can also run inside an evaluation worker before
+    the (potentially expensive) evaluation. Returns ``(is_novel, embedding)``; the
+    embedding is ``None`` when novelty checking is disabled.
+    """
+    if embedding_client is None or similarity_threshold <= 0.0:
+        # Novelty checking disabled
+        return True, None
+
+    embd = embedding_client.get_embedding(program.code)
+
+    max_smlty = float("-inf")
+    max_smlty_pid = None
+
+    for pid in island_ids:
+        other = programs.get(pid)
+        if other is None:
+            continue
+
+        if other.embedding is None:
+            logger.warning(f"Program {other.id} has no embedding, skipping similarity check")
+            continue
+
+        similarity = _cosine_similarity_vectors(embd, other.embedding)
+
+        if similarity >= max(max_smlty, similarity_threshold):
+            max_smlty = similarity
+            max_smlty_pid = pid
+
+    if max_smlty_pid is None:
+        # No similar programs found, consider it novel
+        return True, embd
+
+    return llm_judge_novelty(program, programs[max_smlty_pid], novelty_llm), embd
+
+
 class ProgramDatabase:
     """
     Database for storing and sampling programs during evolution
@@ -181,6 +347,14 @@ class ProgramDatabase:
         self.config = config
         self.population_strategy = population_strategy
 
+        # Opt-in epsilon-lexicase parent selection with an isolated RNG.
+        # Built before load() so a checkpoint can restore its RNG state.
+        self._lexicase_selector: Optional[EpsilonLexicaseSelector] = (
+            EpsilonLexicaseSelector(config.lexicase_selection, config.random_seed)
+            if getattr(config, "lexicase_selection", None) is not None
+            else None
+        )
+
         # Bound before anything else in __init__: load() below reaches
         # log_island_status() -> get_island_stats() -> _calculate_island_diversity()
         # -> _fast_code_diversity(), which needs this cache.
@@ -194,10 +368,13 @@ class ProgramDatabase:
 
         # Handle both int and dict types for feature_bins
         if isinstance(config.feature_bins, int):
-            self.feature_bins = max(
-                config.feature_bins,
-                int(pow(config.archive_size, 1 / len(config.feature_dimensions)) + 0.99),
-            )
+            if config.feature_dimensions:
+                self.feature_bins = max(
+                    config.feature_bins,
+                    int(pow(config.archive_size, 1 / len(config.feature_dimensions)) + 0.99),
+                )
+            else:
+                self.feature_bins = max(1, config.feature_bins)
         else:
             # If dict, keep as is (we'll use feature_bins_per_dim instead)
             self.feature_bins = 10  # Default fallback for backward compatibility
@@ -223,6 +400,15 @@ class ProgramDatabase:
 
         # Track the last iteration number (for resuming)
         self.last_iteration: int = 0
+        self.token_usage = dict.fromkeys(
+            ("prompt_tokens", "completion_tokens", "total_tokens", "calls"), 0
+        )
+        self.legacy_token_usage = False
+        # Part of `token_usage` by USAGE_SOURCES. The rest is usage no call site tagged,
+        # including usage restored from a checkpoint saved before the split.
+        self.token_usage_by_source = {
+            source: dict.fromkeys(self.token_usage, 0) for source in USAGE_SOURCES
+        }
 
         # Initialize before loading so restored MAP-Elites scales are retained.
         self.feature_stats: Dict[str, Dict[str, Union[float, float, List[float]]]] = {}
@@ -424,8 +610,12 @@ class ProgramDatabase:
         previous_entry = self.programs.get(program.id)
         self.programs[program.id] = program
 
-        # Novelty check before adding
-        if not self._is_novel(program.id, island_idx):
+        # Novelty check before adding. A worker that screens candidates before the
+        # expensive evaluation marks them ``_novelty_prechecked`` (and already stores
+        # the embedding), so skip the duplicate embedding/LLM judge here.
+        if not program.metadata.get("_novelty_prechecked") and not self._is_novel(
+            program.id, island_idx
+        ):
             logger.debug(
                 f"Program {program.id} failed in novelty check and won't be added in the island {island_idx}"
             )
@@ -568,18 +758,23 @@ class ProgramDatabase:
         """
         return self.programs.get(program_id)
 
-    def sample(self, num_inspirations: Optional[int] = None) -> Tuple[Program, List[Program]]:
+    def sample(
+        self, num_inspirations: Optional[int] = None, _skip_opt_in: bool = False
+    ) -> Tuple[Program, List[Program]]:
         """
         Sample a program and inspirations for the next evolution step
 
         Args:
             num_inspirations: Number of inspiration programs to sample (defaults to 5 for backward compatibility)
+            _skip_opt_in: Internal flag for the empty-island fallback so custom
+                parent selection never reaches across islands; default draws
+                are identical either way when no custom selection is active.
 
         Returns:
             Tuple of (parent_program, inspiration_programs)
         """
         # Select parent program
-        parent = self._sample_parent()
+        parent = self._sample_parent(skip_opt_in=_skip_opt_in)
 
         # Select inspirations
         if num_inspirations is None:
@@ -614,27 +809,46 @@ class ProgramDatabase:
         # Get programs from the specific island
         island_programs = list(self.islands[island_id])
 
-        if not island_programs:
-            # Island is empty, fall back to sampling from all programs
-            logger.debug(f"Island {island_id} is empty, sampling from all programs")
-            return self.sample(num_inspirations)
+        # Explicit fallback convention: when the requested island has no usable
+        # programs (empty, or every reference is stale), fall back to the
+        # default global sampling rules WITHOUT custom parent selection, so a
+        # hook or the lexicase selector never picks from a different island.
+        # With no custom selection active this is exactly the legacy path.
+        custom_active = bool(
+            (self.population_strategy and self.population_strategy.select_parent)
+            or self._lexicase_selector is not None
+        )
+        if not island_programs or (
+            custom_active and not any(pid in self.programs for pid in island_programs)
+        ):
+            logger.debug(
+                f"Island {island_id} has no valid programs, falling back to default sampling"
+            )
+            return self.sample(num_inspirations, _skip_opt_in=True)
 
-        # Use exploration_ratio and exploitation_ratio to decide sampling strategy
-        # This matches the logic in _sample_parent() for consistent behavior
-        rand_val = random.random()
-
-        if rand_val < self.config.exploration_ratio:
-            # EXPLORATION: Sample randomly from island (diverse sampling)
-            parent = self._sample_from_island_random(island_id)
-            sampling_mode = "exploration"
-        elif rand_val < self.config.exploration_ratio + self.config.exploitation_ratio:
-            # EXPLOITATION: Sample from archive (elite programs)
-            parent = self._sample_from_archive_for_island(island_id)
-            sampling_mode = "exploitation"
+        # Opt-in parent selection (strategy hook or epsilon-lexicase) replaces
+        # the exploration/exploitation/random draw; default path is untouched.
+        parent = self._opt_in_parent(island_id)
+        if parent is not None:
+            sampling_mode = "custom"
+            rand_val = None
         else:
-            # WEIGHTED: Use fitness-weighted sampling (remaining probability)
-            parent = self._sample_from_island_weighted(island_id)
-            sampling_mode = "weighted"
+            # Use exploration_ratio and exploitation_ratio to decide sampling strategy
+            # This matches the logic in _sample_parent() for consistent behavior
+            rand_val = random.random()
+
+            if rand_val < self.config.exploration_ratio:
+                # EXPLORATION: Sample randomly from island (diverse sampling)
+                parent = self._sample_from_island_random(island_id)
+                sampling_mode = "exploration"
+            elif rand_val < self.config.exploration_ratio + self.config.exploitation_ratio:
+                # EXPLOITATION: Sample from archive (elite programs)
+                parent = self._sample_from_archive_for_island(island_id)
+                sampling_mode = "exploitation"
+            else:
+                # WEIGHTED: Use fitness-weighted sampling (remaining probability)
+                parent = self._sample_from_island_weighted(island_id)
+                sampling_mode = "weighted"
 
         # Select inspirations using the same elite/diversity-aware strategy as sample().
         # Pass the requested island explicitly so parallel workers remain isolated even
@@ -646,7 +860,8 @@ class ProgramDatabase:
 
         logger.debug(
             f"Sampled parent {parent.id} and {len(inspirations)} inspirations from island {island_id} "
-            f"(mode: {sampling_mode}, rand_val: {rand_val:.3f})"
+            f"(mode: {sampling_mode}"
+            + (f", rand_val: {rand_val:.3f})" if rand_val is not None else ")")
         )
         return parent, inspirations
 
@@ -684,10 +899,11 @@ class ProgramDatabase:
             if sorted_programs:
                 logger.debug(f"Found best program by metric '{metric}': {sorted_programs[0].id}")
         else:
-            # Sort by fitness (excluding feature dimensions)
+            # Sort by fitness (excluding feature dimensions) while keeping valid
+            # negative-score solutions ahead of failed/timed-out evaluations.
             sorted_programs = sorted(
                 self.programs.values(),
-                key=lambda p: get_fitness_score(p.metrics, self.config.feature_dimensions),
+                key=self._program_rank_key,
                 reverse=True,
             )
             if sorted_programs:
@@ -761,10 +977,11 @@ class ProgramDatabase:
                 reverse=True,
             )
         else:
-            # Sort by combined_score if available, otherwise by average of all numeric metrics
+            # Sort by combined_score if available, otherwise by average of non-feature
+            # numeric metrics, keeping valid negative-score solutions ahead of failures.
             sorted_programs = sorted(
                 candidates,
-                key=lambda p: get_fitness_score(p.metrics, self.config.feature_dimensions),
+                key=self._program_rank_key,
                 reverse=True,
             )
 
@@ -811,11 +1028,15 @@ class ProgramDatabase:
             "best_program_id": self.best_program_id,
             "island_best_programs": self.island_best_programs,
             "last_iteration": iteration or self.last_iteration,
+            "token_usage": self.token_usage,
+            "token_usage_by_source": self.token_usage_by_source,
             "current_island": self.current_island,
             "island_generations": self.island_generations,
             "last_migration_generation": self.last_migration_generation,
             "feature_stats": self._serialize_feature_stats(),
         }
+        if self._lexicase_selector is not None:
+            metadata["lexicase_rng_state"] = self._lexicase_selector.get_state()
 
         with open(os.path.join(save_path, "metadata.json"), "w") as f:
             f.write(json.dumps(metadata))
@@ -840,6 +1061,34 @@ class ProgramDatabase:
             with open(metadata_path, "r") as f:
                 metadata = json.load(f)
 
+            self.legacy_token_usage = "token_usage" not in metadata
+            usage = metadata.get("token_usage", dict.fromkeys(self.token_usage, 0))
+            if not isinstance(usage, dict) or any(
+                type(usage.get(key)) is not int or usage[key] < 0 for key in self.token_usage
+            ):
+                raise ValueError(
+                    "Invalid checkpoint token_usage: expected non-negative integer counters"
+                )
+            self.token_usage = {key: usage[key] for key in self.token_usage}
+
+            by_source = metadata.get("token_usage_by_source", {})
+            restored = {}
+            for source in USAGE_SOURCES:
+                part = (
+                    by_source.get(source, dict.fromkeys(self.token_usage, 0))
+                    if isinstance(by_source, dict)
+                    else None
+                )
+                if not isinstance(part, dict) or any(
+                    type(part.get(key)) is not int or part[key] < 0 for key in self.token_usage
+                ):
+                    raise ValueError(
+                        "Invalid checkpoint token_usage_by_source: "
+                        "expected non-negative integer counters"
+                    )
+                restored[source] = {key: part[key] for key in self.token_usage}
+            self.token_usage_by_source = restored
+
             self.island_feature_maps = metadata.get(
                 "island_feature_maps", [{} for _ in range(self.config.num_islands)]
             )
@@ -856,6 +1105,15 @@ class ProgramDatabase:
 
             # Load feature_stats for MAP-Elites grid stability
             self.feature_stats = self._deserialize_feature_stats(metadata.get("feature_stats", {}))
+
+            # Continue the lexicase selection sequence from the checkpoint.
+            # Checkpoints saved before this feature (or with lexicase disabled)
+            # carry no state; the selector then starts from its configured seed.
+            if self._lexicase_selector is not None and "lexicase_rng_state" in metadata:
+                try:
+                    self._lexicase_selector.set_state(metadata["lexicase_rng_state"])
+                except (TypeError, ValueError, IndexError) as e:
+                    raise ValueError(f"Invalid checkpoint lexicase_rng_state: {e}") from e
 
             logger.info(f"Loaded database metadata with last_iteration={self.last_iteration}")
             if self.feature_stats:
@@ -879,14 +1137,6 @@ class ProgramDatabase:
         # Reconstruct island assignments from metadata
         self._reconstruct_islands(saved_islands)
 
-        # Ensure island_generations list has correct length
-        if len(self.island_generations) != len(self.islands):
-            self.island_generations = [0] * len(self.islands)
-
-        # Ensure island_best_programs list has correct length
-        if len(self.island_best_programs) != len(self.islands):
-            self.island_best_programs = [None] * len(self.islands)
-
         logger.info(f"Loaded database with {len(self.programs)} programs from {path}")
 
         # Log the reconstructed island status
@@ -907,6 +1157,13 @@ class ProgramDatabase:
         self.island_feature_maps.extend(
             {} for _ in range(num_islands - len(self.island_feature_maps))
         )
+
+        # Keep the migration clock and elites of existing islands. Match the
+        # reconstructed population size before checking for stale elite IDs.
+        del self.island_generations[num_islands:]
+        del self.island_best_programs[num_islands:]
+        self.island_generations.extend([0] * (num_islands - len(self.island_generations)))
+        self.island_best_programs.extend([None] * (num_islands - len(self.island_best_programs)))
 
         missing_programs = []
         restored_programs = 0
@@ -1163,137 +1420,55 @@ class ProgramDatabase:
         return "-".join(str(c) for c in coords)
 
     def _cosine_similarity(self, vec1: List[float], vec2: List[float]) -> float:
-        """
-        Adapted from SakanaAI/ShinkaEvolve (Apache-2.0 License)
-        Original source: https://github.com/SakanaAI/ShinkaEvolve/blob/main/shinka/database/dbase.py#L1452
-
-        Compute cosine similarity between two vectors.
-        """
-        if not vec1 or not vec2 or len(vec1) != len(vec2):
-            return 0.0
-
-        arr1 = np.array(vec1, dtype=np.float32)
-        arr2 = np.array(vec2, dtype=np.float32)
-
-        norm_a = np.linalg.norm(arr1)
-        norm_b = np.linalg.norm(arr2)
-
-        if norm_a == 0 or norm_b == 0:
-            return 0.0
-
-        similarity = np.dot(arr1, arr2) / (norm_a * norm_b)
-
-        return float(similarity)
+        """Compute cosine similarity between two vectors."""
+        return _cosine_similarity_vectors(vec1, vec2)
 
     def _llm_judge_novelty(self, program: Program, similar_program: Program) -> bool:
-        """
-        Use LLM to judge if a program is novel compared to a similar existing program
-        """
-        import asyncio
-
-        from openevolve.novelty_judge import NOVELTY_SYSTEM_MSG, NOVELTY_USER_MSG
-
-        user_msg = NOVELTY_USER_MSG.format(
-            language=program.language,
-            existing_code=similar_program.code,
-            proposed_code=program.code,
-        )
-
-        try:
-            # Check if we're already in an event loop
-            try:
-                loop = asyncio.get_running_loop()
-                # We're in an async context, need to run in a new thread
-                import concurrent.futures
-
-                with concurrent.futures.ThreadPoolExecutor() as executor:
-                    future = executor.submit(
-                        asyncio.run,
-                        self.novelty_llm.generate_with_context(
-                            system_message=NOVELTY_SYSTEM_MSG,
-                            messages=[{"role": "user", "content": user_msg}],
-                        ),
-                    )
-                    content: str = future.result()
-            except RuntimeError:
-                # No event loop running, safe to use asyncio.run()
-                content: str = asyncio.run(
-                    self.novelty_llm.generate_with_context(
-                        system_message=NOVELTY_SYSTEM_MSG,
-                        messages=[{"role": "user", "content": user_msg}],
-                    )
-                )
-
-            if content is None or content is None:
-                logger.warning("Novelty LLM returned empty response")
-                return True
-
-            content = content.strip()
-
-            # Parse the response
-            parsed_content = content.upper().replace("NOT_NOVEL", "NOT NOVEL")
-            NOVEL_i = parsed_content.find("NOVEL")
-            NOT_NOVEL_i = parsed_content.find("NOT NOVEL")
-
-            if NOVEL_i == -1 and NOT_NOVEL_i == -1:
-                logger.warning(f"Unexpected novelty LLM response: {content}")
-                return True  # Assume novel if we can't parse
-
-            if NOVEL_i != -1 and NOT_NOVEL_i != -1:
-                # Both found, take the one that appears first
-                is_novel = NOVEL_i < NOT_NOVEL_i
-            elif NOVEL_i != -1:
-                is_novel = True
-            else:
-                is_novel = False
-
-            return is_novel
-
-        except Exception as e:
-            logger.error(f"Error in novelty LLM check: {e}")
-
-        return True
+        """Use the novelty LLM to judge whether ``program`` is novel."""
+        return llm_judge_novelty(program, similar_program, self.novelty_llm)
 
     def _is_novel(self, program_id: int, island_idx: int) -> bool:
         """
         Determine if a program is novel based on diversity to existing programs
 
         Args:
-            program: Program to check
+            program_id: ID of an already-stored program to check
             island_idx: Island index
 
         Returns:
             True if novel, False otherwise
         """
-        if self.embedding_client is None or self.similarity_threshold <= 0.0:
-            # Novelty checking disabled
-            return True
-
         program = self.programs[program_id]
-        embd = self.embedding_client.get_embedding(program.code)
-        self.programs[program_id].embedding = embd
+        is_novel, embd = evaluate_novelty(
+            program,
+            self.programs,
+            self.islands[island_idx],
+            self.embedding_client,
+            self.similarity_threshold,
+            self.novelty_llm,
+        )
+        if embd is not None:
+            program.embedding = embd
+        return is_novel
 
-        max_smlty = float("-inf")
-        max_smlty_pid = None
+    def _program_rank_key(self, program: Program) -> Tuple[int, float]:
+        """
+        Compute a transitive sort key `(is_valid_finite, fitness)` for ranking programs.
 
-        for pid in self.islands[island_idx]:
-            other = self.programs[pid]
+        Valid finite evaluations (`1`) always rank above failed, timed-out, empty, or
+        non-finite evaluations (`0`) so a failure returning `{"combined_score": 0.0, "error": ...}`
+        cannot outscore or displace a valid negative-score solution (e.g. `loss = -5.0`).
+        """
+        from openevolve.utils.metrics_utils import is_failed_evaluation
 
-            if other.embedding is None:
-                logger.warning(f"Program {other.id} has no embedding, skipping similarity check")
-                continue
-
-            similarity = self._cosine_similarity(embd, other.embedding)
-
-            if similarity >= max(max_smlty, self.similarity_threshold):
-                max_smlty = similarity
-                max_smlty_pid = pid
-
-        if max_smlty_pid is None:
-            # No similar programs found, consider it novel
-            return True
-
-        return self._llm_judge_novelty(program, self.programs[max_smlty_pid])
+        fitness = get_fitness_score(program.metrics, self.config.feature_dimensions)
+        if (
+            not program.metrics
+            or is_failed_evaluation(program.metrics)
+            or not math.isfinite(fitness)
+        ):
+            return (0, fitness)
+        return (1, fitness)
 
     def _is_better(self, program1: Program, program2: Program) -> bool:
         """
@@ -1319,11 +1494,7 @@ class ProgramDatabase:
         if not program1.metrics and program2.metrics:
             return False
 
-        # Compare fitness (excluding feature dimensions)
-        fitness1 = get_fitness_score(program1.metrics, self.config.feature_dimensions)
-        fitness2 = get_fitness_score(program2.metrics, self.config.feature_dimensions)
-
-        return fitness1 > fitness2
+        return self._program_rank_key(program1) > self._program_rank_key(program2)
 
     def _update_archive(self, program: Program) -> None:
         """
@@ -1391,7 +1562,7 @@ class ProgramDatabase:
         if valid_archive_programs:
             worst_program = min(
                 valid_archive_programs,
-                key=lambda p: get_fitness_score(p.metrics, self.config.feature_dimensions),
+                key=self._program_rank_key,
             )
 
             # Replace if new program is better
@@ -1432,9 +1603,9 @@ class ProgramDatabase:
             self.best_program_id = program.id
 
             # Log the change
-            if "combined_score" in program.metrics and "combined_score" in current_best.metrics:
-                old_score = current_best.metrics["combined_score"]
-                new_score = program.metrics["combined_score"]
+            old_score = current_best.metrics.get("combined_score")
+            new_score = program.metrics.get("combined_score")
+            if _is_number(old_score) and _is_number(new_score):
                 score_diff = new_score - old_score
                 logger.info(
                     f"New best program {program.id} replaces {old_id} (combined_score: {old_score:.4f} → {new_score:.4f}, +{score_diff:.4f})"
@@ -1478,12 +1649,9 @@ class ProgramDatabase:
             self.island_best_programs[island_idx] = program.id
 
             # Log the change
-            if (
-                "combined_score" in program.metrics
-                and "combined_score" in current_island_best.metrics
-            ):
-                old_score = current_island_best.metrics["combined_score"]
-                new_score = program.metrics["combined_score"]
+            old_score = current_island_best.metrics.get("combined_score")
+            new_score = program.metrics.get("combined_score")
+            if _is_number(old_score) and _is_number(new_score):
                 score_diff = new_score - old_score
                 logger.debug(
                     f"Island {island_idx}: New best program {program.id} replaces {old_id} "
@@ -1494,13 +1662,55 @@ class ProgramDatabase:
                     f"Island {island_idx}: New best program {program.id} replaces {old_id}"
                 )
 
-    def _sample_parent(self) -> Program:
+    def _opt_in_parent(self, island_id: int) -> Optional[Program]:
+        """Custom parent selection for one island; None keeps the default sampler.
+
+        A ``select_parent`` strategy hook takes precedence over the built-in
+        epsilon-lexicase selector. The built-in path reads only the configured
+        case metrics of island members and never copies the population.
+        Islands with no existing programs are skipped entirely (the hook is
+        never invoked with an empty candidate set).
+        """
+        if not any(pid in self.programs for pid in self.islands[island_id]):
+            return None
+
+        if self.population_strategy and self.population_strategy.select_parent:
+            snapshot = self._population_snapshot()
+            with _strategy_boundary():
+                chosen = self.population_strategy.select_parent(snapshot, island_id)
+                if (
+                    not isinstance(chosen, str)
+                    or chosen not in self.programs
+                    or chosen not in self.islands[island_id]
+                ):
+                    raise ValueError(
+                        "population_strategy.select_parent must return an existing "
+                        f"program ID from island {island_id}"
+                    )
+            return self.programs[chosen]
+
+        if self._lexicase_selector is not None:
+            candidates = {
+                pid: self.programs[pid].metrics
+                for pid in self.islands[island_id]
+                if pid in self.programs
+            }
+            chosen_id = self._lexicase_selector.select(candidates)
+            if chosen_id is not None:
+                return self.programs[chosen_id]
+        return None
+
+    def _sample_parent(self, skip_opt_in: bool = False) -> Program:
         """
         Sample a parent program from the current island for the next evolution step
 
         Returns:
             Parent program from current island
         """
+        chosen = None if skip_opt_in else self._opt_in_parent(self.current_island)
+        if chosen is not None:
+            return chosen
+
         # Use exploration_ratio and exploitation_ratio to decide sampling strategy
         rand_val = random.random()
 
@@ -1808,6 +2018,33 @@ class ProgramDatabase:
 
         parent_island %= len(self.islands)
 
+        if self.population_strategy and self.population_strategy.select_inspirations:
+            if n <= 0:
+                return []
+            snapshot = self._population_snapshot()
+            with _strategy_boundary():
+                chosen = self.population_strategy.select_inspirations(
+                    snapshot, snapshot.programs[parent.id], parent_island, n
+                )
+                if not isinstance(chosen, Sequence) or isinstance(chosen, (str, bytes)):
+                    raise ValueError(
+                        "population_strategy.select_inspirations must return a sequence of IDs"
+                    )
+                ids = tuple(chosen)
+                if (
+                    len(ids) > n
+                    or not all(isinstance(pid, str) for pid in ids)
+                    or len(set(ids)) != len(ids)
+                    or parent.id in ids
+                    or not set(ids) <= snapshot.islands[parent_island]
+                    or not all(pid in self.programs for pid in ids)
+                ):
+                    raise ValueError(
+                        "population_strategy.select_inspirations must return at most "
+                        f"{n} distinct non-parent program IDs from island {parent_island}"
+                    )
+            return [self.programs[pid] for pid in ids]
+
         # Get all programs from the current island
         island_program_ids = list(self.islands[parent_island])
         island_programs = [self.programs[pid] for pid in island_program_ids if pid in self.programs]
@@ -2016,13 +2253,14 @@ class ProgramDatabase:
             elite_ids = set()
             for island_map in self.island_feature_maps:
                 elite_ids.update(island_map.values())
+            # Within each tier, failed evaluations go before valid ones whatever their score.
             non_elite = sorted(
                 [p for p in all_programs if p.id not in elite_ids and p.id not in protected_ids],
-                key=lambda p: get_fitness_score(p.metrics, self.config.feature_dimensions),
+                key=self._program_rank_key,
             )
             elite = sorted(
                 [p for p in all_programs if p.id in elite_ids and p.id not in protected_ids],
-                key=lambda p: get_fitness_score(p.metrics, self.config.feature_dimensions),
+                key=self._program_rank_key,
             )
             programs_to_remove = non_elite[:num_to_remove]
             if len(programs_to_remove) < num_to_remove:
@@ -2145,11 +2383,8 @@ class ProgramDatabase:
             if not island_programs:
                 continue
 
-            # Sort by fitness (using combined_score or average metrics)
-            island_programs.sort(
-                key=lambda p: get_fitness_score(p.metrics, self.config.feature_dimensions),
-                reverse=True,
-            )
+            # Best first; a failed evaluation never takes a slot ahead of a valid program
+            island_programs.sort(key=self._program_rank_key, reverse=True)
 
             # Select top programs for migration
             num_to_migrate = max(1, int(len(island_programs) * self.migration_rate))
@@ -2283,12 +2518,7 @@ class ProgramDatabase:
                     ]
                     if island_programs:
                         # Sort by fitness and update
-                        best_program = max(
-                            island_programs,
-                            key=lambda p: get_fitness_score(
-                                p.metrics, self.config.feature_dimensions
-                            ),
-                        )
+                        best_program = max(island_programs, key=self._program_rank_key)
                         self.island_best_programs[i] = best_program.id
                         logger.debug(f"Recalculated island {i} best program: {best_program.id}")
 
@@ -2504,14 +2734,33 @@ class ProgramDatabase:
         self.diversity_reference_set = []
         logger.debug("Diversity cache invalidated")
 
+    @staticmethod
+    def _is_finite_feature_value(value: Any) -> bool:
+        """True for a finite real number (int, float or numpy scalar), False for bool,
+        NaN, +/-inf and non-numbers."""
+        if isinstance(value, bool):
+            return False
+        try:
+            return math.isfinite(value)
+        except (TypeError, ValueError):
+            return False
+
     def _update_feature_stats(self, feature_name: str, value: float) -> None:
         """
         Update statistics for a feature dimension
+
+        Non-finite values (NaN, +/-inf, e.g. a NaN combined_score mapped to -inf
+        by get_fitness_score) are not recorded: one of them in min/max would make
+        min-max scaling return NaN for every later value, collapsing them all
+        into bin 0 (#673). Such values are still placed at the ends of the
+        dimension by _scale_feature_value.
 
         Args:
             feature_name: Name of the feature dimension
             value: New value to incorporate into stats
         """
+        if not self._is_finite_feature_value(value):
+            return
         if feature_name not in self.feature_stats:
             self.feature_stats[feature_name] = {
                 "min": value,
@@ -2543,6 +2792,10 @@ class ProgramDatabase:
         Returns:
             Scaled value in range [0, 1]
         """
+        if not self._is_finite_feature_value(value):
+            # +inf sorts to the top of the dimension; -inf, NaN and non-numbers to the bottom
+            return 1.0 if value == math.inf else 0.0
+
         if feature_name not in self.feature_stats:
             # No stats yet, return normalized by a reasonable default
             return min(1.0, max(0.0, value))
@@ -2577,6 +2830,8 @@ class ProgramDatabase:
 
     def _scale_feature_value_minmax(self, feature_name: str, value: float) -> float:
         """Helper for min-max scaling"""
+        if not self._is_finite_feature_value(value):
+            return 1.0 if value == math.inf else 0.0
         if feature_name not in self.feature_stats:
             return min(1.0, max(0.0, value))
 
@@ -2605,10 +2860,12 @@ class ProgramDatabase:
                 if key == "values":
                     # Limit size to prevent excessive memory usage
                     # Keep only the most recent 100 values for percentile calculations
-                    if isinstance(value, list) and len(value) > 100:
-                        serialized_stats[key] = value[-100:]
-                    else:
-                        serialized_stats[key] = value
+                    recent = value[-100:] if isinstance(value, list) and len(value) > 100 else value
+                    # Feature values can be numpy scalars when Programs are built
+                    # outside the evaluator; they are not JSON serializable.
+                    if isinstance(recent, list):
+                        recent = [item.item() if hasattr(item, "item") else item for item in recent]
+                    serialized_stats[key] = recent
                 else:
                     # Convert numpy types to Python native types
                     if hasattr(value, "item"):  # numpy scalar
@@ -2636,11 +2893,27 @@ class ProgramDatabase:
         deserialized = {}
         for feature_name, stats in stats_dict.items():
             if isinstance(stats, dict):
-                # Ensure proper structure and types
+                # Ensure proper structure and types. Checkpoints written before #673
+                # could hold non-finite min/max/values; drop those so a resumed run
+                # does not keep collapsing every program into bin 0.
+                values = [
+                    v for v in stats.get("values", []) or [] if self._is_finite_feature_value(v)
+                ]
+                min_val = stats.get("min", 0.0)
+                max_val = stats.get("max", 1.0)
+                if not self._is_finite_feature_value(min_val):
+                    min_val = min(values) if values else None
+                if not self._is_finite_feature_value(max_val):
+                    max_val = max(values) if values else None
+                if min_val is None or max_val is None:
+                    logger.warning(
+                        f"Dropping feature_stats for '{feature_name}': no finite values to restore"
+                    )
+                    continue
                 deserialized_stats = {
-                    "min": float(stats.get("min", 0.0)),
-                    "max": float(stats.get("max", 1.0)),
-                    "values": list(stats.get("values", [])),
+                    "min": float(min_val),
+                    "max": float(max_val),
+                    "values": values,
                 }
                 deserialized[feature_name] = deserialized_stats
             else:
@@ -2737,7 +3010,9 @@ class ProgramDatabase:
         # Load small artifacts from JSON
         if program.artifacts_json:
             try:
-                small_artifacts = json.loads(program.artifacts_json)
+                small_artifacts = json.loads(
+                    program.artifacts_json, object_hook=self._artifact_deserializer
+                )
                 artifacts.update(small_artifacts)
             except json.JSONDecodeError as e:
                 logger.warning(f"Failed to decode artifacts JSON for program {program_id}: {e}")

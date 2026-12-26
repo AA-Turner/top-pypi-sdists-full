@@ -101,7 +101,9 @@ def sync_detailed(
 
      Records the customer's consent (`consent_version` must be the current one) and returns the panel
     line. Nothing changes on the machine until the customer runs it as root. Asking again before it is
-    run issues a fresh line and kills the last. Audit-logged.
+    run issues a fresh line and kills the last. On a machine whose discovery names cPanel or Plesk the
+    line gives move access only (`panel_state` `move_access`): our account, its key and sudo entry, no
+    panel build, and the panel OS list does not apply. Audit-logged.
 
     Args:
         server_id (UUID):
@@ -137,7 +139,9 @@ def sync(
 
      Records the customer's consent (`consent_version` must be the current one) and returns the panel
     line. Nothing changes on the machine until the customer runs it as root. Asking again before it is
-    run issues a fresh line and kills the last. Audit-logged.
+    run issues a fresh line and kills the last. On a machine whose discovery names cPanel or Plesk the
+    line gives move access only (`panel_state` `move_access`): our account, its key and sudo entry, no
+    panel build, and the panel OS list does not apply. Audit-logged.
 
     Args:
         server_id (UUID):
@@ -168,7 +172,9 @@ async def asyncio_detailed(
 
      Records the customer's consent (`consent_version` must be the current one) and returns the panel
     line. Nothing changes on the machine until the customer runs it as root. Asking again before it is
-    run issues a fresh line and kills the last. Audit-logged.
+    run issues a fresh line and kills the last. On a machine whose discovery names cPanel or Plesk the
+    line gives move access only (`panel_state` `move_access`): our account, its key and sudo entry, no
+    panel build, and the panel OS list does not apply. Audit-logged.
 
     Args:
         server_id (UUID):
@@ -202,7 +208,9 @@ async def asyncio(
 
      Records the customer's consent (`consent_version` must be the current one) and returns the panel
     line. Nothing changes on the machine until the customer runs it as root. Asking again before it is
-    run issues a fresh line and kills the last. Audit-logged.
+    run issues a fresh line and kills the last. On a machine whose discovery names cPanel or Plesk the
+    line gives move access only (`panel_state` `move_access`): our account, its key and sudo entry, no
+    panel build, and the panel OS list does not apply. Audit-logged.
 
     Args:
         server_id (UUID):

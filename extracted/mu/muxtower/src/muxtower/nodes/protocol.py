@@ -65,8 +65,9 @@ METHOD_SINCE = {
     "box_state": 11,
     "list_folders": 12,
     "thinking": 12,
+    "restricted_approve": 13, "restricted_input": 13,
 }  # fmt: skip
-PROTOCOL = 12
+PROTOCOL = 13
 assert PROTOCOL == max(METHOD_SINCE.values())
 OLDEST = 1  # the oldest it still speaks
 MAX_FRAME_BYTES = 16 * 1024 * 1024
@@ -82,7 +83,7 @@ METHODS = frozenset({
     "carries", "attachment", "place", "claude_conversation", "shared", "media", "owner_input", "resolve_held_input",
     "send_if_no_dialog", "account_logins", "start_account_login", "account_login_screen", "account_login_input",
     "resolve_unsent", "interrupt", "session_usage", "fresh_start", "side_chat", "send_held_input",
-    "box_state", "list_folders", "thinking",
+    "box_state", "list_folders", "thinking", "restricted_approve", "restricted_input",
 })  # fmt: skip
 
 
@@ -107,10 +108,12 @@ def supports(version: int, method: str) -> bool:
 # triggers: their list and `muxtower trigger` (`triggers/`); inbox: the owner's Inbox (`inbox/`);
 # slash_commands: the slash commands the owner sent, to suggest again (`slash/`); team_trust: a session's team
 # folders, that it trusted one, and the owner's per-project switch (`teamtrust/routes.py`). A hub from before
-# answers "unknown method": the node then trusts nothing for the owner, who answers.
+# answers "unknown method": the node then trusts nothing for the owner, who answers. fresh_start_failed: take a
+# failed fresh start of one of its sessions (`failures.py`), asked again until it is answered; a hub from before is
+# sent the event of that name, which nothing answers.
 HUB_METHODS = frozenset({
     "team_tool", "chip_groups", "project_order", "project_colours", "playbook", "triggers", "inbox", "slash_commands",
-    "team_trust",
+    "team_trust", "fresh_start_failed",
 })  # fmt: skip
 TEAM_TOOLS = frozenset({"my_team", "set_role", "set_project", "fresh_start", "send_task", "read_playbook", "add_todo"})
 # An agent's own triggers (`triggers/tools.py`), kept on the hub.

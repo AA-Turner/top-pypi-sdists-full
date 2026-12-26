@@ -127,9 +127,8 @@ class Ending:
         return facts
 
     def close_timeout(self, requested: float) -> float:
-        """A close's deadline under this ending: what it asked for, never past
-        the budget -- except a close the process makes its own way, which keeps
-        `LATE_CLOSE_FLOOR_SECONDS` for its status write."""
+        """A close's deadline under this ending: what it asked for, never past the budget -- except a close the process
+        makes its own way, which keeps `LATE_CLOSE_FLOOR_SECONDS` for its status write."""
         left = self.deadline - time.monotonic()
         if self.exit_code is not None:
             bound = left - _EXIT_MARGIN_SECONDS
@@ -211,6 +210,10 @@ def ending() -> Ending | None:
     if st.pid != os.getpid():
         return None
     return st.ending
+
+
+def is_watching() -> bool:  # ours is SIGTERM's handler, for a run open in this process
+    return _state.pid == os.getpid() and _state.commands is not None
 
 
 def add_ending_note(make_note: Callable[[], str | None]) -> Callable[[], None]:

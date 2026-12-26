@@ -10,7 +10,6 @@ import pytest
 
 from shipmill import question_family
 from shipmill.agent_marker import marked
-from shipmill.decision_label import _triage
 from shipmill.domain.items import intake_rows, triage_text
 from shipmill.errors import ReleaseError
 from shipmill.model import CommentRef
@@ -204,17 +203,15 @@ def test_s144_3_a_note_out_of_its_form_reads_nothing(body: str) -> None:
 
 def test_2960_a_legacy_note_reads_nothing() -> None:
     """spec 160 section 6: the legacy note is prose no reader reads, signed or not"""
-    ts = _triage()
     assert triage_text.decision_note(LEGACY) is None and triage_text.decision_note(marked(LEGACY)) is None
-    assert ts.decision_notes(_issue(said(marked(LEGACY), BOT, "NONE", bot=True)), BOT) == []
+    assert triage_text.decision_notes(_issue(said(marked(LEGACY), BOT, "NONE", bot=True)), BOT) == []
 
 
 def test_s144_3_an_untrusted_authors_note_reads_nothing() -> None:
-    ts = _triage()
-    assert ts.decision_notes(_issue(said(NOTE, "eve", "NONE")), BOT) == []
-    assert ts.decision_notes(_issue(said(NOTE, "amy", "OWNER")), BOT)[0]["by"] == "amy"
-    assert ts.decision_notes(_issue(said(BODY, "amy", "OWNER")), BOT) == []  # unsigned: prose
-    assert ts.decision_notes(_issue(said(marked(NOTE), BOT, "NONE", bot=True)), BOT)[0]["choice"] == (
+    assert triage_text.decision_notes(_issue(said(NOTE, "eve", "NONE")), BOT) == []
+    assert triage_text.decision_notes(_issue(said(NOTE, "amy", "OWNER")), BOT)[0]["by"] == "amy"
+    assert triage_text.decision_notes(_issue(said(BODY, "amy", "OWNER")), BOT) == []  # unsigned: prose
+    assert triage_text.decision_notes(_issue(said(marked(NOTE), BOT, "NONE", bot=True)), BOT)[0]["choice"] == (
         "keep the incremental way"
     )
 

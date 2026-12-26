@@ -46,6 +46,10 @@ DONE_KEY = "machine_key_done"
 #: The legacy per-purpose keys: read only on a machine with no machine key (PR6 retires them).
 MCP_TOKEN_KEY = "mcp_token"
 COMPANION_TOKEN_KEY = "companion_token"
+#: `{"fingerprint", "base_url"}` of an `mcp_token` a person saved (`probe mcp token set`): nothing but that person
+#: replaces it or lets it go. Tied to one token at one server, so a token a sign-in writes over it is never taken for
+#: theirs, and theirs is never sent to a server the context moved to.
+PERSON_MCP_TOKEN_KEY = "mcp_token_person"
 #: The daemon's own key from the environment (`probe.daemon.agent.model.model.ENV_KEY`).
 DAEMON_KEY_ENV = "PROBE_DAEMON_KEY"
 MCP_TOKEN_ENV = "PROBE_MCP_TOKEN"
@@ -131,6 +135,42 @@ def load_machine_key(context: Mapping | None) -> str | None:
 def has_machine_key(context: Mapping | None) -> bool:
     """Does the context hold a machine key?"""
     return load_machine_key(context) is not None
+
+
+def make_person_mcp_token_update(token: str | None, base_url: str | None = None) -> dict:
+    """The `save_context` update that saves `token` as the person's own read-only token at `base_url`; None removes it."""
+    mark = {"fingerprint": get_token_fingerprint(token), "base_url": base_url} if token else None
+    return {MCP_TOKEN_KEY: token, PERSON_MCP_TOKEN_KEY: mark}
+
+
+def get_person_mcp_token(context: Mapping | None) -> str | None:
+    """The context's `mcp_token` when a person saved it for the server the context names, else None (one a sign-in
+    saved, or from before the mark)."""
+    from .hosted import is_same_service
+    from .settings import BASE_URL_KEY, DEFAULT_BASE_URL
+
+    context = context if isinstance(context, Mapping) else {}
+    token, mark = _get_text(context.get(MCP_TOKEN_KEY)), context.get(PERSON_MCP_TOKEN_KEY)
+    if token is None or not isinstance(mark, Mapping) or mark.get("fingerprint") != get_token_fingerprint(token):
+        return None
+    return token if is_same_service(mark.get("base_url"), context.get(BASE_URL_KEY) or DEFAULT_BASE_URL) else None
+
+
+def find_person_mcp_tokens(base_url: str | None, *, skip: str | None = None) -> dict[str, str]:
+    """The tokens a person saved for the server at `base_url`, by context, other than `skip`'s. The server keeps one
+    `mcp` key per computer, person and team, so what one context lets go or replaces may be another's. Raises
+    `ConfigUnreadable` rather than read an unreadable config as none saved."""
+    from .hosted import is_same_service
+    from .settings import BASE_URL_KEY, CONTEXTS_KEY, DEFAULT_BASE_URL, load_file
+
+    contexts = load_file(strict=True).get(CONTEXTS_KEY)
+    found: dict[str, str] = {}
+    for name, context in (contexts.items() if isinstance(contexts, dict) else ()):
+        token = get_person_mcp_token(context)
+        if token and name != skip and is_same_service(context.get(BASE_URL_KEY) or DEFAULT_BASE_URL,
+                                                      base_url or DEFAULT_BASE_URL):
+            found[name] = token
+    return found
 
 
 def _get_text(value: object) -> str | None:

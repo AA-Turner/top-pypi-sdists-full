@@ -40,10 +40,14 @@ __global__ void __launch_bounds__(32 * NW)
   int row = (blockIdx.x / 2 * NW + tid / 32) * 16 + r;
   int idx[2], pid[2];
   float qs[2];
-  u Q[D / 32][4];
+  u Q[D / 32][4] = {};
 #pragma unroll
   for (int a = 0; a < 2; a++) {
     int x = row + a * 8;
+    if (x / H >= T) {
+      qs[a] = 0.f;
+      continue;
+    }
     idx[a] = ((x / H) * 2 + kv) * H + x % H;
     pid[a] = idx[a] * G + s;
     if (s * 64 >= n) {
@@ -193,7 +197,7 @@ __global__ void __launch_bounds__(32 * NW)
                                          logits[a][4 * k + 2], logits[a][4 * k + 3], 1.f / sc);
       float den = sum4(sum);
       beta[a] = sc * v_unit / fmaxf(den, 1.e-20f);
-      if (j == 0) lse[pid[a]] = den > 0 ? m + __logf(den) : -INFINITY;
+      if (j == 0 && (row + a * 8) / H < T) lse[pid[a]] = den > 0 ? m + __logf(den) : -INFINITY;
     }
 #pragma unroll
     for (int d = 0; d < D / 8; d++) {
@@ -212,9 +216,11 @@ __global__ void __launch_bounds__(32 * NW)
   }
 #pragma unroll
   for (int a = 0; a < 2; a++) {
+    if ((row + a * 8) / H < T) {
 #pragma unroll
-    for (int d = 0; d < D / 8; d++)
-      *(float2*)(parts + pid[a] * D + d * 8 + j * 2) =
-          make_float2(out[d][a * 2], out[d][a * 2 + 1]);
+      for (int d = 0; d < D / 8; d++)
+        *(float2*)(parts + pid[a] * D + d * 8 + j * 2) =
+            make_float2(out[d][a * 2], out[d][a * 2 + 1]);
+    }
   }
 }

@@ -273,6 +273,17 @@ def isolated_channel_state(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> P
 
 
 @pytest.fixture(autouse=True)
+def run_as_our_repo(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Give every test this repo's name, whoever's fork or clone runs the suite.
+
+    A contributor's Actions set their own account here, and code that reads the
+    owner would answer for theirs.
+    """
+    monkeypatch.setenv("GITHUB_REPOSITORY", "hyperi-io/hyperi-ci")
+    monkeypatch.setenv("GITHUB_REPOSITORY_OWNER", "hyperi-io")
+
+
+@pytest.fixture(autouse=True)
 def no_contributing_fetch(monkeypatch: pytest.MonkeyPatch) -> None:
     """Keep init's CONTRIBUTING.md bundle fetch off the network in every test."""
     from hyperi_ci import init
@@ -388,7 +399,7 @@ _UNAVOIDABLE_SKIPS = {
     "linux": re.compile(r"asserts the non-Linux branch"),
     "darwin": re.compile(
         r"\bLinux\b"
-        r"|\b(alint|gitleaks|kube-linter|kubeconform|kustomize|lychee|osv-scanner|tofu)\b"
+        r"|\b(alint|docker compose|gitleaks|kube-linter|kubeconform|kustomize|lychee|osv-scanner|tofu)\b"
         r"|needs (/bin/true, objcopy and readelf|an x86_64 host with strip|ldd and dpkg)"
     ),
 }

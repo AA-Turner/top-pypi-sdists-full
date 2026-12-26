@@ -755,12 +755,12 @@ def tune_verify_splits(
         and shape.head_dim in (128, 256)
         and shape.num_kv_heads == 2
         and shape.gqa_ratio * shape.head_dim == 2048
-        and shape.block_m in (8, 16)
+        and shape.block_m in (2, 3, 4, 6, 8, 16)
         and page_size in (4, 128)
         and not (page_size == 4 and shape.ring)
         and table.get(1, 1) > 1
         and not (torch.distributed.is_available() and torch.distributed.is_initialized())
-        and torch.cuda.get_device_capability(device) == (8, 9)
+        and ((cap := torch.cuda.get_device_capability(device)) == (8, 9) or cap >= (12, 0))
     ):
         from tkv.runtime.attend.compact_select import race, split_count
 

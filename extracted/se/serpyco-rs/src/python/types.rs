@@ -11,6 +11,7 @@ use pyo3::types::{
 use pyo3::{intern, Bound, Py, PyAny, PyResult, Python};
 use rustc_hash::FxHashMap;
 
+use crate::format::{bridge::encode_scalar, Encoded};
 use crate::python::fmt_py;
 use crate::validator::validators::StrPattern;
 
@@ -350,49 +351,40 @@ fn add_str_member(map: &mut StrLoadMap, value: &Bound<'_, PyAny>, member: &Bound
     map.insert(text.into(), member.clone().unbind());
 }
 
-// A dict lookup has `0 == False`, but JSON Schema tells booleans from numbers: bool
-// members are keyed by these identity-only objects, which no member value can equal.
-static BOOL_KEYS: PyOnceLock<[Py<PyAny>; 2]> = PyOnceLock::new();
+/// Enum/literal members by the value they load from.
+#[derive(Clone, Debug)]
+pub struct LoadMap {
+    pub values: Py<PyDict>,
+    /// Members `False` and `True`. Not in the dict: there `0 == False`, but JSON Schema tells
+    /// booleans from numbers.
+    pub bools: [Option<Py<PyAny>>; 2],
+}
 
-fn insert_load_member(
-    load_map: &Bound<'_, PyDict>,
-    value: &Bound<'_, PyAny>,
-    member: &Bound<'_, PyAny>,
-) -> PyResult<()> {
-    if !value.is_exact_instance_of::<PyBool>() {
-        return load_map.set_item(value, member);
+impl LoadMap {
+    fn new(py: Python<'_>) -> Self {
+        Self {
+            values: PyDict::new(py).unbind(),
+            bools: [None, None],
+        }
     }
-    let py = value.py();
-    let keys = BOOL_KEYS.get_or_try_init(py, || -> PyResult<_> {
-        let object = py.get_type::<PyAny>();
-        Ok([object.call0()?.unbind(), object.call0()?.unbind()])
-    })?;
-    load_map.set_item(&keys[bool_index(value)], member)
-}
 
-/// Which bools a `load_map` built by `insert_load_member` holds as members: `[False, True]`.
-pub fn load_map_bools(load_map: &Bound<'_, PyDict>) -> [bool; 2] {
-    let Some(keys) = BOOL_KEYS.get(load_map.py()) else {
-        return [false; 2];
-    };
-    keys.each_ref()
-        .map(|k| load_map.contains(k).unwrap_or(false))
-}
+    fn insert(&mut self, value: &Bound<'_, PyAny>, member: &Bound<'_, PyAny>) -> PyResult<()> {
+        if value.is_exact_instance_of::<PyBool>() {
+            self.bools[bool_index(value)] = Some(member.clone().unbind());
+            return Ok(());
+        }
+        self.values.bind(value.py()).set_item(value, member)
+    }
 
-/// Look a loaded value up in a `load_map` built by `insert_load_member`.
-#[inline(always)]
-pub fn get_load_member<'py>(
-    load_map: &Bound<'py, PyDict>,
-    value: &Bound<'py, PyAny>,
-) -> Option<Bound<'py, PyAny>> {
-    // A type-pointer check, not `cast_exact`: its error value costs refcount traffic per non-bool load.
-    let found = if value.is_exact_instance_of::<PyBool>() {
-        // Keys still unset: no bool member was ever registered.
-        load_map.get_item(&BOOL_KEYS.get(value.py())?[bool_index(value)])
-    } else {
-        load_map.get_item(value)
-    };
-    found.ok().flatten()
+    #[inline(always)]
+    pub fn get<'py>(&self, value: &Bound<'py, PyAny>) -> Option<Bound<'py, PyAny>> {
+        let py = value.py();
+        // A type-pointer check, not `cast_exact`: its error value costs refcount traffic per non-bool load.
+        if value.is_exact_instance_of::<PyBool>() {
+            return Some(self.bools[bool_index(value)].as_ref()?.bind(py).clone());
+        }
+        self.values.bind(py).get_item(value).ok().flatten()
+    }
 }
 
 /// Slot of an exact `bool`: `True` and `False` are singletons, so identity decides.
@@ -401,11 +393,41 @@ fn bool_index(value: &Bound<'_, PyAny>) -> usize {
     usize::from(value.is(PyBool::new(value.py(), true)))
 }
 
+/// Enum/literal members by address: a member is nearly always dumped as the very object the type
+/// names. Unlike a dict, this also tells `1` from `True`.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct DumpMap(IntMap<usize, DumpMember>);
+
+#[derive(Clone, Debug)]
+pub(crate) struct DumpMember {
+    /// Keeps the address in the map taken.
+    _member: Py<PyAny>,
+    pub(crate) value: Py<PyAny>,
+    /// `None` for a value that has to be written on each dump.
+    pub(crate) encoded: Option<Encoded>,
+}
+
+impl DumpMap {
+    fn insert(&mut self, member: &Bound<'_, PyAny>, value: &Bound<'_, PyAny>) {
+        let entry = DumpMember {
+            _member: member.clone().unbind(),
+            value: value.clone().unbind(),
+            encoded: encode_scalar(value),
+        };
+        self.0.insert(member.as_ptr() as usize, entry);
+    }
+
+    #[inline(always)]
+    pub(crate) fn get(&self, member: &Bound<'_, PyAny>) -> Option<&DumpMember> {
+        self.0.get(&(member.as_ptr() as usize))
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct EnumTypeInfo {
     pub items_repr: String,
-    pub load_map: Py<PyDict>,
-    pub dump_map: IntMap<usize, Py<PyAny>>,
+    pub load_map: LoadMap,
+    pub(crate) dump_map: DumpMap,
     pub str_load_map: StrLoadMap,
 }
 
@@ -413,28 +435,30 @@ impl EnumTypeInfo {
     fn extract(type_info: &Bound<'_, PyAny>) -> PyResult<Self> {
         let items = type_info.getattr("items")?;
         let items = items.cast::<PyList>()?;
-        let load_map = PyDict::new(type_info.py());
-        let mut dump_map = IntMap::default();
+        let mut load_map = LoadMap::new(type_info.py());
+        let mut dump_map = DumpMap::default();
         let mut str_load_map = StrLoadMap::default();
         let mut items_repr = Vec::with_capacity(items.len());
 
         for py_value in items.iter() {
             let value = py_value.getattr(intern!(py_value.py(), "value"))?;
-            let py_value_id = py_value.as_ptr() as *const _ as usize;
-            dump_map.insert(py_value_id, value.clone().unbind());
-            insert_load_member(&load_map, &value, &py_value)?;
+            dump_map.insert(&py_value, &value);
+            load_map.insert(&value, &py_value)?;
             add_str_member(&mut str_load_map, &value, &py_value);
             items_repr.push(fmt_py(&value));
 
             if let Ok(value) = value.cast::<PyInt>() {
                 let str_value = value.str()?;
-                load_map.set_item((&str_value, false), &py_value)?;
+                load_map
+                    .values
+                    .bind(value.py())
+                    .set_item((&str_value, false), &py_value)?;
             }
         }
 
         Ok(Self {
             items_repr: format!("[{}]", items_repr.join(", ")),
-            load_map: load_map.unbind(),
+            load_map,
             dump_map,
             str_load_map,
         })
@@ -444,8 +468,10 @@ impl EnumTypeInfo {
 #[derive(Clone, Debug)]
 pub struct LiteralTypeInfo {
     pub items_repr: String,
-    pub load_map: Py<PyDict>,
-    pub dump_map: Py<PyDict>,
+    pub load_map: LoadMap,
+    pub(crate) dump_map: DumpMap,
+    /// Members by equality, for a value that is not the member object itself.
+    pub equal_map: Py<PyDict>,
     pub str_load_map: StrLoadMap,
 }
 
@@ -453,8 +479,9 @@ impl LiteralTypeInfo {
     fn extract(type_info: &Bound<'_, PyAny>) -> PyResult<Self> {
         let args = type_info.getattr("args")?;
         let args = args.cast::<PyList>()?;
-        let load_map = PyDict::new(type_info.py());
-        let dump_map = PyDict::new(type_info.py());
+        let mut load_map = LoadMap::new(type_info.py());
+        let mut dump_map = DumpMap::default();
+        let equal_map = PyDict::new(type_info.py());
         let mut str_load_map = StrLoadMap::default();
         let mut items_repr = Vec::with_capacity(args.len());
 
@@ -464,21 +491,26 @@ impl LiteralTypeInfo {
                 Err(_) => py_value.clone(),
             };
 
-            dump_map.set_item(&py_value, value.clone().unbind())?;
-            insert_load_member(&load_map, &value, &py_value)?;
+            dump_map.insert(&py_value, &value);
+            equal_map.set_item(&py_value, &value)?;
+            load_map.insert(&value, &py_value)?;
             add_str_member(&mut str_load_map, &value, &py_value);
             items_repr.push(fmt_py(&value));
 
             if let Ok(value) = value.cast::<PyInt>() {
                 let str_value = value.str()?;
-                load_map.set_item((&str_value, false), &py_value)?;
+                load_map
+                    .values
+                    .bind(value.py())
+                    .set_item((&str_value, false), &py_value)?;
             }
         }
 
         Ok(Self {
             items_repr: format!("[{}]", items_repr.join(", ")),
-            load_map: load_map.unbind(),
-            dump_map: dump_map.unbind(),
+            load_map,
+            dump_map,
+            equal_map: equal_map.unbind(),
             str_load_map,
         })
     }

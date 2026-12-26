@@ -179,8 +179,8 @@ NPRMeasureObj_analyze (NPRMeasureObject *self, PyObject *args, PyObject *kwds)
   /* nogil: GIL released across the pure-C kernel. Two calls on
    * one object may run at once only if its kernel allows it; a
    * teardown waits for a running call (gh-2272). */
-  npr_meas_t _r;
-  void      *_jm_h = self->handle;
+  dp_npr_meas_t _r;
+  void         *_jm_h = self->handle;
   jm_inflight_enter (&self->_jm_inflight);
   Py_BEGIN_ALLOW_THREADS
     _r = dp_nprmeas_analyze (_jm_h, x, x_len, active_lo, active_hi, notch_lo,
@@ -634,6 +634,13 @@ static PyTypeObject NPRMeasureObjType = {
   .tp_flags                               = Py_TPFLAGS_DEFAULT,
   .tp_doc
   = "Create an NPRMeasure analyser (auto Kaiser window).\n"
+    "\n"
+    "The window is always Kaiser; its shape is auto-selected so the "
+    "sidelobes\n"
+    "sit below the requested dynamic range (see dp_measure_resolve_dr()). "
+    "The\n"
+    "chosen window also sets a minimum notch keep-out so active-band noise\n"
+    "cannot leak into the notch average through the window skirt.\n"
     "\n"
     "Parameters\n"
     "----------\n"

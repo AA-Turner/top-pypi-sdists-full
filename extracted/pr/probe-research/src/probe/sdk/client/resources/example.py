@@ -32,8 +32,12 @@ class ExampleMixin:
         (``no_example``) when there is none."""
         return self.transport.post(EXAMPLE_KEEP_PATH, idempotent=True)
 
-    def delete_example(self) -> None:
+    def delete_example(self, workspace_id: str | None = None) -> None:
         """``DELETE /v1/onboarding/example``: the example workspace and everything in it, for good.
         ``ConflictError`` (``example_has_your_work``, naming the items) when it holds anything that
-        is not the example's; nothing is deleted then."""
-        self.transport.delete(EXAMPLE_PATH)
+        is not the example's; nothing is deleted then. `workspace_id`: delete only the example in that
+        workspace, never one started since (``NotFoundError``)."""
+        if workspace_id is None:
+            self.transport.delete(EXAMPLE_PATH)
+        else:
+            self.transport.delete(f"/v1/onboarding/example?workspace_id={workspace_id}")

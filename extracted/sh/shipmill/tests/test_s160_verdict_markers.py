@@ -4,19 +4,21 @@ prints a session's pair, and `shipmill gh` refuses a text holding a malformed pa
 
 import pytest
 
-from shipmill import item_rules, marker_text, spec_open
+from shipmill import item_rules, marker_text
 from shipmill import verdicts as verdict_marks
 from shipmill.agent_marker import marked
-from shipmill.app_gh import hold_malformed_markers, hold_record_by_operation
 from shipmill.commands import marker_render
+from shipmill.domain.gate.spec_file import SpecHead, SpecPath
 from shipmill.domain.items import triage_text
 from shipmill.domain.items.allowed_files import ALLOWING, allowing_line, files_lines
 from shipmill.model import GoalRef, ItemRef, Marker
 from shipmill.operations import Code, Refused
+from shipmill.ops.spec_open import verdict
 from shipmill.ops.triage_verdict import Verdict, Word, verdict_body
 
 from . import threads, verdicts
 from .moved_commands import pair_printed
+from .text_rules import checked
 
 REPO = "o/r"
 
@@ -49,8 +51,8 @@ def test_s160_7_each_verdict_command_opens_its_comment_with_the_verdict_pair() -
     implement = verdict_body(given, REPO)
     assert implement.splitlines()[:2] == verdicts.pair("implement", serves=("G-2",)).splitlines()
     assert read(marked(implement)).serves == (GoalRef.parse("G-2"),)
-    spec = spec_open.Spec("A thing", "draft", ("G-1",))
-    feature = spec_open.verdict(spec, spec_open.SpecPath.parse("docs/specs/042-a-thing.md"), REPO, 40)
+    spec = SpecHead("A thing", "draft", ("G-1",))
+    feature = verdict(spec, SpecPath.parse("docs/specs/042-a-thing.md"), REPO, 40)
     assert (read(marked(feature)).word, read(marked(feature)).serves) == ("feature", (GoalRef.parse("G-1"),))
     assert read(verdicts.duplicate(3)).word == "duplicate"
 
@@ -80,7 +82,7 @@ def test_s160_7_the_legacy_wording_counts_for_nothing() -> None:
     assert verdict_marks.read(legacy, REPO) is None
     assert threads.kind(legacy) is None
     assert triage_text.triage_verdict(issue(legacy), "Triage:") is None
-    assert not item_rules.goal_plan(issue(marked("Triage: **plan**. Serves: G-1.")), "Triage:", None)
+    assert not item_rules.goal_plan(issue(marked("Triage: **plan**. Serves: G-1.")), None)
 
 
 def test_a_person_typed_verdict_pair_counts_for_nothing() -> None:
@@ -104,7 +106,7 @@ def test_the_triage_read_takes_the_newest_verdicts_word_from_its_pair() -> None:
     assert triage_text.kept_open_until(kept, "Triage:", None) == "a team asks"
     legacy = issue(marked("Triage: **opportunity**.\n\nKept open until: a team asks"), labels=("opportunity",))
     assert triage_text.kept_open_until(legacy, "Triage:", None) is None
-    assert item_rules.handed_to_intake(issue(verdicts.verdict("opportunity")), "Triage:", None)
+    assert item_rules.handed_to_intake(issue(verdicts.verdict("opportunity")), None)
 
 
 # -- shipmill marker render ----------------------------------------------------------------------
@@ -164,18 +166,13 @@ def test_s150_12_marker_render_refuses_an_implement_verdict() -> None:
     ids=["pair-and-prose", "pair-alone"],
 )
 def test_s150_12_shipmill_gh_refuses_an_implement_verdict_pair_by_hand(body: str) -> None:
-    from shipmill.app_gh import hold_record_by_operation
-
     with pytest.raises(Refused) as refused:
-        hold_record_by_operation(comment(body), False)
+        checked(comment(body))
     assert refused.value.refusals[0].code is Code.VERDICT_BY_OPERATION
-    hold_record_by_operation(comment(body), True)  # the operation's own route passes
 
 
 def test_s150_12_a_plan_verdict_pair_by_hand_passes() -> None:
-    from shipmill.app_gh import hold_record_by_operation
-
-    hold_record_by_operation(comment(verdict_marks.pair(REPO, "plan", serves=["G-1"])), False)
+    checked(comment(verdict_marks.pair(REPO, "plan", serves=["G-1"])))
 
 
 # -- shipmill gh's write check -------------------------------------------------------------------
@@ -188,7 +185,7 @@ def comment(body: str) -> list[str]:
 @pytest.mark.parametrize(
     "body",
     [
-        verdicts.verdict("implement", serves=("G-1",)),
+        verdicts.verdict("feature", serves=("G-1",)),
         marked("A plain comment."),
         "<!-- shipmill:agent via=gh -->",
         "<!-- shipmill-someday: some-id 1.2.3 -->",  # a `shipmill-` spelling of no registered kind
@@ -197,7 +194,7 @@ def comment(body: str) -> list[str]:
     ],
 )
 def test_s160_7_shipmill_gh_passes_well_formed_pairs_and_unmoved_markers(body: str) -> None:
-    hold_malformed_markers(comment(body))
+    checked(comment(body))
 
 
 @pytest.mark.parametrize(
@@ -206,14 +203,14 @@ def test_s160_7_shipmill_gh_passes_well_formed_pairs_and_unmoved_markers(body: s
         ("<!-- shipmill:verdict word=implement -->", "no visible line above the marker"),
         ("Triage verdict: feature.\n<!-- shipmill:verdict word=implement -->", "its visible line says"),
         ("Triage verdict: nope.\n<!-- shipmill:verdict word=nope -->", "key word is one of"),
-        ("Triage verdict: implement.\n<!-- shipmill:verdict word=implement serve=G-1 -->", "has no keys serve"),
+        ("Triage verdict: feature.\n<!-- shipmill:verdict word=feature serve=G-1 -->", "has no keys serve"),
         ("Triage verdict: implement.\n<!-- shipmill:verdict implement -->", "positional token"),
         ("Asks.\n<!-- shipmill:needs-decision zone=fix -->", "misses its required keys to"),
     ],
 )
 def test_s160_7_shipmill_gh_refuses_a_malformed_pair_with_its_line_and_why(body: str, why: str) -> None:
     with pytest.raises(Refused) as refused:
-        hold_malformed_markers(comment(body))
+        checked(comment(body))
     found = refused.value.refusals[0]
     assert found.code is Code.MARKER_MALFORMED
     assert why in found.message and "line " in found.message
@@ -225,13 +222,12 @@ def test_s150_12_an_implement_pair_by_hand_is_refused_as_any_implement_verdict(p
     by hand would read NEEDS_PR without `shipmill triage verdict`'s allowed files (S-150-12)"""
     body = f"{verdicts.pair('implement', serves=('G-1',))}\n{prose}"
     with pytest.raises(Refused) as refused:
-        hold_record_by_operation(comment(body), False)
+        checked(comment(body))
     assert refused.value.refusals[0].code is Code.VERDICT_BY_OPERATION
-    hold_record_by_operation(comment(f"{verdicts.pair('feature')}\nTriage: **feature**."), False)
-    hold_record_by_operation(comment(verdict_body(Verdict(number=7, word=Word.IMPLEMENT, plan="p"), REPO)), True)
+    checked(comment(f"{verdicts.pair('feature')}\nTriage: **feature**."))
 
 
 def test_s160_7_shipmill_gh_checks_a_created_issue_body_too() -> None:
     body = "Triage verdict: feature.\n<!-- shipmill:verdict word=implement -->"
     with pytest.raises(Refused):
-        hold_malformed_markers(["issue", "create", "--title", "t", "--body", body])
+        checked(["issue", "create", "--title", "t", "--body", body])

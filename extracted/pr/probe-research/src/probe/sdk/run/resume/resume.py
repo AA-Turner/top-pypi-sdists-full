@@ -49,12 +49,15 @@ class ResumeMixin:
 
     def confirm_resume_overrides(self, applied: dict[str, Any] | None = None) -> dict[str, Any]:
         """Say the overrides took effect (after the checkpoint loaded): records them on `run.config`, so the run's
-        config history shows them applied. ``applied``: what was applied, when not all of them. Returns it."""
+        config history shows them applied. ``applied``: what was applied, when not all of them. Returns it. Each
+        setting is recorded once: a trainer's integration confirms the learning rate, the script the rest."""
         values = self.resume_overrides if applied is None else dict(applied)
-        if values and not getattr(self, "_is_resume_confirmed", False):
+        confirmed = self.__dict__.setdefault("_confirmed_overrides", set())
+        fresh = {key: value for key, value in values.items() if key not in confirmed}
+        if fresh:
             # Asked for by a person (`probe run resume --config`): a change, never a surprise to warn about.
-            self.update_config(values, allow_val_change=True)
-            self._is_resume_confirmed = True
+            self.update_config(fresh, allow_val_change=True)
+            confirmed.update(fresh)
         return values
 
 

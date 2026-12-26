@@ -17,6 +17,7 @@ from typing import Any, TextIO, cast
 from shipmill import commands, ops, present
 from shipmill.commands import MOVED, Command, Found, Words
 from shipmill.domain.errors import ShipmillError
+from shipmill.domain.leaks import LeakRefused
 from shipmill.ops.result import internal, refused
 from shipmill.views import View
 
@@ -54,24 +55,34 @@ def execute(found: Found, out: TextIO, err: TextIO, load: Load = load_module, vi
     """A moved command run as the output rule says (spec 166 section 5, O-1, O-2), and its exit
     code: its result printed by its view, whose `exits` give the code; a `Refused` it raises as
     the refusal object, exit 2; any other exception as the same object with the one refusal
-    `INTERNAL`, its traceback on `err`, exit 1. A `ShipmillError` is the refusal `ops.reported` makes
-    of it. An operation that failed after a write, printing its result included, also names what it
+    `INTERNAL`, its traceback on `err`, exit 1. A command with
+    `ERRORS_AS_LINES` has both on `err` alone, as lines. A `ShipmillError` is the refusal
+    `ops.reported` makes of it. An operation that failed after a write, printing its result included, also names what it
     wrote, on `err` where `out` takes nothing, and exits 2"""
     name = " ".join(found.words)
     done = ops.NOTHING
+    passes = as_lines = False
     try:
         module = load(found.module)
-        answer = module.run(found.rest)
+        passes = getattr(module, "PASSES_THROUGH", False)
+        as_lines = passes or getattr(module, "ERRORS_AS_LINES", False)
+        answer = module.run(found.passed if passes else found.rest)
         if isinstance(answer, ops.Effect):
             answer, done = answer.result, answer.done
         return written(name, answer, found.rest, out, view_of, own_text=getattr(module, "OWN_TEXT", False))
     except ShipmillError as exc:
+        if as_lines:
+            for line in said(exc):
+                print(line, file=err)
+            return 2
         failure = ops.failed(name, exc, done)
     except Exception as exc:  # noqa: BLE001 - an unexpected failure is a result too: INTERNAL, its traceback, exit 1
-        if done.touched and isinstance(exc, OSError):  # stdout took nothing: no fault of the command's
+        if done.touched and isinstance(exc, OSError) and not as_lines:  # stdout took nothing: no fault of the command's
             failure = ops.failed(name, exc, done)
         else:
             traceback.print_exception(exc, file=err)
+            if as_lines:
+                return 1
             failure = ops.failed(name, exc, done) if done.touched else internal(name, exc)
     text = present.render(failure, present.Format.JSON)
     try:
@@ -80,6 +91,14 @@ def execute(found: Found, out: TextIO, err: TextIO, load: Load = load_module, vi
     except OSError, ValueError:  # a closed stdout; the writes still have to be told
         err.write(text)
     return failure.exit_code
+
+
+def said(exc: ShipmillError) -> list[str]:
+    """A refusal as its lines on stderr, for a command whose stdout is another program's or a log: each refusal with
+    its code, and a leak's block, which names its own command, as it is"""
+    if isinstance(exc, LeakRefused):
+        return [str(exc)]
+    return [f"shipmill: {line}" for line in (exc.lines() if isinstance(exc, ops.Refused) else [str(exc)])]
 
 
 def written(
@@ -100,10 +119,13 @@ def written(
         if not isinstance(result, ops.Result) or result.command != name:
             raise TypeError(f"{name} returns its own ops.Result, not {result!r}")
         view = view_of(result)
+        if view.passed is not None:  # its output went out as it came
+            code = max(code, view.exit_code(result))
+            continue
         if not single and not view.stream:
             raise TypeError(f"{name} returns many {type(result).__name__}, whose view declares no stream")
         as_text = "--text" in options and not own_text
-        bare = view.bare is not None
+        bare = view.bare is not None or view.record is not None
         how = present.chosen(as_json="--json" in options, as_text=as_text, tty=out.isatty(), bare=bare)
         out.write(present.render(result, how, view=view))
         out.flush()

@@ -13,7 +13,7 @@ from types import ModuleType
 
 import pytest
 
-from shipmill import decision_label, pool, triage_states, walk
+from shipmill import triage_states
 from shipmill.domain.items import item_rules
 from shipmill.state import triage as package
 
@@ -23,8 +23,6 @@ from .moved_commands import refusal as refused
 
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = ROOT / "skills" / "github-issue-triage" / "scripts" / "triage_state.py"
-# link.py reads no triage since its --migrate went (#2960)
-CALLERS = (walk, decision_label, pool, triage_states)
 
 
 def by_path(name: str, register: bool) -> ModuleType:
@@ -44,7 +42,7 @@ def by_path(name: str, register: bool) -> ModuleType:
 
 def test_s169_19_the_old_modules_functions_are_its_readers_own() -> None:
     """The module the old readers import: its functions are its own, the rules a domain module's"""
-    for name in ("capture", "gh_graphql", "parse_roles", "retro_module"):
+    for name in ("capture", "gh_graphql", "parse_roles", "roles_table"):
         assert inspect.isfunction(getattr(package, name)) and getattr(package, name).__module__ == package.__name__
     assert package.held_by.__module__ == item_rules.__name__  # #3114: the rules, a model module
     assert not hasattr(package, "main")  # the command is shipmill.commands.state_triage
@@ -56,13 +54,9 @@ def test_s169_19_a_script_loaded_by_its_path_holds_no_names(register: bool) -> N
         by_path(f"shipmill_test_triage_state_{register}", register)
 
 
-def test_s148_5_triage_states_script_is_gone_and_the_callers_import_the_module() -> None:
-    """walk.py, decision_label.py and the others hold the imported module itself; no
-    module under src/shipmill loads triage_state.py from a file"""
+def test_s148_5_triage_states_script_is_gone_and_no_module_loads_the_file() -> None:
+    """No module under src/shipmill loads triage_state.py from a file"""
     assert not hasattr(triage_states, "script")
-    for module in CALLERS:
-        assert module.triage is package, module.__name__
-    assert decision_label._triage() is package
     # a loader of it names its file as the last part of a path: `... / "triage_state.py")` or
     # `_TRIAGE = (..., "scripts", "triage_state.py")`; fleet's step name in a REPO_ERROR is no path
     loaders = [

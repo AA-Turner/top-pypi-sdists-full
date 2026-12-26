@@ -262,9 +262,10 @@ class HostOwnership:
     def _start_reconciliations(self) -> None:
         """One retained exact reconciliation per failed turn during observation.
 
-        The original effect is never called again. Owner readback may finish a
-        source acknowledgement of a proven receiving commit, using the turn's
-        existing slot/byte reservation even after this observer is cancelled.
+        No effect is first started here. Owner readback may replay a cleanup that
+        already entered its owner, or finish a source acknowledgement of a proven
+        receiving commit, using the turn's existing slot/byte reservation even after
+        this observer is cancelled.
         Closing permits this settlement, not new effects or dispatch windows.
         """
         for operation in self._operations.values():
@@ -421,6 +422,9 @@ class HostOwnership:
         if operation is None or operation.identity != identity:
             raise ValueError("Host uncertainty does not match a retained operation.")
         operation.phase = "uncertain"
+
+    def role(self, identity: HostOperationIdentity) -> Role:
+        return self._operations[identity.key].role
 
     def inspect(self) -> HostOwnedObservation:
         return self._snapshot(consume=False)

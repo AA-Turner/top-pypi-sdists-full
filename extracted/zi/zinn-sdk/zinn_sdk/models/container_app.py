@@ -66,6 +66,8 @@ class ContainerApp:
         console_allowed (bool | Unset): getContainer only: whether the caller may open this app's web console. True for
             a signed-in owner, super_admin or manager of the app's org OR of a true reseller ancestor of it; never for an
             API key or a sibling org.
+        domain_target (str | Unset): What a custom domain's `CNAME` record points at, `<slug>.edge.<containers domain>`.
+            It never changes. Do not point a custom domain at `host`: HTTPS would not work.
         previous_host (None | str | Unset): The old free address, 301-redirecting to `host` until `previous_host_until`.
         previous_host_until (datetime.datetime | None | Unset): When the old address is released (30 days after the
             change).
@@ -85,11 +87,15 @@ class ContainerApp:
             listed builds with what the repository declares, else our default.
         processes (list[ContainerAppProcessesItem] | Unset): The app's cron jobs and background workers (ZDQ-04 S3).
             Their live state is `getContainerProcesses`.
+        health_email (bool | Unset): The weekly health e-mail for this app: uptime, errors, speed and the one fix most
+            worth doing, every Monday. On by default.
         pr_previews (bool | Unset): Preview deploys (ZDQ-06a, section 6.7b). On a paid plan, every GitHub pull request
             against the app's branch gets its own preview app with its own URL, rebuilt on each push to the pull request and
             deleted when it closes or merges. We post the link as one pull request comment we keep editing. Default on.
         preview (ContainerAppPreviewType1 | None | Unset): Set on a PREVIEW app only (null on a production app): the
             production app it previews, the pull request number, the `owner/repo` and the commit last built.
+        https_domains (list[str] | Unset): The `custom_domains` whose HTTPS certificate is issued (checked every 2
+            minutes). Link to one of these, else to `host`: any other domain does not answer over HTTPS yet.
         upgrade_to (ContainerAppUpgradeToType1 | None | Unset): The plan this app's Upgrade button moves it to (the free
             plan's is the cheapest paid plan of the same size: own domain, always on, no badge, same app, no rebuild).
             `null` on the largest plan.
@@ -116,6 +122,7 @@ class ContainerApp:
     updated_at: datetime.datetime
     health: ContainerHealthSummary | Unset = UNSET
     console_allowed: bool | Unset = UNSET
+    domain_target: str | Unset = UNSET
     previous_host: None | str | Unset = UNSET
     previous_host_until: datetime.datetime | None | Unset = UNSET
     address_next_change_at: datetime.datetime | None | Unset = UNSET
@@ -125,8 +132,10 @@ class ContainerApp:
     auto_deploy: bool | Unset = UNSET
     runtime: ContainerAppRuntime | Unset = UNSET
     processes: list[ContainerAppProcessesItem] | Unset = UNSET
+    health_email: bool | Unset = UNSET
     pr_previews: bool | Unset = UNSET
     preview: ContainerAppPreviewType1 | None | Unset = UNSET
+    https_domains: list[str] | Unset = UNSET
     upgrade_to: ContainerAppUpgradeToType1 | None | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
@@ -187,6 +196,8 @@ class ContainerApp:
 
         console_allowed = self.console_allowed
 
+        domain_target = self.domain_target
+
         previous_host: None | str | Unset
         if isinstance(self.previous_host, Unset):
             previous_host = UNSET
@@ -232,6 +243,8 @@ class ContainerApp:
                 processes_item = processes_item_data.to_dict()
                 processes.append(processes_item)
 
+        health_email = self.health_email
+
         pr_previews = self.pr_previews
 
         preview: dict[str, Any] | None | Unset
@@ -241,6 +254,10 @@ class ContainerApp:
             preview = self.preview.to_dict()
         else:
             preview = self.preview
+
+        https_domains: list[str] | Unset = UNSET
+        if not isinstance(self.https_domains, Unset):
+            https_domains = self.https_domains
 
         upgrade_to: dict[str, Any] | None | Unset
         if isinstance(self.upgrade_to, Unset):
@@ -279,6 +296,8 @@ class ContainerApp:
             field_dict["health"] = health
         if console_allowed is not UNSET:
             field_dict["console_allowed"] = console_allowed
+        if domain_target is not UNSET:
+            field_dict["domain_target"] = domain_target
         if previous_host is not UNSET:
             field_dict["previous_host"] = previous_host
         if previous_host_until is not UNSET:
@@ -297,10 +316,14 @@ class ContainerApp:
             field_dict["runtime"] = runtime
         if processes is not UNSET:
             field_dict["processes"] = processes
+        if health_email is not UNSET:
+            field_dict["health_email"] = health_email
         if pr_previews is not UNSET:
             field_dict["pr_previews"] = pr_previews
         if preview is not UNSET:
             field_dict["preview"] = preview
+        if https_domains is not UNSET:
+            field_dict["https_domains"] = https_domains
         if upgrade_to is not UNSET:
             field_dict["upgrade_to"] = upgrade_to
 
@@ -391,6 +414,8 @@ class ContainerApp:
 
         console_allowed = d.pop("console_allowed", UNSET)
 
+        domain_target = d.pop("domain_target", UNSET)
+
         def _parse_previous_host(data: object) -> None | str | Unset:
             if data is None:
                 return data
@@ -468,6 +493,8 @@ class ContainerApp:
 
                 processes.append(processes_item)
 
+        health_email = d.pop("health_email", UNSET)
+
         pr_previews = d.pop("pr_previews", UNSET)
 
         def _parse_preview(data: object) -> ContainerAppPreviewType1 | None | Unset:
@@ -486,6 +513,8 @@ class ContainerApp:
             return cast(ContainerAppPreviewType1 | None | Unset, data)
 
         preview = _parse_preview(d.pop("preview", UNSET))
+
+        https_domains = cast(list[str], d.pop("https_domains", UNSET))
 
         def _parse_upgrade_to(data: object) -> ContainerAppUpgradeToType1 | None | Unset:
             if data is None:
@@ -526,6 +555,7 @@ class ContainerApp:
             updated_at=updated_at,
             health=health,
             console_allowed=console_allowed,
+            domain_target=domain_target,
             previous_host=previous_host,
             previous_host_until=previous_host_until,
             address_next_change_at=address_next_change_at,
@@ -535,8 +565,10 @@ class ContainerApp:
             auto_deploy=auto_deploy,
             runtime=runtime,
             processes=processes,
+            health_email=health_email,
             pr_previews=pr_previews,
             preview=preview,
+            https_domains=https_domains,
             upgrade_to=upgrade_to,
         )
 

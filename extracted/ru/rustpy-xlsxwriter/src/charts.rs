@@ -21,8 +21,10 @@ use rust_xlsxwriter::{
     Worksheet,
 };
 
-use crate::options::{color_at, extract_as, key_str, opt_at, reject_unknown_keys, value_err};
-use crate::worksheet::xlsx_err;
+use crate::errors::xlsx_err;
+use crate::options::{
+    color_at, extract_as, key_str, opt_at, opt_num_at, reject_unknown_keys, value_err,
+};
 
 const SERIES_KEYS: [&str; 7] = [
     "values",
@@ -147,7 +149,7 @@ fn trendline(value: &Bound<'_, PyAny>, at: &str) -> PyResult<ChartTrendline> {
     // inserted; said here, before any row is written.
     let number = |key: &str, max: u8| -> PyResult<u8> {
         let n: i64 = match map {
-            Some(m) => opt_at(m, key, &format!("{at} trendline"))?,
+            Some(m) => opt_num_at(m, key, &format!("{at} trendline"))?,
             None => None,
         }
         .unwrap_or(2);
@@ -206,7 +208,7 @@ fn error_bars(value: &Bound<'_, PyAny>, at: &str) -> PyResult<ChartErrorBars> {
             m.get_item("type")?
                 .ok_or_else(|| value_err(format!("{at}: an error_bars dict needs 'type'")))
                 .and_then(|v| extract_as(&v, "type", &format!("{at} error_bars")))?,
-            opt_at(m, "value", &format!("{at} error_bars"))?,
+            opt_num_at(m, "value", &format!("{at} error_bars"))?,
         ),
         None => (
             value.extract().map_err(|_| {
@@ -372,6 +374,15 @@ fn parse(map: &Bound<'_, PyDict>, chart: &str) -> PyResult<Spec> {
     reject_unknown_keys(map, chart, &KEYS)?;
     let get = |key: &str| map.get_item(key);
     let text = |key: &str| -> PyResult<Option<String>> { opt_at(map, key, chart) };
+    let title = |key: &str| -> PyResult<Option<String>> {
+        let t = text(key)?;
+        if t.as_deref() == Some("") {
+            return Err(value_err(format!(
+                "{chart}: '{key}' is empty; leave it out for no title"
+            )));
+        }
+        Ok(t)
+    };
 
     let kind = chart_type(
         &get("type")?
@@ -431,6 +442,16 @@ fn parse(map: &Bound<'_, PyDict>, chart: &str) -> PyResult<Spec> {
         }
     }
 
+    if matches!(kind, ChartType::Pie | ChartType::Doughnut) {
+        for key in ["x_axis", "y_axis", "y2_axis"] {
+            if map.contains(key)? {
+                return Err(value_err(format!(
+                    "{chart}: a pie or doughnut chart has no axes, so '{key}' has nothing to name"
+                )));
+            }
+        }
+    }
+
     if map.contains("y2_axis")? && !series.iter().any(|s| s.secondary_axis) {
         return Err(value_err(format!(
             "{chart}: 'y2_axis' names the secondary axis, but no series has \
@@ -439,7 +460,7 @@ fn parse(map: &Bound<'_, PyDict>, chart: &str) -> PyResult<Spec> {
     }
 
     // Wide, so an out-of-range value gets the message below.
-    let style: Option<i64> = opt_at(map, "style", chart)?;
+    let style: Option<i64> = opt_num_at(map, "style", chart)?;
     if let Some(s) = style {
         if !(1..=48).contains(&s) {
             return Err(value_err(format!(
@@ -455,12 +476,12 @@ fn parse(map: &Bound<'_, PyDict>, chart: &str) -> PyResult<Spec> {
         kind,
         series,
         categories,
-        row: crate::options::opt_at(map, "row", chart)?,
-        col: crate::options::opt_at(map, "col", chart)?,
-        title: text("title")?,
-        x_axis: text("x_axis")?,
-        y_axis: text("y_axis")?,
-        y2_axis: text("y2_axis")?,
+        row: opt_num_at(map, "row", chart)?,
+        col: opt_num_at(map, "col", chart)?,
+        title: title("title")?,
+        x_axis: title("x_axis")?,
+        y_axis: title("y_axis")?,
+        y2_axis: title("y2_axis")?,
         width: size("width")?,
         height: size("height")?,
         style: style.map(|s| s as u8),
@@ -517,7 +538,6 @@ impl Charts {
         if self.0.is_empty() {
             return Ok(());
         }
-        let warnings = py.import("warnings")?;
         let sheet = worksheet.name().to_string();
         let source = Source {
             sheet: &sheet,
@@ -546,29 +566,26 @@ impl Charts {
             }
         }
         for (index, spec) in self.0.iter().enumerate() {
-            let chart = match spec.build(&source) {
-                Ok(chart) => chart,
-                Err(name) => {
-                    warnings.call_method1(
-                        "warn",
-                        (format!(
-                            "charts[{index}] on sheet '{sheet}': unknown column '{name}', \
-                             chart skipped"
-                        ),),
-                    )?;
-                    continue;
-                }
-            };
+            let what = format!("charts[{index}] on sheet '{sheet}'");
+            let mut known = true;
+            for name in spec.columns() {
+                known &= crate::options::column_index(headers, name, &what, py)?.is_some();
+            }
+            // Said even when a column is missing too: with no rows there may
+            // be no headers either, and the empty sheet is the real cause.
             if data_rows == 0 {
-                warnings.call_method1(
-                    "warn",
-                    (format!(
-                        "charts[{index}] on sheet '{sheet}': the sheet has no data rows, \
-                         chart skipped"
-                    ),),
+                crate::errors::warn_py(
+                    py,
+                    &format!("{what}: the sheet has no data rows, chart skipped"),
                 )?;
                 continue;
             }
+            if !known {
+                continue;
+            }
+            let chart = spec
+                .build(&source)
+                .map_err(|name| value_err(format!("{what}: unknown column '{name}'")))?;
             let col = col_of(spec);
             let row = match spec.row {
                 Some(row) => row,
@@ -594,13 +611,13 @@ impl Charts {
                 if spec.row.is_some() && spec.col.is_some() {
                     return Err(err);
                 }
-                warnings.call_method1(
-                    "warn",
-                    (format!(
+                crate::errors::warn_py(
+                    py,
+                    &format!(
                         "{at} on sheet '{sheet}': its default place, row {row}, col {col}, \
                          runs past Excel's last row or column, chart skipped; give it \
                          'row' and 'col'"
-                    ),),
+                    ),
                 )?;
                 continue;
             }
@@ -646,8 +663,8 @@ pub fn check_extent_from(
     width: (&str, f64),
     height: (&str, f64),
 ) -> PyResult<()> {
-    const LAST_ROW: u32 = 1_048_575;
-    const LAST_COL: u16 = 16_383;
+    use crate::errors::LAST_ROW;
+    const LAST_COL: u16 = crate::errors::LAST_COL as u16;
     if row > LAST_ROW {
         return Err(value_err(format!(
             "{at}: 'row' must be 0 to {LAST_ROW}, not {row}"
@@ -689,7 +706,7 @@ pub fn check_extent_from(
 /// keep their default below `floor`, which would also let `check_extent`
 /// judge a size the crate never writes, so such a value is refused.
 pub fn size_opt(map: &Bound<'_, PyDict>, at: &str, key: &str, floor: u32) -> PyResult<Option<u32>> {
-    let v: Option<u32> = opt_at(map, key, at)?;
+    let v: Option<u32> = opt_num_at(map, key, at)?;
     match v {
         Some(px) if px < floor && floor == 1 => {
             Err(value_err(format!("{at}: '{key}' must be above 0")))
@@ -730,6 +747,14 @@ impl Spec {
         )
     }
 
+    /// Every column the chart reads.
+    fn columns(&self) -> impl Iterator<Item = &str> {
+        self.series
+            .iter()
+            .map(|s| s.column.as_str())
+            .chain(self.categories.as_deref())
+    }
+
     /// The chart over `source`, or the first column it names that is not
     /// there.
     fn build(&self, source: &Source) -> Result<Chart, String> {
@@ -749,7 +774,7 @@ impl Spec {
         let category_col = self.categories.as_ref().map(find).transpose()?;
         let (sheet, header_row) = (source.sheet, source.header_row);
         let first = header_row + 1;
-        let last = header_row + source.data_rows.max(1);
+        let last = header_row + source.data_rows;
 
         let mut chart = Chart::new(self.kind);
         // A line has no fill, so its colour goes on the line itself.
@@ -882,7 +907,7 @@ pub fn parse_chartsheets(spec: Option<&Bound<'_, PyAny>>) -> PyResult<Vec<Charts
     let mut out = Vec::with_capacity(map.len());
     for (key, value) in map.iter() {
         let name = key_str(&key, "chartsheets")?;
-        let at = format!("chartsheets['{name}']");
+        let at = format!("chartsheet '{name}'");
         let chart = value
             .cast::<PyDict>()
             .map_err(|_| value_err(format!("{at}: must be a chart dict")))?
@@ -891,10 +916,7 @@ pub fn parse_chartsheets(spec: Option<&Bound<'_, PyAny>>) -> PyResult<Vec<Charts
             .get_item("source")?
             .ok_or_else(|| value_err(format!("{at}: needs 'source', the data sheet it reads")))
             .and_then(|v| extract_as(&v, "source", &at))?;
-        let position: Option<usize> = crate::options::opt_at(&chart, "position", &at)?;
-        for key in CHARTSHEET_KEYS {
-            chart.del_item(key).ok();
-        }
+        let position: Option<usize> = opt_num_at(&chart, "position", &at)?;
         for (key, does) in [
             ("row", "places"),
             ("col", "places"),
@@ -907,6 +929,16 @@ pub fn parse_chartsheets(spec: Option<&Bound<'_, PyAny>>) -> PyResult<Vec<Charts
                      filling its tab"
                 )));
             }
+        }
+        let known: Vec<&str> = KEYS
+            .iter()
+            .filter(|k| !matches!(**k, "row" | "col" | "width" | "height"))
+            .chain(&CHARTSHEET_KEYS)
+            .copied()
+            .collect();
+        reject_unknown_keys(&chart, &at, &known)?;
+        for key in CHARTSHEET_KEYS {
+            chart.del_item(key).ok();
         }
         let spec = parse(&chart, &at)?;
         out.push(Chartsheet {
@@ -925,13 +957,13 @@ impl Chartsheet {
     pub fn chart(&self, source: &Source) -> PyResult<Chart> {
         if source.data_rows == 0 {
             return Err(value_err(format!(
-                "chartsheets['{}']: sheet '{}' has no data rows to chart",
+                "chartsheet '{}': sheet '{}' has no data rows to chart",
                 self.name, self.source
             )));
         }
         self.spec.build(source).map_err(|column| {
             value_err(format!(
-                "chartsheets['{}']: no column '{column}' in sheet '{}'",
+                "chartsheet '{}': no column '{column}' in sheet '{}'",
                 self.name, self.source
             ))
         })

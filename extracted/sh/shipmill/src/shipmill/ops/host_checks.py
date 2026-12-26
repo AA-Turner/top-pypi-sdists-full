@@ -9,13 +9,9 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
-from shipmill.catch_up import Main
-from shipmill.claude_auth import FIX as AUTH_FIX
-from shipmill.claude_auth import MISSING_FIX
-from shipmill.claude_token import FIX_SHAPE as TOKEN_FIX
-from shipmill.claude_token import REJECTED as TOKEN_REJECTED
-from shipmill.claude_token import KeySource, shown
 from shipmill.domain.errors import ShipmillError
+from shipmill.domain.gate.checkout import Main
+from shipmill.domain.gate.credential import AUTH_FIX, MISSING_FIX, KeySource, shown
 from shipmill.domain.gate.gate_records import (
     ERROR,
     NO_GITHUB_SHAPE,
@@ -30,6 +26,7 @@ from shipmill.domain.gate.gate_records import (
 )
 from shipmill.domain.gate.gate_records import HOLDS_ON_MAINTAINER as MAINTAINER_PART
 from shipmill.domain.gate.watch_row import WatchRow
+from shipmill.domain.grammar import TOKEN_FIX, TOKEN_REJECTED
 from shipmill.domain.release.version import Version
 from shipmill.launchd import label
 from shipmill.plugin import GateCli
@@ -38,12 +35,12 @@ from shipmill.policy.table import CONFIG_PATH
 
 Row = WatchRow
 NO_GITHUB_FIX = re.compile(NO_GITHUB_SHAPE)
-# #2492: a PAUSED line of a preflight's pause of the host, as host_pause.PreflightPause.reason writes it
+# #2492: a PAUSED line of a preflight's pause of the host, as preflight_pause.PreflightPause.reason writes it
 # #2492's preflight pauses, and #2493's that a session's end writes
 HOST_PREFLIGHT = re.compile(
     r"^PAUSED: (hooks_failed|claude_auth|github_auth|network|claude_refused): .*? reads GitHub until (.*)$"
 )
-# spec 100: the fixes the gate writes after "; fix: " for an API key file, as claude_token
+# spec 100: the fixes the gate writes after "; fix: " for an API key file, as gate.credential
 # writes them: KEY_REJECTED a key's authentication failure (key_rejected_fix: the preflight's,
 # a dead session's, an auth pause's), and KEY_FIX every CLAUDE_AUTH fix a key file brings
 KEY_REJECTED_SHAPE = r"the key in (?P<path>.+) was not accepted; create a Console API key and save it to (?P=path)"
@@ -124,7 +121,7 @@ class GateState(enum.StrEnum):
     """#2592: the gate check's `state` in factory's --json, from the facts job_problems reads"""
 
     ON = "on"  # a loaded job none of whose problems brings a verdict
-    OFF = "off"  # a job installed but not loaded
+    OFF = "off"  # a job installed but not loaded: the maintainer's choice, so the check is ok
     MISSING = "missing"  # no launchd job for the repo on this Mac
     FAILING = "failing"  # a loaded job whose first problem with a verdict isn't a stall
     STALLED = "stalled"  # a loaded job whose first problem with a verdict is a stall
@@ -232,9 +229,8 @@ def offline_shown(job: Job, now: dt.datetime) -> str:
 
 
 def job_problems(gate: Gate, job: Job, repo: str, now: dt.datetime) -> list[JobProblem]:
-    if not job.loaded:
-        load = load_fix(job.files.uid, job.files.plist)
-        return [JobProblem(Verdict.STUCK, "the gate's launchd job is installed but not loaded", "not loaded", load)]
+    if not job.loaded:  # #2592: unloading the gate is the maintainer's choice, so it reads off: no verdict, no fix
+        return [JobProblem(None, "", "not loaded", None)]
     found = []
     record = current_tick(gate.tick, job)
     ticked = None if record is None else tick_problem(record, job, repo, now)

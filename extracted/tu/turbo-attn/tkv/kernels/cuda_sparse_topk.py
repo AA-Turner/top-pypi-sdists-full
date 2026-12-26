@@ -41,6 +41,11 @@ void tq_sparse_index_score(std::vector<c10::optional<torch::Tensor>> tensors,
                            std::vector<double> floats, std::vector<int64_t> ints);
 void tq_sparse_index_key_store(std::vector<c10::optional<torch::Tensor>> tensors,
                                std::vector<int64_t> ints);
+void tq_build_union_pages(torch::Tensor selected_ids, torch::Tensor block_table,
+                          torch::Tensor seq_len, torch::Tensor union_pages,
+                          torch::Tensor page_token_mask, torch::Tensor indptr,
+                          torch::Tensor last_page_len, torch::Tensor num_union,
+                          int64_t page_size);
 """.strip()
 
 #: The fused score-select's tile, mirrored from ``_cuda_sparse_topk.cu``
@@ -120,6 +125,7 @@ def _get_sparse_topk_module(
             "tq_sparse_index_plan",
             "tq_sparse_index_score",
             "tq_sparse_index_key_store",
+            "tq_build_union_pages",
         ],
         cache_name=sparse_topk_cache_name(threads=threads),
         defines=sparse_topk_defines(threads=threads),
@@ -224,3 +230,31 @@ def tq_sparse_index_key_store(
     if eps_bits is not None:
         ints.append(int(eps_bits))
     mod.tq_sparse_index_key_store(list(tensors), ints)
+
+
+def tq_build_union_pages(
+    selected_ids: torch.Tensor,
+    block_table: torch.Tensor,
+    seq_len: torch.Tensor,
+    union_pages: torch.Tensor,
+    page_token_mask: torch.Tensor,
+    indptr: torch.Tensor,
+    last_page_len: torch.Tensor,
+    num_union: torch.Tensor,
+    *,
+    page_size: int,
+    threads: int = DEFAULT_THREADS,
+) -> None:
+    """Launch the union-page builder (:func:`tkv.runtime.sparse_index.build_union_pages`)."""
+    mod = _get_sparse_topk_module(threads=threads)
+    mod.tq_build_union_pages(
+        selected_ids,
+        block_table,
+        seq_len,
+        union_pages,
+        page_token_mask,
+        indptr,
+        last_page_len,
+        num_union,
+        int(page_size),
+    )

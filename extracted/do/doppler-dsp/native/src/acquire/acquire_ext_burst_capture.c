@@ -441,16 +441,16 @@ BurstCaptureObj_detections_get_dtype (void)
   PyList_SET_ITEM (formats, 3, (PyObject *)PyArray_DescrFromType (NPY_DOUBLE));
   PyList_SET_ITEM (formats, 4, (PyObject *)PyArray_DescrFromType (NPY_DOUBLE));
   offsets = Py_BuildValue (
-      "[nnnnn]", (Py_ssize_t)offsetof (burst_capture_detection_t, epoch),
-      (Py_ssize_t)offsetof (burst_capture_detection_t, doppler_hz),
-      (Py_ssize_t)offsetof (burst_capture_detection_t, cn0_dbhz),
-      (Py_ssize_t)offsetof (burst_capture_detection_t, test_stat),
-      (Py_ssize_t)offsetof (burst_capture_detection_t, peak_mag));
+      "[nnnnn]", (Py_ssize_t)offsetof (dp_burst_capture_detection_t, epoch),
+      (Py_ssize_t)offsetof (dp_burst_capture_detection_t, doppler_hz),
+      (Py_ssize_t)offsetof (dp_burst_capture_detection_t, cn0_dbhz),
+      (Py_ssize_t)offsetof (dp_burst_capture_detection_t, test_stat),
+      (Py_ssize_t)offsetof (dp_burst_capture_detection_t, peak_mag));
   if (!offsets)
     goto done;
   spec = Py_BuildValue ("{s:O,s:O,s:O,s:n}", "names", names, "formats",
                         formats, "offsets", offsets, "itemsize",
-                        (Py_ssize_t)sizeof (burst_capture_detection_t));
+                        (Py_ssize_t)sizeof (dp_burst_capture_detection_t));
   if (!spec)
     goto done;
   if (!PyArray_DescrConverter (spec, &out))
@@ -541,7 +541,7 @@ BurstCaptureObj_detections (BurstCaptureObject *self, PyObject *args,
         }
       size_t n_out = dp_burst_capture_detections (
           self->handle, (size_t)n,
-          (burst_capture_detection_t *)PyArray_DATA (out_arr), _cap);
+          (dp_burst_capture_detection_t *)PyArray_DATA (out_arr), _cap);
       if ((size_t)(n_out) > (size_t)(_cap))
         {
           Py_DECREF (out_arr);
@@ -604,8 +604,8 @@ BurstCaptureObj_detections (BurstCaptureObject *self, PyObject *args,
     {
       return NULL;
     }
-  burst_capture_detection_t *_d0
-      = (burst_capture_detection_t *)PyArray_DATA ((PyArrayObject *)arr0);
+  dp_burst_capture_detection_t *_d0
+      = (dp_burst_capture_detection_t *)PyArray_DATA ((PyArrayObject *)arr0);
   if (!self->handle)
     {
       Py_DECREF (arr0);
@@ -690,16 +690,17 @@ BurstCaptureObj_events_get_dtype (void)
   PyList_SET_ITEM (formats, 3, (PyObject *)PyArray_DescrFromType (NPY_DOUBLE));
   PyList_SET_ITEM (formats, 4, (PyObject *)PyArray_DescrFromType (NPY_DOUBLE));
   offsets = Py_BuildValue (
-      "[nnnnn]", (Py_ssize_t)offsetof (burst_capture_event_t, preamble_start),
-      (Py_ssize_t)offsetof (burst_capture_event_t, doppler_hz_est),
-      (Py_ssize_t)offsetof (burst_capture_event_t, doppler_res_hz),
-      (Py_ssize_t)offsetof (burst_capture_event_t, cn0_dbhz_est),
-      (Py_ssize_t)offsetof (burst_capture_event_t, doppler_rate_hz_s));
+      "[nnnnn]",
+      (Py_ssize_t)offsetof (dp_burst_capture_event_t, preamble_start),
+      (Py_ssize_t)offsetof (dp_burst_capture_event_t, doppler_hz_est),
+      (Py_ssize_t)offsetof (dp_burst_capture_event_t, doppler_res_hz),
+      (Py_ssize_t)offsetof (dp_burst_capture_event_t, cn0_dbhz_est),
+      (Py_ssize_t)offsetof (dp_burst_capture_event_t, doppler_rate_hz_s));
   if (!offsets)
     goto done;
   spec = Py_BuildValue ("{s:O,s:O,s:O,s:n}", "names", names, "formats",
                         formats, "offsets", offsets, "itemsize",
-                        (Py_ssize_t)sizeof (burst_capture_event_t));
+                        (Py_ssize_t)sizeof (dp_burst_capture_event_t));
   if (!spec)
     goto done;
   if (!PyArray_DescrConverter (spec, &out))
@@ -789,7 +790,7 @@ BurstCaptureObj_events (BurstCaptureObject *self, PyObject *args,
         }
       size_t n_out = dp_burst_capture_events (
           self->handle, (size_t)n,
-          (burst_capture_event_t *)PyArray_DATA (out_arr), _cap);
+          (dp_burst_capture_event_t *)PyArray_DATA (out_arr), _cap);
       if ((size_t)(n_out) > (size_t)(_cap))
         {
           Py_DECREF (out_arr);
@@ -851,8 +852,8 @@ BurstCaptureObj_events (BurstCaptureObject *self, PyObject *args,
     {
       return NULL;
     }
-  burst_capture_event_t *_d0
-      = (burst_capture_event_t *)PyArray_DATA ((PyArrayObject *)arr0);
+  dp_burst_capture_event_t *_d0
+      = (dp_burst_capture_event_t *)PyArray_DATA ((PyArrayObject *)arr0);
   if (!self->handle)
     {
       Py_DECREF (arr0);
@@ -1781,7 +1782,7 @@ static PyMethodDef BurstCaptureObj_methods[] = {
     "    min(detections held, max_out): the rows copied, or with a NULL out\n"
     "    the rows that would have been.\n"
     "\n"
-    "    One row per `burst_capture_detection_t` record, with fields:\n"
+    "    One row per `dp_burst_capture_detection_t` record, with fields:\n"
     "\n"
     "    epoch : int\n"
     "        Stream-absolute code epoch of the hit.\n"
@@ -1847,7 +1848,7 @@ static PyMethodDef BurstCaptureObj_methods[] = {
     "    min(windows of the last push, max_out): the rows copied, or with a\n"
     "    NULL out the rows that would have been.\n"
     "\n"
-    "    One row per `burst_capture_event_t` record, with fields:\n"
+    "    One row per `dp_burst_capture_event_t` record, with fields:\n"
     "\n"
     "    preamble_start : int\n"
     "        Refined stream position of the preamble.\n"
@@ -2136,6 +2137,42 @@ static PyTypeObject BurstCaptureObjType = {
   .tp_doc
   = "Create a burst capture: acquisition, refine and retention behind one\n"
     "push().\n"
+    "\n"
+    "Give it the preamble -- one period of its SAMPLES -- and the geometry, "
+    "say\n"
+    "how long a burst is, and stream samples in. It searches blindly, "
+    "recovers\n"
+    "the exact preamble start, and hands back the burst's samples once they "
+    "have\n"
+    "all arrived. A doppler_uncertainty wider than the native span `+/- "
+    "fs/(2n)`\n"
+    "is searched in window tiles, and the event carries the absolute "
+    "Doppler,\n"
+    "tile included (doppler#1512) -- for a preamble with a single-peak\n"
+    "ambiguity, such as a PN code. A Zadoff-Chu preamble cannot be resolved "
+    "past\n"
+    "the native span: its delay-Doppler ridge correlates at full magnitude at "
+    "(k\n"
+    "tiles, k*u^-1 samples) for every k, so keep its Doppler inside the "
+    "span.\n"
+    "\n"
+    "The look-back buffer is NOT a parameter. Its span is derived from the\n"
+    "geometry here (detection lag + refine search + the burst itself), "
+    "because\n"
+    "every term is already known and a caller asked to size a history buffer "
+    "is\n"
+    "a caller handed a way to lose bursts silently.\n"
+    "\n"
+    "Any repeated preamble: a chirp, a Zadoff-Chu sequence, shaped PSK, or a "
+    "PN\n"
+    "code mapped by dp_bin_to_nrz() and held `spc` samples a chip (at `fs =\n"
+    "chip_rate*spc`). One chip is one sample: a period is preamble_len "
+    "samples.\n"
+    "Refine correlates each candidate position against the acquisition "
+    "engine's\n"
+    "own reference row -- the preamble at unit RMS -- so there is one replica "
+    "of\n"
+    "it (doppler#1470).\n"
     "\n"
     "Parameters\n"
     "----------\n"

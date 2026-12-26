@@ -11,9 +11,9 @@
  * single-frame spectra holds a kernel, not a PSD.
  *
  * A stateful, C-first periodogram averager (Welch's method).  It composes the existing pieces of
- * the library rather than re-implementing them: an ::dp_fft_state_t forward plan, a
+ * the library rather than re-implementing them: a ::dp_fft_state_t forward plan, a
  * spectral window (Hann, Kaiser, Blackman-Harris or rectangular) with its
- * coherent gain and ENBW, an
+ * coherent gain and ENBW, a
  * ::dp_acc_trace_state_t per-bin power averager (mean / EMA / max-hold / min-hold),
  * and the spectral free functions (::dp_magnitude_db_cf32, ::dp_find_peaks_f32,
  * ::dp_obw_from_power, ::dp_noise_floor_db) for the derived measurements.
@@ -630,12 +630,12 @@ double dp_psd_sfdr(dp_psd_state_t *state, float min_db);
  * refused, since the carried frame means something different at another hop.
  * Window, plan, scratch, n, nfft and hop are config, rebuilt by create. */
 /** @brief Envelope magic ("PSD ") identifying a PSD state blob. */
-#define PSD_STATE_MAGIC DP_FOURCC ('P','S','D',' ')
+#define DP_PSD_STATE_MAGIC DP_FOURCC ('P','S','D',' ')
 /** @brief Layout version of the PSD state blob.
  * v3: the averaged power was windowed with the periodic form (#2053); a v2
  * blob's average was taken under the symmetric one, so it is refused rather
  * than folded into a different estimate.  The layout is unchanged. */
-#define PSD_STATE_VERSION 3u
+#define DP_PSD_STATE_VERSION 3u
 /**
  * @brief Size in bytes of the blob dp_psd_get_state() writes.
  * @param state  Must be non-NULL.

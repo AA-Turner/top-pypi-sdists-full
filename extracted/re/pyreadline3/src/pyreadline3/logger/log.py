@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 # *****************************************************************************
 #     Copyright (C) 2006-2020 Jorgen Stenarson. <jorgen.stenarson@bostream.nu>
 #     Copyright (C) 2020 Bassem Girgis. <brgirgis@gmail.com>
@@ -9,6 +8,8 @@
 
 from ..unicode_helper import ensure_str
 from .logger import LOGGER
+
+__all__ = ["log"]
 
 
 def log(record: str) -> None:

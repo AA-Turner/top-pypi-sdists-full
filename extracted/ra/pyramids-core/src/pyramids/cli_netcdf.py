@@ -161,6 +161,43 @@ def _cmd_nc_extract(args: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_nc_clip(args: argparse.Namespace) -> int:
+    """Handle ``pyramids nc clip`` — clamp one variable's values to ``[lower, upper]``.
+
+    ``--var`` is required because this verb clamps one variable and carries the others
+    through unchanged; ``analysis.clip`` on the container clamps every gridded variable
+    (#1858). The clamp excludes the no-data cells and re-marks them afterwards, which
+    ``calc``-style expressions over the raw band do not (#1854).
+
+    Args:
+        args: Parsed args with ``file``, ``output``, ``var``, ``lower``, ``upper``,
+            ``overwrite``.
+
+    Returns:
+        int: ``0`` on success.
+    """
+    refuse_existing(args.output, args.overwrite)
+    nc = NetCDFBase.read_file(args.file)
+    variable = nc.get_variable(args.var)
+    if not hasattr(variable, "analysis"):
+        # `get_variable` also returns a `LabeledArray` for a variable GDAL cannot expose
+        # as a raster plane; that has no engines, so clamping it is not possible. Same
+        # guard `nc extract` makes before reaching for `to_file`.
+        raise ValueError(
+            f"variable {args.var!r} is not exposable as a raster plane "
+            f"(GDAL returned a labeled array); its values cannot be clamped."
+        )
+    clamped = variable.analysis.clip(
+        min=args.lower, max=args.upper, bound_names=("--lower", "--upper")
+    )
+    # Put the clamped variable back and let the *container* write: writing the variable
+    # alone would leave the file's other variables behind.
+    nc.variables.set(args.var, clamped)
+    nc.to_file(args.output)
+    info_print(args, f"wrote {args.output}")
+    return 0
+
+
 def _cmd_nc_sel(args: argparse.Namespace) -> int:
     """Handle ``pyramids nc sel`` — select one ``time`` step into a new NetCDF.
 
@@ -219,6 +256,61 @@ def _cmd_nc_crop(args: argparse.Namespace) -> int:
     nc = NetCDFBase.read_file(args.file)
     cropped = nc.crop(bbox=tuple(args.bbox))
     cropped.to_file(args.output)
+    info_print(args, f"wrote {args.output}")
+    return 0
+
+
+def _as_crs(token: str) -> int | str:
+    """Parse a ``--crs`` token as an EPSG integer when it is all digits, else a string.
+
+    Args:
+        token: The raw ``--crs`` value.
+
+    Returns:
+        int | str: ``int(token)`` for a bare EPSG code, otherwise ``token`` unchanged.
+    """
+    return int(token) if token.isdigit() else token
+
+
+def _cmd_nc_reproject(args: argparse.Namespace) -> int:
+    """Handle ``pyramids nc reproject`` — reproject every variable to a new CRS.
+
+    Args:
+        args: Parsed args with ``file``, ``output``, ``crs``, ``method``, ``cell_size``,
+            ``overwrite``.
+
+    Returns:
+        int: ``0`` on success.
+    """
+    refuse_existing(args.output, args.overwrite)
+    nc = NetCDFBase.read_file(args.file)
+    kwargs: dict[str, Any] = {}
+    if args.method:
+        kwargs["method"] = args.method
+    if args.cell_size is not None:
+        kwargs["cell_size"] = args.cell_size
+    result = nc.to_crs(_as_crs(args.crs), **kwargs)
+    result.to_file(args.output)
+    info_print(args, f"wrote {args.output}")
+    return 0
+
+
+def _cmd_nc_resample(args: argparse.Namespace) -> int:
+    """Handle ``pyramids nc resample`` — resample every variable to a new cell size.
+
+    Args:
+        args: Parsed args with ``file``, ``output``, ``cell_size``, ``method``, ``overwrite``.
+
+    Returns:
+        int: ``0`` on success.
+    """
+    refuse_existing(args.output, args.overwrite)
+    nc = NetCDFBase.read_file(args.file)
+    kwargs: dict[str, Any] = {}
+    if args.method:
+        kwargs["method"] = args.method
+    result = nc.resample(args.cell_size, **kwargs)
+    result.to_file(args.output)
     info_print(args, f"wrote {args.output}")
     return 0
 
@@ -290,6 +382,24 @@ def add_netcdf_commands(sub: argparse._SubParsersAction) -> None:
     nc_sel.add_argument("--overwrite", action="store_true", help=_HELP_OVERWRITE)
     nc_sel.set_defaults(func=_cmd_nc_sel)
 
+    # `clip` clamps and `crop` subsets, the rule the rest of the package follows (#1854).
+    nc_clip = ncsub.add_parser(
+        "clip", help="clamp a variable's values to [lower, upper]"
+    )
+    nc_clip.add_argument("file", help=_HELP_NC_FILE)
+    nc_clip.add_argument("output", help=_HELP_DST_NC)
+    nc_clip.add_argument(
+        "--var", required=True, help="variable name (supports 'group/var')"
+    )
+    nc_clip.add_argument(
+        "--lower", type=float, default=None, help="minimum allowed value"
+    )
+    nc_clip.add_argument(
+        "--upper", type=float, default=None, help="maximum allowed value"
+    )
+    nc_clip.add_argument("--overwrite", action="store_true", help=_HELP_OVERWRITE)
+    nc_clip.set_defaults(func=_cmd_nc_clip)
+
     nc_crop = ncsub.add_parser("crop", help="spatially subset to a bbox")
     nc_crop.add_argument("file", help=_HELP_NC_FILE)
     nc_crop.add_argument("output", help=_HELP_DST_NC)
@@ -303,6 +413,47 @@ def add_netcdf_commands(sub: argparse._SubParsersAction) -> None:
     )
     nc_crop.add_argument("--overwrite", action="store_true", help=_HELP_OVERWRITE)
     nc_crop.set_defaults(func=_cmd_nc_crop)
+
+    nc_rpj = ncsub.add_parser("reproject", help="reproject every variable to a new CRS")
+    nc_rpj.add_argument("file", help=_HELP_NC_FILE)
+    nc_rpj.add_argument("output", help=_HELP_DST_NC)
+    nc_rpj.add_argument(
+        "--crs", required=True, help="target CRS: an EPSG code or a CRS string"
+    )
+    nc_rpj.add_argument(
+        "--method",
+        default=None,
+        help="resampling method (default: the library default)",
+    )
+    nc_rpj.add_argument(
+        "--cell-size",
+        dest="cell_size",
+        type=float,
+        default=None,
+        help="output cell size (default: derived from the reprojection)",
+    )
+    nc_rpj.add_argument("--overwrite", action="store_true", help=_HELP_OVERWRITE)
+    nc_rpj.set_defaults(func=_cmd_nc_reproject)
+
+    nc_rsm = ncsub.add_parser(
+        "resample", help="resample every variable to a new cell size"
+    )
+    nc_rsm.add_argument("file", help=_HELP_NC_FILE)
+    nc_rsm.add_argument("output", help=_HELP_DST_NC)
+    nc_rsm.add_argument(
+        "--cell-size",
+        dest="cell_size",
+        type=float,
+        required=True,
+        help="the new cell size",
+    )
+    nc_rsm.add_argument(
+        "--method",
+        default=None,
+        help="resampling method (default: the library default)",
+    )
+    nc_rsm.add_argument("--overwrite", action="store_true", help=_HELP_OVERWRITE)
+    nc_rsm.set_defaults(func=_cmd_nc_resample)
 
     # Power-user primitives (array/coord/dim mechanics rarely run one-shot) collect under a
     # single cross-cutting `advanced` subgroup, fed by the vars/select/calc registrars.

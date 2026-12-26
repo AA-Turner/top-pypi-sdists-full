@@ -21,13 +21,11 @@ class SamplesMixin:
         """This run's RL samples, written as this process's producer (`as_producer` for others)."""
         found = self.__dict__.get("_samples_view")
         if found is None:
-            with self._steps_lock:
-                found = self.__dict__.get("_samples_view")
-                if found is None:
-                    from .samples import RunSamples
+            from .samples import RunSamples
 
-                    producer = os.environ.get("PROBE_SAMPLES_PRODUCER") or DEFAULT_PRODUCER
-                    found = self.__dict__["_samples_view"] = RunSamples(self, producer)
+            producer = os.environ.get("PROBE_SAMPLES_PRODUCER") or DEFAULT_PRODUCER
+            # One view a run, whichever thread or signal handler asks first.
+            found = self.__dict__.setdefault("_samples_view", RunSamples(self, producer))
         return found
 
     def _check_sample_commands(self, seq: object) -> None:

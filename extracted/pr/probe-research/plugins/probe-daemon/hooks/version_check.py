@@ -619,11 +619,24 @@ def _start_context() -> str | None:
     elif state == _session_marker.STATE_DAEMON and os.environ.get(SESSION_SOURCE_ENV) == COMPACT_SOURCE:
         # Mid-session the worker is already running or it is not: say only what
         # is true NOW. A dead daemon must not be re-announced as recording.
-        status = _session_marker.daemon_status(os.environ.get(SESSION_ID_ENV) or "", state)
+        # One still starting is said to be (`is_start_told`; a warm host may hold an older marker without it).
+        sid = os.environ.get(SESSION_ID_ENV) or ""
+        status = _session_marker.daemon_status(sid, state)
+        is_start_told = getattr(_session_marker, "is_start_told", None)
         if status is not None and status[0] == _session_marker.DAEMON_LIVE:
             parts.extend((_daemon_context(), COMPACT_CONTEXT_DAEMON))
+            told = _session_marker.DAEMON_LIVE
+        elif is_start_told is not None and is_start_told(sid, status, state):
+            # Its return to live says nothing at a prompt, so the split of duties goes with it, as at a fresh start.
+            parts.extend((_daemon_context(), _session_marker.DAEMON_STARTING_NOTICE))
+            told = _session_marker.WORKER_STARTING
         else:
-            parts.append(_session_marker.daemon_degraded_notice(status[1] if status else None))
+            reason = status[1] if status else None
+            parts.append(_session_marker.daemon_degraded_notice(reason))
+            told = reason if reason == getattr(_session_marker, "DAEMON_HANDOVER", "") else _session_marker.DAEMON_DEGRADED
+        write_daemon_told = getattr(_session_marker, "write_daemon_told", None)
+        if write_daemon_told is not None:
+            write_daemon_told(sid, told)  # the next prompt's notice is for a change from THIS (`_daemon_notice`)
     elif state == _session_marker.STATE_DAEMON:
         # The swapped literal: an install that never chooses `daemon` never sees
         # it, and `COMPACT_CONTEXT` below stays byte-identical. At a fresh start
@@ -971,7 +984,8 @@ OUTBOX_REPAIR_CONTEXT = (
     "`probe --spool-dir <that outbox> outbox retry <op_id>` (if probe refuses the path, report the op instead). 3. Deterministic rejection (e.g. a note "
     "append larger than the target's remaining characters): retrying can never work and "
     "trimming loses content. Move the payload VERBATIM to an artifact on the same target, "
-    "append a short pointer note, then `probe outbox discard <op_id>` (with the "
+    "append a short pointer note, then give the researcher `probe outbox discard <op_id>` to run "
+    "themselves, as Probe refuses it to an agent (with the "
     "same `--spool-dir <that outbox>` for one in another outbox). The payload is in the "
     "op JSON under the outbox's failed/ directory (note text at body.notes_append). 4. If an "
     "op targets another researcher's project or run, report it rather than writing into their "
@@ -1690,7 +1704,7 @@ def _daemon_context() -> str:
 
 def paper_find_ready() -> "bool | None":
     """Does this machine's CLI have `probe paper find`? True when its `--help`
-    exits 0, False when click answers `No such command` (exit 2: an older CLI),
+    exits 0, False when it answers there is no such command (exit 2: an older CLI),
     None for anything else (no CLI, a timeout, a crash mid-update): a caller must
     not remember None, or one bad start would switch the hook off."""
     try:
@@ -1701,7 +1715,8 @@ def paper_find_ready() -> "bool | None":
         return None
     if out.returncode == 0:
         return True
-    if out.returncode == 2 and "No such command" in (out.stderr or "") + (out.stdout or ""):
+    said = (out.stderr or "") + (out.stdout or "")
+    if out.returncode == 2 and ("No such command" in said or "There is no probe" in said):
         return False
     return None
 

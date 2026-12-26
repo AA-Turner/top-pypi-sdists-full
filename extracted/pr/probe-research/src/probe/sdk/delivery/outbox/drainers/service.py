@@ -9,6 +9,7 @@ import os
 import threading
 import time
 
+from probe.foundation.signal_safe import SignalSafeEvent
 from probe.sdk.delivery.outbox.drainer import Drainer, DrainerKind, _with_credential
 from probe.sdk.delivery.outbox.lease import _lease_is_free
 
@@ -31,8 +32,8 @@ class ServiceDrainer(Drainer):
         super().__init__(directory, can_fork=True, credential_env=credential_env)
         self._lease = os.path.join(self.directory, ".worker.lock")
         self._waiting = os.path.join(self.directory, "waiting")
-        self._wake = threading.Event()
-        self._stop = threading.Event()
+        self._wake = SignalSafeEvent()
+        self._stop = SignalSafeEvent()
         self._asker: threading.Thread | None = None
         self._asker_pid = 0
         self._lock = threading.Lock()
@@ -76,9 +77,15 @@ class ServiceDrainer(Drainer):
         self._is_pending = True
         self._wake.set()
 
+    def _has_asker(self) -> bool:
+        return self._asker is not None and self._asker.is_alive() and self._asker_pid == os.getpid()
+
     def _start_asker(self) -> None:
-        with self._lock:
-            if self._asker is not None and self._asker.is_alive() and self._asker_pid == os.getpid():
+        # Never waited for: a signal handler that logs may have interrupted the one starting it.
+        if self._has_asker() or not self._lock.acquire(blocking=False):
+            return
+        try:
+            if self._has_asker():
                 return
             self._asker_pid = os.getpid()
             self._asker = threading.Thread(target=self._ask_loop, name="probe-outbox-ask", daemon=True)
@@ -86,6 +93,8 @@ class ServiceDrainer(Drainer):
             if not self._is_exit_armed:
                 self._is_exit_armed = True
                 atexit.register(self._ask_at_exit)
+        finally:
+            self._lock.release()
 
     def _ask_loop(self) -> None:
         from probe.foundation.service_api import handoff

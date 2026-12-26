@@ -316,7 +316,8 @@ _HOMES = {
     # probe.sdk.client.resources.history.events: the event log, forward sync included
     "EventFeed": "probe.sdk.client.resources.history.events",
     "EventsReadClient": "probe.sdk.client.resources.history.events",
-    # probe.sdk.client.resources.compute.compute: a node history shortened for a table or a tool (compute-agent-tools)
+    # probe.sdk.client.resources.compute.compute: answers put in a table's or a tool's words (compute-agent-tools)
+    "describe_idle_action": "probe.sdk.client.resources.compute.compute",
     "summarize_series": "probe.sdk.client.resources.compute.compute",
 }
 #: `from <old path> import *` takes what the old module's did.

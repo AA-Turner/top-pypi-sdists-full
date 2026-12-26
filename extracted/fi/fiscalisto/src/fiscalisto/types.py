@@ -32,7 +32,12 @@ __all__ = [
     "AnnualAdjustment",
     "AnnualAdjustmentEmployeesItem",
     "AnnualReturn",
+    "AnnualReturnAmendment",
     "AnnualReturnCaptured",
+    "AnnualReturnCapturedAmendment",
+    "AnnualReturnCapturedForeignTax",
+    "AnnualReturnCapturedForeignTaxCountriesItem",
+    "AnnualReturnCapturedForeignTaxPendingItem",
     "AnnualReturnCapturedItemsItem",
     "AnnualReturnCapturedLossesItem",
     "AnnualReturnCapturedPendingDeductionsItem",
@@ -48,8 +53,12 @@ __all__ = [
     "AnnualReturnCarryForward",
     "AnnualReturnCarryForwardLossesItem",
     "AnnualReturnCarryForwardPendingDeductionsItem",
+    "AnnualReturnForeignTax",
+    "AnnualReturnForeignTaxCountriesItem",
+    "AnnualReturnForeignTaxPendingItem",
     "AnnualReturnInterestLimit",
     "AnnualReturnItemsItem",
+    "AnnualReturnLatePayment",
     "AnnualReturnLimit78b",
     "AnnualReturnLimit78bPendingDeductionsItem",
     "AnnualReturnLosses",
@@ -57,6 +66,7 @@ __all__ = [
     "AnnualReturnNetTaxProfit",
     "AnnualReturnNewLoss",
     "AnnualReturnNextYear",
+    "AnnualReturnNextYearForeignTaxItem",
     "AnnualReturnNextYearLossesItem",
     "AnnualReturnNextYearPendingDeductionsItem",
     "AnnualReturnNextYearTaxCreditsItem",
@@ -179,6 +189,7 @@ __all__ = [
     "CancelRetentionParams",
     "CancelSalesOrderDeliveryParams",
     "CancelSalesOrderParams",
+    "CancelSatInvoiceParams",
     "CancelSatRetentionParams",
     "CancellationRequest",
     "CancellationRequestIssuedBy",
@@ -188,7 +199,19 @@ __all__ = [
     "CandidateAnswersItemFile",
     "CandidateList",
     "CarryForwardAnnualReturnParams",
+    "CarryForwardIndividualAnnualReturnParams",
     "CashFlow",
+    "CashFlowAnnualReturn",
+    "CashFlowAnnualReturnCaptured",
+    "CashFlowAnnualReturnCapturedLossesItem",
+    "CashFlowAnnualReturnCapturedMembersItem",
+    "CashFlowAnnualReturnInvestments",
+    "CashFlowAnnualReturnLinesItem",
+    "CashFlowAnnualReturnMembersItem",
+    "CashFlowAnnualReturnNewLoss",
+    "CashFlowAnnualReturnPrimarySectorUnreceipted",
+    "CashFlowAnnualReturnPriorLossesItem",
+    "CashFlowAnnualReturnTransportUnreceipted",
     "CashFlowFinancing",
     "CashFlowFinancingLinesItem",
     "CashFlowInvesting",
@@ -268,6 +291,25 @@ __all__ = [
     "CollectionSettingsTemplatesThankYou",
     "CollectionWhatsapp",
     "CommentPurchaseOrderParams",
+    "CompanyFile",
+    "CompanyFileAdministratorsItem",
+    "CompanyFileAdministratorsItemMissingItem",
+    "CompanyFileBeneficialOwnersItem",
+    "CompanyFileBeneficialOwnersItemMissingItem",
+    "CompanyFileBeneficialOwnersItemReasonsItem",
+    "CompanyFileConfirmationsItem",
+    "CompanyFileDutiesItem",
+    "CompanyFileEntitiesItem",
+    "CompanyFileEntitiesItemMissingItem",
+    "CompanyFileFilingsItem",
+    "CompanyFileOpenChainsItem",
+    "CompanyFileShareClassesItem",
+    "CompanyFileShareholdersItem",
+    "CompanyMeeting",
+    "CompanyMeetingAgendaItem",
+    "CompanyMeetingAttendeesItem",
+    "CompanyMeetingChecksItem",
+    "CompanyMeetingList",
     "CompanyReport",
     "CompanyReportCounterpartyNoticesItem",
     "CompanyReportCustomers",
@@ -282,6 +324,8 @@ __all__ = [
     "CompanyReportSuppliersPartiesItem",
     "CompanyReportTotals",
     "CompanyReportYearsItem",
+    "CompanyRole",
+    "CompanyRoleList",
     "ComparativeStatements",
     "ComparativeStatementsBalanceSheetItem",
     "ComparativeStatementsBalanceSheetItemLinesItem",
@@ -303,6 +347,7 @@ __all__ = [
     "CompleteProductionOrderParams",
     "CompleteProductionOrderParamsOtherCostsItem",
     "ComplianceOpinion",
+    "ConfirmBeneficialOwnersParams",
     "ConnectIdseParams",
     "ConnectIdseParamsRepresentative",
     "ConsolidatedStatements",
@@ -361,11 +406,17 @@ __all__ = [
     "CreateClimateActionParams",
     "CreateClimateSurveyParams",
     "CreateClimateSurveyParamsQuestionsItem",
+    "CreateCompanyFilingParams",
+    "CreateCompanyMeetingParams",
+    "CreateCompanyMeetingParamsAgendaItem",
+    "CreateCompanyMeetingParamsPresentItem",
+    "CreateCompanyRoleParams",
     "CreateConsolidationEliminationParams",
     "CreateConsolidationEliminationParamsLinesItem",
     "CreateCostCenterParams",
     "CreateCostOfSalesParams",
     "CreateCreditNoteParams",
+    "CreateCreditNoteParamsItemsItem",
     "CreateCrmActivityParams",
     "CreateCrmActivityParamsNextTask",
     "CreateCrmOpportunityParams",
@@ -379,6 +430,10 @@ __all__ = [
     "CreateDirectPurchaseParamsLinesItem",
     "CreateDirectPurchaseParamsSeller",
     "CreateEmployeeDeductionParams",
+    "CreateEmployeeDocumentParams",
+    "CreateEmployeeDocumentTemplateParams",
+    "CreateEmployeeImportParams",
+    "CreateEmployeeImportParamsEmployeesItem",
     "CreateEmployeeParams",
     "CreateEmployeeRaiseParams",
     "CreateEntryTemplateParams",
@@ -390,8 +445,11 @@ __all__ = [
     "CreateExpenseReportParams",
     "CreateExportParams",
     "CreateExtraordinaryPayrollReceiptParams",
+    "CreateExtraordinaryPayrollReceiptParamsLoansItem",
     "CreateFixedAssetParams",
+    "CreateForeignSupplierParams",
     "CreateFxRevaluationParams",
+    "CreateGlobalInvoiceParams",
     "CreateIdseSubmissionParams",
     "CreateImssFilesParams",
     "CreateImssMovementParams",
@@ -410,11 +468,17 @@ __all__ = [
     "CreateJobFormParamsQuestionsItemRequirement",
     "CreateJobFormParamsQuestionsItemRules",
     "CreateLedgerAccountParams",
+    "CreateLegalPartyParams",
     "CreateManualEntryParams",
     "CreateManualEntryParamsLinesItem",
+    "CreateMaterialityDossierParams",
+    "CreateMaterialityEvidenceRequestParams",
     "CreateOrdersFromRequisitionsParams",
     "CreateOrdersFromRequisitionsParamsLinesItem",
     "CreateOrgChartAreaParams",
+    "CreateOwnershipLinkParams",
+    "CreatePartnerLoanParams",
+    "CreatePartnerLoanPaymentParams",
     "CreatePaymentParams",
     "CreatePaymentParamsDocumentsItem",
     "CreatePayoutParams",
@@ -432,6 +496,10 @@ __all__ = [
     "CreatePayrollBatchParamsExternalReceiptsItem",
     "CreatePayrollBatchParamsPeriod",
     "CreatePayrollBatchParamsReceiptsItem",
+    "CreatePayrollBatchParamsReceiptsItemIncidents",
+    "CreatePayrollBatchParamsReceiptsItemIncidentsBonusesItem",
+    "CreatePayrollBatchParamsReceiptsItemIncidentsDisabilityPay",
+    "CreatePayrollBatchParamsReceiptsItemIncidentsRetroactive",
     "CreatePayrollBatchParamsReceiptsItemPeriod",
     "CreatePayrollPayoutParams",
     "CreatePayrollProvisionParams",
@@ -447,11 +515,13 @@ __all__ = [
     "CreatePosKdsOrderParams",
     "CreatePosKdsOrderParamsItemsItem",
     "CreatePosLoyaltyAccountParams",
+    "CreatePosRegisterParams",
     "CreatePosReturnParams",
     "CreatePosReturnParamsItemsItem",
     "CreatePosSaleParams",
     "CreatePosSaleParamsGlobalDiscount",
     "CreatePosSaleParamsItemsItem",
+    "CreatePosSaleParamsItemsItemLocalTaxesItem",
     "CreatePosSaleParamsPaymentsItem",
     "CreatePriceListParams",
     "CreatePriceListParamsItemsItem",
@@ -544,6 +614,8 @@ __all__ = [
     "CreateReviewCycleParamsRulesRaters",
     "CreateReviewCycleParamsRulesScale",
     "CreateReviewObjectiveParams",
+    "CreateRiskCaseParams",
+    "CreateRiskPremiumParams",
     "CreateRoleParams",
     "CreateRuleParams",
     "CreateRuleParamsActionsItem",
@@ -559,6 +631,7 @@ __all__ = [
     "CreateRuleParamsFollowUpsItemActionsItemColumns",
     "CreateSalesOrderDeliveryParams",
     "CreateSalesOrderDeliveryParamsItemsItem",
+    "CreateSalesOrderDeliveryParamsItemsItemLotsItem",
     "CreateSalesOrderParams",
     "CreateSalesOrderParamsCustomer",
     "CreateSalesOrderParamsCustomerForeign",
@@ -573,6 +646,12 @@ __all__ = [
     "CreateSatReviewParams",
     "CreateSatReviewParamsNoticesItem",
     "CreateSatReviewParamsRequestsItem",
+    "CreateSettlementParams",
+    "CreateSettlementParamsOperationsItem",
+    "CreateShareMovementParams",
+    "CreateStandingJobParams",
+    "CreateStandingJobParamsBreaksItem",
+    "CreateStandingJobParamsWorkday",
     "CreateStockAdjustmentParams",
     "CreateStockAdjustmentParamsLinesItem",
     "CreateStockCountParams",
@@ -584,7 +663,14 @@ __all__ = [
     "CreateSupplierPortalRequirementParams",
     "CreateTagParams",
     "CreateTaxDeterminationParams",
+    "CreateTaxDeterminationParamsIepsByClassItem",
     "CreateTestClockParams",
+    "CreateTicketBatchParams",
+    "CreateTicketBatchParamsTicketsItem",
+    "CreateTicketBatchParamsTicketsItemBuyer",
+    "CreateTicketBatchParamsTicketsItemLinesItem",
+    "CreateTicketBatchParamsTicketsItemLinesItemLocalTaxesItem",
+    "CreateTicketBatchParamsTicketsItemLocalTaxesItem",
     "CreateTicketParams",
     "CreateTicketParamsBuyer",
     "CreateTicketParamsLinesItem",
@@ -595,6 +681,9 @@ __all__ = [
     "CreateVatRefundRequestParamsInformationRequestsItem",
     "CreateWarehouseParams",
     "CreateWebhookEndpointParams",
+    "Creditable",
+    "CreditableCreditNotesItem",
+    "CreditableItemsItem",
     "CrmActivity",
     "CrmOpportunity",
     "CrmOpportunityAccount",
@@ -620,6 +709,7 @@ __all__ = [
     "CrossChecksVatBalanceInFavor",
     "CrossChecksVatBalanceInFavorPeriodsItem",
     "Customer",
+    "CustomerAddenda",
     "CustomerCollection",
     "CustomerCreatedEvent",
     "CustomerDataRequest",
@@ -641,6 +731,7 @@ __all__ = [
     "DecidePortalSupplierParams",
     "DecideSupplierInvoiceEarlyPaymentParams",
     "DecideSupplierPriceRequestParams",
+    "DeleteCompanyFilingParams",
     "DeleteCostCenterParams",
     "DeleteCostOfSalesParams",
     "DeleteFxRevaluationParams",
@@ -652,6 +743,7 @@ __all__ = [
     "DeleteRoleParams",
     "DeleteTaxDeterminationParams",
     "Deleted",
+    "DeletedSettlement",
     "DeletedSupplierProduct",
     "DeliverTrainingCertificatesParams",
     "DepreciationReconciliation",
@@ -660,14 +752,29 @@ __all__ = [
     "DiotLinesItem",
     "DiotLinesItemPaid",
     "DiotLinesItemReturns",
+    "DisableSettlementConnectionParams",
     "DismissPendingItemParams",
     "DisposeFixedAssetParams",
+    "DistributePtuParams",
+    "DistributePtuParamsEmployeesItem",
+    "DownloadCompanyFileParams",
     "DuplicateInvoiceParams",
     "ElectronicAccountingReceipts",
     "ElectronicAccountingReceiptsReceiptsItem",
     "Employee",
+    "EmployeeContractData",
+    "EmployeeContractDataBeneficiariesItem",
     "EmployeeDeduction",
     "EmployeeDeductionList",
+    "EmployeeDocument",
+    "EmployeeDocumentList",
+    "EmployeeDocumentSignersItem",
+    "EmployeeDocumentTemplate",
+    "EmployeeDocumentTemplateList",
+    "EmployeeExitSteps",
+    "EmployeeExitStepsStepsItem",
+    "EmployeeImport",
+    "EmployeeImportEmployeesItem",
     "EmployeeList",
     "EmployeeNoticeSettings",
     "EmployeePortal",
@@ -675,6 +782,8 @@ __all__ = [
     "EmployeePortalSignedReceiptsItem",
     "EmployeeRaise",
     "EmployeeRaiseEmployeesItem",
+    "EmployeeRequiredFiles",
+    "EmployeeRequiredFilesEmployeesItem",
     "EmployeeTraining",
     "EmployeeTrainingCoursesItem",
     "EmployeeVacations",
@@ -682,6 +791,7 @@ __all__ = [
     "EmployeeVacationsOpening",
     "EmployeeVacationsTakenItem",
     "EmployeeVacationsYearsItem",
+    "EnableSettlementConnectionParams",
     "EntryTemplate",
     "EntryTemplateLines",
     "EntryTemplateLinesItem",
@@ -731,6 +841,8 @@ __all__ = [
     "ExtraordinaryPayrollReceiptPreviewDeductionsItem",
     "ExtraordinaryPayrollReceiptPreviewIsr",
     "ExtraordinaryPayrollReceiptPreviewLinesItem",
+    "ExtraordinaryPayrollReceiptPreviewLoans",
+    "ExtraordinaryPayrollReceiptPreviewLoansDataItem",
     "ExtraordinaryPayrollReceiptPreviewOtherPaymentsItem",
     "ExtraordinaryPayrollReceiptPreviewOtherPaymentsItemBalanceCompensation",
     "ExtraordinaryPayrollReceiptPreviewPerceptionsItem",
@@ -739,6 +851,7 @@ __all__ = [
     "ExtraordinaryPayrollReceiptPreviewPeriod",
     "ExtraordinaryPayrollReceiptPreviewSeparation",
     "ExtraordinaryPayrollReceiptPreviewTotals",
+    "ExtraordinaryPayrollReceiptPreviewWarningsItem",
     "FillPayrollVacancyParams",
     "FinancialRatios",
     "FinancialRatiosInputs",
@@ -769,6 +882,15 @@ __all__ = [
     "FixedAsset",
     "FixedAssetDisposal",
     "FixedAssetList",
+    "ForeignOperation",
+    "ForeignOperationGoods",
+    "ForeignOperationList",
+    "ForeignOperationOriginalAmounts",
+    "ForeignOperationOriginalAmountsGoods",
+    "ForeignOperationOriginalAmountsServices",
+    "ForeignOperationServices",
+    "ForeignSupplier",
+    "ForeignSupplierList",
     "FxRevaluation",
     "FxRevaluationBankAccountsItem",
     "FxRevaluationCurrenciesItem",
@@ -784,14 +906,18 @@ __all__ = [
     "GetAttendanceParams",
     "GetAttendanceSettingsParams",
     "GetAutomaticEntryParams",
+    "GetBeneficialOwnersPdfParams",
     "GetBooksExportParams",
     "GetBudgetParams",
+    "GetCashFlowAnnualReturnParams",
     "GetCashFlowParams",
     "GetCashForecastParams",
     "GetClimateParams",
     "GetClosedPeriodChangesParams",
     "GetClosedPeriodParams",
     "GetCollectionSettingsParams",
+    "GetCompanyFileParams",
+    "GetCompanyMeetingDocumentParams",
     "GetCompanyReportParams",
     "GetComparativeStatementsParams",
     "GetConsolidatedStatementsParams",
@@ -806,6 +932,7 @@ __all__ = [
     "GetElectronicAccountingReceiptsParams",
     "GetEmployeeNoticeSettingsParams",
     "GetEmployeePayStatementParams",
+    "GetEmployeeRequiredFilesParams",
     "GetEmployeeVacationCertificateParams",
     "GetEmployeeVacationsParams",
     "GetEquityChangesParams",
@@ -817,14 +944,17 @@ __all__ = [
     "GetHiringParams",
     "GetIepsCustomersFileParams",
     "GetIepsCustomersParams",
+    "GetIncomeTaxSettingsParams",
     "GetIndividualAnnualReturnParams",
     "GetInflationAdjustmentParams",
     "GetInventoryReportParams",
     "GetInventorySettingsParams",
     "GetInvoiceCancellationReceiptParams",
+    "GetInvoiceCreditableParams",
     "GetInvoiceParams",
     "GetInvoicePdfParams",
     "GetInvoiceXmlParams",
+    "GetLegalReserveParams",
     "GetNonprofitAnnualReturnParams",
     "GetOnlinePaymentSettingsParams",
     "GetOpeningBalancesParams",
@@ -846,11 +976,14 @@ __all__ = [
     "GetRetentionParams",
     "GetRetentionPdfParams",
     "GetRetentionXmlParams",
+    "GetRiskPremiumFiguresParams",
     "GetSatAnnualPreloadParams",
     "GetSatCatalogParams",
     "GetSatDeclarationCalendarParams",
     "GetSatRiskCheckParams",
     "GetScheduleSettingsParams",
+    "GetSettlementWithholdingsParams",
+    "GetShareRegistryPdfParams",
     "GetSupplierPortalSettingsParams",
     "GetTaxDeadlinesParams",
     "GetTaxDeterminationParams",
@@ -860,6 +993,8 @@ __all__ = [
     "GetTrialBalanceParams",
     "GetVariableSalaryParams",
     "GetVatRefundParams",
+    "GlobalInvoice",
+    "GlobalInvoiceList",
     "HireCandidateParams",
     "Hiring",
     "HiringVacanciesItem",
@@ -893,6 +1028,8 @@ __all__ = [
     "IepsCustomers",
     "IepsCustomersQuartersItem",
     "IepsCustomersQuartersItemCustomersItem",
+    "ImportLedgerAccountsParams",
+    "ImportLedgerAccountsParamsAccountsItem",
     "ImportManualEntriesParams",
     "ImportManualEntriesParamsEntriesItem",
     "ImportManualEntriesParamsEntriesItemLinesItem",
@@ -906,12 +1043,28 @@ __all__ = [
     "ImssMovementIdseSubmission",
     "ImssMovementImssRejection",
     "ImssMovementList",
+    "IncomeTaxSettings",
+    "IncomeTaxSettingsRental",
     "IncomeUpTo4m",
     "IndividualAnnualReturn",
+    "IndividualAnnualReturnAmendedReturn",
+    "IndividualAnnualReturnAssetSaleCalculationsItem",
+    "IndividualAnnualReturnAssetSaleCalculationsItemParts",
+    "IndividualAnnualReturnAssetSaleCalculationsItemPartsConstruction",
+    "IndividualAnnualReturnAssetSaleCalculationsItemPartsLand",
+    "IndividualAnnualReturnBusinessLosses",
+    "IndividualAnnualReturnBusinessLossesNewLoss",
+    "IndividualAnnualReturnBusinessLossesNextYearItem",
+    "IndividualAnnualReturnBusinessLossesRowsItem",
     "IndividualAnnualReturnCapture",
+    "IndividualAnnualReturnCaptureAmendedReturn",
     "IndividualAnnualReturnCaptureAssetAcquisition",
     "IndividualAnnualReturnCaptureAssetSalesItem",
+    "IndividualAnnualReturnCaptureAssetSalesItemCalculation",
+    "IndividualAnnualReturnCaptureAssetSalesItemCalculationImprovementsItem",
+    "IndividualAnnualReturnCaptureAssetSalesItemCalculationLaterConstruction",
     "IndividualAnnualReturnCaptureBusinessActivity",
+    "IndividualAnnualReturnCaptureBusinessActivityPriorLossesByYearItem",
     "IndividualAnnualReturnCaptureDividends",
     "IndividualAnnualReturnCaptureForeignIncomeItem",
     "IndividualAnnualReturnCaptureInterest",
@@ -927,14 +1080,18 @@ __all__ = [
     "IndividualAnnualReturnCaptureResico",
     "IndividualAnnualReturnCaptureSalaries",
     "IndividualAnnualReturnCaptureStockExchange",
+    "IndividualAnnualReturnCarryForward",
+    "IndividualAnnualReturnCarryForwardLossesItem",
     "IndividualAnnualReturnChaptersItem",
     "IndividualAnnualReturnChaptersItemLinesItem",
     "IndividualAnnualReturnChaptersItemSourcesItem",
     "IndividualAnnualReturnCredits",
     "IndividualAnnualReturnInstallments",
+    "IndividualAnnualReturnLatePayment",
     "IndividualAnnualReturnPersonalDeductions",
     "IndividualAnnualReturnPersonalDeductionsSourcesItem",
     "IndividualAnnualReturnResico",
+    "IndividualAnnualReturnResicoLatePayment",
     "IndividualAnnualReturnResicoSourcesItem",
     "IndividualAnnualReturnSatPrefillItem",
     "IndividualAnnualReturnStockExchange",
@@ -1119,6 +1276,7 @@ __all__ = [
     "IssuerBankAccountsAccountsItem",
     "IssuerBranding",
     "IssuerCertificate",
+    "IssuerCertificateDeletedEvent",
     "IssuerDonationAuthorization",
     "IssuerEmployerRegistrationsItem",
     "IssuerList",
@@ -1133,10 +1291,17 @@ __all__ = [
     "JournalEntryLinesItem",
     "JournalEntryList",
     "LedgerAccount",
+    "LedgerAccountImport",
+    "LedgerAccountImportDataItem",
     "LedgerAccountList",
     "LedgerBankAccount",
     "LedgerBankAccountList",
+    "LegalParty",
+    "LegalPartyList",
+    "LegalReserve",
     "LinkPurchaseOrderInvoiceParams",
+    "LinkSettlementDepositParams",
+    "LinkSettlementInvoiceParams",
     "ListAdvancesParams",
     "ListApiKeysParams",
     "ListApprovalRequestsParams",
@@ -1158,6 +1323,8 @@ __all__ = [
     "ListClimateComplaintsParams",
     "ListClimateSurveysParams",
     "ListCollectionRemindersParams",
+    "ListCompanyMeetingsParams",
+    "ListCompanyRolesParams",
     "ListConsolidationEliminationsParams",
     "ListCostCentersParams",
     "ListCrmOpportunitiesParams",
@@ -1166,6 +1333,8 @@ __all__ = [
     "ListCustomerGroupsParams",
     "ListCustomersParams",
     "ListEmployeeDeductionsParams",
+    "ListEmployeeDocumentTemplatesParams",
+    "ListEmployeeDocumentsParams",
     "ListEmployeesParams",
     "ListEntryTemplatesParams",
     "ListEventsParams",
@@ -1174,6 +1343,9 @@ __all__ = [
     "ListExportsParams",
     "ListFindingsParams",
     "ListFixedAssetsParams",
+    "ListForeignOperationsParams",
+    "ListForeignSuppliersParams",
+    "ListGlobalInvoicesParams",
     "ListIdseEmisionesParams",
     "ListIdseLotesParams",
     "ListIdseSubmissionsParams",
@@ -1186,11 +1358,14 @@ __all__ = [
     "ListJournalEntriesParams",
     "ListLedgerAccountsParams",
     "ListLedgerBankAccountsParams",
+    "ListLegalPartiesParams",
     "ListManualEntriesParams",
     "ListManualEntryFilesParams",
     "ListMaterialityInvoicesParams",
     "ListMaterialitySuppliersParams",
     "ListMembersParams",
+    "ListOwnershipLinksParams",
+    "ListPartnerLoansParams",
     "ListPayableInvoicesParams",
     "ListPayeeAccountsParams",
     "ListPaymentPlanTemplatesParams",
@@ -1223,6 +1398,8 @@ __all__ = [
     "ListRetentionBatchesParams",
     "ListRetentionsParams",
     "ListReviewCyclesParams",
+    "ListRiskCasesParams",
+    "ListRiskPremiumsParams",
     "ListRolesParams",
     "ListRuleRunsParams",
     "ListRuleVersionsParams",
@@ -1239,7 +1416,13 @@ __all__ = [
     "ListSatRetentionsParams",
     "ListSatReviewsParams",
     "ListSettingChangesParams",
+    "ListSettlementConnectionsParams",
+    "ListSettlementOperationsParams",
+    "ListSettlementsParams",
+    "ListShareMovementsParams",
     "ListStampQueueParams",
+    "ListStandingJobPositionsParams",
+    "ListStandingJobsParams",
     "ListStockAdjustmentsParams",
     "ListStockCountLinesParams",
     "ListStockCountsParams",
@@ -1274,6 +1457,7 @@ __all__ = [
     "MarkSatInvoicePaidParams",
     "MarkSupplierInvoicePaidParams",
     "MatchBankTransactionParams",
+    "MaterialityEvidenceRequest",
     "MaterialityInvoice",
     "MaterialityInvoiceEvidenceItem",
     "MaterialityInvoiceList",
@@ -1313,11 +1497,17 @@ __all__ = [
     "OrgChart",
     "OrgChartAreasItem",
     "OrgChartPeopleItem",
+    "OwnershipLink",
+    "OwnershipLinkList",
     "PartnerClient",
     "PartnerClientList",
     "PartnerLedgerEntry",
     "PartnerLedgerEntryClient",
     "PartnerLedgerEntryList",
+    "PartnerLoan",
+    "PartnerLoanList",
+    "PartnerLoanPaymentsItem",
+    "PartnerLoanRequirementsItem",
     "PartnerPayout",
     "PartnerPayoutList",
     "PartnerSummary",
@@ -1336,6 +1526,10 @@ __all__ = [
     "PaymentPlanTemplate",
     "PaymentPlanTemplateList",
     "PaymentPlanTemplateStepsItem",
+    "PaymentPreview",
+    "PaymentPreviewCustomer",
+    "PaymentPreviewDocumentsItem",
+    "PaymentPreviewDocumentsItemTaxesItem",
     "Payout",
     "PayoutApprovedEvent",
     "PayoutCanceledEvent",
@@ -1457,18 +1651,28 @@ __all__ = [
     "PosSessionList",
     "PosShiftClosedEvent",
     "PostBankMovementParams",
+    "PostSettlementParams",
     "PrepaidExpense",
     "PrepaidExpenseScheduleItem",
     "PreviewApplyAdvanceParams",
     "PreviewApplyAdvanceParamsAdditionalAdvancesItem",
     "PreviewApplyAdvanceParamsRemainder",
+    "PreviewCreditNoteParams",
+    "PreviewCreditNoteParamsItemsItem",
     "PreviewExtraordinaryPayrollReceiptParams",
+    "PreviewExtraordinaryPayrollReceiptParamsLoansItem",
+    "PreviewPaymentParams",
+    "PreviewPaymentParamsDocumentsItem",
     "PreviewPayrollReceiptParams",
     "PreviewPayrollReceiptParamsIncidents",
     "PreviewPayrollReceiptParamsIncidentsBonusesItem",
     "PreviewPayrollReceiptParamsIncidentsDisabilityPay",
     "PreviewPayrollReceiptParamsIncidentsRetroactive",
     "PreviewPayrollReceiptParamsPeriod",
+    "PreviewRiskPremiumParams",
+    "PreviewStandingJobParams",
+    "PreviewStandingJobParamsBreaksItem",
+    "PreviewStandingJobParamsWorkday",
     "PriceList",
     "PriceListItemsItem",
     "PriceListList",
@@ -1486,6 +1690,8 @@ __all__ = [
     "ProductionOrderComponentsItem",
     "ProductionOrderList",
     "ProductionOrderOtherCostsItem",
+    "PtuDistribution",
+    "PtuDistributionEmployeesItem",
     "PublishPayrollVacancyParams",
     "PurchaseApprovalSteps",
     "PurchaseApprovalStepsStepsItem",
@@ -1582,6 +1788,7 @@ __all__ = [
     "RemoveSupplierProductParams",
     "RenumberAccountsParams",
     "RenumberAccountsParamsMappingItem",
+    "ReopenSatInvoiceFindingsParams",
     "ReopenSupplierInvoiceDifferencesParams",
     "ReorderSuggestion",
     "ReorderSuggestionList",
@@ -1610,8 +1817,30 @@ __all__ = [
     "ResetTestDataParams",
     "ResicoAnnualReturn",
     "ResicoAnnualReturnCaptured",
+    "ResicoAnnualReturnCapturedLossesItem",
+    "ResicoAnnualReturnCapturedTaxAccounts",
+    "ResicoAnnualReturnCapturedTaxAccountsMovementsItem",
+    "ResicoAnnualReturnCapturedTaxAccountsOpening",
+    "ResicoAnnualReturnCapturedTaxAccountsPendingDividendTaxItem",
+    "ResicoAnnualReturnGeneralRegimeInventory",
+    "ResicoAnnualReturnLatePayment",
     "ResicoAnnualReturnLinesItem",
+    "ResicoAnnualReturnNetTaxProfit",
+    "ResicoAnnualReturnNewLoss",
+    "ResicoAnnualReturnPriorLossesItem",
+    "ResicoAnnualReturnTaxAccounts",
+    "ResicoAnnualReturnTaxAccountsMovementsItem",
+    "ResicoAnnualReturnTaxAccountsMovementsItemBalances",
+    "ResicoAnnualReturnTaxAccountsNextYear",
+    "ResicoAnnualReturnTaxAccountsNextYearNegativeNetTaxProfit",
+    "ResicoAnnualReturnTaxAccountsNextYearPendingDividendTaxItem",
+    "ResicoAnnualReturnTaxAccountsOpening",
+    "ResicoAnnualReturnTaxAccountsYearEnd",
     "ResolveAttendanceRequestParams",
+    "Restock",
+    "RestockCreditNoteParams",
+    "RestockCreditNoteParamsItemsItem",
+    "RestockItemsItem",
     "Retention",
     "RetentionBatch",
     "RetentionBatchCompletedEvent",
@@ -1649,6 +1878,15 @@ __all__ = [
     "ReviewResultCommentsItem",
     "ReviewResultCompetenciesItem",
     "ReviewResultRelationsItem",
+    "ReviewSatInvoiceFindingsParams",
+    "RiskCase",
+    "RiskCaseList",
+    "RiskPremium",
+    "RiskPremiumFigures",
+    "RiskPremiumFiguresEmployerRegistrationsItem",
+    "RiskPremiumFiguresLeaveWithoutCaseItem",
+    "RiskPremiumList",
+    "RiskPremiumPreview",
     "Role",
     "RoleList",
     "RollApiKeyParams",
@@ -1678,6 +1916,7 @@ __all__ = [
     "RuleTestList",
     "RuleVersion",
     "RuleVersionList",
+    "RunSettlementConnectionParams",
     "SalesOrder",
     "SalesOrderCanceledEvent",
     "SalesOrderConfirmedEvent",
@@ -1730,6 +1969,8 @@ __all__ = [
     "SatFindingCounterpartyList",
     "SatFindingList",
     "SatInvoice",
+    "SatInvoiceCancellation",
+    "SatInvoiceFindingsItem",
     "SatInvoiceIssuedBy",
     "SatInvoiceIssuedTo",
     "SatInvoiceList",
@@ -1762,6 +2003,10 @@ __all__ = [
     "SatRiskCheck",
     "SatRiskCheckChecksItem",
     "SaveAnnualReturnParams",
+    "SaveAnnualReturnParamsAmendment",
+    "SaveAnnualReturnParamsForeignTax",
+    "SaveAnnualReturnParamsForeignTaxCountriesItem",
+    "SaveAnnualReturnParamsForeignTaxPendingItem",
     "SaveAnnualReturnParamsItemsItem",
     "SaveAnnualReturnParamsLossesItem",
     "SaveAnnualReturnParamsPendingDeductionsItem",
@@ -1777,10 +2022,21 @@ __all__ = [
     "SaveBookDepreciationRateParams",
     "SaveBudgetParams",
     "SaveBudgetParamsLinesItem",
+    "SaveCashFlowAnnualReturnParams",
+    "SaveCashFlowAnnualReturnParamsLossesItem",
+    "SaveCashFlowAnnualReturnParamsMembersItem",
+    "SaveForeignOperationParams",
+    "SaveForeignOperationParamsGoods",
+    "SaveForeignOperationParamsServices",
     "SaveIndividualAnnualReturnParams",
+    "SaveIndividualAnnualReturnParamsAmendedReturn",
     "SaveIndividualAnnualReturnParamsAssetAcquisition",
     "SaveIndividualAnnualReturnParamsAssetSalesItem",
+    "SaveIndividualAnnualReturnParamsAssetSalesItemCalculation",
+    "SaveIndividualAnnualReturnParamsAssetSalesItemCalculationImprovementsItem",
+    "SaveIndividualAnnualReturnParamsAssetSalesItemCalculationLaterConstruction",
     "SaveIndividualAnnualReturnParamsBusinessActivity",
+    "SaveIndividualAnnualReturnParamsBusinessActivityPriorLossesByYearItem",
     "SaveIndividualAnnualReturnParamsDividends",
     "SaveIndividualAnnualReturnParamsForeignIncomeItem",
     "SaveIndividualAnnualReturnParamsInterest",
@@ -1803,6 +2059,11 @@ __all__ = [
     "SavePaymentPlanTemplateParamsStepsItem",
     "SavePayrollDepartmentParams",
     "SaveResicoAnnualReturnParams",
+    "SaveResicoAnnualReturnParamsLossesItem",
+    "SaveResicoAnnualReturnParamsTaxAccounts",
+    "SaveResicoAnnualReturnParamsTaxAccountsMovementsItem",
+    "SaveResicoAnnualReturnParamsTaxAccountsOpening",
+    "SaveResicoAnnualReturnParamsTaxAccountsPendingDividendTaxItem",
     "SaveSupplierProductParams",
     "ScheduleSettings",
     "ScheduleSupplierInvoiceParams",
@@ -1810,6 +2071,7 @@ __all__ = [
     "SearchInvoicesParams",
     "SearchProductsParams",
     "SelfInvoicing",
+    "SendEmployeeDocumentParams",
     "SendInvoiceParams",
     "SendPurchaseOrderParams",
     "SendQuoteParams",
@@ -1839,7 +2101,44 @@ __all__ = [
     "SetTrainingResultsParamsResultsItem",
     "SettingChange",
     "SettingChangeList",
+    "Settlement",
+    "SettlementConnection",
+    "SettlementConnectionList",
+    "SettlementConnectionProblem",
+    "SettlementConnectionSkippedDepositsItem",
+    "SettlementDeposit",
+    "SettlementFeeInvoicesItem",
+    "SettlementImport",
+    "SettlementList",
+    "SettlementMissing",
+    "SettlementOperation",
+    "SettlementOperationList",
+    "SettlementProposedEntryItem",
+    "SettlementSaleInvoicesItem",
+    "SettlementSuggestedDepositsItem",
+    "SettlementSuggestedFeeInvoicesItem",
+    "SettlementTotals",
+    "SettlementWithholdings",
+    "SettlementWithholdingsMonthsItem",
+    "SettlementWithholdingsMonthsItemCertified",
+    "SettlementWithholdingsMonthsItemReported",
+    "ShareMovement",
+    "ShareMovementList",
     "SignEfirmaParams",
+    "StandingJob",
+    "StandingJobBreakProblemsItem",
+    "StandingJobBreaksItem",
+    "StandingJobList",
+    "StandingJobPositions",
+    "StandingJobPositionsUnreviewedItem",
+    "StandingJobPreview",
+    "StandingJobPreviewBreakProblemsItem",
+    "StandingJobPreviewBreaksItem",
+    "StandingJobPreviewObligationsItem",
+    "StandingJobPreviewWorkday",
+    "StandingJobWorkday",
+    "StartCompanyFileParams",
+    "StartCompanyFileParamsPeopleItem",
     "StartProductionOrderParams",
     "StartProductionOrderParamsComponentsItem",
     "StockAdjustment",
@@ -1898,6 +2197,7 @@ __all__ = [
     "TaxDeadlinesDeadlinesItemSatRecord",
     "TaxDeadlinesIncomeQuestionsItem",
     "TaxDetermination",
+    "TaxDeterminationIepsByClassItem",
     "TaxDiscrepancy",
     "TaxDiscrepancyMonthsItem",
     "TaxIdValidation",
@@ -1908,11 +2208,15 @@ __all__ = [
     "TaxStatusCertificateTaxSystemsItem",
     "TestClock",
     "TestClockAdvanced",
+    "TestClockAdvancedFailedItem",
     "TestClockReadyEvent",
     "TestDataReset",
     "TestRuleParams",
     "TestWebhookEndpointParams",
     "Ticket",
+    "TicketBatch",
+    "TicketBatchResultsItem",
+    "TicketBatchResultsItemError",
     "TicketBuyer",
     "TicketCustomer",
     "TicketIncludedInGlobalEvent",
@@ -1936,6 +2240,7 @@ __all__ = [
     "TrialBalance",
     "TrialBalanceAccountsItem",
     "TrialBalanceTotals",
+    "UnlinkSettlementInvoiceParams",
     "UpdateAccountParams",
     "UpdateAccountingSettingsParams",
     "UpdateAnnualAdjustmentParams",
@@ -1974,19 +2279,31 @@ __all__ = [
     "UpdateCollectionSettingsParamsTemplatesDueToday",
     "UpdateCollectionSettingsParamsTemplatesOverdue",
     "UpdateCollectionSettingsParamsTemplatesThankYou",
+    "UpdateCompanyFileParams",
+    "UpdateCompanyFileParamsShareClassesItem",
+    "UpdateCompanyMeetingParams",
+    "UpdateCompanyMeetingParamsAgendaItem",
+    "UpdateCompanyMeetingParamsPresentItem",
+    "UpdateCompanyRoleParams",
     "UpdateConsolidationEliminationParams",
     "UpdateConsolidationEliminationParamsLinesItem",
     "UpdateCostCenterParams",
     "UpdateCrmOpportunityParams",
     "UpdateCrmOpportunityParamsNextTask",
+    "UpdateCustomerAddendaParams",
     "UpdateCustomerCollectionParams",
     "UpdateCustomerGroupParams",
     "UpdateCustomerParams",
     "UpdateCustomerParamsForeign",
+    "UpdateEmployeeContractDataParams",
+    "UpdateEmployeeContractDataParamsBeneficiariesItem",
     "UpdateEmployeeDeductionParams",
+    "UpdateEmployeeDocumentParams",
+    "UpdateEmployeeDocumentTemplateParams",
     "UpdateEmployeeNoticeSettingsParams",
     "UpdateEmployeeParams",
     "UpdateEmployeePortalParams",
+    "UpdateEmployeeRequiredFilesParams",
     "UpdateEmployeeTrainingParams",
     "UpdateEmployeeVacationsParams",
     "UpdateEntryTemplateParams",
@@ -1996,8 +2313,11 @@ __all__ = [
     "UpdateExpensePolicyParams",
     "UpdateExpensePolicyParamsLimitsValue",
     "UpdateExpenseReportParams",
+    "UpdateForeignSupplierParams",
     "UpdateHiringSettingsParams",
     "UpdateImssMovementParams",
+    "UpdateIncomeTaxSettingsParams",
+    "UpdateIncomeTaxSettingsParamsRental",
     "UpdateInventorySettingsParams",
     "UpdateInvoiceNumberingParams",
     "UpdateInvoiceParams",
@@ -2088,6 +2408,7 @@ __all__ = [
     "UpdateJobFormParamsQuestionsItemRules",
     "UpdateLedgerAccountParams",
     "UpdateLedgerBankAccountParams",
+    "UpdateLegalPartyParams",
     "UpdateManualEntryParams",
     "UpdateManualEntryParamsLinesItem",
     "UpdateMemberParams",
@@ -2099,9 +2420,12 @@ __all__ = [
     "UpdateOnlinePaymentSettingsParamsRulesStripeChannels",
     "UpdateOrgChartAreaParams",
     "UpdateOrgChartPersonParams",
+    "UpdateOwnershipLinkParams",
+    "UpdatePartnerLoanParams",
     "UpdatePayrollTaxSettingsParams",
     "UpdatePayrollVacancyParams",
     "UpdatePosKdsOrderParams",
+    "UpdatePosRegisterParams",
     "UpdatePrepaidExpenseParams",
     "UpdatePriceListParams",
     "UpdatePriceListParamsItemsItem",
@@ -2145,6 +2469,7 @@ __all__ = [
     "UpdateReviewCycleParamsRulesRaters",
     "UpdateReviewCycleParamsRulesScale",
     "UpdateReviewObjectiveParams",
+    "UpdateRiskCaseParams",
     "UpdateRoleParams",
     "UpdateRuleParams",
     "UpdateRuleParamsActionsItem",
@@ -2197,12 +2522,21 @@ __all__ = [
     "UpdateSelfInvoicingParamsPortalStyleTextsSuccessTitle",
     "UpdateSelfInvoicingParamsPortalStyleTextsTitle",
     "UpdateSelfInvoicingParamsPortalStyleWays",
+    "UpdateShareMovementParams",
+    "UpdateStandingJobParams",
+    "UpdateStandingJobParamsBreaksItem",
+    "UpdateStandingJobParamsWorkday",
     "UpdateStoreConnectionParams",
     "UpdateStoreConnectionParamsSettings",
     "UpdateSupplierGroupParams",
     "UpdateSupplierPortalRequirementParams",
     "UpdateSupplierPortalSettingsParams",
     "UpdateTagParams",
+    "UpdateTicketParams",
+    "UpdateTicketParamsBuyer",
+    "UpdateTicketParamsLinesItem",
+    "UpdateTicketParamsLinesItemLocalTaxesItem",
+    "UpdateTicketParamsLocalTaxesItem",
     "UpdateTrainingCourseParams",
     "UpdateTrainingSettingsParams",
     "UpdateTrainingSettingsParamsCommissionItem",
@@ -2212,6 +2546,7 @@ __all__ = [
     "UpdateWebhookEndpointParams",
     "UploadBranchLogoParams",
     "UploadCertificateParams",
+    "UploadEmployeeDocumentParams",
     "UploadIssuerLogoParams",
     "UploadManualEntryFileParams",
     "Usage",
@@ -2246,6 +2581,7 @@ __all__ = [
     "WebhookTest",
     "WebhookTestDelivery",
     "WhatsappCollectionReminderParams",
+    "WithdrawEmployeeDocumentParams",
     "WithdrawQuoteParams",
 ]
 
@@ -3576,7 +3912,7 @@ class AttendanceSite(TypedDict):
     calculation_rules: AttendanceSiteCalculationRules
     """Las tolerancias y el redondeo que aplican ahí: los suyos, si no los de la empresa."""
     kiosk_url: str | None
-    """El enlace de su checador (tableta), o null si no tiene."""
+    """El enlace de su checador (tableta), o null si no tiene o si quien creó la llave no puede editar Nómina."""
     archived: bool
     """true si está archivado."""
 
@@ -5059,13 +5395,15 @@ class Customer(TypedDict):
     email: str | None
     """Correo del cliente (varios separados por comas), a donde van sus facturas."""
     use: str | None
-    """Uso del CFDI (UsoCFDI), clave de c_UsoCFDI. Por omisión G03, o S01 con régimen 616."""
+    """Uso del CFDI (UsoCFDI), clave de c_UsoCFDI. Por omisión G03, o S01 si el régimen del cliente no lo admite, como 605 y 616."""
     foreign: CustomerForeign | None
     """Si es extranjero: su país de residencia (ResidenciaFiscal, c_Pais) y su número de registro tributario (NumRegIdTrib), con el RFC genérico XEXX010101000."""
     ieps_taxpayer: bool
     """true si el cliente es contribuyente de IEPS: el IEPS va desglosado en vez de sumado al precio, salvo el del alcohol, tabacos y nicotina (tasas 0.5, 2, 0.32 y 1), que va en el precio siempre (LIEPS art. 19 fr. II)."""
     credit_days: int | None
     """Días de crédito que se le dan, de 0 a 365, o null para no cambiar los del cliente."""
+    credit_limit: float | None
+    """Su límite de crédito, en pesos; null: sin límite."""
     quote_valid_days: int | None
     """Días que vale una cotización nueva (1 a 366). En un cliente o grupo, null usa los de su grupo o los de la empresa (Ajustes › Horarios)."""
     payment_terms: str | None
@@ -5082,6 +5420,22 @@ class Customer(TypedDict):
     """Cuándo se creó, ISO 8601 con la hora de la Ciudad de México (-06:00)."""
     updated_at: str | None
     """Cuándo cambió por última vez, ISO 8601 (-06:00)."""
+
+
+class CustomerAddenda(TypedDict):
+    """La addenda que pide un cliente, con sus datos fijos."""
+    object: Literal["customer_addenda"]
+    """Qué tipo de objeto es («invoice», «customer»…)."""
+    livemode: bool
+    """true en producción (llaves fk_live_), false en pruebas (fk_test_). Lo de pruebas no vale ante el SAT."""
+    issuer: str
+    """El emisor."""
+    customer: str
+    """El cliente (cus_…)."""
+    type: str | None
+    """Qué addenda pide (walmart, soriana, pemex…); null: ninguna."""
+    values: dict[str, str]
+    """Sus datos fijos, como el número de proveedor."""
 
 
 class ProductLocalTaxesItem(TypedDict):
@@ -5214,6 +5568,10 @@ class Employee(TypedDict):
     """Fracción del sueldo que aportan al fondo de ahorro la empresa y el trabajador por igual (percepción 005)."""
     contract_type: str
     """Tipo de contrato (TipoContrato), c_TipoContrato. Por omisión 01, por tiempo indeterminado."""
+    contract_end_date: str | None
+    """Día en que termina un contrato con fin (contract_type 02 a 06), en formato AAAA-MM-DD; null si no tiene."""
+    manual_work: bool
+    """Si desempeña un trabajo material: su salario se paga al menos cada semana (LFT art. 88)."""
     workday_type: str
     """Tipo de jornada (TipoJornada), c_TipoJornada. Por omisión 01, diurna."""
     regime_type: str
@@ -5484,6 +5842,13 @@ class PayrollReceiptPreview(TypedDict):
     """Cómo se calculó cada línea de ISR, subsidio para el empleo e IMSS: base, tasa o renglón de la tarifa, la operación y el artículo de la ley. Son las mismas cifras del recibo, no un recálculo."""
 
 
+class ExtraordinaryPayrollReceiptPreviewWarningsItem(TypedDict):
+    code: Literal["payroll_rates_pending"]
+    """payroll_rates_pending: se paga con la tarifa del ISR o el subsidio que la ley mantiene en vigor, aún sin confirmar en el DOF para su fecha de pago."""
+    message: str
+    """Qué pasó y cómo corregirlo, para una persona."""
+
+
 class ExtraordinaryPayrollReceiptPreviewPeriod(TypedDict):
     """El periodo (FechaInicialPago, FechaFinalPago) de un recibo extraordinario es un solo día: payment_date (aguinaldo, PTU) o el último día trabajado (finiquito); payment_date es FechaPago."""
     start: str
@@ -5592,6 +5957,34 @@ class ExtraordinaryPayrollReceiptPreviewSeparation(TypedDict):
     """Ingreso no acumulable (IngresoNoAcumulable)."""
 
 
+class ExtraordinaryPayrollReceiptPreviewLoansDataItem(TypedDict):
+    deduction: str
+    """El préstamo o anticipo (edd_…)."""
+    kind: Literal["prestamo", "anticipo"]
+    """prestamo (deducción 004) o anticipo (012)."""
+    reference: str | None
+    """Su identificador de esta factura (su número de pedido), hasta 100 caracteres."""
+    balance: float | None
+    """Lo que debe antes de este finiquito; null si el préstamo no tiene total."""
+    taken: float
+    """Lo que este finiquito le descuenta (de loans)."""
+    remaining: float | None
+    """Lo que queda debiendo: sigue como saldo del descuento; no se perdona ni se cobra."""
+
+
+class ExtraordinaryPayrollReceiptPreviewLoans(TypedDict):
+    month_of_salary: float
+    """Un mes de su salario: lo más que se le puede descontar entre todos (LFT art. 110 fr. I)."""
+    available: float
+    """Lo más que este finiquito puede descontar: lo que debe, el mes de salario o el neto después de ISR y pensión alimenticia, lo que sea menor."""
+    refused_reason: str | None
+    """Por qué no se le puede descontar nada (salario mínimo o fallecimiento)."""
+    notice: str | None
+    """Aviso si el descuento pasa del 30% de lo que un mes de su salario excede del mínimo; no impide timbrar."""
+    data: list[ExtraordinaryPayrollReceiptPreviewLoansDataItem]
+    """Los objetos de esta página."""
+
+
 class ExtraordinaryPayrollReceiptPreviewIsr(TypedDict):
     """El cálculo del ISR del periodo: base, tarifa, subsidio y resultado."""
     amount: float
@@ -5642,6 +6035,8 @@ class ExtraordinaryPayrollReceiptPreview(TypedDict):
     """Mándelo en POST /v1/payroll_receipts/extraordinary para timbrar exactamente este recibo: si al timbrar se calcula otro, contesta 409 payroll_calculation_changed sin timbrar."""
     simulation: bool
     """true si se calculó con un end_date supuesto (simulación): el empleado no se dio de baja y este cálculo no se puede timbrar."""
+    warnings: list[ExtraordinaryPayrollReceiptPreviewWarningsItem]
+    """Lo que conviene saber antes de timbrarlo; no impide hacerlo. Vacío si no hay nada."""
     employee: str
     """El empleado (emp_…)."""
     kind: Literal["aguinaldo", "ptu", "finiquito"]
@@ -5660,6 +6055,8 @@ class ExtraordinaryPayrollReceiptPreview(TypedDict):
     """Otros pagos (OtroPago): subsidio para el empleo."""
     separation: ExtraordinaryPayrollReceiptPreviewSeparation | None
     """SeparacionIndemnizacion: solo en una liquidación (indemnización y prima de antigüedad)."""
+    loans: ExtraordinaryPayrollReceiptPreviewLoans | None
+    """finiquito: los préstamos y anticipos que debe el empleado; null si no debe ninguno."""
     isr: ExtraordinaryPayrollReceiptPreviewIsr
     """El cálculo del ISR del periodo: base, tarifa, subsidio y resultado."""
     totals: ExtraordinaryPayrollReceiptPreviewTotals
@@ -5848,7 +6245,7 @@ class InvoicePreview(TypedDict):
     customer: InvoicePreviewCustomer
     """Cliente (Receptor): el id de uno de su catálogo (cus_…) o sus datos en un objeto."""
     use: str | None
-    """Uso del CFDI (UsoCFDI), clave de c_UsoCFDI. Por omisión G03, o S01 con régimen 616."""
+    """Uso del CFDI (UsoCFDI), clave de c_UsoCFDI. Por omisión G03, o S01 si el régimen del cliente no lo admite, como 605 y 616."""
     payment_form: str | None
     """Forma de pago (FormaPago), clave de c_FormaPago: 01 efectivo, 03 transferencia, 04 tarjeta de crédito, 28 débito, 99 por definir… Obligatoria con PUE; con PPD es 99."""
     payment_method: str | None
@@ -5875,6 +6272,165 @@ class InvoicePreview(TypedDict):
     """Solo en POST /v1/advances/{id}/apply/preview: cuánto se aplicaría de cada anticipo."""
 
 
+class PaymentPreviewCustomer(TypedDict):
+    """Cliente (Receptor): el id de uno de su catálogo (cus_…) o sus datos en un objeto."""
+    tax_id: str
+    """RFC (Rfc), 12 caracteres una persona moral y 13 una física."""
+    legal_name: str
+    """Nombre o razón social tal como está en la constancia de situación fiscal, sin el régimen de capital (sin «S.A. de C.V.»)."""
+    tax_system: str | None
+    """Régimen fiscal (RegimenFiscal), clave de c_RegimenFiscal: 601, 612, 626… Obligatorio salvo con XEXX010101000, que lleva 616 si lo omite."""
+    zip: str | None
+    """Código postal del domicilio fiscal del cliente (DomicilioFiscalReceptor), 5 dígitos. Obligatorio salvo con XEXX010101000, que lleva el del lugar de expedición si lo omite."""
+
+
+class PaymentPreviewDocumentsItemTaxesItem(TypedDict):
+    tax: Literal["iva", "isr", "ieps"]
+    """Impuesto: isr, iva o ieps (ImpuestoRet 001, 002, 003)."""
+    withheld: bool
+    """Total retenido (MontoTotRet)."""
+    rate: float | None
+    """Tasa en por ciento (TasadeTraslado o TasadeRetencion)."""
+    base: float
+    """Base del impuesto retenido (BaseRet)."""
+    amount: float
+    """Monto retenido (MontoRet)."""
+
+
+class PaymentPreviewDocumentsItem(TypedDict):
+    uuid: str
+    """Folio fiscal que asigna el SAT (UUID del Timbre Fiscal Digital), en mayúsculas."""
+    series: str | None
+    """Serie de la factura pagada."""
+    folio: str | None
+    """Folio de la factura pagada."""
+    currency: str
+    """Moneda de la factura pagada (MonedaDR)."""
+    partiality: int
+    """Número de parcialidad (NumParcialidad)."""
+    previous_balance: float
+    """Saldo anterior de la factura (ImpSaldoAnt)."""
+    amount: float
+    """Lo que se paga de esa factura (ImpPagado), en la moneda de la factura."""
+    remaining: float
+    """Saldo insoluto después de este pago (ImpSaldoInsoluto)."""
+    equivalence: float
+    """Unidades de la moneda de la factura por una de la del pago (EquivalenciaDR); 1 si es la misma."""
+    taxes: list[PaymentPreviewDocumentsItemTaxesItem]
+    """Los impuestos de la factura que cubre este pago (ImpuestosDR). rate null: exento."""
+
+
+class PaymentPreview(TypedDict):
+    """Un complemento de pago revisado y sin timbrar: lo que se timbraría ahora con POST /v1/payments y el mismo cuerpo."""
+    object: Literal["payment_preview"]
+    """Qué tipo de objeto es («invoice», «customer»…)."""
+    livemode: bool
+    """true en producción (llaves fk_live_), false en pruebas (fk_test_). Lo de pruebas no vale ante el SAT."""
+    issuer: str
+    """El emisor (iss_…)."""
+    branch: str | None
+    """Sucursal (brn_…) desde donde se factura: su código postal va en LugarExpedicion, su dirección en el PDF y, si las tiene, sus series. Sin ella, el domicilio fiscal del emisor (la Matriz)."""
+    customer: PaymentPreviewCustomer
+    """Cliente (Receptor): el id de uno de su catálogo (cus_…) o sus datos en un objeto."""
+    date: str
+    """Fecha de emisión (Fecha), hora de la Ciudad de México."""
+    payment_form: str
+    """Forma de pago (FormaPago), clave de c_FormaPago: 01 efectivo, 03 transferencia, 04 tarjeta de crédito, 28 débito, 99 por definir… Obligatoria con PUE; con PPD es 99."""
+    currency: str
+    """Moneda, clave ISO 4217 de c_Moneda (MXN, USD, EUR…). Por omisión MXN."""
+    exchange_rate: float | None
+    """Tipo de cambio a pesos (TipoCambio). Obligatorio si la moneda no es MXN; use el del DOF del día anterior."""
+    amount: float
+    """Importe."""
+    operation_number: str | None
+    """Número de operación del pago (NumOperacion), como el rastreo SPEI."""
+    replaces: str | None
+    """El UUID del complemento que sustituye, si mandó `replaces`."""
+    documents: list[PaymentPreviewDocumentsItem]
+    """Las facturas que paga (DoctoRelacionado)."""
+    warnings: list[str]
+    """Lo que conviene revisar antes de timbrar, como un tipo de cambio lejos del oficial; no impide timbrar."""
+
+
+class CreditableItemsItem(TypedDict):
+    item: int
+    """El lugar del concepto en la factura: 0 es el primero."""
+    description: str
+    """Descripción del concepto (Descripcion), hasta 1,000 caracteres."""
+    quantity: float
+    """Cantidad (Cantidad). Por omisión 1."""
+    quantity_available: float
+    """Las unidades que ninguna nota ha devuelto."""
+    amount: float
+    """Su importe menos su descuento, antes de impuestos."""
+    amount_available: float
+    """Lo que le queda por acreditar, antes de impuestos. Una nota por importe se reparte entre todos los conceptos: baja lo que queda de cada tasa de IVA, no las unidades."""
+
+
+class CreditableCreditNotesItem(TypedDict):
+    id: str | None
+    """Su id (inv_…), o null si se timbró fuera de Fiscalisto."""
+    uuid: str | None
+    """Folio fiscal que asigna el SAT (UUID del Timbre Fiscal Digital), en mayúsculas."""
+    amount: float
+    """Lo que acreditó, antes de impuestos."""
+
+
+class Creditable(TypedDict):
+    """Lo que queda por acreditar de una factura y sus notas de crédito."""
+    object: Literal["creditable"]
+    """Qué tipo de objeto es («invoice», «customer»…)."""
+    livemode: bool
+    """true en producción (llaves fk_live_), false en pruebas (fk_test_). Lo de pruebas no vale ante el SAT."""
+    invoice: str
+    """La factura (inv_… o su UUID)."""
+    uuid: str
+    """Folio fiscal que asigna el SAT (UUID del Timbre Fiscal Digital), en mayúsculas."""
+    currency: str
+    """Moneda, clave ISO 4217 de c_Moneda (MXN, USD, EUR…). Por omisión MXN."""
+    subtotal: float
+    """El subtotal de la factura, antes de impuestos."""
+    amount_credited: float
+    """Lo que ya acreditaron sus notas de crédito vigentes, antes de impuestos, también las que emitió fuera de Fiscalisto."""
+    amount_available: float
+    """Lo que queda por acreditar, antes de impuestos: el máximo de `amount`."""
+    total_available: float | None
+    """Lo que queda por acreditar con impuestos: el máximo de `total`. null si no está el XML de la factura."""
+    items: list[CreditableItemsItem]
+    """Los conceptos de la factura, para `items` de la nota."""
+    credit_notes: list[CreditableCreditNotesItem]
+    """Sus notas de crédito vigentes o en proceso."""
+
+
+class RestockItemsItem(TypedDict):
+    line: int
+    """La línea, para `items` al recibirla: 0 es la primera."""
+    product: str | None
+    """El producto (prd_…)."""
+    description: str | None
+    """Descripción del concepto (Descripcion), hasta 1,000 caracteres."""
+    quantity: float
+    """Las unidades que regresa la nota. Si la nota es por importe, las que vendió la factura."""
+    quantity_received: float
+    """Las que ya entraron al almacén."""
+
+
+class Restock(TypedDict):
+    """La devolución de un cliente en Compras y gastos › Por recibir: lo que regresa una nota de crédito relacionada 03."""
+    object: Literal["restock"]
+    """Qué tipo de objeto es («invoice», «customer»…)."""
+    livemode: bool
+    """true en producción (llaves fk_live_), false en pruebas (fk_test_). Lo de pruebas no vale ante el SAT."""
+    credit_note: str
+    """La nota de crédito (inv_…)."""
+    warehouse: str | None
+    """El almacén (whs_…) al que entra si no manda otro."""
+    status: Literal["pending", "partially_received", "received", "canceled", "closed"]
+    """pending: nada ha entrado; partially_received: falta algo; received: entró todo; canceled: la nota se canceló; closed: se cerró en la app sin recibir más."""
+    items: list[RestockItemsItem]
+    """Los productos con existencias que regresan."""
+
+
 # Las facturas de un emisor en un periodo, en un ZIP o en Excel.
 Export = TypedDict(
     "Export",
@@ -5888,6 +6444,7 @@ Export = TypedDict(
         "direction": "Literal[\"issued\", \"received\"]",
         "from": "str | None",
         "to": "str | None",
+        "materiality_supplier": "str | None",
         "type": "Literal[\"I\", \"E\", \"P\", \"T\", \"N\"] | None",
         "status": "Literal[\"processing\", \"completed\", \"failed\", \"expired\"]",
         "invoice_count": "float",
@@ -6050,13 +6607,17 @@ class InvoiceBatchInvoicesItem(TypedDict):
     status: Literal["processing", "valid", "failed"]
     """processing, valid (timbrada) o failed (no se timbró; ver error)."""
     invoice: str | None
-    """La factura timbrada (inv_…)."""
+    """La factura (inv_…): la timbrada, o la que el SAT rechazó (status dice cuál)."""
     uuid: str | None
     """Folio fiscal que asigna el SAT (UUID del Timbre Fiscal Digital), en mayúsculas."""
     total: float
     """Total en la moneda del comprobante (Total)."""
     error: str | None
-    """Por qué no se timbró."""
+    """Por qué no se timbró, en español."""
+    sat_code: str | None
+    """El código con que el SAT o el PAC la rechazó (CFDI40145…); null si no la rechazaron ellos."""
+    param: str | None
+    """El dato de esa factura que hay que corregir (customer, use, items, issuer), si el código lo dice."""
     warnings: NotRequired[list[str]]
     """Solo en la respuesta de POST /v1/invoice_batches: los avisos de esta factura antes de timbrarla, los mismos que daría POST /v1/invoices. Se timbra como se mandó."""
 
@@ -6112,7 +6673,7 @@ class PayrollBatchReceiptsItem(TypedDict):
     status: Literal["processing", "valid", "failed"]
     """Estado del objeto."""
     invoice: str | None
-    """El recibo (inv_…, una factura tipo N); también el que el SAT rechazó."""
+    """El recibo (inv_…, una factura tipo N): el timbrado, el que el SAT rechazó o el que espera la respuesta del PAC. null si todavía no se manda a timbrar o no llegó a ser factura."""
     uuid: str | None
     """Folio fiscal que asigna el SAT (UUID del Timbre Fiscal Digital), en mayúsculas."""
     total: float | None
@@ -6136,7 +6697,7 @@ class PayrollBatch(TypedDict):
     calculation: Literal["fiscalisto", "external"]
     """fiscalisto: Fiscalisto calculó cada recibo (receipts); external: se timbraron los importes de su sistema (external_receipts)."""
     status: Literal["processing", "completed"]
-    """processing: timbrando. completed: ya no queda ningún recibo por timbrar."""
+    """processing: timbrando. completed: ya se intentaron todos los recibos; alguno puede seguir esperando la respuesta del PAC (processing mayor que 0)."""
     total: int
     """Cuántos recibos tiene el lote."""
     stamped: int
@@ -6144,7 +6705,7 @@ class PayrollBatch(TypedDict):
     failed: int
     """Cuántos no se timbraron (cada uno con su error)."""
     processing: int
-    """Cuántos faltan por timbrar."""
+    """Cuántos faltan: los que no se han mandado a timbrar y los que esperan la respuesta del PAC. Con el lote completed, cada uno de estos termina con su invoice.stamped o invoice.failed."""
     created_at: str | None
     """Cuándo se creó, ISO 8601 con la hora de la Ciudad de México (-06:00)."""
     completed_at: str | None
@@ -6224,6 +6785,8 @@ class PayrollBankFilePaymentsItem(TypedDict):
     """El neto a pagar: la suma de sus recibos con esa fecha de pago."""
     clabe: str
     """La CLABE a donde se paga."""
+    clabe_changed: bool
+    """true si la CLABE del empleado cambió desde su última nómina pagada: confírmela con la persona antes de subir el archivo."""
     spei: bool
     """true: a otro banco por SPEI; false: a una cuenta del mismo banco."""
     receipts: list[str]
@@ -6638,8 +7201,8 @@ class EmployeeVacations(TypedDict):
 
 
 class EmployeePortalNoticesItem(TypedDict):
-    kind: Literal["receipt", "receipt_canceled", "vacation_approved", "vacation_rejected", "sign_reminder", "survey", "review"]
-    """receipt: recibo nuevo; receipt_canceled: se canceló uno; vacation_approved / vacation_rejected: la respuesta a sus vacaciones; sign_reminder: tiene un recibo por firmar; survey: tiene una encuesta de clima laboral por contestar; review: tiene evaluaciones de desempeño por hacer."""
+    kind: Literal["receipt", "receipt_canceled", "vacation_approved", "vacation_rejected", "sign_reminder", "survey", "review", "document"]
+    """receipt: recibo nuevo; receipt_canceled: se canceló uno; vacation_approved / vacation_rejected: la respuesta a sus vacaciones; sign_reminder: tiene un recibo por firmar; survey: tiene una encuesta de clima laboral por contestar; review: tiene evaluaciones de desempeño por hacer; document: tiene un documento por firmar."""
     channel: Literal["push", "email", "off", "none", "skipped", "stale"] | None
     """Cómo le llegó: push (a su celular), email (a su correo), off (usted o el empleado apagó ese aviso), none (no tiene avisos ni correo), skipped (ya no aplicaba: lo firmó, se canceló o se lo mandamos con el recibo), stale (no salió en 7 días); null mientras está por salir (por ejemplo, de noche)."""
     created_at: str
@@ -6664,7 +7227,7 @@ class EmployeePortal(TypedDict):
     employee: str
     """El empleado (emp_…)."""
     url: str | None
-    """Su enlace personal (sin cuenta) para ver, descargar y firmar de recibido sus recibos y pedir vacaciones; null si está apagado."""
+    """Su enlace personal (sin cuenta) para ver, descargar y firmar de recibido sus recibos y pedir vacaciones; null si está apagado o si quien creó la llave no puede editar Nómina."""
     enabled_at: str | None
     """Cuándo se hizo el enlace."""
     phones: int
@@ -6697,6 +7260,8 @@ class EmployeeNoticeSettings(TypedDict):
     """Avisar cuando se abre una encuesta NOM-035 o de clima para él."""
     review: bool
     """Avisar cuando se abre un ciclo de Desempeño con evaluaciones que le toca hacer."""
+    document: bool
+    """Avisar cuando se le envía un documento para firmar."""
     sign_reminder_days: int
     """Los días después de timbrarse en que se le recuerda, una vez, firmar un recibo sin firmar; 0: nunca."""
     email_fallback: bool
@@ -6875,6 +7440,90 @@ class EmployeeRaise(TypedDict):
     """Cada empleado del aumento."""
 
 
+class EmployeeImportEmployeesItem(TypedDict):
+    index: int
+    """Su posición en employees, desde 0."""
+    tax_id: str
+    """El RFC que mandó."""
+    status: Literal["created", "updated", "skipped", "failed"]
+    """created (nuevo), updated (ya existía y se cambió), skipped (ya existía o venía repetido) o failed (no se guardó)."""
+    employee: str | None
+    """El empleado (emp_…), también el que ya existía, o null."""
+    error: str | None
+    """Por qué no se guardó, o qué parte suya no se guardó (su saldo de vacaciones)."""
+
+
+class EmployeeImport(TypedDict):
+    """Una importación de empleados: qué pasó con cada uno."""
+    object: Literal["employee_import"]
+    """Qué tipo de objeto es («invoice», «customer»…)."""
+    livemode: bool
+    """true en producción (llaves fk_live_), false en pruebas (fk_test_). Lo de pruebas no vale ante el SAT."""
+    issuer: str
+    """iss_…"""
+    created: int
+    """Cuántos empleados se dieron de alta."""
+    updated: int
+    """Cuántos ya existían y se cambiaron (update_existing)."""
+    skipped: int
+    """Cuántos se dejaron como estaban: ya existían o venían repetidos."""
+    failed: int
+    """Cuántos no se guardaron (cada uno con su error)."""
+    vacation_balances_saved: int
+    """Cuántos saldos de vacaciones se guardaron."""
+    employees: list[EmployeeImportEmployeesItem]
+    """Qué pasó con cada empleado, en el orden en que los mandó."""
+
+
+class PtuDistributionEmployeesItem(TypedDict):
+    employee: str
+    """emp_…"""
+    number: str
+    """Su número de empleado."""
+    name: str
+    """Su nombre."""
+    participates: bool
+    """false: no participa (excluded, sin días trabajados, o eventual con menos de 60 días)."""
+    days_worked: float
+    """Los días del año que se le contaron."""
+    disability_days: float
+    """Días de incapacidad de sus recibos de ese año, que siguen contados en days_worked: si fueron por enfermedad general, réstelos y mande days_worked (LFT art. 127 fr. IV)."""
+    salary: float
+    """El salario del año que se le contó."""
+    by_days: float
+    """Su parte de la mitad que va por días."""
+    by_salary: float
+    """Su parte de la mitad que va por salario."""
+    cap: float | None
+    """El tope que se le aplicó (LFT art. 127 fr. VIII), o null si no lo alcanza."""
+    ptu_amount: float
+    """Lo que le toca: el ptu_amount de su recibo extraordinario con kind ptu."""
+    confirm_contract: bool
+    """true: su contrato es por hora (07) y se contó como de planta. Si es eventual, mande temporary true."""
+
+
+class PtuDistribution(TypedDict):
+    """El reparto de la PTU de un año entre los empleados del emisor (LFT arts. 123 a 127). No guarda ni timbra nada."""
+    object: Literal["ptu_distribution"]
+    """Qué tipo de objeto es («invoice», «customer»…)."""
+    livemode: bool
+    """true en producción (llaves fk_live_), false en pruebas (fk_test_). Lo de pruebas no vale ante el SAT."""
+    issuer: str
+    """iss_…"""
+    year: int
+    """El año de las utilidades."""
+    payment_date: str
+    """El día de pago con que se calculó."""
+    amount: float
+    """La PTU a repartir que mandó."""
+    distributed: float
+    """Lo que suman las partes de los empleados."""
+    remaining: float
+    """Lo que no se reparte por los topes, más los centavos del redondeo (puede ser negativo por centavos)."""
+    employees: list[PtuDistributionEmployeesItem]
+    """Los empleados que trabajaron ese año."""
+
+
 class PayrollApprovalPeriod(TypedDict):
     """El periodo de pago de la nómina: FechaInicialPago, FechaFinalPago y FechaPago de sus recibos."""
     start: str
@@ -7001,7 +7650,7 @@ class PayrollCost(TypedDict):
     year: float
     """Año (Ejercicio)."""
     rates_loaded: bool
-    """Si las cuotas del patrón y el ISN del año se pueden calcular."""
+    """Si las cuotas del patrón y el ISN se pueden calcular en todos los meses del reporte; en los que no, van en null."""
     months: list[PayrollCostMonthsItem]
     """Cada mes con recibos, del más antiguo al más reciente."""
     totals: PayrollCostTotals
@@ -7834,7 +8483,7 @@ class ClimateSurveyResultsNom035(TypedDict):
     departments: list[ClimateSurveyResultsNom035DepartmentsItem]
     """Cada departamento con min_group respuestas o más."""
     hidden_departments: int
-    """Departamentos con menos de min_group respuestas, que no se muestran."""
+    """Departamentos que no se muestran: con menos de min_group respuestas, o los que harían deducir por resta lo que contestaron los demás."""
 
 
 class ClimateSurveyResultsClimateItem(TypedDict):
@@ -7872,13 +8521,13 @@ class ClimateSurveyResults(TypedDict):
     min_group: int
     """Cuántas respuestas hacen falta para mostrar resultados (5)."""
     hidden: bool
-    """true con menos de min_group respuestas: no se muestra nada, para que no se distinga lo que contestó cada quien."""
+    """true mientras la encuesta sigue abierta o con menos de min_group respuestas: no se muestra nada, para que no se distinga lo que contestó cada quien."""
     nom035: ClimateSurveyResultsNom035 | None
     """La calificación final, por categoría y por dominio (Guías II y III)."""
     climate: list[ClimateSurveyResultsClimateItem] | None
     """Encuesta de clima: cada pregunta."""
     traumatic: ClimateSurveyResultsTraumatic | None
-    """Guía I: cuántos dijeron «Sí» (los nombres, en traumatic_events)."""
+    """Guía I: cuántos dijeron «Sí» (los nombres, en traumatic_events); null si la encuesta no la lleva o, si quien creó la llave no puede editar Nómina, hasta que se cierra con min_group respuestas o más."""
 
 
 class ClimateSurveyInvitesItem(TypedDict):
@@ -8251,7 +8900,7 @@ class ReviewResultRelationsItem(TypedDict):
     score: float | None
     """Su promedio."""
     hidden: bool
-    """Menos respuestas que anonymous_min: no cuenta ni se muestra."""
+    """Con el ciclo abierto, falta alguno de ellos por contestar, o son menos respuestas que anonymous_min: no cuentan ni se muestran."""
 
 
 class ReviewResultCompetenciesItem(TypedDict):
@@ -9121,6 +9770,15 @@ class PartnerPayout(TypedDict):
     """Cuándo se preparó, ISO 8601."""
 
 
+class TestClockAdvancedFailedItem(TypedDict):
+    type: Literal["recurring_invoice", "global_invoice"]
+    """Tipo de comprobante (TipoDeComprobante): I ingreso, E egreso, P pago, T traslado, N nómina."""
+    id: str | None
+    """La factura recurrente (rin_…) o la factura global (glb_…), si llegó a existir."""
+    error: str
+    """Por qué no se timbró."""
+
+
 class TestClockAdvanced(TypedDict):
     """Al adelantarlo: lo que se hizo en el camino."""
     recurring_invoices: int
@@ -9129,6 +9787,8 @@ class TestClockAdvanced(TypedDict):
     """Cotizaciones que vencieron en el camino."""
     global_invoices: int
     """Facturas globales de tickets timbradas en el camino."""
+    failed: list[TestClockAdvancedFailedItem]
+    """Lo que tocaba timbrar y no se timbró, con su último error. Una factura global de un año que todavía no empieza en la hora real siempre sale aquí: el SAT no acepta ese año."""
 
 
 class TestClock(TypedDict):
@@ -9262,6 +9922,19 @@ class SatInvoiceTaxes(TypedDict):
     """Impuestos locales retenidos."""
 
 
+class SatInvoiceCancellation(TypedDict):
+    status: Literal["processing", "pending", "rejected", "expired", "failed"]
+    """processing: se está pidiendo en el portal del SAT (uno o dos minutos, o más si el portal falla); pending: el SAT la tiene y el cliente debe aceptarla; rejected: el cliente la rechazó; expired: venció el plazo sin cancelarse; failed: no se pudo pedir (error dice por qué). En las tres últimas la factura sigue vigente y puede pedirse de nuevo."""
+    motive: str | None
+    """El motivo con que se pidió en Fiscalisto, o null si se pidió en otro lado."""
+    substitution: str | None
+    """Con motivo 01, el UUID de la factura que la sustituye."""
+    error: str | None
+    """Con failed, por qué no se canceló."""
+    requested_at: str | None
+    """Cuándo se pidió."""
+
+
 class SatInvoicePaidOtherwise(TypedDict):
     without_complement: bool
     """true: una PPD pagada sin complemento, fuera de Por pagar. false: una PUE, ya pagada, con su origen del dinero."""
@@ -9284,6 +9957,13 @@ class SatInvoiceTagsItem(TypedDict):
     """Su color."""
     automatic: bool
     """true si la puso una regla (su orden de compra o Ajustes › Reglas), no una persona."""
+
+
+class SatInvoiceFindingsItem(TypedDict):
+    code: str
+    """El tipo de hallazgo (code de GET /v1/sat_findings)."""
+    reviewed_at: str | None
+    """Cuándo alguien lo marcó como revisado; null sin revisar."""
 
 
 class SatInvoice(TypedDict):
@@ -9330,6 +10010,8 @@ class SatInvoice(TypedDict):
     """Impuestos del comprobante: trasladados (iva, ieps), retenidos (iva_withheld, isr_withheld, ieps_withheld) y locales."""
     sat_status: Literal["active", "canceled"] | None
     """Su estado en el SAT cuando se revisó: active (vigente) o canceled. null si aún no se revisa."""
+    cancellation: SatInvoiceCancellation | None
+    """Solo emitidas: cómo va su cancelación. Null si nadie la ha pedido o si ya se canceló (sat_status canceled)."""
     paid_otherwise: SatInvoicePaidOtherwise | None
     """Solo recibidas, marcadas con mark_paid, en la app o por una regla: without_complement true en una PPD pagada sin complemento de pago (el SAT la sigue viendo sin pagar); false en una PUE, donde solo se anotó de dónde salió el dinero."""
     cash_confirmation: Literal["pending", "confirmed"] | None
@@ -9340,8 +10022,12 @@ class SatInvoice(TypedDict):
     """Su centro de costo (ccn_…), o null. Póngalo o cámbielo con POST /v1/sat_invoices/{id}."""
     account: str | None
     """El número de cuenta de su catálogo en que se registra su ingreso o gasto en vez de la de su categoría (en la app, en una regla de Ajustes › Reglas o con account). Null: la de su categoría."""
+    category: str | None
+    """Solo recibidas: su categoría de gasto, que da su cuenta contable (la pone la IA, una regla, su proveedor o una persona; se cambia con category). Null si aún no tiene o es emitida."""
     tags: list[SatInvoiceTagsItem]
     """Sus etiquetas, por nombre. automatic: true en las que puso una regla (la orden de compra a la que se vinculó o una regla de Ajustes › Reglas). Cámbielas con POST /v1/sat_invoices/{id}."""
+    findings: list[SatInvoiceFindingsItem]
+    """Lo que Fiscalisto encontró en ella. Se marcan con POST /v1/sat_invoices/{id}/review_findings."""
     sat_download: str | None
     """La descarga (sdl_…) que la trajo, o null."""
     downloaded_at: str | None
@@ -10557,7 +11243,7 @@ class ExpenseItem(TypedDict):
     foreign_currency: str | None
     """Su moneda (USD, EUR…), o null."""
     people: int
-    """Cuántas personas comieron (en alimentos el tope es por persona)."""
+    """Cuántas personas comieron, noches de hospedaje o días de renta de auto (el tope es por cada una)."""
     payment: Literal["tarjeta_empresa", "tarjeta_propia", "efectivo", "transferencia", "otro"] | None
     """Cómo se pagó: tarjeta_empresa, tarjeta_propia, efectivo, transferencia u otro, o null."""
     receipt: Literal["cfdi", "extranjero", "ticket", "ninguno"]
@@ -12146,14 +12832,14 @@ class CompanyReportYearsItem(TypedDict):
     """Por ciento de lo PPD ya pagado."""
     days_to_pay: float | None
     """Días promedio de la factura al pago."""
-    payroll_paid: float
-    """Nómina que timbró: lo que percibieron sus trabajadores, antes de deducciones."""
+    payroll_paid: float | None
+    """Nómina que timbró: lo que percibieron sus trabajadores, antes de deducciones. null si quien pregunta no tiene permiso de ver Nómina."""
     payroll_received: float
     """Sueldos que recibió de sus patrones (recibos de nómina a su RFC), antes de deducciones: lo que gana una persona física asalariada."""
     payroll_received_net: float
     """Lo que de verdad recibió de esos sueldos: el total de los recibos, después del ISR retenido y las deducciones."""
-    profit: float
-    """Ingresos menos gastos y nómina."""
+    profit: float | None
+    """Ingresos menos gastos y nómina. null si payroll_paid es null."""
     margin: float | None
     """Lo que queda, por ciento de ingresos."""
 
@@ -12531,6 +13217,576 @@ class SatReview(TypedDict):
     """Su último cambio."""
 
 
+class CompanyFileShareClassesItem(TypedDict):
+    name: str
+    """Su nombre; vacío si solo hay una."""
+    nominal_value: float | None
+    """Lo que vale cada acción, en pesos, o null."""
+    votes_per_share: float
+    """Votos de cada acción."""
+    variable: bool
+    """Si es de la parte variable del capital."""
+
+
+class CompanyFileShareholdersItem(TypedDict):
+    legal_party: str
+    """La persona o empresa (lgp_…)."""
+    name: str
+    """Su nombre."""
+    shares: int
+    """Cuántas acciones tiene; 0 en partes sociales."""
+    amount: float
+    """Su parte del capital, en pesos."""
+    capital_percent: float
+    """Qué parte del capital es, de 0 a 100."""
+    votes_percent: float
+    """Qué parte de los votos, como los cuenta la ley de su tipo de sociedad."""
+
+
+class CompanyFileBeneficialOwnersItemReasonsItem(TypedDict):
+    type: Literal["benefit", "decisions", "votes", "management", "trust"]
+    """benefit (obtiene el beneficio), decisions (impone decisiones), votes (más del 15% de los votos), management (dirige la administración) o trust (es parte del fideicomiso)."""
+    law: str
+    """El artículo o regla."""
+
+
+class CompanyFileBeneficialOwnersItemMissingItem(TypedDict):
+    field: str
+    """El campo de la persona (birth_date, tax_id…)."""
+    name: str
+    """Cómo se llama en la app."""
+    law: str
+    """La fracción de la regla 2.8.1.22 de la RMF que lo pide."""
+
+
+class CompanyFileBeneficialOwnersItem(TypedDict):
+    legal_party: str
+    """La persona o empresa (lgp_…)."""
+    name: str
+    """Su nombre."""
+    tax_id: str | None
+    """Su RFC, o null."""
+    reasons: list[CompanyFileBeneficialOwnersItemReasonsItem]
+    """Por qué lo es."""
+    capital_percent: float | None
+    """Qué parte del capital tiene, sumando todas sus cadenas; null si no se puede saber."""
+    votes_percent: float
+    """Qué parte de los votos controla."""
+    direct: bool
+    """Si es socio de la empresa."""
+    indirect: bool
+    """Si lo es por medio de otra empresa."""
+    chains: list[list[str]]
+    """Por medio de quién, cada cadena por nombres."""
+    missing: list[CompanyFileBeneficialOwnersItemMissingItem]
+    """Los datos que pide la regla 2.8.1.22 y todavía no tiene."""
+
+
+class CompanyFileAdministratorsItemMissingItem(TypedDict):
+    field: str
+    """El campo de la persona (birth_date, tax_id…)."""
+    name: str
+    """Cómo se llama en la app."""
+    law: str
+    """La fracción de la regla 2.8.1.22 de la RMF que lo pide."""
+
+
+class CompanyFileAdministratorsItem(TypedDict):
+    legal_party: str
+    """La persona o empresa (lgp_…)."""
+    name: str
+    """Su nombre."""
+    roles: list[Literal["administrator", "director", "secretary", "examiner", "legal_representative"]]
+    """Sus cargos."""
+    missing: list[CompanyFileAdministratorsItemMissingItem]
+    """Los datos que pide la regla 2.8.1.22 y todavía no tiene."""
+
+
+class CompanyFileEntitiesItemMissingItem(TypedDict):
+    field: str
+    """El campo de la persona (birth_date, tax_id…)."""
+    name: str
+    """Cómo se llama en la app."""
+    law: str
+    """La fracción de la regla 2.8.1.22 de la RMF que lo pide."""
+
+
+class CompanyFileEntitiesItem(TypedDict):
+    legal_party: str
+    """La persona o empresa (lgp_…)."""
+    name: str
+    """Su nombre."""
+    missing: list[CompanyFileEntitiesItemMissingItem]
+    """Los datos que pide la regla 2.8.1.22 y todavía no tiene."""
+
+
+class CompanyFileOpenChainsItem(TypedDict):
+    legal_party: str
+    """La persona o empresa (lgp_…)."""
+    name: str
+    """Su nombre."""
+    missing_percent: float
+    """De qué parte no se sabe de quién es."""
+
+
+class CompanyFileConfirmationsItem(TypedDict):
+    id: str
+    """La confirmación (ofc_…), para descargar su PDF."""
+    confirmed_on: str
+    """Cuándo se confirmó."""
+
+
+class CompanyFileDutiesItem(TypedDict):
+    key: str
+    """Su clave, para marcarlo como presentado."""
+    type: Literal["confirm_owners", "update_owners", "complete_data", "complete_chain", "partners_notice", "foreign_partners", "registry_notice", "reduction_notice", "annual_meeting", "notarize", "partner_count", "cash_notice", "overdue_loan"]
+    """Qué pendiente es."""
+    title: str
+    """Qué hay que hacer."""
+    detail: str
+    """Por qué y cómo."""
+    due_on: str | None
+    """Hasta cuándo, o null si la ley no da fecha."""
+    law: str
+    """El artículo o regla que lo pide."""
+    files: bool
+    """true si se presenta fuera de Fiscalisto y se marca con POST /v1/company_file/filings; los demás desaparecen al completar el expediente."""
+
+
+class CompanyFileFilingsItem(TypedDict):
+    key: str
+    """La clave del pendiente que se presentó."""
+    filed_on: str
+    """Cuándo se presentó."""
+    receipt: str | None
+    """El folio del acuse, o null."""
+
+
+class CompanyFile(TypedDict):
+    """El expediente de una persona moral: su sociedad, socios, beneficiarios controladores y pendientes."""
+    object: Literal["company_file"]
+    """Qué tipo de objeto es («invoice», «customer»…)."""
+    livemode: bool
+    """true en producción (llaves fk_live_), false en pruebas (fk_test_). Lo de pruebas no vale ante el SAT."""
+    issuer: str
+    """El emisor (iss_…)."""
+    name: str
+    """Su razón social."""
+    tax_id: str
+    """Su RFC."""
+    started: bool
+    """false mientras no se han capturado socios: POST /v1/company_file/start."""
+    type: Literal["sa", "sapi", "srl", "sas", "sc", "ac", "cooperative", "other"] | None
+    """Tipo de sociedad: sa, sapi, srl, sas, sc, ac, cooperative u other; mientras no lo diga, el que se lee de su razón social, o null."""
+    variable_capital: bool
+    """Si es de capital variable (de C.V.)."""
+    incorporated_on: str | None
+    """La fecha de la escritura constitutiva, o null."""
+    deed: str | None
+    """Su escritura constitutiva, o null."""
+    registry: str | None
+    """Su folio mercantil, o null."""
+    administration: Literal["sole", "board"]
+    """sole (administrador único o gerente) o board (consejo)."""
+    share_classes: list[CompanyFileShareClassesItem]
+    """Las series de acciones."""
+    share_custody: str | None
+    """Dónde se guardan los títulos, o null."""
+    notice_days: int | None
+    """Días de convocatoria que piden sus estatutos; null: los de la ley."""
+    written_resolutions: bool
+    """Si sus estatutos permiten resoluciones unánimes fuera de asamblea."""
+    procedure: str | None
+    """Cómo identifica a sus beneficiarios controladores (regla 2.8.1.21); null: el modelo de Fiscalisto."""
+    share_capital: float
+    """Capital social hoy, en pesos."""
+    shareholders: list[CompanyFileShareholdersItem]
+    """Quiénes son los socios hoy, según los movimientos de capital."""
+    beneficial_owners: list[CompanyFileBeneficialOwnersItem]
+    """Sus beneficiarios controladores hoy (CFF 32-B Quáter y regla 2.8.1.20)."""
+    administrators: list[CompanyFileAdministratorsItem]
+    """Quién la administra, cuyos datos también pide la regla 2.8.1.22."""
+    entities: list[CompanyFileEntitiesItem]
+    """Las empresas y fideicomisos de la cadena, cuyos datos pide el último párrafo de la regla."""
+    open_chains: list[CompanyFileOpenChainsItem]
+    """Empresas socias de las que falta decir quién está detrás: agréguelo con POST /v1/ownership_links."""
+    confirmed_on: str | None
+    """Cuándo se confirmaron por última vez, o null."""
+    changed_on: str | None
+    """Desde cuándo cambiaron después de confirmarlos, o null: hay 15 días naturales para actualizarlos (CFF 32-B Quinquies)."""
+    confirmations: list[CompanyFileConfirmationsItem]
+    """Las constancias que quedaron, de la más reciente a la más antigua."""
+    duties: list[CompanyFileDutiesItem]
+    """Lo que falta, con su fecha y su artículo."""
+    filings: list[CompanyFileFilingsItem]
+    """Los avisos que ya se marcaron como presentados."""
+
+
+class LegalReserve(TypedDict):
+    """La reserva legal de un ejercicio (LGSM 20)."""
+    object: Literal["legal_reserve"]
+    """Qué tipo de objeto es («invoice», «customer»…)."""
+    livemode: bool
+    """true en producción (llaves fk_live_), false en pruebas (fk_test_). Lo de pruebas no vale ante el SAT."""
+    issuer: str
+    """El emisor (iss_…)."""
+    year: int
+    """El ejercicio."""
+    has_books: bool
+    """false si no hay pólizas de ese ejercicio: todo sale en 0."""
+    profit: float
+    """La utilidad neta del ejercicio, en pesos; negativa si hubo pérdida."""
+    share_capital: float
+    """El capital social al cierre del ejercicio, en pesos."""
+    equity: float
+    """El capital contable al cierre, en pesos."""
+    reserve: float
+    """Lo que ya tiene la reserva legal, en pesos."""
+    target: float
+    """Lo que tiene que juntar: la quinta parte del capital social."""
+    set_aside: float
+    """Lo que hay que separar de la utilidad del ejercicio, en pesos."""
+    reason: Literal["not_required", "no_capital", "no_profit", "complete", "set_aside"]
+    """set_aside (hay que separar), complete (ya está completa), no_profit (no hubo utilidad), no_capital (falta el capital social) o not_required (su tipo de sociedad no la lleva)."""
+    capital_lost_percent: float | None
+    """Qué parte del capital social se han llevado las pérdidas, o null sin pólizas."""
+    blocks_dividends: bool | None
+    """Si hay que reponer o reducir el capital antes de repartir dividendos (LGSM 18), o null sin pólizas."""
+    dissolution_cause: bool | None
+    """Si ya se perdieron dos terceras partes del capital, causa de disolución (LGSM 229, fracción V), o null sin pólizas."""
+
+
+class LegalParty(TypedDict):
+    """Una persona, empresa o fideicomiso del expediente, con los datos de la regla 2.8.1.22 de la RMF."""
+    id: str
+    """Identificador del objeto, con su prefijo (iss_, inv_, ret_, cus_, prd_, emp_, bat_, brn_, whs_, stm_, adj_, evt_, whe_)."""
+    livemode: bool
+    """true en producción (llaves fk_live_), false en pruebas (fk_test_). Lo de pruebas no vale ante el SAT."""
+    object: Literal["legal_party"]
+    """Qué tipo de objeto es («invoice», «customer»…)."""
+    issuer: str
+    """El emisor (iss_…)."""
+    type: Literal["individual", "company", "trust"]
+    """individual, company o trust (fideicomiso)."""
+    name: str
+    """Nombre completo o razón social."""
+    tax_id: str | None
+    """Su RFC, o null."""
+    alias: str | None
+    """Su alias, o null."""
+    birth_date: str | None
+    """Fecha de nacimiento, o null."""
+    death_date: str | None
+    """Fecha de fallecimiento, o null."""
+    sex: Literal["female", "male", "other"] | None
+    """female, male, other o null."""
+    birth_country: str | None
+    """País de nacimiento, en clave de tres letras, o null."""
+    nationalities: list[str] | None
+    """Sus nacionalidades, en clave de tres letras, o null."""
+    curp: str | None
+    """CURP o su equivalente en otro país, o null."""
+    tax_residence_country: str | None
+    """País donde es residente para efectos fiscales, o null."""
+    id_type: str | None
+    """Qué identificación oficial es, o null."""
+    id_number: str | None
+    """El número de la identificación, o null."""
+    foreign_tax_id: str | None
+    """Su número de identificación fiscal en otro país, o null."""
+    marital_status: Literal["single", "married", "domestic_partnership", "divorced", "widowed"] | None
+    """single, married, domestic_partnership (concubinato), divorced, widowed o null."""
+    partner_name: str | None
+    """Nombre del cónyuge o concubino, o null."""
+    partner_tax_id: str | None
+    """RFC del cónyuge o concubino, o null."""
+    property_regime: Literal["community_property", "separate_property", "other"] | None
+    """community_property (sociedad conyugal), separate_property (separación de bienes), other o null."""
+    email: str | None
+    """Su correo, o null."""
+    phone: str | None
+    """Su teléfono, o null."""
+    home_address: str | None
+    """Domicilio particular, o null."""
+    tax_address: str | None
+    """Domicilio fiscal, o null."""
+    relationship: str | None
+    """Su relación con la empresa, o null."""
+    share_custody: str | None
+    """Dónde están depositadas sus acciones, o null."""
+    incorporation_country: str | None
+    """País donde se constituyó, si es una empresa, o null."""
+    representative: str | None
+    """Quién la representa, si es una empresa, o null."""
+    chain_end_reason: str | None
+    """Por qué no hay personas físicas detrás, si es una empresa, o null."""
+    created_at: str
+    """Cuándo se agregó."""
+    updated_at: str
+    """Su último cambio."""
+
+
+class ShareMovement(TypedDict):
+    """Un movimiento del capital social."""
+    id: str
+    """Identificador del objeto, con su prefijo (iss_, inv_, ret_, cus_, prd_, emp_, bat_, brn_, whs_, stm_, adj_, evt_, whe_)."""
+    livemode: bool
+    """true en producción (llaves fk_live_), false en pruebas (fk_test_). Lo de pruebas no vale ante el SAT."""
+    object: Literal["share_movement"]
+    """Qué tipo de objeto es («invoice», «customer»…)."""
+    issuer: str
+    """El emisor (iss_…)."""
+    type: Literal["incorporation", "increase", "reduction", "transfer", "payment"]
+    """incorporation, increase, reduction, transfer o payment."""
+    date: str
+    """Cuándo fue."""
+    from_party: str | None
+    """Quién transmite o reduce (lgp_…), o null."""
+    from_name: str | None
+    """Su nombre, o null."""
+    to_party: str | None
+    """Quién recibe o paga (lgp_…), o null."""
+    to_name: str | None
+    """Su nombre, o null."""
+    share_class: str
+    """La serie; vacía si solo hay una."""
+    shares: int
+    """Cuántas acciones; 0 en partes sociales."""
+    amount: float
+    """Capital social, en pesos."""
+    paid_amount: float
+    """Cuánto se había pagado en ese momento, en pesos."""
+    meeting: str | None
+    """La asamblea que lo aprobó (cmt_…), o null."""
+    note: str | None
+    """Su nota, o null."""
+    created_at: str
+    """Cuándo se registró."""
+
+
+class OwnershipLink(TypedDict):
+    """Quién está detrás de una empresa de la cadena, o quién manda sin ser socio."""
+    id: str
+    """Identificador del objeto, con su prefijo (iss_, inv_, ret_, cus_, prd_, emp_, bat_, brn_, whs_, stm_, adj_, evt_, whe_)."""
+    livemode: bool
+    """true en producción (llaves fk_live_), false en pruebas (fk_test_). Lo de pruebas no vale ante el SAT."""
+    object: Literal["ownership_link"]
+    """Qué tipo de objeto es («invoice», «customer»…)."""
+    issuer: str
+    """El emisor (iss_…)."""
+    owner: str
+    """Quién tiene la participación o el control (lgp_…)."""
+    owner_name: str | None
+    """Su nombre, o null."""
+    owned: str | None
+    """De qué empresa de la cadena (lgp_…); de la propia empresa, o null."""
+    owned_name: str | None
+    """El nombre de esa empresa, o null."""
+    capital_percent: float | None
+    """Qué parte del capital tiene, o null."""
+    votes_percent: float | None
+    """Qué parte de los votos, si es distinta de la del capital, o null."""
+    control: Literal["decisions", "management"] | None
+    """decisions (puede imponer decisiones), management (dirige la administración) o null."""
+    starts_on: str | None
+    """Desde cuándo, o null."""
+    ends_on: str | None
+    """Hasta cuándo, o null si sigue."""
+    note: str | None
+    """Su nota, o null."""
+    created_at: str
+    """Cuándo se registró."""
+
+
+class CompanyRole(TypedDict):
+    """Un cargo en la empresa, con sus fechas."""
+    id: str
+    """Identificador del objeto, con su prefijo (iss_, inv_, ret_, cus_, prd_, emp_, bat_, brn_, whs_, stm_, adj_, evt_, whe_)."""
+    livemode: bool
+    """true en producción (llaves fk_live_), false en pruebas (fk_test_). Lo de pruebas no vale ante el SAT."""
+    object: Literal["company_role"]
+    """Qué tipo de objeto es («invoice», «customer»…)."""
+    issuer: str
+    """El emisor (iss_…)."""
+    legal_party: str
+    """La persona o empresa (lgp_…)."""
+    name: str | None
+    """Su nombre, o null."""
+    role: Literal["administrator", "director", "secretary", "examiner", "legal_representative"]
+    """administrator (administrador único o gerente), director (miembro del consejo), secretary, examiner (comisario) o legal_representative."""
+    starts_on: str | None
+    """Desde cuándo, o null."""
+    ends_on: str | None
+    """Hasta cuándo, o null si sigue."""
+    created_at: str
+    """Cuándo se registró."""
+
+
+class CompanyMeetingAgendaItem(TypedDict):
+    topic: Literal["financial_statements", "results", "legal_reserve", "dividends", "administrators", "compensation", "share_capital", "bylaws", "dissolution", "share_transfer", "other"]
+    """El asunto."""
+    text: str
+    """Cómo dice el orden del día."""
+    resolution: str | None
+    """Qué se decidió, o null."""
+    in_favor_percent: float | None
+    """Votos a favor, de todos los de la sociedad, o null."""
+
+
+class CompanyMeetingAttendeesItem(TypedDict):
+    legal_party: str
+    """La persona o empresa (lgp_…)."""
+    name: str
+    """Su nombre ese día."""
+    capital_percent: float
+    """Su parte del capital ese día."""
+    votes_percent: float
+    """Su parte de los votos ese día."""
+    present: bool
+    """Si asistió."""
+    proxy: str | None
+    """Quién lo representó, o null."""
+
+
+class CompanyMeetingChecksItem(TypedDict):
+    result: Literal["ok", "review", "may_be_void"]
+    """ok, review (revíselo) o may_be_void (lo que se decida puede ser nulo)."""
+    detail: str
+    """Qué se revisó."""
+    law: str
+    """El artículo."""
+
+
+class CompanyMeeting(TypedDict):
+    """Una asamblea o resolución por escrito."""
+    id: str
+    """Identificador del objeto, con su prefijo (iss_, inv_, ret_, cus_, prd_, emp_, bat_, brn_, whs_, stm_, adj_, evt_, whe_)."""
+    livemode: bool
+    """true en producción (llaves fk_live_), false en pruebas (fk_test_). Lo de pruebas no vale ante el SAT."""
+    object: Literal["company_meeting"]
+    """Qué tipo de objeto es («invoice», «customer»…)."""
+    issuer: str
+    """El emisor (iss_…)."""
+    type: Literal["ordinary", "extraordinary", "written"]
+    """ordinary, extraordinary o written (resolución por escrito)."""
+    status: Literal["scheduled", "held", "canceled"]
+    """scheduled, held o canceled."""
+    date: str
+    """El día de la asamblea."""
+    time: str | None
+    """La hora, como 17:00, o null."""
+    place: str | None
+    """Dónde, o null."""
+    year: int | None
+    """El ejercicio cuyos resultados aprueba, o null."""
+    call: int
+    """1 en primera convocatoria, 2 en segunda."""
+    noticed_on: str | None
+    """Cuándo se publicó la convocatoria, o null."""
+    notice_by: str | None
+    """El último día para publicar la convocatoria según la ley o sus estatutos, o null."""
+    agenda: list[CompanyMeetingAgendaItem]
+    """El orden del día."""
+    attendees: list[CompanyMeetingAttendeesItem]
+    """Los socios que había ese día y si asistieron."""
+    chair: str | None
+    """Quién presidió, o null."""
+    secretary: str | None
+    """Quién fue secretario, o null."""
+    deed: str | None
+    """La escritura con que se protocolizó, o null."""
+    notes: str | None
+    """Sus notas, o null."""
+    checks: list[CompanyMeetingChecksItem]
+    """Convocatoria, quórum, votos y protocolización contra la ley."""
+    created_at: str
+    """Cuándo se registró."""
+    updated_at: str
+    """Su último cambio."""
+
+
+class PartnerLoanRequirementsItem(TypedDict):
+    met: bool
+    """Si lo cumple."""
+    detail: str
+    """Qué pide la ley."""
+    law: str
+    """El inciso."""
+
+
+class PartnerLoanPaymentsItem(TypedDict):
+    id: str
+    """El pago (plp_…)."""
+    date: str
+    """Cuándo se pagó."""
+    principal: float
+    """Cuánto fue a capital, en pesos."""
+    interest: float
+    """Cuánto fue a interés, en pesos."""
+    note: str | None
+    """Su nota, o null."""
+
+
+class PartnerLoan(TypedDict):
+    """Dinero entre la empresa y un socio: un préstamo o una aportación para futuros aumentos. Es un registro: no mueve dinero."""
+    id: str
+    """Identificador del objeto, con su prefijo (iss_, inv_, ret_, cus_, prd_, emp_, bat_, brn_, whs_, stm_, adj_, evt_, whe_)."""
+    livemode: bool
+    """true en producción (llaves fk_live_), false en pruebas (fk_test_). Lo de pruebas no vale ante el SAT."""
+    object: Literal["partner_loan"]
+    """Qué tipo de objeto es («invoice», «customer»…)."""
+    issuer: str
+    """El emisor (iss_…)."""
+    type: Literal["to_partner", "from_partner", "future_capital"]
+    """to_partner (la empresa le prestó a un socio), from_partner (un socio le prestó a la empresa) o future_capital (aportación para futuros aumentos de capital)."""
+    legal_party: str
+    """La persona o empresa (lgp_…)."""
+    name: str
+    """Su nombre."""
+    amount: float
+    """El monto, en pesos."""
+    date: str
+    """Cuándo se entregó."""
+    due_on: str | None
+    """Cuándo tiene que quedar pagado, o null."""
+    monthly_rate_percent: float
+    """Interés mensual pactado, en porcentaje."""
+    schedule: Literal["single", "monthly"]
+    """single (al final) o monthly."""
+    ordinary_course: bool
+    """Si es consecuencia normal de las operaciones de la empresa."""
+    cash: bool
+    """Si se entregó en efectivo."""
+    purpose: str | None
+    """Para qué es, o null."""
+    balance: float
+    """El capital que falta por pagar, en pesos."""
+    interest_due: float
+    """El interés ganado hasta hoy que no se ha pagado, en pesos."""
+    overdue_amount: float
+    """Lo que ya debía estar pagado y no lo está, en pesos."""
+    overdue_since: str | None
+    """Desde cuándo hay algo vencido, o null."""
+    dividend: bool
+    """Si hoy se consideraría dividendo por faltarle un requisito (LISR 140, fracción II)."""
+    requirements: list[PartnerLoanRequirementsItem]
+    """Lo que tiene que cumplir para no ser dividendo."""
+    corporate_tax: float
+    """Lo más que pagaría la empresa de ISR si fuera dividendo que no viene de CUFIN (LISR 10), en pesos."""
+    withholding_tax: float
+    """El 10% que se retendría al socio si fuera dividendo, en pesos."""
+    distributable_remainder: bool
+    """Si en una persona moral no lucrativa sería remanente distribuible (LISR 79)."""
+    cash_notice_by: str | None
+    """Hasta cuándo avisar al SAT de lo recibido en efectivo por más de $600,000 (LISR 76, fracción XVI), o null."""
+    payments: list[PartnerLoanPaymentsItem]
+    """Lo que se ha pagado."""
+    created_at: str
+    """Cuándo se registró."""
+    updated_at: str
+    """Su último cambio."""
+
+
 class SatRiskCheckChecksItem(TypedDict):
     key: str
     """Qué revisa: revisiones, buzon, cruces, omisiones, opinion, listas, efos, materialidad, depositos, discrepancia o efirma."""
@@ -12707,6 +13963,8 @@ class Ticket(TypedDict):
     """La factura (inv_…) que hizo su comprador, o null."""
     global_invoice: str | None
     """La factura global (inv_…) en que entró, o null."""
+    global_on_hold: bool
+    """true: su factura global se canceló y el ticket no entra solo en otra. Factúrelo a su cliente o genere la global de su periodo otra vez con POST /v1/global_invoices."""
     invoiced_amount: float
     """Lo que ya cubren las facturas de un ticket dividido en varias (la autofactura lo permite con `split_max`), con impuestos. 0 si no se ha dividido; un ticket `pending` con más de 0 tiene `total - invoiced_amount` por facturar con el mismo código, y un ticket `invoiced` dividido tiene `invoice` null."""
     customer: TicketCustomer | None
@@ -12719,6 +13977,80 @@ class Ticket(TypedDict):
     """Sus propios datos: hasta 50 llaves de 40 caracteres con valores de texto de hasta 500. No van al CFDI; vuelven en el objeto y en los webhooks."""
     created_at: str | None
     """Cuándo se registró."""
+
+
+class TicketBatchResultsItemError(TypedDict):
+    code: str
+    """El mismo código que contestaría POST /v1/tickets, como `ticket_folio_taken`."""
+    message: str
+    """Qué pasó y cómo corregirlo."""
+
+
+class TicketBatchResultsItem(TypedDict):
+    folio: str
+    """Folio del ticket."""
+    status: Literal["created", "existing", "failed"]
+    """`created`: se registró ahora; `existing`: la misma venta ya estaba; `failed`: no se registró, vea `error`."""
+    ticket: str | None
+    """Su ticket (tkt_…)."""
+    code: str | None
+    """El código con el que el comprador lo factura."""
+    url: str | None
+    """El enlace para que el comprador lo facture."""
+    error: TicketBatchResultsItemError | None
+    """Por qué no se registró, o null."""
+
+
+class TicketBatch(TypedDict):
+    """Lo que pasó con cada venta de la solicitud."""
+    object: Literal["ticket_batch"]
+    """Qué tipo de objeto es («invoice», «customer»…)."""
+    livemode: bool
+    """true en producción, false en pruebas."""
+    issuer: str
+    """El emisor (iss_…) que vendió."""
+    created: int
+    """Cuántas se registraron ahora."""
+    existing: int
+    """Cuántas ya estaban registradas igual."""
+    failed: int
+    """Cuántas no se registraron."""
+    results: list[TicketBatchResultsItem]
+    """Una respuesta por venta, en el orden en que las mandó."""
+
+
+class GlobalInvoice(TypedDict):
+    """Una factura global de tickets: el CFDI a público en general con las ventas de un periodo que nadie facturó."""
+    id: str
+    """Identificador del objeto, con su prefijo (iss_, inv_, ret_, cus_, prd_, emp_, bat_, brn_, whs_, stm_, adj_, evt_, whe_)."""
+    livemode: bool
+    """true en producción (llaves fk_live_), false en pruebas (fk_test_). Lo de pruebas no vale ante el SAT."""
+    object: Literal["global_invoice"]
+    """Qué tipo de objeto es («invoice», «customer»…)."""
+    issuer: str
+    """El emisor de los tickets."""
+    status: Literal["stamping", "stamped", "failed", "unknown", "canceled"]
+    """stamping (se está timbrando), stamped, failed (el SAT la rechazó: vea error; sus tickets siguen pendientes), unknown (no llegó la respuesta: reintente) o canceled."""
+    period_start: str
+    """El primer día de su periodo (AAAA-MM-DD)."""
+    period_end: str
+    """El último día de su periodo (AAAA-MM-DD)."""
+    periodicity: str
+    """c_Periodicidad: 01 diaria, 02 semanal o 04 mensual."""
+    currency: str
+    """La moneda de sus tickets (c_Moneda)."""
+    branch: str | None
+    """La sucursal de la frontera que la expide; null, la Matriz."""
+    ticket_count: int
+    """Cuántos tickets tomó."""
+    total: float
+    """Lo que suman, impuestos incluidos."""
+    invoice: str | None
+    """Su CFDI (inv_…), o null si no se timbró."""
+    error: str | None
+    """Por qué no se timbró, o null."""
+    created_at: str | None
+    """Cuándo se generó."""
 
 
 class PortalStyleWays(TypedDict):
@@ -13308,6 +14640,227 @@ class AccountingSettings(TypedDict):
     """true si cada cliente y cada proveedor tiene su subcuenta (105-01-0001…, 201-01-0001…); false si todos van a Clientes y Proveedores."""
 
 
+class IncomeTaxSettingsRental(TypedDict):
+    deduction: Literal["flat_35", "actual"] | None
+    """flat_35, actual o null si aún no la elige."""
+    quarterly: bool
+    """Paga cada trimestre."""
+    property_tax: dict[str, float]
+    """El predial pagado, por mes."""
+
+
+class IncomeTaxSettings(TypedDict):
+    """Lo que el ISR de un ejercicio necesita y los CFDI no dicen, como «Ajustes del cálculo» en Impuestos."""
+    object: Literal["income_tax_settings"]
+    """Qué tipo de objeto es («invoice», «customer»…)."""
+    livemode: bool
+    """true en producción (llaves fk_live_), false en pruebas (fk_test_). Lo de pruebas no vale ante el SAT."""
+    issuer: str
+    """El emisor."""
+    year: int
+    """El ejercicio."""
+    regime: Literal["corporation", "business_activity", "rental", "resico", "resico_corporation", "primary_sector", "transport_coordinator"] | None
+    """El régimen con que se calcula; null si aún no se sabe (no hay constancia ni se ha guardado)."""
+    profit_coefficient: float
+    """Coeficiente de utilidad (persona moral)."""
+    profit_sharing_paid: float
+    """PTU pagada en el año."""
+    tax_losses: float
+    """Pérdidas fiscales por amortizar."""
+    first_year: bool
+    """Primer ejercicio de una persona moral."""
+    payroll_exemptions_not_reduced: bool
+    """true: las prestaciones exentas no bajaron, y se deduce el 53% de ellas."""
+    payments: dict[str, float]
+    """El ISR provisional ya pagado, por mes (1 a 12)."""
+    rental: IncomeTaxSettingsRental | None
+    """Solo con regime rental; null en los demás."""
+    agricultural_only: bool
+    """RESICO persona física que vive solo de actividades del campo o la pesca."""
+    semiannual_payments: bool
+    """primary_sector: paga ISR, IVA y retenciones por semestre."""
+    audited_statements: bool
+    """Dictamina sus estados financieros ese ejercicio."""
+    border_region_percent: float | None
+    """El porcentaje de ingresos en la región fronteriza, o null sin el estímulo."""
+    deductions_limit: Literal["up_to_limit", "over_limit"] | None
+    """Si las deducciones de su última declaración anual pasaron de 96.67% de sus ingresos, o null."""
+    ieps_creditable: bool | None
+    """Si acredita el IEPS que le trasladan; null: se presume."""
+    ieps_creditable_classes: dict[str, bool]
+    """Lo mismo por clase de bien (A, beer, B, C, D, F, G, H, I, J)."""
+    machinery_activity: str | None
+    """La actividad en que usa su otra maquinaria y equipo, o null."""
+
+
+class LedgerAccountImportDataItem(TypedDict):
+    number: str
+    """El número de cuenta que mandó."""
+    status: Literal["added", "skipped"]
+    """added (se agregó) o skipped (no)."""
+    reason: str | None
+    """Por qué no se agregó; null si se agregó."""
+
+
+class LedgerAccountImport(TypedDict):
+    """El resultado de importar un catálogo."""
+    object: Literal["ledger_account_import"]
+    """Qué tipo de objeto es («invoice», «customer»…)."""
+    livemode: bool
+    """true en producción (llaves fk_live_), false en pruebas (fk_test_). Lo de pruebas no vale ante el SAT."""
+    issuer: str
+    """El emisor."""
+    added: int
+    """Cuántas cuentas se agregaron."""
+    skipped: int
+    """Cuántas no."""
+    data: list[LedgerAccountImportDataItem]
+    """Cada cuenta que mandó, en su orden."""
+
+
+class ForeignSupplier(TypedDict):
+    """Un proveedor del extranjero, sin CFDI, de los de la DIOT (tipo de tercero 05)."""
+    id: str
+    """Identificador del objeto, con su prefijo (iss_, inv_, ret_, cus_, prd_, emp_, bat_, brn_, whs_, stm_, adj_, evt_, whe_)."""
+    livemode: bool
+    """true en producción (llaves fk_live_), false en pruebas (fk_test_). Lo de pruebas no vale ante el SAT."""
+    object: Literal["foreign_supplier"]
+    """Qué tipo de objeto es («invoice», «customer»…)."""
+    issuer: str
+    """El emisor."""
+    tax_number: str
+    """Su número de identificación fiscal en su país."""
+    name: str
+    """Su nombre o razón social."""
+    country: str
+    """Su país, con la clave de tres letras de la DIOT."""
+    jurisdiction: str | None
+    """Su jurisdicción fiscal, solo con country ZZZ."""
+    operation: Literal["goods_sale", "professional_services", "import"]
+    """El tipo de operación de la DIOT: goods_sale (02), professional_services (03) o import (07)."""
+    rfc: str | None
+    """Su RFC en México, o null."""
+    digital_services: bool
+    """Plataforma de servicios digitales inscrita en el RFC: el IVA de su comprobante se acredita."""
+    account: str | None
+    """La cuenta en que se registran sus operaciones; null: Gastos sin categoría."""
+
+
+class ForeignOperationGoods(TypedDict):
+    """Bienes tangibles importados."""
+    value: float
+    """El valor, sin IVA."""
+    returns: float
+    """Devoluciones, descuentos y bonificaciones."""
+    iva: float
+    """El IVA pagado."""
+    iva_not_creditable: float
+    """La parte de ese IVA que no se acredita."""
+
+
+class ForeignOperationServices(TypedDict):
+    """Servicios e intangibles."""
+    value: float
+    """El valor, sin IVA."""
+    returns: float
+    """Devoluciones, descuentos y bonificaciones."""
+    iva: float
+    """El IVA pagado."""
+    iva_not_creditable: float
+    """La parte de ese IVA que no se acredita."""
+
+
+class ForeignOperationOriginalAmountsGoods(TypedDict):
+    """Bienes tangibles importados."""
+    value: float
+    """El valor, sin IVA."""
+    returns: float
+    """Devoluciones, descuentos y bonificaciones."""
+    iva: float
+    """El IVA pagado."""
+    iva_not_creditable: float
+    """La parte de ese IVA que no se acredita."""
+
+
+class ForeignOperationOriginalAmountsServices(TypedDict):
+    """Servicios e intangibles."""
+    value: float
+    """El valor, sin IVA."""
+    returns: float
+    """Devoluciones, descuentos y bonificaciones."""
+    iva: float
+    """El IVA pagado."""
+    iva_not_creditable: float
+    """La parte de ese IVA que no se acredita."""
+
+
+class ForeignOperationOriginalAmounts(TypedDict):
+    goods: ForeignOperationOriginalAmountsGoods
+    """Bienes tangibles importados."""
+    services: ForeignOperationOriginalAmountsServices
+    """Servicios e intangibles."""
+    exempt: float
+    """Importaciones exentas."""
+    not_subject: float
+    """Actos no objeto del IVA."""
+
+
+class ForeignOperation(TypedDict):
+    """Lo que un emisor pagó en un mes a un proveedor extranjero: entra a su DIOT, su IVA, su ISR y su contabilidad."""
+    id: str
+    """Identificador del objeto, con su prefijo (iss_, inv_, ret_, cus_, prd_, emp_, bat_, brn_, whs_, stm_, adj_, evt_, whe_)."""
+    livemode: bool
+    """true en producción (llaves fk_live_), false en pruebas (fk_test_). Lo de pruebas no vale ante el SAT."""
+    object: Literal["foreign_operation"]
+    """Qué tipo de objeto es («invoice», «customer»…)."""
+    issuer: str
+    """El emisor que la pagó y la declara."""
+    supplier: str
+    """El proveedor extranjero (fsu_…)."""
+    month: str
+    """El mes en que se pagó (AAAA-MM)."""
+    goods: ForeignOperationGoods
+    """Bienes tangibles importados."""
+    services: ForeignOperationServices
+    """Servicios e intangibles."""
+    exempt: float
+    """Importaciones exentas."""
+    not_subject: float
+    """Actos no objeto del IVA."""
+    currency: str
+    """La moneda en que se capturó. Los importes de arriba siempre son pesos."""
+    exchange_rate: float | None
+    """Pesos por unidad; null en pesos."""
+    paid_on: str | None
+    """El día en que se pagó; null en pesos."""
+    original_amounts: ForeignOperationOriginalAmounts | None
+    """Los importes en su moneda, como se capturaron; null en pesos."""
+    note: str | None
+    """Su nota, o null."""
+
+
+class MaterialityEvidenceRequest(TypedDict):
+    """Una solicitud de evidencia a un proveedor, que la contesta en su portal."""
+    id: str
+    """Identificador del objeto, con su prefijo (iss_, inv_, ret_, cus_, prd_, emp_, bat_, brn_, whs_, stm_, adj_, evt_, whe_)."""
+    livemode: bool
+    """true en producción (llaves fk_live_), false en pruebas (fk_test_). Lo de pruebas no vale ante el SAT."""
+    object: Literal["materiality_evidence_request"]
+    """Qué tipo de objeto es («invoice», «customer»…)."""
+    issuer: str
+    """El emisor que recibió las facturas."""
+    supplier_tax_id: str
+    """El RFC del proveedor."""
+    invoices: list[str]
+    """Los UUID de las facturas."""
+    kinds: list[Literal["contract", "delivery", "photo", "payment"]]
+    """Qué se le pidió: contract, delivery, photo o payment."""
+    note: str | None
+    """El mensaje al proveedor, o null."""
+    emailed: bool
+    """true: también salió por correo. false: solo está en su portal (no tiene correo registrado, o es de pruebas)."""
+
+
 class FxRevaluationCurrenciesItem(TypedDict):
     currency: str
     """Moneda, clave ISO 4217 de c_Moneda (MXN, USD, EUR…). Por omisión MXN."""
@@ -13375,6 +14928,8 @@ class FxRevaluation(TypedDict):
     """Sus cuentas de banco en otra moneda: statement_balance (el saldo del último estado de cuenta al cierre, en su moneda, o null si no hay), statement_date y book_balance (lo que sus libros traen en pesos antes de la revaluación). La diferencia contra statement_balance × el tipo de cambio de cierre va a Utilidad o Pérdida cambiaria."""
     manual_entry: str | None
     """La póliza de revaluación (mje_…) si ya se registró, o null. Es una póliza a mano de tipo adjustment con reverse_next_month."""
+    outdated: bool
+    """true si la póliza registrada ya no coincide con las facturas pendientes y los saldos de banco al cierre, por ejemplo porque después se canceló una factura. Regístrela de nuevo, o quítela si ya no queda nada que revaluar."""
 
 
 class PayrollProvisionCalculated(TypedDict):
@@ -13788,6 +15343,584 @@ class RepseReturn(TypedDict):
     """Los 3 CSV del SISUB (sujeto obligado, contratos, trabajadores) y un CSV de trabajadores del ICSOE por contrato."""
 
 
+class RiskCase(TypedDict):
+    """Un riesgo de trabajo del registro que lleva el patrón (RACERF art. 34): un accidente o una enfermedad de trabajo, su recaída o su revisión. Como Nómina › Prima de riesgo › Casos en la app."""
+    id: str
+    """El riesgo de trabajo (rsk_…)."""
+    object: Literal["risk_case"]
+    """Qué tipo de objeto es («invoice», «customer»…)."""
+    livemode: bool
+    """true en producción (llaves fk_live_), false en pruebas (fk_test_). Lo de pruebas no vale ante el SAT."""
+    issuer: str
+    """El emisor (iss_…)."""
+    employer_registration: str
+    """El registro patronal donde ocurrió."""
+    employee: str | None
+    """El empleado (emp_…), o null si no es uno de Nómina."""
+    worker_name: str
+    """El nombre de quien lo tuvo."""
+    social_security_number: str | None
+    """Su NSS."""
+    curp: str | None
+    """Su CURP."""
+    kind: Literal["accidente", "enfermedad", "trayecto"]
+    """accidente (de trabajo), enfermedad (de trabajo) o trayecto, que no cuenta para la prima (LSS art. 72)."""
+    stage: Literal["caso", "recaida", "revision"]
+    """caso (uno nuevo), recaida o revision de la incapacidad permanente; las dos últimas suman sus días o su aumento, pero no son otro caso (RACERF art. 37)."""
+    occurred_on: str
+    """Cuándo ocurrió (AAAA-MM-DD)."""
+    ended_on: str | None
+    """Cuándo terminó, o null mientras siga abierto. Cuenta en el año en que termina."""
+    subsidized_days: int
+    """Días subsidiados por incapacidad temporal."""
+    permanent_disability_percent: float
+    """Incapacidad permanente en por ciento, de 0 a 100: 15 es 15%."""
+    death: bool
+    """true si la persona falleció por este riesgo."""
+    folio: str | None
+    """El folio del IMSS."""
+    note: str | None
+    """Una nota."""
+    created_at: str | None
+    """Cuándo se creó, ISO 8601 con la hora de la Ciudad de México (-06:00)."""
+    updated_at: str | None
+    """Cuándo cambió por última vez, ISO 8601 (-06:00)."""
+
+
+class RiskPremium(TypedDict):
+    """La determinación anual de la prima de riesgo de trabajo de uno o varios registros patronales (LSS arts. 72 a 74). Fiscalisto da las cifras; usted la presenta en IDSE o SUA."""
+    id: str
+    """La determinación (rpm_…)."""
+    object: Literal["risk_premium"]
+    """Qué tipo de objeto es («invoice», «customer»…)."""
+    livemode: bool
+    """true en producción (llaves fk_live_), false en pruebas (fk_test_). Lo de pruebas no vale ante el SAT."""
+    issuer: str
+    """El emisor (iss_…)."""
+    year: int
+    """El año que se revisa."""
+    employer_registrations: list[str]
+    """Los registros patronales que se determinan juntos."""
+    method: Literal["siniestralidad", "media"]
+    """siniestralidad (la fórmula del art. 72 de la LSS) o media (la prima media de su clase)."""
+    risk_class: int | None
+    """Con media, la clase de riesgo, de 1 a 5; si no, null."""
+    accredited_safety_system: bool
+    """true si se calculó con el factor 2.2, por tener acreditado su sistema de seguridad en el trabajo."""
+    cases: int
+    """Cuántos casos nuevos del registro terminaron en el año, sin los de trayecto."""
+    subsidized_days: int
+    """Los días subsidiados con que se calcula."""
+    permanent_disability_percent: float
+    """La suma de las incapacidades permanentes con que se calcula, en por ciento: 15 es 15%."""
+    deaths: int
+    """Las defunciones con que se calcula."""
+    insured_days: float | None
+    """Los días cotizados en el año por todos los trabajadores; null con la prima media."""
+    previous_premium: float
+    """La prima que paga hasta febrero, como fracción: 0.0054355 es 0.54355%."""
+    calculated_premium: float
+    """La que da la fórmula antes de los límites del art. 74 de la LSS, como fracción."""
+    premium: float
+    """La prima nueva, como fracción: 0.0092009 es 0.92009%. Va de 0.005 a 0.15 y cambia a lo más 0.01 por año (LSS art. 74); la prima media no lleva ese límite."""
+    effective_from: str
+    """Desde cuándo rige: el 1 de marzo del año siguiente (RACERF art. 32 fr. III)."""
+    filing_required: bool
+    """true si hay que presentarla al IMSS en febrero. No se presenta si quedó igual o eligió la prima media (RACERF art. 32 fr. V y LSS art. 72)."""
+    filed_on: str | None
+    """El día en que se presentó al IMSS (AAAA-MM-DD), o null."""
+    folio: str | None
+    """El folio del acuse del IMSS."""
+    created_at: str | None
+    """Cuándo se creó, ISO 8601 con la hora de la Ciudad de México (-06:00)."""
+    updated_at: str | None
+    """Cuándo cambió por última vez, ISO 8601 (-06:00)."""
+
+
+class RiskPremiumPreview(TypedDict):
+    """La prima de riesgo de trabajo calculada, sin guardarla."""
+    object: Literal["risk_premium_preview"]
+    """Qué tipo de objeto es («invoice», «customer»…)."""
+    livemode: bool
+    """true en producción (llaves fk_live_), false en pruebas (fk_test_). Lo de pruebas no vale ante el SAT."""
+    issuer: str
+    """El emisor (iss_…)."""
+    year: int
+    """El año que se revisa."""
+    employer_registrations: list[str]
+    """Los registros patronales que se determinan juntos."""
+    method: Literal["siniestralidad", "media"]
+    """siniestralidad (la fórmula del art. 72 de la LSS) o media (la prima media de su clase)."""
+    risk_class: int | None
+    """Con media, la clase de riesgo, de 1 a 5; si no, null."""
+    accredited_safety_system: bool
+    """true si se calculó con el factor 2.2, por tener acreditado su sistema de seguridad en el trabajo."""
+    cases: int
+    """Cuántos casos nuevos del registro terminaron en el año, sin los de trayecto."""
+    subsidized_days: int
+    """Los días subsidiados con que se calcula."""
+    permanent_disability_percent: float
+    """La suma de las incapacidades permanentes con que se calcula, en por ciento: 15 es 15%."""
+    deaths: int
+    """Las defunciones con que se calcula."""
+    insured_days: float | None
+    """Los días cotizados en el año por todos los trabajadores; null con la prima media."""
+    previous_premium: float
+    """La prima que paga hasta febrero, como fracción: 0.0054355 es 0.54355%."""
+    calculated_premium: float
+    """La que da la fórmula antes de los límites del art. 74 de la LSS, como fracción."""
+    premium: float
+    """La prima nueva, como fracción: 0.0092009 es 0.92009%. Va de 0.005 a 0.15 y cambia a lo más 0.01 por año (LSS art. 74); la prima media no lleva ese límite."""
+    effective_from: str
+    """Desde cuándo rige: el 1 de marzo del año siguiente (RACERF art. 32 fr. III)."""
+    filing_required: bool
+    """true si hay que presentarla al IMSS en febrero. No se presenta si quedó igual o eligió la prima media (RACERF art. 32 fr. V y LSS art. 72)."""
+    average_workers: float | None
+    """Promedio de trabajadores expuestos, insured_days entre 365 a un decimal (CLEM-22). Con la prima media es null."""
+    limit: Literal["sube", "baja", "minima", "maxima"] | None
+    """Qué límite del art. 74 de la LSS fijó la prima: sube o baja (un punto, lo más por año), minima (0.5%) o maxima (15%). null si es la de la fórmula."""
+
+
+class RiskPremiumFiguresEmployerRegistrationsItem(TypedDict):
+    employer_registration: str
+    """El registro patronal."""
+    label: str | None
+    """Su etiqueta."""
+    cases: int
+    """Casos nuevos que terminaron en el año, sin los de trayecto."""
+    subsidized_days: int
+    """Días subsidiados de los casos que terminaron en el año."""
+    permanent_disability_percent: float
+    """Suma de sus incapacidades permanentes, en por ciento: 15 es 15%."""
+    deaths: int
+    """Defunciones."""
+    insured_days: float
+    """Días cotizados que suman los recibos de nómina timbrados del año (RACERF art. 36). Si el SUA da otra cifra, use la del SUA."""
+    months_without_receipts: list[str]
+    """Meses (AAAA-MM) en que alguien trabajó y no hay recibos timbrados: sus días faltan en insured_days."""
+    previous_premium: float | None
+    """La prima que paga hasta febrero, como fracción (0.0054355 es 0.54355%), o null si no la ha registrado."""
+    started_in_year: bool
+    """true si todos sus empleados entraron ese año: la primera revisión pide un año completo, de enero a diciembre (RACERF art. 32 fr. IV)."""
+    risk_premium: str | None
+    """La determinación ya guardada de ese año (rpm_…), o null."""
+
+
+class RiskPremiumFiguresLeaveWithoutCaseItem(TypedDict):
+    employee: str
+    """El empleado (emp_…)."""
+    name: str
+    """Su nombre."""
+    employer_registration: str | None
+    """Su registro patronal."""
+    start_date: str
+    """Primer día."""
+    end_date: str
+    """Último día."""
+    days: int
+    """Cuántos días seguidos."""
+    folio: str | None
+    """El folio del certificado de incapacidad."""
+
+
+class RiskPremiumFigures(TypedDict):
+    """Lo que hace falta para determinar la prima de riesgo de un año: los casos que terminaron en él y los días cotizados, por registro patronal."""
+    object: Literal["risk_premium_figures"]
+    """Qué tipo de objeto es («invoice», «customer»…)."""
+    livemode: bool
+    """true en producción (llaves fk_live_), false en pruebas (fk_test_). Lo de pruebas no vale ante el SAT."""
+    issuer: str
+    """El emisor (iss_…)."""
+    year: int
+    """El año que se revisa."""
+    effective_from: str
+    """Desde cuándo rige la prima de ese año: el 1 de marzo del siguiente."""
+    employer_registrations: list[RiskPremiumFiguresEmployerRegistrationsItem]
+    """Las cifras del año de cada registro patronal del emisor."""
+    leave_without_case: list[RiskPremiumFiguresLeaveWithoutCaseItem]
+    """Incapacidades por riesgo de trabajo de Asistencia que ningún caso cubre: probablemente falta registrarlo."""
+
+
+class StandingJobWorkday(TypedDict):
+    start: str
+    """La entrada (HH:MM)."""
+    end: str
+    """La salida (HH:MM)."""
+    meal_start: str | None
+    """Cuándo empieza la comida (HH:MM), o null."""
+    meal_end: str | None
+    """Cuándo termina la comida (HH:MM), o null."""
+
+
+class StandingJobBreaksItem(TypedDict):
+    start: str
+    """La hora en que se sientan (HH:MM)."""
+    minutes: int
+    """Cuántos minutos, sin el traslado."""
+
+
+StandingJobBreakProblemsItem = TypedDict(
+    "StandingJobBreakProblemsItem",
+    {
+        "kind": "Literal[\"tramo_largo\", \"descanso_corto\", \"fuera_de_jornada\", \"comida_corta\", \"sin_comida\"]",
+        "from": "str",
+        "to": "str",
+        "minutes": "int",
+        "message": "str",
+    },
+)
+
+
+class StandingJob(TypedDict):
+    """Un puesto revisado con las disposiciones de la STPS sobre el trabajo de pie, la Ley Silla (DOF 3 de diciembre de 2026). Como Nómina › Ley Silla en la app."""
+    id: str
+    """El puesto revisado (stj_…)."""
+    object: Literal["standing_job"]
+    """Qué tipo de objeto es («invoice», «customer»…)."""
+    livemode: bool
+    """true en producción (llaves fk_live_), false en pruebas (fk_test_). Lo de pruebas no vale ante el SAT."""
+    issuer: str
+    """El emisor (iss_…)."""
+    position: str
+    """El puesto."""
+    branch: str | None
+    """La sucursal (brn_…) donde se revisa aparte, o null si es para todas."""
+    employees: int
+    """Cuántos empleados activos lo tienen. En la revisión de todas las sucursales, sin los de una con su propia revisión."""
+    works_standing: bool | None
+    """Si quienes tienen el puesto trabajan de pie; null si falta contestar."""
+    can_sit: bool | None
+    """Si pueden hacer sus actividades sentados; null si falta contestar o no se pregunta."""
+    seat_at_post: bool | None
+    """Si hay espacio en su puesto para un asiento con respaldo; null si falta contestar o no se pregunta."""
+    seat_nearby: bool | None
+    """Si hay espacio cerca del puesto; null si falta contestar o no se pregunta."""
+    group: bool
+    """true si es un grupo que trabaja de pie permanentemente en un área común y descansa por turnos (quinta, fr. II b))."""
+    outcome: Literal["no_aplica", "asiento_en_puesto", "asiento_cerca", "asiento_alejado"] | None
+    """El resultado del anexo único: no_aplica (no trabajan de pie), asiento_en_puesto (sin descansos periódicos: quinta, fr. VII b)), asiento_cerca o asiento_alejado (con descansos periódicos). null si faltan respuestas."""
+    workday: StandingJobWorkday | None
+    """La jornada con que se revisan los descansos, o null."""
+    breaks: list[StandingJobBreaksItem]
+    """Los descansos, en el orden de la jornada."""
+    longest_standing_minutes: int | None
+    """Lo más que pasan de pie sin un descanso, en minutos. El máximo es 150 (quinta, fr. III). null si no lleva descansos o falta la jornada."""
+    break_problems: list[StandingJobBreakProblemsItem]
+    """Lo que no cumple de los descansos; vacío si cumplen."""
+    seat_place: str | None
+    """Dónde está el asiento."""
+    agreed_on: str | None
+    """Cuándo se acordó con las personas trabajadoras (AAAA-MM-DD), o null."""
+    informed_on: str | None
+    """Cuándo se les informaron los riesgos (AAAA-MM-DD), o null."""
+    signaled: bool
+    """true si el área de los asientos está señalizada (quinta, fr. X)."""
+    in_work_rules: bool
+    """true si ya está en el Reglamento Interior de Trabajo (quinta, fr. IV)."""
+    in_safety_diagnosis: bool
+    """true si ya está en el diagnóstico de la NOM-030-STPS-2009 (quinta, fr. IV)."""
+    missing: list[Literal["answers", "breaks", "agreed_on", "signaled", "informed_on", "in_work_rules", "in_safety_diagnosis"]]
+    """Lo que falta para cumplir, por el campo donde se anota; answers son las preguntas del anexo único. Vacío si no falta nada."""
+    note: str | None
+    """Las características del puesto."""
+    created_at: str | None
+    """Cuándo se creó, ISO 8601 con la hora de la Ciudad de México (-06:00)."""
+    updated_at: str | None
+    """Cuándo cambió por última vez, ISO 8601 (-06:00)."""
+
+
+class StandingJobPreviewWorkday(TypedDict):
+    start: str
+    """La entrada (HH:MM)."""
+    end: str
+    """La salida (HH:MM)."""
+    meal_start: str | None
+    """Cuándo empieza la comida (HH:MM), o null."""
+    meal_end: str | None
+    """Cuándo termina la comida (HH:MM), o null."""
+
+
+class StandingJobPreviewBreaksItem(TypedDict):
+    start: str
+    """La hora en que se sientan (HH:MM)."""
+    minutes: int
+    """Cuántos minutos, sin el traslado."""
+
+
+StandingJobPreviewBreakProblemsItem = TypedDict(
+    "StandingJobPreviewBreakProblemsItem",
+    {
+        "kind": "Literal[\"tramo_largo\", \"descanso_corto\", \"fuera_de_jornada\", \"comida_corta\", \"sin_comida\"]",
+        "from": "str",
+        "to": "str",
+        "minutes": "int",
+        "message": "str",
+    },
+)
+
+
+class StandingJobPreviewObligationsItem(TypedDict):
+    kind: Literal["asiento", "sin_descansos", "descansos", "rotacion", "acordar", "reglamento", "diagnostico", "senalizar", "riesgos", "informar", "atencion_medica"]
+    """Cuál es."""
+    text: str
+    """Qué hay que hacer."""
+    basis: str
+    """Su fundamento: el numeral de las disposiciones o de la LFT."""
+
+
+class StandingJobPreview(TypedDict):
+    """El resultado del anexo único de la Ley Silla y los descansos de una jornada, sin guardarlos."""
+    object: Literal["standing_job_preview"]
+    """Qué tipo de objeto es («invoice», «customer»…)."""
+    livemode: bool
+    """true en producción (llaves fk_live_), false en pruebas (fk_test_). Lo de pruebas no vale ante el SAT."""
+    issuer: str
+    """El emisor (iss_…)."""
+    works_standing: bool | None
+    """Si quienes tienen el puesto trabajan de pie; null si falta contestar."""
+    can_sit: bool | None
+    """Si pueden hacer sus actividades sentados; null si falta contestar o no se pregunta."""
+    seat_at_post: bool | None
+    """Si hay espacio en su puesto para un asiento con respaldo; null si falta contestar o no se pregunta."""
+    seat_nearby: bool | None
+    """Si hay espacio cerca del puesto; null si falta contestar o no se pregunta."""
+    group: bool
+    """true si es un grupo que trabaja de pie permanentemente en un área común y descansa por turnos (quinta, fr. II b))."""
+    outcome: Literal["no_aplica", "asiento_en_puesto", "asiento_cerca", "asiento_alejado"] | None
+    """El resultado del anexo único: no_aplica (no trabajan de pie), asiento_en_puesto (sin descansos periódicos: quinta, fr. VII b)), asiento_cerca o asiento_alejado (con descansos periódicos). null si faltan respuestas."""
+    workday: StandingJobPreviewWorkday | None
+    """La jornada con que se revisan los descansos, o null."""
+    breaks: list[StandingJobPreviewBreaksItem]
+    """Los descansos, en el orden de la jornada."""
+    longest_standing_minutes: int | None
+    """Lo más que pasan de pie sin un descanso, en minutos. El máximo es 150 (quinta, fr. III). null si no lleva descansos o falta la jornada."""
+    break_problems: list[StandingJobPreviewBreakProblemsItem]
+    """Lo que no cumple de los descansos; vacío si cumplen."""
+    next_question: Literal["works_standing", "can_sit", "seat_at_post", "seat_nearby"] | None
+    """El campo de la pregunta que sigue, o null si ya hay resultado."""
+    obligations: list[StandingJobPreviewObligationsItem]
+    """Lo que toca hacer con ese resultado."""
+
+
+class StandingJobPositionsUnreviewedItem(TypedDict):
+    position: str
+    """El puesto."""
+    employees: int
+    """Cuántos empleados activos lo tienen sin revisión."""
+
+
+class StandingJobPositions(TypedDict):
+    """Los puestos de los empleados que faltan de revisar con la Ley Silla."""
+    object: Literal["standing_job_positions"]
+    """Qué tipo de objeto es («invoice», «customer»…)."""
+    livemode: bool
+    """true en producción (llaves fk_live_), false en pruebas (fk_test_). Lo de pruebas no vale ante el SAT."""
+    issuer: str
+    """El emisor (iss_…)."""
+    in_force_from: str
+    """Desde cuándo rigen las disposiciones: 90 días después de su publicación en el DOF."""
+    reviewed: int
+    """Cuántas revisiones hay."""
+    unreviewed: list[StandingJobPositionsUnreviewedItem]
+    """Los puestos que faltan de revisar, el de más personas primero."""
+    employees_without_position: int
+    """Empleados activos sin puesto en su expediente."""
+
+
+class EmployeeDocumentSignersItem(TypedDict):
+    party: Literal["employee", "employer"]
+    """employee: el empleado. employer: la empresa."""
+    name: str | None
+    """El nombre impreso bajo su línea, o null si falta."""
+    signed_name: str | None
+    """El nombre que escribió al firmar, o null si no ha firmado."""
+    signed_at: str | None
+    """Cuándo firmó, o null si no ha firmado."""
+
+
+class EmployeeDocument(TypedDict):
+    """Un documento o archivo del expediente de un empleado. Como Nómina › Documentos en la app."""
+    id: str
+    """El documento (edo_…)."""
+    object: Literal["employee_document"]
+    """Qué tipo de objeto es («invoice», «customer»…)."""
+    livemode: bool
+    """true en producción (llaves fk_live_), false en pruebas (fk_test_). Lo de pruebas no vale ante el SAT."""
+    issuer: str
+    """El emisor (iss_…)."""
+    employee: str
+    """El empleado (emp_…)."""
+    employee_name: str
+    """El nombre del empleado."""
+    kind: Literal["contrato", "anexo", "teletrabajo", "aviso", "convenio", "rescision", "constancia", "otro", "renuncia", "identificacion", "curp", "constancia_fiscal", "nss", "domicilio", "acta", "cuenta", "infonavit", "estudios", "licencia", "medico", "alta_imss", "acuse_rescision", "convenio_ratificado", "aviso_pension", "otro_archivo"]
+    """Qué es: un documento que se firma (contrato, anexo, teletrabajo, aviso, convenio, rescision, constancia, otro, renuncia) o un archivo del expediente (identificacion, curp, domicilio…)."""
+    title: str
+    """El título."""
+    status: Literal["draft", "sent", "signed", "paper", "file", "void"]
+    """draft: borrador. sent: enviado, falta una firma. signed: firmado por todos. paper: firmado en papel. file: archivo del expediente. void: retirado."""
+    text: str | None
+    """Lo que dice, con los datos ya puestos. null en las listas y en los archivos subidos."""
+    template_text: str | None
+    """En un borrador, el texto con sus campos entre llaves; si no, null."""
+    missing_fields: list[str]
+    """Los campos del borrador que no tienen dato. Con alguno no se envía."""
+    content_hash: str | None
+    """La huella SHA-256 de lo que dice. La que se manda para enviarlo, y la que lleva cada firma y el PDF."""
+    signers: list[EmployeeDocumentSignersItem]
+    """Quién lo firma. Vacío en los archivos."""
+    has_file: bool
+    """true si es un archivo subido."""
+    dated_on: str | None
+    """Su fecha (AAAA-MM-DD). En una renuncia, el último día de trabajo."""
+    expires_on: str | None
+    """Hasta cuándo vale, o null."""
+    note: str | None
+    """La nota para su equipo."""
+    replaces: str | None
+    """El documento (edo_…) que reemplaza, o null."""
+    sent_at: str | None
+    """Cuándo se envió, o null."""
+    completed_at: str | None
+    """Cuándo quedó firmado por todos o se subió el de papel, o null."""
+    withdrawn_at: str | None
+    """Cuándo se retiró, o null."""
+    withdrawn_reason: str | None
+    """Por qué se retiró, o null."""
+    created_at: str | None
+    """Cuándo se creó, ISO 8601 con la hora de la Ciudad de México (-06:00)."""
+    updated_at: str | None
+    """Cuándo cambió por última vez, ISO 8601 (-06:00)."""
+
+
+class EmployeeDocumentTemplate(TypedDict):
+    """Un texto de la empresa para hacer documentos de sus empleados."""
+    id: str
+    """El texto (edt_…)."""
+    object: Literal["employee_document_template"]
+    """Qué tipo de objeto es («invoice», «customer»…)."""
+    livemode: bool
+    """true en producción (llaves fk_live_), false en pruebas (fk_test_). Lo de pruebas no vale ante el SAT."""
+    issuer: str
+    """El emisor (iss_…)."""
+    kind: Literal["contrato", "anexo", "teletrabajo", "aviso", "convenio", "rescision", "constancia", "otro"]
+    """Para qué documento es."""
+    name: str
+    """Cómo se llama."""
+    text: str
+    """El texto con sus campos entre llaves."""
+    updated_at: str | None
+    """Cuándo cambió por última vez, ISO 8601 (-06:00)."""
+
+
+class EmployeeRequiredFilesEmployeesItem(TypedDict):
+    employee: str
+    """El empleado (emp_…)."""
+    name: str
+    """Su nombre."""
+    contract: Literal["draft", "sent", "signed", "paper"] | None
+    """El estado de su contrato, o null si no tiene ninguno en Fiscalisto."""
+    waiting_signature: int
+    """Cuántos documentos suyos esperan una firma."""
+    missing: list[Literal["identificacion", "curp", "constancia_fiscal", "nss", "domicilio", "acta", "cuenta", "infonavit", "estudios", "licencia", "medico", "alta_imss", "acuse_rescision", "convenio_ratificado", "aviso_pension", "otro_archivo"]]
+    """Los archivos que faltan de los que se piden."""
+
+
+class EmployeeRequiredFiles(TypedDict):
+    """Los archivos que la empresa pide y lo que falta de cada empleado."""
+    object: Literal["employee_required_files"]
+    """Qué tipo de objeto es («invoice», «customer»…)."""
+    livemode: bool
+    """true en producción (llaves fk_live_), false en pruebas (fk_test_). Lo de pruebas no vale ante el SAT."""
+    issuer: str
+    """El emisor (iss_…)."""
+    kinds: list[Literal["identificacion", "curp", "constancia_fiscal", "nss", "domicilio", "acta", "cuenta", "infonavit", "estudios", "licencia", "medico", "alta_imss", "acuse_rescision", "convenio_ratificado", "aviso_pension", "otro_archivo"]]
+    """Los archivos que se piden a cada empleado."""
+    employees: list[EmployeeRequiredFilesEmployeesItem]
+    """Los empleados del emisor, también los que ya salieron."""
+
+
+class EmployeeContractDataBeneficiariesItem(TypedDict):
+    name: str
+    """El nombre del beneficiario."""
+    relation: str | None
+    """El parentesco, o null."""
+    share_percent: float
+    """Su porcentaje, de 0 a 100."""
+
+
+class EmployeeContractData(TypedDict):
+    """Lo que el contrato debe decir (LFT art. 25) y la nómina no guarda, de un empleado."""
+    object: Literal["employee_contract_data"]
+    """Qué tipo de objeto es («invoice», «customer»…)."""
+    livemode: bool
+    """true en producción (llaves fk_live_), false en pruebas (fk_test_). Lo de pruebas no vale ante el SAT."""
+    employee: str
+    """El empleado (emp_…)."""
+    nationality: str | None
+    """Su nacionalidad."""
+    marital_status: str | None
+    """Su estado civil."""
+    address: str | None
+    """Su domicilio."""
+    phone: str | None
+    """Su número de teléfono."""
+    duties: str | None
+    """Los servicios que presta."""
+    work_place: str | None
+    """Dónde trabaja."""
+    schedule: str | None
+    """Su horario, en palabras."""
+    weekly_hours: float | None
+    """Sus horas a la semana."""
+    rest_days: str | None
+    """Sus días de descanso."""
+    pay_place: str | None
+    """Dónde se le paga."""
+    pay_day: str | None
+    """Qué día se le paga."""
+    beneficiaries: list[EmployeeContractDataBeneficiariesItem]
+    """Sus beneficiarios (arts. 25, fr. X, y 501)."""
+    emergency_name: str | None
+    """A quién llamar en una emergencia, o null."""
+    emergency_phone: str | None
+    """El teléfono de esa persona, o null."""
+    warning: str | None
+    """Un aviso si los porcentajes de los beneficiarios no suman 100, o null. Se guardan como los mande."""
+
+
+class EmployeeExitStepsStepsItem(TypedDict):
+    type: Literal["rescision", "constancia", "pension", "baja_imss", "finiquito", "renuncia", "convenio"]
+    """rescision: entregar el aviso (LFT art. 47). constancia: darle su constancia de servicios (art. 132, fr. VIII). pension: avisar al juzgado de la pensión alimenticia (art. 110, fr. V). baja_imss: presentar la baja (LSS art. 15, fr. I). finiquito: timbrarlo. renuncia: guardarla. convenio: ratificarlo (LFT art. 33)."""
+    status: Literal["done", "pending", "late"]
+    """done: existe su prueba. pending: falta. late: falta y pasó su último día."""
+    title: str
+    """Qué hay que hacer."""
+    detail: str
+    """Cómo se cumple, en una explicación."""
+    law: str | None
+    """El artículo que lo pide, o null si ninguno lo pide."""
+    due_date: str | None
+    """Su último día (AAAA-MM-DD), o null si la ley no pone plazo."""
+    document: str | None
+    """El documento (edo_…) que lo prueba o el que falta terminar."""
+
+
+class EmployeeExitSteps(TypedDict):
+    """Lo que falta de la salida de un empleado, con el plazo de cada paso."""
+    object: Literal["employee_exit_steps"]
+    """Qué tipo de objeto es («invoice», «customer»…)."""
+    livemode: bool
+    """true en producción (llaves fk_live_), false en pruebas (fk_test_). Lo de pruebas no vale ante el SAT."""
+    employee: str
+    """El empleado (emp_…)."""
+    end_date: str | None
+    """Su último día trabajado, o null si sigue activo."""
+    next_due_date: str | None
+    """El plazo más próximo de lo que falta (AAAA-MM-DD), o null."""
+    steps: list[EmployeeExitStepsStepsItem]
+    """Los pasos de su salida, primero los que tienen plazo."""
+
+
 class BudgetLinesItem(TypedDict):
     account: str
     """El número de cuenta."""
@@ -14063,7 +16196,7 @@ class AnnualReturnLimit78bPendingDeductionsItem(TypedDict):
     updated_to: str
     """AAAA-MM de su última actualización."""
     factor: float
-    """El factor de actualización hasta junio del año (artículo 57, cuarto párrafo; CFF 17-A), al diezmilésimo y nunca menor que 1; 1 si el año no aplica nada."""
+    """El factor de actualización hasta junio del año (artículo 57, cuarto párrafo, o 109, fracción I; CFF 17-A), al diezmilésimo y nunca menor que 1; 1 si el año no aplica nada."""
     updated_amount: float
     """amount por factor."""
     applied: float
@@ -14129,7 +16262,7 @@ class AnnualReturnLossesRowsItem(TypedDict):
     updated_to: str
     """AAAA-MM de su última actualización."""
     factor: float
-    """El factor de actualización hasta junio del año (artículo 57, cuarto párrafo; CFF 17-A), al diezmilésimo y nunca menor que 1; 1 si el año no aplica nada."""
+    """El factor de actualización hasta junio del año (artículo 57, cuarto párrafo, o 109, fracción I; CFF 17-A), al diezmilésimo y nunca menor que 1; 1 si el año no aplica nada."""
     updated_amount: float
     """amount por factor."""
     applied: float
@@ -14166,6 +16299,100 @@ class AnnualReturnPtu(TypedDict):
     """El 10% para los trabajadores."""
 
 
+class AnnualReturnForeignTaxCountriesItem(TypedDict):
+    country: str
+    """El país."""
+    income: float
+    """Los ingresos de ese país."""
+    deductions: float
+    """Las deducciones de ese ingreso, con la parte proporcional de las comunes."""
+    tax_profit: float
+    """income menos deductions."""
+    tax_paid: float
+    """El ISR retenido o pagado allá."""
+    limit: float
+    """El 30% de tax_profit: hasta ahí se acredita tax_paid (artículo 5, sexto párrafo)."""
+    corporate_tax: float
+    """El ISR de las sociedades extranjeras que corresponde a sus dividendos, que también es ingreso acumulable."""
+    corporate_tax_limit: float
+    """El límite de corporate_tax: el 30% del dividendo más ese ISR, menos lo acreditable de tax_paid (artículo 5, séptimo párrafo)."""
+    creditable: float
+    """Lo que queda dentro de los límites."""
+    not_creditable: float
+    """Lo que pasa de los límites."""
+
+
+class AnnualReturnForeignTaxPendingItem(TypedDict):
+    year: int
+    """El ejercicio en que nació."""
+    amount: float
+    """Lo que quedaba, actualizado hasta updated_to."""
+    updated_to: str
+    """AAAA-MM de su última actualización."""
+    factor: float
+    """El factor de actualización hasta junio del año (artículo 57, cuarto párrafo, o 109, fracción I; CFF 17-A), al diezmilésimo y nunca menor que 1; 1 si el año no aplica nada."""
+    updated_amount: float
+    """amount por factor."""
+    applied: float
+    """Lo aplicado este año."""
+    remaining: float
+    """Lo que queda para los años siguientes."""
+    remaining_updated_to: str
+    """AAAA-MM hasta el que está remaining."""
+    last_year: int
+    """El último ejercicio en que se puede aplicar."""
+    expired: bool
+    """true si pasó su plazo: se perdió."""
+    estimated: bool
+    """true si algún INPC aún no se publica."""
+
+
+class AnnualReturnForeignTax(TypedDict):
+    """El ISR pagado en el extranjero (artículo 5), capturado con foreign_tax."""
+    credited: float
+    """Lo acreditado contra el ISR del ejercicio, con lo pendiente de años anteriores; ya restado en balance."""
+    not_creditable: float
+    """Lo que pasa de los límites: no se acredita ni se deduce, y resta de la utilidad fiscal neta (artículo 77)."""
+    countries: list[AnnualReturnForeignTaxCountriesItem]
+    """Un renglón por país: el límite de uno no se usa en otro."""
+    pending: list[AnnualReturnForeignTaxPendingItem]
+    """Lo pendiente de los diez ejercicios anteriores."""
+    notices: list[str]
+    """Los requisitos y lo que revisar."""
+
+
+class AnnualReturnAmendment(TypedDict):
+    paid: float
+    """El ISR ya pagado con las declaraciones anteriores."""
+    refunded: float
+    """El saldo a favor ya devuelto o compensado."""
+    difference: float
+    """balance menos paid más refunded. Positivo: por pagar, más actualización y recargos desde el vencimiento de la anual (CFF, artículos 17-A y 21). Negativo: a favor."""
+
+
+class AnnualReturnLatePayment(TypedDict):
+    due_date: str
+    """El día en que venció la anual (AAAA-MM-DD)."""
+    payment_date: str
+    """El payment_date que mandó."""
+    amount: float
+    """El impuesto que falta pagar; en una complementaria, la diferencia contra lo ya pagado."""
+    inflation_factor: float
+    """INPC del mes anterior al del pago entre el del mes anterior al del vencimiento, al diezmilésimo y nunca menor que 1 (artículo 17-A del CFF). Si ese INPC no se ha publicado, el último publicado."""
+    inflation_adjustment: float
+    """La actualización de amount."""
+    months: int
+    """Los meses o fracciones de retraso, hasta 60 (cinco años)."""
+    surcharge_rate: float
+    """La suma de las tasas de cada mes: 0.0147 hasta 2025 y 0.0207 desde 2026 (artículo 21 del CFF y Ley de Ingresos)."""
+    surcharges: float
+    """Los recargos sobre el monto actualizado."""
+    total: float
+    """amount más la actualización y los recargos."""
+    refund_to_return: float
+    """En una complementaria, lo que le devolvieron o compensó de más. No está en total: sus recargos corren desde el día de esa devolución (artículo 22 del CFF)."""
+
+
 class AnnualReturnTaxIncentivesAdditionalDeductionsRowsItem(TypedDict):
     key: Literal["disabled_workers", "senior_workers", "training", "innovation", "books"]
     """El archivo .key en base64 (puede traer el prefijo data:)."""
@@ -14190,13 +16417,13 @@ class AnnualReturnTaxIncentivesAdditionalDeductionsRowsItem(TypedDict):
 class AnnualReturnTaxIncentivesAdditionalDeductions(TypedDict):
     """Deducciones adicionales aplicadas antes de la PTU."""
     cap: float
-    """Hasta cuánto se aplican: los ingresos acumulables menos las deducciones autorizadas (0 si no hay utilidad)."""
+    """Hasta cuánto se aplican las de Plan México (training, innovation): los ingresos acumulables menos las deducciones autorizadas y las demás de esta lista, que no tienen tope (0 si no queda diferencia)."""
     total: float
     """Total en la moneda del comprobante (Total)."""
     applied: float
     """Lo restado de la utilidad antes de la PTU."""
     not_applied: float
-    """Lo que no cupo; no pasa a otros ejercicios."""
+    """Lo de Plan México que no cupo en cap; no pasa a otros ejercicios."""
     rows: list[AnnualReturnTaxIncentivesAdditionalDeductionsRowsItem]
     """Cada deducción adicional capturada."""
 
@@ -14434,6 +16661,15 @@ class AnnualReturnNextYearPendingDeductionsItem(TypedDict):
     """AAAA-MM de su última actualización."""
 
 
+class AnnualReturnNextYearForeignTaxItem(TypedDict):
+    year: int
+    """El ejercicio en que nació."""
+    amount: float
+    """Lo que queda por aplicar, actualizado hasta updated_to."""
+    updated_to: str
+    """AAAA-MM de su última actualización."""
+
+
 class AnnualReturnNextYearTaxCreditsItem(TypedDict):
     article: Literal["189", "190", "202", "203", "204"]
     """El artículo de la LISR: 189 (cine), 190 (teatro, artes, música, obras literarias), 202 (investigación y desarrollo de tecnología), 203 (deporte de alto rendimiento) o 204 (equipos de alimentación para vehículos eléctricos)."""
@@ -14449,6 +16685,8 @@ class AnnualReturnNextYear(TypedDict):
     """Las pérdidas que quedan."""
     pending_deductions: list[AnnualReturnNextYearPendingDeductionsItem]
     """Las deducciones pendientes del artículo 78-B."""
+    foreign_tax: list[AnnualReturnNextYearForeignTaxItem]
+    """El ISR del extranjero dentro del límite que queda por acreditar, hasta diez ejercicios."""
     tax_credits: list[AnnualReturnNextYearTaxCreditsItem]
     """Lo que queda de los créditos del Título VII."""
     prior_year_income_tax: float
@@ -14592,6 +16830,45 @@ class AnnualReturnCapturedTaxIncentives(TypedDict):
     """ISR causado del ejercicio inmediato anterior, tope del 10% para los créditos de los artículos 189, 190 y 203."""
 
 
+class AnnualReturnCapturedForeignTaxCountriesItem(TypedDict):
+    country: str
+    """El país."""
+    income: float
+    """Los ingresos de ese país."""
+    deductions: float
+    """Las deducciones solo de ese ingreso."""
+    shared_deductions: float
+    """Las deducciones comunes con otros ingresos."""
+    tax_paid: float
+    """El ISR retenido o pagado allá."""
+    corporate_tax: float
+    """El ISR de las sociedades extranjeras que corresponde a sus dividendos, que también es ingreso acumulable."""
+
+
+class AnnualReturnCapturedForeignTaxPendingItem(TypedDict):
+    year: int
+    """El ejercicio en que nació."""
+    amount: float
+    """Lo que queda por aplicar, actualizado hasta updated_to."""
+    updated_to: str
+    """AAAA-MM de su última actualización."""
+
+
+class AnnualReturnCapturedForeignTax(TypedDict):
+    """El ISR pagado en el extranjero capturado."""
+    countries: list[AnnualReturnCapturedForeignTaxCountriesItem]
+    """Los renglones capturados."""
+    pending: list[AnnualReturnCapturedForeignTaxPendingItem]
+    """Lo pendiente de años anteriores."""
+
+
+class AnnualReturnCapturedAmendment(TypedDict):
+    paid: float
+    """El ISR ya pagado con las declaraciones anteriores."""
+    refunded: float
+    """El saldo a favor ya devuelto o compensado."""
+
+
 class AnnualReturnCaptured(TypedDict):
     """Lo capturado con POST /v1/accounting/annual_returns/{year}."""
     losses: list[AnnualReturnCapturedLossesItem]
@@ -14610,6 +16887,10 @@ class AnnualReturnCaptured(TypedDict):
     """La captura guardada de cuentas fiscales (CUFIN, CUCA, movimientos e ISR del artículo 10 pendiente)."""
     tax_incentives: AnnualReturnCapturedTaxIncentives
     """Los estímulos fiscales capturados para el ejercicio."""
+    foreign_tax: AnnualReturnCapturedForeignTax
+    """El ISR pagado en el extranjero capturado."""
+    amendment: AnnualReturnCapturedAmendment | None
+    """Lo capturado de las declaraciones anteriores del ejercicio; null si es la normal."""
 
 
 class AnnualReturn(TypedDict):
@@ -14634,6 +16915,8 @@ class AnnualReturn(TypedDict):
     """Los ingresos acumulables."""
     nominal_income: float
     """Los ingresos nominales del artículo 14: los acumulables sin el ajuste anual por inflación acumulable."""
+    credit_notes: float
+    """Las notas de crédito emitidas en el ejercicio, sin las que aplican un anticipo: no bajan `taxable_income` y ya están en `deductions` (artículo 25, fracción I)."""
     deductions: float
     """Las deducciones autorizadas, después del límite del artículo 78-B."""
     subject_to_78a: bool
@@ -14664,6 +16947,8 @@ class AnnualReturn(TypedDict):
     """El ISR que le retuvieron."""
     balance: float
     """Positivo: ISR a cargo. Negativo: saldo a favor."""
+    notices: list[str]
+    """Lo que sus libros sugieren revisar antes de declarar, en español: compras deducidas sin inventario final, ISR retenido por el banco sin constancia, anticipos a socios sin capturar, donativos o activos fijos vendidos. No cambia ningún importe. Vacío si no hay nada."""
     profit_ratio: float | None
     """El coeficiente de utilidad para los pagos provisionales del año siguiente (artículo 14), al diezmilésimo. null sin utilidad fiscal: se usa el del último ejercicio que la tuvo, de hasta cinco años atrás. De 2027 a 2030 la utilidad fiscal con que se calcula suma la deducción inmediata del Plan México (immediate_deduction)."""
     immediate_deduction: float
@@ -14674,6 +16959,12 @@ class AnnualReturn(TypedDict):
     """La base de la PTU."""
     dividend_tax_credited: float
     """El ISR del artículo 10 (dividendos que no salieron de la CUFIN, de este año y los dos anteriores) acreditado contra el ISR del ejercicio; ya restado en balance."""
+    foreign_tax: AnnualReturnForeignTax
+    """El ISR pagado en el extranjero (artículo 5), capturado con foreign_tax."""
+    amendment: AnnualReturnAmendment | None
+    """Si es una declaración complementaria (CFF, artículo 32), la diferencia con lo ya pagado; null si es la normal."""
+    late_payment: AnnualReturnLatePayment | None
+    """Lo que se paga el día payment_date si la anual ya venció; null sin payment_date, a tiempo o sin saldo a cargo. Es un estimado: el portal del SAT da la cifra final."""
     tax_incentives: AnnualReturnTaxIncentives
     """Los estímulos fiscales capturados con tax_incentives: deducciones adicionales (LISR art. 186, Plan México, LIF 2026 art. 20 apartado A fr. VIII), estímulos de la LIF acreditables contra el ISR del ejercicio y créditos del Título VII."""
     net_tax_profit: AnnualReturnNetTaxProfit
@@ -14761,6 +17052,115 @@ class IndividualAnnualReturnChaptersItem(TypedDict):
     """De dónde sale cada cifra."""
 
 
+class IndividualAnnualReturnAssetSaleCalculationsItemPartsLand(TypedDict):
+    """El terreno."""
+    gain: float
+    """Su ganancia; negativa si es pérdida."""
+    years_held: int
+    """Años completos, al menos 1."""
+
+
+class IndividualAnnualReturnAssetSaleCalculationsItemPartsConstruction(TypedDict):
+    """La construcción, con las mejoras."""
+    gain: float
+    """Su ganancia; negativa si es pérdida."""
+    years_held: int
+    """Años completos, al menos 1."""
+
+
+class IndividualAnnualReturnAssetSaleCalculationsItemParts(TypedDict):
+    land: IndividualAnnualReturnAssetSaleCalculationsItemPartsLand
+    """El terreno."""
+    construction: IndividualAnnualReturnAssetSaleCalculationsItemPartsConstruction
+    """La construcción, con las mejoras."""
+
+
+class IndividualAnnualReturnAssetSaleCalculationsItem(TypedDict):
+    exempt: float
+    """La parte del precio exenta: la casa habitación, hasta 700,000 UDIS (artículo 93, fracción XIX, inciso a)."""
+    taxable_price: float
+    """La parte gravada del precio."""
+    updated_cost: float
+    """El costo de adquisición actualizado; si es un inmueble, al menos el 10% del precio."""
+    minimum_cost_applied: bool
+    """Se usó el mínimo del 10% del precio."""
+    updated_improvements: float
+    """Mejoras y construcción posterior a la compra, actualizadas."""
+    updated_expenses: float
+    """Gastos de compra, actualizados, y gastos de venta."""
+    deductions: float
+    """La parte de lo anterior que se resta del precio gravado."""
+    gain: float
+    """La ganancia; negativa si es pérdida."""
+    years_held: int
+    """Años completos entre la compra y la venta, al menos 1."""
+    parts: IndividualAnnualReturnAssetSaleCalculationsItemParts | None
+    """Terreno y construcción por separado, si se construyó después de comprar (artículo 200 del Reglamento); null si no."""
+    accumulable: float
+    """Lo que se suma a los demás ingresos del año: la ganancia entre los años, hasta 20 (artículo 120)."""
+    inflation_factor: float
+    """El factor de actualización desde el mes de compra."""
+    notices: list[str]
+    """Lo que hay que revisar, en español."""
+
+
+class IndividualAnnualReturnBusinessLossesRowsItem(TypedDict):
+    year: int
+    """El ejercicio en que nació."""
+    amount: float
+    """Lo que quedaba, actualizado hasta updated_to."""
+    updated_to: str
+    """AAAA-MM de su última actualización."""
+    factor: float
+    """El factor de actualización hasta junio del año (artículo 57, cuarto párrafo, o 109, fracción I; CFF 17-A), al diezmilésimo y nunca menor que 1; 1 si el año no aplica nada."""
+    updated_amount: float
+    """amount por factor."""
+    applied: float
+    """Lo aplicado este año."""
+    remaining: float
+    """Lo que queda para los años siguientes."""
+    remaining_updated_to: str
+    """AAAA-MM hasta el que está remaining."""
+    last_year: int
+    """El último ejercicio en que se puede aplicar."""
+    expired: bool
+    """true si pasó su plazo: se perdió."""
+    estimated: bool
+    """true si algún INPC aún no se publica."""
+
+
+class IndividualAnnualReturnBusinessLossesNewLoss(TypedDict):
+    year: int
+    """El ejercicio en que nació."""
+    amount: float
+    """Lo que queda por aplicar, actualizado hasta updated_to."""
+    updated_to: str
+    """AAAA-MM de su última actualización."""
+
+
+class IndividualAnnualReturnBusinessLossesNextYearItem(TypedDict):
+    year: int
+    """El ejercicio en que nació."""
+    amount: float
+    """Lo que queda por aplicar, actualizado hasta updated_to."""
+    updated_to: str
+    """AAAA-MM de su última actualización."""
+
+
+class IndividualAnnualReturnBusinessLosses(TypedDict):
+    """Las pérdidas fiscales de la actividad empresarial y profesional (artículo 109, fracción I)."""
+    applied: float
+    """Lo que se restó este año."""
+    remaining: float
+    """Lo que queda de los años anteriores después de este."""
+    rows: list[IndividualAnnualReturnBusinessLossesRowsItem]
+    """Cada pérdida de prior_losses_by_year y lo que este año hizo con ella; vacío si solo hay un monto sin año."""
+    new_loss: IndividualAnnualReturnBusinessLossesNewLoss | None
+    """La pérdida de este año, actualizada de julio a diciembre; null si no hubo."""
+    next_year: list[IndividualAnnualReturnBusinessLossesNextYearItem]
+    """Con lo que empieza el año siguiente, sin las que ya vencen. carry_forward lo pone ahí."""
+
+
 class IndividualAnnualReturnPersonalDeductionsSourcesItem(TypedDict):
     description: str
     """Descripción."""
@@ -14813,6 +17213,42 @@ class IndividualAnnualReturnInstallments(TypedDict):
     """El factor de la regla 3.17.3."""
 
 
+class IndividualAnnualReturnAmendedReturn(TypedDict):
+    previously_paid: float
+    """El ISR que ya pagó con la declaración que corrige."""
+    previously_refunded: float
+    """El saldo a favor de esa declaración que ya le devolvieron o compensó."""
+    remaining_due: float
+    """Lo que falta pagar, antes de actualización y recargos: balance_due más el ISR definitivo que se paga con la anual y lo devuelto de más, menos previously_paid."""
+    overpaid: float
+    """Lo que pagó de más, que puede pedir como pago de lo indebido (artículo 22 del CFF)."""
+    remaining_in_favor: float
+    """De balance_in_favor, lo que aún no le devuelven ni ha compensado."""
+
+
+class IndividualAnnualReturnLatePayment(TypedDict):
+    due_date: str
+    """El día en que venció la anual (AAAA-MM-DD)."""
+    payment_date: str
+    """El payment_date que mandó."""
+    amount: float
+    """El impuesto que falta pagar; en una complementaria, la diferencia contra lo ya pagado."""
+    inflation_factor: float
+    """INPC del mes anterior al del pago entre el del mes anterior al del vencimiento, al diezmilésimo y nunca menor que 1 (artículo 17-A del CFF). Si ese INPC no se ha publicado, el último publicado."""
+    inflation_adjustment: float
+    """La actualización de amount."""
+    months: int
+    """Los meses o fracciones de retraso, hasta 60 (cinco años)."""
+    surcharge_rate: float
+    """La suma de las tasas de cada mes: 0.0147 hasta 2025 y 0.0207 desde 2026 (artículo 21 del CFF y Ley de Ingresos)."""
+    surcharges: float
+    """Los recargos sobre el monto actualizado."""
+    total: float
+    """amount más la actualización y los recargos."""
+    refund_to_return: float
+    """En una complementaria, lo que le devolvieron o compensó de más. No está en total: sus recargos corren desde el día de esa devolución (artículo 22 del CFF)."""
+
+
 class IndividualAnnualReturnStockExchangeSourcesItem(TypedDict):
     description: str
     """Descripción."""
@@ -14856,6 +17292,29 @@ class IndividualAnnualReturnTransportFacility(TypedDict):
     """Diferencia a favor del ISR del 16%."""
 
 
+class IndividualAnnualReturnResicoLatePayment(TypedDict):
+    due_date: str
+    """El día en que venció la anual (AAAA-MM-DD)."""
+    payment_date: str
+    """El payment_date que mandó."""
+    amount: float
+    """El impuesto que falta pagar; en una complementaria, la diferencia contra lo ya pagado."""
+    inflation_factor: float
+    """INPC del mes anterior al del pago entre el del mes anterior al del vencimiento, al diezmilésimo y nunca menor que 1 (artículo 17-A del CFF). Si ese INPC no se ha publicado, el último publicado."""
+    inflation_adjustment: float
+    """La actualización de amount."""
+    months: int
+    """Los meses o fracciones de retraso, hasta 60 (cinco años)."""
+    surcharge_rate: float
+    """La suma de las tasas de cada mes: 0.0147 hasta 2025 y 0.0207 desde 2026 (artículo 21 del CFF y Ley de Ingresos)."""
+    surcharges: float
+    """Los recargos sobre el monto actualizado."""
+    total: float
+    """amount más la actualización y los recargos."""
+    refund_to_return: float
+    """En una complementaria, lo que le devolvieron o compensó de más. No está en total: sus recargos corren desde el día de esa devolución (artículo 22 del CFF)."""
+
+
 class IndividualAnnualReturnResicoSourcesItem(TypedDict):
     description: str
     """Descripción."""
@@ -14888,6 +17347,8 @@ class IndividualAnnualReturnResico(TypedDict):
     """Mes (2 a 12) a partir del cual dejó RESICO durante el año, o null si siguió en RESICO (artículo 113-E, tercer párrafo; artículo 113-I)."""
     prior_months_final: bool
     """Al salir de RESICO: true si los pagos de los meses en RESICO quedan definitivos (regla 3.13.5, fr. I; ley desde 2027); false si se recalcula el año completo acreditando lo pagado (fr. II)."""
+    late_payment: IndividualAnnualReturnResicoLatePayment | None
+    """Lo que se paga el día payment_date si la anual ya venció; null sin payment_date, a tiempo o sin saldo a cargo. Es un estimado: el portal del SAT da la cifra final."""
     sources: list[IndividualAnnualReturnResicoSourcesItem]
     """De dónde sale cada cifra."""
 
@@ -14945,6 +17406,10 @@ class IndividualAnnualReturn(TypedDict):
     """true si la regla 3.17.11 de la RMF lo releva: un patrón, intereses de hasta 20,000 y sin ISR a cargo."""
     chapters: list[IndividualAnnualReturnChaptersItem]
     """Los capítulos de ingresos."""
+    asset_sale_calculations: list[IndividualAnnualReturnAssetSaleCalculationsItem | None]
+    """El cálculo de cada venta de asset_sales, en el mismo orden; null en la que no lleva calculation. gain y years_held capturados se usan en lugar de los calculados."""
+    business_losses: IndividualAnnualReturnBusinessLosses
+    """Las pérdidas fiscales de la actividad empresarial y profesional (artículo 109, fracción I)."""
     total_income: float
     """Todos los ingresos, exentos incluidos: la base del tope de 15% del artículo 151."""
     taxable_income: float
@@ -14973,6 +17438,10 @@ class IndividualAnnualReturn(TypedDict):
     """A favor: solo hasta el ISR pagado o retenido (artículo 152)."""
     installments: IndividualAnnualReturnInstallments | None
     """Las parcialidades de la regla 3.17.3 de la RMF, si las pidió."""
+    amended_return: IndividualAnnualReturnAmendedReturn | None
+    """La complementaria contra la declaración que corrige (artículo 32 del CFF), si capturó lo ya pagado o devuelto. balance_due y balance_in_favor no cambian."""
+    late_payment: IndividualAnnualReturnLatePayment | None
+    """Lo que se paga el día payment_date si la anual ya venció; null sin payment_date, a tiempo o sin saldo a cargo. Es un estimado: el portal del SAT da la cifra final."""
     stock_exchange: IndividualAnnualReturnStockExchange | None
     """Acciones vendidas en bolsa o mercado reconocido (art. 129), si las capturó o hay constancia."""
     transport_facility: IndividualAnnualReturnTransportFacility | None
@@ -14989,8 +17458,249 @@ class IndividualAnnualReturn(TypedDict):
     captured: IndividualAnnualReturnCapture
 
 
+class IndividualAnnualReturnCarryForwardLossesItem(TypedDict):
+    year: int
+    """El ejercicio en que nació."""
+    amount: float
+    """Lo que queda por aplicar, actualizado hasta updated_to."""
+    updated_to: str
+    """AAAA-MM de su última actualización."""
+
+
+class IndividualAnnualReturnCarryForward(TypedDict):
+    """Lo que pasó al año siguiente de la declaración anual de una persona física."""
+    object: Literal["individual_annual_return_carry_forward"]
+    """Qué tipo de objeto es («invoice», «customer»…)."""
+    livemode: bool
+    """true en producción (llaves fk_live_), false en pruebas (fk_test_). Lo de pruebas no vale ante el SAT."""
+    issuer: str
+    """El emisor."""
+    year: int
+    """El ejercicio del que salen."""
+    to_year: int
+    """El ejercicio al que pasan."""
+    losses: list[IndividualAnnualReturnCarryForwardLossesItem]
+    """Las pérdidas que pasaron."""
+    total_losses: float
+    """La suma de las pérdidas que pasaron."""
+    provisional_payments_updated: bool
+    """true si se pusieron en los pagos provisionales del año siguiente (no tenían pérdidas en Impuestos)."""
+
+
+class ResicoAnnualReturnGeneralRegimeInventory(TypedDict):
+    """El inventario que traía del régimen general y se deduce conforme se vende (transitorio 2022, fracción V, y regla 3.13.35 de la RMF 2026)."""
+    pending: float
+    """Lo pendiente de deducir al empezar el año."""
+    deducted: float
+    """Lo que se dedujo este año por lo vendido, ya sumado en deductions."""
+    remaining: float
+    """Lo que pasa al año siguiente."""
+
+
+class ResicoAnnualReturnPriorLossesItem(TypedDict):
+    year: int
+    """El ejercicio en que nació."""
+    amount: float
+    """Lo que quedaba, actualizado hasta updated_to."""
+    updated_to: str
+    """AAAA-MM de su última actualización."""
+    factor: float
+    """El factor de actualización hasta junio del año (artículo 57, cuarto párrafo, o 109, fracción I; CFF 17-A), al diezmilésimo y nunca menor que 1; 1 si el año no aplica nada."""
+    updated_amount: float
+    """amount por factor."""
+    applied: float
+    """Lo aplicado este año."""
+    remaining: float
+    """Lo que queda para los años siguientes."""
+    remaining_updated_to: str
+    """AAAA-MM hasta el que está remaining."""
+    last_year: int
+    """El último ejercicio en que se puede aplicar."""
+    expired: bool
+    """true si pasó su plazo: se perdió."""
+    estimated: bool
+    """true si algún INPC aún no se publica."""
+
+
+class ResicoAnnualReturnNewLoss(TypedDict):
+    year: int
+    """El ejercicio en que nació."""
+    amount: float
+    """Lo que queda por aplicar, actualizado hasta updated_to."""
+    updated_to: str
+    """AAAA-MM de su última actualización."""
+
+
+class ResicoAnnualReturnLatePayment(TypedDict):
+    due_date: str
+    """El día en que venció la anual (AAAA-MM-DD)."""
+    payment_date: str
+    """El payment_date que mandó."""
+    amount: float
+    """El impuesto que falta pagar; en una complementaria, la diferencia contra lo ya pagado."""
+    inflation_factor: float
+    """INPC del mes anterior al del pago entre el del mes anterior al del vencimiento, al diezmilésimo y nunca menor que 1 (artículo 17-A del CFF). Si ese INPC no se ha publicado, el último publicado."""
+    inflation_adjustment: float
+    """La actualización de amount."""
+    months: int
+    """Los meses o fracciones de retraso, hasta 60 (cinco años)."""
+    surcharge_rate: float
+    """La suma de las tasas de cada mes: 0.0147 hasta 2025 y 0.0207 desde 2026 (artículo 21 del CFF y Ley de Ingresos)."""
+    surcharges: float
+    """Los recargos sobre el monto actualizado."""
+    total: float
+    """amount más la actualización y los recargos."""
+    refund_to_return: float
+    """En una complementaria, lo que le devolvieron o compensó de más. No está en total: sus recargos corren desde el día de esa devolución (artículo 22 del CFF)."""
+
+
+class ResicoAnnualReturnNetTaxProfit(TypedDict):
+    """La utilidad fiscal neta del ejercicio (artículo 77, vía artículo 213)."""
+    non_deductibles: float
+    """La nómina exenta no deducible más non_deductible_expenses."""
+    dividend_tax_reduction: float
+    """Lo que resta por el ISR de dividendos acreditado (artículo 10, segundo párrafo)."""
+    amount: float
+    """La utilidad fiscal neta; negativa, disminuye la CUFIN."""
+
+
+class ResicoAnnualReturnTaxAccountsOpening(TypedDict):
+    """Los saldos al inicio del año."""
+    cufin: float
+    """La CUFIN de 2014 en adelante."""
+    cufin_2013: float
+    """La CUFIN hasta 2013."""
+    cuca: float
+    """La cuenta de capital de aportación."""
+    cufin_updated_to: str
+    """AAAA-MM de la última actualización de la CUFIN."""
+    cuca_updated_to: str
+    """AAAA-MM de la última actualización de la CUCA."""
+
+
+class ResicoAnnualReturnTaxAccountsMovementsItemBalances(TypedDict):
+    """Los saldos después del movimiento."""
+    cufin: float
+    """La CUFIN de 2014 en adelante."""
+    cufin_2013: float
+    """La CUFIN hasta 2013."""
+    cuca: float
+    """La cuenta de capital de aportación."""
+    cufin_updated_to: str
+    """AAAA-MM de la última actualización de la CUFIN."""
+    cuca_updated_to: str
+    """AAAA-MM de la última actualización de la CUCA."""
+
+
+class ResicoAnnualReturnTaxAccountsMovementsItem(TypedDict):
+    date: str
+    """El día del movimiento."""
+    type: Literal["dividend_paid", "dividend_received", "capital_contribution", "capital_reduction"]
+    """El tipo de movimiento."""
+    amount: float
+    """Lo pagado, recibido o aportado."""
+    account: Literal["cufin", "cufin_2013"]
+    """De qué CUFIN sale primero."""
+    individual: bool
+    """true si es a una persona física o del extranjero."""
+    shares: float | None
+    """capital_reduction: las acciones reembolsadas capturadas."""
+    total_shares: float | None
+    """capital_reduction: el total de acciones capturado a la fecha del movimiento."""
+    equity: float | None
+    """capital_reduction: el capital contable actualizado capturado (artículo 78, fracción II)."""
+    factor: float
+    """El factor con que se actualizó la cuenta al mes del movimiento (artículos 77 y 78)."""
+    estimated: bool
+    """true si algún INPC aún no se publica."""
+    distributed_profit: float
+    """La utilidad distribuida: el dividendo, o la del artículo 78 en un reembolso."""
+    from_cufin: float
+    """Lo que sale de la CUFIN de 2014 en adelante."""
+    from_cufin_2013: float
+    """Lo que sale de la CUFIN hasta 2013."""
+    not_from_cufin: float
+    """Lo que no sale de la CUFIN: paga el ISR del artículo 10."""
+    dividend_tax: float
+    """El ISR del artículo 10: not_from_cufin × 1.4286 × 30%."""
+    dividend_tax_due: str | None
+    """El día 17 del mes siguiente, cuando se entera (artículo 10)."""
+    dividend_tax_paid_on: str | None
+    """Fecha en que efectivamente se pagó el ISR del artículo 10, si se capturó distinta a date."""
+    dividend_tax_payment_year: int | None
+    """Ejercicio en que se pagó el ISR del artículo 10 y a partir del cual es acreditable (artículo 10, fracción I)."""
+    withholding: float
+    """El 10% a retener a una persona física (artículo 140), sobre lo de 2014 en adelante."""
+    cuca_per_share: float | None
+    """capital_reduction: la CUCA por acción a esa fecha."""
+    from_cuca: float
+    """capital_reduction: lo que sale de la CUCA."""
+    distributed_profit_fraction_i: float
+    """capital_reduction: la utilidad distribuida de la fracción I."""
+    distributed_profit_fraction_ii: float
+    """capital_reduction: la de la fracción II, que después cuenta como aportación."""
+    balances: ResicoAnnualReturnTaxAccountsMovementsItemBalances
+    """Los saldos después del movimiento."""
+
+
+class ResicoAnnualReturnTaxAccountsYearEnd(TypedDict):
+    """Los saldos al 31 de diciembre, actualizados y con la utilidad fiscal neta del año."""
+    cufin: float
+    """La CUFIN de 2014 en adelante."""
+    cufin_2013: float
+    """La CUFIN hasta 2013."""
+    cuca: float
+    """La cuenta de capital de aportación."""
+    cufin_updated_to: str
+    """AAAA-MM de la última actualización de la CUFIN."""
+    cuca_updated_to: str
+    """AAAA-MM de la última actualización de la CUCA."""
+
+
+class ResicoAnnualReturnTaxAccountsNextYearPendingDividendTaxItem(TypedDict):
+    year: int
+    """El año en que se pagó."""
+    amount: float
+    """Lo que falta acreditar."""
+
+
+class ResicoAnnualReturnTaxAccountsNextYearNegativeNetTaxProfit(TypedDict):
+    amount: float
+    """Lo que falta disminuir."""
+    updated_to: str
+    """AAAA-MM de su última actualización."""
+
+
+class ResicoAnnualReturnTaxAccountsNextYear(TypedDict):
+    """Lo que pasa al año siguiente además de los saldos."""
+    pending_dividend_tax: list[ResicoAnnualReturnTaxAccountsNextYearPendingDividendTaxItem]
+    """El ISR del artículo 10 que se acredita en los años siguientes (fracción I)."""
+    negative_net_tax_profit: ResicoAnnualReturnTaxAccountsNextYearNegativeNetTaxProfit | None
+    """Una utilidad fiscal neta negativa que la CUFIN no alcanzó (artículo 77, quinto párrafo)."""
+
+
+class ResicoAnnualReturnTaxAccounts(TypedDict):
+    """La CUFIN (artículo 77) y la CUCA (artículo 78) del año, con sus dividendos y movimientos de capital."""
+    opening_missing: bool
+    """true si no se han capturado los saldos al cierre del año anterior: se calcula desde cero."""
+    opening: ResicoAnnualReturnTaxAccountsOpening
+    """Los saldos al inicio del año."""
+    movements: list[ResicoAnnualReturnTaxAccountsMovementsItem]
+    """Cada movimiento del año, en orden de fecha."""
+    dividend_tax: float
+    """El ISR del artículo 10 de los movimientos del año."""
+    dividend_tax_paid_in_year: float
+    """El ISR del artículo 10 pagado en este ejercicio y acreditable contra el ISR del año (artículo 10, fracción I)."""
+    year_end: ResicoAnnualReturnTaxAccountsYearEnd
+    """Los saldos al 31 de diciembre, actualizados y con la utilidad fiscal neta del año."""
+    negative_net_tax_profit_applied: float
+    """Lo que una utilidad fiscal neta negativa de años anteriores restó a la de este año."""
+    next_year: ResicoAnnualReturnTaxAccountsNextYear
+    """Lo que pasa al año siguiente además de los saldos."""
+
+
 class ResicoAnnualReturnLinesItem(TypedDict):
-    key: Literal["income", "deductions", "profit_sharing", "tax_profit", "prior_losses_applied", "tax_result", "income_tax", "dividend_tax_credit", "foreign_tax_credit", "provisional_payments", "withholdings"]
+    key: Literal["income", "deductions", "general_regime_inventory", "profit_sharing", "tax_profit", "prior_losses_applied", "tax_result", "income_tax", "dividend_tax_credit", "foreign_tax_credit", "provisional_payments", "withholdings"]
     """El archivo .key en base64 (puede traer el prefijo data:)."""
     concept: str
     """Concepto del pago (ConceptoPago), c_TipoContribuyenteSujetoRetencion."""
@@ -15000,12 +17710,82 @@ class ResicoAnnualReturnLinesItem(TypedDict):
     """El artículo de la Ley del ISR."""
 
 
+class ResicoAnnualReturnCapturedLossesItem(TypedDict):
+    year: int
+    """El ejercicio en que nació."""
+    amount: float
+    """Lo que queda por aplicar, actualizado hasta updated_to."""
+    updated_to: str
+    """AAAA-MM de su última actualización."""
+
+
+class ResicoAnnualReturnCapturedTaxAccountsOpening(TypedDict):
+    cufin: float
+    """La CUFIN de 2014 en adelante."""
+    cufin_2013: float
+    """La CUFIN hasta 2013."""
+    cuca: float
+    """La cuenta de capital de aportación."""
+    cufin_updated_to: str
+    """AAAA-MM de la última actualización de la CUFIN."""
+    cuca_updated_to: str
+    """AAAA-MM de la última actualización de la CUCA."""
+
+
+class ResicoAnnualReturnCapturedTaxAccountsMovementsItem(TypedDict):
+    date: str
+    """Fecha de emisión (Fecha), hora de la Ciudad de México."""
+    type: Literal["dividend_paid", "dividend_received", "capital_contribution", "capital_reduction"]
+    """Tipo de comprobante (TipoDeComprobante): I ingreso, E egreso, P pago, T traslado, N nómina."""
+    amount: float
+    """Importe."""
+    account: Literal["cufin", "cufin_2013"]
+    """De qué CUFIN sale primero."""
+    individual: bool
+    """true si es a una persona física o del extranjero."""
+    shares: float | None
+    """capital_reduction: las acciones reembolsadas capturadas."""
+    total_shares: float | None
+    """capital_reduction: el total de acciones capturado a la fecha del movimiento."""
+    equity: float | None
+    """capital_reduction: el capital contable actualizado capturado (artículo 78, fracción II)."""
+    tax_paid_on: str | None
+    """Fecha en que efectivamente se pagó el ISR del artículo 10, si se capturó distinta a date."""
+
+
+class ResicoAnnualReturnCapturedTaxAccountsPendingDividendTaxItem(TypedDict):
+    year: int
+    """Año (Ejercicio)."""
+    amount: float
+    """Importe."""
+
+
+class ResicoAnnualReturnCapturedTaxAccounts(TypedDict):
+    """La captura guardada de cuentas fiscales (CUFIN, CUCA, movimientos e ISR del artículo 10 pendiente)."""
+    opening: ResicoAnnualReturnCapturedTaxAccountsOpening | None
+    """Los saldos iniciales de CUFIN y CUCA capturados; null si aún no se capturan."""
+    movements: list[ResicoAnnualReturnCapturedTaxAccountsMovementsItem]
+    """Los movimientos de CUFIN y CUCA capturados para el ejercicio."""
+    pending_dividend_tax: list[ResicoAnnualReturnCapturedTaxAccountsPendingDividendTaxItem]
+    """El ISR del artículo 10 pendiente de acreditar capturado."""
+
+
 class ResicoAnnualReturnCaptured(TypedDict):
     """Lo capturado con POST /v1/accounting/resico_annual_returns/{year}."""
     dividend_tax_credit: float
     """ISR acreditable por dividendos capturado (artículo 10)."""
     foreign_tax_credit: float
     """ISR acreditable pagado en el extranjero capturado (artículo 5)."""
+    losses: list[ResicoAnnualReturnCapturedLossesItem]
+    """Las pérdidas capturadas."""
+    pending_inventory: float
+    """El inventario pendiente capturado."""
+    inventory_sold: float
+    """Lo vendido este año de ese inventario."""
+    non_deductible_expenses: float
+    """Los gastos no deducibles capturados."""
+    tax_accounts: ResicoAnnualReturnCapturedTaxAccounts
+    """La captura guardada de cuentas fiscales (CUFIN, CUCA, movimientos e ISR del artículo 10 pendiente)."""
 
 
 class ResicoAnnualReturn(TypedDict):
@@ -15026,6 +17806,8 @@ class ResicoAnnualReturn(TypedDict):
     """Los ingresos cobrados en el año, sin IVA (artículo 207)."""
     deductions: float
     """Las deducciones autorizadas pagadas en el año, las inversiones con los porcientos del artículo 209 (artículos 208 a 210)."""
+    general_regime_inventory: ResicoAnnualReturnGeneralRegimeInventory
+    """El inventario que traía del régimen general y se deduce conforme se vende (transitorio 2022, fracción V, y regla 3.13.35 de la RMF 2026)."""
     profit_sharing_paid: float
     """La PTU pagada en el año (artículos 9 y 211)."""
     tax_profit: float
@@ -15033,7 +17815,11 @@ class ResicoAnnualReturn(TypedDict):
     loss: float
     """La pérdida fiscal del año: solo cuando las deducciones pasan los ingresos, más la PTU pagada (artículo 212). Se resta, actualizada, de la utilidad de los diez años siguientes (artículo 57)."""
     prior_losses_applied: float
-    """Las pérdidas de años anteriores aplicadas, las capturadas en Impuestos › ISR (artículos 57 y 212)."""
+    """Las pérdidas de años anteriores aplicadas (artículos 57 y 212): las de prior_losses o, sin ellas, el monto capturado en Impuestos › ISR, sin actualizar."""
+    prior_losses: list[ResicoAnnualReturnPriorLossesItem]
+    """Cada pérdida capturada por ejercicio con losses, actualizada y aplicada (artículo 57); vacío sin ellas."""
+    new_loss: ResicoAnnualReturnNewLoss | None
+    """La pérdida de este año actualizada al último mes del ejercicio (artículo 57), lista para el siguiente."""
     tax_result: float
     """El resultado fiscal: utilidad fiscal menos pérdidas aplicadas."""
     income_tax: float
@@ -15048,14 +17834,268 @@ class ResicoAnnualReturn(TypedDict):
     """El ISR que le retuvieron por intereses (artículos 54 y 211)."""
     balance: float
     """El ISR del ejercicio menos acreditamientos (artículo 212, fracción II), pagos provisionales y retenciones: positivo a cargo, negativo a favor."""
+    late_payment: ResicoAnnualReturnLatePayment | None
+    """Lo que se paga el día payment_date si la anual ya venció; null sin payment_date, a tiempo o sin saldo a cargo. Es un estimado: el portal del SAT da la cifra final."""
     profit_sharing_base: float
     """La renta gravable para la PTU: ingresos menos deducciones, sin restar la PTU pagada ni las pérdidas, y menos la nómina exenta no deducible por la fracción XXX del artículo 28 (artículos 9 y 212)."""
+    net_tax_profit: ResicoAnnualReturnNetTaxProfit
+    """La utilidad fiscal neta del ejercicio (artículo 77, vía artículo 213)."""
+    tax_accounts: ResicoAnnualReturnTaxAccounts
+    """La CUFIN (artículo 77) y la CUCA (artículo 78) del año, con sus dividendos y movimientos de capital."""
     lines: list[ResicoAnnualReturnLinesItem]
     """El cálculo renglón por renglón."""
     warnings: list[str]
     """Avisos: pérdidas que quedan, la pérdida del año, la base de la PTU."""
     captured: ResicoAnnualReturnCaptured
     """Lo capturado con POST /v1/accounting/resico_annual_returns/{year}."""
+
+
+class CashFlowAnnualReturnInvestments(TypedDict):
+    """La deducción de inversiones."""
+    amount: float
+    """Las inversiones que van en deductions."""
+    expensed: bool
+    """622: true si se restan completas como gasto, por no pasar del límite de ingresos de la reducción (artículo 74, fracción II, último párrafo)."""
+
+
+class CashFlowAnnualReturnPrimarySectorUnreceipted(TypedDict):
+    expenses: float
+    """Lo capturado de los tres conceptos."""
+    limit: float
+    """El 10% de los ingresos propios, hasta $800,000."""
+    deducted: float
+    """Lo que se dedujo."""
+    deducted_minor_expenses: float
+    """De deducted, los gastos menores."""
+    deducted_labor_and_feed: float
+    """De deducted, la mano de obra de eventuales y la alimentación de ganado."""
+
+
+class CashFlowAnnualReturnTransportUnreceipted(TypedDict):
+    expenses: float
+    """Los gastos capturados."""
+    limit: float
+    """El 8% de los ingresos propios, hasta $1,000,000."""
+    deducted: float
+    """Lo que se dedujo."""
+    income_tax: float
+    """El ISR definitivo del 16%, que no se acredita ni se deduce."""
+    tax_incentives: float
+    """Los estímulos de la LIF acreditados contra ese 16%."""
+    provisional_payments: float
+    """Los pagos provisionales de ese 16%."""
+    balance: float
+    """Lo que falta pagar de ese 16% (negativo si pagó de más). Va aparte del balance del ISR."""
+
+
+class CashFlowAnnualReturnNewLoss(TypedDict):
+    year: int
+    """El ejercicio en que nació."""
+    amount: float
+    """Lo que queda por aplicar, actualizado hasta updated_to."""
+    updated_to: str
+    """AAAA-MM de su última actualización."""
+
+
+class CashFlowAnnualReturnPriorLossesItem(TypedDict):
+    year: int
+    """El ejercicio en que nació."""
+    amount: float
+    """Lo que quedaba, actualizado hasta updated_to."""
+    updated_to: str
+    """AAAA-MM de su última actualización."""
+    factor: float
+    """El factor de actualización hasta junio del año (artículo 57, cuarto párrafo, o 109, fracción I; CFF 17-A), al diezmilésimo y nunca menor que 1; 1 si el año no aplica nada."""
+    updated_amount: float
+    """amount por factor."""
+    applied: float
+    """Lo aplicado este año."""
+    remaining: float
+    """Lo que queda para los años siguientes."""
+    remaining_updated_to: str
+    """AAAA-MM hasta el que está remaining."""
+    last_year: int
+    """El último ejercicio en que se puede aplicar."""
+    expired: bool
+    """true si pasó su plazo: se perdió."""
+    estimated: bool
+    """true si algún INPC aún no se publica."""
+
+
+class CashFlowAnnualReturnMembersItem(TypedDict):
+    name: str | None
+    """Su nombre, si lo capturó."""
+    type: Literal["individual", "legal_entity"]
+    """Persona física o moral."""
+    share: float
+    """Su parte de la utilidad, en porcentaje."""
+    maximum_rate: bool
+    """624: true si eligió la tasa máxima de la tarifa (artículo 72, fracción II)."""
+    taxable_profit: float
+    """Su parte de la utilidad gravable."""
+    income_tax_before_reduction: float
+    """Su ISR antes de la reducción."""
+    reduction: float
+    """622: su reducción."""
+    income_tax: float
+    """Su ISR."""
+
+
+class CashFlowAnnualReturnLinesItem(TypedDict):
+    key: Literal["income", "exempt_income", "deductions", "exempt_income_deductions", "unreceipted_deduction", "tax_profit", "profit_sharing", "prior_losses_applied", "taxable_profit", "income_tax_before_reduction", "reduction", "tax_incentives", "provisional_payments", "withholdings"]
+    """El archivo .key en base64 (puede traer el prefijo data:)."""
+    concept: str
+    """Concepto del pago (ConceptoPago), c_TipoContribuyenteSujetoRetencion."""
+    amount: float
+    """Lo que se resta va negativo."""
+    legal_basis: str
+    """El artículo o la regla."""
+
+
+class CashFlowAnnualReturnCapturedMembersItem(TypedDict):
+    name: str | None
+    """Su nombre, si lo capturó."""
+    type: Literal["individual", "legal_entity"]
+    """Persona física o moral."""
+    share: float
+    """Su parte de la utilidad, en porcentaje."""
+    maximum_rate: bool
+    """624: true si eligió la tasa máxima de la tarifa (artículo 72, fracción II)."""
+
+
+class CashFlowAnnualReturnCapturedLossesItem(TypedDict):
+    year: int
+    """El ejercicio en que nació."""
+    amount: float
+    """Lo que queda por aplicar, actualizado hasta updated_to."""
+    updated_to: str
+    """AAAA-MM de su última actualización."""
+
+
+class CashFlowAnnualReturnCaptured(TypedDict):
+    """Lo capturado con POST /v1/accounting/cash_flow_annual_returns/{year}; null en lo que no se capturó."""
+    members_count: int | None
+    """Los socios capturados."""
+    ejido: bool
+    """true si es ejido o comunidad."""
+    producers_association: bool
+    """true si es sociedad o asociación de productores."""
+    files_for_members: bool
+    """true si cumple por cuenta de sus integrantes."""
+    all_members_individuals: bool
+    """true si marcó que todos son personas físicas."""
+    members: list[CashFlowAnnualReturnCapturedMembersItem]
+    """Los integrantes capturados."""
+    other_income: float | None
+    """Los ingresos sin CFDI."""
+    other_deductions: float | None
+    """Las deducciones sin CFDI."""
+    unrelated_income: float | None
+    """Los ingresos que no son de la actividad."""
+    unrelated_deductions: float | None
+    """Las deducciones de esos ingresos."""
+    profit_sharing_paid: float | None
+    """La PTU capturada."""
+    provisional_payments: float | None
+    """Los pagos provisionales capturados."""
+    transport_unreceipted_expenses: float | None
+    """624: los gastos sin requisitos fiscales."""
+    transport_unreceipted_payments: float | None
+    """624: los pagos provisionales del 16%."""
+    casual_field_labor: float | None
+    """622: la mano de obra de eventuales del campo."""
+    livestock_feed: float | None
+    """622: la alimentación de ganado."""
+    minor_expenses: float | None
+    """622: los gastos menores."""
+    prior_minor_expenses_share: float | None
+    """622: el porcentaje de gastos menores del año pasado."""
+    diesel_machinery: float | None
+    """El estímulo de diésel en maquinaria."""
+    diesel_transport: float | None
+    """El estímulo de diésel en transporte."""
+    tolls: float | None
+    """Los peajes pagados."""
+    losses: list[CashFlowAnnualReturnCapturedLossesItem]
+    """Las pérdidas capturadas."""
+
+
+class CashFlowAnnualReturn(TypedDict):
+    """El borrador de la declaración anual de una persona moral del sector primario (622), un coordinado (624) o una cooperativa de producción (620), con flujo de efectivo."""
+    object: Literal["cash_flow_annual_return"]
+    """Qué tipo de objeto es («invoice», «customer»…)."""
+    livemode: bool
+    """true en producción (llaves fk_live_), false en pruebas (fk_test_). Lo de pruebas no vale ante el SAT."""
+    issuer: str
+    """El emisor."""
+    year: int
+    """El ejercicio."""
+    activity: Literal["primary_sector", "transport_coordinator", "production_cooperative"]
+    """primary_sector (régimen 622, artículo 74), transport_coordinator (624, artículos 72 y 73) o production_cooperative (620, artículos 194 y 195)."""
+    through_month: int
+    """Hasta qué mes van las cifras: 12 en un año cerrado; en el año en curso, el mes actual o el de through_month."""
+    estimated: bool
+    """true si el ejercicio no está completo (through_month menor a 12): es una estimación de enero a ese mes, no la anual."""
+    income: float
+    """Los ingresos cobrados en el año, sin IVA, con other_income."""
+    exempt_income: float
+    """622: los ingresos exentos, 20 UMA anuales por socio hasta 200 (artículo 74, décimo primer párrafo)."""
+    exemption_limit: float
+    """622: hasta dónde llega la exención con sus socios."""
+    deductions: float
+    """Las deducciones autorizadas pagadas en el año, con las inversiones."""
+    exempt_income_deductions: float
+    """622: la parte de las deducciones de los ingresos exentos, que no se resta (reglas 3.8.1 y 3.8.2 de la RMF)."""
+    investments: CashFlowAnnualReturnInvestments
+    """La deducción de inversiones."""
+    unreceipted_deduction: float
+    """Lo que se dedujo sin requisitos fiscales, por la Resolución de Facilidades Administrativas 2026."""
+    primary_sector_unreceipted: CashFlowAnnualReturnPrimarySectorUnreceipted | None
+    """622: la facilidad de la regla 1.2; null si no la capturó."""
+    transport_unreceipted: CashFlowAnnualReturnTransportUnreceipted | None
+    """624: la facilidad de las reglas 2.2, 3.3 y 4.2; null si no la capturó."""
+    tax_profit: float
+    """La utilidad fiscal: ingresos gravados menos deducciones, no menos de cero (artículo 109)."""
+    loss: float
+    """La pérdida fiscal del año, con la PTU pagada sumada (artículo 109)."""
+    new_loss: CashFlowAnnualReturnNewLoss | None
+    """La pérdida de este año actualizada al último mes del ejercicio, lista para el siguiente."""
+    profit_sharing_paid: float
+    """La PTU pagada en el año."""
+    prior_losses_applied: float
+    """Las pérdidas de años anteriores aplicadas."""
+    prior_losses: list[CashFlowAnnualReturnPriorLossesItem]
+    """Cada pérdida capturada, actualizada y aplicada (artículo 109)."""
+    taxable_profit: float
+    """La utilidad gravable: tax_profit menos la PTU y las pérdidas."""
+    income_tax_determined: bool
+    """false si el ISR no se calcula: en una cooperativa es de cada socio (artículo 194), o cumple por sus integrantes y sus partes no suman 100. Las cifras de ISR van en 0."""
+    income_tax_before_reduction: float
+    """El ISR antes de la reducción: 30%, o la suma del de sus integrantes."""
+    reduction: float
+    """622: la reducción del 30% del ISR (artículo 74, párrafos décimo segundo a décimo cuarto)."""
+    reduction_income_limit: float
+    """622: hasta qué ingresos llega la reducción, 423 UMA anuales o 4,230 en una sociedad de productores."""
+    income_tax: float
+    """El ISR del ejercicio."""
+    members: list[CashFlowAnnualReturnMembersItem]
+    """Con files_for_members, el ISR de cada integrante (artículos 72 y 74, fracción II)."""
+    tax_incentives: float
+    """Los estímulos de diésel y peajes acreditados contra income_tax (artículo 20, apartado A de la LIF 2026)."""
+    provisional_payments: float
+    """Los pagos provisionales de ISR del año."""
+    withholdings: float
+    """El ISR que le retuvieron."""
+    balance: float
+    """income_tax menos estímulos, pagos provisionales y retenciones: positivo a cargo, negativo a favor."""
+    due_date: str | None
+    """AAAA-MM-DD en que vence: marzo, o abril si todos sus integrantes son personas físicas y cumple por ellos. null en una cooperativa."""
+    lines: list[CashFlowAnnualReturnLinesItem]
+    """El cálculo renglón por renglón."""
+    warnings: list[str]
+    """Avisos: datos que faltan, topes aplicados y requisitos que revisar."""
+    captured: CashFlowAnnualReturnCaptured
+    """Lo capturado con POST /v1/accounting/cash_flow_annual_returns/{year}; null en lo que no se capturó."""
 
 
 class NonprofitAnnualReturnDeadlines(TypedDict):
@@ -15332,6 +18372,15 @@ class IndividualAnnualReturnCaptureSalaries(TypedDict):
     """Le avisó a su patrón que presentaría su anual."""
 
 
+class IndividualAnnualReturnCaptureBusinessActivityPriorLossesByYearItem(TypedDict):
+    year: int
+    """El ejercicio en que ocurrió la pérdida."""
+    amount: float
+    """Lo que queda por aplicar, actualizado hasta updated_to."""
+    updated_to: str
+    """AAAA-MM de su última actualización: diciembre de su ejercicio si aún no se aplica nada, o junio del último ejercicio en que se aplicó."""
+
+
 class IndividualAnnualReturnCaptureBusinessActivity(TypedDict):
     """Actividad empresarial y profesional (capítulo II, sección I)."""
     income: NotRequired[float]
@@ -15341,7 +18390,7 @@ class IndividualAnnualReturnCaptureBusinessActivity(TypedDict):
     profit_sharing_paid: NotRequired[float]
     """PTU pagada en el año."""
     prior_losses: NotRequired[float]
-    """Pérdidas de ejercicios anteriores por amortizar."""
+    """Pérdidas de ejercicios anteriores por amortizar en un solo monto, que se resta tal como está; con prior_losses_by_year no se usa."""
     provisional_payments: NotRequired[float]
     """Pagos provisionales hechos."""
     withheld: NotRequired[float]
@@ -15356,6 +18405,8 @@ class IndividualAnnualReturnCaptureBusinessActivity(TypedDict):
     """Gastos sin documentación con requisitos fiscales (excluyendo combustibles) para dedicados exclusivamente al autotransporte terrestre: deducible hasta 8% de los ingresos propios, tope $1,000,000 y sin generar pérdida (RFA 2026 reglas 2.2, 3.3 y 4.2)."""
     transport_provisional_16: NotRequired[float]
     """Pagos provisionales efectuados a la tasa del 16% por la facilidad de autotransporte (RFA 2026 reglas 2.2, 3.3 y 4.2, fr. IV)."""
+    prior_losses_by_year: NotRequired[list[IndividualAnnualReturnCaptureBusinessActivityPriorLossesByYearItem]]
+    """Las pérdidas de ejercicios anteriores, una por ejercicio (artículo 109, fracción I): se actualizan a junio del año, se aplica la más antigua primero y vencen a los diez ejercicios. Reemplazan prior_losses y la cifra de sus pagos provisionales."""
 
 
 class IndividualAnnualReturnCaptureRentalPropertiesItem(TypedDict):
@@ -15583,6 +18634,63 @@ class IndividualAnnualReturnCaptureOtherIncome(TypedDict):
     """Ingresos netos (después de la retención a la tasa máxima del artículo 152) como condómino o fideicomisario de inmueble destinado a hospedaje administrado por un tercero, si opta por acumularlos: se multiplican por 1.4286 y se acredita esa tasa máxima sobre la base acumulada (artículo 142, fracción XIII; artículo 145, noveno y décimo párrafos)."""
 
 
+class IndividualAnnualReturnCaptureAmendedReturn(TypedDict):
+    """Si ya presentó la anual de este año y la va a corregir (artículo 32 del CFF): lo que ya pagó o ya le devolvieron, para saber cuánto falta."""
+    previously_paid: NotRequired[float]
+    """ISR que ya pagó con la declaración que corrige, sin actualización, recargos ni financiamiento de parcialidades; incluye el 10% de acciones en bolsa y el 16% de autotransporte que pagó con ella, y no el de la anual de RESICO. Es el campo «Monto pagado con anterioridad» del SAT."""
+    previously_refunded: NotRequired[float]
+    """Saldo a favor de la declaración que corrige que ya le devolvieron o ya compensó, sin actualización ni intereses."""
+
+
+class IndividualAnnualReturnCaptureAssetSalesItemCalculationLaterConstruction(TypedDict):
+    """Si construyó después de comprar el terreno: la ganancia de cada uno va por separado, con sus años (artículo 200 del Reglamento)."""
+    built_on: str
+    """El día en que terminó la construcción."""
+    cost: float
+    """Lo que costó construir, con comprobantes."""
+    sale_price: float
+    """Del precio de venta, lo que es de la construcción."""
+
+
+class IndividualAnnualReturnCaptureAssetSalesItemCalculationImprovementsItem(TypedDict):
+    amount: float
+    """Lo que costó."""
+    date: str
+    """El día en que se hizo."""
+
+
+class IndividualAnnualReturnCaptureAssetSalesItemCalculation(TypedDict):
+    """Lo que se sabe de la venta, para calcular la parte exenta, el costo actualizado, la ganancia y los años (artículos 93, 121, 123 y 124). Lo que mande en gain o years_held se queda. Para inmuebles y acciones."""
+    acquired_on: str
+    """El día de la compra (AAAA-MM-DD). Si lo heredó o se lo donaron, el día en que lo compró quien se lo dejó (artículo 124)."""
+    sold_on: str
+    """El día de la venta (AAAA-MM-DD)."""
+    cost: float
+    """Lo que se pagó por el bien, sin intereses. En acciones, su costo promedio ajustado (artículo 22), ya actualizado. Con later_construction, solo el terreno."""
+    land_cost: NotRequired[float]
+    """De cost, lo del terreno: de la escritura, del avalúo o del valor catastral de la compra. Sin él, 20% (artículo 124, fracción I; artículo 209 del Reglamento)."""
+    land_only: NotRequired[bool]
+    """Vendió solo un terreno: no baja 3% por año."""
+    later_construction: NotRequired[IndividualAnnualReturnCaptureAssetSalesItemCalculationLaterConstruction]
+    """Si construyó después de comprar el terreno: la ganancia de cada uno va por separado, con sus años (artículo 200 del Reglamento)."""
+    improvements: NotRequired[list[IndividualAnnualReturnCaptureAssetSalesItemCalculationImprovementsItem]]
+    """Construcciones, mejoras y ampliaciones; no el mantenimiento (artículo 121, fracción II)."""
+    purchase_expenses: NotRequired[float]
+    """Notario, impuestos, derechos, avalúo y comisiones de la compra (artículo 121, fracciones III y IV)."""
+    sale_expenses: NotRequired[float]
+    """Los mismos gastos, de la venta, que pagó quien vende."""
+    was_home: NotRequired[bool]
+    """Era su casa habitación y la venta es ante notario: exento hasta 700,000 UDIS (artículo 93, fracción XIX, inciso a). Necesita udi_value."""
+    home_percent: NotRequired[float]
+    """Del precio, el porcentaje de la casa; el resto es un local o terreno de más de tres veces lo construido (artículo 154 del Reglamento). Por omisión 100."""
+    exemption_used: NotRequired[bool]
+    """Ya usó esa exención en los tres años anteriores a la venta: no se aplica otra vez."""
+    udi_value: NotRequired[float]
+    """El valor de la UDI del día de la venta, que publica Banxico."""
+    acquisition_inpc: NotRequired[float]
+    """El INPC del mes de compra si fue antes de 2000, en la base actual del INEGI. Sin él, ese costo no se actualiza."""
+
+
 class IndividualAnnualReturnCaptureAssetSalesItem(TypedDict):
     description: str
     """Descripción."""
@@ -15590,10 +18698,10 @@ class IndividualAnnualReturnCaptureAssetSalesItem(TypedDict):
     """real_estate (inmueble), shares (acciones, partes sociales o certificados de aportación patrimonial) u other. Una pérdida solo se resta si es real_estate o shares (artículo 122); sin asset_type no se toma."""
     sale_price: float
     """El ingreso por la venta."""
-    gain: float
-    """Precio menos las deducciones del artículo 121 (costo actualizado, mejoras, gastos notariales, impuestos y derechos, avalúo y comisiones); negativo si fue pérdida (artículo 122, solo inmuebles o acciones)."""
-    years_held: int
-    """Años completos que tuvo el bien, para el artículo 120."""
+    gain: NotRequired[float]
+    """Sin gain, la de calculation. Precio menos las deducciones del artículo 121 (costo actualizado, mejoras, gastos notariales, impuestos y derechos, avalúo y comisiones); negativo si fue pérdida (artículo 122, solo inmuebles o acciones)."""
+    years_held: NotRequired[int]
+    """Años completos que tuvo el bien, para el artículo 120. Sin years_held, los de calculation."""
     provisional_payment: float
     """El pago provisional que hizo el notario (artículo 126), con el 5% que enteró a la entidad federativa (artículo 127): ese 5% se acredita contra él."""
     average_rate: NotRequired[float]
@@ -15610,6 +18718,8 @@ class IndividualAnnualReturnCaptureAssetSalesItem(TypedDict):
     """Garantizó el interés fiscal y renovó la garantía anual conforme al artículo 203, fracción IV, del Reglamento."""
     term_months: NotRequired[int]
     """Plazo pactado para cobrar el precio, en meses. El ISR de la parte no acumulable solo se difiere a los años de cobro si el plazo es mayor a 18 meses y se garantizó el interés fiscal; si no, se paga completo en el año de la venta (artículo 120, último párrafo)."""
+    calculation: NotRequired[IndividualAnnualReturnCaptureAssetSalesItemCalculation]
+    """Lo que se sabe de la venta, para calcular la parte exenta, el costo actualizado, la ganancia y los años (artículos 93, 121, 123 y 124). Lo que mande en gain o years_held se queda. Para inmuebles y acciones."""
 
 
 class IndividualAnnualReturnCaptureForeignIncomeItem(TypedDict):
@@ -15647,6 +18757,8 @@ class IndividualAnnualReturnCapture(TypedDict):
     """Adquisición de bienes (capítulo V, artículos 130 a 132): donaciones no exentas, tesoros, prescripción, diferencia de avalúo mayor al 10% o mejoras a beneficio del propietario."""
     other_income: NotRequired[IndividualAnnualReturnCaptureOtherIncome]
     """Demás ingresos (capítulo IX, artículos 141 a 146)."""
+    amended_return: NotRequired[IndividualAnnualReturnCaptureAmendedReturn]
+    """Si ya presentó la anual de este año y la va a corregir (artículo 32 del CFF): lo que ya pagó o ya le devolvieron, para saber cuánto falta."""
     asset_sales: NotRequired[list[IndividualAnnualReturnCaptureAssetSalesItem]]
     """Ventas de bienes: inmuebles, acciones fuera de bolsa (capítulo IV)."""
     foreign_income: NotRequired[list[IndividualAnnualReturnCaptureForeignIncomeItem]]
@@ -16214,7 +19326,7 @@ class CashFlowOperatingWorkingCapitalItem(TypedDict):
 class CashFlowOperating(TypedDict):
     """Actividades de operación."""
     non_cash: list[CashFlowOperatingNonCashItem]
-    """Lo que se suma porque no salió efectivo: depreciación (171), deterioro (172) y amortización (183)."""
+    """Lo que se suma porque no salió efectivo: depreciación (171), deterioro (172) y amortización (183); y los intereses (701, 702) y el resultado de vender activos (703, 704), que van en su actividad."""
     working_capital: list[CashFlowOperatingWorkingCapitalItem]
     """El cambio en clientes, inventarios, proveedores, impuestos y demás cuentas de operación."""
     total: float
@@ -16553,6 +19665,20 @@ class FinancialRatios(TypedDict):
     """Las cifras de que salen."""
 
 
+TaxDeterminationIepsByClassItem = TypedDict(
+    "TaxDeterminationIepsByClassItem",
+    {
+        "class": "Literal[\"alcoholic_beverages\", \"beer\", \"alcohol_and_molasses\", \"tobacco\", \"motor_fuels\", \"energy_drinks\", \"flavored_drinks\", \"fossil_fuels\", \"pesticides\", \"high_calorie_foods\"] | None",
+        "collected": "float",
+        "creditable": "float",
+        "ieps": "float",
+        "balance": "float",
+        "suggested_balance": "float",
+        "balance_applied": "float | None",
+    },
+)
+
+
 class TaxDetermination(TypedDict):
     """La determinación de impuestos de un mes en la contabilidad: el IVA cobrado y pagado del mes (de sus pólizas) que pasa a IVA por pagar o a favor, el IEPS cobrado menos el acreditable (LIEPS arts. 4 y 5) que pasa a IEPS por pagar o a favor, el pago provisional de ISR sugerido y la póliza que los registra, si ya se registró."""
     object: Literal["tax_determination"]
@@ -16568,21 +19694,31 @@ class TaxDetermination(TypedDict):
     vat_collected: float
     """El IVA trasladado cobrado en el mes, según sus pólizas."""
     vat_creditable: float
-    """El IVA acreditable pagado en el mes, según sus pólizas."""
+    """El IVA acreditable pagado en el mes, según sus pólizas, más el que retuvo el mes anterior y ya enteró (LIVA art. 5 fr. IV) y sin la parte que no se acredita por sus ventas exentas (fr. V)."""
     vat_withheld_by_customers: float
     """El IVA que le retuvieron sus clientes en el mes."""
+    vat_option_difference: float | None
+    """Solo con la opción del 7% de RESICO (desde 2027, Ley de Ingresos art. 25 fr. XVIII): el IVA que cobró de más sobre lo que paga, que se queda y no es ingreso para ISR. null sin la opción."""
     vat: float
-    """vat_collected − vat_creditable − vat_withheld_by_customers: positivo, IVA por pagar; negativo, IVA a favor."""
+    """vat_collected − vat_creditable − vat_withheld_by_customers − vat_option_difference: positivo, IVA a cargo; negativo, IVA a favor. Por pagar queda vat − vat_balance_applied."""
+    suggested_vat_balance: float
+    """Cuánto del IVA a cargo pagan los saldos a favor de meses anteriores (artículo 6 de la Ley del IVA): lo que acreditó su declaración del mes si ya se leyó, o lo que calcula Impuestos. No cuenta un saldo pedido en devolución."""
+    vat_balance_applied: float | None
+    """Lo que acreditó la póliza registrada de saldos a favor de meses anteriores, o null si no se ha registrado."""
     ieps_collected: float
     """El IEPS trasladado cobrado en el mes, según sus pólizas (el de una factura PPD, con cada pago)."""
     ieps_creditable: float
     """El IEPS acreditable pagado en el mes, según sus pólizas: el que le trasladaron sus proveedores, si lo acredita (artículo 4 de la Ley del IEPS)."""
     ieps: float
-    """ieps_collected − ieps_creditable: positivo, IEPS por pagar; negativo, IEPS a favor."""
+    """ieps_collected − ieps_creditable, de todas las clases de bienes. Lo que debe o tiene a favor cada una está en ieps_by_class: lo de una no paga lo de otra."""
+    ieps_by_class: list[TaxDeterminationIepsByClassItem]
+    """El IEPS del mes de cada clase de bienes, que es un impuesto distinto con su propio saldo a favor (artículos 4 fracción IV y 5 de la Ley del IEPS). Vacío si el mes no tiene IEPS."""
     suggested_isr: float | None
-    """El pago provisional de ISR que calcula Impuestos con su configuración, o null si no está configurado."""
+    """El pago provisional de ISR que calcula Impuestos con su configuración, o null si le falta un dato, como el coeficiente de utilidad de una persona moral (artículo 14 de la Ley del ISR). null no significa que sea cero."""
     manual_entry: str | None
     """La póliza de determinación (mje_…) si ya se registró, o null. Es una póliza a mano de tipo adjustment."""
+    outdated: bool
+    """true si la póliza registrada ya no coincide con el IVA o el IEPS del mes, por ejemplo porque después llegó o se canceló una factura. Regístrela de nuevo."""
 
 
 class CostOfSalesPurchasesItem(TypedDict):
@@ -17490,7 +20626,7 @@ class TaxDeadlinesDeadlinesItemSatRecord(TypedDict):
 
 class TaxDeadlinesDeadlinesItem(TypedDict):
     obligation: str
-    """mensual, diot, balanza, anual, informativa, partes_relacionadas, constancias_retenciones…"""
+    """mensual, diot, balanza, cobros_efectivo, anual, informativa, partes_relacionadas, constancias_retenciones…"""
     step: str
     """El paso que la marca en POST /v1/accounting/close_steps."""
     period: str
@@ -17500,11 +20636,13 @@ class TaxDeadlinesDeadlinesItem(TypedDict):
     due_on: str
     """Su fecha límite. Un pago que cae en viernes o día inhábil pasa al siguiente día hábil (CFF 12)."""
     due_extended_on: str | None
-    """Con la prórroga por el sexto dígito del RFC, o null."""
+    """Con la prórroga por el sexto dígito del RFC (en el Régimen de Incorporación Fiscal, el último día del mes siguiente al bimestre), o null."""
     business_days_left: int
     """Días hábiles hasta due_on; negativo si venció."""
     basis: str
     """Su fundamento."""
+    detail: str | None
+    """Por qué se debe esta vez, cuando no es de todos los meses: en cobros_efectivo, las facturas cobradas en efectivo por más de $100,000; o null."""
     to_confirm: str | None
     """Lo que falta saber para decir si se debe, o null."""
     depends_on_income_of: int | None
@@ -17836,6 +20974,8 @@ class Quote(TypedDict):
     """El enlace donde el cliente la ve, descarga su PDF, la acepta, pide cambios o la rechaza; null mientras sea borrador."""
     customer: QuoteCustomer
     """A quién va: tax_id null si aún no tiene sus datos fiscales; catalog_id es su cliente (cus_…) en su catálogo, o null."""
+    branch: str | None
+    """La sucursal que vende (brn_…), o null si es la Matriz."""
     currency: str
     """La moneda."""
     items: list[QuoteItemsItem]
@@ -18159,6 +21299,10 @@ class SalesOrder(TypedDict):
     """El número de orden de compra de su cliente, o null."""
     quote: str | None
     """La cotización (quo_…) de donde salió, o null."""
+    branch: str | None
+    """La sucursal que vende (brn_…), o null si es la Matriz."""
+    warehouse: str | None
+    """El almacén del que sale (whs_…), o null si es el de su sucursal."""
     currency: str
     """La moneda."""
     items: list[SalesOrderItemsItem]
@@ -18752,6 +21896,8 @@ class SalesOrderDelivery(TypedDict):
     """delivered, o canceled (la mercancía regresó al almacén)."""
     delivered_on: str
     """El día en que salió (AAAA-MM-DD)."""
+    warehouse: str | None
+    """El almacén del que salió (whs_…)."""
     carrier: str | None
     """El transporte, o null."""
     tracking: str | None
@@ -19035,7 +22181,7 @@ class CashForecast(TypedDict):
     minimum_balance: float
     """Lo menos que quiere tener; cada semana debajo trae un aviso. 0 si no lo dio."""
     suggested_starting_balance: CashForecastSuggestedStartingBalance | None
-    """El saldo de sus últimos estados de cuenta en Conciliación (60 días), solo como sugerencia; null sin ellos."""
+    """El saldo de sus últimos estados de cuenta en Conciliación (60 días), solo como sugerencia; null sin ellos o si quien creó la llave no puede ver los movimientos del banco."""
     scenario: CashForecastScenario
     """El escenario con que se calculó: el de los parámetros de la consulta."""
     totals: CashForecastTotals
@@ -19113,8 +22259,8 @@ class BankTransaction(TypedDict):
     """El RFC de quien depositó, si se sabe."""
     status: Literal["open", "matched", "classified"]
     """open (sin conciliar), matched (pagó facturas) o classified (no es de una factura)."""
-    classification: Literal["venta", "prestamo", "traspaso", "devolucion", "intereses"] | None
-    """classified: venta (aún sin facturar), prestamo, traspaso, devolucion o intereses; si no, null."""
+    classification: Literal["venta", "prestamo", "traspaso", "devolucion", "intereses", "liquidacion"] | None
+    """classified: venta (aún sin facturar), prestamo, traspaso, devolucion, intereses o liquidacion (lo explica una liquidación); si no, null."""
     note: str | None
     """Una nota al clasificarlo, o null."""
     invoices: list[str]
@@ -19128,7 +22274,7 @@ class BankTransaction(TypedDict):
 
 
 class BankImport(TypedDict):
-    """Los depósitos que se agregaron."""
+    """Los depósitos que se agregaron (data) y los retiros (withdrawals)."""
     object: Literal["bank_import"]
     """Qué tipo de objeto es («invoice», «customer»…)."""
     livemode: bool
@@ -19139,8 +22285,350 @@ class BankImport(TypedDict):
     """Cuántos depósitos se agregaron."""
     duplicates: int
     """Cuántos ya estaban (se omitieron)."""
+    withdrawals_added: int
+    """Cuántos retiros se agregaron."""
+    withdrawals_duplicates: int
+    """Cuántos retiros ya estaban y se omitieron."""
+    withdrawals: list[str]
+    """Los retiros que se agregaron (bwd_…): se ven y se registran en /v1/accounting/bank_movements."""
     data: list[BankTransaction]
     """Los depósitos agregados."""
+
+
+class SettlementTotals(TypedDict):
+    """La suma de sus operaciones por tipo, con su signo: positivo lo que el origen debe, negativo lo que quitó."""
+    sale: float
+    """Ventas."""
+    refund: float
+    """Devoluciones."""
+    chargeback: float
+    """Contracargos."""
+    fee: float
+    """Comisiones."""
+    fee_tax: float
+    """IVA de las comisiones."""
+    shipping: float
+    """Envíos que cobró el origen."""
+    isr_withheld: float
+    """ISR retenido."""
+    iva_withheld: float
+    """IVA retenido."""
+    reserve: float
+    """Dinero que el origen retuvo o liberó."""
+    adjustment: float
+    """Ajustes."""
+    unclassified: float
+    """Sin clasificar."""
+
+
+class SettlementDeposit(TypedDict):
+    bank_transaction: str
+    """El depósito (btx_…)."""
+    date: str
+    """Su día."""
+    amount: float
+    """Su importe."""
+    description: str
+    """El concepto del banco."""
+
+
+class SettlementSuggestedDepositsItem(TypedDict):
+    bank_transaction: str
+    """El depósito (btx_…)."""
+    date: str
+    """Su día."""
+    amount: float
+    """Su importe."""
+    description: str
+    """El concepto del banco."""
+    confidence: Literal["high", "medium"]
+    """high si es el único que encaja en la semana siguiente."""
+
+
+class SettlementSaleInvoicesItem(TypedDict):
+    uuid: str
+    """Su UUID."""
+    tax_id: str | None
+    """El RFC del cliente, o del origen en la de su comisión."""
+    legal_name: str | None
+    """Su nombre."""
+    folio: str | None
+    """Su serie y folio."""
+    amount: float
+    """Lo que se le ligó de esta liquidación."""
+    covered: float
+    """De eso, lo que su total alcanza a amparar."""
+    operations: int
+    """Cuántas operaciones ampara."""
+    unavailable: bool
+    """true si se canceló o ya no está en Fiscalisto: no cuenta."""
+    payment_pending: bool
+    """true si es PPD y le falta su complemento de pago."""
+
+
+class SettlementFeeInvoicesItem(TypedDict):
+    uuid: str
+    """Su UUID."""
+    tax_id: str | None
+    """El RFC del cliente, o del origen en la de su comisión."""
+    legal_name: str | None
+    """Su nombre."""
+    folio: str | None
+    """Su serie y folio."""
+    amount: float
+    """Lo que se le ligó de esta liquidación."""
+    covered: float
+    """De eso, lo que su total alcanza a amparar."""
+    operations: int
+    """Cuántas operaciones ampara."""
+    unavailable: bool
+    """true si se canceló o ya no está en Fiscalisto: no cuenta."""
+    payment_pending: bool
+    """true si es PPD y le falta su complemento de pago."""
+
+
+class SettlementSuggestedFeeInvoicesItem(TypedDict):
+    uuid: str
+    """Su UUID."""
+    legal_name: str
+    """Quién la emitió."""
+    folio: str | None
+    """Su serie y folio."""
+    date: str
+    """Su fecha."""
+    total: float
+    """Su total."""
+
+
+class SettlementMissing(TypedDict):
+    """Lo que le falta. No impide registrar la póliza."""
+    sales_without_invoice: float
+    """Ventas sin factura."""
+    refunds_without_credit_note: float
+    """Devoluciones sin nota de crédito."""
+    fees_without_invoice: float
+    """Lo que cobró el origen sin una factura suya. Sin ella no se deduce ni se acredita su IVA."""
+    unclassified: float
+    """Lo que quedó sin clasificar."""
+    payment_complements: int
+    """Facturas PPD sin su complemento de pago."""
+    unavailable_invoices: int
+    """Facturas ligadas que se cancelaron o ya no están."""
+
+
+class SettlementProposedEntryItem(TypedDict):
+    account: str
+    """El número de la cuenta."""
+    account_name: str
+    """Su nombre."""
+    debit: float
+    """Cargo."""
+    credit: float
+    """Abono."""
+
+
+class Settlement(TypedDict):
+    """El depósito neto de una plataforma, un procesador de pagos o una terminal, con las ventas, comisiones e impuestos retenidos que lo explican."""
+    id: str
+    """Identificador del objeto, con su prefijo (iss_, inv_, ret_, cus_, prd_, emp_, bat_, brn_, whs_, stm_, adj_, evt_, whe_)."""
+    livemode: bool
+    """true en producción (llaves fk_live_), false en pruebas (fk_test_). Lo de pruebas no vale ante el SAT."""
+    object: Literal["settlement"]
+    """Qué tipo de objeto es («invoice», «customer»…)."""
+    issuer: str
+    """El emisor."""
+    origin: Literal["stripe", "mercado_pago", "clip", "card_terminal", "mercado_libre", "amazon", "tiktok_shop", "uber_eats", "rappi", "didi", "other"]
+    """Quién depositó."""
+    account: str | None
+    """La afiliación, tienda o cuenta en el origen, o null."""
+    reference: str
+    """El identificador del depósito en el origen."""
+    date: str | None
+    """El día en que el origen pagó (AAAA-MM-DD)."""
+    currency: str
+    """La moneda de sus importes."""
+    opening_balance: float
+    """Lo que el origen ya debía."""
+    payout: float
+    """Lo que depositó."""
+    closing_balance: float
+    """Lo que se quedó debiendo."""
+    operations_count: int
+    """Cuántas operaciones tiene."""
+    totals: SettlementTotals
+    """La suma de sus operaciones por tipo, con su signo: positivo lo que el origen debe, negativo lo que quitó."""
+    difference: float
+    """opening_balance más totals, menos payout y closing_balance. Debe ser 0: si no, falta explicar algo."""
+    status: Literal["unbalanced", "awaiting_deposit", "returned", "ready_to_post", "outdated", "posted", "reconciled"]
+    """unbalanced (no cuadra), awaiting_deposit (falta su depósito), returned (el banco devolvió el depósito al origen: no hay nada que ligar), ready_to_post (lista para registrar), outdated (su póliza ya no coincide), posted (registrada) o reconciled (con su depósito y sin nada que registrar)."""
+    deposit: SettlementDeposit | None
+    """El depósito del banco que explica, o null."""
+    suggested_deposits: list[SettlementSuggestedDepositsItem] | None
+    """Los depósitos sin conciliar que encajan. null en la lista."""
+    sale_invoices: list[SettlementSaleInvoicesItem]
+    """Las facturas y notas de crédito de sus ventas, hasta 100."""
+    sale_invoices_count: int
+    """Cuántas son en total."""
+    fee_invoices: list[SettlementFeeInvoicesItem]
+    """Las facturas que el origen dio por su comisión."""
+    suggested_fee_invoices: list[SettlementSuggestedFeeInvoicesItem] | None
+    """Facturas recibidas que parecen ser de esa comisión. null en la lista."""
+    missing: SettlementMissing
+    """Lo que le falta. No impide registrar la póliza."""
+    manual_entry: str | None
+    """Su póliza (mje_…), o null."""
+    proposed_entry: list[SettlementProposedEntryItem]
+    """La póliza que se registraría hoy. Vacía sin depósito."""
+    notices: list[str]
+    """Avisos, como una retención que no corresponde a las tasas de la ley."""
+    created_at: str | None
+    """Cuándo se creó, ISO 8601 con la hora de la Ciudad de México (-06:00)."""
+
+
+class SettlementImport(TypedDict):
+    """Lo que se agregó, y la liquidación."""
+    object: Literal["settlement_import"]
+    """Qué tipo de objeto es («invoice», «customer»…)."""
+    livemode: bool
+    """true en producción (llaves fk_live_), false en pruebas (fk_test_). Lo de pruebas no vale ante el SAT."""
+    issuer: str
+    """El emisor."""
+    added: int
+    """Operaciones que se agregaron."""
+    duplicates: int
+    """Operaciones que ya estaban y se omitieron."""
+    warnings: list[str]
+    """Lo que cambió en el origen y se dejó como estaba."""
+    settlement: Settlement
+
+
+class DeletedSettlement(TypedDict):
+    """Una liquidación que se eliminó."""
+    id: str
+    """Identificador del objeto, con su prefijo (iss_, inv_, ret_, cus_, prd_, emp_, bat_, brn_, whs_, stm_, adj_, evt_, whe_)."""
+    livemode: bool
+    """true en producción (llaves fk_live_), false en pruebas (fk_test_). Lo de pruebas no vale ante el SAT."""
+    object: Literal["settlement"]
+    """Qué tipo de objeto es («invoice», «customer»…)."""
+    deleted: Literal[True]
+    """Siempre true."""
+
+
+class SettlementOperation(TypedDict):
+    """Una operación de una liquidación."""
+    id: str
+    """Identificador del objeto, con su prefijo (iss_, inv_, ret_, cus_, prd_, emp_, bat_, brn_, whs_, stm_, adj_, evt_, whe_)."""
+    livemode: bool
+    """true en producción (llaves fk_live_), false en pruebas (fk_test_). Lo de pruebas no vale ante el SAT."""
+    object: Literal["settlement_operation"]
+    """Qué tipo de objeto es («invoice», «customer»…)."""
+    settlement: str
+    """Su liquidación (stt_…)."""
+    type: Literal["sale", "refund", "chargeback", "fee", "fee_tax", "shipping", "isr_withheld", "iva_withheld", "reserve", "adjustment", "unclassified"]
+    """Qué es."""
+    amount: float
+    """Su importe, con su signo."""
+    description: str
+    """El concepto, como lo dice el origen."""
+    date: str
+    """Su día (AAAA-MM-DD)."""
+    operation_id: str | None
+    """Su identificador en el origen, o null."""
+    order_id: str | None
+    """Su pedido o ticket, o null."""
+    invoice: str | None
+    """El UUID de la factura que la ampara, o null."""
+
+
+class SettlementConnectionProblem(TypedDict):
+    code: Literal["reconnect", "account_changed", "report_columns", "origin_unavailable"]
+    """reconnect (hay que conectar la cuenta de nuevo), account_changed (el RFC conectó otra cuenta: enciéndala otra vez), report_columns (a su reporte de Mercado Pago le faltan columnas) u origin_unavailable (el origen no respondió; se reintenta solo)."""
+    message: str
+    """Qué pasó y cómo resolverlo."""
+
+
+class SettlementConnectionSkippedDepositsItem(TypedDict):
+    reference: str
+    """El identificador del depósito en el origen."""
+    date: str
+    """El día del depósito (AAAA-MM-DD)."""
+    amount: float
+    """Lo depositado."""
+    currency: str
+    """La moneda."""
+    reason: Literal["manual_payout", "unbalanced", "currency", "too_large"]
+    """manual_payout (un retiro a mano no dice qué ventas trae), unbalanced (sus operaciones no suman lo depositado), currency (una moneda que no se lee) o too_large (demasiadas operaciones: mándelas con POST /v1/settlements)."""
+
+
+class SettlementConnection(TypedDict):
+    """Una cuenta de Stripe o Mercado Pago cuyos depósitos pueden llegar solos como liquidaciones."""
+    object: Literal["settlement_connection"]
+    """Qué tipo de objeto es («invoice», «customer»…)."""
+    livemode: bool
+    """true en producción (llaves fk_live_), false en pruebas (fk_test_). Lo de pruebas no vale ante el SAT."""
+    issuer: str
+    """El emisor."""
+    origin: Literal["stripe", "mercado_pago"]
+    """De quién es la cuenta."""
+    connected: bool
+    """Si el emisor tiene conectada una cuenta (se conecta en la app, en Cobros en línea)."""
+    account: str | None
+    """El nombre de la cuenta, si el origen lo da."""
+    enabled: bool
+    """Si sus depósitos llegan solos."""
+    since: str | None
+    """Desde qué día se traen (AAAA-MM-DD)."""
+    last_read_at: str | None
+    """Cuándo se leyó completa por última vez."""
+    preparing: bool
+    """Mercado Pago está preparando el reporte."""
+    problem: SettlementConnectionProblem | None
+    """Por qué no se está leyendo, o null."""
+    skipped_deposits: list[SettlementConnectionSkippedDepositsItem]
+    """Los depósitos que no se trajeron, y por qué."""
+
+
+class SettlementWithholdingsMonthsItemReported(TypedDict):
+    """Lo que dicen las liquidaciones."""
+    isr: float
+    """ISR retenido."""
+    iva: float
+    """IVA retenido."""
+
+
+class SettlementWithholdingsMonthsItemCertified(TypedDict):
+    """Lo que dicen las constancias: lo que se puede acreditar."""
+    isr: float
+    """ISR retenido."""
+    iva: float
+    """IVA retenido."""
+
+
+class SettlementWithholdingsMonthsItem(TypedDict):
+    month: str
+    """El mes de las ventas (AAAA-MM)."""
+    reported: SettlementWithholdingsMonthsItemReported
+    """Lo que dicen las liquidaciones."""
+    certified: SettlementWithholdingsMonthsItemCertified
+    """Lo que dicen las constancias: lo que se puede acreditar."""
+    certificates: int
+    """Cuántas constancias hay de ese mes."""
+    status: Literal["matched", "missing", "different"]
+    """matched (iguales), missing (falta la constancia) o different (dicen otro importe)."""
+
+
+class SettlementWithholdings(TypedDict):
+    """Los impuestos que retuvieron las plataformas en el año, contra sus constancias."""
+    object: Literal["settlement_withholdings"]
+    """Qué tipo de objeto es («invoice», «customer»…)."""
+    livemode: bool
+    """true en producción (llaves fk_live_), false en pruebas (fk_test_). Lo de pruebas no vale ante el SAT."""
+    issuer: str
+    """El emisor."""
+    year: int
+    """El año."""
+    months: list[SettlementWithholdingsMonthsItem]
+    """Los meses con retenciones, en orden."""
 
 
 class PurchaseReceiptStore(TypedDict):
@@ -19531,7 +23019,7 @@ class CfdiVerification(TypedDict):
     """Cuándo se le preguntó al SAT."""
 
 
-EventType = Literal["invoice.stamped", "invoice.failed", "invoice.canceled", "invoice.cancellation_pending", "invoice.cancellation_rejected", "invoice.cancellation_failed", "invoice.paid", "invoice.partially_paid", "invoice.email_bounced", "invoice.email_complained", "invoice.draft_created", "invoice.draft_updated", "invoice.draft_deleted", "retention.stamped", "retention.failed", "retention.canceled", "invoice_batch.completed", "payroll_batch.completed", "retention_batch.completed", "idse_lote.processed", "idse_submission.failed", "idse_emision.ready", "idse_connection.failed", "customer.created", "customer.updated", "customer.deleted", "product.created", "product.updated", "product.deleted", "customer_data_request.completed", "sat_download.completed", "sat_download.failed", "sat_declaration.created", "sat_declaration.updated", "sat_refresh.completed", "sat_refresh.failed", "pos.shift_closed", "ticket.invoiced", "ticket.included_in_global", "recurring_invoice.failed", "quote.viewed", "quote.accepted", "quote.changes_requested", "quote.rejected", "quote.withdrawn", "sales_order.confirmed", "sales_order.customer_confirmed", "sales_order.delivered", "sales_order.paid", "sales_order.canceled", "purchase_order.created", "purchase_order.approved", "purchase_order.rejected", "purchase_order.sent", "purchase_order.partially_received", "purchase_order.received", "purchase_order.paid", "purchase_order.closed", "purchase_order.canceled", "supplier_invoice.received", "supplier_invoice.approved", "supplier_invoice.rejected", "supplier_invoice.scheduled", "supplier_invoice.paid", "portal_supplier.approved", "payout.approved", "payout.paid", "payout.partially_paid", "payout.failed", "payout.canceled", "payout_transfer.succeeded", "payout_transfer.failed", "payout_transfer.returned", "issuer.ready", "balance.low", "storage.high", "usage.high", "test_clock.ready", "rule.matched"]
+EventType = Literal["invoice.stamped", "invoice.failed", "invoice.canceled", "invoice.cancellation_pending", "invoice.cancellation_rejected", "invoice.cancellation_failed", "invoice.paid", "invoice.partially_paid", "invoice.email_bounced", "invoice.email_complained", "invoice.draft_created", "invoice.draft_updated", "invoice.draft_deleted", "retention.stamped", "retention.failed", "retention.canceled", "invoice_batch.completed", "payroll_batch.completed", "retention_batch.completed", "idse_lote.processed", "idse_submission.failed", "idse_emision.ready", "idse_connection.failed", "customer.created", "customer.updated", "customer.deleted", "product.created", "product.updated", "product.deleted", "customer_data_request.completed", "sat_download.completed", "sat_download.failed", "sat_declaration.created", "sat_declaration.updated", "sat_refresh.completed", "sat_refresh.failed", "pos.shift_closed", "ticket.invoiced", "ticket.included_in_global", "recurring_invoice.failed", "quote.viewed", "quote.accepted", "quote.changes_requested", "quote.rejected", "quote.withdrawn", "sales_order.confirmed", "sales_order.customer_confirmed", "sales_order.delivered", "sales_order.paid", "sales_order.canceled", "purchase_order.created", "purchase_order.approved", "purchase_order.rejected", "purchase_order.sent", "purchase_order.partially_received", "purchase_order.received", "purchase_order.paid", "purchase_order.closed", "purchase_order.canceled", "supplier_invoice.received", "supplier_invoice.approved", "supplier_invoice.rejected", "supplier_invoice.scheduled", "supplier_invoice.paid", "portal_supplier.approved", "payout.approved", "payout.paid", "payout.partially_paid", "payout.failed", "payout.canceled", "payout_transfer.succeeded", "payout_transfer.failed", "payout_transfer.returned", "issuer.ready", "issuer.certificate_deleted", "balance.low", "storage.high", "usage.high", "test_clock.ready", "rule.matched"]
 """Lo que puede pasar: el tipo de cada evento."""
 
 
@@ -19697,7 +23185,7 @@ class InvoiceStampedEvent(TypedDict):
     object: Literal["event"]
     """Qué tipo de objeto es («invoice», «customer»…)."""
     type: Literal["invoice.stamped"]
-    """Qué pasó: invoice.stamped, invoice.failed, invoice.canceled, invoice.cancellation_pending, invoice.cancellation_rejected, invoice.cancellation_failed, invoice.paid, invoice.partially_paid, retention.stamped, retention.failed, retention.canceled, invoice_batch.completed, payroll_batch.completed, retention_batch.completed, customer.created, customer.updated, customer.deleted, product.created, product.updated, product.deleted, customer_data_request.completed, sat_download.completed, sat_download.failed, sat_declaration.created, sat_declaration.updated, sat_refresh.completed, sat_refresh.failed, idse_lote.processed, idse_submission.failed, idse_emision.ready, idse_connection.failed, ticket.invoiced, ticket.included_in_global, pos.shift_closed, recurring_invoice.failed, quote.viewed, quote.accepted, quote.changes_requested, quote.rejected, quote.withdrawn, sales_order.confirmed, sales_order.customer_confirmed, sales_order.delivered, sales_order.paid, sales_order.canceled, purchase_order.created, purchase_order.approved, purchase_order.rejected, purchase_order.sent, purchase_order.partially_received, purchase_order.received, purchase_order.paid, purchase_order.closed, purchase_order.canceled, supplier_invoice.received, supplier_invoice.approved, supplier_invoice.rejected, supplier_invoice.scheduled, supplier_invoice.paid, portal_supplier.approved, payout.approved, payout.paid, payout.partially_paid, payout.failed, payout.canceled, payout_transfer.succeeded, payout_transfer.failed, payout_transfer.returned, issuer.ready, balance.low, usage.high, test_clock.ready o rule.matched."""
+    """Qué pasó: invoice.stamped, invoice.failed, invoice.canceled, invoice.cancellation_pending, invoice.cancellation_rejected, invoice.cancellation_failed, invoice.paid, invoice.partially_paid, retention.stamped, retention.failed, retention.canceled, invoice_batch.completed, payroll_batch.completed, retention_batch.completed, customer.created, customer.updated, customer.deleted, product.created, product.updated, product.deleted, customer_data_request.completed, sat_download.completed, sat_download.failed, sat_declaration.created, sat_declaration.updated, sat_refresh.completed, sat_refresh.failed, idse_lote.processed, idse_submission.failed, idse_emision.ready, idse_connection.failed, ticket.invoiced, ticket.included_in_global, pos.shift_closed, recurring_invoice.failed, quote.viewed, quote.accepted, quote.changes_requested, quote.rejected, quote.withdrawn, sales_order.confirmed, sales_order.customer_confirmed, sales_order.delivered, sales_order.paid, sales_order.canceled, purchase_order.created, purchase_order.approved, purchase_order.rejected, purchase_order.sent, purchase_order.partially_received, purchase_order.received, purchase_order.paid, purchase_order.closed, purchase_order.canceled, supplier_invoice.received, supplier_invoice.approved, supplier_invoice.rejected, supplier_invoice.scheduled, supplier_invoice.paid, portal_supplier.approved, payout.approved, payout.paid, payout.partially_paid, payout.failed, payout.canceled, payout_transfer.succeeded, payout_transfer.failed, payout_transfer.returned, issuer.ready, issuer.certificate_deleted, balance.low, usage.high, test_clock.ready o rule.matched."""
     api_version: str
     """Versión de la API con que se armó el objeto."""
     livemode: bool
@@ -19714,7 +23202,7 @@ class InvoiceFailedEvent(TypedDict):
     object: Literal["event"]
     """Qué tipo de objeto es («invoice», «customer»…)."""
     type: Literal["invoice.failed"]
-    """Qué pasó: invoice.stamped, invoice.failed, invoice.canceled, invoice.cancellation_pending, invoice.cancellation_rejected, invoice.cancellation_failed, invoice.paid, invoice.partially_paid, retention.stamped, retention.failed, retention.canceled, invoice_batch.completed, payroll_batch.completed, retention_batch.completed, customer.created, customer.updated, customer.deleted, product.created, product.updated, product.deleted, customer_data_request.completed, sat_download.completed, sat_download.failed, sat_declaration.created, sat_declaration.updated, sat_refresh.completed, sat_refresh.failed, idse_lote.processed, idse_submission.failed, idse_emision.ready, idse_connection.failed, ticket.invoiced, ticket.included_in_global, pos.shift_closed, recurring_invoice.failed, quote.viewed, quote.accepted, quote.changes_requested, quote.rejected, quote.withdrawn, sales_order.confirmed, sales_order.customer_confirmed, sales_order.delivered, sales_order.paid, sales_order.canceled, purchase_order.created, purchase_order.approved, purchase_order.rejected, purchase_order.sent, purchase_order.partially_received, purchase_order.received, purchase_order.paid, purchase_order.closed, purchase_order.canceled, supplier_invoice.received, supplier_invoice.approved, supplier_invoice.rejected, supplier_invoice.scheduled, supplier_invoice.paid, portal_supplier.approved, payout.approved, payout.paid, payout.partially_paid, payout.failed, payout.canceled, payout_transfer.succeeded, payout_transfer.failed, payout_transfer.returned, issuer.ready, balance.low, usage.high, test_clock.ready o rule.matched."""
+    """Qué pasó: invoice.stamped, invoice.failed, invoice.canceled, invoice.cancellation_pending, invoice.cancellation_rejected, invoice.cancellation_failed, invoice.paid, invoice.partially_paid, retention.stamped, retention.failed, retention.canceled, invoice_batch.completed, payroll_batch.completed, retention_batch.completed, customer.created, customer.updated, customer.deleted, product.created, product.updated, product.deleted, customer_data_request.completed, sat_download.completed, sat_download.failed, sat_declaration.created, sat_declaration.updated, sat_refresh.completed, sat_refresh.failed, idse_lote.processed, idse_submission.failed, idse_emision.ready, idse_connection.failed, ticket.invoiced, ticket.included_in_global, pos.shift_closed, recurring_invoice.failed, quote.viewed, quote.accepted, quote.changes_requested, quote.rejected, quote.withdrawn, sales_order.confirmed, sales_order.customer_confirmed, sales_order.delivered, sales_order.paid, sales_order.canceled, purchase_order.created, purchase_order.approved, purchase_order.rejected, purchase_order.sent, purchase_order.partially_received, purchase_order.received, purchase_order.paid, purchase_order.closed, purchase_order.canceled, supplier_invoice.received, supplier_invoice.approved, supplier_invoice.rejected, supplier_invoice.scheduled, supplier_invoice.paid, portal_supplier.approved, payout.approved, payout.paid, payout.partially_paid, payout.failed, payout.canceled, payout_transfer.succeeded, payout_transfer.failed, payout_transfer.returned, issuer.ready, issuer.certificate_deleted, balance.low, usage.high, test_clock.ready o rule.matched."""
     api_version: str
     """Versión de la API con que se armó el objeto."""
     livemode: bool
@@ -19731,7 +23219,7 @@ class InvoiceCanceledEvent(TypedDict):
     object: Literal["event"]
     """Qué tipo de objeto es («invoice», «customer»…)."""
     type: Literal["invoice.canceled"]
-    """Qué pasó: invoice.stamped, invoice.failed, invoice.canceled, invoice.cancellation_pending, invoice.cancellation_rejected, invoice.cancellation_failed, invoice.paid, invoice.partially_paid, retention.stamped, retention.failed, retention.canceled, invoice_batch.completed, payroll_batch.completed, retention_batch.completed, customer.created, customer.updated, customer.deleted, product.created, product.updated, product.deleted, customer_data_request.completed, sat_download.completed, sat_download.failed, sat_declaration.created, sat_declaration.updated, sat_refresh.completed, sat_refresh.failed, idse_lote.processed, idse_submission.failed, idse_emision.ready, idse_connection.failed, ticket.invoiced, ticket.included_in_global, pos.shift_closed, recurring_invoice.failed, quote.viewed, quote.accepted, quote.changes_requested, quote.rejected, quote.withdrawn, sales_order.confirmed, sales_order.customer_confirmed, sales_order.delivered, sales_order.paid, sales_order.canceled, purchase_order.created, purchase_order.approved, purchase_order.rejected, purchase_order.sent, purchase_order.partially_received, purchase_order.received, purchase_order.paid, purchase_order.closed, purchase_order.canceled, supplier_invoice.received, supplier_invoice.approved, supplier_invoice.rejected, supplier_invoice.scheduled, supplier_invoice.paid, portal_supplier.approved, payout.approved, payout.paid, payout.partially_paid, payout.failed, payout.canceled, payout_transfer.succeeded, payout_transfer.failed, payout_transfer.returned, issuer.ready, balance.low, usage.high, test_clock.ready o rule.matched."""
+    """Qué pasó: invoice.stamped, invoice.failed, invoice.canceled, invoice.cancellation_pending, invoice.cancellation_rejected, invoice.cancellation_failed, invoice.paid, invoice.partially_paid, retention.stamped, retention.failed, retention.canceled, invoice_batch.completed, payroll_batch.completed, retention_batch.completed, customer.created, customer.updated, customer.deleted, product.created, product.updated, product.deleted, customer_data_request.completed, sat_download.completed, sat_download.failed, sat_declaration.created, sat_declaration.updated, sat_refresh.completed, sat_refresh.failed, idse_lote.processed, idse_submission.failed, idse_emision.ready, idse_connection.failed, ticket.invoiced, ticket.included_in_global, pos.shift_closed, recurring_invoice.failed, quote.viewed, quote.accepted, quote.changes_requested, quote.rejected, quote.withdrawn, sales_order.confirmed, sales_order.customer_confirmed, sales_order.delivered, sales_order.paid, sales_order.canceled, purchase_order.created, purchase_order.approved, purchase_order.rejected, purchase_order.sent, purchase_order.partially_received, purchase_order.received, purchase_order.paid, purchase_order.closed, purchase_order.canceled, supplier_invoice.received, supplier_invoice.approved, supplier_invoice.rejected, supplier_invoice.scheduled, supplier_invoice.paid, portal_supplier.approved, payout.approved, payout.paid, payout.partially_paid, payout.failed, payout.canceled, payout_transfer.succeeded, payout_transfer.failed, payout_transfer.returned, issuer.ready, issuer.certificate_deleted, balance.low, usage.high, test_clock.ready o rule.matched."""
     api_version: str
     """Versión de la API con que se armó el objeto."""
     livemode: bool
@@ -19748,7 +23236,7 @@ class InvoiceCancellationPendingEvent(TypedDict):
     object: Literal["event"]
     """Qué tipo de objeto es («invoice», «customer»…)."""
     type: Literal["invoice.cancellation_pending"]
-    """Qué pasó: invoice.stamped, invoice.failed, invoice.canceled, invoice.cancellation_pending, invoice.cancellation_rejected, invoice.cancellation_failed, invoice.paid, invoice.partially_paid, retention.stamped, retention.failed, retention.canceled, invoice_batch.completed, payroll_batch.completed, retention_batch.completed, customer.created, customer.updated, customer.deleted, product.created, product.updated, product.deleted, customer_data_request.completed, sat_download.completed, sat_download.failed, sat_declaration.created, sat_declaration.updated, sat_refresh.completed, sat_refresh.failed, idse_lote.processed, idse_submission.failed, idse_emision.ready, idse_connection.failed, ticket.invoiced, ticket.included_in_global, pos.shift_closed, recurring_invoice.failed, quote.viewed, quote.accepted, quote.changes_requested, quote.rejected, quote.withdrawn, sales_order.confirmed, sales_order.customer_confirmed, sales_order.delivered, sales_order.paid, sales_order.canceled, purchase_order.created, purchase_order.approved, purchase_order.rejected, purchase_order.sent, purchase_order.partially_received, purchase_order.received, purchase_order.paid, purchase_order.closed, purchase_order.canceled, supplier_invoice.received, supplier_invoice.approved, supplier_invoice.rejected, supplier_invoice.scheduled, supplier_invoice.paid, portal_supplier.approved, payout.approved, payout.paid, payout.partially_paid, payout.failed, payout.canceled, payout_transfer.succeeded, payout_transfer.failed, payout_transfer.returned, issuer.ready, balance.low, usage.high, test_clock.ready o rule.matched."""
+    """Qué pasó: invoice.stamped, invoice.failed, invoice.canceled, invoice.cancellation_pending, invoice.cancellation_rejected, invoice.cancellation_failed, invoice.paid, invoice.partially_paid, retention.stamped, retention.failed, retention.canceled, invoice_batch.completed, payroll_batch.completed, retention_batch.completed, customer.created, customer.updated, customer.deleted, product.created, product.updated, product.deleted, customer_data_request.completed, sat_download.completed, sat_download.failed, sat_declaration.created, sat_declaration.updated, sat_refresh.completed, sat_refresh.failed, idse_lote.processed, idse_submission.failed, idse_emision.ready, idse_connection.failed, ticket.invoiced, ticket.included_in_global, pos.shift_closed, recurring_invoice.failed, quote.viewed, quote.accepted, quote.changes_requested, quote.rejected, quote.withdrawn, sales_order.confirmed, sales_order.customer_confirmed, sales_order.delivered, sales_order.paid, sales_order.canceled, purchase_order.created, purchase_order.approved, purchase_order.rejected, purchase_order.sent, purchase_order.partially_received, purchase_order.received, purchase_order.paid, purchase_order.closed, purchase_order.canceled, supplier_invoice.received, supplier_invoice.approved, supplier_invoice.rejected, supplier_invoice.scheduled, supplier_invoice.paid, portal_supplier.approved, payout.approved, payout.paid, payout.partially_paid, payout.failed, payout.canceled, payout_transfer.succeeded, payout_transfer.failed, payout_transfer.returned, issuer.ready, issuer.certificate_deleted, balance.low, usage.high, test_clock.ready o rule.matched."""
     api_version: str
     """Versión de la API con que se armó el objeto."""
     livemode: bool
@@ -19765,7 +23253,7 @@ class InvoiceCancellationRejectedEvent(TypedDict):
     object: Literal["event"]
     """Qué tipo de objeto es («invoice», «customer»…)."""
     type: Literal["invoice.cancellation_rejected"]
-    """Qué pasó: invoice.stamped, invoice.failed, invoice.canceled, invoice.cancellation_pending, invoice.cancellation_rejected, invoice.cancellation_failed, invoice.paid, invoice.partially_paid, retention.stamped, retention.failed, retention.canceled, invoice_batch.completed, payroll_batch.completed, retention_batch.completed, customer.created, customer.updated, customer.deleted, product.created, product.updated, product.deleted, customer_data_request.completed, sat_download.completed, sat_download.failed, sat_declaration.created, sat_declaration.updated, sat_refresh.completed, sat_refresh.failed, idse_lote.processed, idse_submission.failed, idse_emision.ready, idse_connection.failed, ticket.invoiced, ticket.included_in_global, pos.shift_closed, recurring_invoice.failed, quote.viewed, quote.accepted, quote.changes_requested, quote.rejected, quote.withdrawn, sales_order.confirmed, sales_order.customer_confirmed, sales_order.delivered, sales_order.paid, sales_order.canceled, purchase_order.created, purchase_order.approved, purchase_order.rejected, purchase_order.sent, purchase_order.partially_received, purchase_order.received, purchase_order.paid, purchase_order.closed, purchase_order.canceled, supplier_invoice.received, supplier_invoice.approved, supplier_invoice.rejected, supplier_invoice.scheduled, supplier_invoice.paid, portal_supplier.approved, payout.approved, payout.paid, payout.partially_paid, payout.failed, payout.canceled, payout_transfer.succeeded, payout_transfer.failed, payout_transfer.returned, issuer.ready, balance.low, usage.high, test_clock.ready o rule.matched."""
+    """Qué pasó: invoice.stamped, invoice.failed, invoice.canceled, invoice.cancellation_pending, invoice.cancellation_rejected, invoice.cancellation_failed, invoice.paid, invoice.partially_paid, retention.stamped, retention.failed, retention.canceled, invoice_batch.completed, payroll_batch.completed, retention_batch.completed, customer.created, customer.updated, customer.deleted, product.created, product.updated, product.deleted, customer_data_request.completed, sat_download.completed, sat_download.failed, sat_declaration.created, sat_declaration.updated, sat_refresh.completed, sat_refresh.failed, idse_lote.processed, idse_submission.failed, idse_emision.ready, idse_connection.failed, ticket.invoiced, ticket.included_in_global, pos.shift_closed, recurring_invoice.failed, quote.viewed, quote.accepted, quote.changes_requested, quote.rejected, quote.withdrawn, sales_order.confirmed, sales_order.customer_confirmed, sales_order.delivered, sales_order.paid, sales_order.canceled, purchase_order.created, purchase_order.approved, purchase_order.rejected, purchase_order.sent, purchase_order.partially_received, purchase_order.received, purchase_order.paid, purchase_order.closed, purchase_order.canceled, supplier_invoice.received, supplier_invoice.approved, supplier_invoice.rejected, supplier_invoice.scheduled, supplier_invoice.paid, portal_supplier.approved, payout.approved, payout.paid, payout.partially_paid, payout.failed, payout.canceled, payout_transfer.succeeded, payout_transfer.failed, payout_transfer.returned, issuer.ready, issuer.certificate_deleted, balance.low, usage.high, test_clock.ready o rule.matched."""
     api_version: str
     """Versión de la API con que se armó el objeto."""
     livemode: bool
@@ -19782,7 +23270,7 @@ class InvoiceCancellationFailedEvent(TypedDict):
     object: Literal["event"]
     """Qué tipo de objeto es («invoice», «customer»…)."""
     type: Literal["invoice.cancellation_failed"]
-    """Qué pasó: invoice.stamped, invoice.failed, invoice.canceled, invoice.cancellation_pending, invoice.cancellation_rejected, invoice.cancellation_failed, invoice.paid, invoice.partially_paid, retention.stamped, retention.failed, retention.canceled, invoice_batch.completed, payroll_batch.completed, retention_batch.completed, customer.created, customer.updated, customer.deleted, product.created, product.updated, product.deleted, customer_data_request.completed, sat_download.completed, sat_download.failed, sat_declaration.created, sat_declaration.updated, sat_refresh.completed, sat_refresh.failed, idse_lote.processed, idse_submission.failed, idse_emision.ready, idse_connection.failed, ticket.invoiced, ticket.included_in_global, pos.shift_closed, recurring_invoice.failed, quote.viewed, quote.accepted, quote.changes_requested, quote.rejected, quote.withdrawn, sales_order.confirmed, sales_order.customer_confirmed, sales_order.delivered, sales_order.paid, sales_order.canceled, purchase_order.created, purchase_order.approved, purchase_order.rejected, purchase_order.sent, purchase_order.partially_received, purchase_order.received, purchase_order.paid, purchase_order.closed, purchase_order.canceled, supplier_invoice.received, supplier_invoice.approved, supplier_invoice.rejected, supplier_invoice.scheduled, supplier_invoice.paid, portal_supplier.approved, payout.approved, payout.paid, payout.partially_paid, payout.failed, payout.canceled, payout_transfer.succeeded, payout_transfer.failed, payout_transfer.returned, issuer.ready, balance.low, usage.high, test_clock.ready o rule.matched."""
+    """Qué pasó: invoice.stamped, invoice.failed, invoice.canceled, invoice.cancellation_pending, invoice.cancellation_rejected, invoice.cancellation_failed, invoice.paid, invoice.partially_paid, retention.stamped, retention.failed, retention.canceled, invoice_batch.completed, payroll_batch.completed, retention_batch.completed, customer.created, customer.updated, customer.deleted, product.created, product.updated, product.deleted, customer_data_request.completed, sat_download.completed, sat_download.failed, sat_declaration.created, sat_declaration.updated, sat_refresh.completed, sat_refresh.failed, idse_lote.processed, idse_submission.failed, idse_emision.ready, idse_connection.failed, ticket.invoiced, ticket.included_in_global, pos.shift_closed, recurring_invoice.failed, quote.viewed, quote.accepted, quote.changes_requested, quote.rejected, quote.withdrawn, sales_order.confirmed, sales_order.customer_confirmed, sales_order.delivered, sales_order.paid, sales_order.canceled, purchase_order.created, purchase_order.approved, purchase_order.rejected, purchase_order.sent, purchase_order.partially_received, purchase_order.received, purchase_order.paid, purchase_order.closed, purchase_order.canceled, supplier_invoice.received, supplier_invoice.approved, supplier_invoice.rejected, supplier_invoice.scheduled, supplier_invoice.paid, portal_supplier.approved, payout.approved, payout.paid, payout.partially_paid, payout.failed, payout.canceled, payout_transfer.succeeded, payout_transfer.failed, payout_transfer.returned, issuer.ready, issuer.certificate_deleted, balance.low, usage.high, test_clock.ready o rule.matched."""
     api_version: str
     """Versión de la API con que se armó el objeto."""
     livemode: bool
@@ -19799,7 +23287,7 @@ class InvoicePaidEvent(TypedDict):
     object: Literal["event"]
     """Qué tipo de objeto es («invoice», «customer»…)."""
     type: Literal["invoice.paid"]
-    """Qué pasó: invoice.stamped, invoice.failed, invoice.canceled, invoice.cancellation_pending, invoice.cancellation_rejected, invoice.cancellation_failed, invoice.paid, invoice.partially_paid, retention.stamped, retention.failed, retention.canceled, invoice_batch.completed, payroll_batch.completed, retention_batch.completed, customer.created, customer.updated, customer.deleted, product.created, product.updated, product.deleted, customer_data_request.completed, sat_download.completed, sat_download.failed, sat_declaration.created, sat_declaration.updated, sat_refresh.completed, sat_refresh.failed, idse_lote.processed, idse_submission.failed, idse_emision.ready, idse_connection.failed, ticket.invoiced, ticket.included_in_global, pos.shift_closed, recurring_invoice.failed, quote.viewed, quote.accepted, quote.changes_requested, quote.rejected, quote.withdrawn, sales_order.confirmed, sales_order.customer_confirmed, sales_order.delivered, sales_order.paid, sales_order.canceled, purchase_order.created, purchase_order.approved, purchase_order.rejected, purchase_order.sent, purchase_order.partially_received, purchase_order.received, purchase_order.paid, purchase_order.closed, purchase_order.canceled, supplier_invoice.received, supplier_invoice.approved, supplier_invoice.rejected, supplier_invoice.scheduled, supplier_invoice.paid, portal_supplier.approved, payout.approved, payout.paid, payout.partially_paid, payout.failed, payout.canceled, payout_transfer.succeeded, payout_transfer.failed, payout_transfer.returned, issuer.ready, balance.low, usage.high, test_clock.ready o rule.matched."""
+    """Qué pasó: invoice.stamped, invoice.failed, invoice.canceled, invoice.cancellation_pending, invoice.cancellation_rejected, invoice.cancellation_failed, invoice.paid, invoice.partially_paid, retention.stamped, retention.failed, retention.canceled, invoice_batch.completed, payroll_batch.completed, retention_batch.completed, customer.created, customer.updated, customer.deleted, product.created, product.updated, product.deleted, customer_data_request.completed, sat_download.completed, sat_download.failed, sat_declaration.created, sat_declaration.updated, sat_refresh.completed, sat_refresh.failed, idse_lote.processed, idse_submission.failed, idse_emision.ready, idse_connection.failed, ticket.invoiced, ticket.included_in_global, pos.shift_closed, recurring_invoice.failed, quote.viewed, quote.accepted, quote.changes_requested, quote.rejected, quote.withdrawn, sales_order.confirmed, sales_order.customer_confirmed, sales_order.delivered, sales_order.paid, sales_order.canceled, purchase_order.created, purchase_order.approved, purchase_order.rejected, purchase_order.sent, purchase_order.partially_received, purchase_order.received, purchase_order.paid, purchase_order.closed, purchase_order.canceled, supplier_invoice.received, supplier_invoice.approved, supplier_invoice.rejected, supplier_invoice.scheduled, supplier_invoice.paid, portal_supplier.approved, payout.approved, payout.paid, payout.partially_paid, payout.failed, payout.canceled, payout_transfer.succeeded, payout_transfer.failed, payout_transfer.returned, issuer.ready, issuer.certificate_deleted, balance.low, usage.high, test_clock.ready o rule.matched."""
     api_version: str
     """Versión de la API con que se armó el objeto."""
     livemode: bool
@@ -19816,7 +23304,7 @@ class InvoicePartiallyPaidEvent(TypedDict):
     object: Literal["event"]
     """Qué tipo de objeto es («invoice», «customer»…)."""
     type: Literal["invoice.partially_paid"]
-    """Qué pasó: invoice.stamped, invoice.failed, invoice.canceled, invoice.cancellation_pending, invoice.cancellation_rejected, invoice.cancellation_failed, invoice.paid, invoice.partially_paid, retention.stamped, retention.failed, retention.canceled, invoice_batch.completed, payroll_batch.completed, retention_batch.completed, customer.created, customer.updated, customer.deleted, product.created, product.updated, product.deleted, customer_data_request.completed, sat_download.completed, sat_download.failed, sat_declaration.created, sat_declaration.updated, sat_refresh.completed, sat_refresh.failed, idse_lote.processed, idse_submission.failed, idse_emision.ready, idse_connection.failed, ticket.invoiced, ticket.included_in_global, pos.shift_closed, recurring_invoice.failed, quote.viewed, quote.accepted, quote.changes_requested, quote.rejected, quote.withdrawn, sales_order.confirmed, sales_order.customer_confirmed, sales_order.delivered, sales_order.paid, sales_order.canceled, purchase_order.created, purchase_order.approved, purchase_order.rejected, purchase_order.sent, purchase_order.partially_received, purchase_order.received, purchase_order.paid, purchase_order.closed, purchase_order.canceled, supplier_invoice.received, supplier_invoice.approved, supplier_invoice.rejected, supplier_invoice.scheduled, supplier_invoice.paid, portal_supplier.approved, payout.approved, payout.paid, payout.partially_paid, payout.failed, payout.canceled, payout_transfer.succeeded, payout_transfer.failed, payout_transfer.returned, issuer.ready, balance.low, usage.high, test_clock.ready o rule.matched."""
+    """Qué pasó: invoice.stamped, invoice.failed, invoice.canceled, invoice.cancellation_pending, invoice.cancellation_rejected, invoice.cancellation_failed, invoice.paid, invoice.partially_paid, retention.stamped, retention.failed, retention.canceled, invoice_batch.completed, payroll_batch.completed, retention_batch.completed, customer.created, customer.updated, customer.deleted, product.created, product.updated, product.deleted, customer_data_request.completed, sat_download.completed, sat_download.failed, sat_declaration.created, sat_declaration.updated, sat_refresh.completed, sat_refresh.failed, idse_lote.processed, idse_submission.failed, idse_emision.ready, idse_connection.failed, ticket.invoiced, ticket.included_in_global, pos.shift_closed, recurring_invoice.failed, quote.viewed, quote.accepted, quote.changes_requested, quote.rejected, quote.withdrawn, sales_order.confirmed, sales_order.customer_confirmed, sales_order.delivered, sales_order.paid, sales_order.canceled, purchase_order.created, purchase_order.approved, purchase_order.rejected, purchase_order.sent, purchase_order.partially_received, purchase_order.received, purchase_order.paid, purchase_order.closed, purchase_order.canceled, supplier_invoice.received, supplier_invoice.approved, supplier_invoice.rejected, supplier_invoice.scheduled, supplier_invoice.paid, portal_supplier.approved, payout.approved, payout.paid, payout.partially_paid, payout.failed, payout.canceled, payout_transfer.succeeded, payout_transfer.failed, payout_transfer.returned, issuer.ready, issuer.certificate_deleted, balance.low, usage.high, test_clock.ready o rule.matched."""
     api_version: str
     """Versión de la API con que se armó el objeto."""
     livemode: bool
@@ -19833,7 +23321,7 @@ class InvoiceEmailBouncedEvent(TypedDict):
     object: Literal["event"]
     """Qué tipo de objeto es («invoice», «customer»…)."""
     type: Literal["invoice.email_bounced"]
-    """Qué pasó: invoice.stamped, invoice.failed, invoice.canceled, invoice.cancellation_pending, invoice.cancellation_rejected, invoice.cancellation_failed, invoice.paid, invoice.partially_paid, retention.stamped, retention.failed, retention.canceled, invoice_batch.completed, payroll_batch.completed, retention_batch.completed, customer.created, customer.updated, customer.deleted, product.created, product.updated, product.deleted, customer_data_request.completed, sat_download.completed, sat_download.failed, sat_declaration.created, sat_declaration.updated, sat_refresh.completed, sat_refresh.failed, idse_lote.processed, idse_submission.failed, idse_emision.ready, idse_connection.failed, ticket.invoiced, ticket.included_in_global, pos.shift_closed, recurring_invoice.failed, quote.viewed, quote.accepted, quote.changes_requested, quote.rejected, quote.withdrawn, sales_order.confirmed, sales_order.customer_confirmed, sales_order.delivered, sales_order.paid, sales_order.canceled, purchase_order.created, purchase_order.approved, purchase_order.rejected, purchase_order.sent, purchase_order.partially_received, purchase_order.received, purchase_order.paid, purchase_order.closed, purchase_order.canceled, supplier_invoice.received, supplier_invoice.approved, supplier_invoice.rejected, supplier_invoice.scheduled, supplier_invoice.paid, portal_supplier.approved, payout.approved, payout.paid, payout.partially_paid, payout.failed, payout.canceled, payout_transfer.succeeded, payout_transfer.failed, payout_transfer.returned, issuer.ready, balance.low, usage.high, test_clock.ready o rule.matched."""
+    """Qué pasó: invoice.stamped, invoice.failed, invoice.canceled, invoice.cancellation_pending, invoice.cancellation_rejected, invoice.cancellation_failed, invoice.paid, invoice.partially_paid, retention.stamped, retention.failed, retention.canceled, invoice_batch.completed, payroll_batch.completed, retention_batch.completed, customer.created, customer.updated, customer.deleted, product.created, product.updated, product.deleted, customer_data_request.completed, sat_download.completed, sat_download.failed, sat_declaration.created, sat_declaration.updated, sat_refresh.completed, sat_refresh.failed, idse_lote.processed, idse_submission.failed, idse_emision.ready, idse_connection.failed, ticket.invoiced, ticket.included_in_global, pos.shift_closed, recurring_invoice.failed, quote.viewed, quote.accepted, quote.changes_requested, quote.rejected, quote.withdrawn, sales_order.confirmed, sales_order.customer_confirmed, sales_order.delivered, sales_order.paid, sales_order.canceled, purchase_order.created, purchase_order.approved, purchase_order.rejected, purchase_order.sent, purchase_order.partially_received, purchase_order.received, purchase_order.paid, purchase_order.closed, purchase_order.canceled, supplier_invoice.received, supplier_invoice.approved, supplier_invoice.rejected, supplier_invoice.scheduled, supplier_invoice.paid, portal_supplier.approved, payout.approved, payout.paid, payout.partially_paid, payout.failed, payout.canceled, payout_transfer.succeeded, payout_transfer.failed, payout_transfer.returned, issuer.ready, issuer.certificate_deleted, balance.low, usage.high, test_clock.ready o rule.matched."""
     api_version: str
     """Versión de la API con que se armó el objeto."""
     livemode: bool
@@ -19850,7 +23338,7 @@ class InvoiceEmailComplainedEvent(TypedDict):
     object: Literal["event"]
     """Qué tipo de objeto es («invoice», «customer»…)."""
     type: Literal["invoice.email_complained"]
-    """Qué pasó: invoice.stamped, invoice.failed, invoice.canceled, invoice.cancellation_pending, invoice.cancellation_rejected, invoice.cancellation_failed, invoice.paid, invoice.partially_paid, retention.stamped, retention.failed, retention.canceled, invoice_batch.completed, payroll_batch.completed, retention_batch.completed, customer.created, customer.updated, customer.deleted, product.created, product.updated, product.deleted, customer_data_request.completed, sat_download.completed, sat_download.failed, sat_declaration.created, sat_declaration.updated, sat_refresh.completed, sat_refresh.failed, idse_lote.processed, idse_submission.failed, idse_emision.ready, idse_connection.failed, ticket.invoiced, ticket.included_in_global, pos.shift_closed, recurring_invoice.failed, quote.viewed, quote.accepted, quote.changes_requested, quote.rejected, quote.withdrawn, sales_order.confirmed, sales_order.customer_confirmed, sales_order.delivered, sales_order.paid, sales_order.canceled, purchase_order.created, purchase_order.approved, purchase_order.rejected, purchase_order.sent, purchase_order.partially_received, purchase_order.received, purchase_order.paid, purchase_order.closed, purchase_order.canceled, supplier_invoice.received, supplier_invoice.approved, supplier_invoice.rejected, supplier_invoice.scheduled, supplier_invoice.paid, portal_supplier.approved, payout.approved, payout.paid, payout.partially_paid, payout.failed, payout.canceled, payout_transfer.succeeded, payout_transfer.failed, payout_transfer.returned, issuer.ready, balance.low, usage.high, test_clock.ready o rule.matched."""
+    """Qué pasó: invoice.stamped, invoice.failed, invoice.canceled, invoice.cancellation_pending, invoice.cancellation_rejected, invoice.cancellation_failed, invoice.paid, invoice.partially_paid, retention.stamped, retention.failed, retention.canceled, invoice_batch.completed, payroll_batch.completed, retention_batch.completed, customer.created, customer.updated, customer.deleted, product.created, product.updated, product.deleted, customer_data_request.completed, sat_download.completed, sat_download.failed, sat_declaration.created, sat_declaration.updated, sat_refresh.completed, sat_refresh.failed, idse_lote.processed, idse_submission.failed, idse_emision.ready, idse_connection.failed, ticket.invoiced, ticket.included_in_global, pos.shift_closed, recurring_invoice.failed, quote.viewed, quote.accepted, quote.changes_requested, quote.rejected, quote.withdrawn, sales_order.confirmed, sales_order.customer_confirmed, sales_order.delivered, sales_order.paid, sales_order.canceled, purchase_order.created, purchase_order.approved, purchase_order.rejected, purchase_order.sent, purchase_order.partially_received, purchase_order.received, purchase_order.paid, purchase_order.closed, purchase_order.canceled, supplier_invoice.received, supplier_invoice.approved, supplier_invoice.rejected, supplier_invoice.scheduled, supplier_invoice.paid, portal_supplier.approved, payout.approved, payout.paid, payout.partially_paid, payout.failed, payout.canceled, payout_transfer.succeeded, payout_transfer.failed, payout_transfer.returned, issuer.ready, issuer.certificate_deleted, balance.low, usage.high, test_clock.ready o rule.matched."""
     api_version: str
     """Versión de la API con que se armó el objeto."""
     livemode: bool
@@ -19867,7 +23355,7 @@ class InvoiceDraftCreatedEvent(TypedDict):
     object: Literal["event"]
     """Qué tipo de objeto es («invoice», «customer»…)."""
     type: Literal["invoice.draft_created"]
-    """Qué pasó: invoice.stamped, invoice.failed, invoice.canceled, invoice.cancellation_pending, invoice.cancellation_rejected, invoice.cancellation_failed, invoice.paid, invoice.partially_paid, retention.stamped, retention.failed, retention.canceled, invoice_batch.completed, payroll_batch.completed, retention_batch.completed, customer.created, customer.updated, customer.deleted, product.created, product.updated, product.deleted, customer_data_request.completed, sat_download.completed, sat_download.failed, sat_declaration.created, sat_declaration.updated, sat_refresh.completed, sat_refresh.failed, idse_lote.processed, idse_submission.failed, idse_emision.ready, idse_connection.failed, ticket.invoiced, ticket.included_in_global, pos.shift_closed, recurring_invoice.failed, quote.viewed, quote.accepted, quote.changes_requested, quote.rejected, quote.withdrawn, sales_order.confirmed, sales_order.customer_confirmed, sales_order.delivered, sales_order.paid, sales_order.canceled, purchase_order.created, purchase_order.approved, purchase_order.rejected, purchase_order.sent, purchase_order.partially_received, purchase_order.received, purchase_order.paid, purchase_order.closed, purchase_order.canceled, supplier_invoice.received, supplier_invoice.approved, supplier_invoice.rejected, supplier_invoice.scheduled, supplier_invoice.paid, portal_supplier.approved, payout.approved, payout.paid, payout.partially_paid, payout.failed, payout.canceled, payout_transfer.succeeded, payout_transfer.failed, payout_transfer.returned, issuer.ready, balance.low, usage.high, test_clock.ready o rule.matched."""
+    """Qué pasó: invoice.stamped, invoice.failed, invoice.canceled, invoice.cancellation_pending, invoice.cancellation_rejected, invoice.cancellation_failed, invoice.paid, invoice.partially_paid, retention.stamped, retention.failed, retention.canceled, invoice_batch.completed, payroll_batch.completed, retention_batch.completed, customer.created, customer.updated, customer.deleted, product.created, product.updated, product.deleted, customer_data_request.completed, sat_download.completed, sat_download.failed, sat_declaration.created, sat_declaration.updated, sat_refresh.completed, sat_refresh.failed, idse_lote.processed, idse_submission.failed, idse_emision.ready, idse_connection.failed, ticket.invoiced, ticket.included_in_global, pos.shift_closed, recurring_invoice.failed, quote.viewed, quote.accepted, quote.changes_requested, quote.rejected, quote.withdrawn, sales_order.confirmed, sales_order.customer_confirmed, sales_order.delivered, sales_order.paid, sales_order.canceled, purchase_order.created, purchase_order.approved, purchase_order.rejected, purchase_order.sent, purchase_order.partially_received, purchase_order.received, purchase_order.paid, purchase_order.closed, purchase_order.canceled, supplier_invoice.received, supplier_invoice.approved, supplier_invoice.rejected, supplier_invoice.scheduled, supplier_invoice.paid, portal_supplier.approved, payout.approved, payout.paid, payout.partially_paid, payout.failed, payout.canceled, payout_transfer.succeeded, payout_transfer.failed, payout_transfer.returned, issuer.ready, issuer.certificate_deleted, balance.low, usage.high, test_clock.ready o rule.matched."""
     api_version: str
     """Versión de la API con que se armó el objeto."""
     livemode: bool
@@ -19884,7 +23372,7 @@ class InvoiceDraftUpdatedEvent(TypedDict):
     object: Literal["event"]
     """Qué tipo de objeto es («invoice», «customer»…)."""
     type: Literal["invoice.draft_updated"]
-    """Qué pasó: invoice.stamped, invoice.failed, invoice.canceled, invoice.cancellation_pending, invoice.cancellation_rejected, invoice.cancellation_failed, invoice.paid, invoice.partially_paid, retention.stamped, retention.failed, retention.canceled, invoice_batch.completed, payroll_batch.completed, retention_batch.completed, customer.created, customer.updated, customer.deleted, product.created, product.updated, product.deleted, customer_data_request.completed, sat_download.completed, sat_download.failed, sat_declaration.created, sat_declaration.updated, sat_refresh.completed, sat_refresh.failed, idse_lote.processed, idse_submission.failed, idse_emision.ready, idse_connection.failed, ticket.invoiced, ticket.included_in_global, pos.shift_closed, recurring_invoice.failed, quote.viewed, quote.accepted, quote.changes_requested, quote.rejected, quote.withdrawn, sales_order.confirmed, sales_order.customer_confirmed, sales_order.delivered, sales_order.paid, sales_order.canceled, purchase_order.created, purchase_order.approved, purchase_order.rejected, purchase_order.sent, purchase_order.partially_received, purchase_order.received, purchase_order.paid, purchase_order.closed, purchase_order.canceled, supplier_invoice.received, supplier_invoice.approved, supplier_invoice.rejected, supplier_invoice.scheduled, supplier_invoice.paid, portal_supplier.approved, payout.approved, payout.paid, payout.partially_paid, payout.failed, payout.canceled, payout_transfer.succeeded, payout_transfer.failed, payout_transfer.returned, issuer.ready, balance.low, usage.high, test_clock.ready o rule.matched."""
+    """Qué pasó: invoice.stamped, invoice.failed, invoice.canceled, invoice.cancellation_pending, invoice.cancellation_rejected, invoice.cancellation_failed, invoice.paid, invoice.partially_paid, retention.stamped, retention.failed, retention.canceled, invoice_batch.completed, payroll_batch.completed, retention_batch.completed, customer.created, customer.updated, customer.deleted, product.created, product.updated, product.deleted, customer_data_request.completed, sat_download.completed, sat_download.failed, sat_declaration.created, sat_declaration.updated, sat_refresh.completed, sat_refresh.failed, idse_lote.processed, idse_submission.failed, idse_emision.ready, idse_connection.failed, ticket.invoiced, ticket.included_in_global, pos.shift_closed, recurring_invoice.failed, quote.viewed, quote.accepted, quote.changes_requested, quote.rejected, quote.withdrawn, sales_order.confirmed, sales_order.customer_confirmed, sales_order.delivered, sales_order.paid, sales_order.canceled, purchase_order.created, purchase_order.approved, purchase_order.rejected, purchase_order.sent, purchase_order.partially_received, purchase_order.received, purchase_order.paid, purchase_order.closed, purchase_order.canceled, supplier_invoice.received, supplier_invoice.approved, supplier_invoice.rejected, supplier_invoice.scheduled, supplier_invoice.paid, portal_supplier.approved, payout.approved, payout.paid, payout.partially_paid, payout.failed, payout.canceled, payout_transfer.succeeded, payout_transfer.failed, payout_transfer.returned, issuer.ready, issuer.certificate_deleted, balance.low, usage.high, test_clock.ready o rule.matched."""
     api_version: str
     """Versión de la API con que se armó el objeto."""
     livemode: bool
@@ -19901,7 +23389,7 @@ class InvoiceDraftDeletedEvent(TypedDict):
     object: Literal["event"]
     """Qué tipo de objeto es («invoice», «customer»…)."""
     type: Literal["invoice.draft_deleted"]
-    """Qué pasó: invoice.stamped, invoice.failed, invoice.canceled, invoice.cancellation_pending, invoice.cancellation_rejected, invoice.cancellation_failed, invoice.paid, invoice.partially_paid, retention.stamped, retention.failed, retention.canceled, invoice_batch.completed, payroll_batch.completed, retention_batch.completed, customer.created, customer.updated, customer.deleted, product.created, product.updated, product.deleted, customer_data_request.completed, sat_download.completed, sat_download.failed, sat_declaration.created, sat_declaration.updated, sat_refresh.completed, sat_refresh.failed, idse_lote.processed, idse_submission.failed, idse_emision.ready, idse_connection.failed, ticket.invoiced, ticket.included_in_global, pos.shift_closed, recurring_invoice.failed, quote.viewed, quote.accepted, quote.changes_requested, quote.rejected, quote.withdrawn, sales_order.confirmed, sales_order.customer_confirmed, sales_order.delivered, sales_order.paid, sales_order.canceled, purchase_order.created, purchase_order.approved, purchase_order.rejected, purchase_order.sent, purchase_order.partially_received, purchase_order.received, purchase_order.paid, purchase_order.closed, purchase_order.canceled, supplier_invoice.received, supplier_invoice.approved, supplier_invoice.rejected, supplier_invoice.scheduled, supplier_invoice.paid, portal_supplier.approved, payout.approved, payout.paid, payout.partially_paid, payout.failed, payout.canceled, payout_transfer.succeeded, payout_transfer.failed, payout_transfer.returned, issuer.ready, balance.low, usage.high, test_clock.ready o rule.matched."""
+    """Qué pasó: invoice.stamped, invoice.failed, invoice.canceled, invoice.cancellation_pending, invoice.cancellation_rejected, invoice.cancellation_failed, invoice.paid, invoice.partially_paid, retention.stamped, retention.failed, retention.canceled, invoice_batch.completed, payroll_batch.completed, retention_batch.completed, customer.created, customer.updated, customer.deleted, product.created, product.updated, product.deleted, customer_data_request.completed, sat_download.completed, sat_download.failed, sat_declaration.created, sat_declaration.updated, sat_refresh.completed, sat_refresh.failed, idse_lote.processed, idse_submission.failed, idse_emision.ready, idse_connection.failed, ticket.invoiced, ticket.included_in_global, pos.shift_closed, recurring_invoice.failed, quote.viewed, quote.accepted, quote.changes_requested, quote.rejected, quote.withdrawn, sales_order.confirmed, sales_order.customer_confirmed, sales_order.delivered, sales_order.paid, sales_order.canceled, purchase_order.created, purchase_order.approved, purchase_order.rejected, purchase_order.sent, purchase_order.partially_received, purchase_order.received, purchase_order.paid, purchase_order.closed, purchase_order.canceled, supplier_invoice.received, supplier_invoice.approved, supplier_invoice.rejected, supplier_invoice.scheduled, supplier_invoice.paid, portal_supplier.approved, payout.approved, payout.paid, payout.partially_paid, payout.failed, payout.canceled, payout_transfer.succeeded, payout_transfer.failed, payout_transfer.returned, issuer.ready, issuer.certificate_deleted, balance.low, usage.high, test_clock.ready o rule.matched."""
     api_version: str
     """Versión de la API con que se armó el objeto."""
     livemode: bool
@@ -19918,7 +23406,7 @@ class RetentionStampedEvent(TypedDict):
     object: Literal["event"]
     """Qué tipo de objeto es («invoice», «customer»…)."""
     type: Literal["retention.stamped"]
-    """Qué pasó: invoice.stamped, invoice.failed, invoice.canceled, invoice.cancellation_pending, invoice.cancellation_rejected, invoice.cancellation_failed, invoice.paid, invoice.partially_paid, retention.stamped, retention.failed, retention.canceled, invoice_batch.completed, payroll_batch.completed, retention_batch.completed, customer.created, customer.updated, customer.deleted, product.created, product.updated, product.deleted, customer_data_request.completed, sat_download.completed, sat_download.failed, sat_declaration.created, sat_declaration.updated, sat_refresh.completed, sat_refresh.failed, idse_lote.processed, idse_submission.failed, idse_emision.ready, idse_connection.failed, ticket.invoiced, ticket.included_in_global, pos.shift_closed, recurring_invoice.failed, quote.viewed, quote.accepted, quote.changes_requested, quote.rejected, quote.withdrawn, sales_order.confirmed, sales_order.customer_confirmed, sales_order.delivered, sales_order.paid, sales_order.canceled, purchase_order.created, purchase_order.approved, purchase_order.rejected, purchase_order.sent, purchase_order.partially_received, purchase_order.received, purchase_order.paid, purchase_order.closed, purchase_order.canceled, supplier_invoice.received, supplier_invoice.approved, supplier_invoice.rejected, supplier_invoice.scheduled, supplier_invoice.paid, portal_supplier.approved, payout.approved, payout.paid, payout.partially_paid, payout.failed, payout.canceled, payout_transfer.succeeded, payout_transfer.failed, payout_transfer.returned, issuer.ready, balance.low, usage.high, test_clock.ready o rule.matched."""
+    """Qué pasó: invoice.stamped, invoice.failed, invoice.canceled, invoice.cancellation_pending, invoice.cancellation_rejected, invoice.cancellation_failed, invoice.paid, invoice.partially_paid, retention.stamped, retention.failed, retention.canceled, invoice_batch.completed, payroll_batch.completed, retention_batch.completed, customer.created, customer.updated, customer.deleted, product.created, product.updated, product.deleted, customer_data_request.completed, sat_download.completed, sat_download.failed, sat_declaration.created, sat_declaration.updated, sat_refresh.completed, sat_refresh.failed, idse_lote.processed, idse_submission.failed, idse_emision.ready, idse_connection.failed, ticket.invoiced, ticket.included_in_global, pos.shift_closed, recurring_invoice.failed, quote.viewed, quote.accepted, quote.changes_requested, quote.rejected, quote.withdrawn, sales_order.confirmed, sales_order.customer_confirmed, sales_order.delivered, sales_order.paid, sales_order.canceled, purchase_order.created, purchase_order.approved, purchase_order.rejected, purchase_order.sent, purchase_order.partially_received, purchase_order.received, purchase_order.paid, purchase_order.closed, purchase_order.canceled, supplier_invoice.received, supplier_invoice.approved, supplier_invoice.rejected, supplier_invoice.scheduled, supplier_invoice.paid, portal_supplier.approved, payout.approved, payout.paid, payout.partially_paid, payout.failed, payout.canceled, payout_transfer.succeeded, payout_transfer.failed, payout_transfer.returned, issuer.ready, issuer.certificate_deleted, balance.low, usage.high, test_clock.ready o rule.matched."""
     api_version: str
     """Versión de la API con que se armó el objeto."""
     livemode: bool
@@ -19935,7 +23423,7 @@ class RetentionFailedEvent(TypedDict):
     object: Literal["event"]
     """Qué tipo de objeto es («invoice», «customer»…)."""
     type: Literal["retention.failed"]
-    """Qué pasó: invoice.stamped, invoice.failed, invoice.canceled, invoice.cancellation_pending, invoice.cancellation_rejected, invoice.cancellation_failed, invoice.paid, invoice.partially_paid, retention.stamped, retention.failed, retention.canceled, invoice_batch.completed, payroll_batch.completed, retention_batch.completed, customer.created, customer.updated, customer.deleted, product.created, product.updated, product.deleted, customer_data_request.completed, sat_download.completed, sat_download.failed, sat_declaration.created, sat_declaration.updated, sat_refresh.completed, sat_refresh.failed, idse_lote.processed, idse_submission.failed, idse_emision.ready, idse_connection.failed, ticket.invoiced, ticket.included_in_global, pos.shift_closed, recurring_invoice.failed, quote.viewed, quote.accepted, quote.changes_requested, quote.rejected, quote.withdrawn, sales_order.confirmed, sales_order.customer_confirmed, sales_order.delivered, sales_order.paid, sales_order.canceled, purchase_order.created, purchase_order.approved, purchase_order.rejected, purchase_order.sent, purchase_order.partially_received, purchase_order.received, purchase_order.paid, purchase_order.closed, purchase_order.canceled, supplier_invoice.received, supplier_invoice.approved, supplier_invoice.rejected, supplier_invoice.scheduled, supplier_invoice.paid, portal_supplier.approved, payout.approved, payout.paid, payout.partially_paid, payout.failed, payout.canceled, payout_transfer.succeeded, payout_transfer.failed, payout_transfer.returned, issuer.ready, balance.low, usage.high, test_clock.ready o rule.matched."""
+    """Qué pasó: invoice.stamped, invoice.failed, invoice.canceled, invoice.cancellation_pending, invoice.cancellation_rejected, invoice.cancellation_failed, invoice.paid, invoice.partially_paid, retention.stamped, retention.failed, retention.canceled, invoice_batch.completed, payroll_batch.completed, retention_batch.completed, customer.created, customer.updated, customer.deleted, product.created, product.updated, product.deleted, customer_data_request.completed, sat_download.completed, sat_download.failed, sat_declaration.created, sat_declaration.updated, sat_refresh.completed, sat_refresh.failed, idse_lote.processed, idse_submission.failed, idse_emision.ready, idse_connection.failed, ticket.invoiced, ticket.included_in_global, pos.shift_closed, recurring_invoice.failed, quote.viewed, quote.accepted, quote.changes_requested, quote.rejected, quote.withdrawn, sales_order.confirmed, sales_order.customer_confirmed, sales_order.delivered, sales_order.paid, sales_order.canceled, purchase_order.created, purchase_order.approved, purchase_order.rejected, purchase_order.sent, purchase_order.partially_received, purchase_order.received, purchase_order.paid, purchase_order.closed, purchase_order.canceled, supplier_invoice.received, supplier_invoice.approved, supplier_invoice.rejected, supplier_invoice.scheduled, supplier_invoice.paid, portal_supplier.approved, payout.approved, payout.paid, payout.partially_paid, payout.failed, payout.canceled, payout_transfer.succeeded, payout_transfer.failed, payout_transfer.returned, issuer.ready, issuer.certificate_deleted, balance.low, usage.high, test_clock.ready o rule.matched."""
     api_version: str
     """Versión de la API con que se armó el objeto."""
     livemode: bool
@@ -19952,7 +23440,7 @@ class RetentionCanceledEvent(TypedDict):
     object: Literal["event"]
     """Qué tipo de objeto es («invoice», «customer»…)."""
     type: Literal["retention.canceled"]
-    """Qué pasó: invoice.stamped, invoice.failed, invoice.canceled, invoice.cancellation_pending, invoice.cancellation_rejected, invoice.cancellation_failed, invoice.paid, invoice.partially_paid, retention.stamped, retention.failed, retention.canceled, invoice_batch.completed, payroll_batch.completed, retention_batch.completed, customer.created, customer.updated, customer.deleted, product.created, product.updated, product.deleted, customer_data_request.completed, sat_download.completed, sat_download.failed, sat_declaration.created, sat_declaration.updated, sat_refresh.completed, sat_refresh.failed, idse_lote.processed, idse_submission.failed, idse_emision.ready, idse_connection.failed, ticket.invoiced, ticket.included_in_global, pos.shift_closed, recurring_invoice.failed, quote.viewed, quote.accepted, quote.changes_requested, quote.rejected, quote.withdrawn, sales_order.confirmed, sales_order.customer_confirmed, sales_order.delivered, sales_order.paid, sales_order.canceled, purchase_order.created, purchase_order.approved, purchase_order.rejected, purchase_order.sent, purchase_order.partially_received, purchase_order.received, purchase_order.paid, purchase_order.closed, purchase_order.canceled, supplier_invoice.received, supplier_invoice.approved, supplier_invoice.rejected, supplier_invoice.scheduled, supplier_invoice.paid, portal_supplier.approved, payout.approved, payout.paid, payout.partially_paid, payout.failed, payout.canceled, payout_transfer.succeeded, payout_transfer.failed, payout_transfer.returned, issuer.ready, balance.low, usage.high, test_clock.ready o rule.matched."""
+    """Qué pasó: invoice.stamped, invoice.failed, invoice.canceled, invoice.cancellation_pending, invoice.cancellation_rejected, invoice.cancellation_failed, invoice.paid, invoice.partially_paid, retention.stamped, retention.failed, retention.canceled, invoice_batch.completed, payroll_batch.completed, retention_batch.completed, customer.created, customer.updated, customer.deleted, product.created, product.updated, product.deleted, customer_data_request.completed, sat_download.completed, sat_download.failed, sat_declaration.created, sat_declaration.updated, sat_refresh.completed, sat_refresh.failed, idse_lote.processed, idse_submission.failed, idse_emision.ready, idse_connection.failed, ticket.invoiced, ticket.included_in_global, pos.shift_closed, recurring_invoice.failed, quote.viewed, quote.accepted, quote.changes_requested, quote.rejected, quote.withdrawn, sales_order.confirmed, sales_order.customer_confirmed, sales_order.delivered, sales_order.paid, sales_order.canceled, purchase_order.created, purchase_order.approved, purchase_order.rejected, purchase_order.sent, purchase_order.partially_received, purchase_order.received, purchase_order.paid, purchase_order.closed, purchase_order.canceled, supplier_invoice.received, supplier_invoice.approved, supplier_invoice.rejected, supplier_invoice.scheduled, supplier_invoice.paid, portal_supplier.approved, payout.approved, payout.paid, payout.partially_paid, payout.failed, payout.canceled, payout_transfer.succeeded, payout_transfer.failed, payout_transfer.returned, issuer.ready, issuer.certificate_deleted, balance.low, usage.high, test_clock.ready o rule.matched."""
     api_version: str
     """Versión de la API con que se armó el objeto."""
     livemode: bool
@@ -19969,7 +23457,7 @@ class InvoiceBatchCompletedEvent(TypedDict):
     object: Literal["event"]
     """Qué tipo de objeto es («invoice», «customer»…)."""
     type: Literal["invoice_batch.completed"]
-    """Qué pasó: invoice.stamped, invoice.failed, invoice.canceled, invoice.cancellation_pending, invoice.cancellation_rejected, invoice.cancellation_failed, invoice.paid, invoice.partially_paid, retention.stamped, retention.failed, retention.canceled, invoice_batch.completed, payroll_batch.completed, retention_batch.completed, customer.created, customer.updated, customer.deleted, product.created, product.updated, product.deleted, customer_data_request.completed, sat_download.completed, sat_download.failed, sat_declaration.created, sat_declaration.updated, sat_refresh.completed, sat_refresh.failed, idse_lote.processed, idse_submission.failed, idse_emision.ready, idse_connection.failed, ticket.invoiced, ticket.included_in_global, pos.shift_closed, recurring_invoice.failed, quote.viewed, quote.accepted, quote.changes_requested, quote.rejected, quote.withdrawn, sales_order.confirmed, sales_order.customer_confirmed, sales_order.delivered, sales_order.paid, sales_order.canceled, purchase_order.created, purchase_order.approved, purchase_order.rejected, purchase_order.sent, purchase_order.partially_received, purchase_order.received, purchase_order.paid, purchase_order.closed, purchase_order.canceled, supplier_invoice.received, supplier_invoice.approved, supplier_invoice.rejected, supplier_invoice.scheduled, supplier_invoice.paid, portal_supplier.approved, payout.approved, payout.paid, payout.partially_paid, payout.failed, payout.canceled, payout_transfer.succeeded, payout_transfer.failed, payout_transfer.returned, issuer.ready, balance.low, usage.high, test_clock.ready o rule.matched."""
+    """Qué pasó: invoice.stamped, invoice.failed, invoice.canceled, invoice.cancellation_pending, invoice.cancellation_rejected, invoice.cancellation_failed, invoice.paid, invoice.partially_paid, retention.stamped, retention.failed, retention.canceled, invoice_batch.completed, payroll_batch.completed, retention_batch.completed, customer.created, customer.updated, customer.deleted, product.created, product.updated, product.deleted, customer_data_request.completed, sat_download.completed, sat_download.failed, sat_declaration.created, sat_declaration.updated, sat_refresh.completed, sat_refresh.failed, idse_lote.processed, idse_submission.failed, idse_emision.ready, idse_connection.failed, ticket.invoiced, ticket.included_in_global, pos.shift_closed, recurring_invoice.failed, quote.viewed, quote.accepted, quote.changes_requested, quote.rejected, quote.withdrawn, sales_order.confirmed, sales_order.customer_confirmed, sales_order.delivered, sales_order.paid, sales_order.canceled, purchase_order.created, purchase_order.approved, purchase_order.rejected, purchase_order.sent, purchase_order.partially_received, purchase_order.received, purchase_order.paid, purchase_order.closed, purchase_order.canceled, supplier_invoice.received, supplier_invoice.approved, supplier_invoice.rejected, supplier_invoice.scheduled, supplier_invoice.paid, portal_supplier.approved, payout.approved, payout.paid, payout.partially_paid, payout.failed, payout.canceled, payout_transfer.succeeded, payout_transfer.failed, payout_transfer.returned, issuer.ready, issuer.certificate_deleted, balance.low, usage.high, test_clock.ready o rule.matched."""
     api_version: str
     """Versión de la API con que se armó el objeto."""
     livemode: bool
@@ -19986,7 +23474,7 @@ class PayrollBatchCompletedEvent(TypedDict):
     object: Literal["event"]
     """Qué tipo de objeto es («invoice», «customer»…)."""
     type: Literal["payroll_batch.completed"]
-    """Qué pasó: invoice.stamped, invoice.failed, invoice.canceled, invoice.cancellation_pending, invoice.cancellation_rejected, invoice.cancellation_failed, invoice.paid, invoice.partially_paid, retention.stamped, retention.failed, retention.canceled, invoice_batch.completed, payroll_batch.completed, retention_batch.completed, customer.created, customer.updated, customer.deleted, product.created, product.updated, product.deleted, customer_data_request.completed, sat_download.completed, sat_download.failed, sat_declaration.created, sat_declaration.updated, sat_refresh.completed, sat_refresh.failed, idse_lote.processed, idse_submission.failed, idse_emision.ready, idse_connection.failed, ticket.invoiced, ticket.included_in_global, pos.shift_closed, recurring_invoice.failed, quote.viewed, quote.accepted, quote.changes_requested, quote.rejected, quote.withdrawn, sales_order.confirmed, sales_order.customer_confirmed, sales_order.delivered, sales_order.paid, sales_order.canceled, purchase_order.created, purchase_order.approved, purchase_order.rejected, purchase_order.sent, purchase_order.partially_received, purchase_order.received, purchase_order.paid, purchase_order.closed, purchase_order.canceled, supplier_invoice.received, supplier_invoice.approved, supplier_invoice.rejected, supplier_invoice.scheduled, supplier_invoice.paid, portal_supplier.approved, payout.approved, payout.paid, payout.partially_paid, payout.failed, payout.canceled, payout_transfer.succeeded, payout_transfer.failed, payout_transfer.returned, issuer.ready, balance.low, usage.high, test_clock.ready o rule.matched."""
+    """Qué pasó: invoice.stamped, invoice.failed, invoice.canceled, invoice.cancellation_pending, invoice.cancellation_rejected, invoice.cancellation_failed, invoice.paid, invoice.partially_paid, retention.stamped, retention.failed, retention.canceled, invoice_batch.completed, payroll_batch.completed, retention_batch.completed, customer.created, customer.updated, customer.deleted, product.created, product.updated, product.deleted, customer_data_request.completed, sat_download.completed, sat_download.failed, sat_declaration.created, sat_declaration.updated, sat_refresh.completed, sat_refresh.failed, idse_lote.processed, idse_submission.failed, idse_emision.ready, idse_connection.failed, ticket.invoiced, ticket.included_in_global, pos.shift_closed, recurring_invoice.failed, quote.viewed, quote.accepted, quote.changes_requested, quote.rejected, quote.withdrawn, sales_order.confirmed, sales_order.customer_confirmed, sales_order.delivered, sales_order.paid, sales_order.canceled, purchase_order.created, purchase_order.approved, purchase_order.rejected, purchase_order.sent, purchase_order.partially_received, purchase_order.received, purchase_order.paid, purchase_order.closed, purchase_order.canceled, supplier_invoice.received, supplier_invoice.approved, supplier_invoice.rejected, supplier_invoice.scheduled, supplier_invoice.paid, portal_supplier.approved, payout.approved, payout.paid, payout.partially_paid, payout.failed, payout.canceled, payout_transfer.succeeded, payout_transfer.failed, payout_transfer.returned, issuer.ready, issuer.certificate_deleted, balance.low, usage.high, test_clock.ready o rule.matched."""
     api_version: str
     """Versión de la API con que se armó el objeto."""
     livemode: bool
@@ -20003,7 +23491,7 @@ class RetentionBatchCompletedEvent(TypedDict):
     object: Literal["event"]
     """Qué tipo de objeto es («invoice», «customer»…)."""
     type: Literal["retention_batch.completed"]
-    """Qué pasó: invoice.stamped, invoice.failed, invoice.canceled, invoice.cancellation_pending, invoice.cancellation_rejected, invoice.cancellation_failed, invoice.paid, invoice.partially_paid, retention.stamped, retention.failed, retention.canceled, invoice_batch.completed, payroll_batch.completed, retention_batch.completed, customer.created, customer.updated, customer.deleted, product.created, product.updated, product.deleted, customer_data_request.completed, sat_download.completed, sat_download.failed, sat_declaration.created, sat_declaration.updated, sat_refresh.completed, sat_refresh.failed, idse_lote.processed, idse_submission.failed, idse_emision.ready, idse_connection.failed, ticket.invoiced, ticket.included_in_global, pos.shift_closed, recurring_invoice.failed, quote.viewed, quote.accepted, quote.changes_requested, quote.rejected, quote.withdrawn, sales_order.confirmed, sales_order.customer_confirmed, sales_order.delivered, sales_order.paid, sales_order.canceled, purchase_order.created, purchase_order.approved, purchase_order.rejected, purchase_order.sent, purchase_order.partially_received, purchase_order.received, purchase_order.paid, purchase_order.closed, purchase_order.canceled, supplier_invoice.received, supplier_invoice.approved, supplier_invoice.rejected, supplier_invoice.scheduled, supplier_invoice.paid, portal_supplier.approved, payout.approved, payout.paid, payout.partially_paid, payout.failed, payout.canceled, payout_transfer.succeeded, payout_transfer.failed, payout_transfer.returned, issuer.ready, balance.low, usage.high, test_clock.ready o rule.matched."""
+    """Qué pasó: invoice.stamped, invoice.failed, invoice.canceled, invoice.cancellation_pending, invoice.cancellation_rejected, invoice.cancellation_failed, invoice.paid, invoice.partially_paid, retention.stamped, retention.failed, retention.canceled, invoice_batch.completed, payroll_batch.completed, retention_batch.completed, customer.created, customer.updated, customer.deleted, product.created, product.updated, product.deleted, customer_data_request.completed, sat_download.completed, sat_download.failed, sat_declaration.created, sat_declaration.updated, sat_refresh.completed, sat_refresh.failed, idse_lote.processed, idse_submission.failed, idse_emision.ready, idse_connection.failed, ticket.invoiced, ticket.included_in_global, pos.shift_closed, recurring_invoice.failed, quote.viewed, quote.accepted, quote.changes_requested, quote.rejected, quote.withdrawn, sales_order.confirmed, sales_order.customer_confirmed, sales_order.delivered, sales_order.paid, sales_order.canceled, purchase_order.created, purchase_order.approved, purchase_order.rejected, purchase_order.sent, purchase_order.partially_received, purchase_order.received, purchase_order.paid, purchase_order.closed, purchase_order.canceled, supplier_invoice.received, supplier_invoice.approved, supplier_invoice.rejected, supplier_invoice.scheduled, supplier_invoice.paid, portal_supplier.approved, payout.approved, payout.paid, payout.partially_paid, payout.failed, payout.canceled, payout_transfer.succeeded, payout_transfer.failed, payout_transfer.returned, issuer.ready, issuer.certificate_deleted, balance.low, usage.high, test_clock.ready o rule.matched."""
     api_version: str
     """Versión de la API con que se armó el objeto."""
     livemode: bool
@@ -20020,7 +23508,7 @@ class IdseLoteProcessedEvent(TypedDict):
     object: Literal["event"]
     """Qué tipo de objeto es («invoice», «customer»…)."""
     type: Literal["idse_lote.processed"]
-    """Qué pasó: invoice.stamped, invoice.failed, invoice.canceled, invoice.cancellation_pending, invoice.cancellation_rejected, invoice.cancellation_failed, invoice.paid, invoice.partially_paid, retention.stamped, retention.failed, retention.canceled, invoice_batch.completed, payroll_batch.completed, retention_batch.completed, customer.created, customer.updated, customer.deleted, product.created, product.updated, product.deleted, customer_data_request.completed, sat_download.completed, sat_download.failed, sat_declaration.created, sat_declaration.updated, sat_refresh.completed, sat_refresh.failed, idse_lote.processed, idse_submission.failed, idse_emision.ready, idse_connection.failed, ticket.invoiced, ticket.included_in_global, pos.shift_closed, recurring_invoice.failed, quote.viewed, quote.accepted, quote.changes_requested, quote.rejected, quote.withdrawn, sales_order.confirmed, sales_order.customer_confirmed, sales_order.delivered, sales_order.paid, sales_order.canceled, purchase_order.created, purchase_order.approved, purchase_order.rejected, purchase_order.sent, purchase_order.partially_received, purchase_order.received, purchase_order.paid, purchase_order.closed, purchase_order.canceled, supplier_invoice.received, supplier_invoice.approved, supplier_invoice.rejected, supplier_invoice.scheduled, supplier_invoice.paid, portal_supplier.approved, payout.approved, payout.paid, payout.partially_paid, payout.failed, payout.canceled, payout_transfer.succeeded, payout_transfer.failed, payout_transfer.returned, issuer.ready, balance.low, usage.high, test_clock.ready o rule.matched."""
+    """Qué pasó: invoice.stamped, invoice.failed, invoice.canceled, invoice.cancellation_pending, invoice.cancellation_rejected, invoice.cancellation_failed, invoice.paid, invoice.partially_paid, retention.stamped, retention.failed, retention.canceled, invoice_batch.completed, payroll_batch.completed, retention_batch.completed, customer.created, customer.updated, customer.deleted, product.created, product.updated, product.deleted, customer_data_request.completed, sat_download.completed, sat_download.failed, sat_declaration.created, sat_declaration.updated, sat_refresh.completed, sat_refresh.failed, idse_lote.processed, idse_submission.failed, idse_emision.ready, idse_connection.failed, ticket.invoiced, ticket.included_in_global, pos.shift_closed, recurring_invoice.failed, quote.viewed, quote.accepted, quote.changes_requested, quote.rejected, quote.withdrawn, sales_order.confirmed, sales_order.customer_confirmed, sales_order.delivered, sales_order.paid, sales_order.canceled, purchase_order.created, purchase_order.approved, purchase_order.rejected, purchase_order.sent, purchase_order.partially_received, purchase_order.received, purchase_order.paid, purchase_order.closed, purchase_order.canceled, supplier_invoice.received, supplier_invoice.approved, supplier_invoice.rejected, supplier_invoice.scheduled, supplier_invoice.paid, portal_supplier.approved, payout.approved, payout.paid, payout.partially_paid, payout.failed, payout.canceled, payout_transfer.succeeded, payout_transfer.failed, payout_transfer.returned, issuer.ready, issuer.certificate_deleted, balance.low, usage.high, test_clock.ready o rule.matched."""
     api_version: str
     """Versión de la API con que se armó el objeto."""
     livemode: bool
@@ -20037,7 +23525,7 @@ class IdseSubmissionFailedEvent(TypedDict):
     object: Literal["event"]
     """Qué tipo de objeto es («invoice», «customer»…)."""
     type: Literal["idse_submission.failed"]
-    """Qué pasó: invoice.stamped, invoice.failed, invoice.canceled, invoice.cancellation_pending, invoice.cancellation_rejected, invoice.cancellation_failed, invoice.paid, invoice.partially_paid, retention.stamped, retention.failed, retention.canceled, invoice_batch.completed, payroll_batch.completed, retention_batch.completed, customer.created, customer.updated, customer.deleted, product.created, product.updated, product.deleted, customer_data_request.completed, sat_download.completed, sat_download.failed, sat_declaration.created, sat_declaration.updated, sat_refresh.completed, sat_refresh.failed, idse_lote.processed, idse_submission.failed, idse_emision.ready, idse_connection.failed, ticket.invoiced, ticket.included_in_global, pos.shift_closed, recurring_invoice.failed, quote.viewed, quote.accepted, quote.changes_requested, quote.rejected, quote.withdrawn, sales_order.confirmed, sales_order.customer_confirmed, sales_order.delivered, sales_order.paid, sales_order.canceled, purchase_order.created, purchase_order.approved, purchase_order.rejected, purchase_order.sent, purchase_order.partially_received, purchase_order.received, purchase_order.paid, purchase_order.closed, purchase_order.canceled, supplier_invoice.received, supplier_invoice.approved, supplier_invoice.rejected, supplier_invoice.scheduled, supplier_invoice.paid, portal_supplier.approved, payout.approved, payout.paid, payout.partially_paid, payout.failed, payout.canceled, payout_transfer.succeeded, payout_transfer.failed, payout_transfer.returned, issuer.ready, balance.low, usage.high, test_clock.ready o rule.matched."""
+    """Qué pasó: invoice.stamped, invoice.failed, invoice.canceled, invoice.cancellation_pending, invoice.cancellation_rejected, invoice.cancellation_failed, invoice.paid, invoice.partially_paid, retention.stamped, retention.failed, retention.canceled, invoice_batch.completed, payroll_batch.completed, retention_batch.completed, customer.created, customer.updated, customer.deleted, product.created, product.updated, product.deleted, customer_data_request.completed, sat_download.completed, sat_download.failed, sat_declaration.created, sat_declaration.updated, sat_refresh.completed, sat_refresh.failed, idse_lote.processed, idse_submission.failed, idse_emision.ready, idse_connection.failed, ticket.invoiced, ticket.included_in_global, pos.shift_closed, recurring_invoice.failed, quote.viewed, quote.accepted, quote.changes_requested, quote.rejected, quote.withdrawn, sales_order.confirmed, sales_order.customer_confirmed, sales_order.delivered, sales_order.paid, sales_order.canceled, purchase_order.created, purchase_order.approved, purchase_order.rejected, purchase_order.sent, purchase_order.partially_received, purchase_order.received, purchase_order.paid, purchase_order.closed, purchase_order.canceled, supplier_invoice.received, supplier_invoice.approved, supplier_invoice.rejected, supplier_invoice.scheduled, supplier_invoice.paid, portal_supplier.approved, payout.approved, payout.paid, payout.partially_paid, payout.failed, payout.canceled, payout_transfer.succeeded, payout_transfer.failed, payout_transfer.returned, issuer.ready, issuer.certificate_deleted, balance.low, usage.high, test_clock.ready o rule.matched."""
     api_version: str
     """Versión de la API con que se armó el objeto."""
     livemode: bool
@@ -20054,7 +23542,7 @@ class IdseEmisionReadyEvent(TypedDict):
     object: Literal["event"]
     """Qué tipo de objeto es («invoice», «customer»…)."""
     type: Literal["idse_emision.ready"]
-    """Qué pasó: invoice.stamped, invoice.failed, invoice.canceled, invoice.cancellation_pending, invoice.cancellation_rejected, invoice.cancellation_failed, invoice.paid, invoice.partially_paid, retention.stamped, retention.failed, retention.canceled, invoice_batch.completed, payroll_batch.completed, retention_batch.completed, customer.created, customer.updated, customer.deleted, product.created, product.updated, product.deleted, customer_data_request.completed, sat_download.completed, sat_download.failed, sat_declaration.created, sat_declaration.updated, sat_refresh.completed, sat_refresh.failed, idse_lote.processed, idse_submission.failed, idse_emision.ready, idse_connection.failed, ticket.invoiced, ticket.included_in_global, pos.shift_closed, recurring_invoice.failed, quote.viewed, quote.accepted, quote.changes_requested, quote.rejected, quote.withdrawn, sales_order.confirmed, sales_order.customer_confirmed, sales_order.delivered, sales_order.paid, sales_order.canceled, purchase_order.created, purchase_order.approved, purchase_order.rejected, purchase_order.sent, purchase_order.partially_received, purchase_order.received, purchase_order.paid, purchase_order.closed, purchase_order.canceled, supplier_invoice.received, supplier_invoice.approved, supplier_invoice.rejected, supplier_invoice.scheduled, supplier_invoice.paid, portal_supplier.approved, payout.approved, payout.paid, payout.partially_paid, payout.failed, payout.canceled, payout_transfer.succeeded, payout_transfer.failed, payout_transfer.returned, issuer.ready, balance.low, usage.high, test_clock.ready o rule.matched."""
+    """Qué pasó: invoice.stamped, invoice.failed, invoice.canceled, invoice.cancellation_pending, invoice.cancellation_rejected, invoice.cancellation_failed, invoice.paid, invoice.partially_paid, retention.stamped, retention.failed, retention.canceled, invoice_batch.completed, payroll_batch.completed, retention_batch.completed, customer.created, customer.updated, customer.deleted, product.created, product.updated, product.deleted, customer_data_request.completed, sat_download.completed, sat_download.failed, sat_declaration.created, sat_declaration.updated, sat_refresh.completed, sat_refresh.failed, idse_lote.processed, idse_submission.failed, idse_emision.ready, idse_connection.failed, ticket.invoiced, ticket.included_in_global, pos.shift_closed, recurring_invoice.failed, quote.viewed, quote.accepted, quote.changes_requested, quote.rejected, quote.withdrawn, sales_order.confirmed, sales_order.customer_confirmed, sales_order.delivered, sales_order.paid, sales_order.canceled, purchase_order.created, purchase_order.approved, purchase_order.rejected, purchase_order.sent, purchase_order.partially_received, purchase_order.received, purchase_order.paid, purchase_order.closed, purchase_order.canceled, supplier_invoice.received, supplier_invoice.approved, supplier_invoice.rejected, supplier_invoice.scheduled, supplier_invoice.paid, portal_supplier.approved, payout.approved, payout.paid, payout.partially_paid, payout.failed, payout.canceled, payout_transfer.succeeded, payout_transfer.failed, payout_transfer.returned, issuer.ready, issuer.certificate_deleted, balance.low, usage.high, test_clock.ready o rule.matched."""
     api_version: str
     """Versión de la API con que se armó el objeto."""
     livemode: bool
@@ -20071,7 +23559,7 @@ class IdseConnectionFailedEvent(TypedDict):
     object: Literal["event"]
     """Qué tipo de objeto es («invoice», «customer»…)."""
     type: Literal["idse_connection.failed"]
-    """Qué pasó: invoice.stamped, invoice.failed, invoice.canceled, invoice.cancellation_pending, invoice.cancellation_rejected, invoice.cancellation_failed, invoice.paid, invoice.partially_paid, retention.stamped, retention.failed, retention.canceled, invoice_batch.completed, payroll_batch.completed, retention_batch.completed, customer.created, customer.updated, customer.deleted, product.created, product.updated, product.deleted, customer_data_request.completed, sat_download.completed, sat_download.failed, sat_declaration.created, sat_declaration.updated, sat_refresh.completed, sat_refresh.failed, idse_lote.processed, idse_submission.failed, idse_emision.ready, idse_connection.failed, ticket.invoiced, ticket.included_in_global, pos.shift_closed, recurring_invoice.failed, quote.viewed, quote.accepted, quote.changes_requested, quote.rejected, quote.withdrawn, sales_order.confirmed, sales_order.customer_confirmed, sales_order.delivered, sales_order.paid, sales_order.canceled, purchase_order.created, purchase_order.approved, purchase_order.rejected, purchase_order.sent, purchase_order.partially_received, purchase_order.received, purchase_order.paid, purchase_order.closed, purchase_order.canceled, supplier_invoice.received, supplier_invoice.approved, supplier_invoice.rejected, supplier_invoice.scheduled, supplier_invoice.paid, portal_supplier.approved, payout.approved, payout.paid, payout.partially_paid, payout.failed, payout.canceled, payout_transfer.succeeded, payout_transfer.failed, payout_transfer.returned, issuer.ready, balance.low, usage.high, test_clock.ready o rule.matched."""
+    """Qué pasó: invoice.stamped, invoice.failed, invoice.canceled, invoice.cancellation_pending, invoice.cancellation_rejected, invoice.cancellation_failed, invoice.paid, invoice.partially_paid, retention.stamped, retention.failed, retention.canceled, invoice_batch.completed, payroll_batch.completed, retention_batch.completed, customer.created, customer.updated, customer.deleted, product.created, product.updated, product.deleted, customer_data_request.completed, sat_download.completed, sat_download.failed, sat_declaration.created, sat_declaration.updated, sat_refresh.completed, sat_refresh.failed, idse_lote.processed, idse_submission.failed, idse_emision.ready, idse_connection.failed, ticket.invoiced, ticket.included_in_global, pos.shift_closed, recurring_invoice.failed, quote.viewed, quote.accepted, quote.changes_requested, quote.rejected, quote.withdrawn, sales_order.confirmed, sales_order.customer_confirmed, sales_order.delivered, sales_order.paid, sales_order.canceled, purchase_order.created, purchase_order.approved, purchase_order.rejected, purchase_order.sent, purchase_order.partially_received, purchase_order.received, purchase_order.paid, purchase_order.closed, purchase_order.canceled, supplier_invoice.received, supplier_invoice.approved, supplier_invoice.rejected, supplier_invoice.scheduled, supplier_invoice.paid, portal_supplier.approved, payout.approved, payout.paid, payout.partially_paid, payout.failed, payout.canceled, payout_transfer.succeeded, payout_transfer.failed, payout_transfer.returned, issuer.ready, issuer.certificate_deleted, balance.low, usage.high, test_clock.ready o rule.matched."""
     api_version: str
     """Versión de la API con que se armó el objeto."""
     livemode: bool
@@ -20088,7 +23576,7 @@ class CustomerCreatedEvent(TypedDict):
     object: Literal["event"]
     """Qué tipo de objeto es («invoice», «customer»…)."""
     type: Literal["customer.created"]
-    """Qué pasó: invoice.stamped, invoice.failed, invoice.canceled, invoice.cancellation_pending, invoice.cancellation_rejected, invoice.cancellation_failed, invoice.paid, invoice.partially_paid, retention.stamped, retention.failed, retention.canceled, invoice_batch.completed, payroll_batch.completed, retention_batch.completed, customer.created, customer.updated, customer.deleted, product.created, product.updated, product.deleted, customer_data_request.completed, sat_download.completed, sat_download.failed, sat_declaration.created, sat_declaration.updated, sat_refresh.completed, sat_refresh.failed, idse_lote.processed, idse_submission.failed, idse_emision.ready, idse_connection.failed, ticket.invoiced, ticket.included_in_global, pos.shift_closed, recurring_invoice.failed, quote.viewed, quote.accepted, quote.changes_requested, quote.rejected, quote.withdrawn, sales_order.confirmed, sales_order.customer_confirmed, sales_order.delivered, sales_order.paid, sales_order.canceled, purchase_order.created, purchase_order.approved, purchase_order.rejected, purchase_order.sent, purchase_order.partially_received, purchase_order.received, purchase_order.paid, purchase_order.closed, purchase_order.canceled, supplier_invoice.received, supplier_invoice.approved, supplier_invoice.rejected, supplier_invoice.scheduled, supplier_invoice.paid, portal_supplier.approved, payout.approved, payout.paid, payout.partially_paid, payout.failed, payout.canceled, payout_transfer.succeeded, payout_transfer.failed, payout_transfer.returned, issuer.ready, balance.low, usage.high, test_clock.ready o rule.matched."""
+    """Qué pasó: invoice.stamped, invoice.failed, invoice.canceled, invoice.cancellation_pending, invoice.cancellation_rejected, invoice.cancellation_failed, invoice.paid, invoice.partially_paid, retention.stamped, retention.failed, retention.canceled, invoice_batch.completed, payroll_batch.completed, retention_batch.completed, customer.created, customer.updated, customer.deleted, product.created, product.updated, product.deleted, customer_data_request.completed, sat_download.completed, sat_download.failed, sat_declaration.created, sat_declaration.updated, sat_refresh.completed, sat_refresh.failed, idse_lote.processed, idse_submission.failed, idse_emision.ready, idse_connection.failed, ticket.invoiced, ticket.included_in_global, pos.shift_closed, recurring_invoice.failed, quote.viewed, quote.accepted, quote.changes_requested, quote.rejected, quote.withdrawn, sales_order.confirmed, sales_order.customer_confirmed, sales_order.delivered, sales_order.paid, sales_order.canceled, purchase_order.created, purchase_order.approved, purchase_order.rejected, purchase_order.sent, purchase_order.partially_received, purchase_order.received, purchase_order.paid, purchase_order.closed, purchase_order.canceled, supplier_invoice.received, supplier_invoice.approved, supplier_invoice.rejected, supplier_invoice.scheduled, supplier_invoice.paid, portal_supplier.approved, payout.approved, payout.paid, payout.partially_paid, payout.failed, payout.canceled, payout_transfer.succeeded, payout_transfer.failed, payout_transfer.returned, issuer.ready, issuer.certificate_deleted, balance.low, usage.high, test_clock.ready o rule.matched."""
     api_version: str
     """Versión de la API con que se armó el objeto."""
     livemode: bool
@@ -20105,7 +23593,7 @@ class CustomerUpdatedEvent(TypedDict):
     object: Literal["event"]
     """Qué tipo de objeto es («invoice», «customer»…)."""
     type: Literal["customer.updated"]
-    """Qué pasó: invoice.stamped, invoice.failed, invoice.canceled, invoice.cancellation_pending, invoice.cancellation_rejected, invoice.cancellation_failed, invoice.paid, invoice.partially_paid, retention.stamped, retention.failed, retention.canceled, invoice_batch.completed, payroll_batch.completed, retention_batch.completed, customer.created, customer.updated, customer.deleted, product.created, product.updated, product.deleted, customer_data_request.completed, sat_download.completed, sat_download.failed, sat_declaration.created, sat_declaration.updated, sat_refresh.completed, sat_refresh.failed, idse_lote.processed, idse_submission.failed, idse_emision.ready, idse_connection.failed, ticket.invoiced, ticket.included_in_global, pos.shift_closed, recurring_invoice.failed, quote.viewed, quote.accepted, quote.changes_requested, quote.rejected, quote.withdrawn, sales_order.confirmed, sales_order.customer_confirmed, sales_order.delivered, sales_order.paid, sales_order.canceled, purchase_order.created, purchase_order.approved, purchase_order.rejected, purchase_order.sent, purchase_order.partially_received, purchase_order.received, purchase_order.paid, purchase_order.closed, purchase_order.canceled, supplier_invoice.received, supplier_invoice.approved, supplier_invoice.rejected, supplier_invoice.scheduled, supplier_invoice.paid, portal_supplier.approved, payout.approved, payout.paid, payout.partially_paid, payout.failed, payout.canceled, payout_transfer.succeeded, payout_transfer.failed, payout_transfer.returned, issuer.ready, balance.low, usage.high, test_clock.ready o rule.matched."""
+    """Qué pasó: invoice.stamped, invoice.failed, invoice.canceled, invoice.cancellation_pending, invoice.cancellation_rejected, invoice.cancellation_failed, invoice.paid, invoice.partially_paid, retention.stamped, retention.failed, retention.canceled, invoice_batch.completed, payroll_batch.completed, retention_batch.completed, customer.created, customer.updated, customer.deleted, product.created, product.updated, product.deleted, customer_data_request.completed, sat_download.completed, sat_download.failed, sat_declaration.created, sat_declaration.updated, sat_refresh.completed, sat_refresh.failed, idse_lote.processed, idse_submission.failed, idse_emision.ready, idse_connection.failed, ticket.invoiced, ticket.included_in_global, pos.shift_closed, recurring_invoice.failed, quote.viewed, quote.accepted, quote.changes_requested, quote.rejected, quote.withdrawn, sales_order.confirmed, sales_order.customer_confirmed, sales_order.delivered, sales_order.paid, sales_order.canceled, purchase_order.created, purchase_order.approved, purchase_order.rejected, purchase_order.sent, purchase_order.partially_received, purchase_order.received, purchase_order.paid, purchase_order.closed, purchase_order.canceled, supplier_invoice.received, supplier_invoice.approved, supplier_invoice.rejected, supplier_invoice.scheduled, supplier_invoice.paid, portal_supplier.approved, payout.approved, payout.paid, payout.partially_paid, payout.failed, payout.canceled, payout_transfer.succeeded, payout_transfer.failed, payout_transfer.returned, issuer.ready, issuer.certificate_deleted, balance.low, usage.high, test_clock.ready o rule.matched."""
     api_version: str
     """Versión de la API con que se armó el objeto."""
     livemode: bool
@@ -20122,7 +23610,7 @@ class CustomerDeletedEvent(TypedDict):
     object: Literal["event"]
     """Qué tipo de objeto es («invoice», «customer»…)."""
     type: Literal["customer.deleted"]
-    """Qué pasó: invoice.stamped, invoice.failed, invoice.canceled, invoice.cancellation_pending, invoice.cancellation_rejected, invoice.cancellation_failed, invoice.paid, invoice.partially_paid, retention.stamped, retention.failed, retention.canceled, invoice_batch.completed, payroll_batch.completed, retention_batch.completed, customer.created, customer.updated, customer.deleted, product.created, product.updated, product.deleted, customer_data_request.completed, sat_download.completed, sat_download.failed, sat_declaration.created, sat_declaration.updated, sat_refresh.completed, sat_refresh.failed, idse_lote.processed, idse_submission.failed, idse_emision.ready, idse_connection.failed, ticket.invoiced, ticket.included_in_global, pos.shift_closed, recurring_invoice.failed, quote.viewed, quote.accepted, quote.changes_requested, quote.rejected, quote.withdrawn, sales_order.confirmed, sales_order.customer_confirmed, sales_order.delivered, sales_order.paid, sales_order.canceled, purchase_order.created, purchase_order.approved, purchase_order.rejected, purchase_order.sent, purchase_order.partially_received, purchase_order.received, purchase_order.paid, purchase_order.closed, purchase_order.canceled, supplier_invoice.received, supplier_invoice.approved, supplier_invoice.rejected, supplier_invoice.scheduled, supplier_invoice.paid, portal_supplier.approved, payout.approved, payout.paid, payout.partially_paid, payout.failed, payout.canceled, payout_transfer.succeeded, payout_transfer.failed, payout_transfer.returned, issuer.ready, balance.low, usage.high, test_clock.ready o rule.matched."""
+    """Qué pasó: invoice.stamped, invoice.failed, invoice.canceled, invoice.cancellation_pending, invoice.cancellation_rejected, invoice.cancellation_failed, invoice.paid, invoice.partially_paid, retention.stamped, retention.failed, retention.canceled, invoice_batch.completed, payroll_batch.completed, retention_batch.completed, customer.created, customer.updated, customer.deleted, product.created, product.updated, product.deleted, customer_data_request.completed, sat_download.completed, sat_download.failed, sat_declaration.created, sat_declaration.updated, sat_refresh.completed, sat_refresh.failed, idse_lote.processed, idse_submission.failed, idse_emision.ready, idse_connection.failed, ticket.invoiced, ticket.included_in_global, pos.shift_closed, recurring_invoice.failed, quote.viewed, quote.accepted, quote.changes_requested, quote.rejected, quote.withdrawn, sales_order.confirmed, sales_order.customer_confirmed, sales_order.delivered, sales_order.paid, sales_order.canceled, purchase_order.created, purchase_order.approved, purchase_order.rejected, purchase_order.sent, purchase_order.partially_received, purchase_order.received, purchase_order.paid, purchase_order.closed, purchase_order.canceled, supplier_invoice.received, supplier_invoice.approved, supplier_invoice.rejected, supplier_invoice.scheduled, supplier_invoice.paid, portal_supplier.approved, payout.approved, payout.paid, payout.partially_paid, payout.failed, payout.canceled, payout_transfer.succeeded, payout_transfer.failed, payout_transfer.returned, issuer.ready, issuer.certificate_deleted, balance.low, usage.high, test_clock.ready o rule.matched."""
     api_version: str
     """Versión de la API con que se armó el objeto."""
     livemode: bool
@@ -20139,7 +23627,7 @@ class ProductCreatedEvent(TypedDict):
     object: Literal["event"]
     """Qué tipo de objeto es («invoice», «customer»…)."""
     type: Literal["product.created"]
-    """Qué pasó: invoice.stamped, invoice.failed, invoice.canceled, invoice.cancellation_pending, invoice.cancellation_rejected, invoice.cancellation_failed, invoice.paid, invoice.partially_paid, retention.stamped, retention.failed, retention.canceled, invoice_batch.completed, payroll_batch.completed, retention_batch.completed, customer.created, customer.updated, customer.deleted, product.created, product.updated, product.deleted, customer_data_request.completed, sat_download.completed, sat_download.failed, sat_declaration.created, sat_declaration.updated, sat_refresh.completed, sat_refresh.failed, idse_lote.processed, idse_submission.failed, idse_emision.ready, idse_connection.failed, ticket.invoiced, ticket.included_in_global, pos.shift_closed, recurring_invoice.failed, quote.viewed, quote.accepted, quote.changes_requested, quote.rejected, quote.withdrawn, sales_order.confirmed, sales_order.customer_confirmed, sales_order.delivered, sales_order.paid, sales_order.canceled, purchase_order.created, purchase_order.approved, purchase_order.rejected, purchase_order.sent, purchase_order.partially_received, purchase_order.received, purchase_order.paid, purchase_order.closed, purchase_order.canceled, supplier_invoice.received, supplier_invoice.approved, supplier_invoice.rejected, supplier_invoice.scheduled, supplier_invoice.paid, portal_supplier.approved, payout.approved, payout.paid, payout.partially_paid, payout.failed, payout.canceled, payout_transfer.succeeded, payout_transfer.failed, payout_transfer.returned, issuer.ready, balance.low, usage.high, test_clock.ready o rule.matched."""
+    """Qué pasó: invoice.stamped, invoice.failed, invoice.canceled, invoice.cancellation_pending, invoice.cancellation_rejected, invoice.cancellation_failed, invoice.paid, invoice.partially_paid, retention.stamped, retention.failed, retention.canceled, invoice_batch.completed, payroll_batch.completed, retention_batch.completed, customer.created, customer.updated, customer.deleted, product.created, product.updated, product.deleted, customer_data_request.completed, sat_download.completed, sat_download.failed, sat_declaration.created, sat_declaration.updated, sat_refresh.completed, sat_refresh.failed, idse_lote.processed, idse_submission.failed, idse_emision.ready, idse_connection.failed, ticket.invoiced, ticket.included_in_global, pos.shift_closed, recurring_invoice.failed, quote.viewed, quote.accepted, quote.changes_requested, quote.rejected, quote.withdrawn, sales_order.confirmed, sales_order.customer_confirmed, sales_order.delivered, sales_order.paid, sales_order.canceled, purchase_order.created, purchase_order.approved, purchase_order.rejected, purchase_order.sent, purchase_order.partially_received, purchase_order.received, purchase_order.paid, purchase_order.closed, purchase_order.canceled, supplier_invoice.received, supplier_invoice.approved, supplier_invoice.rejected, supplier_invoice.scheduled, supplier_invoice.paid, portal_supplier.approved, payout.approved, payout.paid, payout.partially_paid, payout.failed, payout.canceled, payout_transfer.succeeded, payout_transfer.failed, payout_transfer.returned, issuer.ready, issuer.certificate_deleted, balance.low, usage.high, test_clock.ready o rule.matched."""
     api_version: str
     """Versión de la API con que se armó el objeto."""
     livemode: bool
@@ -20156,7 +23644,7 @@ class ProductUpdatedEvent(TypedDict):
     object: Literal["event"]
     """Qué tipo de objeto es («invoice», «customer»…)."""
     type: Literal["product.updated"]
-    """Qué pasó: invoice.stamped, invoice.failed, invoice.canceled, invoice.cancellation_pending, invoice.cancellation_rejected, invoice.cancellation_failed, invoice.paid, invoice.partially_paid, retention.stamped, retention.failed, retention.canceled, invoice_batch.completed, payroll_batch.completed, retention_batch.completed, customer.created, customer.updated, customer.deleted, product.created, product.updated, product.deleted, customer_data_request.completed, sat_download.completed, sat_download.failed, sat_declaration.created, sat_declaration.updated, sat_refresh.completed, sat_refresh.failed, idse_lote.processed, idse_submission.failed, idse_emision.ready, idse_connection.failed, ticket.invoiced, ticket.included_in_global, pos.shift_closed, recurring_invoice.failed, quote.viewed, quote.accepted, quote.changes_requested, quote.rejected, quote.withdrawn, sales_order.confirmed, sales_order.customer_confirmed, sales_order.delivered, sales_order.paid, sales_order.canceled, purchase_order.created, purchase_order.approved, purchase_order.rejected, purchase_order.sent, purchase_order.partially_received, purchase_order.received, purchase_order.paid, purchase_order.closed, purchase_order.canceled, supplier_invoice.received, supplier_invoice.approved, supplier_invoice.rejected, supplier_invoice.scheduled, supplier_invoice.paid, portal_supplier.approved, payout.approved, payout.paid, payout.partially_paid, payout.failed, payout.canceled, payout_transfer.succeeded, payout_transfer.failed, payout_transfer.returned, issuer.ready, balance.low, usage.high, test_clock.ready o rule.matched."""
+    """Qué pasó: invoice.stamped, invoice.failed, invoice.canceled, invoice.cancellation_pending, invoice.cancellation_rejected, invoice.cancellation_failed, invoice.paid, invoice.partially_paid, retention.stamped, retention.failed, retention.canceled, invoice_batch.completed, payroll_batch.completed, retention_batch.completed, customer.created, customer.updated, customer.deleted, product.created, product.updated, product.deleted, customer_data_request.completed, sat_download.completed, sat_download.failed, sat_declaration.created, sat_declaration.updated, sat_refresh.completed, sat_refresh.failed, idse_lote.processed, idse_submission.failed, idse_emision.ready, idse_connection.failed, ticket.invoiced, ticket.included_in_global, pos.shift_closed, recurring_invoice.failed, quote.viewed, quote.accepted, quote.changes_requested, quote.rejected, quote.withdrawn, sales_order.confirmed, sales_order.customer_confirmed, sales_order.delivered, sales_order.paid, sales_order.canceled, purchase_order.created, purchase_order.approved, purchase_order.rejected, purchase_order.sent, purchase_order.partially_received, purchase_order.received, purchase_order.paid, purchase_order.closed, purchase_order.canceled, supplier_invoice.received, supplier_invoice.approved, supplier_invoice.rejected, supplier_invoice.scheduled, supplier_invoice.paid, portal_supplier.approved, payout.approved, payout.paid, payout.partially_paid, payout.failed, payout.canceled, payout_transfer.succeeded, payout_transfer.failed, payout_transfer.returned, issuer.ready, issuer.certificate_deleted, balance.low, usage.high, test_clock.ready o rule.matched."""
     api_version: str
     """Versión de la API con que se armó el objeto."""
     livemode: bool
@@ -20173,7 +23661,7 @@ class ProductDeletedEvent(TypedDict):
     object: Literal["event"]
     """Qué tipo de objeto es («invoice», «customer»…)."""
     type: Literal["product.deleted"]
-    """Qué pasó: invoice.stamped, invoice.failed, invoice.canceled, invoice.cancellation_pending, invoice.cancellation_rejected, invoice.cancellation_failed, invoice.paid, invoice.partially_paid, retention.stamped, retention.failed, retention.canceled, invoice_batch.completed, payroll_batch.completed, retention_batch.completed, customer.created, customer.updated, customer.deleted, product.created, product.updated, product.deleted, customer_data_request.completed, sat_download.completed, sat_download.failed, sat_declaration.created, sat_declaration.updated, sat_refresh.completed, sat_refresh.failed, idse_lote.processed, idse_submission.failed, idse_emision.ready, idse_connection.failed, ticket.invoiced, ticket.included_in_global, pos.shift_closed, recurring_invoice.failed, quote.viewed, quote.accepted, quote.changes_requested, quote.rejected, quote.withdrawn, sales_order.confirmed, sales_order.customer_confirmed, sales_order.delivered, sales_order.paid, sales_order.canceled, purchase_order.created, purchase_order.approved, purchase_order.rejected, purchase_order.sent, purchase_order.partially_received, purchase_order.received, purchase_order.paid, purchase_order.closed, purchase_order.canceled, supplier_invoice.received, supplier_invoice.approved, supplier_invoice.rejected, supplier_invoice.scheduled, supplier_invoice.paid, portal_supplier.approved, payout.approved, payout.paid, payout.partially_paid, payout.failed, payout.canceled, payout_transfer.succeeded, payout_transfer.failed, payout_transfer.returned, issuer.ready, balance.low, usage.high, test_clock.ready o rule.matched."""
+    """Qué pasó: invoice.stamped, invoice.failed, invoice.canceled, invoice.cancellation_pending, invoice.cancellation_rejected, invoice.cancellation_failed, invoice.paid, invoice.partially_paid, retention.stamped, retention.failed, retention.canceled, invoice_batch.completed, payroll_batch.completed, retention_batch.completed, customer.created, customer.updated, customer.deleted, product.created, product.updated, product.deleted, customer_data_request.completed, sat_download.completed, sat_download.failed, sat_declaration.created, sat_declaration.updated, sat_refresh.completed, sat_refresh.failed, idse_lote.processed, idse_submission.failed, idse_emision.ready, idse_connection.failed, ticket.invoiced, ticket.included_in_global, pos.shift_closed, recurring_invoice.failed, quote.viewed, quote.accepted, quote.changes_requested, quote.rejected, quote.withdrawn, sales_order.confirmed, sales_order.customer_confirmed, sales_order.delivered, sales_order.paid, sales_order.canceled, purchase_order.created, purchase_order.approved, purchase_order.rejected, purchase_order.sent, purchase_order.partially_received, purchase_order.received, purchase_order.paid, purchase_order.closed, purchase_order.canceled, supplier_invoice.received, supplier_invoice.approved, supplier_invoice.rejected, supplier_invoice.scheduled, supplier_invoice.paid, portal_supplier.approved, payout.approved, payout.paid, payout.partially_paid, payout.failed, payout.canceled, payout_transfer.succeeded, payout_transfer.failed, payout_transfer.returned, issuer.ready, issuer.certificate_deleted, balance.low, usage.high, test_clock.ready o rule.matched."""
     api_version: str
     """Versión de la API con que se armó el objeto."""
     livemode: bool
@@ -20190,7 +23678,7 @@ class CustomerDataRequestCompletedEvent(TypedDict):
     object: Literal["event"]
     """Qué tipo de objeto es («invoice», «customer»…)."""
     type: Literal["customer_data_request.completed"]
-    """Qué pasó: invoice.stamped, invoice.failed, invoice.canceled, invoice.cancellation_pending, invoice.cancellation_rejected, invoice.cancellation_failed, invoice.paid, invoice.partially_paid, retention.stamped, retention.failed, retention.canceled, invoice_batch.completed, payroll_batch.completed, retention_batch.completed, customer.created, customer.updated, customer.deleted, product.created, product.updated, product.deleted, customer_data_request.completed, sat_download.completed, sat_download.failed, sat_declaration.created, sat_declaration.updated, sat_refresh.completed, sat_refresh.failed, idse_lote.processed, idse_submission.failed, idse_emision.ready, idse_connection.failed, ticket.invoiced, ticket.included_in_global, pos.shift_closed, recurring_invoice.failed, quote.viewed, quote.accepted, quote.changes_requested, quote.rejected, quote.withdrawn, sales_order.confirmed, sales_order.customer_confirmed, sales_order.delivered, sales_order.paid, sales_order.canceled, purchase_order.created, purchase_order.approved, purchase_order.rejected, purchase_order.sent, purchase_order.partially_received, purchase_order.received, purchase_order.paid, purchase_order.closed, purchase_order.canceled, supplier_invoice.received, supplier_invoice.approved, supplier_invoice.rejected, supplier_invoice.scheduled, supplier_invoice.paid, portal_supplier.approved, payout.approved, payout.paid, payout.partially_paid, payout.failed, payout.canceled, payout_transfer.succeeded, payout_transfer.failed, payout_transfer.returned, issuer.ready, balance.low, usage.high, test_clock.ready o rule.matched."""
+    """Qué pasó: invoice.stamped, invoice.failed, invoice.canceled, invoice.cancellation_pending, invoice.cancellation_rejected, invoice.cancellation_failed, invoice.paid, invoice.partially_paid, retention.stamped, retention.failed, retention.canceled, invoice_batch.completed, payroll_batch.completed, retention_batch.completed, customer.created, customer.updated, customer.deleted, product.created, product.updated, product.deleted, customer_data_request.completed, sat_download.completed, sat_download.failed, sat_declaration.created, sat_declaration.updated, sat_refresh.completed, sat_refresh.failed, idse_lote.processed, idse_submission.failed, idse_emision.ready, idse_connection.failed, ticket.invoiced, ticket.included_in_global, pos.shift_closed, recurring_invoice.failed, quote.viewed, quote.accepted, quote.changes_requested, quote.rejected, quote.withdrawn, sales_order.confirmed, sales_order.customer_confirmed, sales_order.delivered, sales_order.paid, sales_order.canceled, purchase_order.created, purchase_order.approved, purchase_order.rejected, purchase_order.sent, purchase_order.partially_received, purchase_order.received, purchase_order.paid, purchase_order.closed, purchase_order.canceled, supplier_invoice.received, supplier_invoice.approved, supplier_invoice.rejected, supplier_invoice.scheduled, supplier_invoice.paid, portal_supplier.approved, payout.approved, payout.paid, payout.partially_paid, payout.failed, payout.canceled, payout_transfer.succeeded, payout_transfer.failed, payout_transfer.returned, issuer.ready, issuer.certificate_deleted, balance.low, usage.high, test_clock.ready o rule.matched."""
     api_version: str
     """Versión de la API con que se armó el objeto."""
     livemode: bool
@@ -20207,7 +23695,7 @@ class SatDownloadCompletedEvent(TypedDict):
     object: Literal["event"]
     """Qué tipo de objeto es («invoice», «customer»…)."""
     type: Literal["sat_download.completed"]
-    """Qué pasó: invoice.stamped, invoice.failed, invoice.canceled, invoice.cancellation_pending, invoice.cancellation_rejected, invoice.cancellation_failed, invoice.paid, invoice.partially_paid, retention.stamped, retention.failed, retention.canceled, invoice_batch.completed, payroll_batch.completed, retention_batch.completed, customer.created, customer.updated, customer.deleted, product.created, product.updated, product.deleted, customer_data_request.completed, sat_download.completed, sat_download.failed, sat_declaration.created, sat_declaration.updated, sat_refresh.completed, sat_refresh.failed, idse_lote.processed, idse_submission.failed, idse_emision.ready, idse_connection.failed, ticket.invoiced, ticket.included_in_global, pos.shift_closed, recurring_invoice.failed, quote.viewed, quote.accepted, quote.changes_requested, quote.rejected, quote.withdrawn, sales_order.confirmed, sales_order.customer_confirmed, sales_order.delivered, sales_order.paid, sales_order.canceled, purchase_order.created, purchase_order.approved, purchase_order.rejected, purchase_order.sent, purchase_order.partially_received, purchase_order.received, purchase_order.paid, purchase_order.closed, purchase_order.canceled, supplier_invoice.received, supplier_invoice.approved, supplier_invoice.rejected, supplier_invoice.scheduled, supplier_invoice.paid, portal_supplier.approved, payout.approved, payout.paid, payout.partially_paid, payout.failed, payout.canceled, payout_transfer.succeeded, payout_transfer.failed, payout_transfer.returned, issuer.ready, balance.low, usage.high, test_clock.ready o rule.matched."""
+    """Qué pasó: invoice.stamped, invoice.failed, invoice.canceled, invoice.cancellation_pending, invoice.cancellation_rejected, invoice.cancellation_failed, invoice.paid, invoice.partially_paid, retention.stamped, retention.failed, retention.canceled, invoice_batch.completed, payroll_batch.completed, retention_batch.completed, customer.created, customer.updated, customer.deleted, product.created, product.updated, product.deleted, customer_data_request.completed, sat_download.completed, sat_download.failed, sat_declaration.created, sat_declaration.updated, sat_refresh.completed, sat_refresh.failed, idse_lote.processed, idse_submission.failed, idse_emision.ready, idse_connection.failed, ticket.invoiced, ticket.included_in_global, pos.shift_closed, recurring_invoice.failed, quote.viewed, quote.accepted, quote.changes_requested, quote.rejected, quote.withdrawn, sales_order.confirmed, sales_order.customer_confirmed, sales_order.delivered, sales_order.paid, sales_order.canceled, purchase_order.created, purchase_order.approved, purchase_order.rejected, purchase_order.sent, purchase_order.partially_received, purchase_order.received, purchase_order.paid, purchase_order.closed, purchase_order.canceled, supplier_invoice.received, supplier_invoice.approved, supplier_invoice.rejected, supplier_invoice.scheduled, supplier_invoice.paid, portal_supplier.approved, payout.approved, payout.paid, payout.partially_paid, payout.failed, payout.canceled, payout_transfer.succeeded, payout_transfer.failed, payout_transfer.returned, issuer.ready, issuer.certificate_deleted, balance.low, usage.high, test_clock.ready o rule.matched."""
     api_version: str
     """Versión de la API con que se armó el objeto."""
     livemode: bool
@@ -20224,7 +23712,7 @@ class SatDownloadFailedEvent(TypedDict):
     object: Literal["event"]
     """Qué tipo de objeto es («invoice», «customer»…)."""
     type: Literal["sat_download.failed"]
-    """Qué pasó: invoice.stamped, invoice.failed, invoice.canceled, invoice.cancellation_pending, invoice.cancellation_rejected, invoice.cancellation_failed, invoice.paid, invoice.partially_paid, retention.stamped, retention.failed, retention.canceled, invoice_batch.completed, payroll_batch.completed, retention_batch.completed, customer.created, customer.updated, customer.deleted, product.created, product.updated, product.deleted, customer_data_request.completed, sat_download.completed, sat_download.failed, sat_declaration.created, sat_declaration.updated, sat_refresh.completed, sat_refresh.failed, idse_lote.processed, idse_submission.failed, idse_emision.ready, idse_connection.failed, ticket.invoiced, ticket.included_in_global, pos.shift_closed, recurring_invoice.failed, quote.viewed, quote.accepted, quote.changes_requested, quote.rejected, quote.withdrawn, sales_order.confirmed, sales_order.customer_confirmed, sales_order.delivered, sales_order.paid, sales_order.canceled, purchase_order.created, purchase_order.approved, purchase_order.rejected, purchase_order.sent, purchase_order.partially_received, purchase_order.received, purchase_order.paid, purchase_order.closed, purchase_order.canceled, supplier_invoice.received, supplier_invoice.approved, supplier_invoice.rejected, supplier_invoice.scheduled, supplier_invoice.paid, portal_supplier.approved, payout.approved, payout.paid, payout.partially_paid, payout.failed, payout.canceled, payout_transfer.succeeded, payout_transfer.failed, payout_transfer.returned, issuer.ready, balance.low, usage.high, test_clock.ready o rule.matched."""
+    """Qué pasó: invoice.stamped, invoice.failed, invoice.canceled, invoice.cancellation_pending, invoice.cancellation_rejected, invoice.cancellation_failed, invoice.paid, invoice.partially_paid, retention.stamped, retention.failed, retention.canceled, invoice_batch.completed, payroll_batch.completed, retention_batch.completed, customer.created, customer.updated, customer.deleted, product.created, product.updated, product.deleted, customer_data_request.completed, sat_download.completed, sat_download.failed, sat_declaration.created, sat_declaration.updated, sat_refresh.completed, sat_refresh.failed, idse_lote.processed, idse_submission.failed, idse_emision.ready, idse_connection.failed, ticket.invoiced, ticket.included_in_global, pos.shift_closed, recurring_invoice.failed, quote.viewed, quote.accepted, quote.changes_requested, quote.rejected, quote.withdrawn, sales_order.confirmed, sales_order.customer_confirmed, sales_order.delivered, sales_order.paid, sales_order.canceled, purchase_order.created, purchase_order.approved, purchase_order.rejected, purchase_order.sent, purchase_order.partially_received, purchase_order.received, purchase_order.paid, purchase_order.closed, purchase_order.canceled, supplier_invoice.received, supplier_invoice.approved, supplier_invoice.rejected, supplier_invoice.scheduled, supplier_invoice.paid, portal_supplier.approved, payout.approved, payout.paid, payout.partially_paid, payout.failed, payout.canceled, payout_transfer.succeeded, payout_transfer.failed, payout_transfer.returned, issuer.ready, issuer.certificate_deleted, balance.low, usage.high, test_clock.ready o rule.matched."""
     api_version: str
     """Versión de la API con que se armó el objeto."""
     livemode: bool
@@ -20241,7 +23729,7 @@ class SatDeclarationCreatedEvent(TypedDict):
     object: Literal["event"]
     """Qué tipo de objeto es («invoice», «customer»…)."""
     type: Literal["sat_declaration.created"]
-    """Qué pasó: invoice.stamped, invoice.failed, invoice.canceled, invoice.cancellation_pending, invoice.cancellation_rejected, invoice.cancellation_failed, invoice.paid, invoice.partially_paid, retention.stamped, retention.failed, retention.canceled, invoice_batch.completed, payroll_batch.completed, retention_batch.completed, customer.created, customer.updated, customer.deleted, product.created, product.updated, product.deleted, customer_data_request.completed, sat_download.completed, sat_download.failed, sat_declaration.created, sat_declaration.updated, sat_refresh.completed, sat_refresh.failed, idse_lote.processed, idse_submission.failed, idse_emision.ready, idse_connection.failed, ticket.invoiced, ticket.included_in_global, pos.shift_closed, recurring_invoice.failed, quote.viewed, quote.accepted, quote.changes_requested, quote.rejected, quote.withdrawn, sales_order.confirmed, sales_order.customer_confirmed, sales_order.delivered, sales_order.paid, sales_order.canceled, purchase_order.created, purchase_order.approved, purchase_order.rejected, purchase_order.sent, purchase_order.partially_received, purchase_order.received, purchase_order.paid, purchase_order.closed, purchase_order.canceled, supplier_invoice.received, supplier_invoice.approved, supplier_invoice.rejected, supplier_invoice.scheduled, supplier_invoice.paid, portal_supplier.approved, payout.approved, payout.paid, payout.partially_paid, payout.failed, payout.canceled, payout_transfer.succeeded, payout_transfer.failed, payout_transfer.returned, issuer.ready, balance.low, usage.high, test_clock.ready o rule.matched."""
+    """Qué pasó: invoice.stamped, invoice.failed, invoice.canceled, invoice.cancellation_pending, invoice.cancellation_rejected, invoice.cancellation_failed, invoice.paid, invoice.partially_paid, retention.stamped, retention.failed, retention.canceled, invoice_batch.completed, payroll_batch.completed, retention_batch.completed, customer.created, customer.updated, customer.deleted, product.created, product.updated, product.deleted, customer_data_request.completed, sat_download.completed, sat_download.failed, sat_declaration.created, sat_declaration.updated, sat_refresh.completed, sat_refresh.failed, idse_lote.processed, idse_submission.failed, idse_emision.ready, idse_connection.failed, ticket.invoiced, ticket.included_in_global, pos.shift_closed, recurring_invoice.failed, quote.viewed, quote.accepted, quote.changes_requested, quote.rejected, quote.withdrawn, sales_order.confirmed, sales_order.customer_confirmed, sales_order.delivered, sales_order.paid, sales_order.canceled, purchase_order.created, purchase_order.approved, purchase_order.rejected, purchase_order.sent, purchase_order.partially_received, purchase_order.received, purchase_order.paid, purchase_order.closed, purchase_order.canceled, supplier_invoice.received, supplier_invoice.approved, supplier_invoice.rejected, supplier_invoice.scheduled, supplier_invoice.paid, portal_supplier.approved, payout.approved, payout.paid, payout.partially_paid, payout.failed, payout.canceled, payout_transfer.succeeded, payout_transfer.failed, payout_transfer.returned, issuer.ready, issuer.certificate_deleted, balance.low, usage.high, test_clock.ready o rule.matched."""
     api_version: str
     """Versión de la API con que se armó el objeto."""
     livemode: bool
@@ -20258,7 +23746,7 @@ class SatDeclarationUpdatedEvent(TypedDict):
     object: Literal["event"]
     """Qué tipo de objeto es («invoice», «customer»…)."""
     type: Literal["sat_declaration.updated"]
-    """Qué pasó: invoice.stamped, invoice.failed, invoice.canceled, invoice.cancellation_pending, invoice.cancellation_rejected, invoice.cancellation_failed, invoice.paid, invoice.partially_paid, retention.stamped, retention.failed, retention.canceled, invoice_batch.completed, payroll_batch.completed, retention_batch.completed, customer.created, customer.updated, customer.deleted, product.created, product.updated, product.deleted, customer_data_request.completed, sat_download.completed, sat_download.failed, sat_declaration.created, sat_declaration.updated, sat_refresh.completed, sat_refresh.failed, idse_lote.processed, idse_submission.failed, idse_emision.ready, idse_connection.failed, ticket.invoiced, ticket.included_in_global, pos.shift_closed, recurring_invoice.failed, quote.viewed, quote.accepted, quote.changes_requested, quote.rejected, quote.withdrawn, sales_order.confirmed, sales_order.customer_confirmed, sales_order.delivered, sales_order.paid, sales_order.canceled, purchase_order.created, purchase_order.approved, purchase_order.rejected, purchase_order.sent, purchase_order.partially_received, purchase_order.received, purchase_order.paid, purchase_order.closed, purchase_order.canceled, supplier_invoice.received, supplier_invoice.approved, supplier_invoice.rejected, supplier_invoice.scheduled, supplier_invoice.paid, portal_supplier.approved, payout.approved, payout.paid, payout.partially_paid, payout.failed, payout.canceled, payout_transfer.succeeded, payout_transfer.failed, payout_transfer.returned, issuer.ready, balance.low, usage.high, test_clock.ready o rule.matched."""
+    """Qué pasó: invoice.stamped, invoice.failed, invoice.canceled, invoice.cancellation_pending, invoice.cancellation_rejected, invoice.cancellation_failed, invoice.paid, invoice.partially_paid, retention.stamped, retention.failed, retention.canceled, invoice_batch.completed, payroll_batch.completed, retention_batch.completed, customer.created, customer.updated, customer.deleted, product.created, product.updated, product.deleted, customer_data_request.completed, sat_download.completed, sat_download.failed, sat_declaration.created, sat_declaration.updated, sat_refresh.completed, sat_refresh.failed, idse_lote.processed, idse_submission.failed, idse_emision.ready, idse_connection.failed, ticket.invoiced, ticket.included_in_global, pos.shift_closed, recurring_invoice.failed, quote.viewed, quote.accepted, quote.changes_requested, quote.rejected, quote.withdrawn, sales_order.confirmed, sales_order.customer_confirmed, sales_order.delivered, sales_order.paid, sales_order.canceled, purchase_order.created, purchase_order.approved, purchase_order.rejected, purchase_order.sent, purchase_order.partially_received, purchase_order.received, purchase_order.paid, purchase_order.closed, purchase_order.canceled, supplier_invoice.received, supplier_invoice.approved, supplier_invoice.rejected, supplier_invoice.scheduled, supplier_invoice.paid, portal_supplier.approved, payout.approved, payout.paid, payout.partially_paid, payout.failed, payout.canceled, payout_transfer.succeeded, payout_transfer.failed, payout_transfer.returned, issuer.ready, issuer.certificate_deleted, balance.low, usage.high, test_clock.ready o rule.matched."""
     api_version: str
     """Versión de la API con que se armó el objeto."""
     livemode: bool
@@ -20275,7 +23763,7 @@ class SatRefreshCompletedEvent(TypedDict):
     object: Literal["event"]
     """Qué tipo de objeto es («invoice», «customer»…)."""
     type: Literal["sat_refresh.completed"]
-    """Qué pasó: invoice.stamped, invoice.failed, invoice.canceled, invoice.cancellation_pending, invoice.cancellation_rejected, invoice.cancellation_failed, invoice.paid, invoice.partially_paid, retention.stamped, retention.failed, retention.canceled, invoice_batch.completed, payroll_batch.completed, retention_batch.completed, customer.created, customer.updated, customer.deleted, product.created, product.updated, product.deleted, customer_data_request.completed, sat_download.completed, sat_download.failed, sat_declaration.created, sat_declaration.updated, sat_refresh.completed, sat_refresh.failed, idse_lote.processed, idse_submission.failed, idse_emision.ready, idse_connection.failed, ticket.invoiced, ticket.included_in_global, pos.shift_closed, recurring_invoice.failed, quote.viewed, quote.accepted, quote.changes_requested, quote.rejected, quote.withdrawn, sales_order.confirmed, sales_order.customer_confirmed, sales_order.delivered, sales_order.paid, sales_order.canceled, purchase_order.created, purchase_order.approved, purchase_order.rejected, purchase_order.sent, purchase_order.partially_received, purchase_order.received, purchase_order.paid, purchase_order.closed, purchase_order.canceled, supplier_invoice.received, supplier_invoice.approved, supplier_invoice.rejected, supplier_invoice.scheduled, supplier_invoice.paid, portal_supplier.approved, payout.approved, payout.paid, payout.partially_paid, payout.failed, payout.canceled, payout_transfer.succeeded, payout_transfer.failed, payout_transfer.returned, issuer.ready, balance.low, usage.high, test_clock.ready o rule.matched."""
+    """Qué pasó: invoice.stamped, invoice.failed, invoice.canceled, invoice.cancellation_pending, invoice.cancellation_rejected, invoice.cancellation_failed, invoice.paid, invoice.partially_paid, retention.stamped, retention.failed, retention.canceled, invoice_batch.completed, payroll_batch.completed, retention_batch.completed, customer.created, customer.updated, customer.deleted, product.created, product.updated, product.deleted, customer_data_request.completed, sat_download.completed, sat_download.failed, sat_declaration.created, sat_declaration.updated, sat_refresh.completed, sat_refresh.failed, idse_lote.processed, idse_submission.failed, idse_emision.ready, idse_connection.failed, ticket.invoiced, ticket.included_in_global, pos.shift_closed, recurring_invoice.failed, quote.viewed, quote.accepted, quote.changes_requested, quote.rejected, quote.withdrawn, sales_order.confirmed, sales_order.customer_confirmed, sales_order.delivered, sales_order.paid, sales_order.canceled, purchase_order.created, purchase_order.approved, purchase_order.rejected, purchase_order.sent, purchase_order.partially_received, purchase_order.received, purchase_order.paid, purchase_order.closed, purchase_order.canceled, supplier_invoice.received, supplier_invoice.approved, supplier_invoice.rejected, supplier_invoice.scheduled, supplier_invoice.paid, portal_supplier.approved, payout.approved, payout.paid, payout.partially_paid, payout.failed, payout.canceled, payout_transfer.succeeded, payout_transfer.failed, payout_transfer.returned, issuer.ready, issuer.certificate_deleted, balance.low, usage.high, test_clock.ready o rule.matched."""
     api_version: str
     """Versión de la API con que se armó el objeto."""
     livemode: bool
@@ -20292,7 +23780,7 @@ class SatRefreshFailedEvent(TypedDict):
     object: Literal["event"]
     """Qué tipo de objeto es («invoice», «customer»…)."""
     type: Literal["sat_refresh.failed"]
-    """Qué pasó: invoice.stamped, invoice.failed, invoice.canceled, invoice.cancellation_pending, invoice.cancellation_rejected, invoice.cancellation_failed, invoice.paid, invoice.partially_paid, retention.stamped, retention.failed, retention.canceled, invoice_batch.completed, payroll_batch.completed, retention_batch.completed, customer.created, customer.updated, customer.deleted, product.created, product.updated, product.deleted, customer_data_request.completed, sat_download.completed, sat_download.failed, sat_declaration.created, sat_declaration.updated, sat_refresh.completed, sat_refresh.failed, idse_lote.processed, idse_submission.failed, idse_emision.ready, idse_connection.failed, ticket.invoiced, ticket.included_in_global, pos.shift_closed, recurring_invoice.failed, quote.viewed, quote.accepted, quote.changes_requested, quote.rejected, quote.withdrawn, sales_order.confirmed, sales_order.customer_confirmed, sales_order.delivered, sales_order.paid, sales_order.canceled, purchase_order.created, purchase_order.approved, purchase_order.rejected, purchase_order.sent, purchase_order.partially_received, purchase_order.received, purchase_order.paid, purchase_order.closed, purchase_order.canceled, supplier_invoice.received, supplier_invoice.approved, supplier_invoice.rejected, supplier_invoice.scheduled, supplier_invoice.paid, portal_supplier.approved, payout.approved, payout.paid, payout.partially_paid, payout.failed, payout.canceled, payout_transfer.succeeded, payout_transfer.failed, payout_transfer.returned, issuer.ready, balance.low, usage.high, test_clock.ready o rule.matched."""
+    """Qué pasó: invoice.stamped, invoice.failed, invoice.canceled, invoice.cancellation_pending, invoice.cancellation_rejected, invoice.cancellation_failed, invoice.paid, invoice.partially_paid, retention.stamped, retention.failed, retention.canceled, invoice_batch.completed, payroll_batch.completed, retention_batch.completed, customer.created, customer.updated, customer.deleted, product.created, product.updated, product.deleted, customer_data_request.completed, sat_download.completed, sat_download.failed, sat_declaration.created, sat_declaration.updated, sat_refresh.completed, sat_refresh.failed, idse_lote.processed, idse_submission.failed, idse_emision.ready, idse_connection.failed, ticket.invoiced, ticket.included_in_global, pos.shift_closed, recurring_invoice.failed, quote.viewed, quote.accepted, quote.changes_requested, quote.rejected, quote.withdrawn, sales_order.confirmed, sales_order.customer_confirmed, sales_order.delivered, sales_order.paid, sales_order.canceled, purchase_order.created, purchase_order.approved, purchase_order.rejected, purchase_order.sent, purchase_order.partially_received, purchase_order.received, purchase_order.paid, purchase_order.closed, purchase_order.canceled, supplier_invoice.received, supplier_invoice.approved, supplier_invoice.rejected, supplier_invoice.scheduled, supplier_invoice.paid, portal_supplier.approved, payout.approved, payout.paid, payout.partially_paid, payout.failed, payout.canceled, payout_transfer.succeeded, payout_transfer.failed, payout_transfer.returned, issuer.ready, issuer.certificate_deleted, balance.low, usage.high, test_clock.ready o rule.matched."""
     api_version: str
     """Versión de la API con que se armó el objeto."""
     livemode: bool
@@ -20309,7 +23797,7 @@ class PosShiftClosedEvent(TypedDict):
     object: Literal["event"]
     """Qué tipo de objeto es («invoice», «customer»…)."""
     type: Literal["pos.shift_closed"]
-    """Qué pasó: invoice.stamped, invoice.failed, invoice.canceled, invoice.cancellation_pending, invoice.cancellation_rejected, invoice.cancellation_failed, invoice.paid, invoice.partially_paid, retention.stamped, retention.failed, retention.canceled, invoice_batch.completed, payroll_batch.completed, retention_batch.completed, customer.created, customer.updated, customer.deleted, product.created, product.updated, product.deleted, customer_data_request.completed, sat_download.completed, sat_download.failed, sat_declaration.created, sat_declaration.updated, sat_refresh.completed, sat_refresh.failed, idse_lote.processed, idse_submission.failed, idse_emision.ready, idse_connection.failed, ticket.invoiced, ticket.included_in_global, pos.shift_closed, recurring_invoice.failed, quote.viewed, quote.accepted, quote.changes_requested, quote.rejected, quote.withdrawn, sales_order.confirmed, sales_order.customer_confirmed, sales_order.delivered, sales_order.paid, sales_order.canceled, purchase_order.created, purchase_order.approved, purchase_order.rejected, purchase_order.sent, purchase_order.partially_received, purchase_order.received, purchase_order.paid, purchase_order.closed, purchase_order.canceled, supplier_invoice.received, supplier_invoice.approved, supplier_invoice.rejected, supplier_invoice.scheduled, supplier_invoice.paid, portal_supplier.approved, payout.approved, payout.paid, payout.partially_paid, payout.failed, payout.canceled, payout_transfer.succeeded, payout_transfer.failed, payout_transfer.returned, issuer.ready, balance.low, usage.high, test_clock.ready o rule.matched."""
+    """Qué pasó: invoice.stamped, invoice.failed, invoice.canceled, invoice.cancellation_pending, invoice.cancellation_rejected, invoice.cancellation_failed, invoice.paid, invoice.partially_paid, retention.stamped, retention.failed, retention.canceled, invoice_batch.completed, payroll_batch.completed, retention_batch.completed, customer.created, customer.updated, customer.deleted, product.created, product.updated, product.deleted, customer_data_request.completed, sat_download.completed, sat_download.failed, sat_declaration.created, sat_declaration.updated, sat_refresh.completed, sat_refresh.failed, idse_lote.processed, idse_submission.failed, idse_emision.ready, idse_connection.failed, ticket.invoiced, ticket.included_in_global, pos.shift_closed, recurring_invoice.failed, quote.viewed, quote.accepted, quote.changes_requested, quote.rejected, quote.withdrawn, sales_order.confirmed, sales_order.customer_confirmed, sales_order.delivered, sales_order.paid, sales_order.canceled, purchase_order.created, purchase_order.approved, purchase_order.rejected, purchase_order.sent, purchase_order.partially_received, purchase_order.received, purchase_order.paid, purchase_order.closed, purchase_order.canceled, supplier_invoice.received, supplier_invoice.approved, supplier_invoice.rejected, supplier_invoice.scheduled, supplier_invoice.paid, portal_supplier.approved, payout.approved, payout.paid, payout.partially_paid, payout.failed, payout.canceled, payout_transfer.succeeded, payout_transfer.failed, payout_transfer.returned, issuer.ready, issuer.certificate_deleted, balance.low, usage.high, test_clock.ready o rule.matched."""
     api_version: str
     """Versión de la API con que se armó el objeto."""
     livemode: bool
@@ -20326,7 +23814,7 @@ class TicketInvoicedEvent(TypedDict):
     object: Literal["event"]
     """Qué tipo de objeto es («invoice», «customer»…)."""
     type: Literal["ticket.invoiced"]
-    """Qué pasó: invoice.stamped, invoice.failed, invoice.canceled, invoice.cancellation_pending, invoice.cancellation_rejected, invoice.cancellation_failed, invoice.paid, invoice.partially_paid, retention.stamped, retention.failed, retention.canceled, invoice_batch.completed, payroll_batch.completed, retention_batch.completed, customer.created, customer.updated, customer.deleted, product.created, product.updated, product.deleted, customer_data_request.completed, sat_download.completed, sat_download.failed, sat_declaration.created, sat_declaration.updated, sat_refresh.completed, sat_refresh.failed, idse_lote.processed, idse_submission.failed, idse_emision.ready, idse_connection.failed, ticket.invoiced, ticket.included_in_global, pos.shift_closed, recurring_invoice.failed, quote.viewed, quote.accepted, quote.changes_requested, quote.rejected, quote.withdrawn, sales_order.confirmed, sales_order.customer_confirmed, sales_order.delivered, sales_order.paid, sales_order.canceled, purchase_order.created, purchase_order.approved, purchase_order.rejected, purchase_order.sent, purchase_order.partially_received, purchase_order.received, purchase_order.paid, purchase_order.closed, purchase_order.canceled, supplier_invoice.received, supplier_invoice.approved, supplier_invoice.rejected, supplier_invoice.scheduled, supplier_invoice.paid, portal_supplier.approved, payout.approved, payout.paid, payout.partially_paid, payout.failed, payout.canceled, payout_transfer.succeeded, payout_transfer.failed, payout_transfer.returned, issuer.ready, balance.low, usage.high, test_clock.ready o rule.matched."""
+    """Qué pasó: invoice.stamped, invoice.failed, invoice.canceled, invoice.cancellation_pending, invoice.cancellation_rejected, invoice.cancellation_failed, invoice.paid, invoice.partially_paid, retention.stamped, retention.failed, retention.canceled, invoice_batch.completed, payroll_batch.completed, retention_batch.completed, customer.created, customer.updated, customer.deleted, product.created, product.updated, product.deleted, customer_data_request.completed, sat_download.completed, sat_download.failed, sat_declaration.created, sat_declaration.updated, sat_refresh.completed, sat_refresh.failed, idse_lote.processed, idse_submission.failed, idse_emision.ready, idse_connection.failed, ticket.invoiced, ticket.included_in_global, pos.shift_closed, recurring_invoice.failed, quote.viewed, quote.accepted, quote.changes_requested, quote.rejected, quote.withdrawn, sales_order.confirmed, sales_order.customer_confirmed, sales_order.delivered, sales_order.paid, sales_order.canceled, purchase_order.created, purchase_order.approved, purchase_order.rejected, purchase_order.sent, purchase_order.partially_received, purchase_order.received, purchase_order.paid, purchase_order.closed, purchase_order.canceled, supplier_invoice.received, supplier_invoice.approved, supplier_invoice.rejected, supplier_invoice.scheduled, supplier_invoice.paid, portal_supplier.approved, payout.approved, payout.paid, payout.partially_paid, payout.failed, payout.canceled, payout_transfer.succeeded, payout_transfer.failed, payout_transfer.returned, issuer.ready, issuer.certificate_deleted, balance.low, usage.high, test_clock.ready o rule.matched."""
     api_version: str
     """Versión de la API con que se armó el objeto."""
     livemode: bool
@@ -20343,7 +23831,7 @@ class TicketIncludedInGlobalEvent(TypedDict):
     object: Literal["event"]
     """Qué tipo de objeto es («invoice», «customer»…)."""
     type: Literal["ticket.included_in_global"]
-    """Qué pasó: invoice.stamped, invoice.failed, invoice.canceled, invoice.cancellation_pending, invoice.cancellation_rejected, invoice.cancellation_failed, invoice.paid, invoice.partially_paid, retention.stamped, retention.failed, retention.canceled, invoice_batch.completed, payroll_batch.completed, retention_batch.completed, customer.created, customer.updated, customer.deleted, product.created, product.updated, product.deleted, customer_data_request.completed, sat_download.completed, sat_download.failed, sat_declaration.created, sat_declaration.updated, sat_refresh.completed, sat_refresh.failed, idse_lote.processed, idse_submission.failed, idse_emision.ready, idse_connection.failed, ticket.invoiced, ticket.included_in_global, pos.shift_closed, recurring_invoice.failed, quote.viewed, quote.accepted, quote.changes_requested, quote.rejected, quote.withdrawn, sales_order.confirmed, sales_order.customer_confirmed, sales_order.delivered, sales_order.paid, sales_order.canceled, purchase_order.created, purchase_order.approved, purchase_order.rejected, purchase_order.sent, purchase_order.partially_received, purchase_order.received, purchase_order.paid, purchase_order.closed, purchase_order.canceled, supplier_invoice.received, supplier_invoice.approved, supplier_invoice.rejected, supplier_invoice.scheduled, supplier_invoice.paid, portal_supplier.approved, payout.approved, payout.paid, payout.partially_paid, payout.failed, payout.canceled, payout_transfer.succeeded, payout_transfer.failed, payout_transfer.returned, issuer.ready, balance.low, usage.high, test_clock.ready o rule.matched."""
+    """Qué pasó: invoice.stamped, invoice.failed, invoice.canceled, invoice.cancellation_pending, invoice.cancellation_rejected, invoice.cancellation_failed, invoice.paid, invoice.partially_paid, retention.stamped, retention.failed, retention.canceled, invoice_batch.completed, payroll_batch.completed, retention_batch.completed, customer.created, customer.updated, customer.deleted, product.created, product.updated, product.deleted, customer_data_request.completed, sat_download.completed, sat_download.failed, sat_declaration.created, sat_declaration.updated, sat_refresh.completed, sat_refresh.failed, idse_lote.processed, idse_submission.failed, idse_emision.ready, idse_connection.failed, ticket.invoiced, ticket.included_in_global, pos.shift_closed, recurring_invoice.failed, quote.viewed, quote.accepted, quote.changes_requested, quote.rejected, quote.withdrawn, sales_order.confirmed, sales_order.customer_confirmed, sales_order.delivered, sales_order.paid, sales_order.canceled, purchase_order.created, purchase_order.approved, purchase_order.rejected, purchase_order.sent, purchase_order.partially_received, purchase_order.received, purchase_order.paid, purchase_order.closed, purchase_order.canceled, supplier_invoice.received, supplier_invoice.approved, supplier_invoice.rejected, supplier_invoice.scheduled, supplier_invoice.paid, portal_supplier.approved, payout.approved, payout.paid, payout.partially_paid, payout.failed, payout.canceled, payout_transfer.succeeded, payout_transfer.failed, payout_transfer.returned, issuer.ready, issuer.certificate_deleted, balance.low, usage.high, test_clock.ready o rule.matched."""
     api_version: str
     """Versión de la API con que se armó el objeto."""
     livemode: bool
@@ -20360,7 +23848,7 @@ class RecurringInvoiceFailedEvent(TypedDict):
     object: Literal["event"]
     """Qué tipo de objeto es («invoice», «customer»…)."""
     type: Literal["recurring_invoice.failed"]
-    """Qué pasó: invoice.stamped, invoice.failed, invoice.canceled, invoice.cancellation_pending, invoice.cancellation_rejected, invoice.cancellation_failed, invoice.paid, invoice.partially_paid, retention.stamped, retention.failed, retention.canceled, invoice_batch.completed, payroll_batch.completed, retention_batch.completed, customer.created, customer.updated, customer.deleted, product.created, product.updated, product.deleted, customer_data_request.completed, sat_download.completed, sat_download.failed, sat_declaration.created, sat_declaration.updated, sat_refresh.completed, sat_refresh.failed, idse_lote.processed, idse_submission.failed, idse_emision.ready, idse_connection.failed, ticket.invoiced, ticket.included_in_global, pos.shift_closed, recurring_invoice.failed, quote.viewed, quote.accepted, quote.changes_requested, quote.rejected, quote.withdrawn, sales_order.confirmed, sales_order.customer_confirmed, sales_order.delivered, sales_order.paid, sales_order.canceled, purchase_order.created, purchase_order.approved, purchase_order.rejected, purchase_order.sent, purchase_order.partially_received, purchase_order.received, purchase_order.paid, purchase_order.closed, purchase_order.canceled, supplier_invoice.received, supplier_invoice.approved, supplier_invoice.rejected, supplier_invoice.scheduled, supplier_invoice.paid, portal_supplier.approved, payout.approved, payout.paid, payout.partially_paid, payout.failed, payout.canceled, payout_transfer.succeeded, payout_transfer.failed, payout_transfer.returned, issuer.ready, balance.low, usage.high, test_clock.ready o rule.matched."""
+    """Qué pasó: invoice.stamped, invoice.failed, invoice.canceled, invoice.cancellation_pending, invoice.cancellation_rejected, invoice.cancellation_failed, invoice.paid, invoice.partially_paid, retention.stamped, retention.failed, retention.canceled, invoice_batch.completed, payroll_batch.completed, retention_batch.completed, customer.created, customer.updated, customer.deleted, product.created, product.updated, product.deleted, customer_data_request.completed, sat_download.completed, sat_download.failed, sat_declaration.created, sat_declaration.updated, sat_refresh.completed, sat_refresh.failed, idse_lote.processed, idse_submission.failed, idse_emision.ready, idse_connection.failed, ticket.invoiced, ticket.included_in_global, pos.shift_closed, recurring_invoice.failed, quote.viewed, quote.accepted, quote.changes_requested, quote.rejected, quote.withdrawn, sales_order.confirmed, sales_order.customer_confirmed, sales_order.delivered, sales_order.paid, sales_order.canceled, purchase_order.created, purchase_order.approved, purchase_order.rejected, purchase_order.sent, purchase_order.partially_received, purchase_order.received, purchase_order.paid, purchase_order.closed, purchase_order.canceled, supplier_invoice.received, supplier_invoice.approved, supplier_invoice.rejected, supplier_invoice.scheduled, supplier_invoice.paid, portal_supplier.approved, payout.approved, payout.paid, payout.partially_paid, payout.failed, payout.canceled, payout_transfer.succeeded, payout_transfer.failed, payout_transfer.returned, issuer.ready, issuer.certificate_deleted, balance.low, usage.high, test_clock.ready o rule.matched."""
     api_version: str
     """Versión de la API con que se armó el objeto."""
     livemode: bool
@@ -20377,7 +23865,7 @@ class QuoteViewedEvent(TypedDict):
     object: Literal["event"]
     """Qué tipo de objeto es («invoice», «customer»…)."""
     type: Literal["quote.viewed"]
-    """Qué pasó: invoice.stamped, invoice.failed, invoice.canceled, invoice.cancellation_pending, invoice.cancellation_rejected, invoice.cancellation_failed, invoice.paid, invoice.partially_paid, retention.stamped, retention.failed, retention.canceled, invoice_batch.completed, payroll_batch.completed, retention_batch.completed, customer.created, customer.updated, customer.deleted, product.created, product.updated, product.deleted, customer_data_request.completed, sat_download.completed, sat_download.failed, sat_declaration.created, sat_declaration.updated, sat_refresh.completed, sat_refresh.failed, idse_lote.processed, idse_submission.failed, idse_emision.ready, idse_connection.failed, ticket.invoiced, ticket.included_in_global, pos.shift_closed, recurring_invoice.failed, quote.viewed, quote.accepted, quote.changes_requested, quote.rejected, quote.withdrawn, sales_order.confirmed, sales_order.customer_confirmed, sales_order.delivered, sales_order.paid, sales_order.canceled, purchase_order.created, purchase_order.approved, purchase_order.rejected, purchase_order.sent, purchase_order.partially_received, purchase_order.received, purchase_order.paid, purchase_order.closed, purchase_order.canceled, supplier_invoice.received, supplier_invoice.approved, supplier_invoice.rejected, supplier_invoice.scheduled, supplier_invoice.paid, portal_supplier.approved, payout.approved, payout.paid, payout.partially_paid, payout.failed, payout.canceled, payout_transfer.succeeded, payout_transfer.failed, payout_transfer.returned, issuer.ready, balance.low, usage.high, test_clock.ready o rule.matched."""
+    """Qué pasó: invoice.stamped, invoice.failed, invoice.canceled, invoice.cancellation_pending, invoice.cancellation_rejected, invoice.cancellation_failed, invoice.paid, invoice.partially_paid, retention.stamped, retention.failed, retention.canceled, invoice_batch.completed, payroll_batch.completed, retention_batch.completed, customer.created, customer.updated, customer.deleted, product.created, product.updated, product.deleted, customer_data_request.completed, sat_download.completed, sat_download.failed, sat_declaration.created, sat_declaration.updated, sat_refresh.completed, sat_refresh.failed, idse_lote.processed, idse_submission.failed, idse_emision.ready, idse_connection.failed, ticket.invoiced, ticket.included_in_global, pos.shift_closed, recurring_invoice.failed, quote.viewed, quote.accepted, quote.changes_requested, quote.rejected, quote.withdrawn, sales_order.confirmed, sales_order.customer_confirmed, sales_order.delivered, sales_order.paid, sales_order.canceled, purchase_order.created, purchase_order.approved, purchase_order.rejected, purchase_order.sent, purchase_order.partially_received, purchase_order.received, purchase_order.paid, purchase_order.closed, purchase_order.canceled, supplier_invoice.received, supplier_invoice.approved, supplier_invoice.rejected, supplier_invoice.scheduled, supplier_invoice.paid, portal_supplier.approved, payout.approved, payout.paid, payout.partially_paid, payout.failed, payout.canceled, payout_transfer.succeeded, payout_transfer.failed, payout_transfer.returned, issuer.ready, issuer.certificate_deleted, balance.low, usage.high, test_clock.ready o rule.matched."""
     api_version: str
     """Versión de la API con que se armó el objeto."""
     livemode: bool
@@ -20394,7 +23882,7 @@ class QuoteAcceptedEvent(TypedDict):
     object: Literal["event"]
     """Qué tipo de objeto es («invoice», «customer»…)."""
     type: Literal["quote.accepted"]
-    """Qué pasó: invoice.stamped, invoice.failed, invoice.canceled, invoice.cancellation_pending, invoice.cancellation_rejected, invoice.cancellation_failed, invoice.paid, invoice.partially_paid, retention.stamped, retention.failed, retention.canceled, invoice_batch.completed, payroll_batch.completed, retention_batch.completed, customer.created, customer.updated, customer.deleted, product.created, product.updated, product.deleted, customer_data_request.completed, sat_download.completed, sat_download.failed, sat_declaration.created, sat_declaration.updated, sat_refresh.completed, sat_refresh.failed, idse_lote.processed, idse_submission.failed, idse_emision.ready, idse_connection.failed, ticket.invoiced, ticket.included_in_global, pos.shift_closed, recurring_invoice.failed, quote.viewed, quote.accepted, quote.changes_requested, quote.rejected, quote.withdrawn, sales_order.confirmed, sales_order.customer_confirmed, sales_order.delivered, sales_order.paid, sales_order.canceled, purchase_order.created, purchase_order.approved, purchase_order.rejected, purchase_order.sent, purchase_order.partially_received, purchase_order.received, purchase_order.paid, purchase_order.closed, purchase_order.canceled, supplier_invoice.received, supplier_invoice.approved, supplier_invoice.rejected, supplier_invoice.scheduled, supplier_invoice.paid, portal_supplier.approved, payout.approved, payout.paid, payout.partially_paid, payout.failed, payout.canceled, payout_transfer.succeeded, payout_transfer.failed, payout_transfer.returned, issuer.ready, balance.low, usage.high, test_clock.ready o rule.matched."""
+    """Qué pasó: invoice.stamped, invoice.failed, invoice.canceled, invoice.cancellation_pending, invoice.cancellation_rejected, invoice.cancellation_failed, invoice.paid, invoice.partially_paid, retention.stamped, retention.failed, retention.canceled, invoice_batch.completed, payroll_batch.completed, retention_batch.completed, customer.created, customer.updated, customer.deleted, product.created, product.updated, product.deleted, customer_data_request.completed, sat_download.completed, sat_download.failed, sat_declaration.created, sat_declaration.updated, sat_refresh.completed, sat_refresh.failed, idse_lote.processed, idse_submission.failed, idse_emision.ready, idse_connection.failed, ticket.invoiced, ticket.included_in_global, pos.shift_closed, recurring_invoice.failed, quote.viewed, quote.accepted, quote.changes_requested, quote.rejected, quote.withdrawn, sales_order.confirmed, sales_order.customer_confirmed, sales_order.delivered, sales_order.paid, sales_order.canceled, purchase_order.created, purchase_order.approved, purchase_order.rejected, purchase_order.sent, purchase_order.partially_received, purchase_order.received, purchase_order.paid, purchase_order.closed, purchase_order.canceled, supplier_invoice.received, supplier_invoice.approved, supplier_invoice.rejected, supplier_invoice.scheduled, supplier_invoice.paid, portal_supplier.approved, payout.approved, payout.paid, payout.partially_paid, payout.failed, payout.canceled, payout_transfer.succeeded, payout_transfer.failed, payout_transfer.returned, issuer.ready, issuer.certificate_deleted, balance.low, usage.high, test_clock.ready o rule.matched."""
     api_version: str
     """Versión de la API con que se armó el objeto."""
     livemode: bool
@@ -20411,7 +23899,7 @@ class QuoteChangesRequestedEvent(TypedDict):
     object: Literal["event"]
     """Qué tipo de objeto es («invoice», «customer»…)."""
     type: Literal["quote.changes_requested"]
-    """Qué pasó: invoice.stamped, invoice.failed, invoice.canceled, invoice.cancellation_pending, invoice.cancellation_rejected, invoice.cancellation_failed, invoice.paid, invoice.partially_paid, retention.stamped, retention.failed, retention.canceled, invoice_batch.completed, payroll_batch.completed, retention_batch.completed, customer.created, customer.updated, customer.deleted, product.created, product.updated, product.deleted, customer_data_request.completed, sat_download.completed, sat_download.failed, sat_declaration.created, sat_declaration.updated, sat_refresh.completed, sat_refresh.failed, idse_lote.processed, idse_submission.failed, idse_emision.ready, idse_connection.failed, ticket.invoiced, ticket.included_in_global, pos.shift_closed, recurring_invoice.failed, quote.viewed, quote.accepted, quote.changes_requested, quote.rejected, quote.withdrawn, sales_order.confirmed, sales_order.customer_confirmed, sales_order.delivered, sales_order.paid, sales_order.canceled, purchase_order.created, purchase_order.approved, purchase_order.rejected, purchase_order.sent, purchase_order.partially_received, purchase_order.received, purchase_order.paid, purchase_order.closed, purchase_order.canceled, supplier_invoice.received, supplier_invoice.approved, supplier_invoice.rejected, supplier_invoice.scheduled, supplier_invoice.paid, portal_supplier.approved, payout.approved, payout.paid, payout.partially_paid, payout.failed, payout.canceled, payout_transfer.succeeded, payout_transfer.failed, payout_transfer.returned, issuer.ready, balance.low, usage.high, test_clock.ready o rule.matched."""
+    """Qué pasó: invoice.stamped, invoice.failed, invoice.canceled, invoice.cancellation_pending, invoice.cancellation_rejected, invoice.cancellation_failed, invoice.paid, invoice.partially_paid, retention.stamped, retention.failed, retention.canceled, invoice_batch.completed, payroll_batch.completed, retention_batch.completed, customer.created, customer.updated, customer.deleted, product.created, product.updated, product.deleted, customer_data_request.completed, sat_download.completed, sat_download.failed, sat_declaration.created, sat_declaration.updated, sat_refresh.completed, sat_refresh.failed, idse_lote.processed, idse_submission.failed, idse_emision.ready, idse_connection.failed, ticket.invoiced, ticket.included_in_global, pos.shift_closed, recurring_invoice.failed, quote.viewed, quote.accepted, quote.changes_requested, quote.rejected, quote.withdrawn, sales_order.confirmed, sales_order.customer_confirmed, sales_order.delivered, sales_order.paid, sales_order.canceled, purchase_order.created, purchase_order.approved, purchase_order.rejected, purchase_order.sent, purchase_order.partially_received, purchase_order.received, purchase_order.paid, purchase_order.closed, purchase_order.canceled, supplier_invoice.received, supplier_invoice.approved, supplier_invoice.rejected, supplier_invoice.scheduled, supplier_invoice.paid, portal_supplier.approved, payout.approved, payout.paid, payout.partially_paid, payout.failed, payout.canceled, payout_transfer.succeeded, payout_transfer.failed, payout_transfer.returned, issuer.ready, issuer.certificate_deleted, balance.low, usage.high, test_clock.ready o rule.matched."""
     api_version: str
     """Versión de la API con que se armó el objeto."""
     livemode: bool
@@ -20428,7 +23916,7 @@ class QuoteRejectedEvent(TypedDict):
     object: Literal["event"]
     """Qué tipo de objeto es («invoice», «customer»…)."""
     type: Literal["quote.rejected"]
-    """Qué pasó: invoice.stamped, invoice.failed, invoice.canceled, invoice.cancellation_pending, invoice.cancellation_rejected, invoice.cancellation_failed, invoice.paid, invoice.partially_paid, retention.stamped, retention.failed, retention.canceled, invoice_batch.completed, payroll_batch.completed, retention_batch.completed, customer.created, customer.updated, customer.deleted, product.created, product.updated, product.deleted, customer_data_request.completed, sat_download.completed, sat_download.failed, sat_declaration.created, sat_declaration.updated, sat_refresh.completed, sat_refresh.failed, idse_lote.processed, idse_submission.failed, idse_emision.ready, idse_connection.failed, ticket.invoiced, ticket.included_in_global, pos.shift_closed, recurring_invoice.failed, quote.viewed, quote.accepted, quote.changes_requested, quote.rejected, quote.withdrawn, sales_order.confirmed, sales_order.customer_confirmed, sales_order.delivered, sales_order.paid, sales_order.canceled, purchase_order.created, purchase_order.approved, purchase_order.rejected, purchase_order.sent, purchase_order.partially_received, purchase_order.received, purchase_order.paid, purchase_order.closed, purchase_order.canceled, supplier_invoice.received, supplier_invoice.approved, supplier_invoice.rejected, supplier_invoice.scheduled, supplier_invoice.paid, portal_supplier.approved, payout.approved, payout.paid, payout.partially_paid, payout.failed, payout.canceled, payout_transfer.succeeded, payout_transfer.failed, payout_transfer.returned, issuer.ready, balance.low, usage.high, test_clock.ready o rule.matched."""
+    """Qué pasó: invoice.stamped, invoice.failed, invoice.canceled, invoice.cancellation_pending, invoice.cancellation_rejected, invoice.cancellation_failed, invoice.paid, invoice.partially_paid, retention.stamped, retention.failed, retention.canceled, invoice_batch.completed, payroll_batch.completed, retention_batch.completed, customer.created, customer.updated, customer.deleted, product.created, product.updated, product.deleted, customer_data_request.completed, sat_download.completed, sat_download.failed, sat_declaration.created, sat_declaration.updated, sat_refresh.completed, sat_refresh.failed, idse_lote.processed, idse_submission.failed, idse_emision.ready, idse_connection.failed, ticket.invoiced, ticket.included_in_global, pos.shift_closed, recurring_invoice.failed, quote.viewed, quote.accepted, quote.changes_requested, quote.rejected, quote.withdrawn, sales_order.confirmed, sales_order.customer_confirmed, sales_order.delivered, sales_order.paid, sales_order.canceled, purchase_order.created, purchase_order.approved, purchase_order.rejected, purchase_order.sent, purchase_order.partially_received, purchase_order.received, purchase_order.paid, purchase_order.closed, purchase_order.canceled, supplier_invoice.received, supplier_invoice.approved, supplier_invoice.rejected, supplier_invoice.scheduled, supplier_invoice.paid, portal_supplier.approved, payout.approved, payout.paid, payout.partially_paid, payout.failed, payout.canceled, payout_transfer.succeeded, payout_transfer.failed, payout_transfer.returned, issuer.ready, issuer.certificate_deleted, balance.low, usage.high, test_clock.ready o rule.matched."""
     api_version: str
     """Versión de la API con que se armó el objeto."""
     livemode: bool
@@ -20445,7 +23933,7 @@ class QuoteWithdrawnEvent(TypedDict):
     object: Literal["event"]
     """Qué tipo de objeto es («invoice», «customer»…)."""
     type: Literal["quote.withdrawn"]
-    """Qué pasó: invoice.stamped, invoice.failed, invoice.canceled, invoice.cancellation_pending, invoice.cancellation_rejected, invoice.cancellation_failed, invoice.paid, invoice.partially_paid, retention.stamped, retention.failed, retention.canceled, invoice_batch.completed, payroll_batch.completed, retention_batch.completed, customer.created, customer.updated, customer.deleted, product.created, product.updated, product.deleted, customer_data_request.completed, sat_download.completed, sat_download.failed, sat_declaration.created, sat_declaration.updated, sat_refresh.completed, sat_refresh.failed, idse_lote.processed, idse_submission.failed, idse_emision.ready, idse_connection.failed, ticket.invoiced, ticket.included_in_global, pos.shift_closed, recurring_invoice.failed, quote.viewed, quote.accepted, quote.changes_requested, quote.rejected, quote.withdrawn, sales_order.confirmed, sales_order.customer_confirmed, sales_order.delivered, sales_order.paid, sales_order.canceled, purchase_order.created, purchase_order.approved, purchase_order.rejected, purchase_order.sent, purchase_order.partially_received, purchase_order.received, purchase_order.paid, purchase_order.closed, purchase_order.canceled, supplier_invoice.received, supplier_invoice.approved, supplier_invoice.rejected, supplier_invoice.scheduled, supplier_invoice.paid, portal_supplier.approved, payout.approved, payout.paid, payout.partially_paid, payout.failed, payout.canceled, payout_transfer.succeeded, payout_transfer.failed, payout_transfer.returned, issuer.ready, balance.low, usage.high, test_clock.ready o rule.matched."""
+    """Qué pasó: invoice.stamped, invoice.failed, invoice.canceled, invoice.cancellation_pending, invoice.cancellation_rejected, invoice.cancellation_failed, invoice.paid, invoice.partially_paid, retention.stamped, retention.failed, retention.canceled, invoice_batch.completed, payroll_batch.completed, retention_batch.completed, customer.created, customer.updated, customer.deleted, product.created, product.updated, product.deleted, customer_data_request.completed, sat_download.completed, sat_download.failed, sat_declaration.created, sat_declaration.updated, sat_refresh.completed, sat_refresh.failed, idse_lote.processed, idse_submission.failed, idse_emision.ready, idse_connection.failed, ticket.invoiced, ticket.included_in_global, pos.shift_closed, recurring_invoice.failed, quote.viewed, quote.accepted, quote.changes_requested, quote.rejected, quote.withdrawn, sales_order.confirmed, sales_order.customer_confirmed, sales_order.delivered, sales_order.paid, sales_order.canceled, purchase_order.created, purchase_order.approved, purchase_order.rejected, purchase_order.sent, purchase_order.partially_received, purchase_order.received, purchase_order.paid, purchase_order.closed, purchase_order.canceled, supplier_invoice.received, supplier_invoice.approved, supplier_invoice.rejected, supplier_invoice.scheduled, supplier_invoice.paid, portal_supplier.approved, payout.approved, payout.paid, payout.partially_paid, payout.failed, payout.canceled, payout_transfer.succeeded, payout_transfer.failed, payout_transfer.returned, issuer.ready, issuer.certificate_deleted, balance.low, usage.high, test_clock.ready o rule.matched."""
     api_version: str
     """Versión de la API con que se armó el objeto."""
     livemode: bool
@@ -20462,7 +23950,7 @@ class SalesOrderConfirmedEvent(TypedDict):
     object: Literal["event"]
     """Qué tipo de objeto es («invoice», «customer»…)."""
     type: Literal["sales_order.confirmed"]
-    """Qué pasó: invoice.stamped, invoice.failed, invoice.canceled, invoice.cancellation_pending, invoice.cancellation_rejected, invoice.cancellation_failed, invoice.paid, invoice.partially_paid, retention.stamped, retention.failed, retention.canceled, invoice_batch.completed, payroll_batch.completed, retention_batch.completed, customer.created, customer.updated, customer.deleted, product.created, product.updated, product.deleted, customer_data_request.completed, sat_download.completed, sat_download.failed, sat_declaration.created, sat_declaration.updated, sat_refresh.completed, sat_refresh.failed, idse_lote.processed, idse_submission.failed, idse_emision.ready, idse_connection.failed, ticket.invoiced, ticket.included_in_global, pos.shift_closed, recurring_invoice.failed, quote.viewed, quote.accepted, quote.changes_requested, quote.rejected, quote.withdrawn, sales_order.confirmed, sales_order.customer_confirmed, sales_order.delivered, sales_order.paid, sales_order.canceled, purchase_order.created, purchase_order.approved, purchase_order.rejected, purchase_order.sent, purchase_order.partially_received, purchase_order.received, purchase_order.paid, purchase_order.closed, purchase_order.canceled, supplier_invoice.received, supplier_invoice.approved, supplier_invoice.rejected, supplier_invoice.scheduled, supplier_invoice.paid, portal_supplier.approved, payout.approved, payout.paid, payout.partially_paid, payout.failed, payout.canceled, payout_transfer.succeeded, payout_transfer.failed, payout_transfer.returned, issuer.ready, balance.low, usage.high, test_clock.ready o rule.matched."""
+    """Qué pasó: invoice.stamped, invoice.failed, invoice.canceled, invoice.cancellation_pending, invoice.cancellation_rejected, invoice.cancellation_failed, invoice.paid, invoice.partially_paid, retention.stamped, retention.failed, retention.canceled, invoice_batch.completed, payroll_batch.completed, retention_batch.completed, customer.created, customer.updated, customer.deleted, product.created, product.updated, product.deleted, customer_data_request.completed, sat_download.completed, sat_download.failed, sat_declaration.created, sat_declaration.updated, sat_refresh.completed, sat_refresh.failed, idse_lote.processed, idse_submission.failed, idse_emision.ready, idse_connection.failed, ticket.invoiced, ticket.included_in_global, pos.shift_closed, recurring_invoice.failed, quote.viewed, quote.accepted, quote.changes_requested, quote.rejected, quote.withdrawn, sales_order.confirmed, sales_order.customer_confirmed, sales_order.delivered, sales_order.paid, sales_order.canceled, purchase_order.created, purchase_order.approved, purchase_order.rejected, purchase_order.sent, purchase_order.partially_received, purchase_order.received, purchase_order.paid, purchase_order.closed, purchase_order.canceled, supplier_invoice.received, supplier_invoice.approved, supplier_invoice.rejected, supplier_invoice.scheduled, supplier_invoice.paid, portal_supplier.approved, payout.approved, payout.paid, payout.partially_paid, payout.failed, payout.canceled, payout_transfer.succeeded, payout_transfer.failed, payout_transfer.returned, issuer.ready, issuer.certificate_deleted, balance.low, usage.high, test_clock.ready o rule.matched."""
     api_version: str
     """Versión de la API con que se armó el objeto."""
     livemode: bool
@@ -20479,7 +23967,7 @@ class SalesOrderCustomerConfirmedEvent(TypedDict):
     object: Literal["event"]
     """Qué tipo de objeto es («invoice», «customer»…)."""
     type: Literal["sales_order.customer_confirmed"]
-    """Qué pasó: invoice.stamped, invoice.failed, invoice.canceled, invoice.cancellation_pending, invoice.cancellation_rejected, invoice.cancellation_failed, invoice.paid, invoice.partially_paid, retention.stamped, retention.failed, retention.canceled, invoice_batch.completed, payroll_batch.completed, retention_batch.completed, customer.created, customer.updated, customer.deleted, product.created, product.updated, product.deleted, customer_data_request.completed, sat_download.completed, sat_download.failed, sat_declaration.created, sat_declaration.updated, sat_refresh.completed, sat_refresh.failed, idse_lote.processed, idse_submission.failed, idse_emision.ready, idse_connection.failed, ticket.invoiced, ticket.included_in_global, pos.shift_closed, recurring_invoice.failed, quote.viewed, quote.accepted, quote.changes_requested, quote.rejected, quote.withdrawn, sales_order.confirmed, sales_order.customer_confirmed, sales_order.delivered, sales_order.paid, sales_order.canceled, purchase_order.created, purchase_order.approved, purchase_order.rejected, purchase_order.sent, purchase_order.partially_received, purchase_order.received, purchase_order.paid, purchase_order.closed, purchase_order.canceled, supplier_invoice.received, supplier_invoice.approved, supplier_invoice.rejected, supplier_invoice.scheduled, supplier_invoice.paid, portal_supplier.approved, payout.approved, payout.paid, payout.partially_paid, payout.failed, payout.canceled, payout_transfer.succeeded, payout_transfer.failed, payout_transfer.returned, issuer.ready, balance.low, usage.high, test_clock.ready o rule.matched."""
+    """Qué pasó: invoice.stamped, invoice.failed, invoice.canceled, invoice.cancellation_pending, invoice.cancellation_rejected, invoice.cancellation_failed, invoice.paid, invoice.partially_paid, retention.stamped, retention.failed, retention.canceled, invoice_batch.completed, payroll_batch.completed, retention_batch.completed, customer.created, customer.updated, customer.deleted, product.created, product.updated, product.deleted, customer_data_request.completed, sat_download.completed, sat_download.failed, sat_declaration.created, sat_declaration.updated, sat_refresh.completed, sat_refresh.failed, idse_lote.processed, idse_submission.failed, idse_emision.ready, idse_connection.failed, ticket.invoiced, ticket.included_in_global, pos.shift_closed, recurring_invoice.failed, quote.viewed, quote.accepted, quote.changes_requested, quote.rejected, quote.withdrawn, sales_order.confirmed, sales_order.customer_confirmed, sales_order.delivered, sales_order.paid, sales_order.canceled, purchase_order.created, purchase_order.approved, purchase_order.rejected, purchase_order.sent, purchase_order.partially_received, purchase_order.received, purchase_order.paid, purchase_order.closed, purchase_order.canceled, supplier_invoice.received, supplier_invoice.approved, supplier_invoice.rejected, supplier_invoice.scheduled, supplier_invoice.paid, portal_supplier.approved, payout.approved, payout.paid, payout.partially_paid, payout.failed, payout.canceled, payout_transfer.succeeded, payout_transfer.failed, payout_transfer.returned, issuer.ready, issuer.certificate_deleted, balance.low, usage.high, test_clock.ready o rule.matched."""
     api_version: str
     """Versión de la API con que se armó el objeto."""
     livemode: bool
@@ -20496,7 +23984,7 @@ class SalesOrderDeliveredEvent(TypedDict):
     object: Literal["event"]
     """Qué tipo de objeto es («invoice», «customer»…)."""
     type: Literal["sales_order.delivered"]
-    """Qué pasó: invoice.stamped, invoice.failed, invoice.canceled, invoice.cancellation_pending, invoice.cancellation_rejected, invoice.cancellation_failed, invoice.paid, invoice.partially_paid, retention.stamped, retention.failed, retention.canceled, invoice_batch.completed, payroll_batch.completed, retention_batch.completed, customer.created, customer.updated, customer.deleted, product.created, product.updated, product.deleted, customer_data_request.completed, sat_download.completed, sat_download.failed, sat_declaration.created, sat_declaration.updated, sat_refresh.completed, sat_refresh.failed, idse_lote.processed, idse_submission.failed, idse_emision.ready, idse_connection.failed, ticket.invoiced, ticket.included_in_global, pos.shift_closed, recurring_invoice.failed, quote.viewed, quote.accepted, quote.changes_requested, quote.rejected, quote.withdrawn, sales_order.confirmed, sales_order.customer_confirmed, sales_order.delivered, sales_order.paid, sales_order.canceled, purchase_order.created, purchase_order.approved, purchase_order.rejected, purchase_order.sent, purchase_order.partially_received, purchase_order.received, purchase_order.paid, purchase_order.closed, purchase_order.canceled, supplier_invoice.received, supplier_invoice.approved, supplier_invoice.rejected, supplier_invoice.scheduled, supplier_invoice.paid, portal_supplier.approved, payout.approved, payout.paid, payout.partially_paid, payout.failed, payout.canceled, payout_transfer.succeeded, payout_transfer.failed, payout_transfer.returned, issuer.ready, balance.low, usage.high, test_clock.ready o rule.matched."""
+    """Qué pasó: invoice.stamped, invoice.failed, invoice.canceled, invoice.cancellation_pending, invoice.cancellation_rejected, invoice.cancellation_failed, invoice.paid, invoice.partially_paid, retention.stamped, retention.failed, retention.canceled, invoice_batch.completed, payroll_batch.completed, retention_batch.completed, customer.created, customer.updated, customer.deleted, product.created, product.updated, product.deleted, customer_data_request.completed, sat_download.completed, sat_download.failed, sat_declaration.created, sat_declaration.updated, sat_refresh.completed, sat_refresh.failed, idse_lote.processed, idse_submission.failed, idse_emision.ready, idse_connection.failed, ticket.invoiced, ticket.included_in_global, pos.shift_closed, recurring_invoice.failed, quote.viewed, quote.accepted, quote.changes_requested, quote.rejected, quote.withdrawn, sales_order.confirmed, sales_order.customer_confirmed, sales_order.delivered, sales_order.paid, sales_order.canceled, purchase_order.created, purchase_order.approved, purchase_order.rejected, purchase_order.sent, purchase_order.partially_received, purchase_order.received, purchase_order.paid, purchase_order.closed, purchase_order.canceled, supplier_invoice.received, supplier_invoice.approved, supplier_invoice.rejected, supplier_invoice.scheduled, supplier_invoice.paid, portal_supplier.approved, payout.approved, payout.paid, payout.partially_paid, payout.failed, payout.canceled, payout_transfer.succeeded, payout_transfer.failed, payout_transfer.returned, issuer.ready, issuer.certificate_deleted, balance.low, usage.high, test_clock.ready o rule.matched."""
     api_version: str
     """Versión de la API con que se armó el objeto."""
     livemode: bool
@@ -20513,7 +24001,7 @@ class SalesOrderPaidEvent(TypedDict):
     object: Literal["event"]
     """Qué tipo de objeto es («invoice», «customer»…)."""
     type: Literal["sales_order.paid"]
-    """Qué pasó: invoice.stamped, invoice.failed, invoice.canceled, invoice.cancellation_pending, invoice.cancellation_rejected, invoice.cancellation_failed, invoice.paid, invoice.partially_paid, retention.stamped, retention.failed, retention.canceled, invoice_batch.completed, payroll_batch.completed, retention_batch.completed, customer.created, customer.updated, customer.deleted, product.created, product.updated, product.deleted, customer_data_request.completed, sat_download.completed, sat_download.failed, sat_declaration.created, sat_declaration.updated, sat_refresh.completed, sat_refresh.failed, idse_lote.processed, idse_submission.failed, idse_emision.ready, idse_connection.failed, ticket.invoiced, ticket.included_in_global, pos.shift_closed, recurring_invoice.failed, quote.viewed, quote.accepted, quote.changes_requested, quote.rejected, quote.withdrawn, sales_order.confirmed, sales_order.customer_confirmed, sales_order.delivered, sales_order.paid, sales_order.canceled, purchase_order.created, purchase_order.approved, purchase_order.rejected, purchase_order.sent, purchase_order.partially_received, purchase_order.received, purchase_order.paid, purchase_order.closed, purchase_order.canceled, supplier_invoice.received, supplier_invoice.approved, supplier_invoice.rejected, supplier_invoice.scheduled, supplier_invoice.paid, portal_supplier.approved, payout.approved, payout.paid, payout.partially_paid, payout.failed, payout.canceled, payout_transfer.succeeded, payout_transfer.failed, payout_transfer.returned, issuer.ready, balance.low, usage.high, test_clock.ready o rule.matched."""
+    """Qué pasó: invoice.stamped, invoice.failed, invoice.canceled, invoice.cancellation_pending, invoice.cancellation_rejected, invoice.cancellation_failed, invoice.paid, invoice.partially_paid, retention.stamped, retention.failed, retention.canceled, invoice_batch.completed, payroll_batch.completed, retention_batch.completed, customer.created, customer.updated, customer.deleted, product.created, product.updated, product.deleted, customer_data_request.completed, sat_download.completed, sat_download.failed, sat_declaration.created, sat_declaration.updated, sat_refresh.completed, sat_refresh.failed, idse_lote.processed, idse_submission.failed, idse_emision.ready, idse_connection.failed, ticket.invoiced, ticket.included_in_global, pos.shift_closed, recurring_invoice.failed, quote.viewed, quote.accepted, quote.changes_requested, quote.rejected, quote.withdrawn, sales_order.confirmed, sales_order.customer_confirmed, sales_order.delivered, sales_order.paid, sales_order.canceled, purchase_order.created, purchase_order.approved, purchase_order.rejected, purchase_order.sent, purchase_order.partially_received, purchase_order.received, purchase_order.paid, purchase_order.closed, purchase_order.canceled, supplier_invoice.received, supplier_invoice.approved, supplier_invoice.rejected, supplier_invoice.scheduled, supplier_invoice.paid, portal_supplier.approved, payout.approved, payout.paid, payout.partially_paid, payout.failed, payout.canceled, payout_transfer.succeeded, payout_transfer.failed, payout_transfer.returned, issuer.ready, issuer.certificate_deleted, balance.low, usage.high, test_clock.ready o rule.matched."""
     api_version: str
     """Versión de la API con que se armó el objeto."""
     livemode: bool
@@ -20530,7 +24018,7 @@ class SalesOrderCanceledEvent(TypedDict):
     object: Literal["event"]
     """Qué tipo de objeto es («invoice», «customer»…)."""
     type: Literal["sales_order.canceled"]
-    """Qué pasó: invoice.stamped, invoice.failed, invoice.canceled, invoice.cancellation_pending, invoice.cancellation_rejected, invoice.cancellation_failed, invoice.paid, invoice.partially_paid, retention.stamped, retention.failed, retention.canceled, invoice_batch.completed, payroll_batch.completed, retention_batch.completed, customer.created, customer.updated, customer.deleted, product.created, product.updated, product.deleted, customer_data_request.completed, sat_download.completed, sat_download.failed, sat_declaration.created, sat_declaration.updated, sat_refresh.completed, sat_refresh.failed, idse_lote.processed, idse_submission.failed, idse_emision.ready, idse_connection.failed, ticket.invoiced, ticket.included_in_global, pos.shift_closed, recurring_invoice.failed, quote.viewed, quote.accepted, quote.changes_requested, quote.rejected, quote.withdrawn, sales_order.confirmed, sales_order.customer_confirmed, sales_order.delivered, sales_order.paid, sales_order.canceled, purchase_order.created, purchase_order.approved, purchase_order.rejected, purchase_order.sent, purchase_order.partially_received, purchase_order.received, purchase_order.paid, purchase_order.closed, purchase_order.canceled, supplier_invoice.received, supplier_invoice.approved, supplier_invoice.rejected, supplier_invoice.scheduled, supplier_invoice.paid, portal_supplier.approved, payout.approved, payout.paid, payout.partially_paid, payout.failed, payout.canceled, payout_transfer.succeeded, payout_transfer.failed, payout_transfer.returned, issuer.ready, balance.low, usage.high, test_clock.ready o rule.matched."""
+    """Qué pasó: invoice.stamped, invoice.failed, invoice.canceled, invoice.cancellation_pending, invoice.cancellation_rejected, invoice.cancellation_failed, invoice.paid, invoice.partially_paid, retention.stamped, retention.failed, retention.canceled, invoice_batch.completed, payroll_batch.completed, retention_batch.completed, customer.created, customer.updated, customer.deleted, product.created, product.updated, product.deleted, customer_data_request.completed, sat_download.completed, sat_download.failed, sat_declaration.created, sat_declaration.updated, sat_refresh.completed, sat_refresh.failed, idse_lote.processed, idse_submission.failed, idse_emision.ready, idse_connection.failed, ticket.invoiced, ticket.included_in_global, pos.shift_closed, recurring_invoice.failed, quote.viewed, quote.accepted, quote.changes_requested, quote.rejected, quote.withdrawn, sales_order.confirmed, sales_order.customer_confirmed, sales_order.delivered, sales_order.paid, sales_order.canceled, purchase_order.created, purchase_order.approved, purchase_order.rejected, purchase_order.sent, purchase_order.partially_received, purchase_order.received, purchase_order.paid, purchase_order.closed, purchase_order.canceled, supplier_invoice.received, supplier_invoice.approved, supplier_invoice.rejected, supplier_invoice.scheduled, supplier_invoice.paid, portal_supplier.approved, payout.approved, payout.paid, payout.partially_paid, payout.failed, payout.canceled, payout_transfer.succeeded, payout_transfer.failed, payout_transfer.returned, issuer.ready, issuer.certificate_deleted, balance.low, usage.high, test_clock.ready o rule.matched."""
     api_version: str
     """Versión de la API con que se armó el objeto."""
     livemode: bool
@@ -20547,7 +24035,7 @@ class PurchaseOrderCreatedEvent(TypedDict):
     object: Literal["event"]
     """Qué tipo de objeto es («invoice», «customer»…)."""
     type: Literal["purchase_order.created"]
-    """Qué pasó: invoice.stamped, invoice.failed, invoice.canceled, invoice.cancellation_pending, invoice.cancellation_rejected, invoice.cancellation_failed, invoice.paid, invoice.partially_paid, retention.stamped, retention.failed, retention.canceled, invoice_batch.completed, payroll_batch.completed, retention_batch.completed, customer.created, customer.updated, customer.deleted, product.created, product.updated, product.deleted, customer_data_request.completed, sat_download.completed, sat_download.failed, sat_declaration.created, sat_declaration.updated, sat_refresh.completed, sat_refresh.failed, idse_lote.processed, idse_submission.failed, idse_emision.ready, idse_connection.failed, ticket.invoiced, ticket.included_in_global, pos.shift_closed, recurring_invoice.failed, quote.viewed, quote.accepted, quote.changes_requested, quote.rejected, quote.withdrawn, sales_order.confirmed, sales_order.customer_confirmed, sales_order.delivered, sales_order.paid, sales_order.canceled, purchase_order.created, purchase_order.approved, purchase_order.rejected, purchase_order.sent, purchase_order.partially_received, purchase_order.received, purchase_order.paid, purchase_order.closed, purchase_order.canceled, supplier_invoice.received, supplier_invoice.approved, supplier_invoice.rejected, supplier_invoice.scheduled, supplier_invoice.paid, portal_supplier.approved, payout.approved, payout.paid, payout.partially_paid, payout.failed, payout.canceled, payout_transfer.succeeded, payout_transfer.failed, payout_transfer.returned, issuer.ready, balance.low, usage.high, test_clock.ready o rule.matched."""
+    """Qué pasó: invoice.stamped, invoice.failed, invoice.canceled, invoice.cancellation_pending, invoice.cancellation_rejected, invoice.cancellation_failed, invoice.paid, invoice.partially_paid, retention.stamped, retention.failed, retention.canceled, invoice_batch.completed, payroll_batch.completed, retention_batch.completed, customer.created, customer.updated, customer.deleted, product.created, product.updated, product.deleted, customer_data_request.completed, sat_download.completed, sat_download.failed, sat_declaration.created, sat_declaration.updated, sat_refresh.completed, sat_refresh.failed, idse_lote.processed, idse_submission.failed, idse_emision.ready, idse_connection.failed, ticket.invoiced, ticket.included_in_global, pos.shift_closed, recurring_invoice.failed, quote.viewed, quote.accepted, quote.changes_requested, quote.rejected, quote.withdrawn, sales_order.confirmed, sales_order.customer_confirmed, sales_order.delivered, sales_order.paid, sales_order.canceled, purchase_order.created, purchase_order.approved, purchase_order.rejected, purchase_order.sent, purchase_order.partially_received, purchase_order.received, purchase_order.paid, purchase_order.closed, purchase_order.canceled, supplier_invoice.received, supplier_invoice.approved, supplier_invoice.rejected, supplier_invoice.scheduled, supplier_invoice.paid, portal_supplier.approved, payout.approved, payout.paid, payout.partially_paid, payout.failed, payout.canceled, payout_transfer.succeeded, payout_transfer.failed, payout_transfer.returned, issuer.ready, issuer.certificate_deleted, balance.low, usage.high, test_clock.ready o rule.matched."""
     api_version: str
     """Versión de la API con que se armó el objeto."""
     livemode: bool
@@ -20564,7 +24052,7 @@ class PurchaseOrderApprovedEvent(TypedDict):
     object: Literal["event"]
     """Qué tipo de objeto es («invoice», «customer»…)."""
     type: Literal["purchase_order.approved"]
-    """Qué pasó: invoice.stamped, invoice.failed, invoice.canceled, invoice.cancellation_pending, invoice.cancellation_rejected, invoice.cancellation_failed, invoice.paid, invoice.partially_paid, retention.stamped, retention.failed, retention.canceled, invoice_batch.completed, payroll_batch.completed, retention_batch.completed, customer.created, customer.updated, customer.deleted, product.created, product.updated, product.deleted, customer_data_request.completed, sat_download.completed, sat_download.failed, sat_declaration.created, sat_declaration.updated, sat_refresh.completed, sat_refresh.failed, idse_lote.processed, idse_submission.failed, idse_emision.ready, idse_connection.failed, ticket.invoiced, ticket.included_in_global, pos.shift_closed, recurring_invoice.failed, quote.viewed, quote.accepted, quote.changes_requested, quote.rejected, quote.withdrawn, sales_order.confirmed, sales_order.customer_confirmed, sales_order.delivered, sales_order.paid, sales_order.canceled, purchase_order.created, purchase_order.approved, purchase_order.rejected, purchase_order.sent, purchase_order.partially_received, purchase_order.received, purchase_order.paid, purchase_order.closed, purchase_order.canceled, supplier_invoice.received, supplier_invoice.approved, supplier_invoice.rejected, supplier_invoice.scheduled, supplier_invoice.paid, portal_supplier.approved, payout.approved, payout.paid, payout.partially_paid, payout.failed, payout.canceled, payout_transfer.succeeded, payout_transfer.failed, payout_transfer.returned, issuer.ready, balance.low, usage.high, test_clock.ready o rule.matched."""
+    """Qué pasó: invoice.stamped, invoice.failed, invoice.canceled, invoice.cancellation_pending, invoice.cancellation_rejected, invoice.cancellation_failed, invoice.paid, invoice.partially_paid, retention.stamped, retention.failed, retention.canceled, invoice_batch.completed, payroll_batch.completed, retention_batch.completed, customer.created, customer.updated, customer.deleted, product.created, product.updated, product.deleted, customer_data_request.completed, sat_download.completed, sat_download.failed, sat_declaration.created, sat_declaration.updated, sat_refresh.completed, sat_refresh.failed, idse_lote.processed, idse_submission.failed, idse_emision.ready, idse_connection.failed, ticket.invoiced, ticket.included_in_global, pos.shift_closed, recurring_invoice.failed, quote.viewed, quote.accepted, quote.changes_requested, quote.rejected, quote.withdrawn, sales_order.confirmed, sales_order.customer_confirmed, sales_order.delivered, sales_order.paid, sales_order.canceled, purchase_order.created, purchase_order.approved, purchase_order.rejected, purchase_order.sent, purchase_order.partially_received, purchase_order.received, purchase_order.paid, purchase_order.closed, purchase_order.canceled, supplier_invoice.received, supplier_invoice.approved, supplier_invoice.rejected, supplier_invoice.scheduled, supplier_invoice.paid, portal_supplier.approved, payout.approved, payout.paid, payout.partially_paid, payout.failed, payout.canceled, payout_transfer.succeeded, payout_transfer.failed, payout_transfer.returned, issuer.ready, issuer.certificate_deleted, balance.low, usage.high, test_clock.ready o rule.matched."""
     api_version: str
     """Versión de la API con que se armó el objeto."""
     livemode: bool
@@ -20581,7 +24069,7 @@ class PurchaseOrderRejectedEvent(TypedDict):
     object: Literal["event"]
     """Qué tipo de objeto es («invoice», «customer»…)."""
     type: Literal["purchase_order.rejected"]
-    """Qué pasó: invoice.stamped, invoice.failed, invoice.canceled, invoice.cancellation_pending, invoice.cancellation_rejected, invoice.cancellation_failed, invoice.paid, invoice.partially_paid, retention.stamped, retention.failed, retention.canceled, invoice_batch.completed, payroll_batch.completed, retention_batch.completed, customer.created, customer.updated, customer.deleted, product.created, product.updated, product.deleted, customer_data_request.completed, sat_download.completed, sat_download.failed, sat_declaration.created, sat_declaration.updated, sat_refresh.completed, sat_refresh.failed, idse_lote.processed, idse_submission.failed, idse_emision.ready, idse_connection.failed, ticket.invoiced, ticket.included_in_global, pos.shift_closed, recurring_invoice.failed, quote.viewed, quote.accepted, quote.changes_requested, quote.rejected, quote.withdrawn, sales_order.confirmed, sales_order.customer_confirmed, sales_order.delivered, sales_order.paid, sales_order.canceled, purchase_order.created, purchase_order.approved, purchase_order.rejected, purchase_order.sent, purchase_order.partially_received, purchase_order.received, purchase_order.paid, purchase_order.closed, purchase_order.canceled, supplier_invoice.received, supplier_invoice.approved, supplier_invoice.rejected, supplier_invoice.scheduled, supplier_invoice.paid, portal_supplier.approved, payout.approved, payout.paid, payout.partially_paid, payout.failed, payout.canceled, payout_transfer.succeeded, payout_transfer.failed, payout_transfer.returned, issuer.ready, balance.low, usage.high, test_clock.ready o rule.matched."""
+    """Qué pasó: invoice.stamped, invoice.failed, invoice.canceled, invoice.cancellation_pending, invoice.cancellation_rejected, invoice.cancellation_failed, invoice.paid, invoice.partially_paid, retention.stamped, retention.failed, retention.canceled, invoice_batch.completed, payroll_batch.completed, retention_batch.completed, customer.created, customer.updated, customer.deleted, product.created, product.updated, product.deleted, customer_data_request.completed, sat_download.completed, sat_download.failed, sat_declaration.created, sat_declaration.updated, sat_refresh.completed, sat_refresh.failed, idse_lote.processed, idse_submission.failed, idse_emision.ready, idse_connection.failed, ticket.invoiced, ticket.included_in_global, pos.shift_closed, recurring_invoice.failed, quote.viewed, quote.accepted, quote.changes_requested, quote.rejected, quote.withdrawn, sales_order.confirmed, sales_order.customer_confirmed, sales_order.delivered, sales_order.paid, sales_order.canceled, purchase_order.created, purchase_order.approved, purchase_order.rejected, purchase_order.sent, purchase_order.partially_received, purchase_order.received, purchase_order.paid, purchase_order.closed, purchase_order.canceled, supplier_invoice.received, supplier_invoice.approved, supplier_invoice.rejected, supplier_invoice.scheduled, supplier_invoice.paid, portal_supplier.approved, payout.approved, payout.paid, payout.partially_paid, payout.failed, payout.canceled, payout_transfer.succeeded, payout_transfer.failed, payout_transfer.returned, issuer.ready, issuer.certificate_deleted, balance.low, usage.high, test_clock.ready o rule.matched."""
     api_version: str
     """Versión de la API con que se armó el objeto."""
     livemode: bool
@@ -20598,7 +24086,7 @@ class PurchaseOrderSentEvent(TypedDict):
     object: Literal["event"]
     """Qué tipo de objeto es («invoice», «customer»…)."""
     type: Literal["purchase_order.sent"]
-    """Qué pasó: invoice.stamped, invoice.failed, invoice.canceled, invoice.cancellation_pending, invoice.cancellation_rejected, invoice.cancellation_failed, invoice.paid, invoice.partially_paid, retention.stamped, retention.failed, retention.canceled, invoice_batch.completed, payroll_batch.completed, retention_batch.completed, customer.created, customer.updated, customer.deleted, product.created, product.updated, product.deleted, customer_data_request.completed, sat_download.completed, sat_download.failed, sat_declaration.created, sat_declaration.updated, sat_refresh.completed, sat_refresh.failed, idse_lote.processed, idse_submission.failed, idse_emision.ready, idse_connection.failed, ticket.invoiced, ticket.included_in_global, pos.shift_closed, recurring_invoice.failed, quote.viewed, quote.accepted, quote.changes_requested, quote.rejected, quote.withdrawn, sales_order.confirmed, sales_order.customer_confirmed, sales_order.delivered, sales_order.paid, sales_order.canceled, purchase_order.created, purchase_order.approved, purchase_order.rejected, purchase_order.sent, purchase_order.partially_received, purchase_order.received, purchase_order.paid, purchase_order.closed, purchase_order.canceled, supplier_invoice.received, supplier_invoice.approved, supplier_invoice.rejected, supplier_invoice.scheduled, supplier_invoice.paid, portal_supplier.approved, payout.approved, payout.paid, payout.partially_paid, payout.failed, payout.canceled, payout_transfer.succeeded, payout_transfer.failed, payout_transfer.returned, issuer.ready, balance.low, usage.high, test_clock.ready o rule.matched."""
+    """Qué pasó: invoice.stamped, invoice.failed, invoice.canceled, invoice.cancellation_pending, invoice.cancellation_rejected, invoice.cancellation_failed, invoice.paid, invoice.partially_paid, retention.stamped, retention.failed, retention.canceled, invoice_batch.completed, payroll_batch.completed, retention_batch.completed, customer.created, customer.updated, customer.deleted, product.created, product.updated, product.deleted, customer_data_request.completed, sat_download.completed, sat_download.failed, sat_declaration.created, sat_declaration.updated, sat_refresh.completed, sat_refresh.failed, idse_lote.processed, idse_submission.failed, idse_emision.ready, idse_connection.failed, ticket.invoiced, ticket.included_in_global, pos.shift_closed, recurring_invoice.failed, quote.viewed, quote.accepted, quote.changes_requested, quote.rejected, quote.withdrawn, sales_order.confirmed, sales_order.customer_confirmed, sales_order.delivered, sales_order.paid, sales_order.canceled, purchase_order.created, purchase_order.approved, purchase_order.rejected, purchase_order.sent, purchase_order.partially_received, purchase_order.received, purchase_order.paid, purchase_order.closed, purchase_order.canceled, supplier_invoice.received, supplier_invoice.approved, supplier_invoice.rejected, supplier_invoice.scheduled, supplier_invoice.paid, portal_supplier.approved, payout.approved, payout.paid, payout.partially_paid, payout.failed, payout.canceled, payout_transfer.succeeded, payout_transfer.failed, payout_transfer.returned, issuer.ready, issuer.certificate_deleted, balance.low, usage.high, test_clock.ready o rule.matched."""
     api_version: str
     """Versión de la API con que se armó el objeto."""
     livemode: bool
@@ -20615,7 +24103,7 @@ class PurchaseOrderPartiallyReceivedEvent(TypedDict):
     object: Literal["event"]
     """Qué tipo de objeto es («invoice», «customer»…)."""
     type: Literal["purchase_order.partially_received"]
-    """Qué pasó: invoice.stamped, invoice.failed, invoice.canceled, invoice.cancellation_pending, invoice.cancellation_rejected, invoice.cancellation_failed, invoice.paid, invoice.partially_paid, retention.stamped, retention.failed, retention.canceled, invoice_batch.completed, payroll_batch.completed, retention_batch.completed, customer.created, customer.updated, customer.deleted, product.created, product.updated, product.deleted, customer_data_request.completed, sat_download.completed, sat_download.failed, sat_declaration.created, sat_declaration.updated, sat_refresh.completed, sat_refresh.failed, idse_lote.processed, idse_submission.failed, idse_emision.ready, idse_connection.failed, ticket.invoiced, ticket.included_in_global, pos.shift_closed, recurring_invoice.failed, quote.viewed, quote.accepted, quote.changes_requested, quote.rejected, quote.withdrawn, sales_order.confirmed, sales_order.customer_confirmed, sales_order.delivered, sales_order.paid, sales_order.canceled, purchase_order.created, purchase_order.approved, purchase_order.rejected, purchase_order.sent, purchase_order.partially_received, purchase_order.received, purchase_order.paid, purchase_order.closed, purchase_order.canceled, supplier_invoice.received, supplier_invoice.approved, supplier_invoice.rejected, supplier_invoice.scheduled, supplier_invoice.paid, portal_supplier.approved, payout.approved, payout.paid, payout.partially_paid, payout.failed, payout.canceled, payout_transfer.succeeded, payout_transfer.failed, payout_transfer.returned, issuer.ready, balance.low, usage.high, test_clock.ready o rule.matched."""
+    """Qué pasó: invoice.stamped, invoice.failed, invoice.canceled, invoice.cancellation_pending, invoice.cancellation_rejected, invoice.cancellation_failed, invoice.paid, invoice.partially_paid, retention.stamped, retention.failed, retention.canceled, invoice_batch.completed, payroll_batch.completed, retention_batch.completed, customer.created, customer.updated, customer.deleted, product.created, product.updated, product.deleted, customer_data_request.completed, sat_download.completed, sat_download.failed, sat_declaration.created, sat_declaration.updated, sat_refresh.completed, sat_refresh.failed, idse_lote.processed, idse_submission.failed, idse_emision.ready, idse_connection.failed, ticket.invoiced, ticket.included_in_global, pos.shift_closed, recurring_invoice.failed, quote.viewed, quote.accepted, quote.changes_requested, quote.rejected, quote.withdrawn, sales_order.confirmed, sales_order.customer_confirmed, sales_order.delivered, sales_order.paid, sales_order.canceled, purchase_order.created, purchase_order.approved, purchase_order.rejected, purchase_order.sent, purchase_order.partially_received, purchase_order.received, purchase_order.paid, purchase_order.closed, purchase_order.canceled, supplier_invoice.received, supplier_invoice.approved, supplier_invoice.rejected, supplier_invoice.scheduled, supplier_invoice.paid, portal_supplier.approved, payout.approved, payout.paid, payout.partially_paid, payout.failed, payout.canceled, payout_transfer.succeeded, payout_transfer.failed, payout_transfer.returned, issuer.ready, issuer.certificate_deleted, balance.low, usage.high, test_clock.ready o rule.matched."""
     api_version: str
     """Versión de la API con que se armó el objeto."""
     livemode: bool
@@ -20632,7 +24120,7 @@ class PurchaseOrderReceivedEvent(TypedDict):
     object: Literal["event"]
     """Qué tipo de objeto es («invoice», «customer»…)."""
     type: Literal["purchase_order.received"]
-    """Qué pasó: invoice.stamped, invoice.failed, invoice.canceled, invoice.cancellation_pending, invoice.cancellation_rejected, invoice.cancellation_failed, invoice.paid, invoice.partially_paid, retention.stamped, retention.failed, retention.canceled, invoice_batch.completed, payroll_batch.completed, retention_batch.completed, customer.created, customer.updated, customer.deleted, product.created, product.updated, product.deleted, customer_data_request.completed, sat_download.completed, sat_download.failed, sat_declaration.created, sat_declaration.updated, sat_refresh.completed, sat_refresh.failed, idse_lote.processed, idse_submission.failed, idse_emision.ready, idse_connection.failed, ticket.invoiced, ticket.included_in_global, pos.shift_closed, recurring_invoice.failed, quote.viewed, quote.accepted, quote.changes_requested, quote.rejected, quote.withdrawn, sales_order.confirmed, sales_order.customer_confirmed, sales_order.delivered, sales_order.paid, sales_order.canceled, purchase_order.created, purchase_order.approved, purchase_order.rejected, purchase_order.sent, purchase_order.partially_received, purchase_order.received, purchase_order.paid, purchase_order.closed, purchase_order.canceled, supplier_invoice.received, supplier_invoice.approved, supplier_invoice.rejected, supplier_invoice.scheduled, supplier_invoice.paid, portal_supplier.approved, payout.approved, payout.paid, payout.partially_paid, payout.failed, payout.canceled, payout_transfer.succeeded, payout_transfer.failed, payout_transfer.returned, issuer.ready, balance.low, usage.high, test_clock.ready o rule.matched."""
+    """Qué pasó: invoice.stamped, invoice.failed, invoice.canceled, invoice.cancellation_pending, invoice.cancellation_rejected, invoice.cancellation_failed, invoice.paid, invoice.partially_paid, retention.stamped, retention.failed, retention.canceled, invoice_batch.completed, payroll_batch.completed, retention_batch.completed, customer.created, customer.updated, customer.deleted, product.created, product.updated, product.deleted, customer_data_request.completed, sat_download.completed, sat_download.failed, sat_declaration.created, sat_declaration.updated, sat_refresh.completed, sat_refresh.failed, idse_lote.processed, idse_submission.failed, idse_emision.ready, idse_connection.failed, ticket.invoiced, ticket.included_in_global, pos.shift_closed, recurring_invoice.failed, quote.viewed, quote.accepted, quote.changes_requested, quote.rejected, quote.withdrawn, sales_order.confirmed, sales_order.customer_confirmed, sales_order.delivered, sales_order.paid, sales_order.canceled, purchase_order.created, purchase_order.approved, purchase_order.rejected, purchase_order.sent, purchase_order.partially_received, purchase_order.received, purchase_order.paid, purchase_order.closed, purchase_order.canceled, supplier_invoice.received, supplier_invoice.approved, supplier_invoice.rejected, supplier_invoice.scheduled, supplier_invoice.paid, portal_supplier.approved, payout.approved, payout.paid, payout.partially_paid, payout.failed, payout.canceled, payout_transfer.succeeded, payout_transfer.failed, payout_transfer.returned, issuer.ready, issuer.certificate_deleted, balance.low, usage.high, test_clock.ready o rule.matched."""
     api_version: str
     """Versión de la API con que se armó el objeto."""
     livemode: bool
@@ -20649,7 +24137,7 @@ class PurchaseOrderPaidEvent(TypedDict):
     object: Literal["event"]
     """Qué tipo de objeto es («invoice», «customer»…)."""
     type: Literal["purchase_order.paid"]
-    """Qué pasó: invoice.stamped, invoice.failed, invoice.canceled, invoice.cancellation_pending, invoice.cancellation_rejected, invoice.cancellation_failed, invoice.paid, invoice.partially_paid, retention.stamped, retention.failed, retention.canceled, invoice_batch.completed, payroll_batch.completed, retention_batch.completed, customer.created, customer.updated, customer.deleted, product.created, product.updated, product.deleted, customer_data_request.completed, sat_download.completed, sat_download.failed, sat_declaration.created, sat_declaration.updated, sat_refresh.completed, sat_refresh.failed, idse_lote.processed, idse_submission.failed, idse_emision.ready, idse_connection.failed, ticket.invoiced, ticket.included_in_global, pos.shift_closed, recurring_invoice.failed, quote.viewed, quote.accepted, quote.changes_requested, quote.rejected, quote.withdrawn, sales_order.confirmed, sales_order.customer_confirmed, sales_order.delivered, sales_order.paid, sales_order.canceled, purchase_order.created, purchase_order.approved, purchase_order.rejected, purchase_order.sent, purchase_order.partially_received, purchase_order.received, purchase_order.paid, purchase_order.closed, purchase_order.canceled, supplier_invoice.received, supplier_invoice.approved, supplier_invoice.rejected, supplier_invoice.scheduled, supplier_invoice.paid, portal_supplier.approved, payout.approved, payout.paid, payout.partially_paid, payout.failed, payout.canceled, payout_transfer.succeeded, payout_transfer.failed, payout_transfer.returned, issuer.ready, balance.low, usage.high, test_clock.ready o rule.matched."""
+    """Qué pasó: invoice.stamped, invoice.failed, invoice.canceled, invoice.cancellation_pending, invoice.cancellation_rejected, invoice.cancellation_failed, invoice.paid, invoice.partially_paid, retention.stamped, retention.failed, retention.canceled, invoice_batch.completed, payroll_batch.completed, retention_batch.completed, customer.created, customer.updated, customer.deleted, product.created, product.updated, product.deleted, customer_data_request.completed, sat_download.completed, sat_download.failed, sat_declaration.created, sat_declaration.updated, sat_refresh.completed, sat_refresh.failed, idse_lote.processed, idse_submission.failed, idse_emision.ready, idse_connection.failed, ticket.invoiced, ticket.included_in_global, pos.shift_closed, recurring_invoice.failed, quote.viewed, quote.accepted, quote.changes_requested, quote.rejected, quote.withdrawn, sales_order.confirmed, sales_order.customer_confirmed, sales_order.delivered, sales_order.paid, sales_order.canceled, purchase_order.created, purchase_order.approved, purchase_order.rejected, purchase_order.sent, purchase_order.partially_received, purchase_order.received, purchase_order.paid, purchase_order.closed, purchase_order.canceled, supplier_invoice.received, supplier_invoice.approved, supplier_invoice.rejected, supplier_invoice.scheduled, supplier_invoice.paid, portal_supplier.approved, payout.approved, payout.paid, payout.partially_paid, payout.failed, payout.canceled, payout_transfer.succeeded, payout_transfer.failed, payout_transfer.returned, issuer.ready, issuer.certificate_deleted, balance.low, usage.high, test_clock.ready o rule.matched."""
     api_version: str
     """Versión de la API con que se armó el objeto."""
     livemode: bool
@@ -20666,7 +24154,7 @@ class PurchaseOrderClosedEvent(TypedDict):
     object: Literal["event"]
     """Qué tipo de objeto es («invoice», «customer»…)."""
     type: Literal["purchase_order.closed"]
-    """Qué pasó: invoice.stamped, invoice.failed, invoice.canceled, invoice.cancellation_pending, invoice.cancellation_rejected, invoice.cancellation_failed, invoice.paid, invoice.partially_paid, retention.stamped, retention.failed, retention.canceled, invoice_batch.completed, payroll_batch.completed, retention_batch.completed, customer.created, customer.updated, customer.deleted, product.created, product.updated, product.deleted, customer_data_request.completed, sat_download.completed, sat_download.failed, sat_declaration.created, sat_declaration.updated, sat_refresh.completed, sat_refresh.failed, idse_lote.processed, idse_submission.failed, idse_emision.ready, idse_connection.failed, ticket.invoiced, ticket.included_in_global, pos.shift_closed, recurring_invoice.failed, quote.viewed, quote.accepted, quote.changes_requested, quote.rejected, quote.withdrawn, sales_order.confirmed, sales_order.customer_confirmed, sales_order.delivered, sales_order.paid, sales_order.canceled, purchase_order.created, purchase_order.approved, purchase_order.rejected, purchase_order.sent, purchase_order.partially_received, purchase_order.received, purchase_order.paid, purchase_order.closed, purchase_order.canceled, supplier_invoice.received, supplier_invoice.approved, supplier_invoice.rejected, supplier_invoice.scheduled, supplier_invoice.paid, portal_supplier.approved, payout.approved, payout.paid, payout.partially_paid, payout.failed, payout.canceled, payout_transfer.succeeded, payout_transfer.failed, payout_transfer.returned, issuer.ready, balance.low, usage.high, test_clock.ready o rule.matched."""
+    """Qué pasó: invoice.stamped, invoice.failed, invoice.canceled, invoice.cancellation_pending, invoice.cancellation_rejected, invoice.cancellation_failed, invoice.paid, invoice.partially_paid, retention.stamped, retention.failed, retention.canceled, invoice_batch.completed, payroll_batch.completed, retention_batch.completed, customer.created, customer.updated, customer.deleted, product.created, product.updated, product.deleted, customer_data_request.completed, sat_download.completed, sat_download.failed, sat_declaration.created, sat_declaration.updated, sat_refresh.completed, sat_refresh.failed, idse_lote.processed, idse_submission.failed, idse_emision.ready, idse_connection.failed, ticket.invoiced, ticket.included_in_global, pos.shift_closed, recurring_invoice.failed, quote.viewed, quote.accepted, quote.changes_requested, quote.rejected, quote.withdrawn, sales_order.confirmed, sales_order.customer_confirmed, sales_order.delivered, sales_order.paid, sales_order.canceled, purchase_order.created, purchase_order.approved, purchase_order.rejected, purchase_order.sent, purchase_order.partially_received, purchase_order.received, purchase_order.paid, purchase_order.closed, purchase_order.canceled, supplier_invoice.received, supplier_invoice.approved, supplier_invoice.rejected, supplier_invoice.scheduled, supplier_invoice.paid, portal_supplier.approved, payout.approved, payout.paid, payout.partially_paid, payout.failed, payout.canceled, payout_transfer.succeeded, payout_transfer.failed, payout_transfer.returned, issuer.ready, issuer.certificate_deleted, balance.low, usage.high, test_clock.ready o rule.matched."""
     api_version: str
     """Versión de la API con que se armó el objeto."""
     livemode: bool
@@ -20683,7 +24171,7 @@ class PurchaseOrderCanceledEvent(TypedDict):
     object: Literal["event"]
     """Qué tipo de objeto es («invoice», «customer»…)."""
     type: Literal["purchase_order.canceled"]
-    """Qué pasó: invoice.stamped, invoice.failed, invoice.canceled, invoice.cancellation_pending, invoice.cancellation_rejected, invoice.cancellation_failed, invoice.paid, invoice.partially_paid, retention.stamped, retention.failed, retention.canceled, invoice_batch.completed, payroll_batch.completed, retention_batch.completed, customer.created, customer.updated, customer.deleted, product.created, product.updated, product.deleted, customer_data_request.completed, sat_download.completed, sat_download.failed, sat_declaration.created, sat_declaration.updated, sat_refresh.completed, sat_refresh.failed, idse_lote.processed, idse_submission.failed, idse_emision.ready, idse_connection.failed, ticket.invoiced, ticket.included_in_global, pos.shift_closed, recurring_invoice.failed, quote.viewed, quote.accepted, quote.changes_requested, quote.rejected, quote.withdrawn, sales_order.confirmed, sales_order.customer_confirmed, sales_order.delivered, sales_order.paid, sales_order.canceled, purchase_order.created, purchase_order.approved, purchase_order.rejected, purchase_order.sent, purchase_order.partially_received, purchase_order.received, purchase_order.paid, purchase_order.closed, purchase_order.canceled, supplier_invoice.received, supplier_invoice.approved, supplier_invoice.rejected, supplier_invoice.scheduled, supplier_invoice.paid, portal_supplier.approved, payout.approved, payout.paid, payout.partially_paid, payout.failed, payout.canceled, payout_transfer.succeeded, payout_transfer.failed, payout_transfer.returned, issuer.ready, balance.low, usage.high, test_clock.ready o rule.matched."""
+    """Qué pasó: invoice.stamped, invoice.failed, invoice.canceled, invoice.cancellation_pending, invoice.cancellation_rejected, invoice.cancellation_failed, invoice.paid, invoice.partially_paid, retention.stamped, retention.failed, retention.canceled, invoice_batch.completed, payroll_batch.completed, retention_batch.completed, customer.created, customer.updated, customer.deleted, product.created, product.updated, product.deleted, customer_data_request.completed, sat_download.completed, sat_download.failed, sat_declaration.created, sat_declaration.updated, sat_refresh.completed, sat_refresh.failed, idse_lote.processed, idse_submission.failed, idse_emision.ready, idse_connection.failed, ticket.invoiced, ticket.included_in_global, pos.shift_closed, recurring_invoice.failed, quote.viewed, quote.accepted, quote.changes_requested, quote.rejected, quote.withdrawn, sales_order.confirmed, sales_order.customer_confirmed, sales_order.delivered, sales_order.paid, sales_order.canceled, purchase_order.created, purchase_order.approved, purchase_order.rejected, purchase_order.sent, purchase_order.partially_received, purchase_order.received, purchase_order.paid, purchase_order.closed, purchase_order.canceled, supplier_invoice.received, supplier_invoice.approved, supplier_invoice.rejected, supplier_invoice.scheduled, supplier_invoice.paid, portal_supplier.approved, payout.approved, payout.paid, payout.partially_paid, payout.failed, payout.canceled, payout_transfer.succeeded, payout_transfer.failed, payout_transfer.returned, issuer.ready, issuer.certificate_deleted, balance.low, usage.high, test_clock.ready o rule.matched."""
     api_version: str
     """Versión de la API con que se armó el objeto."""
     livemode: bool
@@ -20700,7 +24188,7 @@ class SupplierInvoiceReceivedEvent(TypedDict):
     object: Literal["event"]
     """Qué tipo de objeto es («invoice», «customer»…)."""
     type: Literal["supplier_invoice.received"]
-    """Qué pasó: invoice.stamped, invoice.failed, invoice.canceled, invoice.cancellation_pending, invoice.cancellation_rejected, invoice.cancellation_failed, invoice.paid, invoice.partially_paid, retention.stamped, retention.failed, retention.canceled, invoice_batch.completed, payroll_batch.completed, retention_batch.completed, customer.created, customer.updated, customer.deleted, product.created, product.updated, product.deleted, customer_data_request.completed, sat_download.completed, sat_download.failed, sat_declaration.created, sat_declaration.updated, sat_refresh.completed, sat_refresh.failed, idse_lote.processed, idse_submission.failed, idse_emision.ready, idse_connection.failed, ticket.invoiced, ticket.included_in_global, pos.shift_closed, recurring_invoice.failed, quote.viewed, quote.accepted, quote.changes_requested, quote.rejected, quote.withdrawn, sales_order.confirmed, sales_order.customer_confirmed, sales_order.delivered, sales_order.paid, sales_order.canceled, purchase_order.created, purchase_order.approved, purchase_order.rejected, purchase_order.sent, purchase_order.partially_received, purchase_order.received, purchase_order.paid, purchase_order.closed, purchase_order.canceled, supplier_invoice.received, supplier_invoice.approved, supplier_invoice.rejected, supplier_invoice.scheduled, supplier_invoice.paid, portal_supplier.approved, payout.approved, payout.paid, payout.partially_paid, payout.failed, payout.canceled, payout_transfer.succeeded, payout_transfer.failed, payout_transfer.returned, issuer.ready, balance.low, usage.high, test_clock.ready o rule.matched."""
+    """Qué pasó: invoice.stamped, invoice.failed, invoice.canceled, invoice.cancellation_pending, invoice.cancellation_rejected, invoice.cancellation_failed, invoice.paid, invoice.partially_paid, retention.stamped, retention.failed, retention.canceled, invoice_batch.completed, payroll_batch.completed, retention_batch.completed, customer.created, customer.updated, customer.deleted, product.created, product.updated, product.deleted, customer_data_request.completed, sat_download.completed, sat_download.failed, sat_declaration.created, sat_declaration.updated, sat_refresh.completed, sat_refresh.failed, idse_lote.processed, idse_submission.failed, idse_emision.ready, idse_connection.failed, ticket.invoiced, ticket.included_in_global, pos.shift_closed, recurring_invoice.failed, quote.viewed, quote.accepted, quote.changes_requested, quote.rejected, quote.withdrawn, sales_order.confirmed, sales_order.customer_confirmed, sales_order.delivered, sales_order.paid, sales_order.canceled, purchase_order.created, purchase_order.approved, purchase_order.rejected, purchase_order.sent, purchase_order.partially_received, purchase_order.received, purchase_order.paid, purchase_order.closed, purchase_order.canceled, supplier_invoice.received, supplier_invoice.approved, supplier_invoice.rejected, supplier_invoice.scheduled, supplier_invoice.paid, portal_supplier.approved, payout.approved, payout.paid, payout.partially_paid, payout.failed, payout.canceled, payout_transfer.succeeded, payout_transfer.failed, payout_transfer.returned, issuer.ready, issuer.certificate_deleted, balance.low, usage.high, test_clock.ready o rule.matched."""
     api_version: str
     """Versión de la API con que se armó el objeto."""
     livemode: bool
@@ -20717,7 +24205,7 @@ class SupplierInvoiceApprovedEvent(TypedDict):
     object: Literal["event"]
     """Qué tipo de objeto es («invoice», «customer»…)."""
     type: Literal["supplier_invoice.approved"]
-    """Qué pasó: invoice.stamped, invoice.failed, invoice.canceled, invoice.cancellation_pending, invoice.cancellation_rejected, invoice.cancellation_failed, invoice.paid, invoice.partially_paid, retention.stamped, retention.failed, retention.canceled, invoice_batch.completed, payroll_batch.completed, retention_batch.completed, customer.created, customer.updated, customer.deleted, product.created, product.updated, product.deleted, customer_data_request.completed, sat_download.completed, sat_download.failed, sat_declaration.created, sat_declaration.updated, sat_refresh.completed, sat_refresh.failed, idse_lote.processed, idse_submission.failed, idse_emision.ready, idse_connection.failed, ticket.invoiced, ticket.included_in_global, pos.shift_closed, recurring_invoice.failed, quote.viewed, quote.accepted, quote.changes_requested, quote.rejected, quote.withdrawn, sales_order.confirmed, sales_order.customer_confirmed, sales_order.delivered, sales_order.paid, sales_order.canceled, purchase_order.created, purchase_order.approved, purchase_order.rejected, purchase_order.sent, purchase_order.partially_received, purchase_order.received, purchase_order.paid, purchase_order.closed, purchase_order.canceled, supplier_invoice.received, supplier_invoice.approved, supplier_invoice.rejected, supplier_invoice.scheduled, supplier_invoice.paid, portal_supplier.approved, payout.approved, payout.paid, payout.partially_paid, payout.failed, payout.canceled, payout_transfer.succeeded, payout_transfer.failed, payout_transfer.returned, issuer.ready, balance.low, usage.high, test_clock.ready o rule.matched."""
+    """Qué pasó: invoice.stamped, invoice.failed, invoice.canceled, invoice.cancellation_pending, invoice.cancellation_rejected, invoice.cancellation_failed, invoice.paid, invoice.partially_paid, retention.stamped, retention.failed, retention.canceled, invoice_batch.completed, payroll_batch.completed, retention_batch.completed, customer.created, customer.updated, customer.deleted, product.created, product.updated, product.deleted, customer_data_request.completed, sat_download.completed, sat_download.failed, sat_declaration.created, sat_declaration.updated, sat_refresh.completed, sat_refresh.failed, idse_lote.processed, idse_submission.failed, idse_emision.ready, idse_connection.failed, ticket.invoiced, ticket.included_in_global, pos.shift_closed, recurring_invoice.failed, quote.viewed, quote.accepted, quote.changes_requested, quote.rejected, quote.withdrawn, sales_order.confirmed, sales_order.customer_confirmed, sales_order.delivered, sales_order.paid, sales_order.canceled, purchase_order.created, purchase_order.approved, purchase_order.rejected, purchase_order.sent, purchase_order.partially_received, purchase_order.received, purchase_order.paid, purchase_order.closed, purchase_order.canceled, supplier_invoice.received, supplier_invoice.approved, supplier_invoice.rejected, supplier_invoice.scheduled, supplier_invoice.paid, portal_supplier.approved, payout.approved, payout.paid, payout.partially_paid, payout.failed, payout.canceled, payout_transfer.succeeded, payout_transfer.failed, payout_transfer.returned, issuer.ready, issuer.certificate_deleted, balance.low, usage.high, test_clock.ready o rule.matched."""
     api_version: str
     """Versión de la API con que se armó el objeto."""
     livemode: bool
@@ -20734,7 +24222,7 @@ class SupplierInvoiceRejectedEvent(TypedDict):
     object: Literal["event"]
     """Qué tipo de objeto es («invoice», «customer»…)."""
     type: Literal["supplier_invoice.rejected"]
-    """Qué pasó: invoice.stamped, invoice.failed, invoice.canceled, invoice.cancellation_pending, invoice.cancellation_rejected, invoice.cancellation_failed, invoice.paid, invoice.partially_paid, retention.stamped, retention.failed, retention.canceled, invoice_batch.completed, payroll_batch.completed, retention_batch.completed, customer.created, customer.updated, customer.deleted, product.created, product.updated, product.deleted, customer_data_request.completed, sat_download.completed, sat_download.failed, sat_declaration.created, sat_declaration.updated, sat_refresh.completed, sat_refresh.failed, idse_lote.processed, idse_submission.failed, idse_emision.ready, idse_connection.failed, ticket.invoiced, ticket.included_in_global, pos.shift_closed, recurring_invoice.failed, quote.viewed, quote.accepted, quote.changes_requested, quote.rejected, quote.withdrawn, sales_order.confirmed, sales_order.customer_confirmed, sales_order.delivered, sales_order.paid, sales_order.canceled, purchase_order.created, purchase_order.approved, purchase_order.rejected, purchase_order.sent, purchase_order.partially_received, purchase_order.received, purchase_order.paid, purchase_order.closed, purchase_order.canceled, supplier_invoice.received, supplier_invoice.approved, supplier_invoice.rejected, supplier_invoice.scheduled, supplier_invoice.paid, portal_supplier.approved, payout.approved, payout.paid, payout.partially_paid, payout.failed, payout.canceled, payout_transfer.succeeded, payout_transfer.failed, payout_transfer.returned, issuer.ready, balance.low, usage.high, test_clock.ready o rule.matched."""
+    """Qué pasó: invoice.stamped, invoice.failed, invoice.canceled, invoice.cancellation_pending, invoice.cancellation_rejected, invoice.cancellation_failed, invoice.paid, invoice.partially_paid, retention.stamped, retention.failed, retention.canceled, invoice_batch.completed, payroll_batch.completed, retention_batch.completed, customer.created, customer.updated, customer.deleted, product.created, product.updated, product.deleted, customer_data_request.completed, sat_download.completed, sat_download.failed, sat_declaration.created, sat_declaration.updated, sat_refresh.completed, sat_refresh.failed, idse_lote.processed, idse_submission.failed, idse_emision.ready, idse_connection.failed, ticket.invoiced, ticket.included_in_global, pos.shift_closed, recurring_invoice.failed, quote.viewed, quote.accepted, quote.changes_requested, quote.rejected, quote.withdrawn, sales_order.confirmed, sales_order.customer_confirmed, sales_order.delivered, sales_order.paid, sales_order.canceled, purchase_order.created, purchase_order.approved, purchase_order.rejected, purchase_order.sent, purchase_order.partially_received, purchase_order.received, purchase_order.paid, purchase_order.closed, purchase_order.canceled, supplier_invoice.received, supplier_invoice.approved, supplier_invoice.rejected, supplier_invoice.scheduled, supplier_invoice.paid, portal_supplier.approved, payout.approved, payout.paid, payout.partially_paid, payout.failed, payout.canceled, payout_transfer.succeeded, payout_transfer.failed, payout_transfer.returned, issuer.ready, issuer.certificate_deleted, balance.low, usage.high, test_clock.ready o rule.matched."""
     api_version: str
     """Versión de la API con que se armó el objeto."""
     livemode: bool
@@ -20751,7 +24239,7 @@ class SupplierInvoiceScheduledEvent(TypedDict):
     object: Literal["event"]
     """Qué tipo de objeto es («invoice», «customer»…)."""
     type: Literal["supplier_invoice.scheduled"]
-    """Qué pasó: invoice.stamped, invoice.failed, invoice.canceled, invoice.cancellation_pending, invoice.cancellation_rejected, invoice.cancellation_failed, invoice.paid, invoice.partially_paid, retention.stamped, retention.failed, retention.canceled, invoice_batch.completed, payroll_batch.completed, retention_batch.completed, customer.created, customer.updated, customer.deleted, product.created, product.updated, product.deleted, customer_data_request.completed, sat_download.completed, sat_download.failed, sat_declaration.created, sat_declaration.updated, sat_refresh.completed, sat_refresh.failed, idse_lote.processed, idse_submission.failed, idse_emision.ready, idse_connection.failed, ticket.invoiced, ticket.included_in_global, pos.shift_closed, recurring_invoice.failed, quote.viewed, quote.accepted, quote.changes_requested, quote.rejected, quote.withdrawn, sales_order.confirmed, sales_order.customer_confirmed, sales_order.delivered, sales_order.paid, sales_order.canceled, purchase_order.created, purchase_order.approved, purchase_order.rejected, purchase_order.sent, purchase_order.partially_received, purchase_order.received, purchase_order.paid, purchase_order.closed, purchase_order.canceled, supplier_invoice.received, supplier_invoice.approved, supplier_invoice.rejected, supplier_invoice.scheduled, supplier_invoice.paid, portal_supplier.approved, payout.approved, payout.paid, payout.partially_paid, payout.failed, payout.canceled, payout_transfer.succeeded, payout_transfer.failed, payout_transfer.returned, issuer.ready, balance.low, usage.high, test_clock.ready o rule.matched."""
+    """Qué pasó: invoice.stamped, invoice.failed, invoice.canceled, invoice.cancellation_pending, invoice.cancellation_rejected, invoice.cancellation_failed, invoice.paid, invoice.partially_paid, retention.stamped, retention.failed, retention.canceled, invoice_batch.completed, payroll_batch.completed, retention_batch.completed, customer.created, customer.updated, customer.deleted, product.created, product.updated, product.deleted, customer_data_request.completed, sat_download.completed, sat_download.failed, sat_declaration.created, sat_declaration.updated, sat_refresh.completed, sat_refresh.failed, idse_lote.processed, idse_submission.failed, idse_emision.ready, idse_connection.failed, ticket.invoiced, ticket.included_in_global, pos.shift_closed, recurring_invoice.failed, quote.viewed, quote.accepted, quote.changes_requested, quote.rejected, quote.withdrawn, sales_order.confirmed, sales_order.customer_confirmed, sales_order.delivered, sales_order.paid, sales_order.canceled, purchase_order.created, purchase_order.approved, purchase_order.rejected, purchase_order.sent, purchase_order.partially_received, purchase_order.received, purchase_order.paid, purchase_order.closed, purchase_order.canceled, supplier_invoice.received, supplier_invoice.approved, supplier_invoice.rejected, supplier_invoice.scheduled, supplier_invoice.paid, portal_supplier.approved, payout.approved, payout.paid, payout.partially_paid, payout.failed, payout.canceled, payout_transfer.succeeded, payout_transfer.failed, payout_transfer.returned, issuer.ready, issuer.certificate_deleted, balance.low, usage.high, test_clock.ready o rule.matched."""
     api_version: str
     """Versión de la API con que se armó el objeto."""
     livemode: bool
@@ -20768,7 +24256,7 @@ class SupplierInvoicePaidEvent(TypedDict):
     object: Literal["event"]
     """Qué tipo de objeto es («invoice», «customer»…)."""
     type: Literal["supplier_invoice.paid"]
-    """Qué pasó: invoice.stamped, invoice.failed, invoice.canceled, invoice.cancellation_pending, invoice.cancellation_rejected, invoice.cancellation_failed, invoice.paid, invoice.partially_paid, retention.stamped, retention.failed, retention.canceled, invoice_batch.completed, payroll_batch.completed, retention_batch.completed, customer.created, customer.updated, customer.deleted, product.created, product.updated, product.deleted, customer_data_request.completed, sat_download.completed, sat_download.failed, sat_declaration.created, sat_declaration.updated, sat_refresh.completed, sat_refresh.failed, idse_lote.processed, idse_submission.failed, idse_emision.ready, idse_connection.failed, ticket.invoiced, ticket.included_in_global, pos.shift_closed, recurring_invoice.failed, quote.viewed, quote.accepted, quote.changes_requested, quote.rejected, quote.withdrawn, sales_order.confirmed, sales_order.customer_confirmed, sales_order.delivered, sales_order.paid, sales_order.canceled, purchase_order.created, purchase_order.approved, purchase_order.rejected, purchase_order.sent, purchase_order.partially_received, purchase_order.received, purchase_order.paid, purchase_order.closed, purchase_order.canceled, supplier_invoice.received, supplier_invoice.approved, supplier_invoice.rejected, supplier_invoice.scheduled, supplier_invoice.paid, portal_supplier.approved, payout.approved, payout.paid, payout.partially_paid, payout.failed, payout.canceled, payout_transfer.succeeded, payout_transfer.failed, payout_transfer.returned, issuer.ready, balance.low, usage.high, test_clock.ready o rule.matched."""
+    """Qué pasó: invoice.stamped, invoice.failed, invoice.canceled, invoice.cancellation_pending, invoice.cancellation_rejected, invoice.cancellation_failed, invoice.paid, invoice.partially_paid, retention.stamped, retention.failed, retention.canceled, invoice_batch.completed, payroll_batch.completed, retention_batch.completed, customer.created, customer.updated, customer.deleted, product.created, product.updated, product.deleted, customer_data_request.completed, sat_download.completed, sat_download.failed, sat_declaration.created, sat_declaration.updated, sat_refresh.completed, sat_refresh.failed, idse_lote.processed, idse_submission.failed, idse_emision.ready, idse_connection.failed, ticket.invoiced, ticket.included_in_global, pos.shift_closed, recurring_invoice.failed, quote.viewed, quote.accepted, quote.changes_requested, quote.rejected, quote.withdrawn, sales_order.confirmed, sales_order.customer_confirmed, sales_order.delivered, sales_order.paid, sales_order.canceled, purchase_order.created, purchase_order.approved, purchase_order.rejected, purchase_order.sent, purchase_order.partially_received, purchase_order.received, purchase_order.paid, purchase_order.closed, purchase_order.canceled, supplier_invoice.received, supplier_invoice.approved, supplier_invoice.rejected, supplier_invoice.scheduled, supplier_invoice.paid, portal_supplier.approved, payout.approved, payout.paid, payout.partially_paid, payout.failed, payout.canceled, payout_transfer.succeeded, payout_transfer.failed, payout_transfer.returned, issuer.ready, issuer.certificate_deleted, balance.low, usage.high, test_clock.ready o rule.matched."""
     api_version: str
     """Versión de la API con que se armó el objeto."""
     livemode: bool
@@ -20785,7 +24273,7 @@ class PortalSupplierApprovedEvent(TypedDict):
     object: Literal["event"]
     """Qué tipo de objeto es («invoice», «customer»…)."""
     type: Literal["portal_supplier.approved"]
-    """Qué pasó: invoice.stamped, invoice.failed, invoice.canceled, invoice.cancellation_pending, invoice.cancellation_rejected, invoice.cancellation_failed, invoice.paid, invoice.partially_paid, retention.stamped, retention.failed, retention.canceled, invoice_batch.completed, payroll_batch.completed, retention_batch.completed, customer.created, customer.updated, customer.deleted, product.created, product.updated, product.deleted, customer_data_request.completed, sat_download.completed, sat_download.failed, sat_declaration.created, sat_declaration.updated, sat_refresh.completed, sat_refresh.failed, idse_lote.processed, idse_submission.failed, idse_emision.ready, idse_connection.failed, ticket.invoiced, ticket.included_in_global, pos.shift_closed, recurring_invoice.failed, quote.viewed, quote.accepted, quote.changes_requested, quote.rejected, quote.withdrawn, sales_order.confirmed, sales_order.customer_confirmed, sales_order.delivered, sales_order.paid, sales_order.canceled, purchase_order.created, purchase_order.approved, purchase_order.rejected, purchase_order.sent, purchase_order.partially_received, purchase_order.received, purchase_order.paid, purchase_order.closed, purchase_order.canceled, supplier_invoice.received, supplier_invoice.approved, supplier_invoice.rejected, supplier_invoice.scheduled, supplier_invoice.paid, portal_supplier.approved, payout.approved, payout.paid, payout.partially_paid, payout.failed, payout.canceled, payout_transfer.succeeded, payout_transfer.failed, payout_transfer.returned, issuer.ready, balance.low, usage.high, test_clock.ready o rule.matched."""
+    """Qué pasó: invoice.stamped, invoice.failed, invoice.canceled, invoice.cancellation_pending, invoice.cancellation_rejected, invoice.cancellation_failed, invoice.paid, invoice.partially_paid, retention.stamped, retention.failed, retention.canceled, invoice_batch.completed, payroll_batch.completed, retention_batch.completed, customer.created, customer.updated, customer.deleted, product.created, product.updated, product.deleted, customer_data_request.completed, sat_download.completed, sat_download.failed, sat_declaration.created, sat_declaration.updated, sat_refresh.completed, sat_refresh.failed, idse_lote.processed, idse_submission.failed, idse_emision.ready, idse_connection.failed, ticket.invoiced, ticket.included_in_global, pos.shift_closed, recurring_invoice.failed, quote.viewed, quote.accepted, quote.changes_requested, quote.rejected, quote.withdrawn, sales_order.confirmed, sales_order.customer_confirmed, sales_order.delivered, sales_order.paid, sales_order.canceled, purchase_order.created, purchase_order.approved, purchase_order.rejected, purchase_order.sent, purchase_order.partially_received, purchase_order.received, purchase_order.paid, purchase_order.closed, purchase_order.canceled, supplier_invoice.received, supplier_invoice.approved, supplier_invoice.rejected, supplier_invoice.scheduled, supplier_invoice.paid, portal_supplier.approved, payout.approved, payout.paid, payout.partially_paid, payout.failed, payout.canceled, payout_transfer.succeeded, payout_transfer.failed, payout_transfer.returned, issuer.ready, issuer.certificate_deleted, balance.low, usage.high, test_clock.ready o rule.matched."""
     api_version: str
     """Versión de la API con que se armó el objeto."""
     livemode: bool
@@ -20802,7 +24290,7 @@ class PayoutApprovedEvent(TypedDict):
     object: Literal["event"]
     """Qué tipo de objeto es («invoice», «customer»…)."""
     type: Literal["payout.approved"]
-    """Qué pasó: invoice.stamped, invoice.failed, invoice.canceled, invoice.cancellation_pending, invoice.cancellation_rejected, invoice.cancellation_failed, invoice.paid, invoice.partially_paid, retention.stamped, retention.failed, retention.canceled, invoice_batch.completed, payroll_batch.completed, retention_batch.completed, customer.created, customer.updated, customer.deleted, product.created, product.updated, product.deleted, customer_data_request.completed, sat_download.completed, sat_download.failed, sat_declaration.created, sat_declaration.updated, sat_refresh.completed, sat_refresh.failed, idse_lote.processed, idse_submission.failed, idse_emision.ready, idse_connection.failed, ticket.invoiced, ticket.included_in_global, pos.shift_closed, recurring_invoice.failed, quote.viewed, quote.accepted, quote.changes_requested, quote.rejected, quote.withdrawn, sales_order.confirmed, sales_order.customer_confirmed, sales_order.delivered, sales_order.paid, sales_order.canceled, purchase_order.created, purchase_order.approved, purchase_order.rejected, purchase_order.sent, purchase_order.partially_received, purchase_order.received, purchase_order.paid, purchase_order.closed, purchase_order.canceled, supplier_invoice.received, supplier_invoice.approved, supplier_invoice.rejected, supplier_invoice.scheduled, supplier_invoice.paid, portal_supplier.approved, payout.approved, payout.paid, payout.partially_paid, payout.failed, payout.canceled, payout_transfer.succeeded, payout_transfer.failed, payout_transfer.returned, issuer.ready, balance.low, usage.high, test_clock.ready o rule.matched."""
+    """Qué pasó: invoice.stamped, invoice.failed, invoice.canceled, invoice.cancellation_pending, invoice.cancellation_rejected, invoice.cancellation_failed, invoice.paid, invoice.partially_paid, retention.stamped, retention.failed, retention.canceled, invoice_batch.completed, payroll_batch.completed, retention_batch.completed, customer.created, customer.updated, customer.deleted, product.created, product.updated, product.deleted, customer_data_request.completed, sat_download.completed, sat_download.failed, sat_declaration.created, sat_declaration.updated, sat_refresh.completed, sat_refresh.failed, idse_lote.processed, idse_submission.failed, idse_emision.ready, idse_connection.failed, ticket.invoiced, ticket.included_in_global, pos.shift_closed, recurring_invoice.failed, quote.viewed, quote.accepted, quote.changes_requested, quote.rejected, quote.withdrawn, sales_order.confirmed, sales_order.customer_confirmed, sales_order.delivered, sales_order.paid, sales_order.canceled, purchase_order.created, purchase_order.approved, purchase_order.rejected, purchase_order.sent, purchase_order.partially_received, purchase_order.received, purchase_order.paid, purchase_order.closed, purchase_order.canceled, supplier_invoice.received, supplier_invoice.approved, supplier_invoice.rejected, supplier_invoice.scheduled, supplier_invoice.paid, portal_supplier.approved, payout.approved, payout.paid, payout.partially_paid, payout.failed, payout.canceled, payout_transfer.succeeded, payout_transfer.failed, payout_transfer.returned, issuer.ready, issuer.certificate_deleted, balance.low, usage.high, test_clock.ready o rule.matched."""
     api_version: str
     """Versión de la API con que se armó el objeto."""
     livemode: bool
@@ -20819,7 +24307,7 @@ class PayoutPaidEvent(TypedDict):
     object: Literal["event"]
     """Qué tipo de objeto es («invoice», «customer»…)."""
     type: Literal["payout.paid"]
-    """Qué pasó: invoice.stamped, invoice.failed, invoice.canceled, invoice.cancellation_pending, invoice.cancellation_rejected, invoice.cancellation_failed, invoice.paid, invoice.partially_paid, retention.stamped, retention.failed, retention.canceled, invoice_batch.completed, payroll_batch.completed, retention_batch.completed, customer.created, customer.updated, customer.deleted, product.created, product.updated, product.deleted, customer_data_request.completed, sat_download.completed, sat_download.failed, sat_declaration.created, sat_declaration.updated, sat_refresh.completed, sat_refresh.failed, idse_lote.processed, idse_submission.failed, idse_emision.ready, idse_connection.failed, ticket.invoiced, ticket.included_in_global, pos.shift_closed, recurring_invoice.failed, quote.viewed, quote.accepted, quote.changes_requested, quote.rejected, quote.withdrawn, sales_order.confirmed, sales_order.customer_confirmed, sales_order.delivered, sales_order.paid, sales_order.canceled, purchase_order.created, purchase_order.approved, purchase_order.rejected, purchase_order.sent, purchase_order.partially_received, purchase_order.received, purchase_order.paid, purchase_order.closed, purchase_order.canceled, supplier_invoice.received, supplier_invoice.approved, supplier_invoice.rejected, supplier_invoice.scheduled, supplier_invoice.paid, portal_supplier.approved, payout.approved, payout.paid, payout.partially_paid, payout.failed, payout.canceled, payout_transfer.succeeded, payout_transfer.failed, payout_transfer.returned, issuer.ready, balance.low, usage.high, test_clock.ready o rule.matched."""
+    """Qué pasó: invoice.stamped, invoice.failed, invoice.canceled, invoice.cancellation_pending, invoice.cancellation_rejected, invoice.cancellation_failed, invoice.paid, invoice.partially_paid, retention.stamped, retention.failed, retention.canceled, invoice_batch.completed, payroll_batch.completed, retention_batch.completed, customer.created, customer.updated, customer.deleted, product.created, product.updated, product.deleted, customer_data_request.completed, sat_download.completed, sat_download.failed, sat_declaration.created, sat_declaration.updated, sat_refresh.completed, sat_refresh.failed, idse_lote.processed, idse_submission.failed, idse_emision.ready, idse_connection.failed, ticket.invoiced, ticket.included_in_global, pos.shift_closed, recurring_invoice.failed, quote.viewed, quote.accepted, quote.changes_requested, quote.rejected, quote.withdrawn, sales_order.confirmed, sales_order.customer_confirmed, sales_order.delivered, sales_order.paid, sales_order.canceled, purchase_order.created, purchase_order.approved, purchase_order.rejected, purchase_order.sent, purchase_order.partially_received, purchase_order.received, purchase_order.paid, purchase_order.closed, purchase_order.canceled, supplier_invoice.received, supplier_invoice.approved, supplier_invoice.rejected, supplier_invoice.scheduled, supplier_invoice.paid, portal_supplier.approved, payout.approved, payout.paid, payout.partially_paid, payout.failed, payout.canceled, payout_transfer.succeeded, payout_transfer.failed, payout_transfer.returned, issuer.ready, issuer.certificate_deleted, balance.low, usage.high, test_clock.ready o rule.matched."""
     api_version: str
     """Versión de la API con que se armó el objeto."""
     livemode: bool
@@ -20836,7 +24324,7 @@ class PayoutPartiallyPaidEvent(TypedDict):
     object: Literal["event"]
     """Qué tipo de objeto es («invoice», «customer»…)."""
     type: Literal["payout.partially_paid"]
-    """Qué pasó: invoice.stamped, invoice.failed, invoice.canceled, invoice.cancellation_pending, invoice.cancellation_rejected, invoice.cancellation_failed, invoice.paid, invoice.partially_paid, retention.stamped, retention.failed, retention.canceled, invoice_batch.completed, payroll_batch.completed, retention_batch.completed, customer.created, customer.updated, customer.deleted, product.created, product.updated, product.deleted, customer_data_request.completed, sat_download.completed, sat_download.failed, sat_declaration.created, sat_declaration.updated, sat_refresh.completed, sat_refresh.failed, idse_lote.processed, idse_submission.failed, idse_emision.ready, idse_connection.failed, ticket.invoiced, ticket.included_in_global, pos.shift_closed, recurring_invoice.failed, quote.viewed, quote.accepted, quote.changes_requested, quote.rejected, quote.withdrawn, sales_order.confirmed, sales_order.customer_confirmed, sales_order.delivered, sales_order.paid, sales_order.canceled, purchase_order.created, purchase_order.approved, purchase_order.rejected, purchase_order.sent, purchase_order.partially_received, purchase_order.received, purchase_order.paid, purchase_order.closed, purchase_order.canceled, supplier_invoice.received, supplier_invoice.approved, supplier_invoice.rejected, supplier_invoice.scheduled, supplier_invoice.paid, portal_supplier.approved, payout.approved, payout.paid, payout.partially_paid, payout.failed, payout.canceled, payout_transfer.succeeded, payout_transfer.failed, payout_transfer.returned, issuer.ready, balance.low, usage.high, test_clock.ready o rule.matched."""
+    """Qué pasó: invoice.stamped, invoice.failed, invoice.canceled, invoice.cancellation_pending, invoice.cancellation_rejected, invoice.cancellation_failed, invoice.paid, invoice.partially_paid, retention.stamped, retention.failed, retention.canceled, invoice_batch.completed, payroll_batch.completed, retention_batch.completed, customer.created, customer.updated, customer.deleted, product.created, product.updated, product.deleted, customer_data_request.completed, sat_download.completed, sat_download.failed, sat_declaration.created, sat_declaration.updated, sat_refresh.completed, sat_refresh.failed, idse_lote.processed, idse_submission.failed, idse_emision.ready, idse_connection.failed, ticket.invoiced, ticket.included_in_global, pos.shift_closed, recurring_invoice.failed, quote.viewed, quote.accepted, quote.changes_requested, quote.rejected, quote.withdrawn, sales_order.confirmed, sales_order.customer_confirmed, sales_order.delivered, sales_order.paid, sales_order.canceled, purchase_order.created, purchase_order.approved, purchase_order.rejected, purchase_order.sent, purchase_order.partially_received, purchase_order.received, purchase_order.paid, purchase_order.closed, purchase_order.canceled, supplier_invoice.received, supplier_invoice.approved, supplier_invoice.rejected, supplier_invoice.scheduled, supplier_invoice.paid, portal_supplier.approved, payout.approved, payout.paid, payout.partially_paid, payout.failed, payout.canceled, payout_transfer.succeeded, payout_transfer.failed, payout_transfer.returned, issuer.ready, issuer.certificate_deleted, balance.low, usage.high, test_clock.ready o rule.matched."""
     api_version: str
     """Versión de la API con que se armó el objeto."""
     livemode: bool
@@ -20853,7 +24341,7 @@ class PayoutFailedEvent(TypedDict):
     object: Literal["event"]
     """Qué tipo de objeto es («invoice», «customer»…)."""
     type: Literal["payout.failed"]
-    """Qué pasó: invoice.stamped, invoice.failed, invoice.canceled, invoice.cancellation_pending, invoice.cancellation_rejected, invoice.cancellation_failed, invoice.paid, invoice.partially_paid, retention.stamped, retention.failed, retention.canceled, invoice_batch.completed, payroll_batch.completed, retention_batch.completed, customer.created, customer.updated, customer.deleted, product.created, product.updated, product.deleted, customer_data_request.completed, sat_download.completed, sat_download.failed, sat_declaration.created, sat_declaration.updated, sat_refresh.completed, sat_refresh.failed, idse_lote.processed, idse_submission.failed, idse_emision.ready, idse_connection.failed, ticket.invoiced, ticket.included_in_global, pos.shift_closed, recurring_invoice.failed, quote.viewed, quote.accepted, quote.changes_requested, quote.rejected, quote.withdrawn, sales_order.confirmed, sales_order.customer_confirmed, sales_order.delivered, sales_order.paid, sales_order.canceled, purchase_order.created, purchase_order.approved, purchase_order.rejected, purchase_order.sent, purchase_order.partially_received, purchase_order.received, purchase_order.paid, purchase_order.closed, purchase_order.canceled, supplier_invoice.received, supplier_invoice.approved, supplier_invoice.rejected, supplier_invoice.scheduled, supplier_invoice.paid, portal_supplier.approved, payout.approved, payout.paid, payout.partially_paid, payout.failed, payout.canceled, payout_transfer.succeeded, payout_transfer.failed, payout_transfer.returned, issuer.ready, balance.low, usage.high, test_clock.ready o rule.matched."""
+    """Qué pasó: invoice.stamped, invoice.failed, invoice.canceled, invoice.cancellation_pending, invoice.cancellation_rejected, invoice.cancellation_failed, invoice.paid, invoice.partially_paid, retention.stamped, retention.failed, retention.canceled, invoice_batch.completed, payroll_batch.completed, retention_batch.completed, customer.created, customer.updated, customer.deleted, product.created, product.updated, product.deleted, customer_data_request.completed, sat_download.completed, sat_download.failed, sat_declaration.created, sat_declaration.updated, sat_refresh.completed, sat_refresh.failed, idse_lote.processed, idse_submission.failed, idse_emision.ready, idse_connection.failed, ticket.invoiced, ticket.included_in_global, pos.shift_closed, recurring_invoice.failed, quote.viewed, quote.accepted, quote.changes_requested, quote.rejected, quote.withdrawn, sales_order.confirmed, sales_order.customer_confirmed, sales_order.delivered, sales_order.paid, sales_order.canceled, purchase_order.created, purchase_order.approved, purchase_order.rejected, purchase_order.sent, purchase_order.partially_received, purchase_order.received, purchase_order.paid, purchase_order.closed, purchase_order.canceled, supplier_invoice.received, supplier_invoice.approved, supplier_invoice.rejected, supplier_invoice.scheduled, supplier_invoice.paid, portal_supplier.approved, payout.approved, payout.paid, payout.partially_paid, payout.failed, payout.canceled, payout_transfer.succeeded, payout_transfer.failed, payout_transfer.returned, issuer.ready, issuer.certificate_deleted, balance.low, usage.high, test_clock.ready o rule.matched."""
     api_version: str
     """Versión de la API con que se armó el objeto."""
     livemode: bool
@@ -20870,7 +24358,7 @@ class PayoutCanceledEvent(TypedDict):
     object: Literal["event"]
     """Qué tipo de objeto es («invoice», «customer»…)."""
     type: Literal["payout.canceled"]
-    """Qué pasó: invoice.stamped, invoice.failed, invoice.canceled, invoice.cancellation_pending, invoice.cancellation_rejected, invoice.cancellation_failed, invoice.paid, invoice.partially_paid, retention.stamped, retention.failed, retention.canceled, invoice_batch.completed, payroll_batch.completed, retention_batch.completed, customer.created, customer.updated, customer.deleted, product.created, product.updated, product.deleted, customer_data_request.completed, sat_download.completed, sat_download.failed, sat_declaration.created, sat_declaration.updated, sat_refresh.completed, sat_refresh.failed, idse_lote.processed, idse_submission.failed, idse_emision.ready, idse_connection.failed, ticket.invoiced, ticket.included_in_global, pos.shift_closed, recurring_invoice.failed, quote.viewed, quote.accepted, quote.changes_requested, quote.rejected, quote.withdrawn, sales_order.confirmed, sales_order.customer_confirmed, sales_order.delivered, sales_order.paid, sales_order.canceled, purchase_order.created, purchase_order.approved, purchase_order.rejected, purchase_order.sent, purchase_order.partially_received, purchase_order.received, purchase_order.paid, purchase_order.closed, purchase_order.canceled, supplier_invoice.received, supplier_invoice.approved, supplier_invoice.rejected, supplier_invoice.scheduled, supplier_invoice.paid, portal_supplier.approved, payout.approved, payout.paid, payout.partially_paid, payout.failed, payout.canceled, payout_transfer.succeeded, payout_transfer.failed, payout_transfer.returned, issuer.ready, balance.low, usage.high, test_clock.ready o rule.matched."""
+    """Qué pasó: invoice.stamped, invoice.failed, invoice.canceled, invoice.cancellation_pending, invoice.cancellation_rejected, invoice.cancellation_failed, invoice.paid, invoice.partially_paid, retention.stamped, retention.failed, retention.canceled, invoice_batch.completed, payroll_batch.completed, retention_batch.completed, customer.created, customer.updated, customer.deleted, product.created, product.updated, product.deleted, customer_data_request.completed, sat_download.completed, sat_download.failed, sat_declaration.created, sat_declaration.updated, sat_refresh.completed, sat_refresh.failed, idse_lote.processed, idse_submission.failed, idse_emision.ready, idse_connection.failed, ticket.invoiced, ticket.included_in_global, pos.shift_closed, recurring_invoice.failed, quote.viewed, quote.accepted, quote.changes_requested, quote.rejected, quote.withdrawn, sales_order.confirmed, sales_order.customer_confirmed, sales_order.delivered, sales_order.paid, sales_order.canceled, purchase_order.created, purchase_order.approved, purchase_order.rejected, purchase_order.sent, purchase_order.partially_received, purchase_order.received, purchase_order.paid, purchase_order.closed, purchase_order.canceled, supplier_invoice.received, supplier_invoice.approved, supplier_invoice.rejected, supplier_invoice.scheduled, supplier_invoice.paid, portal_supplier.approved, payout.approved, payout.paid, payout.partially_paid, payout.failed, payout.canceled, payout_transfer.succeeded, payout_transfer.failed, payout_transfer.returned, issuer.ready, issuer.certificate_deleted, balance.low, usage.high, test_clock.ready o rule.matched."""
     api_version: str
     """Versión de la API con que se armó el objeto."""
     livemode: bool
@@ -20887,7 +24375,7 @@ class PayoutTransferSucceededEvent(TypedDict):
     object: Literal["event"]
     """Qué tipo de objeto es («invoice», «customer»…)."""
     type: Literal["payout_transfer.succeeded"]
-    """Qué pasó: invoice.stamped, invoice.failed, invoice.canceled, invoice.cancellation_pending, invoice.cancellation_rejected, invoice.cancellation_failed, invoice.paid, invoice.partially_paid, retention.stamped, retention.failed, retention.canceled, invoice_batch.completed, payroll_batch.completed, retention_batch.completed, customer.created, customer.updated, customer.deleted, product.created, product.updated, product.deleted, customer_data_request.completed, sat_download.completed, sat_download.failed, sat_declaration.created, sat_declaration.updated, sat_refresh.completed, sat_refresh.failed, idse_lote.processed, idse_submission.failed, idse_emision.ready, idse_connection.failed, ticket.invoiced, ticket.included_in_global, pos.shift_closed, recurring_invoice.failed, quote.viewed, quote.accepted, quote.changes_requested, quote.rejected, quote.withdrawn, sales_order.confirmed, sales_order.customer_confirmed, sales_order.delivered, sales_order.paid, sales_order.canceled, purchase_order.created, purchase_order.approved, purchase_order.rejected, purchase_order.sent, purchase_order.partially_received, purchase_order.received, purchase_order.paid, purchase_order.closed, purchase_order.canceled, supplier_invoice.received, supplier_invoice.approved, supplier_invoice.rejected, supplier_invoice.scheduled, supplier_invoice.paid, portal_supplier.approved, payout.approved, payout.paid, payout.partially_paid, payout.failed, payout.canceled, payout_transfer.succeeded, payout_transfer.failed, payout_transfer.returned, issuer.ready, balance.low, usage.high, test_clock.ready o rule.matched."""
+    """Qué pasó: invoice.stamped, invoice.failed, invoice.canceled, invoice.cancellation_pending, invoice.cancellation_rejected, invoice.cancellation_failed, invoice.paid, invoice.partially_paid, retention.stamped, retention.failed, retention.canceled, invoice_batch.completed, payroll_batch.completed, retention_batch.completed, customer.created, customer.updated, customer.deleted, product.created, product.updated, product.deleted, customer_data_request.completed, sat_download.completed, sat_download.failed, sat_declaration.created, sat_declaration.updated, sat_refresh.completed, sat_refresh.failed, idse_lote.processed, idse_submission.failed, idse_emision.ready, idse_connection.failed, ticket.invoiced, ticket.included_in_global, pos.shift_closed, recurring_invoice.failed, quote.viewed, quote.accepted, quote.changes_requested, quote.rejected, quote.withdrawn, sales_order.confirmed, sales_order.customer_confirmed, sales_order.delivered, sales_order.paid, sales_order.canceled, purchase_order.created, purchase_order.approved, purchase_order.rejected, purchase_order.sent, purchase_order.partially_received, purchase_order.received, purchase_order.paid, purchase_order.closed, purchase_order.canceled, supplier_invoice.received, supplier_invoice.approved, supplier_invoice.rejected, supplier_invoice.scheduled, supplier_invoice.paid, portal_supplier.approved, payout.approved, payout.paid, payout.partially_paid, payout.failed, payout.canceled, payout_transfer.succeeded, payout_transfer.failed, payout_transfer.returned, issuer.ready, issuer.certificate_deleted, balance.low, usage.high, test_clock.ready o rule.matched."""
     api_version: str
     """Versión de la API con que se armó el objeto."""
     livemode: bool
@@ -20904,7 +24392,7 @@ class PayoutTransferFailedEvent(TypedDict):
     object: Literal["event"]
     """Qué tipo de objeto es («invoice», «customer»…)."""
     type: Literal["payout_transfer.failed"]
-    """Qué pasó: invoice.stamped, invoice.failed, invoice.canceled, invoice.cancellation_pending, invoice.cancellation_rejected, invoice.cancellation_failed, invoice.paid, invoice.partially_paid, retention.stamped, retention.failed, retention.canceled, invoice_batch.completed, payroll_batch.completed, retention_batch.completed, customer.created, customer.updated, customer.deleted, product.created, product.updated, product.deleted, customer_data_request.completed, sat_download.completed, sat_download.failed, sat_declaration.created, sat_declaration.updated, sat_refresh.completed, sat_refresh.failed, idse_lote.processed, idse_submission.failed, idse_emision.ready, idse_connection.failed, ticket.invoiced, ticket.included_in_global, pos.shift_closed, recurring_invoice.failed, quote.viewed, quote.accepted, quote.changes_requested, quote.rejected, quote.withdrawn, sales_order.confirmed, sales_order.customer_confirmed, sales_order.delivered, sales_order.paid, sales_order.canceled, purchase_order.created, purchase_order.approved, purchase_order.rejected, purchase_order.sent, purchase_order.partially_received, purchase_order.received, purchase_order.paid, purchase_order.closed, purchase_order.canceled, supplier_invoice.received, supplier_invoice.approved, supplier_invoice.rejected, supplier_invoice.scheduled, supplier_invoice.paid, portal_supplier.approved, payout.approved, payout.paid, payout.partially_paid, payout.failed, payout.canceled, payout_transfer.succeeded, payout_transfer.failed, payout_transfer.returned, issuer.ready, balance.low, usage.high, test_clock.ready o rule.matched."""
+    """Qué pasó: invoice.stamped, invoice.failed, invoice.canceled, invoice.cancellation_pending, invoice.cancellation_rejected, invoice.cancellation_failed, invoice.paid, invoice.partially_paid, retention.stamped, retention.failed, retention.canceled, invoice_batch.completed, payroll_batch.completed, retention_batch.completed, customer.created, customer.updated, customer.deleted, product.created, product.updated, product.deleted, customer_data_request.completed, sat_download.completed, sat_download.failed, sat_declaration.created, sat_declaration.updated, sat_refresh.completed, sat_refresh.failed, idse_lote.processed, idse_submission.failed, idse_emision.ready, idse_connection.failed, ticket.invoiced, ticket.included_in_global, pos.shift_closed, recurring_invoice.failed, quote.viewed, quote.accepted, quote.changes_requested, quote.rejected, quote.withdrawn, sales_order.confirmed, sales_order.customer_confirmed, sales_order.delivered, sales_order.paid, sales_order.canceled, purchase_order.created, purchase_order.approved, purchase_order.rejected, purchase_order.sent, purchase_order.partially_received, purchase_order.received, purchase_order.paid, purchase_order.closed, purchase_order.canceled, supplier_invoice.received, supplier_invoice.approved, supplier_invoice.rejected, supplier_invoice.scheduled, supplier_invoice.paid, portal_supplier.approved, payout.approved, payout.paid, payout.partially_paid, payout.failed, payout.canceled, payout_transfer.succeeded, payout_transfer.failed, payout_transfer.returned, issuer.ready, issuer.certificate_deleted, balance.low, usage.high, test_clock.ready o rule.matched."""
     api_version: str
     """Versión de la API con que se armó el objeto."""
     livemode: bool
@@ -20921,7 +24409,7 @@ class PayoutTransferReturnedEvent(TypedDict):
     object: Literal["event"]
     """Qué tipo de objeto es («invoice», «customer»…)."""
     type: Literal["payout_transfer.returned"]
-    """Qué pasó: invoice.stamped, invoice.failed, invoice.canceled, invoice.cancellation_pending, invoice.cancellation_rejected, invoice.cancellation_failed, invoice.paid, invoice.partially_paid, retention.stamped, retention.failed, retention.canceled, invoice_batch.completed, payroll_batch.completed, retention_batch.completed, customer.created, customer.updated, customer.deleted, product.created, product.updated, product.deleted, customer_data_request.completed, sat_download.completed, sat_download.failed, sat_declaration.created, sat_declaration.updated, sat_refresh.completed, sat_refresh.failed, idse_lote.processed, idse_submission.failed, idse_emision.ready, idse_connection.failed, ticket.invoiced, ticket.included_in_global, pos.shift_closed, recurring_invoice.failed, quote.viewed, quote.accepted, quote.changes_requested, quote.rejected, quote.withdrawn, sales_order.confirmed, sales_order.customer_confirmed, sales_order.delivered, sales_order.paid, sales_order.canceled, purchase_order.created, purchase_order.approved, purchase_order.rejected, purchase_order.sent, purchase_order.partially_received, purchase_order.received, purchase_order.paid, purchase_order.closed, purchase_order.canceled, supplier_invoice.received, supplier_invoice.approved, supplier_invoice.rejected, supplier_invoice.scheduled, supplier_invoice.paid, portal_supplier.approved, payout.approved, payout.paid, payout.partially_paid, payout.failed, payout.canceled, payout_transfer.succeeded, payout_transfer.failed, payout_transfer.returned, issuer.ready, balance.low, usage.high, test_clock.ready o rule.matched."""
+    """Qué pasó: invoice.stamped, invoice.failed, invoice.canceled, invoice.cancellation_pending, invoice.cancellation_rejected, invoice.cancellation_failed, invoice.paid, invoice.partially_paid, retention.stamped, retention.failed, retention.canceled, invoice_batch.completed, payroll_batch.completed, retention_batch.completed, customer.created, customer.updated, customer.deleted, product.created, product.updated, product.deleted, customer_data_request.completed, sat_download.completed, sat_download.failed, sat_declaration.created, sat_declaration.updated, sat_refresh.completed, sat_refresh.failed, idse_lote.processed, idse_submission.failed, idse_emision.ready, idse_connection.failed, ticket.invoiced, ticket.included_in_global, pos.shift_closed, recurring_invoice.failed, quote.viewed, quote.accepted, quote.changes_requested, quote.rejected, quote.withdrawn, sales_order.confirmed, sales_order.customer_confirmed, sales_order.delivered, sales_order.paid, sales_order.canceled, purchase_order.created, purchase_order.approved, purchase_order.rejected, purchase_order.sent, purchase_order.partially_received, purchase_order.received, purchase_order.paid, purchase_order.closed, purchase_order.canceled, supplier_invoice.received, supplier_invoice.approved, supplier_invoice.rejected, supplier_invoice.scheduled, supplier_invoice.paid, portal_supplier.approved, payout.approved, payout.paid, payout.partially_paid, payout.failed, payout.canceled, payout_transfer.succeeded, payout_transfer.failed, payout_transfer.returned, issuer.ready, issuer.certificate_deleted, balance.low, usage.high, test_clock.ready o rule.matched."""
     api_version: str
     """Versión de la API con que se armó el objeto."""
     livemode: bool
@@ -20938,7 +24426,24 @@ class IssuerReadyEvent(TypedDict):
     object: Literal["event"]
     """Qué tipo de objeto es («invoice», «customer»…)."""
     type: Literal["issuer.ready"]
-    """Qué pasó: invoice.stamped, invoice.failed, invoice.canceled, invoice.cancellation_pending, invoice.cancellation_rejected, invoice.cancellation_failed, invoice.paid, invoice.partially_paid, retention.stamped, retention.failed, retention.canceled, invoice_batch.completed, payroll_batch.completed, retention_batch.completed, customer.created, customer.updated, customer.deleted, product.created, product.updated, product.deleted, customer_data_request.completed, sat_download.completed, sat_download.failed, sat_declaration.created, sat_declaration.updated, sat_refresh.completed, sat_refresh.failed, idse_lote.processed, idse_submission.failed, idse_emision.ready, idse_connection.failed, ticket.invoiced, ticket.included_in_global, pos.shift_closed, recurring_invoice.failed, quote.viewed, quote.accepted, quote.changes_requested, quote.rejected, quote.withdrawn, sales_order.confirmed, sales_order.customer_confirmed, sales_order.delivered, sales_order.paid, sales_order.canceled, purchase_order.created, purchase_order.approved, purchase_order.rejected, purchase_order.sent, purchase_order.partially_received, purchase_order.received, purchase_order.paid, purchase_order.closed, purchase_order.canceled, supplier_invoice.received, supplier_invoice.approved, supplier_invoice.rejected, supplier_invoice.scheduled, supplier_invoice.paid, portal_supplier.approved, payout.approved, payout.paid, payout.partially_paid, payout.failed, payout.canceled, payout_transfer.succeeded, payout_transfer.failed, payout_transfer.returned, issuer.ready, balance.low, usage.high, test_clock.ready o rule.matched."""
+    """Qué pasó: invoice.stamped, invoice.failed, invoice.canceled, invoice.cancellation_pending, invoice.cancellation_rejected, invoice.cancellation_failed, invoice.paid, invoice.partially_paid, retention.stamped, retention.failed, retention.canceled, invoice_batch.completed, payroll_batch.completed, retention_batch.completed, customer.created, customer.updated, customer.deleted, product.created, product.updated, product.deleted, customer_data_request.completed, sat_download.completed, sat_download.failed, sat_declaration.created, sat_declaration.updated, sat_refresh.completed, sat_refresh.failed, idse_lote.processed, idse_submission.failed, idse_emision.ready, idse_connection.failed, ticket.invoiced, ticket.included_in_global, pos.shift_closed, recurring_invoice.failed, quote.viewed, quote.accepted, quote.changes_requested, quote.rejected, quote.withdrawn, sales_order.confirmed, sales_order.customer_confirmed, sales_order.delivered, sales_order.paid, sales_order.canceled, purchase_order.created, purchase_order.approved, purchase_order.rejected, purchase_order.sent, purchase_order.partially_received, purchase_order.received, purchase_order.paid, purchase_order.closed, purchase_order.canceled, supplier_invoice.received, supplier_invoice.approved, supplier_invoice.rejected, supplier_invoice.scheduled, supplier_invoice.paid, portal_supplier.approved, payout.approved, payout.paid, payout.partially_paid, payout.failed, payout.canceled, payout_transfer.succeeded, payout_transfer.failed, payout_transfer.returned, issuer.ready, issuer.certificate_deleted, balance.low, usage.high, test_clock.ready o rule.matched."""
+    api_version: str
+    """Versión de la API con que se armó el objeto."""
+    livemode: bool
+    """true en producción (llaves fk_live_), false en pruebas (fk_test_). Lo de pruebas no vale ante el SAT."""
+    created_at: str
+    """Cuándo se creó, ISO 8601 con la hora de la Ciudad de México (-06:00)."""
+    data: IssuerEventData
+
+
+class IssuerCertificateDeletedEvent(TypedDict):
+    """Algo que pasó en su cuenta: el objeto completo como quedó. Se manda a sus webhooks firmado (Standard Webhooks)."""
+    id: str
+    """Identificador del objeto, con su prefijo (iss_, inv_, ret_, cus_, prd_, emp_, bat_, brn_, whs_, stm_, adj_, evt_, whe_)."""
+    object: Literal["event"]
+    """Qué tipo de objeto es («invoice», «customer»…)."""
+    type: Literal["issuer.certificate_deleted"]
+    """Qué pasó: invoice.stamped, invoice.failed, invoice.canceled, invoice.cancellation_pending, invoice.cancellation_rejected, invoice.cancellation_failed, invoice.paid, invoice.partially_paid, retention.stamped, retention.failed, retention.canceled, invoice_batch.completed, payroll_batch.completed, retention_batch.completed, customer.created, customer.updated, customer.deleted, product.created, product.updated, product.deleted, customer_data_request.completed, sat_download.completed, sat_download.failed, sat_declaration.created, sat_declaration.updated, sat_refresh.completed, sat_refresh.failed, idse_lote.processed, idse_submission.failed, idse_emision.ready, idse_connection.failed, ticket.invoiced, ticket.included_in_global, pos.shift_closed, recurring_invoice.failed, quote.viewed, quote.accepted, quote.changes_requested, quote.rejected, quote.withdrawn, sales_order.confirmed, sales_order.customer_confirmed, sales_order.delivered, sales_order.paid, sales_order.canceled, purchase_order.created, purchase_order.approved, purchase_order.rejected, purchase_order.sent, purchase_order.partially_received, purchase_order.received, purchase_order.paid, purchase_order.closed, purchase_order.canceled, supplier_invoice.received, supplier_invoice.approved, supplier_invoice.rejected, supplier_invoice.scheduled, supplier_invoice.paid, portal_supplier.approved, payout.approved, payout.paid, payout.partially_paid, payout.failed, payout.canceled, payout_transfer.succeeded, payout_transfer.failed, payout_transfer.returned, issuer.ready, issuer.certificate_deleted, balance.low, usage.high, test_clock.ready o rule.matched."""
     api_version: str
     """Versión de la API con que se armó el objeto."""
     livemode: bool
@@ -20955,7 +24460,7 @@ class BalanceLowEvent(TypedDict):
     object: Literal["event"]
     """Qué tipo de objeto es («invoice», «customer»…)."""
     type: Literal["balance.low"]
-    """Qué pasó: invoice.stamped, invoice.failed, invoice.canceled, invoice.cancellation_pending, invoice.cancellation_rejected, invoice.cancellation_failed, invoice.paid, invoice.partially_paid, retention.stamped, retention.failed, retention.canceled, invoice_batch.completed, payroll_batch.completed, retention_batch.completed, customer.created, customer.updated, customer.deleted, product.created, product.updated, product.deleted, customer_data_request.completed, sat_download.completed, sat_download.failed, sat_declaration.created, sat_declaration.updated, sat_refresh.completed, sat_refresh.failed, idse_lote.processed, idse_submission.failed, idse_emision.ready, idse_connection.failed, ticket.invoiced, ticket.included_in_global, pos.shift_closed, recurring_invoice.failed, quote.viewed, quote.accepted, quote.changes_requested, quote.rejected, quote.withdrawn, sales_order.confirmed, sales_order.customer_confirmed, sales_order.delivered, sales_order.paid, sales_order.canceled, purchase_order.created, purchase_order.approved, purchase_order.rejected, purchase_order.sent, purchase_order.partially_received, purchase_order.received, purchase_order.paid, purchase_order.closed, purchase_order.canceled, supplier_invoice.received, supplier_invoice.approved, supplier_invoice.rejected, supplier_invoice.scheduled, supplier_invoice.paid, portal_supplier.approved, payout.approved, payout.paid, payout.partially_paid, payout.failed, payout.canceled, payout_transfer.succeeded, payout_transfer.failed, payout_transfer.returned, issuer.ready, balance.low, usage.high, test_clock.ready o rule.matched."""
+    """Qué pasó: invoice.stamped, invoice.failed, invoice.canceled, invoice.cancellation_pending, invoice.cancellation_rejected, invoice.cancellation_failed, invoice.paid, invoice.partially_paid, retention.stamped, retention.failed, retention.canceled, invoice_batch.completed, payroll_batch.completed, retention_batch.completed, customer.created, customer.updated, customer.deleted, product.created, product.updated, product.deleted, customer_data_request.completed, sat_download.completed, sat_download.failed, sat_declaration.created, sat_declaration.updated, sat_refresh.completed, sat_refresh.failed, idse_lote.processed, idse_submission.failed, idse_emision.ready, idse_connection.failed, ticket.invoiced, ticket.included_in_global, pos.shift_closed, recurring_invoice.failed, quote.viewed, quote.accepted, quote.changes_requested, quote.rejected, quote.withdrawn, sales_order.confirmed, sales_order.customer_confirmed, sales_order.delivered, sales_order.paid, sales_order.canceled, purchase_order.created, purchase_order.approved, purchase_order.rejected, purchase_order.sent, purchase_order.partially_received, purchase_order.received, purchase_order.paid, purchase_order.closed, purchase_order.canceled, supplier_invoice.received, supplier_invoice.approved, supplier_invoice.rejected, supplier_invoice.scheduled, supplier_invoice.paid, portal_supplier.approved, payout.approved, payout.paid, payout.partially_paid, payout.failed, payout.canceled, payout_transfer.succeeded, payout_transfer.failed, payout_transfer.returned, issuer.ready, issuer.certificate_deleted, balance.low, usage.high, test_clock.ready o rule.matched."""
     api_version: str
     """Versión de la API con que se armó el objeto."""
     livemode: bool
@@ -20972,7 +24477,7 @@ class StorageHighEvent(TypedDict):
     object: Literal["event"]
     """Qué tipo de objeto es («invoice», «customer»…)."""
     type: Literal["storage.high"]
-    """Qué pasó: invoice.stamped, invoice.failed, invoice.canceled, invoice.cancellation_pending, invoice.cancellation_rejected, invoice.cancellation_failed, invoice.paid, invoice.partially_paid, retention.stamped, retention.failed, retention.canceled, invoice_batch.completed, payroll_batch.completed, retention_batch.completed, customer.created, customer.updated, customer.deleted, product.created, product.updated, product.deleted, customer_data_request.completed, sat_download.completed, sat_download.failed, sat_declaration.created, sat_declaration.updated, sat_refresh.completed, sat_refresh.failed, idse_lote.processed, idse_submission.failed, idse_emision.ready, idse_connection.failed, ticket.invoiced, ticket.included_in_global, pos.shift_closed, recurring_invoice.failed, quote.viewed, quote.accepted, quote.changes_requested, quote.rejected, quote.withdrawn, sales_order.confirmed, sales_order.customer_confirmed, sales_order.delivered, sales_order.paid, sales_order.canceled, purchase_order.created, purchase_order.approved, purchase_order.rejected, purchase_order.sent, purchase_order.partially_received, purchase_order.received, purchase_order.paid, purchase_order.closed, purchase_order.canceled, supplier_invoice.received, supplier_invoice.approved, supplier_invoice.rejected, supplier_invoice.scheduled, supplier_invoice.paid, portal_supplier.approved, payout.approved, payout.paid, payout.partially_paid, payout.failed, payout.canceled, payout_transfer.succeeded, payout_transfer.failed, payout_transfer.returned, issuer.ready, balance.low, usage.high, test_clock.ready o rule.matched."""
+    """Qué pasó: invoice.stamped, invoice.failed, invoice.canceled, invoice.cancellation_pending, invoice.cancellation_rejected, invoice.cancellation_failed, invoice.paid, invoice.partially_paid, retention.stamped, retention.failed, retention.canceled, invoice_batch.completed, payroll_batch.completed, retention_batch.completed, customer.created, customer.updated, customer.deleted, product.created, product.updated, product.deleted, customer_data_request.completed, sat_download.completed, sat_download.failed, sat_declaration.created, sat_declaration.updated, sat_refresh.completed, sat_refresh.failed, idse_lote.processed, idse_submission.failed, idse_emision.ready, idse_connection.failed, ticket.invoiced, ticket.included_in_global, pos.shift_closed, recurring_invoice.failed, quote.viewed, quote.accepted, quote.changes_requested, quote.rejected, quote.withdrawn, sales_order.confirmed, sales_order.customer_confirmed, sales_order.delivered, sales_order.paid, sales_order.canceled, purchase_order.created, purchase_order.approved, purchase_order.rejected, purchase_order.sent, purchase_order.partially_received, purchase_order.received, purchase_order.paid, purchase_order.closed, purchase_order.canceled, supplier_invoice.received, supplier_invoice.approved, supplier_invoice.rejected, supplier_invoice.scheduled, supplier_invoice.paid, portal_supplier.approved, payout.approved, payout.paid, payout.partially_paid, payout.failed, payout.canceled, payout_transfer.succeeded, payout_transfer.failed, payout_transfer.returned, issuer.ready, issuer.certificate_deleted, balance.low, usage.high, test_clock.ready o rule.matched."""
     api_version: str
     """Versión de la API con que se armó el objeto."""
     livemode: bool
@@ -20989,7 +24494,7 @@ class UsageHighEvent(TypedDict):
     object: Literal["event"]
     """Qué tipo de objeto es («invoice», «customer»…)."""
     type: Literal["usage.high"]
-    """Qué pasó: invoice.stamped, invoice.failed, invoice.canceled, invoice.cancellation_pending, invoice.cancellation_rejected, invoice.cancellation_failed, invoice.paid, invoice.partially_paid, retention.stamped, retention.failed, retention.canceled, invoice_batch.completed, payroll_batch.completed, retention_batch.completed, customer.created, customer.updated, customer.deleted, product.created, product.updated, product.deleted, customer_data_request.completed, sat_download.completed, sat_download.failed, sat_declaration.created, sat_declaration.updated, sat_refresh.completed, sat_refresh.failed, idse_lote.processed, idse_submission.failed, idse_emision.ready, idse_connection.failed, ticket.invoiced, ticket.included_in_global, pos.shift_closed, recurring_invoice.failed, quote.viewed, quote.accepted, quote.changes_requested, quote.rejected, quote.withdrawn, sales_order.confirmed, sales_order.customer_confirmed, sales_order.delivered, sales_order.paid, sales_order.canceled, purchase_order.created, purchase_order.approved, purchase_order.rejected, purchase_order.sent, purchase_order.partially_received, purchase_order.received, purchase_order.paid, purchase_order.closed, purchase_order.canceled, supplier_invoice.received, supplier_invoice.approved, supplier_invoice.rejected, supplier_invoice.scheduled, supplier_invoice.paid, portal_supplier.approved, payout.approved, payout.paid, payout.partially_paid, payout.failed, payout.canceled, payout_transfer.succeeded, payout_transfer.failed, payout_transfer.returned, issuer.ready, balance.low, usage.high, test_clock.ready o rule.matched."""
+    """Qué pasó: invoice.stamped, invoice.failed, invoice.canceled, invoice.cancellation_pending, invoice.cancellation_rejected, invoice.cancellation_failed, invoice.paid, invoice.partially_paid, retention.stamped, retention.failed, retention.canceled, invoice_batch.completed, payroll_batch.completed, retention_batch.completed, customer.created, customer.updated, customer.deleted, product.created, product.updated, product.deleted, customer_data_request.completed, sat_download.completed, sat_download.failed, sat_declaration.created, sat_declaration.updated, sat_refresh.completed, sat_refresh.failed, idse_lote.processed, idse_submission.failed, idse_emision.ready, idse_connection.failed, ticket.invoiced, ticket.included_in_global, pos.shift_closed, recurring_invoice.failed, quote.viewed, quote.accepted, quote.changes_requested, quote.rejected, quote.withdrawn, sales_order.confirmed, sales_order.customer_confirmed, sales_order.delivered, sales_order.paid, sales_order.canceled, purchase_order.created, purchase_order.approved, purchase_order.rejected, purchase_order.sent, purchase_order.partially_received, purchase_order.received, purchase_order.paid, purchase_order.closed, purchase_order.canceled, supplier_invoice.received, supplier_invoice.approved, supplier_invoice.rejected, supplier_invoice.scheduled, supplier_invoice.paid, portal_supplier.approved, payout.approved, payout.paid, payout.partially_paid, payout.failed, payout.canceled, payout_transfer.succeeded, payout_transfer.failed, payout_transfer.returned, issuer.ready, issuer.certificate_deleted, balance.low, usage.high, test_clock.ready o rule.matched."""
     api_version: str
     """Versión de la API con que se armó el objeto."""
     livemode: bool
@@ -21006,7 +24511,7 @@ class TestClockReadyEvent(TypedDict):
     object: Literal["event"]
     """Qué tipo de objeto es («invoice», «customer»…)."""
     type: Literal["test_clock.ready"]
-    """Qué pasó: invoice.stamped, invoice.failed, invoice.canceled, invoice.cancellation_pending, invoice.cancellation_rejected, invoice.cancellation_failed, invoice.paid, invoice.partially_paid, retention.stamped, retention.failed, retention.canceled, invoice_batch.completed, payroll_batch.completed, retention_batch.completed, customer.created, customer.updated, customer.deleted, product.created, product.updated, product.deleted, customer_data_request.completed, sat_download.completed, sat_download.failed, sat_declaration.created, sat_declaration.updated, sat_refresh.completed, sat_refresh.failed, idse_lote.processed, idse_submission.failed, idse_emision.ready, idse_connection.failed, ticket.invoiced, ticket.included_in_global, pos.shift_closed, recurring_invoice.failed, quote.viewed, quote.accepted, quote.changes_requested, quote.rejected, quote.withdrawn, sales_order.confirmed, sales_order.customer_confirmed, sales_order.delivered, sales_order.paid, sales_order.canceled, purchase_order.created, purchase_order.approved, purchase_order.rejected, purchase_order.sent, purchase_order.partially_received, purchase_order.received, purchase_order.paid, purchase_order.closed, purchase_order.canceled, supplier_invoice.received, supplier_invoice.approved, supplier_invoice.rejected, supplier_invoice.scheduled, supplier_invoice.paid, portal_supplier.approved, payout.approved, payout.paid, payout.partially_paid, payout.failed, payout.canceled, payout_transfer.succeeded, payout_transfer.failed, payout_transfer.returned, issuer.ready, balance.low, usage.high, test_clock.ready o rule.matched."""
+    """Qué pasó: invoice.stamped, invoice.failed, invoice.canceled, invoice.cancellation_pending, invoice.cancellation_rejected, invoice.cancellation_failed, invoice.paid, invoice.partially_paid, retention.stamped, retention.failed, retention.canceled, invoice_batch.completed, payroll_batch.completed, retention_batch.completed, customer.created, customer.updated, customer.deleted, product.created, product.updated, product.deleted, customer_data_request.completed, sat_download.completed, sat_download.failed, sat_declaration.created, sat_declaration.updated, sat_refresh.completed, sat_refresh.failed, idse_lote.processed, idse_submission.failed, idse_emision.ready, idse_connection.failed, ticket.invoiced, ticket.included_in_global, pos.shift_closed, recurring_invoice.failed, quote.viewed, quote.accepted, quote.changes_requested, quote.rejected, quote.withdrawn, sales_order.confirmed, sales_order.customer_confirmed, sales_order.delivered, sales_order.paid, sales_order.canceled, purchase_order.created, purchase_order.approved, purchase_order.rejected, purchase_order.sent, purchase_order.partially_received, purchase_order.received, purchase_order.paid, purchase_order.closed, purchase_order.canceled, supplier_invoice.received, supplier_invoice.approved, supplier_invoice.rejected, supplier_invoice.scheduled, supplier_invoice.paid, portal_supplier.approved, payout.approved, payout.paid, payout.partially_paid, payout.failed, payout.canceled, payout_transfer.succeeded, payout_transfer.failed, payout_transfer.returned, issuer.ready, issuer.certificate_deleted, balance.low, usage.high, test_clock.ready o rule.matched."""
     api_version: str
     """Versión de la API con que se armó el objeto."""
     livemode: bool
@@ -21023,7 +24528,7 @@ class RuleMatchedEvent(TypedDict):
     object: Literal["event"]
     """Qué tipo de objeto es («invoice», «customer»…)."""
     type: Literal["rule.matched"]
-    """Qué pasó: invoice.stamped, invoice.failed, invoice.canceled, invoice.cancellation_pending, invoice.cancellation_rejected, invoice.cancellation_failed, invoice.paid, invoice.partially_paid, retention.stamped, retention.failed, retention.canceled, invoice_batch.completed, payroll_batch.completed, retention_batch.completed, customer.created, customer.updated, customer.deleted, product.created, product.updated, product.deleted, customer_data_request.completed, sat_download.completed, sat_download.failed, sat_declaration.created, sat_declaration.updated, sat_refresh.completed, sat_refresh.failed, idse_lote.processed, idse_submission.failed, idse_emision.ready, idse_connection.failed, ticket.invoiced, ticket.included_in_global, pos.shift_closed, recurring_invoice.failed, quote.viewed, quote.accepted, quote.changes_requested, quote.rejected, quote.withdrawn, sales_order.confirmed, sales_order.customer_confirmed, sales_order.delivered, sales_order.paid, sales_order.canceled, purchase_order.created, purchase_order.approved, purchase_order.rejected, purchase_order.sent, purchase_order.partially_received, purchase_order.received, purchase_order.paid, purchase_order.closed, purchase_order.canceled, supplier_invoice.received, supplier_invoice.approved, supplier_invoice.rejected, supplier_invoice.scheduled, supplier_invoice.paid, portal_supplier.approved, payout.approved, payout.paid, payout.partially_paid, payout.failed, payout.canceled, payout_transfer.succeeded, payout_transfer.failed, payout_transfer.returned, issuer.ready, balance.low, usage.high, test_clock.ready o rule.matched."""
+    """Qué pasó: invoice.stamped, invoice.failed, invoice.canceled, invoice.cancellation_pending, invoice.cancellation_rejected, invoice.cancellation_failed, invoice.paid, invoice.partially_paid, retention.stamped, retention.failed, retention.canceled, invoice_batch.completed, payroll_batch.completed, retention_batch.completed, customer.created, customer.updated, customer.deleted, product.created, product.updated, product.deleted, customer_data_request.completed, sat_download.completed, sat_download.failed, sat_declaration.created, sat_declaration.updated, sat_refresh.completed, sat_refresh.failed, idse_lote.processed, idse_submission.failed, idse_emision.ready, idse_connection.failed, ticket.invoiced, ticket.included_in_global, pos.shift_closed, recurring_invoice.failed, quote.viewed, quote.accepted, quote.changes_requested, quote.rejected, quote.withdrawn, sales_order.confirmed, sales_order.customer_confirmed, sales_order.delivered, sales_order.paid, sales_order.canceled, purchase_order.created, purchase_order.approved, purchase_order.rejected, purchase_order.sent, purchase_order.partially_received, purchase_order.received, purchase_order.paid, purchase_order.closed, purchase_order.canceled, supplier_invoice.received, supplier_invoice.approved, supplier_invoice.rejected, supplier_invoice.scheduled, supplier_invoice.paid, portal_supplier.approved, payout.approved, payout.paid, payout.partially_paid, payout.failed, payout.canceled, payout_transfer.succeeded, payout_transfer.failed, payout_transfer.returned, issuer.ready, issuer.certificate_deleted, balance.low, usage.high, test_clock.ready o rule.matched."""
     api_version: str
     """Versión de la API con que se armó el objeto."""
     livemode: bool
@@ -21108,6 +24613,7 @@ Event = Union[
     PayoutTransferFailedEvent,
     PayoutTransferReturnedEvent,
     IssuerReadyEvent,
+    IssuerCertificateDeletedEvent,
     BalanceLowEvent,
     StorageHighEvent,
     UsageHighEvent,
@@ -21131,8 +24637,38 @@ class PosRegister(TypedDict):
     """Nombre visible de la caja."""
     preset: str
     """Giro preconfigurado (retail, restaurant, etc.)."""
+    branch: str | None
+    """Su sucursal (brn_…), o null en la Matriz."""
+    warehouse: str | None
+    """El almacén (whs_…) del que sale lo que vende, o null."""
     close_mode: str
     """Modo de corte (`open`, `blind_reveal`, `blind_strict`)."""
+    cashier_pin: Literal["off", "optional", "required"]
+    """Si pide NIP de cajero."""
+    payment_methods: list[str]
+    """Las formas de pago que acepta."""
+    default_opening_cash: float
+    """El fondo inicial que propone al abrir turno, en pesos."""
+    variance_tolerance: float
+    """La diferencia de corte, en pesos, que no se avisa."""
+    max_cashier_discount_pct: float
+    """El descuento máximo (%) que da un cajero sin un supervisor."""
+    tips_enabled: bool
+    """Si acepta propinas."""
+    split_payments_enabled: bool
+    """Si una venta se puede pagar con varias formas."""
+    free_items_enabled: bool
+    """Si vende conceptos libres, fuera del catálogo."""
+    line_discounts_enabled: bool
+    """Si permite descuentos por renglón."""
+    global_discounts_enabled: bool
+    """Si permite un descuento a toda la venta."""
+    credit_sales_enabled: bool
+    """Si vende fiado."""
+    layaways_enabled: bool
+    """Si hace apartados."""
+    offline_enabled: bool
+    """Si acepta ventas cobradas sin internet, con su `sold_at`."""
     kds_enabled: bool
     """Si envía comandas a la pantalla de cocina (KDS)."""
     loyalty_enabled: bool
@@ -21433,8 +24969,10 @@ class PosCashMovement(TypedDict):
 class PosSaleLinesItem(TypedDict):
     line_index: int
     """Su número de renglón: el que se manda al devolverlo."""
+    product: str | None
+    """El producto (prd_…) del catálogo, o null en un concepto libre."""
     product_id: int | None
-    """El producto del catálogo, o null en un concepto libre."""
+    """Use `product`. El número interno del producto."""
     description: str
     """Descripción."""
     product_key: str
@@ -21531,8 +25069,10 @@ class PosSale(TypedDict):
 class PosReturnItemsItem(TypedDict):
     line_index: int
     """El renglón de la venta."""
+    product: str | None
+    """El producto (prd_…) del catálogo, o null en un concepto libre."""
     product_id: int | None
-    """El producto, o null."""
+    """Use `product`. El número interno del producto."""
     description: str
     """Descripción."""
     quantity: float
@@ -21692,6 +25232,39 @@ class BankTransactionList(TypedDict):
     """La ruta de esta lista."""
 
 
+class SettlementList(TypedDict):
+    object: Literal["list"]
+    """Qué tipo de objeto es («invoice», «customer»…)."""
+    data: list[Settlement]
+    """Los objetos de esta página."""
+    has_more: bool
+    """true si hay más: pida la siguiente con starting_after igual al id del último."""
+    url: str
+    """La ruta de esta lista."""
+
+
+class SettlementOperationList(TypedDict):
+    object: Literal["list"]
+    """Qué tipo de objeto es («invoice», «customer»…)."""
+    data: list[SettlementOperation]
+    """Los objetos de esta página."""
+    has_more: bool
+    """true si hay más: pida la siguiente con starting_after igual al id del último."""
+    url: str
+    """La ruta de esta lista."""
+
+
+class SettlementConnectionList(TypedDict):
+    object: Literal["list"]
+    """Qué tipo de objeto es («invoice», «customer»…)."""
+    data: list[SettlementConnection]
+    """Los objetos de esta página."""
+    has_more: bool
+    """true si hay más: pida la siguiente con starting_after igual al id del último."""
+    url: str
+    """La ruta de esta lista."""
+
+
 class PurchaseReceiptList(TypedDict):
     object: Literal["list"]
     """Qué tipo de objeto es («invoice», «customer»…)."""
@@ -21839,6 +25412,61 @@ class RepseContractList(TypedDict):
     object: Literal["list"]
     """Qué tipo de objeto es («invoice», «customer»…)."""
     data: list[RepseContract]
+    """Los objetos de esta página."""
+    has_more: bool
+    """true si hay más: pida la siguiente con starting_after igual al id del último."""
+    url: str
+    """La ruta de esta lista."""
+
+
+class RiskCaseList(TypedDict):
+    object: Literal["list"]
+    """Qué tipo de objeto es («invoice», «customer»…)."""
+    data: list[RiskCase]
+    """Los objetos de esta página."""
+    has_more: bool
+    """true si hay más: pida la siguiente con starting_after igual al id del último."""
+    url: str
+    """La ruta de esta lista."""
+
+
+class RiskPremiumList(TypedDict):
+    object: Literal["list"]
+    """Qué tipo de objeto es («invoice», «customer»…)."""
+    data: list[RiskPremium]
+    """Los objetos de esta página."""
+    has_more: bool
+    """true si hay más: pida la siguiente con starting_after igual al id del último."""
+    url: str
+    """La ruta de esta lista."""
+
+
+class StandingJobList(TypedDict):
+    object: Literal["list"]
+    """Qué tipo de objeto es («invoice», «customer»…)."""
+    data: list[StandingJob]
+    """Los objetos de esta página."""
+    has_more: bool
+    """true si hay más: pida la siguiente con starting_after igual al id del último."""
+    url: str
+    """La ruta de esta lista."""
+
+
+class EmployeeDocumentList(TypedDict):
+    object: Literal["list"]
+    """Qué tipo de objeto es («invoice», «customer»…)."""
+    data: list[EmployeeDocument]
+    """Los objetos de esta página."""
+    has_more: bool
+    """true si hay más: pida la siguiente con starting_after igual al id del último."""
+    url: str
+    """La ruta de esta lista."""
+
+
+class EmployeeDocumentTemplateList(TypedDict):
+    object: Literal["list"]
+    """Qué tipo de objeto es («invoice», «customer»…)."""
+    data: list[EmployeeDocumentTemplate]
     """Los objetos de esta página."""
     has_more: bool
     """true si hay más: pida la siguiente con starting_after igual al id del último."""
@@ -22257,6 +25885,72 @@ class SatReviewList(TypedDict):
     object: Literal["list"]
     """Qué tipo de objeto es («invoice», «customer»…)."""
     data: list[SatReview]
+    """Los objetos de esta página."""
+    has_more: bool
+    """true si hay más: pida la siguiente con starting_after igual al id del último."""
+    url: str
+    """La ruta de esta lista."""
+
+
+class LegalPartyList(TypedDict):
+    object: Literal["list"]
+    """Qué tipo de objeto es («invoice», «customer»…)."""
+    data: list[LegalParty]
+    """Los objetos de esta página."""
+    has_more: bool
+    """true si hay más: pida la siguiente con starting_after igual al id del último."""
+    url: str
+    """La ruta de esta lista."""
+
+
+class ShareMovementList(TypedDict):
+    object: Literal["list"]
+    """Qué tipo de objeto es («invoice», «customer»…)."""
+    data: list[ShareMovement]
+    """Los objetos de esta página."""
+    has_more: bool
+    """true si hay más: pida la siguiente con starting_after igual al id del último."""
+    url: str
+    """La ruta de esta lista."""
+
+
+class OwnershipLinkList(TypedDict):
+    object: Literal["list"]
+    """Qué tipo de objeto es («invoice», «customer»…)."""
+    data: list[OwnershipLink]
+    """Los objetos de esta página."""
+    has_more: bool
+    """true si hay más: pida la siguiente con starting_after igual al id del último."""
+    url: str
+    """La ruta de esta lista."""
+
+
+class CompanyRoleList(TypedDict):
+    object: Literal["list"]
+    """Qué tipo de objeto es («invoice», «customer»…)."""
+    data: list[CompanyRole]
+    """Los objetos de esta página."""
+    has_more: bool
+    """true si hay más: pida la siguiente con starting_after igual al id del último."""
+    url: str
+    """La ruta de esta lista."""
+
+
+class CompanyMeetingList(TypedDict):
+    object: Literal["list"]
+    """Qué tipo de objeto es («invoice», «customer»…)."""
+    data: list[CompanyMeeting]
+    """Los objetos de esta página."""
+    has_more: bool
+    """true si hay más: pida la siguiente con starting_after igual al id del último."""
+    url: str
+    """La ruta de esta lista."""
+
+
+class PartnerLoanList(TypedDict):
+    object: Literal["list"]
+    """Qué tipo de objeto es («invoice», «customer»…)."""
+    data: list[PartnerLoan]
     """Los objetos de esta página."""
     has_more: bool
     """true si hay más: pida la siguiente con starting_after igual al id del último."""
@@ -22759,6 +26453,17 @@ class TicketList(TypedDict):
     """La ruta de esta lista."""
 
 
+class GlobalInvoiceList(TypedDict):
+    object: Literal["list"]
+    """Qué tipo de objeto es («invoice», «customer»…)."""
+    data: list[GlobalInvoice]
+    """Los objetos de esta página."""
+    has_more: bool
+    """true si hay más: pida la siguiente con starting_after igual al id del último."""
+    url: str
+    """La ruta de esta lista."""
+
+
 class PosRegisterList(TypedDict):
     object: Literal["list"]
     """Qué tipo de objeto es («invoice», «customer»…)."""
@@ -22840,6 +26545,28 @@ class LedgerAccountList(TypedDict):
     object: Literal["list"]
     """Qué tipo de objeto es («invoice», «customer»…)."""
     data: list[LedgerAccount]
+    """Los objetos de esta página."""
+    has_more: bool
+    """true si hay más: pida la siguiente con starting_after igual al id del último."""
+    url: str
+    """La ruta de esta lista."""
+
+
+class ForeignSupplierList(TypedDict):
+    object: Literal["list"]
+    """Qué tipo de objeto es («invoice», «customer»…)."""
+    data: list[ForeignSupplier]
+    """Los objetos de esta página."""
+    has_more: bool
+    """true si hay más: pida la siguiente con starting_after igual al id del último."""
+    url: str
+    """La ruta de esta lista."""
+
+
+class ForeignOperationList(TypedDict):
+    object: Literal["list"]
+    """Qué tipo de objeto es («invoice», «customer»…)."""
+    data: list[ForeignOperation]
     """Los objetos de esta página."""
     has_more: bool
     """true si hay más: pida la siguiente con starting_after igual al id del último."""
@@ -23255,6 +26982,8 @@ class InvoiceCreateItemsItem(TypedDict):
     """Complemento de Hidrocarburos y Petrolíferos: obligatorio en cada concepto de diésel (15101505) o gasolina (15101514, 15101515) de una factura o nota de crédito, en litros (LTR)."""
     addenda: NotRequired[dict[str, str]]
     """Addenda del receptor (Walmart, Soriana…), con sus propios campos."""
+    price_includes_tax: NotRequired[bool]
+    """unit_price y discount van con IVA incluido: el concepto suma exactamente cantidad × unit_price − discount, y Fiscalisto calcula el precio sin impuestos y el IVA que van en el CFDI. Con un product que lleva ISH, también lo incluye. No va en un concepto con IEPS."""
 
 
 class InvoiceCreateCartaPorteInternational(TypedDict):
@@ -24260,6 +27989,7 @@ InvoiceCreate = TypedDict(
         "warehouse": "NotRequired[str]",
         "customer": "NotRequired[str | InvoiceCreateCustomer]",
         "items": "list[InvoiceCreateItemsItem]",
+        "use_price_list": "NotRequired[bool]",
         "type": "NotRequired[Literal[\"I\", \"T\"]]",
         "carta_porte": "NotRequired[InvoiceCreateCartaPorte]",
         "carta_porte_exemption": "NotRequired[Literal[\"2.7.7.2.1\", \"2.7.7.2.2\", \"2.7.7.2.3\"]]",
@@ -24306,11 +28036,11 @@ InvoiceCreate = TypedDict(
 class ExternalPayrollReceiptCreatePeriod(TypedDict):
     """FechaInicialPago, FechaFinalPago y FechaPago."""
     start: str
-    """Primer día del periodo (FechaInicialPago), AAAA-MM-DD."""
+    """Primer día del periodo pagado (FechaInicialPago)."""
     end: str
-    """Último día del periodo (FechaFinalPago), AAAA-MM-DD."""
+    """Último día del periodo pagado (FechaFinalPago)."""
     payment_date: str
-    """Fecha de pago (FechaPago), AAAA-MM-DD. Por omisión el último día del periodo."""
+    """Día en que se pagó (FechaPago)."""
 
 
 class ExternalPayrollReceiptCreateEmployerSncf(TypedDict):
@@ -24322,7 +28052,7 @@ class ExternalPayrollReceiptCreateEmployerSncf(TypedDict):
 
 
 class ExternalPayrollReceiptCreateEmployer(TypedDict):
-    """El patrón (Emisor del complemento): registro patronal y CURP si es persona física."""
+    """Datos del patrón en el complemento (Emisor)."""
     registration: NotRequired[str | None]
     """Registro patronal. Sin el campo: el del emisor cuando el contrato es 01–08. null: sin registro patronal."""
     curp: NotRequired[str | None]
@@ -24335,7 +28065,7 @@ class ExternalPayrollReceiptCreateEmployer(TypedDict):
 
 class ExternalPayrollReceiptCreateEmployeeSubcontractingItem(TypedDict):
     tax_id: str
-    """RFC (Rfc), 12 caracteres una persona moral y 13 una física."""
+    """RFC de la persona a quien le prestó el servicio (RfcLabora)."""
     percentage: float
     """PorcentajeTiempo."""
 
@@ -24345,35 +28075,35 @@ class ExternalPayrollReceiptCreateEmployee(TypedDict):
     tax_id: str
     """RFC del empleado. XAXX010101000 si falleció: con su nombre y su CURP."""
     name: str
-    """Nombre."""
+    """Nombre como sale en su Constancia de Situación Fiscal."""
     zip: str
-    """Código postal del domicilio fiscal, 5 dígitos, como en la constancia de situación fiscal. El de un emisor es el lugar de expedición (LugarExpedicion) de sus comprobantes."""
+    """Código postal de su domicilio fiscal."""
     curp: str
-    """CURP, 18 caracteres."""
+    """CURP del empleado (18 caracteres)."""
     number: str
     """NumEmpleado."""
     email: NotRequired[str | None]
     """Para send_email; no va en el XML."""
     social_security_number: NotRequired[str]
-    """Número de seguridad social (NumSeguridadSocial), 11 dígitos."""
+    """Número de seguridad social del IMSS (NumSeguridadSocial)."""
     start_date: NotRequired[str]
     """FechaInicioRelLaboral."""
     seniority: NotRequired[str]
     """Antigüedad (P52W o P1Y2M3D). Sin el campo y con registro patronal: semanas desde start_date hasta el fin del periodo (días si es menos de una semana, P3D)."""
     contract_type: str
-    """Tipo de contrato (TipoContrato), c_TipoContrato. Por omisión 01, por tiempo indeterminado."""
+    """TipoContrato (c_TipoContrato): 01 tiempo indeterminado…"""
     regime_type: str
-    """Tipo de régimen (TipoRegimen): 02 sueldos y salarios."""
+    """TipoRegimen (c_TipoRegimen): 02 sueldos, 09 asimilados honorarios…"""
     unionized: NotRequired[bool]
-    """true si es sindicalizado (Sindicalizado)."""
+    """Si es trabajador sindicalizado (Sindicalizado)."""
     workday_type: NotRequired[str]
-    """Tipo de jornada (TipoJornada), c_TipoJornada. Por omisión 01, diurna."""
+    """TipoJornada (c_TipoJornada): 01 diurna…"""
     risk_class: NotRequired[str]
-    """Clase de riesgo del puesto ante el IMSS (RiesgoPuesto), 1 a 5. Por omisión 1."""
+    """RiesgoPuesto (c_RiesgoPuesto): 1 clase I a 5 clase V, 99 no aplica."""
     department: NotRequired[str]
-    """Departamento (Departamento)."""
+    """Departamento."""
     position: NotRequired[str]
-    """Puesto (Puesto)."""
+    """Puesto."""
     contribution_base_salary: NotRequired[float]
     """SalarioBaseCotApor."""
     integrated_daily_salary: NotRequired[float]
@@ -24413,7 +28143,7 @@ class ExternalPayrollReceiptCreatePerceptionsItem(TypedDict):
     key: str
     """Clave del patrón (3 a 15 caracteres)."""
     concept: str
-    """Concepto del pago (ConceptoPago), c_TipoContribuyenteSujetoRetencion."""
+    """Concepto de la percepción, como sale en el recibo."""
     taxed: float
     """ImporteGravado."""
     exempt: float
@@ -24458,9 +28188,9 @@ class ExternalPayrollReceiptCreateDeductionsItem(TypedDict):
     type: str
     """TipoDeduccion (c_TipoDeduccion): 001 IMSS, 002 ISR, 010 Infonavit…"""
     key: str
-    """El archivo .key en base64 (puede traer el prefijo data:)."""
+    """Clave del patrón (3 a 15 caracteres)."""
     concept: str
-    """Concepto de los egresos (IntegracEgresos/ConceptoS), hasta 100 caracteres."""
+    """Concepto de la deducción, como sale en el recibo."""
     amount: float
     """Pesos con hasta 2 decimales, como se timbran: Fiscalisto no los redondea."""
 
@@ -24470,7 +28200,7 @@ class ExternalPayrollReceiptCreateOtherPaymentsItemBalanceCompensation(TypedDict
     balance: float
     """Pesos con hasta 2 decimales, como se timbran: Fiscalisto no los redondea."""
     year: float
-    """Año (Ejercicio)."""
+    """Año del saldo a favor (Año)."""
     remaining: float
     """Pesos con hasta 2 decimales, como se timbran: Fiscalisto no los redondea."""
 
@@ -24479,9 +28209,9 @@ class ExternalPayrollReceiptCreateOtherPaymentsItem(TypedDict):
     type: str
     """TipoOtroPago (c_TipoOtroPago): 002 subsidio para el empleo…"""
     key: str
-    """El archivo .key en base64 (puede traer el prefijo data:)."""
+    """Clave del patrón (3 a 15 caracteres)."""
     concept: str
-    """Concepto del pago (ConceptoPago), c_TipoContribuyenteSujetoRetencion."""
+    """Concepto del otro pago, como sale en el recibo."""
     amount: float
     """Pesos con hasta 2 decimales, como se timbran: Fiscalisto no los redondea."""
     subsidy_caused: NotRequired[float]
@@ -24492,9 +28222,9 @@ class ExternalPayrollReceiptCreateOtherPaymentsItem(TypedDict):
 
 class ExternalPayrollReceiptCreateDisabilitiesItem(TypedDict):
     days: float
-    """Días pagados (NumDiasPagados). Por omisión, todos los del periodo que le tocan."""
+    """Días de la incapacidad (DiasIncapacidad)."""
     type: str
-    """Tipo de comprobante (TipoDeComprobante): I ingreso, E egreso, P pago, T traslado, N nómina."""
+    """TipoIncapacidad (c_TipoIncapacidad): 01 riesgo de trabajo, 02 enfermedad en general, 03 maternidad, 04 licencia por cuidados médicos de hijos con cáncer."""
     amount: NotRequired[float]
     """Pesos con hasta 2 decimales, como se timbran: Fiscalisto no los redondea."""
 
@@ -24552,19 +28282,19 @@ class ExternalPayrollReceiptCreate(TypedDict):
     disability_days: NotRequired[float]
     """Días de incapacidad del periodo, aunque los pague el IMSS. Solo se imprimen en el PDF; no van en el XML (el nodo Incapacidades es solo con la percepción 014 o la deducción 006: use disabilities)."""
     employer: NotRequired[ExternalPayrollReceiptCreateEmployer]
-    """El patrón (Emisor del complemento): registro patronal y CURP si es persona física."""
+    """Datos del patrón en el complemento (Emisor)."""
     employee: ExternalPayrollReceiptCreateEmployee
     """El empleado (Receptor y Nomina/Receptor) con los datos de su sistema de nómina; no usa ni cambia los empleados de Fiscalisto."""
     perceptions: NotRequired[list[ExternalPayrollReceiptCreatePerceptionsItem]]
-    """Percepciones (Percepcion): sueldo y demás, gravado y exento."""
+    """Percepciones, tal como se timbran."""
     separation: NotRequired[ExternalPayrollReceiptCreateSeparation]
     """SeparacionIndemnizacion: con las percepciones 022, 023 o 025."""
     retirement: NotRequired[ExternalPayrollReceiptCreateRetirement]
     """JubilacionPensionRetiro: con las percepciones 039 o 044."""
     deductions: NotRequired[list[ExternalPayrollReceiptCreateDeductionsItem]]
-    """Deducciones (Deduccion): ISR, cuotas IMSS y demás."""
+    """Deducciones, tal como se timbran."""
     other_payments: NotRequired[list[ExternalPayrollReceiptCreateOtherPaymentsItem]]
-    """Otros pagos (OtroPago): subsidio para el empleo."""
+    """Otros pagos (OtrosPagos), tal como se timbran."""
     disabilities: NotRequired[list[ExternalPayrollReceiptCreateDisabilitiesItem]]
     """Incapacidades: con la percepción 014 o la deducción 006."""
     totals: ExternalPayrollReceiptCreateTotals
@@ -24574,7 +28304,7 @@ class ExternalPayrollReceiptCreate(TypedDict):
     replaces: NotRequired[str]
     """El recibo vigente (inv_… o UUID) que este sustituye: relación 04 y se cancela con motivo 01."""
     send_email: NotRequired[bool]
-    """true para mandar el PDF y el XML por correo al timbrar, con el diseño de Fiscalisto. Por omisión no se envía. A un cliente con «Enviar al timbrar: Nunca» no se le envía aunque sea true: warnings lo dice y POST /v1/invoices/{id}/send sí se la manda."""
+    """true manda el recibo a employee.email al timbrarse."""
     metadata: NotRequired[dict[str, str]]
     """Sus propios datos: hasta 50 llaves de 40 caracteres con valores de texto de hasta 500. No van al CFDI; vuelven en el objeto y en los webhooks."""
 
@@ -24608,7 +28338,7 @@ ListSandboxesParams = TypedDict(
 
 class CreateTestClockParams(TypedDict):
     frozen_time: NotRequired[str]
-    """Dónde empieza el reloj; si no la manda, ahora."""
+    """Dónde empieza el reloj: la hora real o después, no el pasado. Si no la manda, ahora."""
 
 
 class AdvanceTestClockParams(TypedDict):
@@ -24624,7 +28354,7 @@ class CreateIssuerParamsEmployerRegistrationsItem(TypedDict):
     imss_guide: NotRequired[str | None]
     """Guía de 5 dígitos de su subdelegación del IMSS."""
     risk_premium: NotRequired[float | None]
-    """Prima de riesgo de trabajo de este registro (como fracción)."""
+    """Prima de riesgo de trabajo de este registro, como fracción: 0.5% es 0.005. De 0.005 a 0.15."""
     is_default: NotRequired[bool]
     """true si es el registro patronal principal del emisor."""
 
@@ -24682,7 +28412,7 @@ class UpdateIssuerParamsEmployerRegistrationsItem(TypedDict):
     imss_guide: NotRequired[str | None]
     """Guía de 5 dígitos de su subdelegación del IMSS."""
     risk_premium: NotRequired[float | None]
-    """Prima de riesgo de trabajo de este registro (como fracción)."""
+    """Prima de riesgo de trabajo de este registro, como fracción: 0.5% es 0.005. De 0.005 a 0.15."""
     is_default: NotRequired[bool]
     """true si es el registro patronal principal del emisor."""
 
@@ -24760,7 +28490,7 @@ class UpdateIssuerBankAccountsParams(TypedDict):
 class GetScheduleSettingsParams(TypedDict):
     """Los parámetros de GET /v1/schedule_settings."""
     issuer: NotRequired[str]
-    """Solo los de este emisor (iss_…). Sin él, los de todos los emisores que la llave puede usar, emisor por emisor (cada objeto dice el suyo en issuer); con más de 25, mándelo."""
+    """El emisor (iss_…). Puede omitirse si la llave o la cuenta tienen uno solo."""
 
 
 class UpdateScheduleSettingsParams(TypedDict):
@@ -24833,6 +28563,7 @@ ListInvoicesParams = TypedDict(
         "date[gt]": "NotRequired[str]",
         "date[lte]": "NotRequired[str]",
         "date[lt]": "NotRequired[str]",
+        "related_to": "NotRequired[str]",
         "cost_center": "NotRequired[str]",
         "created[gte]": "NotRequired[str]",
         "created[gt]": "NotRequired[str]",
@@ -25014,6 +28745,8 @@ class UpdateInvoiceParamsItemsItem(TypedDict):
     """Complemento de Hidrocarburos y Petrolíferos: obligatorio en cada concepto de diésel (15101505) o gasolina (15101514, 15101515) de una factura o nota de crédito, en litros (LTR)."""
     addenda: NotRequired[dict[str, str]]
     """Addenda del receptor (Walmart, Soriana…), con sus propios campos."""
+    price_includes_tax: NotRequired[bool]
+    """unit_price y discount van con IVA incluido: el concepto suma exactamente cantidad × unit_price − discount, y Fiscalisto calcula el precio sin impuestos y el IVA que van en el CFDI. Con un product que lleva ISH, también lo incluye. No va en un concepto con IEPS."""
 
 
 class UpdateInvoiceParamsCartaPorteInternational(TypedDict):
@@ -26019,6 +29752,7 @@ UpdateInvoiceParams = TypedDict(
         "warehouse": "NotRequired[str]",
         "customer": "NotRequired[str | UpdateInvoiceParamsCustomer]",
         "items": "NotRequired[list[UpdateInvoiceParamsItemsItem]]",
+        "use_price_list": "NotRequired[bool]",
         "type": "NotRequired[Literal[\"I\", \"T\"]]",
         "carta_porte": "NotRequired[UpdateInvoiceParamsCartaPorte]",
         "carta_porte_exemption": "NotRequired[Literal[\"2.7.7.2.1\", \"2.7.7.2.2\", \"2.7.7.2.3\"]]",
@@ -26321,7 +30055,7 @@ class SetInvoiceOnlinePaymentParams(TypedDict):
 class GetCashForecastParams(TypedDict):
     """Los parámetros de GET /v1/cash_forecast."""
     issuer: NotRequired[str]
-    """Solo los de este emisor (iss_…). Sin él, los de todos los emisores que la llave puede usar, emisor por emisor (cada objeto dice el suyo en issuer); con más de 25, mándelo."""
+    """El emisor (iss_…). Puede omitirse si la llave o la cuenta tienen uno solo."""
     customers_pay_days_later: NotRequired[int]
     """Escenario: sus clientes le pagan estos días después (0 a 120)."""
     pay_suppliers_days_later: NotRequired[int]
@@ -26401,15 +30135,17 @@ class AdjustCashForecastParams(TypedDict):
 
 class CreateBankTransactionsParamsTransactionsItem(TypedDict):
     date: str
-    """El día del depósito (AAAA-MM-DD)."""
+    """El día del movimiento (AAAA-MM-DD)."""
     amount: float
-    """Lo depositado, en pesos. Los retiros no se mandan."""
+    """El importe, en pesos y siempre positivo."""
+    direction: NotRequired[Literal["deposit", "withdrawal"]]
+    """deposit (por omisión) o withdrawal: un retiro, que va a los movimientos de banco de la contabilidad (GET /v1/accounting/bank_movements)."""
     description: str
     """El concepto del banco, como viene (SPEI, nombre del ordenante…)."""
     reference: NotRequired[str]
     """La referencia o clave de rastreo."""
     payer_tax_id: NotRequired[str]
-    """El RFC de quien depositó, si lo sabe (ayuda a sugerir la factura)."""
+    """El RFC de quien depositó, si lo sabe (ayuda a sugerir la factura); en un retiro, el de quien lo recibió."""
 
 
 class CreateBankTransactionsParams(TypedDict):
@@ -26418,7 +30154,7 @@ class CreateBankTransactionsParams(TypedDict):
     account: NotRequired[str]
     """La cuenta (CLABE o número; se guardan sus últimos 4 dígitos)."""
     transactions: list[CreateBankTransactionsParamsTransactionsItem]
-    """Los depósitos, hasta 1,000 por solicitud."""
+    """Los movimientos, hasta 1,000 por solicitud."""
 
 
 # Los parámetros de GET /v1/bank_transactions.
@@ -26451,6 +30187,132 @@ class ClassifyBankTransactionParams(TypedDict):
     """venta (una venta que aún no se factura), prestamo, traspaso (entre cuentas propias), devolucion o intereses (los que paga el banco; ingreso acumulable)."""
     note: NotRequired[str]
     """Una nota para su equipo (de dónde vino, por qué)."""
+
+
+class CreateSettlementParamsOperationsItem(TypedDict):
+    type: Literal["sale", "refund", "chargeback", "fee", "fee_tax", "shipping", "isr_withheld", "iva_withheld", "reserve", "adjustment", "unclassified"]
+    """sale (venta), refund (devolución), chargeback (contracargo), fee (comisión), fee_tax (IVA de la comisión), shipping (envío que cobra el origen), isr_withheld (ISR retenido), iva_withheld (IVA retenido), reserve (dinero que el origen retiene o libera), adjustment (ajuste) o unclassified."""
+    amount: float
+    """Con su signo: positivo lo que el origen le debe por esto (una venta), negativo lo que le quita (una comisión, un impuesto retenido, una devolución)."""
+    description: NotRequired[str]
+    """El concepto, como lo dice el origen."""
+    date: NotRequired[str]
+    """El día de la operación (AAAA-MM-DD). Por omisión, date. El de una venta dice el mes de sus retenciones."""
+    operation_id: NotRequired[str]
+    """El identificador de la operación en el origen. Con él, la misma operación nunca se guarda dos veces."""
+    order_id: NotRequired[str]
+    """El pedido o ticket de la venta: liga sola la factura del que ya se facturó en Fiscalisto."""
+
+
+class CreateSettlementParams(TypedDict):
+    issuer: NotRequired[str]
+    """Emisor (iss_…). Si la llave tiene un solo emisor o la cuenta tiene uno solo, puede omitirse."""
+    origin: Literal["stripe", "mercado_pago", "clip", "card_terminal", "mercado_libre", "amazon", "tiktok_shop", "uber_eats", "rappi", "didi", "other"]
+    """Quién depositó: stripe, mercado_pago, clip, card_terminal (la terminal de un banco), mercado_libre, amazon, tiktok_shop, uber_eats, rappi, didi u other."""
+    account: NotRequired[str]
+    """La afiliación, tienda o cuenta en el origen, si el emisor tiene varias."""
+    reference: str
+    """El identificador del depósito en el origen (po_… en Stripe). Con el mismo reference, origin y account se completa la misma liquidación."""
+    date: str
+    """El día en que el origen pagó (AAAA-MM-DD)."""
+    payout: float
+    """Lo que el origen depositó en el banco."""
+    currency: NotRequired[str]
+    """MXN por omisión. Solo una liquidación en pesos se liga a su depósito y se registra."""
+    opening_balance: NotRequired[float]
+    """Lo que el origen ya debía antes de estas operaciones. Por omisión 0."""
+    closing_balance: NotRequired[float]
+    """Lo que el origen se quedó debiendo después del depósito. Por omisión 0."""
+    operations: list[CreateSettlementParamsOperationsItem]
+    """Lo que explica el depósito, hasta 5,000 por solicitud. Si son más, mande las demás en otra con el mismo reference."""
+
+
+# Los parámetros de GET /v1/settlements.
+ListSettlementsParams = TypedDict(
+    "ListSettlementsParams",
+    {
+        "limit": "NotRequired[int]",
+        "starting_after": "NotRequired[str]",
+        "issuer": "NotRequired[str]",
+        "origin": "NotRequired[Literal[\"stripe\", \"mercado_pago\", \"clip\", \"card_terminal\", \"mercado_libre\", \"amazon\", \"tiktok_shop\", \"uber_eats\", \"rappi\", \"didi\", \"other\"]]",
+        "stage": "NotRequired[Literal[\"awaiting_deposit\", \"unposted\", \"posted\"]]",
+        "date[gte]": "NotRequired[str]",
+        "date[gt]": "NotRequired[str]",
+        "date[lte]": "NotRequired[str]",
+        "date[lt]": "NotRequired[str]",
+        "created[gte]": "NotRequired[str]",
+        "created[gt]": "NotRequired[str]",
+        "created[lte]": "NotRequired[str]",
+        "created[lt]": "NotRequired[str]",
+    },
+)
+
+
+class ListSettlementOperationsParams(TypedDict):
+    """Los parámetros de GET /v1/settlements/{id}/operations."""
+    limit: NotRequired[int]
+    """Cuántos por página, de 1 a 100. Por omisión 10."""
+    starting_after: NotRequired[str]
+    """El id del último de la página anterior, para la siguiente."""
+    type: NotRequired[Literal["sale", "refund", "chargeback", "fee", "fee_tax", "shipping", "isr_withheld", "iva_withheld", "reserve", "adjustment", "unclassified"]]
+    """Solo las de este tipo."""
+    without_invoice: NotRequired[bool]
+    """true para ver solo las ventas y devoluciones sin su factura."""
+
+
+class LinkSettlementDepositParams(TypedDict):
+    bank_transaction: str
+    """El depósito (btx_…): del mismo emisor, sin conciliar y por el mismo importe. suggested_deposits trae los que encajan."""
+
+
+class LinkSettlementInvoiceParams(TypedDict):
+    invoice: str
+    """La factura: el UUID de cualquiera, o inv_… de una que emitió con Fiscalisto."""
+    operation: NotRequired[str]
+    """La venta o devolución que ampara (el id de GET /v1/settlements/{id}/operations). Sin él, invoice es la factura de la comisión que le dio el origen."""
+
+
+class UnlinkSettlementInvoiceParams(TypedDict):
+    """Los parámetros de DELETE /v1/settlements/{id}/invoices/{uuid}."""
+    operation: NotRequired[str]
+    """La operación de la que se quita (su id)."""
+
+
+class PostSettlementParams(TypedDict):
+    rebuild: NotRequired[bool]
+    """true para rehacer una póliza que ya no coincide con la liquidación (status outdated)."""
+
+
+class ListSettlementConnectionsParams(TypedDict):
+    """Los parámetros de GET /v1/settlement_connections."""
+    issuer: NotRequired[str]
+    """Solo los de este emisor (iss_…). Sin él, los de todos los emisores que la llave puede usar, emisor por emisor (cada objeto dice el suyo en issuer); con más de 25, mándelo."""
+
+
+class EnableSettlementConnectionParams(TypedDict):
+    issuer: NotRequired[str]
+    """Emisor (iss_…). Si la llave tiene un solo emisor o la cuenta tiene uno solo, puede omitirse."""
+    since: str
+    """Desde qué día traer los depósitos (AAAA-MM-DD), hasta 5 años atrás. Los que ya estaban no se repiten."""
+
+
+class DisableSettlementConnectionParams(TypedDict):
+    """Los parámetros de DELETE /v1/settlement_connections/{origin}."""
+    issuer: NotRequired[str]
+    """El emisor (iss_…). Puede omitirse si la llave o la cuenta tienen uno solo."""
+
+
+class RunSettlementConnectionParams(TypedDict):
+    issuer: NotRequired[str]
+    """Emisor (iss_…). Si la llave tiene un solo emisor o la cuenta tiene uno solo, puede omitirse."""
+
+
+class GetSettlementWithholdingsParams(TypedDict):
+    """Los parámetros de GET /v1/settlement_withholdings."""
+    issuer: NotRequired[str]
+    """El emisor (iss_…). Puede omitirse si la llave o la cuenta tienen uno solo."""
+    year: int
+    """El año."""
 
 
 class CreatePurchaseReceiptParamsFieldsItem(TypedDict):
@@ -26586,6 +30448,12 @@ class CreatePaymentParams(TypedDict):
     """Tipo de cambio a pesos (TipoCambio). Obligatorio si la moneda no es MXN; use el del DOF del día anterior."""
     series: NotRequired[str]
     """Serie (Serie), hasta 25 caracteres. Cada serie lleva sus propios folios."""
+    folio: NotRequired[int | str]
+    """Folio (Folio). Fiscalisto asigna el siguiente de la serie; mande uno solo si debe ser ese."""
+    continue_sequence: NotRequired[bool]
+    """Con un folio elegido: true para que los siguientes sigan desde ese número."""
+    replaces: NotRequired[str]
+    """El complemento de pago que este sustituye (inv_… o su UUID): se timbra el corregido relacionado 04, con su parcialidad y el saldo de antes, y después se cancela el anterior con motivo 01."""
     documents: list[CreatePaymentParamsDocumentsItem]
     """Las facturas que paga (DoctoRelacionado)."""
     send_email: NotRequired[bool]
@@ -26600,19 +30468,38 @@ class CreatePaymentParams(TypedDict):
     """El depósito (btx_…) con que le pagaron: queda conciliado con este complemento, y date es su día si no manda otra."""
 
 
-class CreateCreditNoteParams(TypedDict):
-    issuer: NotRequired[str]
-    """Emisor (iss_…). Si la llave tiene un solo emisor o la cuenta tiene uno solo, puede omitirse."""
+class PreviewPaymentParamsDocumentsItem(TypedDict):
     invoice: str
     """La factura (inv_… o su UUID)."""
     amount: float
-    """Importe de la nota antes de impuestos: Fiscalisto agrega el IVA y las retenciones de la factura en la misma proporción."""
-    description: NotRequired[str]
-    """Descripción del concepto de la nota (Descripcion), como «Descuento por pronto pago»."""
+    """Lo que se paga de esa factura (ImpPagado), en la moneda de la factura."""
+    received: NotRequired[float | None]
+    """Solo si la factura es de otra moneda que el pago: lo que recibió por ella en la moneda del pago. Fiscalisto calcula la equivalencia (EquivalenciaDR)."""
+
+
+class PreviewPaymentParams(TypedDict):
+    issuer: NotRequired[str]
+    """Emisor (iss_…). Si la llave tiene un solo emisor o la cuenta tiene uno solo, puede omitirse."""
+    date: NotRequired[str]
+    """Fecha en que le pagaron (FechaPago), AAAA-MM-DD. Por omisión hoy."""
     payment_form: str
     """Forma de pago (FormaPago), clave de c_FormaPago: 01 efectivo, 03 transferencia, 04 tarjeta de crédito, 28 débito, 99 por definir… Obligatoria con PUE; con PPD es 99."""
-    relationship: NotRequired[Literal["01", "03"]]
-    """Tipo de relación (TipoRelacion) con la factura: 01 nota de crédito (por omisión) o 03 devolución de mercancía."""
+    operation_number: NotRequired[str | None]
+    """Número de operación del pago (NumOperacion), como el rastreo SPEI."""
+    currency: NotRequired[str]
+    """Moneda, clave ISO 4217 de c_Moneda (MXN, USD, EUR…). Por omisión MXN."""
+    exchange_rate: NotRequired[float | None]
+    """Tipo de cambio a pesos (TipoCambio). Obligatorio si la moneda no es MXN; use el del DOF del día anterior."""
+    series: NotRequired[str]
+    """Serie (Serie), hasta 25 caracteres. Cada serie lleva sus propios folios."""
+    folio: NotRequired[int | str]
+    """Folio (Folio). Fiscalisto asigna el siguiente de la serie; mande uno solo si debe ser ese."""
+    continue_sequence: NotRequired[bool]
+    """Con un folio elegido: true para que los siguientes sigan desde ese número."""
+    replaces: NotRequired[str]
+    """El complemento de pago que este sustituye (inv_… o su UUID): se timbra el corregido relacionado 04, con su parcialidad y el saldo de antes, y después se cancela el anterior con motivo 01."""
+    documents: list[PreviewPaymentParamsDocumentsItem]
+    """Las facturas que paga (DoctoRelacionado)."""
     send_email: NotRequired[bool]
     """true para mandar el PDF y el XML por correo al timbrar, con el diseño de Fiscalisto. Por omisión no se envía. A un cliente con «Enviar al timbrar: Nunca» no se le envía aunque sea true: warnings lo dice y POST /v1/invoices/{id}/send sí se la manda."""
     email: NotRequired[str]
@@ -26621,6 +30508,118 @@ class CreateCreditNoteParams(TypedDict):
     """Correos con copia, separados por comas."""
     metadata: NotRequired[dict[str, str]]
     """Sus propios datos: hasta 50 llaves de 40 caracteres con valores de texto de hasta 500. No van al CFDI; vuelven en el objeto y en los webhooks."""
+    bank_transaction: NotRequired[str]
+    """El depósito (btx_…) con que le pagaron: queda conciliado con este complemento, y date es su día si no manda otra."""
+
+
+class CreateCreditNoteParamsItemsItem(TypedDict):
+    item: int
+    """Qué concepto de la factura, por su lugar en `items`: 0 es el primero. GET /v1/invoices/{id}/creditable los lista con lo que le queda a cada uno."""
+    quantity: NotRequired[float]
+    """Cuántas unidades se devuelven. Sin quantity ni amount, todas las que le quedan."""
+    amount: NotRequired[float]
+    """En lugar de quantity: cuánto se descuenta de ese concepto, antes de impuestos."""
+
+
+class CreateCreditNoteParams(TypedDict):
+    issuer: NotRequired[str]
+    """Emisor (iss_…). Si la llave tiene un solo emisor o la cuenta tiene uno solo, puede omitirse."""
+    invoice: str
+    """La factura (inv_… o su UUID)."""
+    amount: NotRequired[float]
+    """Importe de la nota antes de impuestos: Fiscalisto agrega el IVA y las retenciones de la factura en la misma proporción. Mande amount, total o items, solo uno."""
+    total: NotRequired[float]
+    """En lugar de amount: el total de la nota con impuestos, lo que le devuelve al cliente. Fiscalisto calcula el importe y el IVA para que sume exactamente eso."""
+    items: NotRequired[list[CreateCreditNoteParamsItemsItem]]
+    """En lugar de amount: los conceptos de la factura que se devuelven o se descuentan, cada uno con su propio IVA, IEPS y retenciones. Las unidades devueltas llevan la clave, la unidad y el precio de la factura."""
+    description: NotRequired[str]
+    """Descripción del concepto de la nota (Descripcion), como «Descuento por pronto pago». Con items va antes de la descripción de cada concepto."""
+    payment_form: str
+    """Forma de pago (FormaPago), clave de c_FormaPago: 01 efectivo, 03 transferencia, 04 tarjeta de crédito, 28 débito, 99 por definir… Obligatoria con PUE; con PPD es 99."""
+    relationship: NotRequired[Literal["01", "03"]]
+    """Tipo de relación (TipoRelacion) con la factura: 01 nota de crédito (por omisión) o 03 devolución de mercancía."""
+    series: NotRequired[str]
+    """Serie (Serie), hasta 25 caracteres. Cada serie lleva sus propios folios."""
+    folio: NotRequired[int | str]
+    """Folio (Folio). Fiscalisto asigna el siguiente de la serie; mande uno solo si debe ser ese."""
+    continue_sequence: NotRequired[bool]
+    """Con un folio elegido: true para que los siguientes sigan desde ese número."""
+    send_email: NotRequired[bool]
+    """true para mandar el PDF y el XML por correo al timbrar, con el diseño de Fiscalisto. Por omisión no se envía. A un cliente con «Enviar al timbrar: Nunca» no se le envía aunque sea true: warnings lo dice y POST /v1/invoices/{id}/send sí se la manda."""
+    email: NotRequired[str]
+    """Correo a donde se envía (varios separados por comas). Solo se usa si se pide enviarlo."""
+    email_cc: NotRequired[str | None]
+    """Correos con copia, separados por comas."""
+    metadata: NotRequired[dict[str, str]]
+    """Sus propios datos: hasta 50 llaves de 40 caracteres con valores de texto de hasta 500. No van al CFDI; vuelven en el objeto y en los webhooks."""
+
+
+class PreviewCreditNoteParamsItemsItem(TypedDict):
+    item: int
+    """Qué concepto de la factura, por su lugar en `items`: 0 es el primero. GET /v1/invoices/{id}/creditable los lista con lo que le queda a cada uno."""
+    quantity: NotRequired[float]
+    """Cuántas unidades se devuelven. Sin quantity ni amount, todas las que le quedan."""
+    amount: NotRequired[float]
+    """En lugar de quantity: cuánto se descuenta de ese concepto, antes de impuestos."""
+
+
+class PreviewCreditNoteParams(TypedDict):
+    issuer: NotRequired[str]
+    """Emisor (iss_…). Si la llave tiene un solo emisor o la cuenta tiene uno solo, puede omitirse."""
+    invoice: str
+    """La factura (inv_… o su UUID)."""
+    amount: NotRequired[float]
+    """Importe de la nota antes de impuestos: Fiscalisto agrega el IVA y las retenciones de la factura en la misma proporción. Mande amount, total o items, solo uno."""
+    total: NotRequired[float]
+    """En lugar de amount: el total de la nota con impuestos, lo que le devuelve al cliente. Fiscalisto calcula el importe y el IVA para que sume exactamente eso."""
+    items: NotRequired[list[PreviewCreditNoteParamsItemsItem]]
+    """En lugar de amount: los conceptos de la factura que se devuelven o se descuentan, cada uno con su propio IVA, IEPS y retenciones. Las unidades devueltas llevan la clave, la unidad y el precio de la factura."""
+    description: NotRequired[str]
+    """Descripción del concepto de la nota (Descripcion), como «Descuento por pronto pago». Con items va antes de la descripción de cada concepto."""
+    payment_form: str
+    """Forma de pago (FormaPago), clave de c_FormaPago: 01 efectivo, 03 transferencia, 04 tarjeta de crédito, 28 débito, 99 por definir… Obligatoria con PUE; con PPD es 99."""
+    relationship: NotRequired[Literal["01", "03"]]
+    """Tipo de relación (TipoRelacion) con la factura: 01 nota de crédito (por omisión) o 03 devolución de mercancía."""
+    series: NotRequired[str]
+    """Serie (Serie), hasta 25 caracteres. Cada serie lleva sus propios folios."""
+    folio: NotRequired[int | str]
+    """Folio (Folio). Fiscalisto asigna el siguiente de la serie; mande uno solo si debe ser ese."""
+    continue_sequence: NotRequired[bool]
+    """Con un folio elegido: true para que los siguientes sigan desde ese número."""
+    send_email: NotRequired[bool]
+    """true para mandar el PDF y el XML por correo al timbrar, con el diseño de Fiscalisto. Por omisión no se envía. A un cliente con «Enviar al timbrar: Nunca» no se le envía aunque sea true: warnings lo dice y POST /v1/invoices/{id}/send sí se la manda."""
+    email: NotRequired[str]
+    """Correo a donde se envía (varios separados por comas). Solo se usa si se pide enviarlo."""
+    email_cc: NotRequired[str | None]
+    """Correos con copia, separados por comas."""
+    metadata: NotRequired[dict[str, str]]
+    """Sus propios datos: hasta 50 llaves de 40 caracteres con valores de texto de hasta 500. No van al CFDI; vuelven en el objeto y en los webhooks."""
+
+
+class RestockCreditNoteParamsItemsItem(TypedDict):
+    line: int
+    """La línea de la devolución (`line`): 0 es la primera."""
+    quantity: NotRequired[float]
+    """Cuántas unidades regresaron. Por omisión, las que faltan."""
+    lot: NotRequired[str]
+    """El lote, si el producto lleva lotes."""
+    expires_on: NotRequired[str]
+    """La caducidad de ese lote (AAAA-MM-DD)."""
+    serials: NotRequired[list[str]]
+    """Los números de serie, si el producto lleva series: uno por pieza."""
+
+
+class RestockCreditNoteParams(TypedDict):
+    warehouse: NotRequired[str]
+    """El almacén (whs_…) al que entra. Por omisión, el de la sucursal de la nota (`warehouse`)."""
+    items: NotRequired[list[RestockCreditNoteParamsItemsItem]]
+    """Lo que regresó. Sin items, todo lo que falta por recibir."""
+
+
+class GetInvoiceCreditableParams(TypedDict):
+    """Los parámetros de GET /v1/invoices/{id}/creditable."""
+    issuer: NotRequired[str]
+    """Con un UUID en vez del id, el emisor (iss_…) si la cuenta tiene varios."""
 
 
 class CreateAdvanceParamsCustomerForeign(TypedDict):
@@ -26654,7 +30653,7 @@ class CreateAdvanceParams(TypedDict):
     customer: str | CreateAdvanceParamsCustomer
     """El cliente (Receptor): el id de uno de su catálogo (cus_…) o sus datos. Obligatorio salvo en un traslado (type T), cuyo receptor es el propio emisor."""
     use: NotRequired[str]
-    """Uso del CFDI (UsoCFDI), clave de c_UsoCFDI. Por omisión G03, o S01 con régimen 616."""
+    """Uso del CFDI (UsoCFDI), clave de c_UsoCFDI. Por omisión G03, o S01 si el régimen del cliente no lo admite, como 605 y 616."""
     amount: float
     """Lo que pagó el cliente, con IVA incluido."""
     iva: NotRequired[Literal["0", "0.16", "0.08", "exento"]]
@@ -26777,7 +30776,7 @@ class CreateRetentionParamsPlatformServicesItemContribution(TypedDict):
     amount: float
     """Importe."""
     state: str
-    """Entidad federativa donde trabaja (ClaveEntFed): JAL, CMX, NLE…"""
+    """Entidad federativa de la contribución (catRetenciones): 01 Aguascalientes a 32 Zacatecas, en orden alfabético."""
 
 
 class CreateRetentionParamsPlatformServicesItem(TypedDict):
@@ -27136,7 +31135,7 @@ class CreateRetentionBatchParamsRetentionsItemPlatformServicesItemContribution(T
     amount: float
     """Importe."""
     state: str
-    """Entidad federativa donde trabaja (ClaveEntFed): JAL, CMX, NLE…"""
+    """Entidad federativa de la contribución (catRetenciones): 01 Aguascalientes a 32 Zacatecas, en orden alfabético."""
 
 
 class CreateRetentionBatchParamsRetentionsItemPlatformServicesItem(TypedDict):
@@ -27513,6 +31512,10 @@ class CreateEmployeeParams(TypedDict):
     """Fondo de ahorro: fracción del sueldo de cada recibo que aporta la empresa y el trabajador por igual, hasta 0.13 (LISR art. 27 fr. XI). Va como percepción 005 y como deducciones 004 (claves FAT y FAE) de ambas aportaciones. 0 por omisión."""
     contract_type: NotRequired[Literal["01", "02", "03", "04", "05", "06", "07", "08"]]
     """Tipo de contrato (TipoContrato), c_TipoContrato. Por omisión 01, por tiempo indeterminado."""
+    contract_end_date: NotRequired[str | None]
+    """Día en que termina un contrato con fin (contract_type 02 a 06), en formato AAAA-MM-DD. Sirve para avisar antes de que venza. Con otro tipo de contrato se guarda null."""
+    manual_work: NotRequired[bool]
+    """true si desempeña un trabajo material: su salario se paga al menos cada semana (LFT art. 88). false por omisión."""
     workday_type: NotRequired[str]
     """Tipo de jornada (TipoJornada), c_TipoJornada. Por omisión 01, diurna."""
     periodicity: NotRequired[str]
@@ -27560,6 +31563,9 @@ ListEmployeesParams = TypedDict(
         "limit": "NotRequired[int]",
         "starting_after": "NotRequired[str]",
         "issuer": "NotRequired[str]",
+        "tax_id": "NotRequired[str]",
+        "curp": "NotRequired[str]",
+        "number": "NotRequired[str]",
         "employer_registration": "NotRequired[str]",
         "created[gte]": "NotRequired[str]",
         "created[gt]": "NotRequired[str]",
@@ -27568,6 +31574,96 @@ ListEmployeesParams = TypedDict(
         "metadata": "NotRequired[dict[str, str]]",
     },
 )
+
+
+class CreateEmployeeImportParamsEmployeesItem(TypedDict):
+    name: str
+    """Nombre completo del empleado, como en su constancia de situación fiscal."""
+    tax_id: str
+    """RFC (Rfc), 12 caracteres una persona moral y 13 una física."""
+    curp: str
+    """CURP, 18 caracteres."""
+    social_security_number: str
+    """Número de seguridad social (NumSeguridadSocial), 11 dígitos."""
+    zip: str
+    """Código postal del domicilio fiscal, 5 dígitos, como en la constancia de situación fiscal. El de un emisor es el lugar de expedición (LugarExpedicion) de sus comprobantes."""
+    email: NotRequired[str | None]
+    """Correo del empleado, a donde van sus recibos con send_email."""
+    start_date: str
+    """Fecha de inicio de la relación laboral (FechaInicioRelLaboral), AAAA-MM-DD."""
+    daily_salary: float
+    """Salario diario."""
+    integrated_daily_salary: float
+    """Salario diario integrado (SalarioDiarioIntegrado): no menor al salario diario."""
+    aguinaldo_days: NotRequired[float]
+    """Días de aguinaldo al año: al menos 15 (LFT art. 87), que es el valor por omisión."""
+    vacation_premium: NotRequired[float]
+    """Prima vacacional como fracción del salario de sus vacaciones: al menos 0.25 (LFT art. 80), el valor por omisión."""
+    pantry_vouchers: NotRequired[float]
+    """Vales de despensa al mes (percepción 029), por los días pagados de cada recibo ordinario: exentos como previsión social con el límite del artículo 93 de la LISR. 0 por omisión."""
+    savings_fund_rate: NotRequired[float]
+    """Fondo de ahorro: fracción del sueldo de cada recibo que aporta la empresa y el trabajador por igual, hasta 0.13 (LISR art. 27 fr. XI). Va como percepción 005 y como deducciones 004 (claves FAT y FAE) de ambas aportaciones. 0 por omisión."""
+    contract_type: NotRequired[Literal["01", "02", "03", "04", "05", "06", "07", "08"]]
+    """Tipo de contrato (TipoContrato), c_TipoContrato. Por omisión 01, por tiempo indeterminado."""
+    contract_end_date: NotRequired[str | None]
+    """Día en que termina un contrato con fin (contract_type 02 a 06), en formato AAAA-MM-DD. Sirve para avisar antes de que venza. Con otro tipo de contrato se guarda null."""
+    manual_work: NotRequired[bool]
+    """true si desempeña un trabajo material: su salario se paga al menos cada semana (LFT art. 88). false por omisión."""
+    workday_type: NotRequired[str]
+    """Tipo de jornada (TipoJornada), c_TipoJornada. Por omisión 01, diurna."""
+    periodicity: NotRequired[str]
+    """Periodicidad del pago (PeriodicidadPago): 02 semanal, 03 catorcenal, 04 quincenal (por omisión), 05 mensual."""
+    risk_class: NotRequired[str]
+    """Clase de riesgo del puesto ante el IMSS (RiesgoPuesto), 1 a 5. Por omisión 1."""
+    state: str
+    """Entidad federativa donde trabaja (ClaveEntFed): JAL, CMX, NLE…"""
+    border_zone: NotRequired[bool]
+    """true si trabaja en la zona libre de la frontera norte (salario mínimo de frontera)."""
+    unionized: NotRequired[bool]
+    """true si es sindicalizado (Sindicalizado)."""
+    department: NotRequired[str | None]
+    """Departamento (Departamento)."""
+    position: NotRequired[str | None]
+    """Puesto (Puesto)."""
+    clabe: NotRequired[str | None]
+    """CLABE de 18 dígitos de la cuenta del empleado: a donde le paga el archivo para el banco (POST /v1/payroll_bank_files)."""
+    given_names: NotRequired[str | None]
+    """Nombre(s), como en su CURP. Con first_surname y second_surname, los archivos del IMSS (IDSE y SUA) escriben el nombre en sus tres partes; sin ellos, Fiscalisto lo separa con la CURP."""
+    first_surname: NotRequired[str | None]
+    """Primer apellido, como en su CURP."""
+    second_surname: NotRequired[str | None]
+    """Segundo apellido (vacío si tiene uno)."""
+    imss_worker_type: NotRequired[Literal["1", "2", "3", "4"]]
+    """Tipo de trabajador del IMSS: 1 permanente, 2 eventual de la ciudad, 3 eventual de la construcción, 4 eventual del campo. Por omisión 1."""
+    imss_salary_type: NotRequired[Literal["0", "1", "2"]]
+    """Tipo de salario del IMSS: 0 fijo, 1 variable, 2 mixto. Por omisión 0."""
+    imss_reduced_week: NotRequired[Literal["0", "1", "2", "3", "4", "5", "6"]]
+    """Semana o jornada reducida: 0 normal, 1 a 5 los días que trabaja a la semana, 6 jornada de menos de 8 horas. Por omisión 0."""
+    family_medicine_unit: NotRequired[str | None]
+    """Unidad de medicina familiar (UMF) del IMSS, opcional."""
+    employer_registration: NotRequired[str | None]
+    """Registro patronal del IMSS al que pertenece el empleado (11 caracteres). Si se omite o es null, usa el registro patronal principal del emisor."""
+    metadata: NotRequired[dict[str, str]]
+    """Sus propios datos: hasta 50 llaves de 40 caracteres con valores de texto de hasta 500. No van al CFDI; vuelven en el objeto y en los webhooks."""
+    number: NotRequired[str]
+    """Su número de empleado; sin él, el que ya tenía o el siguiente disponible."""
+    vacation_balance_days: NotRequired[float]
+    """Días de vacaciones de años cumplidos que tenía pendientes en vacation_as_of."""
+    record_imss_alta: NotRequired[bool]
+    """Si no es el record_imss_alta de la importación."""
+
+
+class CreateEmployeeImportParams(TypedDict):
+    issuer: NotRequired[str]
+    """El emisor (iss_…). Puede omitirse si la llave o la cuenta tienen uno solo."""
+    employees: list[CreateEmployeeImportParamsEmployeesItem]
+    """Los empleados, con los campos de POST /v1/employees (sin end_date ni exit_reason)."""
+    update_existing: NotRequired[bool]
+    """true: a quien ya existe (mismo RFC o CURP) le cambia los campos que mande; false: lo deja como está."""
+    record_imss_alta: NotRequired[bool]
+    """true: deja por presentar el alta ante el IMSS de cada empleado nuevo, como POST /v1/employees. Por omisión false: el personal que viene de otro sistema ya está dado de alta."""
+    vacation_as_of: NotRequired[str]
+    """El día de los vacation_balance_days; por omisión, hoy."""
 
 
 class CreateEmployeeRaiseParams(TypedDict):
@@ -27620,6 +31716,10 @@ class UpdateEmployeeParams(TypedDict):
     """Fondo de ahorro: fracción del sueldo de cada recibo que aporta la empresa y el trabajador por igual, hasta 0.13 (LISR art. 27 fr. XI). Va como percepción 005 y como deducciones 004 (claves FAT y FAE) de ambas aportaciones. 0 por omisión."""
     contract_type: NotRequired[Literal["01", "02", "03", "04", "05", "06", "07", "08"]]
     """Tipo de contrato (TipoContrato), c_TipoContrato. Por omisión 01, por tiempo indeterminado."""
+    contract_end_date: NotRequired[str | None]
+    """Día en que termina un contrato con fin (contract_type 02 a 06), en formato AAAA-MM-DD. Sirve para avisar antes de que venza. Con otro tipo de contrato se guarda null."""
+    manual_work: NotRequired[bool]
+    """true si desempeña un trabajo material: su salario se paga al menos cada semana (LFT art. 88). false por omisión."""
     workday_type: NotRequired[str]
     """Tipo de jornada (TipoJornada), c_TipoJornada. Por omisión 01, diurna."""
     periodicity: NotRequired[str]
@@ -27705,7 +31805,7 @@ class UpdateEmployeePortalParams(TypedDict):
 class GetEmployeeNoticeSettingsParams(TypedDict):
     """Los parámetros de GET /v1/employee_notice_settings."""
     issuer: NotRequired[str]
-    """Solo los de este emisor (iss_…). Sin él, los de todos los emisores que la llave puede usar, emisor por emisor (cada objeto dice el suyo en issuer); con más de 25, mándelo."""
+    """El emisor (iss_…). Puede omitirse si la llave o la cuenta tienen uno solo."""
 
 
 class UpdateEmployeeNoticeSettingsParams(TypedDict):
@@ -27721,6 +31821,8 @@ class UpdateEmployeeNoticeSettingsParams(TypedDict):
     """Cuando se abre una encuesta NOM-035 o de clima para él (POST /v1/climate_surveys/{id}/open)."""
     review: NotRequired[bool]
     """Cuando se abre un ciclo de Desempeño con evaluaciones que le toca hacer (POST /v1/review_cycles/{id}/open)."""
+    document: NotRequired[bool]
+    """Cuando se le envía un documento para firmar (POST /v1/employee_documents/{id}/send)."""
     sign_reminder_days: NotRequired[int]
     """Si un recibo sigue sin firmar de recibido estos días después de timbrarse, se le recuerda una vez. 0: nunca."""
     email_fallback: NotRequired[bool]
@@ -27797,7 +31899,7 @@ class CreatePayrollReceiptParamsIncidentsBonusesItem(TypedDict):
 
 
 class CreatePayrollReceiptParamsIncidents(TypedDict):
-    """Incidencias del periodo, como en Nómina › Emitir recibos: horas extra, domingos, descansos y festivos trabajados, vacaciones, premios y comisiones. Fiscalisto calcula sus importes, su parte exenta y el ISR con el sueldo."""
+    """Incidencias del periodo, como en Nómina › Emitir recibos: horas extra, domingos, descansos y festivos trabajados, vacaciones, incapacidad que paga la empresa, retroactivo, premios y comisiones. Fiscalisto calcula sus importes, su parte exenta y el ISR con el sueldo."""
     double_hours: NotRequired[int]
     """Horas extra dobles (pagadas al doble), horas completas: hasta 9 por semana en 2026 y 2027, 10 en 2028, 11 en 2029 y 12 desde 2030 (LFT arts. 66 y transitorio cuarto del decreto DOF 01-05-2026). Exentas la mitad, hasta 5 UMA por semana; todas si gana el salario mínimo (LISR art. 93 fr. I)."""
     triple_hours: NotRequired[int]
@@ -27832,7 +31934,7 @@ class CreatePayrollReceiptParams(TypedDict):
     disability_days: NotRequired[int]
     """Días de incapacidad que expidió el IMSS en el periodo, de 0 a 31: no se pagan (salen de days) y no causan cuotas obreras del IMSS (LSS art. 31 fr. IV)."""
     incidents: NotRequired[CreatePayrollReceiptParamsIncidents]
-    """Incidencias del periodo, como en Nómina › Emitir recibos: horas extra, domingos, descansos y festivos trabajados, vacaciones, premios y comisiones. Fiscalisto calcula sus importes, su parte exenta y el ISR con el sueldo."""
+    """Incidencias del periodo, como en Nómina › Emitir recibos: horas extra, domingos, descansos y festivos trabajados, vacaciones, incapacidad que paga la empresa, retroactivo, premios y comisiones. Fiscalisto calcula sus importes, su parte exenta y el ISR con el sueldo."""
     replaces: NotRequired[str]
     """El recibo vigente (inv_… o UUID) que este corrige, calculado por Fiscalisto para el mismo empleado: el nuevo se calcula con los datos del empleado como están ahora, va relacionado con 04 y el anterior se cancela con motivo 01. Para un recibo que calculó su sistema use POST /v1/payroll_receipts/external con replaces."""
     send_email: NotRequired[bool]
@@ -27862,6 +31964,38 @@ class NetToGrossParams(TypedDict):
     """Vales de despensa al mes."""
     savings_fund_rate: NotRequired[float]
     """Fondo de ahorro como fracción del salario (hasta 0.13)."""
+
+
+class DistributePtuParamsEmployeesItem(TypedDict):
+    employee: str
+    """El empleado (emp_…) del emisor."""
+    days_worked: NotRequired[float]
+    """Días que trabajó en el año, si no son los de sus recibos. Cuentan como trabajados los de maternidad y los de riesgo de trabajo, no los de enfermedad general (LFT art. 127 fr. IV)."""
+    salary: NotRequired[float]
+    """Salario del año en cuota diaria, sin horas extra, gratificaciones ni otras prestaciones (LFT art. 124), si no es el de sus recibos."""
+    excluded: NotRequired[bool]
+    """true: es director, administrador o gerente general y no participa (LFT art. 127 fr. I)."""
+    trust: NotRequired[bool]
+    """true: es trabajador de confianza. Su salario cuenta hasta el del sindicalizado mejor pagado (o, si no hay, el del trabajador de planta mejor pagado) más 20% (LFT art. 127 fr. II)."""
+    temporary: NotRequired[bool]
+    """Solo para el contrato por hora (07): true si es eventual; participa con 60 días trabajados o más (LFT art. 127 fr. VII). Los contratos 02 a 05 ya cuentan como eventuales."""
+    average_ptu: NotRequired[float]
+    """El promedio de la PTU que recibió en los últimos tres años: su tope si le conviene más que tres meses de salario (LFT art. 127 fr. VIII)."""
+
+
+class DistributePtuParams(TypedDict):
+    issuer: NotRequired[str]
+    """El emisor (iss_…). Puede omitirse si la llave o la cuenta tienen uno solo."""
+    amount: float
+    """La PTU a repartir, en pesos: el 10% de la renta gravable de la declaración anual (LFT arts. 117 y 120)."""
+    year: NotRequired[int]
+    """El año de las utilidades; por omisión, el anterior a payment_date."""
+    payment_date: NotRequired[str]
+    """El día en que se pagará; por omisión, hoy."""
+    one_month_cap: NotRequired[bool]
+    """true: los ingresos del patrón vienen solo de su trabajo, o se dedica a cuidar bienes que dan rentas o a cobrar créditos e intereses. A nadie le toca más de un mes de salario (LFT art. 127 fr. III)."""
+    employees: NotRequired[list[DistributePtuParamsEmployeesItem]]
+    """Solo a quienes hay que corregirles algo: los demás participan con los días y el salario de sus recibos de ese año."""
 
 
 class PreviewPayrollReceiptParamsPeriod(TypedDict):
@@ -27903,7 +32037,7 @@ class PreviewPayrollReceiptParamsIncidentsBonusesItem(TypedDict):
 
 
 class PreviewPayrollReceiptParamsIncidents(TypedDict):
-    """Incidencias del periodo, como en Nómina › Emitir recibos: horas extra, domingos, descansos y festivos trabajados, vacaciones, premios y comisiones. Fiscalisto calcula sus importes, su parte exenta y el ISR con el sueldo."""
+    """Incidencias del periodo, como en Nómina › Emitir recibos: horas extra, domingos, descansos y festivos trabajados, vacaciones, incapacidad que paga la empresa, retroactivo, premios y comisiones. Fiscalisto calcula sus importes, su parte exenta y el ISR con el sueldo."""
     double_hours: NotRequired[int]
     """Horas extra dobles (pagadas al doble), horas completas: hasta 9 por semana en 2026 y 2027, 10 en 2028, 11 en 2029 y 12 desde 2030 (LFT arts. 66 y transitorio cuarto del decreto DOF 01-05-2026). Exentas la mitad, hasta 5 UMA por semana; todas si gana el salario mínimo (LISR art. 93 fr. I)."""
     triple_hours: NotRequired[int]
@@ -27938,13 +32072,20 @@ class PreviewPayrollReceiptParams(TypedDict):
     disability_days: NotRequired[int]
     """Días de incapacidad que expidió el IMSS en el periodo, de 0 a 31: no se pagan (salen de days) y no causan cuotas obreras del IMSS (LSS art. 31 fr. IV)."""
     incidents: NotRequired[PreviewPayrollReceiptParamsIncidents]
-    """Incidencias del periodo, como en Nómina › Emitir recibos: horas extra, domingos, descansos y festivos trabajados, vacaciones, premios y comisiones. Fiscalisto calcula sus importes, su parte exenta y el ISR con el sueldo."""
+    """Incidencias del periodo, como en Nómina › Emitir recibos: horas extra, domingos, descansos y festivos trabajados, vacaciones, incapacidad que paga la empresa, retroactivo, premios y comisiones. Fiscalisto calcula sus importes, su parte exenta y el ISR con el sueldo."""
     replaces: NotRequired[str]
     """El recibo vigente (inv_… o UUID) que este corrige, calculado por Fiscalisto para el mismo empleado: el nuevo se calcula con los datos del empleado como están ahora, va relacionado con 04 y el anterior se cancela con motivo 01. Para un recibo que calculó su sistema use POST /v1/payroll_receipts/external con replaces."""
     send_email: NotRequired[bool]
     """true para mandar el PDF y el XML por correo al timbrar, con el diseño de Fiscalisto. Por omisión no se envía. A un cliente con «Enviar al timbrar: Nunca» no se le envía aunque sea true: warnings lo dice y POST /v1/invoices/{id}/send sí se la manda."""
     metadata: NotRequired[dict[str, str]]
     """Sus propios datos: hasta 50 llaves de 40 caracteres con valores de texto de hasta 500. No van al CFDI; vuelven en el objeto y en los webhooks."""
+
+
+class CreateExtraordinaryPayrollReceiptParamsLoansItem(TypedDict):
+    deduction: str
+    """El préstamo o anticipo (edd_…, kind prestamo o anticipo en GET /v1/employee_deductions)."""
+    amount: float
+    """Lo que se le descuenta en este finiquito, en pesos."""
 
 
 class CreateExtraordinaryPayrollReceiptParams(TypedDict):
@@ -27962,20 +32103,33 @@ class CreateExtraordinaryPayrollReceiptParams(TypedDict):
     """ptu: lo que le toca a este empleado (la mitad de la PTU por días trabajados y la mitad por salario, con el tope de tres meses de salario). Fiscalisto calcula su parte exenta (15 UMA) y su ISR."""
     isr_method: NotRequired[Literal["lower", "art96", "art174"]]
     """aguinaldo y ptu: cómo retener el ISR de la parte gravada. lower (por omisión) el que retenga menos; art96 sumada al sueldo del mes; art174 el procedimiento opcional del Reglamento de la LISR."""
-    exit_reason: NotRequired[Literal["resignation", "dismissal", "justified_dismissal", "worker_rescission", "death"]]
-    """finiquito: resignation (renuncia, común acuerdo o fin de contrato, por omisión; prima de antigüedad solo con 15 años o más), dismissal (despido sin causa: suma 3 meses de salario integrado y la prima de antigüedad), justified_dismissal (despido por una causa del art. 47 de la LFT: sin indemnización, con prima de antigüedad), worker_rescission (el trabajador rescinde por una causa del art. 51: 3 meses, 20 días por año y prima de antigüedad) o death (fallecimiento: prima de antigüedad a sus beneficiarios, sin importar los años)."""
+    exit_reason: NotRequired[Literal["resignation", "dismissal", "justified_dismissal", "worker_rescission", "business_closure", "workforce_reduction", "disability", "death"]]
+    """finiquito: resignation (renuncia, común acuerdo o fin de contrato, por omisión; prima de antigüedad solo con 15 años o más), dismissal (despido sin causa: suma 3 meses de salario integrado y la prima de antigüedad), justified_dismissal (despido por una causa del art. 47 de la LFT: sin indemnización, con prima de antigüedad), worker_rescission (el trabajador rescinde por una causa del art. 51: 3 meses, 20 días por año y prima de antigüedad), business_closure (la empresa o el establecimiento cierra o termina sus trabajos, art. 434: 3 meses y prima de antigüedad, art. 436), workforce_reduction (reducción de personal por maquinaria o procedimientos nuevos, art. 439: 4 meses, 20 días por año y prima de antigüedad), disability (incapacidad que no viene del trabajo, art. 54: 1 mes de salario y 12 días por año, sin importar los años) o death (fallecimiento: prima de antigüedad a sus beneficiarios, sin importar los años)."""
     twenty_days_per_year: NotRequired[bool]
     """finiquito con dismissal: incluye 20 días por año de servicio (LFT art. 50 fr. II), cuando el patrón no lo reinstala; si el tipo de contrato del empleado es por obra o tiempo determinado (02, 03), la indemnización de la fr. I (la mitad del tiempo servido si fue menos de un año; 6 meses más 20 días por año siguiente)."""
     vacation_days_taken: NotRequired[float]
     """finiquito: los días de vacaciones del año de servicio en curso que ya tomó. Por omisión, los de sus recibos timbrados (GET /v1/employees/{id}/vacations)."""
     vacation_days_owed: NotRequired[float]
     """finiquito: los días de vacaciones de años de servicio cumplidos que no disfrutó ni han prescrito; se pagan con su prima vacacional. Por omisión, pending_days de sus vacaciones."""
+    daily_commissions: NotRequired[float]
+    """aguinaldo y finiquito: lo que el empleado gana en comisiones por día, en promedio del último año (LFT art. 289); se suma a su salario diario en todo el cálculo. Por omisión, el promedio de las comisiones (028) de sus recibos timbrados; 0 las deja fuera."""
+    loans: NotRequired[list[CreateExtraordinaryPayrollReceiptParamsLoansItem]]
+    """finiquito: lo que se descuenta de los préstamos y anticipos que debe. Sin loans no se descuenta nada. Entre todos, hasta un mes de salario (LFT art. 110 fr. I) y sin pasar del neto; no se permite a quien gana el salario mínimo (art. 97) ni con exit_reason death."""
+    loans_agreed: NotRequired[bool]
+    """finiquito con loans: true si el empleado está de acuerdo con el descuento (LFT art. 110 fr. I). Obligatorio para timbrar, no para calcular."""
     send_email: NotRequired[bool]
     """true para mandar el PDF y el XML por correo al timbrar, con el diseño de Fiscalisto. Por omisión no se envía. A un cliente con «Enviar al timbrar: Nunca» no se le envía aunque sea true: warnings lo dice y POST /v1/invoices/{id}/send sí se la manda."""
     metadata: NotRequired[dict[str, str]]
     """Sus propios datos: hasta 50 llaves de 40 caracteres con valores de texto de hasta 500. No van al CFDI; vuelven en el objeto y en los webhooks."""
     confirmation_token: NotRequired[str]
     """El confirmation_token de POST /v1/payroll_receipts/extraordinary/preview: timbra solo si el recibo calculado ahora es el que revisó (si no, 409 payroll_calculation_changed)."""
+
+
+class PreviewExtraordinaryPayrollReceiptParamsLoansItem(TypedDict):
+    deduction: str
+    """El préstamo o anticipo (edd_…, kind prestamo o anticipo en GET /v1/employee_deductions)."""
+    amount: float
+    """Lo que se le descuenta en este finiquito, en pesos."""
 
 
 class PreviewExtraordinaryPayrollReceiptParams(TypedDict):
@@ -27993,14 +32147,20 @@ class PreviewExtraordinaryPayrollReceiptParams(TypedDict):
     """ptu: lo que le toca a este empleado (la mitad de la PTU por días trabajados y la mitad por salario, con el tope de tres meses de salario). Fiscalisto calcula su parte exenta (15 UMA) y su ISR."""
     isr_method: NotRequired[Literal["lower", "art96", "art174"]]
     """aguinaldo y ptu: cómo retener el ISR de la parte gravada. lower (por omisión) el que retenga menos; art96 sumada al sueldo del mes; art174 el procedimiento opcional del Reglamento de la LISR."""
-    exit_reason: NotRequired[Literal["resignation", "dismissal", "justified_dismissal", "worker_rescission", "death"]]
-    """finiquito: resignation (renuncia, común acuerdo o fin de contrato, por omisión; prima de antigüedad solo con 15 años o más), dismissal (despido sin causa: suma 3 meses de salario integrado y la prima de antigüedad), justified_dismissal (despido por una causa del art. 47 de la LFT: sin indemnización, con prima de antigüedad), worker_rescission (el trabajador rescinde por una causa del art. 51: 3 meses, 20 días por año y prima de antigüedad) o death (fallecimiento: prima de antigüedad a sus beneficiarios, sin importar los años)."""
+    exit_reason: NotRequired[Literal["resignation", "dismissal", "justified_dismissal", "worker_rescission", "business_closure", "workforce_reduction", "disability", "death"]]
+    """finiquito: resignation (renuncia, común acuerdo o fin de contrato, por omisión; prima de antigüedad solo con 15 años o más), dismissal (despido sin causa: suma 3 meses de salario integrado y la prima de antigüedad), justified_dismissal (despido por una causa del art. 47 de la LFT: sin indemnización, con prima de antigüedad), worker_rescission (el trabajador rescinde por una causa del art. 51: 3 meses, 20 días por año y prima de antigüedad), business_closure (la empresa o el establecimiento cierra o termina sus trabajos, art. 434: 3 meses y prima de antigüedad, art. 436), workforce_reduction (reducción de personal por maquinaria o procedimientos nuevos, art. 439: 4 meses, 20 días por año y prima de antigüedad), disability (incapacidad que no viene del trabajo, art. 54: 1 mes de salario y 12 días por año, sin importar los años) o death (fallecimiento: prima de antigüedad a sus beneficiarios, sin importar los años)."""
     twenty_days_per_year: NotRequired[bool]
     """finiquito con dismissal: incluye 20 días por año de servicio (LFT art. 50 fr. II), cuando el patrón no lo reinstala; si el tipo de contrato del empleado es por obra o tiempo determinado (02, 03), la indemnización de la fr. I (la mitad del tiempo servido si fue menos de un año; 6 meses más 20 días por año siguiente)."""
     vacation_days_taken: NotRequired[float]
     """finiquito: los días de vacaciones del año de servicio en curso que ya tomó. Por omisión, los de sus recibos timbrados (GET /v1/employees/{id}/vacations)."""
     vacation_days_owed: NotRequired[float]
     """finiquito: los días de vacaciones de años de servicio cumplidos que no disfrutó ni han prescrito; se pagan con su prima vacacional. Por omisión, pending_days de sus vacaciones."""
+    daily_commissions: NotRequired[float]
+    """aguinaldo y finiquito: lo que el empleado gana en comisiones por día, en promedio del último año (LFT art. 289); se suma a su salario diario en todo el cálculo. Por omisión, el promedio de las comisiones (028) de sus recibos timbrados; 0 las deja fuera."""
+    loans: NotRequired[list[PreviewExtraordinaryPayrollReceiptParamsLoansItem]]
+    """finiquito: lo que se descuenta de los préstamos y anticipos que debe. Sin loans no se descuenta nada. Entre todos, hasta un mes de salario (LFT art. 110 fr. I) y sin pasar del neto; no se permite a quien gana el salario mínimo (art. 97) ni con exit_reason death."""
+    loans_agreed: NotRequired[bool]
+    """finiquito con loans: true si el empleado está de acuerdo con el descuento (LFT art. 110 fr. I). Obligatorio para timbrar, no para calcular."""
     send_email: NotRequired[bool]
     """true para mandar el PDF y el XML por correo al timbrar, con el diseño de Fiscalisto. Por omisión no se envía. A un cliente con «Enviar al timbrar: Nunca» no se le envía aunque sea true: warnings lo dice y POST /v1/invoices/{id}/send sí se la manda."""
     metadata: NotRequired[dict[str, str]]
@@ -28029,6 +32189,58 @@ class CreatePayrollBatchParamsReceiptsItemPeriod(TypedDict):
     """Día de pago (FechaPago); sin él, el último día del periodo."""
 
 
+class CreatePayrollBatchParamsReceiptsItemIncidentsDisabilityPay(TypedDict):
+    """Si la empresa paga los disability_days del recibo: percepción 014 con su nodo Incapacidad. Exenta como previsión social con el límite de 7 UMA al año (art. 93 de la LISR); la de un riesgo de trabajo, toda."""
+    type: Literal["01", "02", "03", "04"]
+    """Tipo de incapacidad (c_TipoIncapacidad): 01 riesgo de trabajo, 02 enfermedad general, 03 maternidad, 04 licencia por cuidados médicos de hijos con cáncer."""
+    rate: float
+    """Lo que paga la empresa de cada día de incapacidad, como fracción del salario diario: 1 todo; 0.4 lo que completa el 60% que paga el IMSS."""
+
+
+# Retroactivo de un aumento: la diferencia de salario de los días ya pagados con el anterior, como percepción 001 (clave RET) gravada, que paga ISR con el sueldo del periodo (art. 96 de la LISR). Las cuotas IMSS de la diferencia las cubre la modificación de salario con su fecha en el SUA; el recibo no retiene la parte del trabajador (art. 38 de la LSS).
+CreatePayrollBatchParamsReceiptsItemIncidentsRetroactive = TypedDict(
+    "CreatePayrollBatchParamsReceiptsItemIncidentsRetroactive",
+    {
+        "from": "str",
+        "previous_salary": "float",
+        "days": "NotRequired[float]",
+    },
+)
+
+
+class CreatePayrollBatchParamsReceiptsItemIncidentsBonusesItem(TypedDict):
+    type: Literal["010", "049", "028", "038"]
+    """010 premio de puntualidad, 049 premio de asistencia, 028 comisiones, 038 otro bono (c_TipoPercepcion)."""
+    amount: float
+    """Importe."""
+    concept: NotRequired[str]
+    """Concepto del pago (ConceptoPago), c_TipoContribuyenteSujetoRetencion."""
+
+
+class CreatePayrollBatchParamsReceiptsItemIncidents(TypedDict):
+    """Incidencias del periodo, como en Nómina › Emitir recibos: horas extra, domingos, descansos y festivos trabajados, vacaciones, incapacidad que paga la empresa, retroactivo, premios y comisiones. Fiscalisto calcula sus importes, su parte exenta y el ISR con el sueldo."""
+    double_hours: NotRequired[int]
+    """Horas extra dobles (pagadas al doble), horas completas: hasta 9 por semana en 2026 y 2027, 10 en 2028, 11 en 2029 y 12 desde 2030 (LFT arts. 66 y transitorio cuarto del decreto DOF 01-05-2026). Exentas la mitad, hasta 5 UMA por semana; todas si gana el salario mínimo (LISR art. 93 fr. I)."""
+    triple_hours: NotRequired[int]
+    """Horas extra triples, las que pasan de las dobles de la semana (LFT art. 68). Gravadas."""
+    overtime_days: NotRequired[int]
+    """Días en que se trabajaron las horas extra (nodo HorasExtra); uno por cada 3 horas si no lo manda."""
+    sundays: NotRequired[int]
+    """Domingos trabajados: prima dominical del 25% del salario diario por cada uno (LFT art. 71), exenta hasta 1 UMA por domingo."""
+    rest_days_worked: NotRequired[int]
+    """Días de descanso semanal que trabajó sin descansar otro en su lugar: salario doble por cada uno además del día (LFT art. 73). Exentos con las horas extra: la mitad, hasta 5 UMA por semana entre ambos; todo si gana el salario mínimo (LISR art. 93 fr. I)."""
+    holidays_worked: NotRequired[int]
+    """Días de descanso obligatorio que trabajó (1 de enero, 1 de mayo, 16 de septiembre, 25 de diciembre, los lunes del art. 74 y la jornada electoral): salario doble por cada uno además del día (LFT art. 75), exento como rest_days_worked."""
+    vacation_days: NotRequired[float]
+    """Días de vacaciones que disfrutó en el periodo (se pagan como sueldo dentro de days): su prima vacacional con el porcentaje del empleado, exenta hasta 15 UMA en el año."""
+    disability_pay: NotRequired[CreatePayrollBatchParamsReceiptsItemIncidentsDisabilityPay]
+    """Si la empresa paga los disability_days del recibo: percepción 014 con su nodo Incapacidad. Exenta como previsión social con el límite de 7 UMA al año (art. 93 de la LISR); la de un riesgo de trabajo, toda."""
+    retroactive: NotRequired[CreatePayrollBatchParamsReceiptsItemIncidentsRetroactive]
+    """Retroactivo de un aumento: la diferencia de salario de los días ya pagados con el anterior, como percepción 001 (clave RET) gravada, que paga ISR con el sueldo del periodo (art. 96 de la LISR). Las cuotas IMSS de la diferencia las cubre la modificación de salario con su fecha en el SUA; el recibo no retiene la parte del trabajador (art. 38 de la LSS)."""
+    bonuses: NotRequired[list[CreatePayrollBatchParamsReceiptsItemIncidentsBonusesItem]]
+    """Premios, comisiones y bonos del periodo, gravados."""
+
+
 class CreatePayrollBatchParamsReceiptsItem(TypedDict):
     employee: str
     """El empleado (emp_…) del emisor del lote."""
@@ -28040,6 +32252,8 @@ class CreatePayrollBatchParamsReceiptsItem(TypedDict):
     """Faltas del periodo (días sin goce de sueldo), de 0 a 31: no se pagan (salen de days) y cotizan al IMSS solo en enfermedades y maternidad, hasta 7 por mes (LSS art. 31 fr. I)."""
     disability_days: NotRequired[int]
     """Días de incapacidad que expidió el IMSS en el periodo, de 0 a 31: no se pagan (salen de days) y no causan cuotas obreras del IMSS (LSS art. 31 fr. IV)."""
+    incidents: NotRequired[CreatePayrollBatchParamsReceiptsItemIncidents]
+    """Incidencias del periodo, como en Nómina › Emitir recibos: horas extra, domingos, descansos y festivos trabajados, vacaciones, incapacidad que paga la empresa, retroactivo, premios y comisiones. Fiscalisto calcula sus importes, su parte exenta y el ISR con el sueldo."""
     send_email: NotRequired[bool]
     """Mandarle su recibo por correo; sin él, lo que diga send_email del lote. Con true el empleado debe tener correo."""
     reference: NotRequired[str]
@@ -28056,7 +32270,7 @@ class CreatePayrollBatchParams(TypedDict):
     send_email: NotRequired[bool]
     """Mandar a cada empleado su recibo por correo (a los que tienen correo). Solo con receipts."""
     receipts: NotRequired[list[CreatePayrollBatchParamsReceiptsItem]]
-    """Los recibos que Fiscalisto calcula: un empleado (emp_…) en cada uno, como en POST /v1/payroll_receipts."""
+    """Los recibos que Fiscalisto calcula: un empleado (emp_…) en cada uno, con sus días e incidencias, como en POST /v1/payroll_receipts."""
     external_receipts: NotRequired[list[CreatePayrollBatchParamsExternalReceiptsItem]]
     """Los recibos que calculó su sistema de nómina, timbrados tal cual. En lugar de receipts."""
 
@@ -28115,7 +32329,7 @@ class CreatePayrollApprovalParamsReceiptsItemIncidentsBonusesItem(TypedDict):
 
 
 class CreatePayrollApprovalParamsReceiptsItemIncidents(TypedDict):
-    """Incidencias del periodo, como en Nómina › Emitir recibos: horas extra, domingos, descansos y festivos trabajados, vacaciones, premios y comisiones. Fiscalisto calcula sus importes, su parte exenta y el ISR con el sueldo."""
+    """Incidencias del periodo, como en Nómina › Emitir recibos: horas extra, domingos, descansos y festivos trabajados, vacaciones, incapacidad que paga la empresa, retroactivo, premios y comisiones. Fiscalisto calcula sus importes, su parte exenta y el ISR con el sueldo."""
     double_hours: NotRequired[int]
     """Horas extra dobles (pagadas al doble), horas completas: hasta 9 por semana en 2026 y 2027, 10 en 2028, 11 en 2029 y 12 desde 2030 (LFT arts. 66 y transitorio cuarto del decreto DOF 01-05-2026). Exentas la mitad, hasta 5 UMA por semana; todas si gana el salario mínimo (LISR art. 93 fr. I)."""
     triple_hours: NotRequired[int]
@@ -28148,7 +32362,7 @@ class CreatePayrollApprovalParamsReceiptsItem(TypedDict):
     disability_days: NotRequired[int]
     """Días de incapacidad que expidió el IMSS en el periodo, de 0 a 31."""
     incidents: NotRequired[CreatePayrollApprovalParamsReceiptsItemIncidents]
-    """Incidencias del periodo, como en Nómina › Emitir recibos: horas extra, domingos, descansos y festivos trabajados, vacaciones, premios y comisiones. Fiscalisto calcula sus importes, su parte exenta y el ISR con el sueldo."""
+    """Incidencias del periodo, como en Nómina › Emitir recibos: horas extra, domingos, descansos y festivos trabajados, vacaciones, incapacidad que paga la empresa, retroactivo, premios y comisiones. Fiscalisto calcula sus importes, su parte exenta y el ISR con el sueldo."""
 
 
 class CreatePayrollApprovalParams(TypedDict):
@@ -28415,7 +32629,7 @@ class UpdateEmployeeDeductionParams(TypedDict):
 class GetVariableSalaryParams(TypedDict):
     """Los parámetros de GET /v1/variable_salaries."""
     issuer: NotRequired[str]
-    """Solo los de este emisor (iss_…). Sin él, los de todos los emisores que la llave puede usar, emisor por emisor (cada objeto dice el suyo en issuer); con más de 25, mándelo."""
+    """El emisor (iss_…). Puede omitirse si la llave o la cuenta tienen uno solo."""
     bimester: str
     """AAAA-B: 2026-5 es septiembre–octubre de 2026."""
 
@@ -28432,7 +32646,7 @@ class ApplyVariableSalaryParams(TypedDict):
 class GetAnnualAdjustmentParams(TypedDict):
     """Los parámetros de GET /v1/annual_adjustments."""
     issuer: NotRequired[str]
-    """Solo los de este emisor (iss_…). Sin él, los de todos los emisores que la llave puede usar, emisor por emisor (cada objeto dice el suyo en issuer); con más de 25, mándelo."""
+    """El emisor (iss_…). Puede omitirse si la llave o la cuenta tienen uno solo."""
     year: int
     """El ejercicio: 2026."""
 
@@ -28451,7 +32665,7 @@ class UpdateAnnualAdjustmentParams(TypedDict):
 class GetPayrollTaxParams(TypedDict):
     """Los parámetros de GET /v1/payroll_taxes."""
     issuer: NotRequired[str]
-    """Solo los de este emisor (iss_…). Sin él, los de todos los emisores que la llave puede usar, emisor por emisor (cada objeto dice el suyo en issuer); con más de 25, mándelo."""
+    """El emisor (iss_…). Puede omitirse si la llave o la cuenta tienen uno solo."""
     month: str
     """El mes: 2026-11."""
 
@@ -28459,7 +32673,7 @@ class GetPayrollTaxParams(TypedDict):
 class GetPayrollAccumulatedParams(TypedDict):
     """Los parámetros de GET /v1/payroll_reports/accumulated."""
     issuer: NotRequired[str]
-    """Solo los de este emisor (iss_…). Sin él, los de todos los emisores que la llave puede usar, emisor por emisor (cada objeto dice el suyo en issuer); con más de 25, mándelo."""
+    """El emisor (iss_…). Puede omitirse si la llave o la cuenta tienen uno solo."""
     year: NotRequired[int]
     """El año: 2026 (por omisión, el actual)."""
     employee: NotRequired[str]
@@ -28469,7 +32683,7 @@ class GetPayrollAccumulatedParams(TypedDict):
 class GetPayrollCostParams(TypedDict):
     """Los parámetros de GET /v1/payroll_reports/cost."""
     issuer: NotRequired[str]
-    """Solo los de este emisor (iss_…). Sin él, los de todos los emisores que la llave puede usar, emisor por emisor (cada objeto dice el suyo en issuer); con más de 25, mándelo."""
+    """El emisor (iss_…). Puede omitirse si la llave o la cuenta tienen uno solo."""
     year: NotRequired[int]
     """El año: 2026 (por omisión, el actual)."""
 
@@ -28477,7 +32691,7 @@ class GetPayrollCostParams(TypedDict):
 class GetPayrollCalendarParams(TypedDict):
     """Los parámetros de GET /v1/payroll_calendar."""
     issuer: NotRequired[str]
-    """Solo los de este emisor (iss_…). Sin él, los de todos los emisores que la llave puede usar, emisor por emisor (cada objeto dice el suyo en issuer); con más de 25, mándelo."""
+    """El emisor (iss_…). Puede omitirse si la llave o la cuenta tienen uno solo."""
     days_ahead: NotRequired[int]
     """Hasta cuántos días adelante (por omisión 90, hasta 366)."""
     days_back: NotRequired[int]
@@ -28672,7 +32886,7 @@ class UpdateRepseContractParams(TypedDict):
 class GetRepseProfileParams(TypedDict):
     """Los parámetros de GET /v1/repse_profile."""
     issuer: NotRequired[str]
-    """Solo los de este emisor (iss_…). Sin él, los de todos los emisores que la llave puede usar, emisor por emisor (cada objeto dice el suyo en issuer); con más de 25, mándelo."""
+    """El emisor (iss_…). Puede omitirse si la llave o la cuenta tienen uno solo."""
 
 
 class UpdateRepseProfileParams(TypedDict):
@@ -28707,13 +32921,518 @@ class UpdateRepseProfileParams(TypedDict):
 class GetRepseReturnParams(TypedDict):
     """Los parámetros de GET /v1/repse_returns/{period}."""
     issuer: NotRequired[str]
+    """El emisor (iss_…). Puede omitirse si la llave o la cuenta tienen uno solo."""
+
+
+class CreateRiskCaseParams(TypedDict):
+    issuer: NotRequired[str]
+    """El emisor (iss_…). Puede omitirse si la llave o la cuenta tienen uno solo."""
+    employee: NotRequired[str | None]
+    """El empleado que lo tuvo (emp_…). De él salen el nombre, el NSS, la CURP y el registro patronal que no mande. Sin él, mande worker_name."""
+    worker_name: NotRequired[str | None]
+    """El nombre de quien lo tuvo, si no es un empleado de Nómina."""
+    social_security_number: NotRequired[str | None]
+    """Su NSS. Por omisión, el del empleado."""
+    curp: NotRequired[str | None]
+    """Su CURP. Por omisión, la del empleado."""
+    employer_registration: NotRequired[str | None]
+    """El registro patronal donde ocurrió, de los del emisor. Por omisión, el del empleado o el principal."""
+    kind: Literal["accidente", "enfermedad", "trayecto"]
+    """accidente (accidente de trabajo), enfermedad (enfermedad de trabajo) o trayecto (accidente entre su casa y el trabajo, que no cuenta para la prima: LSS art. 72)."""
+    stage: NotRequired[Literal["caso", "recaida", "revision"]]
+    """caso (uno nuevo, por omisión), recaida (solo sus días subsidiados) o revision (solo lo que aumentó el porcentaje de incapacidad permanente). RACERF art. 37."""
+    occurred_on: str
+    """Cuándo ocurrió (AAAA-MM-DD)."""
+    ended_on: NotRequired[str | None]
+    """Cuándo terminó: el alta, el dictamen de incapacidad permanente o la defunción. null mientras siga abierto. El caso cuenta en el año en que termina."""
+    subsidized_days: NotRequired[int]
+    """Días subsidiados por incapacidad temporal, de sus certificados. Por omisión 0."""
+    permanent_disability_percent: NotRequired[float]
+    """Incapacidad permanente del dictamen del IMSS, en por ciento, de 0 a 100: 15 es 15%. Por omisión 0."""
+    death: NotRequired[bool]
+    """true si la persona falleció por este riesgo."""
+    folio: NotRequired[str | None]
+    """El folio del IMSS."""
+    note: NotRequired[str | None]
+    """Una nota."""
+
+
+# Los parámetros de GET /v1/risk_cases.
+ListRiskCasesParams = TypedDict(
+    "ListRiskCasesParams",
+    {
+        "limit": "NotRequired[int]",
+        "starting_after": "NotRequired[str]",
+        "issuer": "NotRequired[str]",
+        "year": "NotRequired[int]",
+        "employer_registration": "NotRequired[str]",
+        "created[gte]": "NotRequired[str]",
+        "created[gt]": "NotRequired[str]",
+        "created[lte]": "NotRequired[str]",
+        "created[lt]": "NotRequired[str]",
+    },
+)
+
+
+class UpdateRiskCaseParams(TypedDict):
+    employee: NotRequired[str | None]
+    """El empleado que lo tuvo (emp_…). De él salen el nombre, el NSS, la CURP y el registro patronal que no mande. Sin él, mande worker_name."""
+    worker_name: NotRequired[str | None]
+    """El nombre de quien lo tuvo, si no es un empleado de Nómina."""
+    social_security_number: NotRequired[str | None]
+    """Su NSS. Por omisión, el del empleado."""
+    curp: NotRequired[str | None]
+    """Su CURP. Por omisión, la del empleado."""
+    employer_registration: NotRequired[str | None]
+    """El registro patronal donde ocurrió, de los del emisor. Por omisión, el del empleado o el principal."""
+    kind: NotRequired[Literal["accidente", "enfermedad", "trayecto"]]
+    """accidente (accidente de trabajo), enfermedad (enfermedad de trabajo) o trayecto (accidente entre su casa y el trabajo, que no cuenta para la prima: LSS art. 72)."""
+    stage: NotRequired[Literal["caso", "recaida", "revision"]]
+    """caso (uno nuevo, por omisión), recaida (solo sus días subsidiados) o revision (solo lo que aumentó el porcentaje de incapacidad permanente). RACERF art. 37."""
+    occurred_on: NotRequired[str]
+    """Cuándo ocurrió (AAAA-MM-DD)."""
+    ended_on: NotRequired[str | None]
+    """Cuándo terminó: el alta, el dictamen de incapacidad permanente o la defunción. null mientras siga abierto. El caso cuenta en el año en que termina."""
+    subsidized_days: NotRequired[int]
+    """Días subsidiados por incapacidad temporal, de sus certificados. Por omisión 0."""
+    permanent_disability_percent: NotRequired[float]
+    """Incapacidad permanente del dictamen del IMSS, en por ciento, de 0 a 100: 15 es 15%. Por omisión 0."""
+    death: NotRequired[bool]
+    """true si la persona falleció por este riesgo."""
+    folio: NotRequired[str | None]
+    """El folio del IMSS."""
+    note: NotRequired[str | None]
+    """Una nota."""
+
+
+class GetRiskPremiumFiguresParams(TypedDict):
+    """Los parámetros de GET /v1/risk_premiums/figures."""
+    issuer: NotRequired[str]
+    """El emisor (iss_…). Puede omitirse si la llave o la cuenta tienen uno solo."""
+    year: NotRequired[int]
+    """El año que se revisa, desde 2020. Por omisión, en enero y febrero el que terminó; después, el actual."""
+    employer_registration: NotRequired[str]
+    """Solo las de este registro patronal."""
+
+
+class PreviewRiskPremiumParams(TypedDict):
+    issuer: NotRequired[str]
+    """El emisor (iss_…). Puede omitirse si la llave o la cuenta tienen uno solo."""
+    year: int
+    """El año que se revisa, de enero a diciembre. Su prima rige desde el 1 de marzo del siguiente."""
+    employer_registrations: list[str]
+    """El registro patronal. Los que tiene en un mismo municipio, o en la Ciudad de México, van juntos; los de otro municipio, aparte (RACERF art. 32 fr. VIII)."""
+    method: NotRequired[Literal["siniestralidad", "media"]]
+    """siniestralidad (por omisión: la fórmula del art. 72 de la LSS) o media (la prima media de su clase, solo con menos de 10 trabajadores)."""
+    risk_class: NotRequired[int | None]
+    """Con media: la clase de riesgo de su actividad, de 1 (clase I) a 5 (clase V)."""
+    accredited_safety_system: NotRequired[bool]
+    """true si la STPS acreditó su sistema de administración y seguridad en el trabajo: el factor de prima es 2.2 en vez de 2.3 (RACERF art. 39)."""
+    subsidized_days: NotRequired[int]
+    """Días subsidiados del año. Por omisión, los de los casos que terminaron en él."""
+    permanent_disability_percent: NotRequired[float]
+    """Suma de las incapacidades permanentes del año, en por ciento: 15 es 15%, y dos de 60% suman 120. Por omisión, la de los casos."""
+    deaths: NotRequired[int]
+    """Defunciones del año por riesgos de trabajo. Por omisión, las de los casos."""
+    insured_days: NotRequired[float]
+    """Días cotizados en el año por todos los trabajadores, como los da el SUA. Por omisión, los de los recibos de nómina timbrados."""
+    previous_premium: NotRequired[float]
+    """La prima que paga hasta febrero, como fracción: 0.0054355 es 0.54355%. Por omisión, la registrada. La nueva no puede subir ni bajar más de 0.01, un punto (LSS art. 74)."""
+
+
+class CreateRiskPremiumParams(TypedDict):
+    issuer: NotRequired[str]
+    """El emisor (iss_…). Puede omitirse si la llave o la cuenta tienen uno solo."""
+    year: int
+    """El año que se revisa, de enero a diciembre. Su prima rige desde el 1 de marzo del siguiente."""
+    employer_registrations: list[str]
+    """El registro patronal. Los que tiene en un mismo municipio, o en la Ciudad de México, van juntos; los de otro municipio, aparte (RACERF art. 32 fr. VIII)."""
+    method: NotRequired[Literal["siniestralidad", "media"]]
+    """siniestralidad (por omisión: la fórmula del art. 72 de la LSS) o media (la prima media de su clase, solo con menos de 10 trabajadores)."""
+    risk_class: NotRequired[int | None]
+    """Con media: la clase de riesgo de su actividad, de 1 (clase I) a 5 (clase V)."""
+    accredited_safety_system: NotRequired[bool]
+    """true si la STPS acreditó su sistema de administración y seguridad en el trabajo: el factor de prima es 2.2 en vez de 2.3 (RACERF art. 39)."""
+    subsidized_days: NotRequired[int]
+    """Días subsidiados del año. Por omisión, los de los casos que terminaron en él."""
+    permanent_disability_percent: NotRequired[float]
+    """Suma de las incapacidades permanentes del año, en por ciento: 15 es 15%, y dos de 60% suman 120. Por omisión, la de los casos."""
+    deaths: NotRequired[int]
+    """Defunciones del año por riesgos de trabajo. Por omisión, las de los casos."""
+    insured_days: NotRequired[float]
+    """Días cotizados en el año por todos los trabajadores, como los da el SUA. Por omisión, los de los recibos de nómina timbrados."""
+    previous_premium: NotRequired[float]
+    """La prima que paga hasta febrero, como fracción: 0.0054355 es 0.54355%. Por omisión, la registrada. La nueva no puede subir ni bajar más de 0.01, un punto (LSS art. 74)."""
+    filed_on: NotRequired[str | None]
+    """El día en que presentó la determinación al IMSS, en IDSE o SUA. null u omitido si falta presentarla."""
+    folio: NotRequired[str | None]
+    """El folio del acuse del IMSS."""
+
+
+# Los parámetros de GET /v1/risk_premiums.
+ListRiskPremiumsParams = TypedDict(
+    "ListRiskPremiumsParams",
+    {
+        "limit": "NotRequired[int]",
+        "starting_after": "NotRequired[str]",
+        "issuer": "NotRequired[str]",
+        "year": "NotRequired[int]",
+        "employer_registration": "NotRequired[str]",
+        "created[gte]": "NotRequired[str]",
+        "created[gt]": "NotRequired[str]",
+        "created[lte]": "NotRequired[str]",
+        "created[lt]": "NotRequired[str]",
+    },
+)
+
+
+class CreateStandingJobParamsWorkday(TypedDict):
+    start: str
+    """La entrada (HH:MM)."""
+    end: str
+    """La salida (HH:MM), con las horas extra. Si es a la misma hora de la entrada o antes, es del día siguiente."""
+    meal_start: NotRequired[str | None]
+    """Cuándo empieza la comida (HH:MM). Va con meal_end."""
+    meal_end: NotRequired[str | None]
+    """Cuándo termina la comida (HH:MM)."""
+
+
+class CreateStandingJobParamsBreaksItem(TypedDict):
+    start: str
+    """La hora en que se sientan (HH:MM)."""
+    minutes: int
+    """Cuántos minutos, sin el traslado. La norma pide 10 o más (quinta, fr. III y VIII)."""
+
+
+class CreateStandingJobParams(TypedDict):
+    issuer: NotRequired[str]
+    """El emisor (iss_…). Puede omitirse si la llave o la cuenta tienen uno solo."""
+    position: str
+    """El puesto, como en los empleados. Mayúsculas y acentos no distinguen un puesto de otro."""
+    branch: NotRequired[str | None]
+    """La sucursal (brn_…), si ahí el puesto se revisa aparte. null u omitido: todas."""
+    works_standing: NotRequired[bool | None]
+    """Primera pregunta del anexo único: si quienes tienen el puesto trabajan de pie. Con false, las disposiciones no aplican al puesto. null mientras no se conteste."""
+    can_sit: NotRequired[bool | None]
+    """Segunda pregunta: si pueden hacer sus actividades sentados."""
+    seat_at_post: NotRequired[bool | None]
+    """Con can_sit true: si hay espacio en su puesto de trabajo para un asiento o silla con respaldo."""
+    seat_nearby: NotRequired[bool | None]
+    """Si no pueden sentarse o no hay espacio en el puesto: si lo hay cerca. Con false se determina un lugar alejado, dentro de las mismas instalaciones."""
+    group: NotRequired[bool]
+    """true si es un grupo que trabaja de pie permanentemente en un área común: descansa por turnos (quinta, fr. II b))."""
+    seat_place: NotRequired[str | None]
+    """Dónde está el asiento o silla con respaldo, en sus palabras."""
+    workday: NotRequired[CreateStandingJobParamsWorkday | None]
+    """La jornada. La comida cuenta como descanso y al terminar el tiempo empieza de nuevo (quinta, fr. V)."""
+    breaks: NotRequired[list[CreateStandingJobParamsBreaksItem]]
+    """Los descansos de la jornada, hasta 24. Se guardan como los mande: si no cumplen, break_problems dice por qué."""
+    agreed_on: NotRequired[str | None]
+    """El día en que acordó con las personas trabajadoras el lugar y los descansos (anexo único), o null."""
+    informed_on: NotRequired[str | None]
+    """El día en que les informó los riesgos y las medidas de prevención (quinta, fr. IX), o null."""
+    signaled: NotRequired[bool]
+    """true si el área de los asientos está señalizada (quinta, fr. X)."""
+    in_work_rules: NotRequired[bool]
+    """true si las medidas ya están en el Reglamento Interior de Trabajo (quinta, fr. IV)."""
+    in_safety_diagnosis: NotRequired[bool]
+    """true si ya están en el diagnóstico de la NOM-030-STPS-2009 (quinta, fr. IV)."""
+    note: NotRequired[str | None]
+    """Las características del puesto: espacio, tipo de piso, tiempo de pie, calzado (quinta, fr. VI)."""
+
+
+# Los parámetros de GET /v1/standing_jobs.
+ListStandingJobsParams = TypedDict(
+    "ListStandingJobsParams",
+    {
+        "limit": "NotRequired[int]",
+        "starting_after": "NotRequired[str]",
+        "issuer": "NotRequired[str]",
+        "created[gte]": "NotRequired[str]",
+        "created[gt]": "NotRequired[str]",
+        "created[lte]": "NotRequired[str]",
+        "created[lt]": "NotRequired[str]",
+    },
+)
+
+
+class ListStandingJobPositionsParams(TypedDict):
+    """Los parámetros de GET /v1/standing_jobs/positions."""
+    issuer: NotRequired[str]
+    """El emisor (iss_…). Puede omitirse si la llave o la cuenta tienen uno solo."""
+
+
+class PreviewStandingJobParamsWorkday(TypedDict):
+    start: str
+    """La entrada (HH:MM)."""
+    end: str
+    """La salida (HH:MM), con las horas extra. Si es a la misma hora de la entrada o antes, es del día siguiente."""
+    meal_start: NotRequired[str | None]
+    """Cuándo empieza la comida (HH:MM). Va con meal_end."""
+    meal_end: NotRequired[str | None]
+    """Cuándo termina la comida (HH:MM)."""
+
+
+class PreviewStandingJobParamsBreaksItem(TypedDict):
+    start: str
+    """La hora en que se sientan (HH:MM)."""
+    minutes: int
+    """Cuántos minutos, sin el traslado. La norma pide 10 o más (quinta, fr. III y VIII)."""
+
+
+class PreviewStandingJobParams(TypedDict):
+    issuer: NotRequired[str]
+    """El emisor (iss_…). Puede omitirse si la llave o la cuenta tienen uno solo."""
+    works_standing: NotRequired[bool | None]
+    """Primera pregunta del anexo único: si quienes tienen el puesto trabajan de pie. Con false, las disposiciones no aplican al puesto. null mientras no se conteste."""
+    can_sit: NotRequired[bool | None]
+    """Segunda pregunta: si pueden hacer sus actividades sentados."""
+    seat_at_post: NotRequired[bool | None]
+    """Con can_sit true: si hay espacio en su puesto de trabajo para un asiento o silla con respaldo."""
+    seat_nearby: NotRequired[bool | None]
+    """Si no pueden sentarse o no hay espacio en el puesto: si lo hay cerca. Con false se determina un lugar alejado, dentro de las mismas instalaciones."""
+    group: NotRequired[bool]
+    """true si es un grupo que trabaja de pie permanentemente en un área común: descansa por turnos (quinta, fr. II b))."""
+    workday: NotRequired[PreviewStandingJobParamsWorkday | None]
+    """La jornada. La comida cuenta como descanso y al terminar el tiempo empieza de nuevo (quinta, fr. V)."""
+    breaks: NotRequired[list[PreviewStandingJobParamsBreaksItem]]
+    """Los descansos que quiere revisar. Sin ellos, los propone."""
+    interval_minutes: NotRequired[int]
+    """Para proponerlos: cuántos minutos de pie a lo más, de 15 a 150 (el máximo de la quinta, fr. III). Por omisión, 120."""
+    break_minutes: NotRequired[int]
+    """Para proponerlos: cuánto dura cada uno, de 10 (el mínimo de la quinta, fr. III) a 120 minutos. Por omisión, 10."""
+
+
+class UpdateStandingJobParamsWorkday(TypedDict):
+    start: str
+    """La entrada (HH:MM)."""
+    end: str
+    """La salida (HH:MM), con las horas extra. Si es a la misma hora de la entrada o antes, es del día siguiente."""
+    meal_start: NotRequired[str | None]
+    """Cuándo empieza la comida (HH:MM). Va con meal_end."""
+    meal_end: NotRequired[str | None]
+    """Cuándo termina la comida (HH:MM)."""
+
+
+class UpdateStandingJobParamsBreaksItem(TypedDict):
+    start: str
+    """La hora en que se sientan (HH:MM)."""
+    minutes: int
+    """Cuántos minutos, sin el traslado. La norma pide 10 o más (quinta, fr. III y VIII)."""
+
+
+class UpdateStandingJobParams(TypedDict):
+    position: NotRequired[str]
+    """El puesto, como en los empleados. Mayúsculas y acentos no distinguen un puesto de otro."""
+    branch: NotRequired[str | None]
+    """La sucursal (brn_…), si ahí el puesto se revisa aparte. null u omitido: todas."""
+    works_standing: NotRequired[bool | None]
+    """Primera pregunta del anexo único: si quienes tienen el puesto trabajan de pie. Con false, las disposiciones no aplican al puesto. null mientras no se conteste."""
+    can_sit: NotRequired[bool | None]
+    """Segunda pregunta: si pueden hacer sus actividades sentados."""
+    seat_at_post: NotRequired[bool | None]
+    """Con can_sit true: si hay espacio en su puesto de trabajo para un asiento o silla con respaldo."""
+    seat_nearby: NotRequired[bool | None]
+    """Si no pueden sentarse o no hay espacio en el puesto: si lo hay cerca. Con false se determina un lugar alejado, dentro de las mismas instalaciones."""
+    group: NotRequired[bool]
+    """true si es un grupo que trabaja de pie permanentemente en un área común: descansa por turnos (quinta, fr. II b))."""
+    seat_place: NotRequired[str | None]
+    """Dónde está el asiento o silla con respaldo, en sus palabras."""
+    workday: NotRequired[UpdateStandingJobParamsWorkday | None]
+    """La jornada. La comida cuenta como descanso y al terminar el tiempo empieza de nuevo (quinta, fr. V)."""
+    breaks: NotRequired[list[UpdateStandingJobParamsBreaksItem]]
+    """Los descansos de la jornada, hasta 24. Se guardan como los mande: si no cumplen, break_problems dice por qué."""
+    agreed_on: NotRequired[str | None]
+    """El día en que acordó con las personas trabajadoras el lugar y los descansos (anexo único), o null."""
+    informed_on: NotRequired[str | None]
+    """El día en que les informó los riesgos y las medidas de prevención (quinta, fr. IX), o null."""
+    signaled: NotRequired[bool]
+    """true si el área de los asientos está señalizada (quinta, fr. X)."""
+    in_work_rules: NotRequired[bool]
+    """true si las medidas ya están en el Reglamento Interior de Trabajo (quinta, fr. IV)."""
+    in_safety_diagnosis: NotRequired[bool]
+    """true si ya están en el diagnóstico de la NOM-030-STPS-2009 (quinta, fr. IV)."""
+    note: NotRequired[str | None]
+    """Las características del puesto: espacio, tipo de piso, tiempo de pie, calzado (quinta, fr. VI)."""
+
+
+class CreateEmployeeDocumentParams(TypedDict):
+    employee: str
+    """El empleado (emp_…)."""
+    kind: Literal["contrato", "anexo", "teletrabajo", "aviso", "convenio", "rescision", "constancia", "otro"]
+    """Qué documento es. La renuncia no está: la escribe el trabajador en «Mi nómina»."""
+    title: NotRequired[str | None]
+    """El título del documento. null u omitido: el nombre de su tipo."""
+    text: NotRequired[str]
+    """El texto, en Markdown sencillo: títulos con «## », listas con «- » o «1. » y **negritas**. Los campos entre llaves, como {{empleado}}, {{puesto}} o {{salario_diario}}, toman el dato de la nómina."""
+    representative: NotRequired[str | None]
+    """El nombre completo de quien firma por la empresa. Hace falta para enviarlo."""
+    signers: NotRequired[list[Literal["employee", "employer"]]]
+    """Quién firma, solo en aviso y otro: employee, employer o los dos (por omisión). Los demás tipos ya lo tienen definido."""
+    dated_on: NotRequired[str | None]
+    """Cuándo se firma o se expide (AAAA-MM-DD). Por omisión, hoy."""
+    expires_on: NotRequired[str | None]
+    """Hasta cuándo vale (AAAA-MM-DD), o null."""
+    note: NotRequired[str | None]
+    """Una nota para su equipo. El empleado no la ve."""
+    template: NotRequired[str]
+    """Un texto guardado (edt_…) para empezar, en lugar de text. Debe ser del mismo tipo."""
+    replaces: NotRequired[str | None]
+    """El documento (edo_…) del mismo empleado que este reemplaza."""
+
+
+# Los parámetros de GET /v1/employee_documents.
+ListEmployeeDocumentsParams = TypedDict(
+    "ListEmployeeDocumentsParams",
+    {
+        "limit": "NotRequired[int]",
+        "starting_after": "NotRequired[str]",
+        "issuer": "NotRequired[str]",
+        "employee": "NotRequired[str]",
+        "status": "NotRequired[Literal[\"draft\", \"sent\", \"signed\", \"paper\", \"file\", \"void\"]]",
+        "created[gte]": "NotRequired[str]",
+        "created[gt]": "NotRequired[str]",
+        "created[lte]": "NotRequired[str]",
+        "created[lt]": "NotRequired[str]",
+    },
+)
+
+
+class UploadEmployeeDocumentParams(TypedDict):
+    employee: str
+    """El empleado (emp_…)."""
+    kind: Literal["identificacion", "curp", "constancia_fiscal", "nss", "domicilio", "acta", "cuenta", "infonavit", "estudios", "licencia", "medico", "alta_imss", "acuse_rescision", "convenio_ratificado", "aviso_pension", "otro_archivo", "contrato", "anexo", "teletrabajo", "aviso", "convenio", "rescision", "constancia", "otro", "renuncia"]
+    """Qué es. Un archivo del expediente (identificacion, curp, domicilio…) queda como file; un documento firmado en papel (contrato, convenio, renuncia…), como paper."""
+    file: str
+    """El archivo en base64: PDF, imagen, Word o Excel."""
+    file_name: str
+    """El nombre del archivo con su extensión, por ejemplo contrato.pdf."""
+    title: NotRequired[str | None]
+    """El título del documento. null u omitido: el nombre de su tipo."""
+    dated_on: NotRequired[str | None]
+    """Cuándo se firma o se expide (AAAA-MM-DD), o null."""
+    expires_on: NotRequired[str | None]
+    """Hasta cuándo vale (AAAA-MM-DD), o null."""
+    note: NotRequired[str | None]
+    """Una nota para su equipo. El empleado no la ve."""
+
+
+class GetEmployeeRequiredFilesParams(TypedDict):
+    """Los parámetros de GET /v1/employee_documents/required_files."""
+    issuer: NotRequired[str]
+    """El emisor (iss_…). Puede omitirse si la llave o la cuenta tienen uno solo."""
+
+
+class UpdateEmployeeRequiredFilesParams(TypedDict):
+    issuer: NotRequired[str]
+    """El emisor (iss_…). Puede omitirse si la llave o la cuenta tienen uno solo."""
+    kinds: list[Literal["identificacion", "curp", "constancia_fiscal", "nss", "domicilio", "acta", "cuenta", "infonavit", "estudios", "licencia", "medico", "alta_imss", "acuse_rescision", "convenio_ratificado", "aviso_pension", "otro_archivo"]]
+    """Los archivos que pide a cada empleado. Reemplaza la lista; [] no pide nada."""
+
+
+class UpdateEmployeeDocumentParams(TypedDict):
+    kind: NotRequired[Literal["contrato", "anexo", "teletrabajo", "aviso", "convenio", "rescision", "constancia", "otro"]]
+    """Qué documento es. La renuncia no está: la escribe el trabajador en «Mi nómina»."""
+    title: NotRequired[str | None]
+    """El título del documento. null u omitido: el nombre de su tipo."""
+    text: NotRequired[str]
+    """El texto, en Markdown sencillo: títulos con «## », listas con «- » o «1. » y **negritas**. Los campos entre llaves, como {{empleado}}, {{puesto}} o {{salario_diario}}, toman el dato de la nómina."""
+    representative: NotRequired[str | None]
+    """El nombre completo de quien firma por la empresa. Hace falta para enviarlo."""
+    signers: NotRequired[list[Literal["employee", "employer"]]]
+    """Quién firma, solo en aviso y otro: employee, employer o los dos (por omisión). Los demás tipos ya lo tienen definido."""
+    dated_on: NotRequired[str | None]
+    """Cuándo se firma o se expide (AAAA-MM-DD). Por omisión, hoy."""
+    expires_on: NotRequired[str | None]
+    """Hasta cuándo vale (AAAA-MM-DD), o null."""
+    note: NotRequired[str | None]
+    """Una nota para su equipo. El empleado no la ve."""
+
+
+class SendEmployeeDocumentParams(TypedDict):
+    content_hash: str
+    """El content_hash del borrador que revisó. Si el texto o sus datos cambiaron desde entonces, no se envía."""
+
+
+class WithdrawEmployeeDocumentParams(TypedDict):
+    reason: str
+    """Por qué se retira. Queda en la historia del documento."""
+
+
+class CreateEmployeeDocumentTemplateParams(TypedDict):
+    issuer: NotRequired[str]
+    """El emisor (iss_…). Puede omitirse si la llave o la cuenta tienen uno solo."""
+    kind: Literal["contrato", "anexo", "teletrabajo", "aviso", "convenio", "rescision", "constancia", "otro"]
+    """Para qué documento es."""
+    name: str
+    """Cómo se llama en su lista de textos."""
+    text: str
+    """El texto, en Markdown sencillo: títulos con «## », listas con «- » o «1. » y **negritas**. Los campos entre llaves, como {{empleado}}, {{puesto}} o {{salario_diario}}, toman el dato de la nómina."""
+
+
+class ListEmployeeDocumentTemplatesParams(TypedDict):
+    """Los parámetros de GET /v1/employee_document_templates."""
+    limit: NotRequired[int]
+    """Cuántos por página, de 1 a 100. Por omisión 10."""
+    starting_after: NotRequired[str]
+    """El id del último de la página anterior, para la siguiente."""
+    issuer: NotRequired[str]
     """Solo los de este emisor (iss_…). Sin él, los de todos los emisores que la llave puede usar, emisor por emisor (cada objeto dice el suyo en issuer); con más de 25, mándelo."""
+
+
+class UpdateEmployeeDocumentTemplateParams(TypedDict):
+    kind: NotRequired[Literal["contrato", "anexo", "teletrabajo", "aviso", "convenio", "rescision", "constancia", "otro"]]
+    """Para qué documento es."""
+    name: NotRequired[str]
+    """Cómo se llama en su lista de textos."""
+    text: NotRequired[str]
+    """El texto, en Markdown sencillo: títulos con «## », listas con «- » o «1. » y **negritas**. Los campos entre llaves, como {{empleado}}, {{puesto}} o {{salario_diario}}, toman el dato de la nómina."""
+
+
+class UpdateEmployeeContractDataParamsBeneficiariesItem(TypedDict):
+    name: str
+    """El nombre del beneficiario."""
+    relation: NotRequired[str]
+    """El parentesco o la relación."""
+    share_percent: float
+    """Su porcentaje, de 0 a 100."""
+
+
+class UpdateEmployeeContractDataParams(TypedDict):
+    nationality: NotRequired[str | None]
+    """La nacionalidad (art. 25, fr. I)."""
+    marital_status: NotRequired[str | None]
+    """El estado civil (art. 25, fr. I)."""
+    address: NotRequired[str | None]
+    """El domicilio del trabajador (art. 25, fr. I)."""
+    phone: NotRequired[str | None]
+    """Su teléfono."""
+    duties: NotRequired[str | None]
+    """Los servicios que presta, con la mayor precisión posible (art. 25, fr. III)."""
+    work_place: NotRequired[str | None]
+    """El lugar o los lugares de trabajo (art. 25, fr. IV)."""
+    schedule: NotRequired[str | None]
+    """El horario, en palabras (art. 25, fr. V)."""
+    weekly_hours: NotRequired[float | None]
+    """Las horas a la semana (art. 25, fr. V)."""
+    rest_days: NotRequired[str | None]
+    """Los días de descanso (art. 25, fr. IX)."""
+    pay_place: NotRequired[str | None]
+    """El lugar de pago (art. 25, fr. VII)."""
+    pay_day: NotRequired[str | None]
+    """El día de pago (art. 25, fr. VII)."""
+    beneficiaries: NotRequired[list[UpdateEmployeeContractDataParamsBeneficiariesItem]]
+    """A quién se pagan salarios y prestaciones si el trabajador muere o desaparece (arts. 25, fr. X, y 501). Reemplaza la lista."""
+    emergency_name: NotRequired[str | None]
+    """A quién llamar en una emergencia."""
+    emergency_phone: NotRequired[str | None]
+    """El teléfono de esa persona."""
 
 
 class GetPayrollOrgChartParams(TypedDict):
     """Los parámetros de GET /v1/payroll_org_chart."""
     issuer: NotRequired[str]
-    """Solo los de este emisor (iss_…). Sin él, los de todos los emisores que la llave puede usar, emisor por emisor (cada objeto dice el suyo en issuer); con más de 25, mándelo."""
+    """El emisor (iss_…). Puede omitirse si la llave o la cuenta tienen uno solo."""
     as_of: NotRequired[str]
     """Un día pasado (YYYY-MM-DD): el organigrama como estaba al cierre de ese día, con los jefes, departamentos y sucursales que tenían (se guardan desde el 21 de noviembre de 2026)."""
 
@@ -28820,7 +33539,7 @@ class PublishPayrollVacancyParams(TypedDict):
 class GetHiringParams(TypedDict):
     """Los parámetros de GET /v1/hiring."""
     issuer: NotRequired[str]
-    """Solo los de este emisor (iss_…). Sin él, los de todos los emisores que la llave puede usar, emisor por emisor (cada objeto dice el suyo en issuer); con más de 25, mándelo."""
+    """El emisor (iss_…). Puede omitirse si la llave o la cuenta tienen uno solo."""
 
 
 class UpdateHiringSettingsParams(TypedDict):
@@ -28986,7 +33705,7 @@ class HireCandidateParams(TypedDict):
 class GetTrainingParams(TypedDict):
     """Los parámetros de GET /v1/training."""
     issuer: NotRequired[str]
-    """Solo los de este emisor (iss_…). Sin él, los de todos los emisores que la llave puede usar, emisor por emisor (cada objeto dice el suyo en issuer); con más de 25, mándelo."""
+    """El emisor (iss_…). Puede omitirse si la llave o la cuenta tienen uno solo."""
 
 
 class UpdateTrainingSettingsParamsCommissionItem(TypedDict):
@@ -29165,7 +33884,7 @@ class UpdateEmployeeTrainingParams(TypedDict):
 class GetClimateParams(TypedDict):
     """Los parámetros de GET /v1/climate."""
     issuer: NotRequired[str]
-    """Solo los de este emisor (iss_…). Sin él, los de todos los emisores que la llave puede usar, emisor por emisor (cada objeto dice el suyo en issuer); con más de 25, mándelo."""
+    """El emisor (iss_…). Puede omitirse si la llave o la cuenta tienen uno solo."""
 
 
 class UpdateClimatePolicyParams(TypedDict):
@@ -29423,7 +34142,7 @@ class CreateReviewCycleParamsRules(TypedDict):
     objectives_weight: float
     """Cuánto pesan los objetivos en el resultado, de 0 a 100; el resto son las competencias."""
     anonymous_min: int
-    """Compañeros o personas a su cargo con menos respuestas no cuentan, para que no se sepa quién contestó qué."""
+    """De 2 a 20. Compañeros o personas a su cargo con menos respuestas no cuentan, para que no se sepa quién contestó qué."""
     box_cuts: list[float]
     """Los cortes de desempeño de la matriz de 9 cuadros: debajo del primero es bajo, desde el segundo es alto."""
 
@@ -29505,7 +34224,7 @@ class UpdateReviewCycleParamsRules(TypedDict):
     objectives_weight: float
     """Cuánto pesan los objetivos en el resultado, de 0 a 100; el resto son las competencias."""
     anonymous_min: int
-    """Compañeros o personas a su cargo con menos respuestas no cuentan, para que no se sepa quién contestó qué."""
+    """De 2 a 20. Compañeros o personas a su cargo con menos respuestas no cuentan, para que no se sepa quién contestó qué."""
     box_cuts: list[float]
     """Los cortes de desempeño de la matriz de 9 cuadros: debajo del primero es bajo, desde el segundo es alto."""
 
@@ -30831,7 +35550,7 @@ class UpdateAttendanceRotationParams(TypedDict):
 class GetAttendanceSettingsParams(TypedDict):
     """Los parámetros de GET /v1/attendance/settings."""
     issuer: NotRequired[str]
-    """Solo los de este emisor (iss_…). Sin él, los de todos los emisores que la llave puede usar, emisor por emisor (cada objeto dice el suyo en issuer); con más de 25, mándelo."""
+    """El emisor (iss_…). Puede omitirse si la llave o la cuenta tienen uno solo."""
 
 
 class UpdateAttendanceSettingsParamsDefaultScheduleItemSegmentsItem(TypedDict):
@@ -31124,7 +35843,7 @@ class ResolveAttendanceRequestParams(TypedDict):
 class GetAttendanceCalendarParams(TypedDict):
     """Los parámetros de GET /v1/attendance/calendar."""
     issuer: NotRequired[str]
-    """Solo los de este emisor (iss_…). Sin él, los de todos los emisores que la llave puede usar, emisor por emisor (cada objeto dice el suyo en issuer); con más de 25, mándelo."""
+    """El emisor (iss_…). Puede omitirse si la llave o la cuenta tienen uno solo."""
     month: str
     """El mes, AAAA-MM."""
     employee: NotRequired[str]
@@ -31294,7 +36013,7 @@ class CreateExpenseItemParams(TypedDict):
     foreign_currency: NotRequired[str | None]
     """La moneda (USD, EUR…)."""
     people: NotRequired[int]
-    """En alimentos, cuántas personas comieron: el tope es por persona."""
+    """En alimentos, cuántas personas comieron; en hospedaje, cuántas noches ampara, y en auto, cuántos días: el tope es por cada una."""
     payment: NotRequired[Literal["tarjeta_empresa", "tarjeta_propia", "efectivo", "transferencia", "otro"] | None]
     """Cómo se pagó: tarjeta_empresa (no se le reembolsa), tarjeta_propia, efectivo, transferencia u otro."""
     receipt: NotRequired[Literal["cfdi", "extranjero", "ticket", "ninguno"]]
@@ -31317,7 +36036,7 @@ class UpdateExpenseItemParams(TypedDict):
     foreign_currency: NotRequired[str | None]
     """La moneda (USD, EUR…)."""
     people: NotRequired[int]
-    """En alimentos, cuántas personas comieron: el tope es por persona."""
+    """En alimentos, cuántas personas comieron; en hospedaje, cuántas noches ampara, y en auto, cuántos días: el tope es por cada una."""
     payment: NotRequired[Literal["tarjeta_empresa", "tarjeta_propia", "efectivo", "transferencia", "otro"] | None]
     """Cómo se pagó: tarjeta_empresa (no se le reembolsa), tarjeta_propia, efectivo, transferencia u otro."""
     receipt: NotRequired[Literal["cfdi", "extranjero", "ticket", "ninguno"]]
@@ -31346,7 +36065,7 @@ class CreateExpenseMovementParams(TypedDict):
 class GetExpensePolicyParams(TypedDict):
     """Los parámetros de GET /v1/expense_policy."""
     issuer: NotRequired[str]
-    """Solo los de este emisor (iss_…). Sin él, los de todos los emisores que la llave puede usar, emisor por emisor (cada objeto dice el suyo en issuer); con más de 25, mándelo."""
+    """El emisor (iss_…). Puede omitirse si la llave o la cuenta tienen uno solo."""
 
 
 class UpdateExpensePolicyParamsLimitsValue(TypedDict):
@@ -31400,7 +36119,7 @@ class CreateCustomerParams(TypedDict):
     email: NotRequired[str | None]
     """Correo del cliente (varios separados por comas), a donde van sus facturas con send_email."""
     use: NotRequired[str]
-    """Uso del CFDI (UsoCFDI), clave de c_UsoCFDI. Por omisión G03, o S01 con régimen 616."""
+    """Uso del CFDI (UsoCFDI), clave de c_UsoCFDI. Por omisión G03, o S01 si el régimen del cliente no lo admite, como 605 y 616."""
     foreign: NotRequired[CreateCustomerParamsForeign | None]
     """Si es extranjero: su país de residencia (ResidenciaFiscal, c_Pais) y su número de registro tributario (NumRegIdTrib), con el RFC genérico XEXX010101000."""
     group: NotRequired[str | None]
@@ -31413,6 +36132,8 @@ class CreateCustomerParams(TypedDict):
     """true si el cliente es contribuyente de IEPS: el IEPS va desglosado en vez de sumado al precio, salvo el del alcohol, tabacos y nicotina (tasas 0.5, 2, 0.32 y 1), que va en el precio siempre (LIEPS art. 19 fr. II)."""
     credit_days: NotRequired[int | None]
     """Sus días de crédito: sus facturas vencen estos días después de su fecha (due_date, cobranza); null: los de su grupo o los de la empresa."""
+    credit_limit: NotRequired[float | None]
+    """Su límite de crédito, en pesos: la app avisa al pasarlo y el punto de venta no le fía más; POST /v1/invoices no lo revisa. null: sin límite."""
     quote_valid_days: NotRequired[int | None]
     """Días que vale una cotización nueva para este cliente (valid_until); null: los de su grupo o los de la empresa (Ajustes › Horarios)."""
     payment_terms: NotRequired[str | None]
@@ -31474,7 +36195,7 @@ class UpdateCustomerParams(TypedDict):
     email: NotRequired[str | None]
     """Correo del cliente (varios separados por comas), a donde van sus facturas con send_email."""
     use: NotRequired[str]
-    """Uso del CFDI (UsoCFDI), clave de c_UsoCFDI. Por omisión G03, o S01 con régimen 616."""
+    """Uso del CFDI (UsoCFDI), clave de c_UsoCFDI. Por omisión G03, o S01 si el régimen del cliente no lo admite, como 605 y 616."""
     foreign: NotRequired[UpdateCustomerParamsForeign | None]
     """Si es extranjero: su país de residencia (ResidenciaFiscal, c_Pais) y su número de registro tributario (NumRegIdTrib), con el RFC genérico XEXX010101000."""
     group: NotRequired[str | None]
@@ -31487,10 +36208,19 @@ class UpdateCustomerParams(TypedDict):
     """true si el cliente es contribuyente de IEPS: el IEPS va desglosado en vez de sumado al precio, salvo el del alcohol, tabacos y nicotina (tasas 0.5, 2, 0.32 y 1), que va en el precio siempre (LIEPS art. 19 fr. II)."""
     credit_days: NotRequired[int | None]
     """Sus días de crédito: sus facturas vencen estos días después de su fecha (due_date, cobranza); null: los de su grupo o los de la empresa."""
+    credit_limit: NotRequired[float | None]
+    """Su límite de crédito, en pesos: la app avisa al pasarlo y el punto de venta no le fía más; POST /v1/invoices no lo revisa. null: sin límite."""
     quote_valid_days: NotRequired[int | None]
     """Días que vale una cotización nueva para este cliente (valid_until); null: los de su grupo o los de la empresa (Ajustes › Horarios)."""
     payment_terms: NotRequired[str | None]
     """Sus condiciones de pago («Crédito a 30 días»): las facturas nuevas en la app empiezan con ellas; null: las de la empresa. POST /v1/invoices no las pone solas: mándelas en payment_terms."""
+
+
+class UpdateCustomerAddendaParams(TypedDict):
+    type: Literal["walmart", "soriana", "liverpool", "homedepot", "chedraui", "femsa", "coppel", "autozone", "bimbo", "mabe", "pemex", "cfe", "generic"] | None
+    """Qué addenda pide (walmart, soriana, pemex…); null se la quita."""
+    values: NotRequired[dict[str, str]]
+    """Sus datos fijos, como el número de proveedor: los campos addenda.customer de esa addenda en POST /v1/invoices. Reemplazan a los que tenía."""
 
 
 class CreateCustomerDataRequestParams(TypedDict):
@@ -31759,7 +36489,7 @@ ListSatFindingCounterpartiesParams = TypedDict(
 class GetCompanyReportParams(TypedDict):
     """Los parámetros de GET /v1/company_report."""
     issuer: NotRequired[str]
-    """Solo los de este emisor (iss_…). Sin él, los de todos los emisores que la llave puede usar, emisor por emisor (cada objeto dice el suyo en issuer); con más de 25, mándelo."""
+    """El emisor (iss_…). Puede omitirse si la llave o la cuenta tienen uno solo."""
     date_gte: NotRequired[str]
     """Desde este día (AAAA-MM-DD)."""
     date_lte: NotRequired[str]
@@ -31797,6 +36527,30 @@ ListMaterialityInvoicesParams = TypedDict(
         "state": "NotRequired[Literal[\"complete\", \"partial\", \"none\"]]",
         "date_gte": "NotRequired[str]",
         "date_lte": "NotRequired[str]",
+    },
+)
+
+
+class CreateMaterialityEvidenceRequestParams(TypedDict):
+    issuer: NotRequired[str]
+    """El emisor (iss_…). Por omisión, su único emisor."""
+    supplier_tax_id: str
+    """El RFC del proveedor que emitió las facturas."""
+    invoices: list[str]
+    """Los UUID de las facturas recibidas (ingresos) de ese proveedor, los de GET /v1/materiality_invoices."""
+    kinds: list[Literal["contract", "delivery", "photo", "payment"]]
+    """Qué se le pide: contract (contrato), delivery (entregables o recepción), photo (fotos) o payment (comprobante de pago)."""
+    note: NotRequired[str]
+    """Un mensaje para el proveedor."""
+
+
+CreateMaterialityDossierParams = TypedDict(
+    "CreateMaterialityDossierParams",
+    {
+        "issuer": "NotRequired[str]",
+        "supplier_tax_id": "str",
+        "from": "str",
+        "to": "str",
     },
 )
 
@@ -31915,16 +36669,613 @@ class UpdateSatReviewParams(TypedDict):
     """Sus notas."""
 
 
+class GetCompanyFileParams(TypedDict):
+    """Los parámetros de GET /v1/company_file."""
+    issuer: NotRequired[str]
+    """El emisor (iss_…). Puede omitirse si la llave o la cuenta tienen uno solo."""
+
+
+class UpdateCompanyFileParamsShareClassesItem(TypedDict):
+    name: NotRequired[str]
+    """Su nombre, como A o B; vacío si solo hay una."""
+    nominal_value: NotRequired[float | None]
+    """Lo que vale cada acción, en pesos; null si no tienen valor nominal o son partes sociales."""
+    votes_per_share: NotRequired[float]
+    """Votos de cada acción en todos los asuntos; 0 si tiene voto limitado."""
+    variable: NotRequired[bool]
+    """true si es de la parte variable del capital."""
+
+
+class UpdateCompanyFileParams(TypedDict):
+    issuer: NotRequired[str]
+    """El emisor (iss_…), que tiene que ser persona moral. Por omisión, su único emisor."""
+    type: NotRequired[Literal["sa", "sapi", "srl", "sas", "sc", "ac", "cooperative", "other"]]
+    """Tipo de sociedad: sa, sapi, srl, sas, sc, ac, cooperative u other. De él salen las reglas de votos, asambleas y reserva legal."""
+    variable_capital: NotRequired[bool]
+    """true si es de capital variable (de C.V.)."""
+    incorporated_on: NotRequired[str | None]
+    """La fecha de la escritura constitutiva."""
+    deed: NotRequired[str | None]
+    """Número de escritura, notario y fecha, como quiera que salgan."""
+    registry: NotRequired[str | None]
+    """Folio mercantil electrónico."""
+    administration: NotRequired[Literal["sole", "board"]]
+    """sole (administrador único o gerente) o board (consejo)."""
+    share_classes: NotRequired[list[UpdateCompanyFileParamsShareClassesItem]]
+    """Las series de acciones: reemplaza la lista. Una con movimientos no se puede quitar."""
+    share_custody: NotRequired[str | None]
+    """Dónde se guardan los títulos (regla 2.8.1.22, fracción XVII)."""
+    notice_days: NotRequired[int | None]
+    """Días antes de la asamblea que piden sus estatutos para convocar; null: los de la ley."""
+    written_resolutions: NotRequired[bool]
+    """true si sus estatutos permiten resoluciones unánimes fuera de asamblea (LGSM 178)."""
+    procedure: NotRequired[str | None]
+    """Cómo identifica la empresa a sus beneficiarios controladores (regla 2.8.1.21); null: el modelo de Fiscalisto."""
+
+
+class StartCompanyFileParamsPeopleItem(TypedDict):
+    type: NotRequired[Literal["individual", "company", "trust"]]
+    """individual, company o trust (fideicomiso)."""
+    name: str
+    """Nombre completo, razón social o número de fideicomiso."""
+    tax_id: NotRequired[str | None]
+    """Su RFC, si tiene."""
+    shares: NotRequired[int]
+    """Cuántas acciones tiene, en una sociedad por acciones."""
+    amount: NotRequired[float]
+    """Su parte del capital en pesos, si son partes sociales o acciones sin valor nominal."""
+    administers: NotRequired[bool]
+    """true si es administrador único, gerente o miembro del consejo."""
+
+
+class StartCompanyFileParams(TypedDict):
+    issuer: NotRequired[str]
+    """El emisor (iss_…), que tiene que ser persona moral. Por omisión, su único emisor."""
+    type: Literal["sa", "sapi", "srl", "sas", "sc", "ac", "cooperative", "other"]
+    """Tipo de sociedad: sa, sapi, srl, sas, sc, ac, cooperative u other. De él salen las reglas de votos, asambleas y reserva legal."""
+    variable_capital: NotRequired[bool]
+    """true si es de capital variable (de C.V.)."""
+    incorporated_on: str
+    """La fecha de la escritura constitutiva."""
+    administration: NotRequired[Literal["sole", "board"]]
+    """sole (administrador único o gerente) o board (consejo)."""
+    nominal_value: NotRequired[float | None]
+    """Lo que vale cada acción, en pesos, en una sociedad por acciones."""
+    people: list[StartCompanyFileParamsPeopleItem]
+    """Los socios desde la constitución y quien la administra."""
+
+
+class ConfirmBeneficialOwnersParams(TypedDict):
+    issuer: NotRequired[str]
+    """El emisor (iss_…), que tiene que ser persona moral. Por omisión, su único emisor."""
+
+
+class GetBeneficialOwnersPdfParams(TypedDict):
+    """Los parámetros de GET /v1/company_file/beneficial_owners/pdf."""
+    issuer: NotRequired[str]
+    """El emisor (iss_…). Puede omitirse si la llave o la cuenta tienen uno solo."""
+    confirmation: NotRequired[str]
+    """Una confirmación (ofc_…) de confirmations. Por omisión, los de hoy."""
+
+
+class GetShareRegistryPdfParams(TypedDict):
+    """Los parámetros de GET /v1/company_file/share_registry/pdf."""
+    issuer: NotRequired[str]
+    """El emisor (iss_…). Puede omitirse si la llave o la cuenta tienen uno solo."""
+
+
+class DownloadCompanyFileParams(TypedDict):
+    """Los parámetros de GET /v1/company_file/download."""
+    issuer: NotRequired[str]
+    """El emisor (iss_…). Puede omitirse si la llave o la cuenta tienen uno solo."""
+
+
+class CreateCompanyFilingParams(TypedDict):
+    issuer: NotRequired[str]
+    """El emisor (iss_…), que tiene que ser persona moral. Por omisión, su único emisor."""
+    key: str
+    """La key del pendiente, como viene en duties de GET /v1/company_file (los de files: true)."""
+    filed_on: NotRequired[str]
+    """Cuándo se presentó. Por omisión, hoy."""
+    receipt: NotRequired[str | None]
+    """El folio del acuse."""
+
+
+class DeleteCompanyFilingParams(TypedDict):
+    """Los parámetros de DELETE /v1/company_file/filings/{id}."""
+    issuer: NotRequired[str]
+    """El emisor (iss_…). Puede omitirse si la llave o la cuenta tienen uno solo."""
+
+
+class GetLegalReserveParams(TypedDict):
+    """Los parámetros de GET /v1/legal_reserve."""
+    issuer: NotRequired[str]
+    """El emisor (iss_…). Puede omitirse si la llave o la cuenta tienen uno solo."""
+    year: NotRequired[int]
+    """El ejercicio. Por omisión, el año pasado."""
+
+
+class CreateLegalPartyParams(TypedDict):
+    issuer: NotRequired[str]
+    """El emisor (iss_…), que tiene que ser persona moral. Por omisión, su único emisor."""
+    type: NotRequired[Literal["individual", "company", "trust"]]
+    """individual, company o trust (fideicomiso)."""
+    name: str
+    """Nombre completo, razón social o número de fideicomiso."""
+    tax_id: NotRequired[str | None]
+    """Su RFC, si tiene."""
+    alias: NotRequired[str | None]
+    """Alias, si usa uno."""
+    birth_date: NotRequired[str | None]
+    """Fecha de nacimiento."""
+    death_date: NotRequired[str | None]
+    """Fecha de fallecimiento."""
+    sex: NotRequired[Literal["female", "male", "other"] | None]
+    """female, male u other, como en su identificación."""
+    birth_country: NotRequired[str | None]
+    """País de nacimiento, en clave de tres letras (MEX, USA)."""
+    nationalities: NotRequired[list[str] | None]
+    """Todas sus nacionalidades, en clave de tres letras."""
+    curp: NotRequired[str | None]
+    """CURP o su equivalente en otro país."""
+    tax_residence_country: NotRequired[str | None]
+    """País donde es residente para efectos fiscales."""
+    id_type: NotRequired[str | None]
+    """Qué identificación oficial es (INE, pasaporte…)."""
+    id_number: NotRequired[str | None]
+    """El número de la identificación."""
+    foreign_tax_id: NotRequired[str | None]
+    """Su número de identificación fiscal, si es de otro país y no tiene RFC."""
+    marital_status: NotRequired[Literal["single", "married", "domestic_partnership", "divorced", "widowed"] | None]
+    """single, married, domestic_partnership (concubinato), divorced o widowed."""
+    partner_name: NotRequired[str | None]
+    """Nombre del cónyuge o concubino."""
+    partner_tax_id: NotRequired[str | None]
+    """RFC del cónyuge o concubino."""
+    property_regime: NotRequired[Literal["community_property", "separate_property", "other"] | None]
+    """Régimen del matrimonio: community_property (sociedad conyugal), separate_property (separación de bienes) u other."""
+    email: NotRequired[str | None]
+    """Su correo."""
+    phone: NotRequired[str | None]
+    """Su teléfono."""
+    home_address: NotRequired[str | None]
+    """Domicilio particular."""
+    tax_address: NotRequired[str | None]
+    """Domicilio fiscal."""
+    relationship: NotRequired[str | None]
+    """Su relación con la empresa o el carácter con el que actúa."""
+    share_custody: NotRequired[str | None]
+    """Dónde están depositadas sus acciones, si no las guarda la empresa."""
+    incorporation_country: NotRequired[str | None]
+    """País donde se constituyó, si es una empresa o fideicomiso."""
+    representative: NotRequired[str | None]
+    """Quién la representa, si es una empresa o fideicomiso."""
+    chain_end_reason: NotRequired[str | None]
+    """Por qué no hay personas físicas detrás de esta empresa (cotiza en bolsa, es del gobierno…): con esto la cadena termina en ella."""
+
+
+# Los parámetros de GET /v1/legal_parties.
+ListLegalPartiesParams = TypedDict(
+    "ListLegalPartiesParams",
+    {
+        "issuer": "NotRequired[str]",
+        "created[gte]": "NotRequired[str]",
+        "created[gt]": "NotRequired[str]",
+        "created[lte]": "NotRequired[str]",
+        "created[lt]": "NotRequired[str]",
+    },
+)
+
+
+class UpdateLegalPartyParams(TypedDict):
+    name: NotRequired[str]
+    """Nombre completo, razón social o número de fideicomiso."""
+    tax_id: NotRequired[str | None]
+    """Su RFC, si tiene."""
+    alias: NotRequired[str | None]
+    """Alias, si usa uno."""
+    birth_date: NotRequired[str | None]
+    """Fecha de nacimiento."""
+    death_date: NotRequired[str | None]
+    """Fecha de fallecimiento."""
+    sex: NotRequired[Literal["female", "male", "other"] | None]
+    """female, male u other, como en su identificación."""
+    birth_country: NotRequired[str | None]
+    """País de nacimiento, en clave de tres letras (MEX, USA)."""
+    nationalities: NotRequired[list[str] | None]
+    """Todas sus nacionalidades, en clave de tres letras."""
+    curp: NotRequired[str | None]
+    """CURP o su equivalente en otro país."""
+    tax_residence_country: NotRequired[str | None]
+    """País donde es residente para efectos fiscales."""
+    id_type: NotRequired[str | None]
+    """Qué identificación oficial es (INE, pasaporte…)."""
+    id_number: NotRequired[str | None]
+    """El número de la identificación."""
+    foreign_tax_id: NotRequired[str | None]
+    """Su número de identificación fiscal, si es de otro país y no tiene RFC."""
+    marital_status: NotRequired[Literal["single", "married", "domestic_partnership", "divorced", "widowed"] | None]
+    """single, married, domestic_partnership (concubinato), divorced o widowed."""
+    partner_name: NotRequired[str | None]
+    """Nombre del cónyuge o concubino."""
+    partner_tax_id: NotRequired[str | None]
+    """RFC del cónyuge o concubino."""
+    property_regime: NotRequired[Literal["community_property", "separate_property", "other"] | None]
+    """Régimen del matrimonio: community_property (sociedad conyugal), separate_property (separación de bienes) u other."""
+    email: NotRequired[str | None]
+    """Su correo."""
+    phone: NotRequired[str | None]
+    """Su teléfono."""
+    home_address: NotRequired[str | None]
+    """Domicilio particular."""
+    tax_address: NotRequired[str | None]
+    """Domicilio fiscal."""
+    relationship: NotRequired[str | None]
+    """Su relación con la empresa o el carácter con el que actúa."""
+    share_custody: NotRequired[str | None]
+    """Dónde están depositadas sus acciones, si no las guarda la empresa."""
+    incorporation_country: NotRequired[str | None]
+    """País donde se constituyó, si es una empresa o fideicomiso."""
+    representative: NotRequired[str | None]
+    """Quién la representa, si es una empresa o fideicomiso."""
+    chain_end_reason: NotRequired[str | None]
+    """Por qué no hay personas físicas detrás de esta empresa (cotiza en bolsa, es del gobierno…): con esto la cadena termina en ella."""
+    type: NotRequired[Literal["individual", "company", "trust"]]
+    """individual, company o trust (fideicomiso)."""
+
+
+class CreateShareMovementParams(TypedDict):
+    issuer: NotRequired[str]
+    """El emisor (iss_…), que tiene que ser persona moral. Por omisión, su único emisor."""
+    type: Literal["incorporation", "increase", "reduction", "transfer", "payment"]
+    """incorporation (constitución), increase (aumento), reduction (disminución), transfer (venta, donación o herencia) o payment (pago de acciones suscritas)."""
+    date: str
+    """Cuándo fue."""
+    from_party: NotRequired[str | None]
+    """Quién transmite o reduce (lgp_…), en transfer y reduction."""
+    to_party: NotRequired[str | None]
+    """Quién recibe (lgp_…), en incorporation, increase y transfer; quién paga, en payment."""
+    share_class: NotRequired[str]
+    """La serie; vacía si solo hay una."""
+    shares: NotRequired[int]
+    """Cuántas acciones. Con valor nominal, de aquí sale el monto."""
+    amount: NotRequired[float]
+    """Capital en pesos, si son partes sociales o acciones sin valor nominal."""
+    paid_amount: NotRequired[float | None]
+    """Cuánto se ha pagado, si no se pagó todo; null: todo."""
+    meeting: NotRequired[str | None]
+    """La asamblea que lo aprobó (cmt_…)."""
+    note: NotRequired[str | None]
+    """Una nota suya."""
+
+
+# Los parámetros de GET /v1/share_movements.
+ListShareMovementsParams = TypedDict(
+    "ListShareMovementsParams",
+    {
+        "issuer": "NotRequired[str]",
+        "created[gte]": "NotRequired[str]",
+        "created[gt]": "NotRequired[str]",
+        "created[lte]": "NotRequired[str]",
+        "created[lt]": "NotRequired[str]",
+    },
+)
+
+
+class UpdateShareMovementParams(TypedDict):
+    type: NotRequired[Literal["incorporation", "increase", "reduction", "transfer", "payment"]]
+    """incorporation (constitución), increase (aumento), reduction (disminución), transfer (venta, donación o herencia) o payment (pago de acciones suscritas)."""
+    date: NotRequired[str]
+    """Cuándo fue."""
+    from_party: NotRequired[str | None]
+    """Quién transmite o reduce (lgp_…), en transfer y reduction."""
+    to_party: NotRequired[str | None]
+    """Quién recibe (lgp_…), en incorporation, increase y transfer; quién paga, en payment."""
+    share_class: NotRequired[str]
+    """La serie; vacía si solo hay una."""
+    shares: NotRequired[int]
+    """Cuántas acciones. Con valor nominal, de aquí sale el monto."""
+    amount: NotRequired[float]
+    """Capital en pesos, si son partes sociales o acciones sin valor nominal."""
+    paid_amount: NotRequired[float | None]
+    """Cuánto se ha pagado, si no se pagó todo; null: todo."""
+    meeting: NotRequired[str | None]
+    """La asamblea que lo aprobó (cmt_…)."""
+    note: NotRequired[str | None]
+    """Una nota suya."""
+
+
+class CreateOwnershipLinkParams(TypedDict):
+    issuer: NotRequired[str]
+    """El emisor (iss_…), que tiene que ser persona moral. Por omisión, su único emisor."""
+    owner: str
+    """Quién tiene la participación o el control (lgp_…)."""
+    owned: NotRequired[str | None]
+    """De qué empresa o fideicomiso de la cadena (lgp_…); null: de la propia empresa."""
+    capital_percent: NotRequired[float | None]
+    """Qué parte del capital tiene, de 0 a 100."""
+    votes_percent: NotRequired[float | None]
+    """Qué parte de los votos, solo si es distinta de la del capital."""
+    control: NotRequired[Literal["decisions", "management"] | None]
+    """Si manda sin ser socio: decisions (puede imponer decisiones o nombrar a la mayoría de quienes administran) o management (dirige la administración o la estrategia)."""
+    starts_on: NotRequired[str | None]
+    """Desde cuándo."""
+    ends_on: NotRequired[str | None]
+    """Hasta cuándo; null si sigue."""
+    note: NotRequired[str | None]
+    """Una nota suya."""
+
+
+# Los parámetros de GET /v1/ownership_links.
+ListOwnershipLinksParams = TypedDict(
+    "ListOwnershipLinksParams",
+    {
+        "issuer": "NotRequired[str]",
+        "created[gte]": "NotRequired[str]",
+        "created[gt]": "NotRequired[str]",
+        "created[lte]": "NotRequired[str]",
+        "created[lt]": "NotRequired[str]",
+    },
+)
+
+
+class UpdateOwnershipLinkParams(TypedDict):
+    owner: NotRequired[str]
+    """Quién tiene la participación o el control (lgp_…)."""
+    owned: NotRequired[str | None]
+    """De qué empresa o fideicomiso de la cadena (lgp_…); null: de la propia empresa."""
+    capital_percent: NotRequired[float | None]
+    """Qué parte del capital tiene, de 0 a 100."""
+    votes_percent: NotRequired[float | None]
+    """Qué parte de los votos, solo si es distinta de la del capital."""
+    control: NotRequired[Literal["decisions", "management"] | None]
+    """Si manda sin ser socio: decisions (puede imponer decisiones o nombrar a la mayoría de quienes administran) o management (dirige la administración o la estrategia)."""
+    starts_on: NotRequired[str | None]
+    """Desde cuándo."""
+    ends_on: NotRequired[str | None]
+    """Hasta cuándo; null si sigue."""
+    note: NotRequired[str | None]
+    """Una nota suya."""
+
+
+class CreateCompanyRoleParams(TypedDict):
+    issuer: NotRequired[str]
+    """El emisor (iss_…), que tiene que ser persona moral. Por omisión, su único emisor."""
+    legal_party: str
+    """Quién (lgp_…)."""
+    role: Literal["administrator", "director", "secretary", "examiner", "legal_representative"]
+    """administrator (administrador único o gerente), director (miembro del consejo), secretary, examiner (comisario) o legal_representative."""
+    starts_on: NotRequired[str | None]
+    """Desde cuándo."""
+    ends_on: NotRequired[str | None]
+    """Hasta cuándo; null si sigue."""
+
+
+# Los parámetros de GET /v1/company_roles.
+ListCompanyRolesParams = TypedDict(
+    "ListCompanyRolesParams",
+    {
+        "issuer": "NotRequired[str]",
+        "created[gte]": "NotRequired[str]",
+        "created[gt]": "NotRequired[str]",
+        "created[lte]": "NotRequired[str]",
+        "created[lt]": "NotRequired[str]",
+    },
+)
+
+
+class UpdateCompanyRoleParams(TypedDict):
+    legal_party: NotRequired[str]
+    """Quién (lgp_…)."""
+    role: NotRequired[Literal["administrator", "director", "secretary", "examiner", "legal_representative"]]
+    """administrator (administrador único o gerente), director (miembro del consejo), secretary, examiner (comisario) o legal_representative."""
+    starts_on: NotRequired[str | None]
+    """Desde cuándo."""
+    ends_on: NotRequired[str | None]
+    """Hasta cuándo; null si sigue."""
+
+
+class CreateCompanyMeetingParamsAgendaItem(TypedDict):
+    topic: Literal["financial_statements", "results", "legal_reserve", "dividends", "administrators", "compensation", "share_capital", "bylaws", "dissolution", "share_transfer", "other"]
+    """El asunto: de él sale cuántos votos pide la ley y si hay que protocolizar el acta."""
+    text: NotRequired[str]
+    """Con sus palabras; sin esto, el nombre del asunto."""
+    resolution: NotRequired[str]
+    """Qué se decidió."""
+    in_favor_percent: NotRequired[float | None]
+    """Votos a favor, de todos los votos de la sociedad."""
+
+
+class CreateCompanyMeetingParamsPresentItem(TypedDict):
+    legal_party: str
+    """Quién fue (lgp_…)."""
+    proxy: NotRequired[str | None]
+    """Quién lo representó, si no fue él."""
+
+
+class CreateCompanyMeetingParams(TypedDict):
+    issuer: NotRequired[str]
+    """El emisor (iss_…), que tiene que ser persona moral. Por omisión, su único emisor."""
+    type: Literal["ordinary", "extraordinary", "written"]
+    """ordinary, extraordinary o written (resolución unánime por escrito, sin asamblea)."""
+    status: NotRequired[Literal["scheduled", "held", "canceled"]]
+    """scheduled (por omisión), held (ya se celebró) o canceled."""
+    date: str
+    """El día de la asamblea."""
+    time: NotRequired[str | None]
+    """La hora, como 17:00."""
+    place: NotRequired[str | None]
+    """Dónde."""
+    year: NotRequired[int | None]
+    """El ejercicio cuyos resultados aprueba."""
+    call: NotRequired[Literal[1] | Literal[2]]
+    """1 en primera convocatoria (por omisión), 2 en segunda."""
+    noticed_on: NotRequired[str | None]
+    """Cuándo se publicó la convocatoria; null si no hubo."""
+    agenda: NotRequired[list[CreateCompanyMeetingParamsAgendaItem]]
+    """El orden del día: reemplaza la lista."""
+    present: NotRequired[list[CreateCompanyMeetingParamsPresentItem]]
+    """Los socios que asistieron: reemplaza la lista. Los demás con acciones ese día quedan como ausentes."""
+    chair: NotRequired[str | None]
+    """Quién presidió."""
+    secretary: NotRequired[str | None]
+    """Quién fue secretario."""
+    deed: NotRequired[str | None]
+    """La escritura con que se protocolizó y su inscripción."""
+    notes: NotRequired[str | None]
+    """Sus notas."""
+
+
+# Los parámetros de GET /v1/company_meetings.
+ListCompanyMeetingsParams = TypedDict(
+    "ListCompanyMeetingsParams",
+    {
+        "issuer": "NotRequired[str]",
+        "created[gte]": "NotRequired[str]",
+        "created[gt]": "NotRequired[str]",
+        "created[lte]": "NotRequired[str]",
+        "created[lt]": "NotRequired[str]",
+    },
+)
+
+
+class UpdateCompanyMeetingParamsAgendaItem(TypedDict):
+    topic: Literal["financial_statements", "results", "legal_reserve", "dividends", "administrators", "compensation", "share_capital", "bylaws", "dissolution", "share_transfer", "other"]
+    """El asunto: de él sale cuántos votos pide la ley y si hay que protocolizar el acta."""
+    text: NotRequired[str]
+    """Con sus palabras; sin esto, el nombre del asunto."""
+    resolution: NotRequired[str]
+    """Qué se decidió."""
+    in_favor_percent: NotRequired[float | None]
+    """Votos a favor, de todos los votos de la sociedad."""
+
+
+class UpdateCompanyMeetingParamsPresentItem(TypedDict):
+    legal_party: str
+    """Quién fue (lgp_…)."""
+    proxy: NotRequired[str | None]
+    """Quién lo representó, si no fue él."""
+
+
+class UpdateCompanyMeetingParams(TypedDict):
+    type: NotRequired[Literal["ordinary", "extraordinary", "written"]]
+    """ordinary, extraordinary o written (resolución unánime por escrito, sin asamblea)."""
+    status: NotRequired[Literal["scheduled", "held", "canceled"]]
+    """scheduled (por omisión), held (ya se celebró) o canceled."""
+    date: NotRequired[str]
+    """El día de la asamblea."""
+    time: NotRequired[str | None]
+    """La hora, como 17:00."""
+    place: NotRequired[str | None]
+    """Dónde."""
+    year: NotRequired[int | None]
+    """El ejercicio cuyos resultados aprueba."""
+    call: NotRequired[Literal[1] | Literal[2]]
+    """1 en primera convocatoria (por omisión), 2 en segunda."""
+    noticed_on: NotRequired[str | None]
+    """Cuándo se publicó la convocatoria; null si no hubo."""
+    agenda: NotRequired[list[UpdateCompanyMeetingParamsAgendaItem]]
+    """El orden del día: reemplaza la lista."""
+    present: NotRequired[list[UpdateCompanyMeetingParamsPresentItem]]
+    """Los socios que asistieron: reemplaza la lista. Los demás con acciones ese día quedan como ausentes."""
+    chair: NotRequired[str | None]
+    """Quién presidió."""
+    secretary: NotRequired[str | None]
+    """Quién fue secretario."""
+    deed: NotRequired[str | None]
+    """La escritura con que se protocolizó y su inscripción."""
+    notes: NotRequired[str | None]
+    """Sus notas."""
+
+
+class GetCompanyMeetingDocumentParams(TypedDict):
+    """Los parámetros de GET /v1/company_meetings/{id}/document."""
+    type: NotRequired[Literal["notice", "attendance", "minutes"]]
+    """notice (convocatoria), attendance (lista de asistencia) o minutes (acta, por omisión)."""
+
+
+class CreatePartnerLoanParams(TypedDict):
+    issuer: NotRequired[str]
+    """El emisor (iss_…), que tiene que ser persona moral. Por omisión, su único emisor."""
+    type: Literal["to_partner", "from_partner", "future_capital"]
+    """to_partner (la empresa le prestó a un socio), from_partner (un socio le prestó a la empresa) o future_capital (aportación para futuros aumentos de capital)."""
+    legal_party: str
+    """El socio (lgp_…)."""
+    amount: float
+    """El monto, en pesos."""
+    date: str
+    """Cuándo se entregó el dinero."""
+    due_on: NotRequired[str | None]
+    """Cuándo tiene que quedar pagado."""
+    monthly_rate_percent: NotRequired[float]
+    """Interés mensual pactado: 1.38 es 1.38% al mes."""
+    schedule: NotRequired[Literal["single", "monthly"]]
+    """single (un solo pago al final, por omisión) o monthly."""
+    ordinary_course: NotRequired[bool]
+    """true si es consecuencia normal de las operaciones de la empresa (LISR 140, fracción II, inciso a)."""
+    cash: NotRequired[bool]
+    """true si se entregó en efectivo."""
+    purpose: NotRequired[str | None]
+    """Para qué es."""
+
+
+# Los parámetros de GET /v1/partner_loans.
+ListPartnerLoansParams = TypedDict(
+    "ListPartnerLoansParams",
+    {
+        "issuer": "NotRequired[str]",
+        "created[gte]": "NotRequired[str]",
+        "created[gt]": "NotRequired[str]",
+        "created[lte]": "NotRequired[str]",
+        "created[lt]": "NotRequired[str]",
+    },
+)
+
+
+class UpdatePartnerLoanParams(TypedDict):
+    type: NotRequired[Literal["to_partner", "from_partner", "future_capital"]]
+    """to_partner (la empresa le prestó a un socio), from_partner (un socio le prestó a la empresa) o future_capital (aportación para futuros aumentos de capital)."""
+    legal_party: NotRequired[str]
+    """El socio (lgp_…)."""
+    amount: NotRequired[float]
+    """El monto, en pesos."""
+    date: NotRequired[str]
+    """Cuándo se entregó el dinero."""
+    due_on: NotRequired[str | None]
+    """Cuándo tiene que quedar pagado."""
+    monthly_rate_percent: NotRequired[float]
+    """Interés mensual pactado: 1.38 es 1.38% al mes."""
+    schedule: NotRequired[Literal["single", "monthly"]]
+    """single (un solo pago al final, por omisión) o monthly."""
+    ordinary_course: NotRequired[bool]
+    """true si es consecuencia normal de las operaciones de la empresa (LISR 140, fracción II, inciso a)."""
+    cash: NotRequired[bool]
+    """true si se entregó en efectivo."""
+    purpose: NotRequired[str | None]
+    """Para qué es."""
+
+
+class CreatePartnerLoanPaymentParams(TypedDict):
+    date: str
+    """Cuándo se pagó."""
+    principal: NotRequired[float]
+    """Cuánto fue a capital, en pesos."""
+    interest: NotRequired[float]
+    """Cuánto fue a interés, en pesos."""
+    note: NotRequired[str | None]
+    """Una nota suya."""
+
+
 class GetSatRiskCheckParams(TypedDict):
     """Los parámetros de GET /v1/sat_risk_check."""
     issuer: NotRequired[str]
-    """Solo los de este emisor (iss_…). Sin él, los de todos los emisores que la llave puede usar, emisor por emisor (cada objeto dice el suyo en issuer); con más de 25, mándelo."""
+    """El emisor (iss_…). Puede omitirse si la llave o la cuenta tienen uno solo."""
 
 
 class GetTaxDiscrepancyParams(TypedDict):
     """Los parámetros de GET /v1/tax_discrepancy."""
     issuer: NotRequired[str]
-    """Solo los de este emisor (iss_…). Sin él, los de todos los emisores que la llave puede usar, emisor por emisor (cada objeto dice el suyo en issuer); con más de 25, mándelo."""
+    """El emisor (iss_…). Puede omitirse si la llave o la cuenta tienen uno solo."""
     year: NotRequired[int]
     """El ejercicio (por omisión, el año pasado)."""
     declared_income: NotRequired[float]
@@ -32457,7 +37808,7 @@ class LinkPurchaseOrderInvoiceParams(TypedDict):
 class GetPurchaseApprovalStepsParams(TypedDict):
     """Los parámetros de GET /v1/purchase_approval_steps."""
     issuer: NotRequired[str]
-    """Solo los de este emisor (iss_…). Sin él, los de todos los emisores que la llave puede usar, emisor por emisor (cada objeto dice el suyo en issuer); con más de 25, mándelo."""
+    """El emisor (iss_…). Puede omitirse si la llave o la cuenta tienen uno solo."""
 
 
 class SetPurchaseApprovalStepsParamsStepsItemConditions(TypedDict):
@@ -32731,7 +38082,7 @@ class UpdatePurchaseScheduleParams(TypedDict):
 class GetSupplierPortalSettingsParams(TypedDict):
     """Los parámetros de GET /v1/supplier_portal_settings."""
     issuer: NotRequired[str]
-    """Solo los de este emisor (iss_…). Sin él, los de todos los emisores que la llave puede usar, emisor por emisor (cada objeto dice el suyo en issuer); con más de 25, mándelo."""
+    """El emisor (iss_…). Puede omitirse si la llave o la cuenta tienen uno solo."""
 
 
 class UpdateSupplierPortalSettingsParams(TypedDict):
@@ -32858,7 +38209,7 @@ class SavePaymentPlanTemplateParams(TypedDict):
 class DeletePaymentPlanTemplateParams(TypedDict):
     """Los parámetros de DELETE /v1/payment_plan_templates/{id}."""
     issuer: NotRequired[str]
-    """Solo los de este emisor (iss_…). Sin él, los de todos los emisores que la llave puede usar, emisor por emisor (cada objeto dice el suyo en issuer); con más de 25, mándelo."""
+    """El emisor (iss_…). Puede omitirse si la llave o la cuenta tienen uno solo."""
 
 
 class CreateOrdersFromRequisitionsParamsLinesItem(TypedDict):
@@ -33159,7 +38510,7 @@ class ApplyStockCountParams(TypedDict):
 class GetInventorySettingsParams(TypedDict):
     """Los parámetros de GET /v1/inventory_settings."""
     issuer: NotRequired[str]
-    """Solo los de este emisor (iss_…). Sin él, los de todos los emisores que la llave puede usar, emisor por emisor (cada objeto dice el suyo en issuer); con más de 25, mándelo."""
+    """El emisor (iss_…). Puede omitirse si la llave o la cuenta tienen uno solo."""
 
 
 class UpdateInventorySettingsParams(TypedDict):
@@ -33190,7 +38541,7 @@ class GetInventoryReportParams(TypedDict):
     type: Literal["valuation", "rotation", "slow_moving", "expiring", "abc"]
     """valuation, rotation, slow_moving, expiring o abc."""
     issuer: NotRequired[str]
-    """Solo los de este emisor (iss_…). Sin él, los de todos los emisores que la llave puede usar, emisor por emisor (cada objeto dice el suyo en issuer); con más de 25, mándelo."""
+    """El emisor (iss_…). Puede omitirse si la llave o la cuenta tienen uno solo."""
     warehouse: NotRequired[str]
     """Solo este almacén (whs_…). Por omisión, todos."""
     date: NotRequired[str]
@@ -33321,13 +38672,13 @@ class UpdateRoleParams(TypedDict):
 class DeleteRoleParams(TypedDict):
     """Los parámetros de DELETE /v1/roles/{id}."""
     issuer: NotRequired[str]
-    """Solo los de este emisor (iss_…). Sin él, los de todos los emisores que la llave puede usar, emisor por emisor (cada objeto dice el suyo en issuer); con más de 25, mándelo."""
+    """El emisor (iss_…). Puede omitirse si la llave o la cuenta tienen uno solo."""
 
 
 class GetOrgChartParams(TypedDict):
     """Los parámetros de GET /v1/org_chart."""
     issuer: NotRequired[str]
-    """Solo los de este emisor (iss_…). Sin él, los de todos los emisores que la llave puede usar, emisor por emisor (cada objeto dice el suyo en issuer); con más de 25, mándelo."""
+    """El emisor (iss_…). Puede omitirse si la llave o la cuenta tienen uno solo."""
 
 
 class UpdateOrgChartPersonParams(TypedDict):
@@ -33364,13 +38715,13 @@ class UpdateOrgChartAreaParams(TypedDict):
 class DeleteOrgChartAreaParams(TypedDict):
     """Los parámetros de DELETE /v1/org_chart/areas/{id}."""
     issuer: NotRequired[str]
-    """Solo los de este emisor (iss_…). Sin él, los de todos los emisores que la llave puede usar, emisor por emisor (cada objeto dice el suyo en issuer); con más de 25, mándelo."""
+    """El emisor (iss_…). Puede omitirse si la llave o la cuenta tienen uno solo."""
 
 
 class GetApprovalPolicyParams(TypedDict):
     """Los parámetros de GET /v1/approval_policy."""
     issuer: NotRequired[str]
-    """Solo los de este emisor (iss_…). Sin él, los de todos los emisores que la llave puede usar, emisor por emisor (cada objeto dice el suyo en issuer); con más de 25, mándelo."""
+    """El emisor (iss_…). Puede omitirse si la llave o la cuenta tienen uno solo."""
 
 
 class UpdateApprovalPolicyParams(TypedDict):
@@ -33480,6 +38831,10 @@ ListSatInvoicesParams = TypedDict(
         "cash_confirmed_at[gt]": "NotRequired[str]",
         "cash_confirmed_at[lte]": "NotRequired[str]",
         "cash_confirmed_at[lt]": "NotRequired[str]",
+        "downloaded_at[gte]": "NotRequired[str]",
+        "downloaded_at[gt]": "NotRequired[str]",
+        "downloaded_at[lte]": "NotRequired[str]",
+        "downloaded_at[lt]": "NotRequired[str]",
         "date_gte": "NotRequired[str]",
         "date_lte": "NotRequired[str]",
     },
@@ -33493,6 +38848,8 @@ class UpdateSatInvoiceParams(TypedDict):
     """Sus etiquetas, exactamente estas (hasta 10): ids (tag_…) o nombres; un nombre nuevo crea la etiqueta. [] se las quita. Una que puso una regla y no manda se queda quitada."""
     account: NotRequired[str | None]
     """El número de cuenta de su catálogo en que se registra su ingreso o gasto («601-84-002»), en vez de la de su categoría; null la regresa a la de su categoría. Solo facturas y notas de crédito, en un mes que no está cerrado; no Caja ni Bancos."""
+    category: NotRequired[Literal["Renta y arrendamiento", "Servicios profesionales", "Nómina y personal", "Transporte y fletes", "Combustible", "Viáticos y viajes", "Alimentos y representación", "Telecomunicaciones e internet", "Energía y agua", "Software y suscripciones", "Equipo de cómputo", "Papelería y oficina", "Mantenimiento y reparaciones", "Publicidad y marketing", "Seguros y fianzas", "Comisiones bancarias y financieras", "Impuestos y derechos", "Compras de mercancía e inventario", "Materias primas y producción", "Activo fijo y mobiliario", "Vehículos", "Capacitación", "Donativos", "Otros gastos"]]
+    """Solo recibidas: su categoría de gasto, que da su cuenta contable. Queda como puesta por una persona: ni la IA ni la regla de su proveedor la cambian después."""
 
 
 class MarkSatInvoicePaidParams(TypedDict):
@@ -33504,6 +38861,16 @@ class MarkSatInvoicePaidParams(TypedDict):
     """De dónde salió el dinero: petty_cash (caja chica), reimbursement (lo pagó una persona y se le reembolsó), bank u other. Obligatorio en una PUE."""
     note: NotRequired[str]
     """Una nota, hasta 500 caracteres."""
+
+
+class ReviewSatInvoiceFindingsParams(TypedDict):
+    codes: NotRequired[list[str]]
+    """Los hallazgos (code) de findings de la factura. Sin codes, todos los que tiene."""
+
+
+class ReopenSatInvoiceFindingsParams(TypedDict):
+    codes: NotRequired[list[str]]
+    """Los hallazgos (code) de findings de la factura. Sin codes, todos los que tiene."""
 
 
 class ListSatRetentionsParams(TypedDict):
@@ -33526,6 +38893,13 @@ class ListSatRetentionsParams(TypedDict):
     """Solo las de un ejercicio, como 2025."""
     month: NotRequired[int]
     """Solo las que cubren este mes (1 a 12): una anual de enero a diciembre cubre todos."""
+
+
+class CancelSatInvoiceParams(TypedDict):
+    motive: NotRequired[Literal["01", "02", "03", "04"]]
+    """Motivo (c_MotivoCancelacion): 01 con errores y ya hay una que la sustituye (substitution), 02 con errores sin sustituirla, 03 no se hizo la operación, 04 una venta de una factura global que se facturó a nombre del cliente."""
+    substitution: NotRequired[str]
+    """Con motive 01, la factura que la sustituye: su inv_…, su sat_… o su UUID."""
 
 
 class CancelSatRetentionParams(TypedDict):
@@ -33794,7 +39168,7 @@ ListPayoutsParams = TypedDict(
 class GetPayoutsPauseParams(TypedDict):
     """Los parámetros de GET /v1/payouts/pause."""
     issuer: NotRequired[str]
-    """Solo los de este emisor (iss_…). Sin él, los de todos los emisores que la llave puede usar, emisor por emisor (cada objeto dice el suyo en issuer); con más de 25, mándelo."""
+    """El emisor (iss_…). Puede omitirse si la llave o la cuenta tienen uno solo."""
 
 
 class PausePayoutsParams(TypedDict):
@@ -33879,7 +39253,7 @@ ListSatDeclarationsParams = TypedDict(
 class GetSatDeclarationCalendarParams(TypedDict):
     """Los parámetros de GET /v1/sat_declarations/calendar."""
     issuer: NotRequired[str]
-    """Solo los de este emisor (iss_…). Sin él, los de todos los emisores que la llave puede usar, emisor por emisor (cada objeto dice el suyo en issuer); con más de 25, mándelo."""
+    """El emisor (iss_…). Puede omitirse si la llave o la cuenta tienen uno solo."""
     year: NotRequired[int]
     """El ejercicio, como 2026. Por omisión, el actual."""
 
@@ -33887,7 +39261,7 @@ class GetSatDeclarationCalendarParams(TypedDict):
 class GetSatAnnualPreloadParams(TypedDict):
     """Los parámetros de GET /v1/sat_declarations/annual_preload."""
     issuer: NotRequired[str]
-    """Solo los de este emisor (iss_…). Sin él, los de todos los emisores que la llave puede usar, emisor por emisor (cada objeto dice el suyo en issuer); con más de 25, mándelo."""
+    """El emisor (iss_…). Puede omitirse si la llave o la cuenta tienen uno solo."""
     year: NotRequired[int]
     """El ejercicio, como 2025. Por omisión, el anterior (el que se declara)."""
 
@@ -33947,7 +39321,7 @@ class CreateTicketParams(TypedDict):
     issuer: NotRequired[str]
     """El emisor (iss_…) que vendió. Por omisión, su único emisor."""
     folio: str
-    """El folio de la venta en su sistema, único por emisor: letras, números, - _ / y punto. Registrar el mismo folio con el mismo total responde el ticket que ya existe."""
+    """El folio de la venta en su sistema, único por emisor: letras, números, - _ / y punto. Repetir la misma venta responde el ticket que ya existe; con otros datos, o si ese ticket se canceló, 409 `ticket_folio_taken`."""
     total: NotRequired[float]
     """Lo que se cobró, impuestos incluidos y sin propina. Con `lines` puede omitirlo (es su suma); si lo manda, debe ser igual."""
     currency: NotRequired[str]
@@ -33957,7 +39331,7 @@ class CreateTicketParams(TypedDict):
     tip: NotRequired[float]
     """Propina: no va en la factura. El cliente puede escribir el total con ella o sin ella."""
     payment_form: str
-    """c_FormaPago de la venta: 01 efectivo, 04 tarjeta de crédito…"""
+    """c_FormaPago de la venta: 01 efectivo, 04 tarjeta de crédito… Si se pagó con varias, la de mayor monto (Guía de llenado del CFDI, FormaPago); con montos iguales, la que usted elija."""
     sold_at: NotRequired[str]
     """Cuándo se vendió: ISO 8601 (2026-10-02T13:45:00-06:00) o la hora de la Ciudad de México sin zona. Por omisión, ahora."""
     product: NotRequired[str]
@@ -34009,6 +39383,196 @@ ListTicketsParams = TypedDict(
 )
 
 
+class CreateTicketBatchParamsTicketsItemLocalTaxesItem(TypedDict):
+    retention: bool
+    """`false`: un traslado local que se suma (el ISH). `true`: una retención local que el cliente resta (el cedular); la factura global, a público en general, no la lleva."""
+    name: str
+    """Su nombre en el CFDI (ImpLocTrasladado o ImpLocRetenido), como «ISH»."""
+    rate: float
+    """La tasa en porcentaje: 3.5 es 3.5%."""
+
+
+class CreateTicketBatchParamsTicketsItemBuyer(TypedDict):
+    """Quién pagó, para reconocer la venta en Tickets. No es el receptor de la factura (eso lo escribe el comprador en el portal) y no se le manda nada."""
+    name: NotRequired[str]
+    """Su nombre o el de su empresa, como lo conoce su sistema."""
+    email: NotRequired[str]
+    """Su correo."""
+
+
+class CreateTicketBatchParamsTicketsItemLinesItemLocalTaxesItem(TypedDict):
+    retention: bool
+    """`false`: un traslado local que se suma (el ISH). `true`: una retención local que el cliente resta (el cedular); la factura global, a público en general, no la lleva."""
+    name: str
+    """Su nombre en el CFDI (ImpLocTrasladado o ImpLocRetenido), como «ISH»."""
+    rate: float
+    """La tasa en porcentaje: 3.5 es 3.5%."""
+
+
+class CreateTicketBatchParamsTicketsItemLinesItem(TypedDict):
+    product: NotRequired[str]
+    """Un producto (prd_…) de su catálogo: sus claves, IVA e impuestos locales."""
+    description: NotRequired[str]
+    """El concepto. Con `product`, reemplaza su descripción; sin él, va con `product_key`."""
+    product_key: NotRequired[str]
+    """c_ClaveProdServ (8 dígitos), si no usa `product`."""
+    unit_key: NotRequired[str]
+    """c_ClaveUnidad. Por omisión, la de la clave del producto."""
+    iva: NotRequired[Literal["0", "0.16", "0.08", "exento"]]
+    """Tasa de IVA incluida en su total. Por omisión 0.16; también como número (0.16 o 16)."""
+    local_taxes: NotRequired[list[CreateTicketBatchParamsTicketsItemLinesItemLocalTaxesItem]]
+    """Impuestos locales incluidos en su total, como el ISH 3.5% de hospedaje, con `product_key` (un producto lleva los suyos). Cada uno se calcula sobre la base de este concepto y la factura los suma por nombre y tasa en el complemento de impuestos locales."""
+    ieps: NotRequired[float | None]
+    """IEPS incluido en su total, con `product_key` (un producto lleva el suyo): una tasa de c_TasaOCuota como 0.08 (botanas) o, con `ieps_factor` `Cuota`, pesos por unidad. La factura global lo desglosa aparte (RMF 2026 regla 2.7.1.21); la factura de un cliente que no paga IEPS lo lleva dentro del precio (LIEPS art. 19 fr. II)."""
+    ieps_factor: NotRequired[Literal["Tasa", "Cuota"]]
+    """`Tasa` (por omisión) o `Cuota` (pesos por unidad)."""
+    detail: NotRequired[str]
+    """Lo que solo dice esta venta, como las noches, fechas y número de reservación de una estancia. Con él, la factura dice «Hospedaje · 6 noches, del 14 al 20 de noviembre»; cuándo va lo decide `invoice_concepts.line_detail` de la autofactura (por omisión, el cliente lo elige en el portal)."""
+    quantity: NotRequired[float]
+    """Unidades (noches, piezas). Por omisión 1."""
+    total: float
+    """Lo que se cobró por este concepto, impuestos incluidos."""
+
+
+class CreateTicketBatchParamsTicketsItem(TypedDict):
+    folio: str
+    """El folio de la venta en su sistema, único por emisor: letras, números, - _ / y punto. Repetir la misma venta responde el ticket que ya existe; con otros datos, o si ese ticket se canceló, 409 `ticket_folio_taken`."""
+    total: NotRequired[float]
+    """Lo que se cobró, impuestos incluidos y sin propina. Con `lines` puede omitirlo (es su suma); si lo manda, debe ser igual."""
+    currency: NotRequired[str]
+    """Moneda de la venta (c_Moneda, ISO 4217, p. ej. MXN o USD). Por omisión MXN."""
+    exchange_rate: NotRequired[float | None]
+    """Tipo de cambio en pesos (hasta 6 decimales) cuando `currency` no es MXN. Si se omite, Fiscalisto toma el FIX del DOF al timbrar."""
+    tip: NotRequired[float]
+    """Propina: no va en la factura. El cliente puede escribir el total con ella o sin ella."""
+    payment_form: str
+    """c_FormaPago de la venta: 01 efectivo, 04 tarjeta de crédito… Si se pagó con varias, la de mayor monto (Guía de llenado del CFDI, FormaPago); con montos iguales, la que usted elija."""
+    sold_at: NotRequired[str]
+    """Cuándo se vendió: ISO 8601 (2026-10-02T13:45:00-06:00) o la hora de la Ciudad de México sin zona. Por omisión, ahora."""
+    product: NotRequired[str]
+    """Un producto (prd_…) de su catálogo: el concepto de la factura."""
+    description: NotRequired[str]
+    """El concepto. Con `product`, reemplaza su descripción; sin él, va con `product_key`."""
+    product_key: NotRequired[str]
+    """c_ClaveProdServ (8 dígitos), si no usa `product`."""
+    unit_key: NotRequired[str]
+    """c_ClaveUnidad. Por omisión, la de la clave del producto."""
+    iva: NotRequired[Literal["0", "0.16", "0.08", "exento"]]
+    """Tasa de IVA incluida en el total. Por omisión 0.16; también como número (0.16 o 16)."""
+    local_taxes: NotRequired[list[CreateTicketBatchParamsTicketsItemLocalTaxesItem]]
+    """Impuestos locales incluidos en su total, como el ISH 3.5% de hospedaje, con `product_key` (un producto lleva los suyos). Cada uno se calcula sobre la base de este concepto y la factura los suma por nombre y tasa en el complemento de impuestos locales."""
+    ieps: NotRequired[float | None]
+    """IEPS incluido en su total, con `product_key` (un producto lleva el suyo): una tasa de c_TasaOCuota como 0.08 (botanas) o, con `ieps_factor` `Cuota`, pesos por unidad. La factura global lo desglosa aparte (RMF 2026 regla 2.7.1.21); la factura de un cliente que no paga IEPS lo lleva dentro del precio (LIEPS art. 19 fr. II)."""
+    ieps_factor: NotRequired[Literal["Tasa", "Cuota"]]
+    """`Tasa` (por omisión) o `Cuota` (pesos por unidad)."""
+    buyer: NotRequired[CreateTicketBatchParamsTicketsItemBuyer]
+    """Quién pagó, para reconocer la venta en Tickets. No es el receptor de la factura (eso lo escribe el comprador en el portal) y no se le manda nada."""
+    branch: NotRequired[str]
+    """Sucursal (brn_…) donde se hizo la venta: su factura se timbra desde ahí (su código postal en LugarExpedicion) y el portal muestra el nombre comercial y el logo de la sucursal. Sin ella, la Matriz."""
+    lines: NotRequired[list[CreateTicketBatchParamsTicketsItemLinesItem]]
+    """Una venta de varios conceptos (el folio de un hotel: noches, desayunos, lavandería), cada uno con su producto o sus claves, sus impuestos y lo que se cobró por él; hasta 200. En lugar de `product`, `description`, `product_key`, `unit_key` e `iva`. La factura del cliente lleva un concepto por línea; la factura global, uno por cada combinación de impuestos del ticket."""
+    metadata: NotRequired[dict[str, str]]
+    """Sus propios datos: hasta 50 llaves de 40 caracteres con valores de texto de hasta 500. No van al CFDI; vuelven en el objeto y en los webhooks."""
+
+
+class CreateTicketBatchParams(TypedDict):
+    issuer: NotRequired[str]
+    """El emisor (iss_…) que vendió. Por omisión, su único emisor."""
+    tickets: list[CreateTicketBatchParamsTicketsItem]
+    """Las ventas, hasta 1,000, cada una como en POST /v1/tickets."""
+
+
+class UpdateTicketParamsBuyer(TypedDict):
+    name: NotRequired[str]
+    """Su nombre o el de su empresa, como lo conoce su sistema."""
+    email: NotRequired[str]
+    """Su correo."""
+
+
+class UpdateTicketParamsLocalTaxesItem(TypedDict):
+    retention: bool
+    """`false`: un traslado local que se suma (el ISH). `true`: una retención local que el cliente resta (el cedular); la factura global, a público en general, no la lleva."""
+    name: str
+    """Su nombre en el CFDI (ImpLocTrasladado o ImpLocRetenido), como «ISH»."""
+    rate: float
+    """La tasa en porcentaje: 3.5 es 3.5%."""
+
+
+class UpdateTicketParamsLinesItemLocalTaxesItem(TypedDict):
+    retention: bool
+    """`false`: un traslado local que se suma (el ISH). `true`: una retención local que el cliente resta (el cedular); la factura global, a público en general, no la lleva."""
+    name: str
+    """Su nombre en el CFDI (ImpLocTrasladado o ImpLocRetenido), como «ISH»."""
+    rate: float
+    """La tasa en porcentaje: 3.5 es 3.5%."""
+
+
+class UpdateTicketParamsLinesItem(TypedDict):
+    product: NotRequired[str]
+    """Un producto (prd_…) de su catálogo: sus claves, IVA e impuestos locales."""
+    description: NotRequired[str]
+    """El concepto. Con `product`, reemplaza su descripción; sin él, va con `product_key`."""
+    product_key: NotRequired[str]
+    """c_ClaveProdServ (8 dígitos), si no usa `product`."""
+    unit_key: NotRequired[str]
+    """c_ClaveUnidad. Por omisión, la de la clave del producto."""
+    iva: NotRequired[Literal["0", "0.16", "0.08", "exento"]]
+    """Tasa de IVA incluida en su total. Por omisión 0.16; también como número (0.16 o 16)."""
+    local_taxes: NotRequired[list[UpdateTicketParamsLinesItemLocalTaxesItem]]
+    """Impuestos locales incluidos en su total, como el ISH 3.5% de hospedaje, con `product_key` (un producto lleva los suyos). Cada uno se calcula sobre la base de este concepto y la factura los suma por nombre y tasa en el complemento de impuestos locales."""
+    ieps: NotRequired[float | None]
+    """IEPS incluido en su total, con `product_key` (un producto lleva el suyo): una tasa de c_TasaOCuota como 0.08 (botanas) o, con `ieps_factor` `Cuota`, pesos por unidad. La factura global lo desglosa aparte (RMF 2026 regla 2.7.1.21); la factura de un cliente que no paga IEPS lo lleva dentro del precio (LIEPS art. 19 fr. II)."""
+    ieps_factor: NotRequired[Literal["Tasa", "Cuota"]]
+    """`Tasa` (por omisión) o `Cuota` (pesos por unidad)."""
+    detail: NotRequired[str]
+    """Lo que solo dice esta venta, como las noches, fechas y número de reservación de una estancia. Con él, la factura dice «Hospedaje · 6 noches, del 14 al 20 de noviembre»; cuándo va lo decide `invoice_concepts.line_detail` de la autofactura (por omisión, el cliente lo elige en el portal)."""
+    quantity: NotRequired[float]
+    """Unidades (noches, piezas). Por omisión 1."""
+    total: float
+    """Lo que se cobró por este concepto, impuestos incluidos."""
+
+
+class UpdateTicketParams(TypedDict):
+    payment_form: NotRequired[str]
+    """c_FormaPago con la que se pagó. Si se pagó con varias, la de mayor monto; con montos iguales, la que usted elija."""
+    total: NotRequired[float]
+    """Lo que se cobró, impuestos incluidos y sin propina. Solo, cambia el importe de un ticket de un concepto; en uno de varios mande `lines` completas."""
+    exchange_rate: NotRequired[float | None]
+    """Tipo de cambio en pesos de un ticket en otra moneda. `null` en USD: el FIX del DOF al timbrar."""
+    tip: NotRequired[float]
+    """Propina: no va en la factura."""
+    sold_at: NotRequired[str]
+    """Cuándo se vendió: ISO 8601, o la hora de la Ciudad de México sin zona."""
+    branch: NotRequired[str | None]
+    """La sucursal (brn_…) de la venta. `null`: la Matriz."""
+    buyer: NotRequired[UpdateTicketParamsBuyer | None]
+    """Quién pagó. Reemplaza al que tenía; `null` lo quita."""
+    product: NotRequired[str]
+    """El concepto corregido: un producto (prd_…) de su catálogo que no lleve existencias."""
+    description: NotRequired[str]
+    """El concepto. Con `product`, reemplaza su descripción; sin él, va con `product_key`."""
+    product_key: NotRequired[str]
+    """c_ClaveProdServ (8 dígitos), si no usa `product`."""
+    unit_key: NotRequired[str]
+    """c_ClaveUnidad. Por omisión, la de la clave del producto."""
+    iva: NotRequired[Literal["0", "0.16", "0.08", "exento"]]
+    """Tasa de IVA incluida en el total. Por omisión 0.16; también como número (0.16 o 16)."""
+    local_taxes: NotRequired[list[UpdateTicketParamsLocalTaxesItem]]
+    """Impuestos locales incluidos en su total, como el ISH 3.5% de hospedaje, con `product_key` (un producto lleva los suyos). Cada uno se calcula sobre la base de este concepto y la factura los suma por nombre y tasa en el complemento de impuestos locales."""
+    ieps: NotRequired[float | None]
+    """IEPS incluido en su total, con `product_key` (un producto lleva el suyo): una tasa de c_TasaOCuota como 0.08 (botanas) o, con `ieps_factor` `Cuota`, pesos por unidad. La factura global lo desglosa aparte (RMF 2026 regla 2.7.1.21); la factura de un cliente que no paga IEPS lo lleva dentro del precio (LIEPS art. 19 fr. II)."""
+    ieps_factor: NotRequired[Literal["Tasa", "Cuota"]]
+    """`Tasa` (por omisión) o `Cuota` (pesos por unidad)."""
+    lines: NotRequired[list[UpdateTicketParamsLinesItem]]
+    """Todos los conceptos de la venta, ya corregidos: reemplazan a los que tenía. Se mandan como al registrarla."""
+    invoiceable_until: NotRequired[str | None]
+    """El último día (AAAA-MM-DD) en que su comprador puede facturarlo, en vez del plazo del emisor: hasta un año desde la venta. `null` regresa al plazo del emisor. Va solo en la solicitud."""
+    invoice: NotRequired[str | None]
+    """Una factura de ingreso vigente (inv_…) que ya le timbró a su cliente por esta venta: el ticket queda `invoiced` con ella y fuera de la factura global. `null` quita una factura asociada así. Va sola en la solicitud."""
+    metadata: NotRequired[dict[str, str]]
+    """Sus propios datos: hasta 50 llaves de 40 caracteres con valores de texto de hasta 500. No van al CFDI; vuelven en el objeto y en los webhooks."""
+
+
 class InvoiceTicketParamsForeign(TypedDict):
     """Con XEXX010101000: de dónde es y, opcionalmente, su tax ID."""
     country: str
@@ -34018,6 +39582,8 @@ class InvoiceTicketParamsForeign(TypedDict):
 
 
 class InvoiceTicketParams(TypedDict):
+    amount: NotRequired[float]
+    """Cuánto facturar ahora, impuestos incluidos, cuando la cuenta se divide entre varios (la autofactura debe permitirlo: `split_max`). Lo demás sigue por facturar. Pide el encabezado `Idempotency-Key`: así un reintento no timbra otra parte. Por omisión, todo lo que queda."""
     tax_id: str
     """RFC del cliente (XEXX010101000 para uno del extranjero)."""
     legal_name: str
@@ -34032,6 +39598,34 @@ class InvoiceTicketParams(TypedDict):
     """Con XEXX010101000: de dónde es y, opcionalmente, su tax ID."""
     cfdi_use: NotRequired[str]
     """Uso del CFDI (c_UsoCFDI, ej. G03). Con XEXX010101000 puede omitirse (S01)."""
+
+
+class CreateGlobalInvoiceParams(TypedDict):
+    issuer: NotRequired[str]
+    """El emisor (iss_…) que vendió. Por omisión, su único emisor."""
+    period_start: str
+    """Un día del periodo (AAAA-MM-DD), ya terminado: Fiscalisto toma el día, la semana (de lunes a domingo, sin salir del mes) o el mes al que pertenece, según `periodicity`."""
+    periodicity: NotRequired[Literal["01", "02", "04"]]
+    """c_Periodicidad: 01 diaria, 02 semanal o 04 mensual. Por omisión, la de la autofactura del emisor (`global_periodicity`)."""
+    currency: NotRequired[str]
+    """La moneda de los tickets, si el periodo tiene varias: cada una va en su propia factura global. Por omisión MXN, o la que haya."""
+    branch: NotRequired[str | None]
+    """La sucursal (brn_…) que la expide, o null la Matriz. Las ventas con IVA 8% de una sucursal en la región fronteriza van en una factura global propia, con el código postal de esa sucursal; todas las demás, en la de la Matriz. Por omisión, la primera pendiente: primero la de la Matriz."""
+
+
+# Los parámetros de GET /v1/global_invoices.
+ListGlobalInvoicesParams = TypedDict(
+    "ListGlobalInvoicesParams",
+    {
+        "limit": "NotRequired[int]",
+        "starting_after": "NotRequired[str]",
+        "issuer": "NotRequired[str]",
+        "created[gte]": "NotRequired[str]",
+        "created[gt]": "NotRequired[str]",
+        "created[lte]": "NotRequired[str]",
+        "created[lt]": "NotRequired[str]",
+    },
+)
 
 
 class UpdateSelfInvoicingParamsPortalStyleColors(TypedDict):
@@ -34354,6 +39948,96 @@ ListPosRegistersParams = TypedDict(
 )
 
 
+class CreatePosRegisterParams(TypedDict):
+    issuer: NotRequired[str]
+    """El emisor (iss_…). Por omisión, su único emisor."""
+    name: str
+    """Su nombre, único por emisor."""
+    preset: NotRequired[Literal["retail", "restaurant", "boutique", "services", "wholesale"]]
+    """El giro, con sus ajustes de partida al crearla: `retail` (por omisión), `restaurant`, `boutique`, `services` o `wholesale`."""
+    branch: NotRequired[str | None]
+    """Su sucursal (brn_…). `null`: la Matriz."""
+    warehouse: NotRequired[str | None]
+    """El almacén (whs_…) del que sale lo que vende, o `null`."""
+    close_mode: NotRequired[Literal["open", "blind_reveal", "blind_strict"]]
+    """El corte: `open` (muestra lo esperado), `blind_reveal` (ciego, se muestra al cerrar) o `blind_strict` (ciego: la diferencia solo la ve un supervisor)."""
+    cashier_pin: NotRequired[Literal["off", "optional", "required"]]
+    """El NIP de cajero: `off`, `optional` o `required`. Con `required`, una llave solo cobra si su persona es cajera de esta caja."""
+    payment_methods: NotRequired[list[Literal["28", "01", "04", "03", "08", "store_credit", "credit", "online_qr"]]]
+    """Las formas de pago que acepta: 01, 03, 04, 08, 28, `store_credit`, `credit` (fiado) y `online_qr`. Reemplazan a las que tenía."""
+    default_opening_cash: NotRequired[float]
+    """El fondo inicial que propone al abrir turno, en pesos."""
+    variance_tolerance: NotRequired[float]
+    """La diferencia de corte, en pesos, que no se avisa."""
+    max_cashier_discount_pct: NotRequired[float]
+    """El descuento máximo (%) que da un cajero sin un supervisor."""
+    tips_enabled: NotRequired[bool]
+    """Si acepta propinas."""
+    split_payments_enabled: NotRequired[bool]
+    """Si una venta se puede pagar con varias formas."""
+    free_items_enabled: NotRequired[bool]
+    """Si vende conceptos libres, fuera del catálogo."""
+    line_discounts_enabled: NotRequired[bool]
+    """Si permite descuentos por renglón."""
+    global_discounts_enabled: NotRequired[bool]
+    """Si permite un descuento a toda la venta."""
+    credit_sales_enabled: NotRequired[bool]
+    """Si vende fiado."""
+    layaways_enabled: NotRequired[bool]
+    """Si hace apartados."""
+    offline_enabled: NotRequired[bool]
+    """Si cobra sin internet y sincroniza después (y acepta `sold_at` en POST /v1/pos/sessions/{id}/sales)."""
+    kds_enabled: NotRequired[bool]
+    """Si manda comandas a la pantalla de cocina."""
+    active: NotRequired[bool]
+    """`false` la desactiva: ya no se abre turno en ella."""
+
+
+class UpdatePosRegisterParams(TypedDict):
+    issuer: NotRequired[str]
+    """El emisor (iss_…). Por omisión, su único emisor."""
+    name: NotRequired[str]
+    """Su nombre, único por emisor."""
+    preset: NotRequired[Literal["retail", "restaurant", "boutique", "services", "wholesale"]]
+    """El giro, con sus ajustes de partida al crearla: `retail` (por omisión), `restaurant`, `boutique`, `services` o `wholesale`."""
+    branch: NotRequired[str | None]
+    """Su sucursal (brn_…). `null`: la Matriz."""
+    warehouse: NotRequired[str | None]
+    """El almacén (whs_…) del que sale lo que vende, o `null`."""
+    close_mode: NotRequired[Literal["open", "blind_reveal", "blind_strict"]]
+    """El corte: `open` (muestra lo esperado), `blind_reveal` (ciego, se muestra al cerrar) o `blind_strict` (ciego: la diferencia solo la ve un supervisor)."""
+    cashier_pin: NotRequired[Literal["off", "optional", "required"]]
+    """El NIP de cajero: `off`, `optional` o `required`. Con `required`, una llave solo cobra si su persona es cajera de esta caja."""
+    payment_methods: NotRequired[list[Literal["28", "01", "04", "03", "08", "store_credit", "credit", "online_qr"]]]
+    """Las formas de pago que acepta: 01, 03, 04, 08, 28, `store_credit`, `credit` (fiado) y `online_qr`. Reemplazan a las que tenía."""
+    default_opening_cash: NotRequired[float]
+    """El fondo inicial que propone al abrir turno, en pesos."""
+    variance_tolerance: NotRequired[float]
+    """La diferencia de corte, en pesos, que no se avisa."""
+    max_cashier_discount_pct: NotRequired[float]
+    """El descuento máximo (%) que da un cajero sin un supervisor."""
+    tips_enabled: NotRequired[bool]
+    """Si acepta propinas."""
+    split_payments_enabled: NotRequired[bool]
+    """Si una venta se puede pagar con varias formas."""
+    free_items_enabled: NotRequired[bool]
+    """Si vende conceptos libres, fuera del catálogo."""
+    line_discounts_enabled: NotRequired[bool]
+    """Si permite descuentos por renglón."""
+    global_discounts_enabled: NotRequired[bool]
+    """Si permite un descuento a toda la venta."""
+    credit_sales_enabled: NotRequired[bool]
+    """Si vende fiado."""
+    layaways_enabled: NotRequired[bool]
+    """Si hace apartados."""
+    offline_enabled: NotRequired[bool]
+    """Si cobra sin internet y sincroniza después (y acepta `sold_at` en POST /v1/pos/sessions/{id}/sales)."""
+    kds_enabled: NotRequired[bool]
+    """Si manda comandas a la pantalla de cocina."""
+    active: NotRequired[bool]
+    """`false` la desactiva: ya no se abre turno en ella."""
+
+
 class ListPosSessionsParams(TypedDict):
     """Los parámetros de GET /v1/pos/sessions."""
     issuer: NotRequired[str]
@@ -34384,15 +40068,26 @@ class CreatePosCashMovementParams(TypedDict):
     """El motivo."""
 
 
+class CreatePosSaleParamsItemsItemLocalTaxesItem(TypedDict):
+    retention: bool
+    """`false`: un traslado local que se suma (el ISH). `true`: una retención local que el cliente resta (el cedular); la factura global, a público en general, no la lleva."""
+    name: str
+    """Su nombre en el CFDI (ImpLocTrasladado o ImpLocRetenido), como «ISH»."""
+    rate: float
+    """La tasa en porcentaje: 3.5 es 3.5%."""
+
+
 class CreatePosSaleParamsItemsItem(TypedDict):
+    product: NotRequired[str]
+    """Un producto (prd_…) del catálogo: su descripción, claves, impuestos y precio (o su lista de precios) son los del catálogo."""
     product_id: NotRequired[int]
-    """Un producto del catálogo: su descripción, claves, impuestos y precio (o su lista de precios) son los del catálogo."""
+    """Use `product`. El número interno del producto."""
     description: NotRequired[str]
-    """Sin product_id (concepto libre): qué se vende."""
+    """Sin `product` (concepto libre): qué se vende."""
     quantity: float
     """Cantidad."""
     unit_price: NotRequired[float]
-    """Sin product_id, o de un producto de precio abierto: el precio unitario, con impuestos salvo que price_includes_tax sea false."""
+    """Sin `product`, o de un producto de precio abierto: el precio unitario, con impuestos salvo que price_includes_tax sea false."""
     price_includes_tax: NotRequired[bool]
     """Si unit_price ya trae impuestos. Por omisión true."""
     product_key: NotRequired[str]
@@ -34401,6 +40096,12 @@ class CreatePosSaleParamsItemsItem(TypedDict):
     """Concepto libre: su clave de unidad del SAT. Por omisión H87."""
     iva: NotRequired[Literal["0", "0.16", "0.08", "exento"]]
     """Concepto libre: su tasa de IVA. Por omisión 0.16."""
+    local_taxes: NotRequired[list[CreatePosSaleParamsItemsItemLocalTaxesItem]]
+    """Concepto libre: impuestos locales, como el ISH 3.5% de hospedaje. Un producto lleva los suyos."""
+    ieps: NotRequired[float | None]
+    """Concepto libre: su IEPS, una tasa de c_TasaOCuota como 0.08 o, con `ieps_factor` `Cuota`, pesos por unidad. Un producto lleva el suyo."""
+    ieps_factor: NotRequired[Literal["Tasa", "Cuota"]]
+    """`Tasa` (por omisión) o `Cuota` (pesos por unidad)."""
     discount_pct: NotRequired[float]
     """Descuento del renglón, en porcentaje."""
     discount_amount: NotRequired[float]
@@ -34459,6 +40160,8 @@ class CreatePosSaleParams(TypedDict):
     """La cuenta de lealtad que acumula (o canjea) puntos."""
     loyalty_redeem_points: NotRequired[int]
     """Puntos a canjear como descuento."""
+    sold_at: NotRequired[str]
+    """Cuándo se vendió (ISO 8601, o la hora de la Ciudad de México sin zona), para una venta que se cobró sin internet y se manda después: entre la apertura del turno y ahora. Pide una caja con `offline_enabled`, no revisa existencias y no acepta saldo a favor ni canje de puntos. Por omisión, ahora."""
     receipt_email: NotRequired[str]
     """Manda el ticket a este correo con su enlace para facturarlo. En pruebas solo a las personas de su cuenta."""
 
@@ -34503,7 +40206,7 @@ class ClosePosSessionParams(TypedDict):
 class GetPosReportParams(TypedDict):
     """Los parámetros de GET /v1/pos/reports."""
     issuer: NotRequired[str]
-    """Solo los de este emisor (iss_…). Sin él, los de todos los emisores que la llave puede usar, emisor por emisor (cada objeto dice el suyo en issuer); con más de 25, mándelo."""
+    """El emisor (iss_…). Puede omitirse si la llave o la cuenta tienen uno solo."""
     period: NotRequired[Literal["today", "7d", "30d", "month"]]
     """Periodo a consultar: `today`, `7d`, `30d` o `month`. Por omisión `today`."""
     register_id: NotRequired[str]
@@ -34655,7 +40358,7 @@ class GetTrialBalanceParams(TypedDict):
     month: str
     """El mes (AAAA-MM)."""
     issuer: NotRequired[str]
-    """Solo los de este emisor (iss_…). Sin él, los de todos los emisores que la llave puede usar, emisor por emisor (cada objeto dice el suyo en issuer); con más de 25, mándelo."""
+    """El emisor (iss_…). Puede omitirse si la llave o la cuenta tienen uno solo."""
 
 
 class GetGeneralLedgerParams(TypedDict):
@@ -34669,7 +40372,7 @@ class GetGeneralLedgerParams(TypedDict):
     grouping_code: NotRequired[str]
     """Solo las cuentas de este código agrupador del SAT (102 trae 102.01, 102.02…), como el renglón de un estado financiero. Con account no se usa."""
     issuer: NotRequired[str]
-    """Solo los de este emisor (iss_…). Sin él, los de todos los emisores que la llave puede usar, emisor por emisor (cada objeto dice el suyo en issuer); con más de 25, mándelo."""
+    """El emisor (iss_…). Puede omitirse si la llave o la cuenta tienen uno solo."""
 
 
 class GetFinancialStatementsParams(TypedDict):
@@ -34677,7 +40380,7 @@ class GetFinancialStatementsParams(TypedDict):
     month: str
     """El mes (AAAA-MM)."""
     issuer: NotRequired[str]
-    """Solo los de este emisor (iss_…). Sin él, los de todos los emisores que la llave puede usar, emisor por emisor (cada objeto dice el suyo en issuer); con más de 25, mándelo."""
+    """El emisor (iss_…). Puede omitirse si la llave o la cuenta tienen uno solo."""
 
 
 class GetCashFlowParams(TypedDict):
@@ -34687,7 +40390,7 @@ class GetCashFlowParams(TypedDict):
     period: NotRequired[Literal["month", "year_to_date"]]
     """month (solo el mes) o year_to_date (de enero al mes, por omisión)."""
     issuer: NotRequired[str]
-    """Solo los de este emisor (iss_…). Sin él, los de todos los emisores que la llave puede usar, emisor por emisor (cada objeto dice el suyo en issuer); con más de 25, mándelo."""
+    """El emisor (iss_…). Puede omitirse si la llave o la cuenta tienen uno solo."""
 
 
 class GetEquityChangesParams(TypedDict):
@@ -34695,7 +40398,7 @@ class GetEquityChangesParams(TypedDict):
     month: str
     """El mes (AAAA-MM)."""
     issuer: NotRequired[str]
-    """Solo los de este emisor (iss_…). Sin él, los de todos los emisores que la llave puede usar, emisor por emisor (cada objeto dice el suyo en issuer); con más de 25, mándelo."""
+    """El emisor (iss_…). Puede omitirse si la llave o la cuenta tienen uno solo."""
 
 
 class GetComparativeStatementsParams(TypedDict):
@@ -34705,7 +40408,7 @@ class GetComparativeStatementsParams(TypedDict):
     compare_to: NotRequired[Literal["previous_year", "previous_month"]]
     """previous_year (el mismo mes del año anterior, por omisión) o previous_month."""
     issuer: NotRequired[str]
-    """Solo los de este emisor (iss_…). Sin él, los de todos los emisores que la llave puede usar, emisor por emisor (cada objeto dice el suyo en issuer); con más de 25, mándelo."""
+    """El emisor (iss_…). Puede omitirse si la llave o la cuenta tienen uno solo."""
 
 
 class GetFinancialRatiosParams(TypedDict):
@@ -34713,7 +40416,7 @@ class GetFinancialRatiosParams(TypedDict):
     month: str
     """El mes (AAAA-MM)."""
     issuer: NotRequired[str]
-    """Solo los de este emisor (iss_…). Sin él, los de todos los emisores que la llave puede usar, emisor por emisor (cada objeto dice el suyo en issuer); con más de 25, mándelo."""
+    """El emisor (iss_…). Puede omitirse si la llave o la cuenta tienen uno solo."""
 
 
 class GetCrossChecksParams(TypedDict):
@@ -34721,7 +40424,7 @@ class GetCrossChecksParams(TypedDict):
     year: NotRequired[int]
     """El ejercicio. Por omisión, el actual."""
     issuer: NotRequired[str]
-    """Solo los de este emisor (iss_…). Sin él, los de todos los emisores que la llave puede usar, emisor por emisor (cada objeto dice el suyo en issuer); con más de 25, mándelo."""
+    """El emisor (iss_…). Puede omitirse si la llave o la cuenta tienen uno solo."""
 
 
 class GetVatRefundParams(TypedDict):
@@ -34729,7 +40432,7 @@ class GetVatRefundParams(TypedDict):
     month: NotRequired[str]
     """El mes del saldo a revisar (AAAA-MM). Sin él, solo los saldos."""
     issuer: NotRequired[str]
-    """Solo los de este emisor (iss_…). Sin él, los de todos los emisores que la llave puede usar, emisor por emisor (cada objeto dice el suyo en issuer); con más de 25, mándelo."""
+    """El emisor (iss_…). Puede omitirse si la llave o la cuenta tienen uno solo."""
 
 
 # Los parámetros de GET /v1/accounting/vat_refund_requests.
@@ -34828,7 +40531,7 @@ class GetTaxDeadlinesParams(TypedDict):
     pending: NotRequired[Literal["true", "false"]]
     """true: solo las que no se han presentado."""
     issuer: NotRequired[str]
-    """Solo los de este emisor (iss_…). Sin él, los de todos los emisores que la llave puede usar, emisor por emisor (cada objeto dice el suyo en issuer); con más de 25, mándelo."""
+    """El emisor (iss_…). Puede omitirse si la llave o la cuenta tienen uno solo."""
 
 
 class SetCloseStepParams(TypedDict):
@@ -34860,7 +40563,7 @@ class GetCrossCheckCfdiParams(TypedDict):
     key: Literal["vat_charged", "vat_creditable", "vat_withheld", "isr_income", "isr_withheld_salaries", "isr_withheld_suppliers", "vat_withheld_suppliers"]
     """La cifra: vat_charged, vat_creditable, vat_withheld, isr_income, isr_withheld_salaries, isr_withheld_suppliers o vat_withheld_suppliers."""
     issuer: NotRequired[str]
-    """Solo los de este emisor (iss_…). Sin él, los de todos los emisores que la llave puede usar, emisor por emisor (cada objeto dice el suyo en issuer); con más de 25, mándelo."""
+    """El emisor (iss_…). Puede omitirse si la llave o la cuenta tienen uno solo."""
 
 
 class ListLedgerAccountsParams(TypedDict):
@@ -34880,6 +40583,178 @@ class CreateLedgerAccountParams(TypedDict):
     """Emisor (iss_…). Si la llave tiene un solo emisor o la cuenta tiene uno solo, puede omitirse."""
 
 
+class ImportLedgerAccountsParamsAccountsItem(TypedDict):
+    number: str
+    """Su número en el catálogo, por ejemplo 210-01-01. No se repite."""
+    name: str
+    """Su nombre."""
+    grouping_code: str
+    """Una subcuenta del código agrupador del SAT (Anexo 24), por ejemplo 210.01."""
+
+
+class ImportLedgerAccountsParams(TypedDict):
+    issuer: NotRequired[str]
+    """El emisor (iss_…). Por omisión, su único emisor."""
+    accounts: list[ImportLedgerAccountsParamsAccountsItem]
+    """Las cuentas de su catálogo, hasta 5,000 por solicitud."""
+
+
+class GetIncomeTaxSettingsParams(TypedDict):
+    """Los parámetros de GET /v1/accounting/income_tax_settings/{year}."""
+    issuer: NotRequired[str]
+    """El emisor (iss_…). Puede omitirse si la llave o la cuenta tienen uno solo."""
+
+
+class UpdateIncomeTaxSettingsParamsRental(TypedDict):
+    """Solo con regime rental."""
+    deduction: NotRequired[Literal["flat_35", "actual"] | None]
+    """flat_35 (la deducción opcional del 35%, artículo 115), actual (las deducciones comprobadas) o null si aún no la elige."""
+    quarterly: NotRequired[bool]
+    """true: paga cada trimestre porque solo tiene ingresos por arrendamiento de hasta 10 UMA al mes (artículo 116)."""
+    property_tax: NotRequired[dict[str, float]]
+    """El impuesto predial pagado, por mes. Cada mes que mande reemplaza al guardado."""
+
+
+class UpdateIncomeTaxSettingsParams(TypedDict):
+    issuer: NotRequired[str]
+    """El emisor (iss_…). Por omisión, su único emisor."""
+    regime: NotRequired[Literal["corporation", "business_activity", "rental", "resico", "resico_corporation", "primary_sector", "transport_coordinator"]]
+    """El régimen con que se calcula: corporation (persona moral, régimen general, artículo 14 de la Ley del ISR), business_activity (persona física con actividad empresarial o profesional, artículo 106), rental (arrendamiento, artículo 116), resico (RESICO persona física, artículo 113-E), resico_corporation (RESICO persona moral, artículo 211), primary_sector (persona moral del sector primario, artículo 74) o transport_coordinator (coordinado del autotransporte, artículo 72). Por omisión, el guardado o el de su constancia."""
+    profit_coefficient: NotRequired[float]
+    """Persona moral: el coeficiente de utilidad del último ejercicio de 12 meses que lo tuvo (artículo 14), como 0.1254. En primary_sector, solo si optó por pagar con él todo el año."""
+    profit_sharing_paid: NotRequired[float]
+    """La PTU pagada en el año, en pesos."""
+    tax_losses: NotRequired[float]
+    """Las pérdidas fiscales de años anteriores por amortizar."""
+    first_year: NotRequired[bool]
+    """true: persona moral en su primer ejercicio, sin pagos provisionales."""
+    payroll_exemptions_not_reduced: NotRequired[bool]
+    """true: las prestaciones exentas no bajaron respecto del año anterior, y se deduce el 53% de ellas y no el 47% (artículo 28, fracción XXX)."""
+    payments: NotRequired[dict[str, float]]
+    """El ISR provisional ya pagado, por mes: {"1": 1200, "2": 980}. Cada mes que mande reemplaza al guardado; los demás se quedan."""
+    rental: NotRequired[UpdateIncomeTaxSettingsParamsRental]
+    """Solo con regime rental."""
+    agricultural_only: NotRequired[bool]
+    """RESICO persona física: true si vive solo de actividades agrícolas, ganaderas, silvícolas o pesqueras (artículo 113-E)."""
+    semiannual_payments: NotRequired[bool]
+    """primary_sector: true si presentó el aviso para pagar ISR, IVA y retenciones por semestre (regla 1.3 de la Resolución de Facilidades Administrativas 2026)."""
+    audited_statements: NotRequired[bool]
+    """corporation o business_activity: true si dictamina sus estados financieros ese ejercicio (artículo 32-A del Código Fiscal)."""
+    border_region_percent: NotRequired[float]
+    """corporation o business_activity inscrita en el estímulo de la región fronteriza: el porcentaje de sus ingresos que obtiene ahí, de 0 a 100."""
+    deductions_limit: NotRequired[Literal["up_to_limit", "over_limit"]]
+    """corporation, desde 2027, si su última declaración anual tuvo ingresos de más de 50 millones de pesos: up_to_limit si sus deducciones autorizadas fueron hasta 96.67% de ellos, over_limit si fueron más."""
+    ieps_creditable: NotRequired[bool]
+    """true: acredita el IEPS que le trasladan, así que no es gasto (artículo 28, fracción XV). Sin decirlo, se presume si cobró IEPS en el año."""
+    ieps_creditable_classes: NotRequired[dict[str, bool]]
+    """Lo mismo por clase de bien, por su inciso del artículo 2, fracción I de la Ley del IEPS (A, B, C, D, F, G, H, I, J) y beer la cerveza: manda sobre ieps_creditable en esa clase."""
+    machinery_activity: NotRequired[Literal["electricity", "metal", "paper", "manufacturing", "chemicals", "hydrocarbons", "textiles", "mining", "air_transport", "restaurants", "construction", "research", "components", "other"]]
+    """La actividad en que usa su otra maquinaria y equipo, que da su tasa de depreciación (artículo 35, o 209 en RESICO de personas morales)."""
+
+
+class ListForeignSuppliersParams(TypedDict):
+    """Los parámetros de GET /v1/accounting/foreign_suppliers."""
+    issuer: NotRequired[str]
+    """El emisor (iss_…). Puede omitirse si la llave o la cuenta tienen uno solo."""
+
+
+class CreateForeignSupplierParams(TypedDict):
+    issuer: NotRequired[str]
+    """El emisor (iss_…). Por omisión, su único emisor."""
+    tax_number: str
+    """Su número de identificación fiscal en su país."""
+    name: str
+    """Su nombre o razón social."""
+    country: str
+    """Su país de residencia fiscal, con la clave de tres letras de la DIOT (USA, IRL…); ZZZ para otro."""
+    jurisdiction: NotRequired[str | None]
+    """Su jurisdicción fiscal. Solo con country ZZZ, que la pide."""
+    operation: Literal["goods_sale", "professional_services", "import"]
+    """El tipo de operación de la DIOT: goods_sale (02, enajenación de bienes), professional_services (03, servicios profesionales) o import (07, importación de bienes o servicios)."""
+    rfc: NotRequired[str | None]
+    """Su RFC en México, si está inscrito."""
+    digital_services: NotRequired[bool]
+    """true: plataforma de servicios digitales inscrita en el RFC, que cobra el IVA en su comprobante (artículo 18-D de la Ley del IVA); pide rfc. Las de la lista del SAT quedan en true por su RFC."""
+    account: NotRequired[str | None]
+    """El número de cuenta de su catálogo en que se registran sus operaciones; null: Gastos sin categoría."""
+
+
+class UpdateForeignSupplierParams(TypedDict):
+    tax_number: NotRequired[str]
+    """Su número de identificación fiscal en su país."""
+    name: NotRequired[str]
+    """Su nombre o razón social."""
+    country: NotRequired[str]
+    """Su país de residencia fiscal, con la clave de tres letras de la DIOT (USA, IRL…); ZZZ para otro."""
+    jurisdiction: NotRequired[str | None]
+    """Su jurisdicción fiscal. Solo con country ZZZ, que la pide."""
+    operation: NotRequired[Literal["goods_sale", "professional_services", "import"]]
+    """El tipo de operación de la DIOT: goods_sale (02, enajenación de bienes), professional_services (03, servicios profesionales) o import (07, importación de bienes o servicios)."""
+    rfc: NotRequired[str | None]
+    """Su RFC en México, si está inscrito."""
+    digital_services: NotRequired[bool]
+    """true: plataforma de servicios digitales inscrita en el RFC, que cobra el IVA en su comprobante (artículo 18-D de la Ley del IVA); pide rfc. Las de la lista del SAT quedan en true por su RFC."""
+    account: NotRequired[str | None]
+    """El número de cuenta de su catálogo en que se registran sus operaciones; null: Gastos sin categoría."""
+
+
+class ListForeignOperationsParams(TypedDict):
+    """Los parámetros de GET /v1/accounting/foreign_operations."""
+    issuer: NotRequired[str]
+    """El emisor (iss_…). Puede omitirse si la llave o la cuenta tienen uno solo."""
+    month: NotRequired[str]
+    """El mes (AAAA-MM). Por omisión, el actual."""
+
+
+class SaveForeignOperationParamsGoods(TypedDict):
+    """Bienes tangibles importados por aduana, como en el pedimento."""
+    value: float
+    """El valor de los bienes tangibles importados, sin IVA."""
+    returns: NotRequired[float]
+    """Las devoluciones, descuentos y bonificaciones. Por omisión, 0."""
+    iva: NotRequired[float]
+    """El IVA pagado. Por omisión, 0."""
+    iva_not_creditable: NotRequired[float]
+    """La parte de ese IVA que no se acredita. Por omisión, 0."""
+
+
+class SaveForeignOperationParamsServices(TypedDict):
+    """Servicios e intangibles. En una plataforma digital inscrita, con el IVA desglosado en su comprobante."""
+    value: float
+    """El valor de los servicios o intangibles importados, sin IVA."""
+    returns: NotRequired[float]
+    """Las devoluciones, descuentos y bonificaciones. Por omisión, 0."""
+    iva: NotRequired[float]
+    """El IVA pagado. Por omisión, 0."""
+    iva_not_creditable: NotRequired[float]
+    """La parte de ese IVA que no se acredita. Por omisión, 0."""
+
+
+class SaveForeignOperationParams(TypedDict):
+    issuer: NotRequired[str]
+    """El emisor (iss_…). Por omisión, su único emisor."""
+    supplier: str
+    """El proveedor extranjero (fsu_…)."""
+    month: str
+    """El mes en que se pagó (AAAA-MM)."""
+    goods: NotRequired[SaveForeignOperationParamsGoods]
+    """Bienes tangibles importados por aduana, como en el pedimento."""
+    services: NotRequired[SaveForeignOperationParamsServices]
+    """Servicios e intangibles. En una plataforma digital inscrita, con el IVA desglosado en su comprobante."""
+    exempt: NotRequired[float]
+    """Importaciones exentas de IVA."""
+    not_subject: NotRequired[float]
+    """Actos no objeto del IVA."""
+    currency: NotRequired[str]
+    """La moneda de los importes. En una distinta de MXN, mande también exchange_rate y paid_on: se guardan en pesos."""
+    exchange_rate: NotRequired[float]
+    """Pesos por unidad: el que publicó el DOF el día anterior al pago (artículo 20 del Código Fiscal). Se rechaza si difiere más de 10% del oficial."""
+    paid_on: NotRequired[str]
+    """El día en que se pagó, dentro de month."""
+    note: NotRequired[str]
+    """Una nota."""
+
+
 class UpdateLedgerAccountParams(TypedDict):
     issuer: NotRequired[str]
     """El emisor (iss_…). Por omisión, su único emisor."""
@@ -34894,7 +40769,7 @@ class UpdateLedgerAccountParams(TypedDict):
 class DeleteLedgerAccountParams(TypedDict):
     """Los parámetros de DELETE /v1/accounting/accounts/{number}."""
     issuer: NotRequired[str]
-    """Solo los de este emisor (iss_…). Sin él, los de todos los emisores que la llave puede usar, emisor por emisor (cada objeto dice el suyo en issuer); con más de 25, mándelo."""
+    """El emisor (iss_…). Puede omitirse si la llave o la cuenta tienen uno solo."""
 
 
 class CreateManualEntryParamsLinesItem(TypedDict):
@@ -35026,7 +40901,7 @@ class UploadManualEntryFileParams(TypedDict):
 class GetAutomaticEntryParams(TypedDict):
     """Los parámetros de GET /v1/accounting/automatic_entries/{uuid}."""
     issuer: NotRequired[str]
-    """Solo los de este emisor (iss_…). Sin él, los de todos los emisores que la llave puede usar, emisor por emisor (cada objeto dice el suyo en issuer); con más de 25, mándelo."""
+    """El emisor (iss_…). Puede omitirse si la llave o la cuenta tienen uno solo."""
 
 
 class UpdateAutomaticEntryParamsLinesItem(TypedDict):
@@ -35062,13 +40937,13 @@ class UpdateAutomaticEntryParams(TypedDict):
 class RevertAutomaticEntryParams(TypedDict):
     """Los parámetros de DELETE /v1/accounting/automatic_entries/{uuid}."""
     issuer: NotRequired[str]
-    """Solo los de este emisor (iss_…). Sin él, los de todos los emisores que la llave puede usar, emisor por emisor (cada objeto dice el suyo en issuer); con más de 25, mándelo."""
+    """El emisor (iss_…). Puede omitirse si la llave o la cuenta tienen uno solo."""
 
 
 class GetPrepaidExpenseParams(TypedDict):
     """Los parámetros de GET /v1/accounting/prepaid_expenses/{uuid}."""
     issuer: NotRequired[str]
-    """Solo los de este emisor (iss_…). Sin él, los de todos los emisores que la llave puede usar, emisor por emisor (cada objeto dice el suyo en issuer); con más de 25, mándelo."""
+    """El emisor (iss_…). Puede omitirse si la llave o la cuenta tienen uno solo."""
 
 
 class UpdatePrepaidExpenseParams(TypedDict):
@@ -35091,7 +40966,7 @@ class UpdatePrepaidExpenseParams(TypedDict):
 class RemovePrepaidExpenseParams(TypedDict):
     """Los parámetros de DELETE /v1/accounting/prepaid_expenses/{uuid}."""
     issuer: NotRequired[str]
-    """Solo los de este emisor (iss_…). Sin él, los de todos los emisores que la llave puede usar, emisor por emisor (cada objeto dice el suyo en issuer); con más de 25, mándelo."""
+    """El emisor (iss_…). Puede omitirse si la llave o la cuenta tienen uno solo."""
 
 
 class ImportManualEntriesParamsEntriesItemLinesItem(TypedDict):
@@ -35138,7 +41013,7 @@ class ImportManualEntriesParams(TypedDict):
 class GetOpeningBalancesParams(TypedDict):
     """Los parámetros de GET /v1/accounting/opening_balances."""
     issuer: NotRequired[str]
-    """Solo los de este emisor (iss_…). Sin él, los de todos los emisores que la llave puede usar, emisor por emisor (cada objeto dice el suyo en issuer); con más de 25, mándelo."""
+    """El emisor (iss_…). Puede omitirse si la llave o la cuenta tienen uno solo."""
 
 
 class SetOpeningBalancesParamsLinesItem(TypedDict):
@@ -35194,7 +41069,7 @@ class DisposeFixedAssetParams(TypedDict):
 class GetAccountingSettingsParams(TypedDict):
     """Los parámetros de GET /v1/accounting/settings."""
     issuer: NotRequired[str]
-    """Solo los de este emisor (iss_…). Sin él, los de todos los emisores que la llave puede usar, emisor por emisor (cada objeto dice el suyo en issuer); con más de 25, mándelo."""
+    """El emisor (iss_…). Puede omitirse si la llave o la cuenta tienen uno solo."""
 
 
 class UpdateAccountingSettingsParams(TypedDict):
@@ -35207,7 +41082,7 @@ class UpdateAccountingSettingsParams(TypedDict):
 class GetClosedPeriodParams(TypedDict):
     """Los parámetros de GET /v1/accounting/closed_period."""
     issuer: NotRequired[str]
-    """Solo los de este emisor (iss_…). Sin él, los de todos los emisores que la llave puede usar, emisor por emisor (cada objeto dice el suyo en issuer); con más de 25, mándelo."""
+    """El emisor (iss_…). Puede omitirse si la llave o la cuenta tienen uno solo."""
 
 
 class SetClosedPeriodParams(TypedDict):
@@ -35215,6 +41090,8 @@ class SetClosedPeriodParams(TypedDict):
     """El emisor (iss_…). Por omisión, su único emisor."""
     closed_through: str | None
     """El último mes cerrado (AAAA-MM); los anteriores quedan cerrados también. null reabre todos."""
+    reason: NotRequired[str]
+    """Por qué se cierra si le faltan pasos a Cierre del mes; queda en la bitácora de la contabilidad. Sin él se cierra igual, y la bitácora dice que se cerró por la API sin motivo."""
 
 
 class GetClosedPeriodChangesParams(TypedDict):
@@ -35222,13 +41099,13 @@ class GetClosedPeriodChangesParams(TypedDict):
     month: str
     """El mes (AAAA-MM)."""
     issuer: NotRequired[str]
-    """Solo los de este emisor (iss_…). Sin él, los de todos los emisores que la llave puede usar, emisor por emisor (cada objeto dice el suyo en issuer); con más de 25, mándelo."""
+    """El emisor (iss_…). Puede omitirse si la llave o la cuenta tienen uno solo."""
 
 
 class GetFxRevaluationParams(TypedDict):
     """Los parámetros de GET /v1/accounting/fx_revaluations/{month}."""
     issuer: NotRequired[str]
-    """Solo los de este emisor (iss_…). Sin él, los de todos los emisores que la llave puede usar, emisor por emisor (cada objeto dice el suyo en issuer); con más de 25, mándelo."""
+    """El emisor (iss_…). Puede omitirse si la llave o la cuenta tienen uno solo."""
 
 
 class CreateFxRevaluationParams(TypedDict):
@@ -35241,13 +41118,13 @@ class CreateFxRevaluationParams(TypedDict):
 class DeleteFxRevaluationParams(TypedDict):
     """Los parámetros de DELETE /v1/accounting/fx_revaluations/{month}."""
     issuer: NotRequired[str]
-    """Solo los de este emisor (iss_…). Sin él, los de todos los emisores que la llave puede usar, emisor por emisor (cada objeto dice el suyo en issuer); con más de 25, mándelo."""
+    """El emisor (iss_…). Puede omitirse si la llave o la cuenta tienen uno solo."""
 
 
 class GetCostOfSalesParams(TypedDict):
     """Los parámetros de GET /v1/accounting/cost_of_sales/{month}."""
     issuer: NotRequired[str]
-    """Solo los de este emisor (iss_…). Sin él, los de todos los emisores que la llave puede usar, emisor por emisor (cada objeto dice el suyo en issuer); con más de 25, mándelo."""
+    """El emisor (iss_…). Puede omitirse si la llave o la cuenta tienen uno solo."""
 
 
 class CreateCostOfSalesParams(TypedDict):
@@ -35260,13 +41137,13 @@ class CreateCostOfSalesParams(TypedDict):
 class DeleteCostOfSalesParams(TypedDict):
     """Los parámetros de DELETE /v1/accounting/cost_of_sales/{month}."""
     issuer: NotRequired[str]
-    """Solo los de este emisor (iss_…). Sin él, los de todos los emisores que la llave puede usar, emisor por emisor (cada objeto dice el suyo en issuer); con más de 25, mándelo."""
+    """El emisor (iss_…). Puede omitirse si la llave o la cuenta tienen uno solo."""
 
 
 class GetBudgetParams(TypedDict):
     """Los parámetros de GET /v1/accounting/budgets/{year}."""
     issuer: NotRequired[str]
-    """Solo los de este emisor (iss_…). Sin él, los de todos los emisores que la llave puede usar, emisor por emisor (cada objeto dice el suyo en issuer); con más de 25, mándelo."""
+    """El emisor (iss_…). Puede omitirse si la llave o la cuenta tienen uno solo."""
     cost_center: NotRequired[str]
     """El centro de costo (ccn_…). Sin él, toda la empresa."""
     month: NotRequired[int]
@@ -35292,7 +41169,7 @@ class SaveBudgetParams(TypedDict):
 class GetInflationAdjustmentParams(TypedDict):
     """Los parámetros de GET /v1/accounting/inflation_adjustments/{year}."""
     issuer: NotRequired[str]
-    """Solo los de este emisor (iss_…). Sin él, los de todos los emisores que la llave puede usar, emisor por emisor (cada objeto dice el suyo en issuer); con más de 25, mándelo."""
+    """El emisor (iss_…). Puede omitirse si la llave o la cuenta tienen uno solo."""
     from_month: NotRequired[int]
     """El primer mes del ejercicio, de 1 a 12. Por omisión 1; otro si la empresa empezó en el año."""
     through_month: NotRequired[int]
@@ -35316,9 +41193,11 @@ class SaveInflationAccountsParams(TypedDict):
 class GetAnnualReturnParams(TypedDict):
     """Los parámetros de GET /v1/accounting/annual_returns/{year}."""
     issuer: NotRequired[str]
-    """Solo los de este emisor (iss_…). Sin él, los de todos los emisores que la llave puede usar, emisor por emisor (cada objeto dice el suyo en issuer); con más de 25, mándelo."""
+    """El emisor (iss_…). Puede omitirse si la llave o la cuenta tienen uno solo."""
     through_month: NotRequired[int]
     """El último mes, de 1 a 12, para estimar el año en curso. Por omisión 12 en un año pasado y el mes actual en el año en curso."""
+    payment_date: NotRequired[str]
+    """El día en que se paga (AAAA-MM-DD). Si ya venció la anual y hay algo que pagar, late_payment trae la actualización, los recargos y el total (artículos 17-A y 21 del CFF); en una complementaria, sobre la diferencia."""
 
 
 class SaveAnnualReturnParamsLossesItem(TypedDict):
@@ -35458,6 +41337,45 @@ class SaveAnnualReturnParamsTaxIncentives(TypedDict):
     """El ISR causado del año anterior: los créditos de los artículos 189, 190 y 203 no pasan del 10% de él. Sin él, esos créditos quedan pendientes."""
 
 
+class SaveAnnualReturnParamsForeignTaxCountriesItem(TypedDict):
+    country: str
+    """El país del ingreso. El límite se calcula por país: los renglones del mismo país se suman."""
+    income: float
+    """Lo que ganó ahí en el año, en pesos y con el impuesto extranjero incluido. Ya debe estar en su contabilidad."""
+    deductions: NotRequired[float]
+    """Las deducciones que son solo de ese ingreso (cuentan al 100%)."""
+    shared_deductions: NotRequired[float]
+    """Las deducciones comunes con otros ingresos: cuentan en la proporción de ese ingreso en los ingresos acumulables."""
+    tax_paid: NotRequired[float]
+    """El ISR que le retuvieron o pagó en ese país, en pesos con el promedio del tipo de cambio del DOF del mes en que se pagó."""
+    corporate_tax: NotRequired[float]
+    """Solo en un dividendo de una sociedad de la que tuvo al menos 10% del capital los seis meses anteriores: el ISR que ella pagó, en la proporción del dividendo. Se suma a los ingresos acumulables. Use un renglón por dividendo."""
+
+
+class SaveAnnualReturnParamsForeignTaxPendingItem(TypedDict):
+    year: int
+    """El ejercicio en que nació."""
+    amount: float
+    """Lo que queda por aplicar, actualizado hasta updated_to."""
+    updated_to: str
+    """AAAA-MM de su última actualización: diciembre de su ejercicio si aún no se aplica nada."""
+
+
+class SaveAnnualReturnParamsForeignTax(TypedDict):
+    """El ISR pagado en el extranjero (artículo 5), por país. Sin este campo se queda lo guardado."""
+    countries: NotRequired[list[SaveAnnualReturnParamsForeignTaxCountriesItem]]
+    """Un renglón por país, o por dividendo con corporate_tax."""
+    pending: NotRequired[list[SaveAnnualReturnParamsForeignTaxPendingItem]]
+    """El ISR del extranjero de los diez ejercicios anteriores que estaba dentro del límite y no se acreditó. carry_forward lo pone en el año siguiente."""
+
+
+class SaveAnnualReturnParamsAmendment(TypedDict):
+    paid: NotRequired[float]
+    """El ISR del ejercicio que ya pagó con las declaraciones anteriores, sin actualización ni recargos."""
+    refunded: NotRequired[float]
+    """Lo que ya le devolvieron o compensó del saldo a favor que declaró."""
+
+
 class SaveAnnualReturnParams(TypedDict):
     issuer: NotRequired[str]
     """El emisor (iss_…). Por omisión, su único emisor."""
@@ -35477,6 +41395,10 @@ class SaveAnnualReturnParams(TypedDict):
     """La CUFIN y la CUCA (artículos 77 y 78): saldos iniciales y movimientos del año. Sin este campo se quedan los guardados."""
     tax_incentives: NotRequired[SaveAnnualReturnParamsTaxIncentives]
     """Los estímulos fiscales del año, capturados por usted (Fiscalisto no decide si cumple los requisitos). Sin este campo se quedan los guardados."""
+    foreign_tax: NotRequired[SaveAnnualReturnParamsForeignTax]
+    """El ISR pagado en el extranjero (artículo 5), por país. Sin este campo se queda lo guardado."""
+    amendment: NotRequired[SaveAnnualReturnParamsAmendment | None]
+    """Si esta declaración es complementaria (artículo 32 del CFF): lo de las anteriores del mismo ejercicio. null si es la normal. Sin este campo se queda lo guardado."""
 
 
 class CarryForwardAnnualReturnParams(TypedDict):
@@ -35487,9 +41409,71 @@ class CarryForwardAnnualReturnParams(TypedDict):
 class GetResicoAnnualReturnParams(TypedDict):
     """Los parámetros de GET /v1/accounting/resico_annual_returns/{year}."""
     issuer: NotRequired[str]
-    """Solo los de este emisor (iss_…). Sin él, los de todos los emisores que la llave puede usar, emisor por emisor (cada objeto dice el suyo en issuer); con más de 25, mándelo."""
+    """El emisor (iss_…). Puede omitirse si la llave o la cuenta tienen uno solo."""
     through_month: NotRequired[int]
     """El último mes, de 1 a 12, para estimar el año en curso. Por omisión 12 en un año pasado y el mes actual en el año en curso."""
+    payment_date: NotRequired[str]
+    """El día en que se paga (AAAA-MM-DD). Si ya venció la anual y hay algo que pagar, late_payment trae la actualización, los recargos y el total (artículos 17-A y 21 del CFF); en una complementaria, sobre la diferencia."""
+
+
+class SaveResicoAnnualReturnParamsLossesItem(TypedDict):
+    year: int
+    """El ejercicio en que nació."""
+    amount: float
+    """Lo que queda por aplicar, actualizado hasta updated_to."""
+    updated_to: str
+    """AAAA-MM de su última actualización: diciembre de su ejercicio si aún no se aplica nada."""
+
+
+class SaveResicoAnnualReturnParamsTaxAccountsOpening(TypedDict):
+    cufin: float
+    """La CUFIN de utilidades de 2014 en adelante al cierre del año anterior."""
+    cufin_2013: NotRequired[float]
+    """La CUFIN de utilidades hasta 2013 (transitorio 2014, fr. XXX): sus dividendos no pagan el 10% de las personas físicas."""
+    cuca: float
+    """La cuenta de capital de aportación (artículo 78)."""
+    cufin_updated_to: str
+    """AAAA-MM de la última actualización de la CUFIN, antes de este año."""
+    cuca_updated_to: str
+    """AAAA-MM de la última actualización de la CUCA, antes de este año."""
+
+
+class SaveResicoAnnualReturnParamsTaxAccountsMovementsItem(TypedDict):
+    date: str
+    """El día en que se pagó o se recibió, en este año."""
+    type: Literal["dividend_paid", "dividend_received", "capital_contribution", "capital_reduction"]
+    """dividend_paid (dividendo pagado), dividend_received (de otra persona moral mexicana, suma a la CUFIN), capital_contribution (aportación, suma a la CUCA) o capital_reduction (reembolso o reducción de capital, artículo 78)."""
+    amount: float
+    """Importe."""
+    account: NotRequired[Literal["cufin", "cufin_2013"]]
+    """Un dividendo o reembolso: de qué CUFIN sale primero (por omisión cufin, la de 2014 en adelante). Un dividend_received: a cuál se suma (cufin_2013 si viene de utilidades de quien paga generadas hasta 2013, regla 3.23.6 de la RMF)."""
+    individual: NotRequired[bool]
+    """true si se paga a una persona física o a un residente en el extranjero: se le retiene el 10% (artículo 140)."""
+    shares: NotRequired[float]
+    """capital_reduction: las acciones que se reembolsan."""
+    total_shares: NotRequired[float]
+    """capital_reduction: el total de acciones a esa fecha."""
+    equity: NotRequired[float]
+    """capital_reduction: el capital contable del estado de posición financiera aprobado, actualizado (artículo 78, fracción II)."""
+    tax_paid_on: NotRequired[str]
+    """Fecha en que efectivamente se pagó el ISR del artículo 10 (AAAA-MM-DD), si difiere de date (por ejemplo, dividendo de diciembre cuyo ISR se paga en enero del año siguiente). Por omisión se toma date."""
+
+
+class SaveResicoAnnualReturnParamsTaxAccountsPendingDividendTaxItem(TypedDict):
+    year: int
+    """Año (Ejercicio)."""
+    amount: float
+    """Importe."""
+
+
+class SaveResicoAnnualReturnParamsTaxAccounts(TypedDict):
+    """La CUFIN y la CUCA (artículos 77 y 78, vía artículo 213): saldos iniciales y movimientos del año. Sin este campo se quedan los guardados."""
+    opening: SaveResicoAnnualReturnParamsTaxAccountsOpening | None
+    """Los saldos al cierre del año anterior; null si no se conocen. carry_forward los pone en el año siguiente."""
+    movements: NotRequired[list[SaveResicoAnnualReturnParamsTaxAccountsMovementsItem]]
+    """Los dividendos, aportaciones y reembolsos del año."""
+    pending_dividend_tax: NotRequired[list[SaveResicoAnnualReturnParamsTaxAccountsPendingDividendTaxItem]]
+    """El ISR del artículo 10 pendiente por acreditar (de los dos años anteriores, o de este año si proviene de un dividendo de diciembre pasado pagado en este ejercicio)."""
 
 
 class SaveResicoAnnualReturnParams(TypedDict):
@@ -35499,12 +41483,99 @@ class SaveResicoAnnualReturnParams(TypedDict):
     """ISR acreditable pagado por dividendos distribuidos fuera de CUFIN (artículo 10, acreditable vía artículo 212, fracción II). Se acredita hasta el ISR causado sin generar saldo a favor."""
     foreign_tax_credit: NotRequired[float]
     """ISR acreditable pagado en el extranjero (artículo 5, acreditable vía artículo 212, fracción II). Se acredita hasta el ISR causado remanente sin generar saldo a favor."""
+    losses: NotRequired[list[SaveResicoAnnualReturnParamsLossesItem]]
+    """Las pérdidas fiscales de ejercicios anteriores pendientes de aplicar (artículo 57), una por ejercicio: se actualizan a junio del año, se aplica primero la más antigua y se pierden a los diez años. Reemplaza las capturadas; si no lo manda, se quedan."""
+    pending_inventory: NotRequired[float]
+    """El inventario del régimen general que tenía pendiente de deducir al empezar el año (transitorio 2022, fracción V, y regla 3.13.35 de la RMF 2026). Si no lo manda, se queda el guardado."""
+    inventory_sold: NotRequired[float]
+    """El costo de lo que vendió este año de ese inventario: se deduce hasta pending_inventory y lo demás pasa al año siguiente. Si no lo manda, se queda el guardado."""
+    non_deductible_expenses: NotRequired[float]
+    """Los gastos no deducibles del año, que restan de la utilidad fiscal neta (artículo 77), sin la nómina exenta no deducible, que Fiscalisto ya suma. Si no lo manda, se queda el guardado."""
+    tax_accounts: NotRequired[SaveResicoAnnualReturnParamsTaxAccounts]
+    """La CUFIN y la CUCA (artículos 77 y 78, vía artículo 213): saldos iniciales y movimientos del año. Sin este campo se quedan los guardados."""
+
+
+class GetCashFlowAnnualReturnParams(TypedDict):
+    """Los parámetros de GET /v1/accounting/cash_flow_annual_returns/{year}."""
+    issuer: NotRequired[str]
+    """El emisor (iss_…). Puede omitirse si la llave o la cuenta tienen uno solo."""
+    through_month: NotRequired[int]
+    """El último mes, de 1 a 12, para estimar el año en curso. Por omisión 12 en un año pasado y el mes actual en el año en curso."""
+
+
+class SaveCashFlowAnnualReturnParamsMembersItem(TypedDict):
+    name: NotRequired[str]
+    """Su nombre, para distinguirlo."""
+    type: Literal["individual", "legal_entity"]
+    """individual (tarifa del artículo 152) o legal_entity (30%, artículo 9)."""
+    share: float
+    """Su parte de la utilidad, en porcentaje."""
+    maximum_rate: NotRequired[bool]
+    """624: true si esa persona física eligió la tasa máxima de la tarifa (35%), por cinco ejercicios (artículo 72, fracción II, último párrafo)."""
+
+
+class SaveCashFlowAnnualReturnParamsLossesItem(TypedDict):
+    year: int
+    """El ejercicio en que nació."""
+    amount: float
+    """Lo que queda por aplicar, actualizado hasta updated_to."""
+    updated_to: str
+    """AAAA-MM de su última actualización: diciembre de su ejercicio si aún no se aplica nada."""
+
+
+class SaveCashFlowAnnualReturnParams(TypedDict):
+    issuer: NotRequired[str]
+    """El emisor (iss_…). Por omisión, su único emisor."""
+    members_count: NotRequired[int]
+    """622: cuántos socios o asociados tiene. La exención es de 20 UMA anuales por cada uno, hasta 200 (artículo 74, décimo primer párrafo). Sin él no se resta."""
+    ejido: NotRequired[bool]
+    """622: true si es ejido o comunidad: la exención no tiene el tope de 200 UMA."""
+    producers_association: NotRequired[bool]
+    """622: true si es una sociedad o asociación de productores (artículo 74, décimo tercer párrafo) u otra persona moral solo de personas físicas dentro de sus límites (regla 1.11 de la Resolución de Facilidades Administrativas 2026): la reducción llega a 4,230 UMA anuales de ingresos, en vez de 423."""
+    files_for_members: NotRequired[bool]
+    """true si cumple por cuenta de sus integrantes (artículos 72 y 74): el ISR se calcula por cada uno con members."""
+    all_members_individuals: NotRequired[bool]
+    """true si todos sus integrantes son personas físicas: la declaración vence en abril. Con members completos se toma de ahí."""
+    members: NotRequired[list[SaveCashFlowAnnualReturnParamsMembersItem]]
+    """Con files_for_members, sus integrantes con la parte de la utilidad de cada uno, hasta sumar 100."""
+    other_income: NotRequired[float]
+    """Ingresos cobrados en el año que no están en sus CFDI, sin IVA."""
+    other_deductions: NotRequired[float]
+    """Deducciones pagadas en el año que no están en sus CFDI ni en su nómina."""
+    unrelated_income: NotRequired[float]
+    """De todos los ingresos, los que no son de la actividad: no llevan exención ni reducción."""
+    unrelated_deductions: NotRequired[float]
+    """De todas las deducciones, las de esos ingresos."""
+    profit_sharing_paid: NotRequired[float]
+    """La PTU pagada en el año. Sin él se toma de su nómina."""
+    provisional_payments: NotRequired[float]
+    """Los pagos provisionales de ISR del año. Sin él se toman los de Impuestos › ISR o los de sus declaraciones del SAT."""
+    transport_unreceipted_expenses: NotRequired[float]
+    """624: gastos del autotransporte sin requisitos fiscales, sin combustibles (reglas 2.2, 3.3 y 4.2 de la Resolución de Facilidades Administrativas 2026). Se deducen hasta el 8% de los ingresos propios sin pasar de $1,000,000, con un ISR definitivo del 16%."""
+    transport_unreceipted_payments: NotRequired[float]
+    """624: los pagos provisionales de ese 16%."""
+    casual_field_labor: NotRequired[float]
+    """622: mano de obra de eventuales del campo sin requisitos fiscales (regla 1.2). Con livestock_feed y minor_expenses se deduce hasta el 10% de los ingresos propios sin pasar de $800,000."""
+    livestock_feed: NotRequired[float]
+    """622: alimentación de ganado sin requisitos fiscales (regla 1.2)."""
+    minor_expenses: NotRequired[float]
+    """622: gastos menores sin requisitos fiscales, de hasta $5,000 cada uno y sin combustibles (regla 1.2)."""
+    prior_minor_expenses_share: NotRequired[float]
+    """622: qué porcentaje de esos tres conceptos fueron los gastos menores el año pasado; si fue menor que el de este año, se usa ese (regla 1.2)."""
+    diesel_machinery: NotRequired[float]
+    """622: estímulo de diésel en maquinaria (artículo 20, apartado A, fracciones I a III de la LIF 2026)."""
+    diesel_transport: NotRequired[float]
+    """622 y 624: estímulo de diésel en transporte (fracción IV)."""
+    tolls: NotRequired[float]
+    """624: peajes pagados en la Red Nacional de Autopistas de Cuota, sin IVA: se acredita el 50% (fracción V)."""
+    losses: NotRequired[list[SaveCashFlowAnnualReturnParamsLossesItem]]
+    """Las pérdidas fiscales de ejercicios anteriores pendientes de aplicar, una por ejercicio (artículo 109)."""
 
 
 class GetNonprofitAnnualReturnParams(TypedDict):
     """Los parámetros de GET /v1/accounting/nonprofit_annual_returns/{year}."""
     issuer: NotRequired[str]
-    """Solo los de este emisor (iss_…). Sin él, los de todos los emisores que la llave puede usar, emisor por emisor (cada objeto dice el suyo en issuer); con más de 25, mándelo."""
+    """El emisor (iss_…). Puede omitirse si la llave o la cuenta tienen uno solo."""
     through_month: NotRequired[int]
     """El último mes, de 1 a 12, para estimar el año en curso. Por omisión 12 en un año pasado y el mes actual en el año en curso."""
 
@@ -35547,7 +41618,9 @@ class SaveNonprofitAnnualReturnParams(TypedDict):
 class GetIndividualAnnualReturnParams(TypedDict):
     """Los parámetros de GET /v1/accounting/individual_annual_returns/{year}."""
     issuer: NotRequired[str]
-    """Solo los de este emisor (iss_…). Sin él, los de todos los emisores que la llave puede usar, emisor por emisor (cada objeto dice el suyo en issuer); con más de 25, mándelo."""
+    """El emisor (iss_…). Puede omitirse si la llave o la cuenta tienen uno solo."""
+    payment_date: NotRequired[str]
+    """El día en que se paga (AAAA-MM-DD). Si ya venció la anual y hay algo que pagar, late_payment trae la actualización, los recargos y el total (artículos 17-A y 21 del CFF); en una complementaria, sobre la diferencia."""
 
 
 class SaveIndividualAnnualReturnParamsSalaries(TypedDict):
@@ -35578,6 +41651,15 @@ class SaveIndividualAnnualReturnParamsSalaries(TypedDict):
     """Le avisó a su patrón que presentaría su anual."""
 
 
+class SaveIndividualAnnualReturnParamsBusinessActivityPriorLossesByYearItem(TypedDict):
+    year: int
+    """El ejercicio en que ocurrió la pérdida."""
+    amount: float
+    """Lo que queda por aplicar, actualizado hasta updated_to."""
+    updated_to: str
+    """AAAA-MM de su última actualización: diciembre de su ejercicio si aún no se aplica nada, o junio del último ejercicio en que se aplicó."""
+
+
 class SaveIndividualAnnualReturnParamsBusinessActivity(TypedDict):
     """Actividad empresarial y profesional (capítulo II, sección I)."""
     income: NotRequired[float]
@@ -35587,7 +41669,7 @@ class SaveIndividualAnnualReturnParamsBusinessActivity(TypedDict):
     profit_sharing_paid: NotRequired[float]
     """PTU pagada en el año."""
     prior_losses: NotRequired[float]
-    """Pérdidas de ejercicios anteriores por amortizar."""
+    """Pérdidas de ejercicios anteriores por amortizar en un solo monto, que se resta tal como está; con prior_losses_by_year no se usa."""
     provisional_payments: NotRequired[float]
     """Pagos provisionales hechos."""
     withheld: NotRequired[float]
@@ -35602,6 +41684,8 @@ class SaveIndividualAnnualReturnParamsBusinessActivity(TypedDict):
     """Gastos sin documentación con requisitos fiscales (excluyendo combustibles) para dedicados exclusivamente al autotransporte terrestre: deducible hasta 8% de los ingresos propios, tope $1,000,000 y sin generar pérdida (RFA 2026 reglas 2.2, 3.3 y 4.2)."""
     transport_provisional_16: NotRequired[float]
     """Pagos provisionales efectuados a la tasa del 16% por la facilidad de autotransporte (RFA 2026 reglas 2.2, 3.3 y 4.2, fr. IV)."""
+    prior_losses_by_year: NotRequired[list[SaveIndividualAnnualReturnParamsBusinessActivityPriorLossesByYearItem]]
+    """Las pérdidas de ejercicios anteriores, una por ejercicio (artículo 109, fracción I): se actualizan a junio del año, se aplica la más antigua primero y vencen a los diez ejercicios. Reemplazan prior_losses y la cifra de sus pagos provisionales."""
 
 
 class SaveIndividualAnnualReturnParamsRentalPropertiesItem(TypedDict):
@@ -35829,6 +41913,63 @@ class SaveIndividualAnnualReturnParamsOtherIncome(TypedDict):
     """Ingresos netos (después de la retención a la tasa máxima del artículo 152) como condómino o fideicomisario de inmueble destinado a hospedaje administrado por un tercero, si opta por acumularlos: se multiplican por 1.4286 y se acredita esa tasa máxima sobre la base acumulada (artículo 142, fracción XIII; artículo 145, noveno y décimo párrafos)."""
 
 
+class SaveIndividualAnnualReturnParamsAmendedReturn(TypedDict):
+    """Si ya presentó la anual de este año y la va a corregir (artículo 32 del CFF): lo que ya pagó o ya le devolvieron, para saber cuánto falta."""
+    previously_paid: NotRequired[float]
+    """ISR que ya pagó con la declaración que corrige, sin actualización, recargos ni financiamiento de parcialidades; incluye el 10% de acciones en bolsa y el 16% de autotransporte que pagó con ella, y no el de la anual de RESICO. Es el campo «Monto pagado con anterioridad» del SAT."""
+    previously_refunded: NotRequired[float]
+    """Saldo a favor de la declaración que corrige que ya le devolvieron o ya compensó, sin actualización ni intereses."""
+
+
+class SaveIndividualAnnualReturnParamsAssetSalesItemCalculationLaterConstruction(TypedDict):
+    """Si construyó después de comprar el terreno: la ganancia de cada uno va por separado, con sus años (artículo 200 del Reglamento)."""
+    built_on: str
+    """El día en que terminó la construcción."""
+    cost: float
+    """Lo que costó construir, con comprobantes."""
+    sale_price: float
+    """Del precio de venta, lo que es de la construcción."""
+
+
+class SaveIndividualAnnualReturnParamsAssetSalesItemCalculationImprovementsItem(TypedDict):
+    amount: float
+    """Lo que costó."""
+    date: str
+    """El día en que se hizo."""
+
+
+class SaveIndividualAnnualReturnParamsAssetSalesItemCalculation(TypedDict):
+    """Lo que se sabe de la venta, para calcular la parte exenta, el costo actualizado, la ganancia y los años (artículos 93, 121, 123 y 124). Lo que mande en gain o years_held se queda. Para inmuebles y acciones."""
+    acquired_on: str
+    """El día de la compra (AAAA-MM-DD). Si lo heredó o se lo donaron, el día en que lo compró quien se lo dejó (artículo 124)."""
+    sold_on: str
+    """El día de la venta (AAAA-MM-DD)."""
+    cost: float
+    """Lo que se pagó por el bien, sin intereses. En acciones, su costo promedio ajustado (artículo 22), ya actualizado. Con later_construction, solo el terreno."""
+    land_cost: NotRequired[float]
+    """De cost, lo del terreno: de la escritura, del avalúo o del valor catastral de la compra. Sin él, 20% (artículo 124, fracción I; artículo 209 del Reglamento)."""
+    land_only: NotRequired[bool]
+    """Vendió solo un terreno: no baja 3% por año."""
+    later_construction: NotRequired[SaveIndividualAnnualReturnParamsAssetSalesItemCalculationLaterConstruction]
+    """Si construyó después de comprar el terreno: la ganancia de cada uno va por separado, con sus años (artículo 200 del Reglamento)."""
+    improvements: NotRequired[list[SaveIndividualAnnualReturnParamsAssetSalesItemCalculationImprovementsItem]]
+    """Construcciones, mejoras y ampliaciones; no el mantenimiento (artículo 121, fracción II)."""
+    purchase_expenses: NotRequired[float]
+    """Notario, impuestos, derechos, avalúo y comisiones de la compra (artículo 121, fracciones III y IV)."""
+    sale_expenses: NotRequired[float]
+    """Los mismos gastos, de la venta, que pagó quien vende."""
+    was_home: NotRequired[bool]
+    """Era su casa habitación y la venta es ante notario: exento hasta 700,000 UDIS (artículo 93, fracción XIX, inciso a). Necesita udi_value."""
+    home_percent: NotRequired[float]
+    """Del precio, el porcentaje de la casa; el resto es un local o terreno de más de tres veces lo construido (artículo 154 del Reglamento). Por omisión 100."""
+    exemption_used: NotRequired[bool]
+    """Ya usó esa exención en los tres años anteriores a la venta: no se aplica otra vez."""
+    udi_value: NotRequired[float]
+    """El valor de la UDI del día de la venta, que publica Banxico."""
+    acquisition_inpc: NotRequired[float]
+    """El INPC del mes de compra si fue antes de 2000, en la base actual del INEGI. Sin él, ese costo no se actualiza."""
+
+
 class SaveIndividualAnnualReturnParamsAssetSalesItem(TypedDict):
     description: str
     """Descripción."""
@@ -35836,10 +41977,10 @@ class SaveIndividualAnnualReturnParamsAssetSalesItem(TypedDict):
     """real_estate (inmueble), shares (acciones, partes sociales o certificados de aportación patrimonial) u other. Una pérdida solo se resta si es real_estate o shares (artículo 122); sin asset_type no se toma."""
     sale_price: float
     """El ingreso por la venta."""
-    gain: float
-    """Precio menos las deducciones del artículo 121 (costo actualizado, mejoras, gastos notariales, impuestos y derechos, avalúo y comisiones); negativo si fue pérdida (artículo 122, solo inmuebles o acciones)."""
-    years_held: int
-    """Años completos que tuvo el bien, para el artículo 120."""
+    gain: NotRequired[float]
+    """Sin gain, la de calculation. Precio menos las deducciones del artículo 121 (costo actualizado, mejoras, gastos notariales, impuestos y derechos, avalúo y comisiones); negativo si fue pérdida (artículo 122, solo inmuebles o acciones)."""
+    years_held: NotRequired[int]
+    """Años completos que tuvo el bien, para el artículo 120. Sin years_held, los de calculation."""
     provisional_payment: float
     """El pago provisional que hizo el notario (artículo 126), con el 5% que enteró a la entidad federativa (artículo 127): ese 5% se acredita contra él."""
     average_rate: NotRequired[float]
@@ -35856,6 +41997,8 @@ class SaveIndividualAnnualReturnParamsAssetSalesItem(TypedDict):
     """Garantizó el interés fiscal y renovó la garantía anual conforme al artículo 203, fracción IV, del Reglamento."""
     term_months: NotRequired[int]
     """Plazo pactado para cobrar el precio, en meses. El ISR de la parte no acumulable solo se difiere a los años de cobro si el plazo es mayor a 18 meses y se garantizó el interés fiscal; si no, se paga completo en el año de la venta (artículo 120, último párrafo)."""
+    calculation: NotRequired[SaveIndividualAnnualReturnParamsAssetSalesItemCalculation]
+    """Lo que se sabe de la venta, para calcular la parte exenta, el costo actualizado, la ganancia y los años (artículos 93, 121, 123 y 124). Lo que mande en gain o years_held se queda. Para inmuebles y acciones."""
 
 
 class SaveIndividualAnnualReturnParamsForeignIncomeItem(TypedDict):
@@ -35892,6 +42035,8 @@ class SaveIndividualAnnualReturnParams(TypedDict):
     """Adquisición de bienes (capítulo V, artículos 130 a 132): donaciones no exentas, tesoros, prescripción, diferencia de avalúo mayor al 10% o mejoras a beneficio del propietario."""
     other_income: NotRequired[SaveIndividualAnnualReturnParamsOtherIncome]
     """Demás ingresos (capítulo IX, artículos 141 a 146)."""
+    amended_return: NotRequired[SaveIndividualAnnualReturnParamsAmendedReturn]
+    """Si ya presentó la anual de este año y la va a corregir (artículo 32 del CFF): lo que ya pagó o ya le devolvieron, para saber cuánto falta."""
     asset_sales: NotRequired[list[SaveIndividualAnnualReturnParamsAssetSalesItem]]
     """Ventas de bienes: inmuebles, acciones fuera de bolsa (capítulo IV)."""
     foreign_income: NotRequired[list[SaveIndividualAnnualReturnParamsForeignIncomeItem]]
@@ -35914,10 +42059,15 @@ class SaveIndividualAnnualReturnParams(TypedDict):
     """El emisor; por omisión, el de la llave."""
 
 
+class CarryForwardIndividualAnnualReturnParams(TypedDict):
+    issuer: NotRequired[str]
+    """El emisor; por omisión, el de la llave."""
+
+
 class GetDepreciationReconciliationParams(TypedDict):
     """Los parámetros de GET /v1/accounting/depreciation_reconciliations/{year}."""
     issuer: NotRequired[str]
-    """Solo los de este emisor (iss_…). Sin él, los de todos los emisores que la llave puede usar, emisor por emisor (cada objeto dice el suyo en issuer); con más de 25, mándelo."""
+    """El emisor (iss_…). Puede omitirse si la llave o la cuenta tienen uno solo."""
 
 
 class SaveBookDepreciationRateParams(TypedDict):
@@ -35993,7 +42143,7 @@ class GetConsolidatedStatementsParams(TypedDict):
     month: str
     """El mes (AAAA-MM)."""
     issuer: NotRequired[str]
-    """Solo los de este emisor (iss_…). Sin él, los de todos los emisores que la llave puede usar, emisor por emisor (cada objeto dice el suyo en issuer); con más de 25, mándelo."""
+    """El emisor (iss_…). Puede omitirse si la llave o la cuenta tienen uno solo."""
 
 
 class ListConsolidationEliminationsParams(TypedDict):
@@ -36121,13 +42271,13 @@ class ApplyEntryTemplateParams(TypedDict):
 class GetCostCenterResultsParams(TypedDict):
     """Los parámetros de GET /v1/accounting/cost_center_results/{month}."""
     issuer: NotRequired[str]
-    """Solo los de este emisor (iss_…). Sin él, los de todos los emisores que la llave puede usar, emisor por emisor (cada objeto dice el suyo en issuer); con más de 25, mándelo."""
+    """El emisor (iss_…). Puede omitirse si la llave o la cuenta tienen uno solo."""
 
 
 class GetPayrollProvisionParams(TypedDict):
     """Los parámetros de GET /v1/accounting/payroll_provisions/{month}."""
     issuer: NotRequired[str]
-    """Solo los de este emisor (iss_…). Sin él, los de todos los emisores que la llave puede usar, emisor por emisor (cada objeto dice el suyo en issuer); con más de 25, mándelo."""
+    """El emisor (iss_…). Puede omitirse si la llave o la cuenta tienen uno solo."""
 
 
 class CreatePayrollProvisionParams(TypedDict):
@@ -36150,20 +42300,29 @@ class CreatePayrollProvisionParams(TypedDict):
 class DeletePayrollProvisionParams(TypedDict):
     """Los parámetros de DELETE /v1/accounting/payroll_provisions/{month}."""
     issuer: NotRequired[str]
-    """Solo los de este emisor (iss_…). Sin él, los de todos los emisores que la llave puede usar, emisor por emisor (cada objeto dice el suyo en issuer); con más de 25, mándelo."""
+    """El emisor (iss_…). Puede omitirse si la llave o la cuenta tienen uno solo."""
 
 
 class CompareSuaCedulaParams(TypedDict):
     issuer: NotRequired[str]
     """El emisor (iss_…). Por omisión, su único emisor."""
     file: str
-    """La cédula de determinación de cuotas del mes (la mensual, del IMSS) en PDF como la imprimió el SUA, en base64; hasta 10 MB."""
+    """La cédula de determinación de cuotas del mes (la mensual, del IMSS) en PDF como la imprimió el SUA, en base64. El cuerpo de la solicitud llega a 10 MB: hasta unos 7 MB de archivo."""
 
 
 class GetTaxDeterminationParams(TypedDict):
     """Los parámetros de GET /v1/accounting/tax_determinations/{month}."""
     issuer: NotRequired[str]
-    """Solo los de este emisor (iss_…). Sin él, los de todos los emisores que la llave puede usar, emisor por emisor (cada objeto dice el suyo en issuer); con más de 25, mándelo."""
+    """El emisor (iss_…). Puede omitirse si la llave o la cuenta tienen uno solo."""
+
+
+CreateTaxDeterminationParamsIepsByClassItem = TypedDict(
+    "CreateTaxDeterminationParamsIepsByClassItem",
+    {
+        "class": "Literal[\"alcoholic_beverages\", \"beer\", \"alcohol_and_molasses\", \"tobacco\", \"motor_fuels\", \"energy_drinks\", \"flavored_drinks\", \"fossil_fuels\", \"pesticides\", \"high_calorie_foods\"] | None",
+        "balance_applied": "float",
+    },
+)
 
 
 class CreateTaxDeterminationParams(TypedDict):
@@ -36171,12 +42330,16 @@ class CreateTaxDeterminationParams(TypedDict):
     """El emisor (iss_…). Por omisión, su único emisor."""
     isr: float
     """El pago provisional de ISR del mes en pesos (0 si no hay). Por lo general, suggested_isr."""
+    vat_balance_applied: NotRequired[float]
+    """Cuánto del IVA del mes paga con saldos a favor de meses anteriores (artículo 6 de la Ley del IVA), de 0 a vat. Sin él, suggested_vat_balance."""
+    ieps_by_class: NotRequired[list[CreateTaxDeterminationParamsIepsByClassItem]]
+    """Cuánto IEPS a favor de meses anteriores compensa de cada clase de bienes (artículo 5 de la Ley del IEPS). De una clase que no mande, su suggested_balance."""
 
 
 class DeleteTaxDeterminationParams(TypedDict):
     """Los parámetros de DELETE /v1/accounting/tax_determinations/{month}."""
     issuer: NotRequired[str]
-    """Solo los de este emisor (iss_…). Sin él, los de todos los emisores que la llave puede usar, emisor por emisor (cada objeto dice el suyo en issuer); con más de 25, mándelo."""
+    """El emisor (iss_…). Puede omitirse si la llave o la cuenta tienen uno solo."""
 
 
 class ListLedgerBankAccountsParams(TypedDict):
@@ -36233,7 +42396,7 @@ class GetElectronicAccountingParams(TypedDict):
     procedure_number: NotRequired[str]
     """DE y CO: el número de trámite (AB123456789012)."""
     issuer: NotRequired[str]
-    """Solo los de este emisor (iss_…). Sin él, los de todos los emisores que la llave puede usar, emisor por emisor (cada objeto dice el suyo en issuer); con más de 25, mándelo."""
+    """El emisor (iss_…). Puede omitirse si la llave o la cuenta tienen uno solo."""
 
 
 class GetElectronicAccountingReceiptsParams(TypedDict):
@@ -36241,7 +42404,7 @@ class GetElectronicAccountingReceiptsParams(TypedDict):
     year: int
     """El ejercicio (AAAA)."""
     issuer: NotRequired[str]
-    """Solo los de este emisor (iss_…). Sin él, los de todos los emisores que la llave puede usar, emisor por emisor (cada objeto dice el suyo en issuer); con más de 25, mándelo."""
+    """El emisor (iss_…). Puede omitirse si la llave o la cuenta tienen uno solo."""
 
 
 class GetBooksExportParams(TypedDict):
@@ -36251,7 +42414,7 @@ class GetBooksExportParams(TypedDict):
     to_month: NotRequired[str]
     """El último mes (AAAA-MM), hasta 24 meses después y no después del mes actual; por omisión, from_month."""
     issuer: NotRequired[str]
-    """Solo los de este emisor (iss_…). Sin él, los de todos los emisores que la llave puede usar, emisor por emisor (cada objeto dice el suyo en issuer); con más de 25, mándelo."""
+    """El emisor (iss_…). Puede omitirse si la llave o la cuenta tienen uno solo."""
 
 
 class GetDiotParams(TypedDict):
@@ -36259,7 +42422,7 @@ class GetDiotParams(TypedDict):
     month: str
     """El mes (AAAA-MM)."""
     issuer: NotRequired[str]
-    """Solo los de este emisor (iss_…). Sin él, los de todos los emisores que la llave puede usar, emisor por emisor (cada objeto dice el suyo en issuer); con más de 25, mándelo."""
+    """El emisor (iss_…). Puede omitirse si la llave o la cuenta tienen uno solo."""
 
 
 class GetDiotFileParams(TypedDict):
@@ -36269,7 +42432,7 @@ class GetDiotFileParams(TypedDict):
     group_small_suppliers: NotRequired[bool]
     """true para agrupar proveedores de hasta $50,000 en el mes (regla 4.5.2)."""
     issuer: NotRequired[str]
-    """Solo los de este emisor (iss_…). Sin él, los de todos los emisores que la llave puede usar, emisor por emisor (cada objeto dice el suyo en issuer); con más de 25, mándelo."""
+    """El emisor (iss_…). Puede omitirse si la llave o la cuenta tienen uno solo."""
 
 
 class GetIepsCustomersParams(TypedDict):
@@ -36279,7 +42442,7 @@ class GetIepsCustomersParams(TypedDict):
     quarter: NotRequired[Literal["1", "2", "3", "4"]]
     """Solo ese trimestre (1 a 4); por omisión, los cuatro."""
     issuer: NotRequired[str]
-    """Solo los de este emisor (iss_…). Sin él, los de todos los emisores que la llave puede usar, emisor por emisor (cada objeto dice el suyo en issuer); con más de 25, mándelo."""
+    """El emisor (iss_…). Puede omitirse si la llave o la cuenta tienen uno solo."""
 
 
 class GetIepsCustomersFileParams(TypedDict):
@@ -36289,7 +42452,7 @@ class GetIepsCustomersFileParams(TypedDict):
     quarter: Literal["1", "2", "3", "4"]
     """El trimestre (1 a 4)."""
     issuer: NotRequired[str]
-    """Solo los de este emisor (iss_…). Sin él, los de todos los emisores que la llave puede usar, emisor por emisor (cada objeto dice el suyo en issuer); con más de 25, mándelo."""
+    """El emisor (iss_…). Puede omitirse si la llave o la cuenta tienen uno solo."""
 
 
 class CreateStoreConnectionParamsSettings(TypedDict):
@@ -36671,6 +42834,8 @@ class CreateQuoteParamsItemsItem(TypedDict):
     """Complemento de Hidrocarburos y Petrolíferos: obligatorio en cada concepto de diésel (15101505) o gasolina (15101514, 15101515) de una factura o nota de crédito, en litros (LTR)."""
     addenda: NotRequired[dict[str, str]]
     """Addenda del receptor (Walmart, Soriana…), con sus propios campos."""
+    price_includes_tax: NotRequired[bool]
+    """unit_price y discount van con IVA incluido: el concepto suma exactamente cantidad × unit_price − discount, y Fiscalisto calcula el precio sin impuestos y el IVA que van en el CFDI. Con un product que lleva ISH, también lo incluye. No va en un concepto con IEPS."""
 
 
 class CreateQuoteParams(TypedDict):
@@ -36680,6 +42845,8 @@ class CreateQuoteParams(TypedDict):
     """Un cliente de su catálogo (cus_…), uno con sus datos fiscales (como en POST /v1/invoices: se agrega a sus clientes) o solo name y email si aún no los tiene."""
     items: list[CreateQuoteParamsItemsItem]
     """Los conceptos, como en POST /v1/invoices."""
+    use_price_list: NotRequired[bool]
+    """true: los conceptos con product y sin unit_price toman el precio del cliente (su lista de precios o la de su grupo, a esa cantidad) y su descuento, como en la app. Por omisión false: el precio del catálogo. No va en lotes ni en facturas recurrentes."""
     currency: NotRequired[str]
     """Moneda, clave ISO 4217 de c_Moneda (MXN, USD, EUR…). Por omisión MXN."""
     exchange_rate: NotRequired[float]
@@ -36691,11 +42858,13 @@ class CreateQuoteParams(TypedDict):
     paid_later: NotRequired[bool]
     """Con PUE: true si aún no le pagan («Por cobrar» en la app) aunque se pagará este mes."""
     use: NotRequired[str]
-    """Uso del CFDI (UsoCFDI), clave de c_UsoCFDI. Por omisión G03, o S01 con régimen 616."""
+    """Uso del CFDI (UsoCFDI), clave de c_UsoCFDI. Por omisión G03, o S01 si el régimen del cliente no lo admite, como 605 y 616."""
     notes: NotRequired[str]
     """Observaciones que aparecen en el PDF (no van en el XML)."""
     metadata: NotRequired[dict[str, str]]
     """Sus propios datos: hasta 50 llaves de 40 caracteres con valores de texto de hasta 500. No van al CFDI; vuelven en el objeto y en los webhooks."""
+    branch: NotRequired[str | None]
+    """La sucursal que vende (brn_…): su factura sale con su código postal y, si es de la frontera, con su IVA. null u omitido: la Matriz."""
     valid_until: NotRequired[str]
     """Hasta cuándo es válida (AAAA-MM-DD, hasta un año). Por omisión, en 15 días."""
     terms: NotRequired[str]
@@ -36872,6 +43041,8 @@ class UpdateQuoteParamsItemsItem(TypedDict):
     """Complemento de Hidrocarburos y Petrolíferos: obligatorio en cada concepto de diésel (15101505) o gasolina (15101514, 15101515) de una factura o nota de crédito, en litros (LTR)."""
     addenda: NotRequired[dict[str, str]]
     """Addenda del receptor (Walmart, Soriana…), con sus propios campos."""
+    price_includes_tax: NotRequired[bool]
+    """unit_price y discount van con IVA incluido: el concepto suma exactamente cantidad × unit_price − discount, y Fiscalisto calcula el precio sin impuestos y el IVA que van en el CFDI. Con un product que lleva ISH, también lo incluye. No va en un concepto con IEPS."""
 
 
 class UpdateQuoteParams(TypedDict):
@@ -36879,6 +43050,8 @@ class UpdateQuoteParams(TypedDict):
     """Un cliente de su catálogo (cus_…), uno con sus datos fiscales (como en POST /v1/invoices: se agrega a sus clientes) o solo name y email si aún no los tiene."""
     items: NotRequired[list[UpdateQuoteParamsItemsItem]]
     """Los conceptos, como en POST /v1/invoices."""
+    use_price_list: NotRequired[bool]
+    """true: los conceptos con product y sin unit_price toman el precio del cliente (su lista de precios o la de su grupo, a esa cantidad) y su descuento, como en la app. Por omisión false: el precio del catálogo. No va en lotes ni en facturas recurrentes."""
     currency: NotRequired[str]
     """Moneda, clave ISO 4217 de c_Moneda (MXN, USD, EUR…). Por omisión MXN."""
     exchange_rate: NotRequired[float]
@@ -36890,13 +43063,15 @@ class UpdateQuoteParams(TypedDict):
     paid_later: NotRequired[bool]
     """Con PUE: true si aún no le pagan («Por cobrar» en la app) aunque se pagará este mes."""
     use: NotRequired[str]
-    """Uso del CFDI (UsoCFDI), clave de c_UsoCFDI. Por omisión G03, o S01 con régimen 616."""
+    """Uso del CFDI (UsoCFDI), clave de c_UsoCFDI. Por omisión G03, o S01 si el régimen del cliente no lo admite, como 605 y 616."""
     notes: NotRequired[str]
     """Observaciones que aparecen en el PDF (no van en el XML)."""
     valid_until: NotRequired[str]
     """Hasta cuándo es válida (AAAA-MM-DD, hasta un año). Por omisión, en 15 días."""
     terms: NotRequired[str]
     """Condiciones: tiempo de entrega, anticipo, garantía…"""
+    branch: NotRequired[str | None]
+    """La sucursal que vende (brn_…): su factura sale con su código postal y, si es de la frontera, con su IVA. null u omitido: la Matriz."""
     metadata: NotRequired[dict[str, str] | None]
     """Sus propios datos: hasta 50 llaves de 40 caracteres con valores de texto de hasta 500. No van al CFDI; vuelven en el objeto y en los webhooks."""
 
@@ -37245,6 +43420,8 @@ class CreateSalesOrderParamsItemsItem(TypedDict):
     """Complemento de Hidrocarburos y Petrolíferos: obligatorio en cada concepto de diésel (15101505) o gasolina (15101514, 15101515) de una factura o nota de crédito, en litros (LTR)."""
     addenda: NotRequired[dict[str, str]]
     """Addenda del receptor (Walmart, Soriana…), con sus propios campos."""
+    price_includes_tax: NotRequired[bool]
+    """unit_price y discount van con IVA incluido: el concepto suma exactamente cantidad × unit_price − discount, y Fiscalisto calcula el precio sin impuestos y el IVA que van en el CFDI. Con un product que lleva ISH, también lo incluye. No va en un concepto con IEPS."""
 
 
 class CreateSalesOrderParams(TypedDict):
@@ -37260,6 +43437,8 @@ class CreateSalesOrderParams(TypedDict):
     """Confirmarlo en el mismo paso (por omisión false: queda en draft). Confirmado, aparta lo pedido en el almacén."""
     metadata: NotRequired[dict[str, str]]
     """Sus propios datos: hasta 50 llaves de 40 caracteres con valores de texto de hasta 500. No van al CFDI; vuelven en el objeto y en los webhooks."""
+    use_price_list: NotRequired[bool]
+    """true: los conceptos con product y sin unit_price toman el precio del cliente (su lista de precios o la de su grupo, a esa cantidad) y su descuento, como en la app. Por omisión false: el precio del catálogo. No va en lotes ni en facturas recurrentes."""
     currency: NotRequired[str]
     """Moneda, clave ISO 4217 de c_Moneda (MXN, USD, EUR…). Por omisión MXN."""
     exchange_rate: NotRequired[float]
@@ -37271,7 +43450,7 @@ class CreateSalesOrderParams(TypedDict):
     paid_later: NotRequired[bool]
     """Con PUE: true si aún no le pagan («Por cobrar» en la app) aunque se pagará este mes."""
     use: NotRequired[str]
-    """Uso del CFDI (UsoCFDI), clave de c_UsoCFDI. Por omisión G03, o S01 con régimen 616."""
+    """Uso del CFDI (UsoCFDI), clave de c_UsoCFDI. Por omisión G03, o S01 si el régimen del cliente no lo admite, como 605 y 616."""
     notes: NotRequired[str]
     """Observaciones que aparecen en el PDF (no van en el XML)."""
     customer_po: NotRequired[str]
@@ -37286,6 +43465,10 @@ class CreateSalesOrderParams(TypedDict):
     """Qué se factura: delivered (por omisión), lo ya entregado; ordered, todo lo pedido desde el inicio (por ejemplo con pago por adelantado)."""
     ship_to: NotRequired[str]
     """Dónde se entrega."""
+    branch: NotRequired[str | None]
+    """La sucursal que vende (brn_…): sus facturas salen con su código postal y, si es de la frontera, con su IVA. null u omitido: la Matriz."""
+    warehouse: NotRequired[str | None]
+    """El almacén del que sale (whs_…): ahí se aparta lo pedido al confirmarlo. null u omitido: el de su sucursal."""
     terms: NotRequired[str]
     """Condiciones del pedido."""
     internal_note: NotRequired[str]
@@ -37454,6 +43637,8 @@ class UpdateSalesOrderParamsItemsItem(TypedDict):
     """Complemento de Hidrocarburos y Petrolíferos: obligatorio en cada concepto de diésel (15101505) o gasolina (15101514, 15101515) de una factura o nota de crédito, en litros (LTR)."""
     addenda: NotRequired[dict[str, str]]
     """Addenda del receptor (Walmart, Soriana…), con sus propios campos."""
+    price_includes_tax: NotRequired[bool]
+    """unit_price y discount van con IVA incluido: el concepto suma exactamente cantidad × unit_price − discount, y Fiscalisto calcula el precio sin impuestos y el IVA que van en el CFDI. Con un product que lleva ISH, también lo incluye. No va en un concepto con IEPS."""
 
 
 class UpdateSalesOrderParams(TypedDict):
@@ -37463,6 +43648,8 @@ class UpdateSalesOrderParams(TypedDict):
     """Los conceptos, como en POST /v1/invoices (hasta 200)."""
     metadata: NotRequired[dict[str, str] | None]
     """Sus propios datos: hasta 50 llaves de 40 caracteres con valores de texto de hasta 500. No van al CFDI; vuelven en el objeto y en los webhooks."""
+    use_price_list: NotRequired[bool]
+    """true: los conceptos con product y sin unit_price toman el precio del cliente (su lista de precios o la de su grupo, a esa cantidad) y su descuento, como en la app. Por omisión false: el precio del catálogo. No va en lotes ni en facturas recurrentes."""
     currency: NotRequired[str]
     """Moneda, clave ISO 4217 de c_Moneda (MXN, USD, EUR…). Por omisión MXN."""
     exchange_rate: NotRequired[float]
@@ -37474,7 +43661,7 @@ class UpdateSalesOrderParams(TypedDict):
     paid_later: NotRequired[bool]
     """Con PUE: true si aún no le pagan («Por cobrar» en la app) aunque se pagará este mes."""
     use: NotRequired[str]
-    """Uso del CFDI (UsoCFDI), clave de c_UsoCFDI. Por omisión G03, o S01 con régimen 616."""
+    """Uso del CFDI (UsoCFDI), clave de c_UsoCFDI. Por omisión G03, o S01 si el régimen del cliente no lo admite, como 605 y 616."""
     notes: NotRequired[str]
     """Observaciones que aparecen en el PDF (no van en el XML)."""
     customer_po: NotRequired[str]
@@ -37489,10 +43676,21 @@ class UpdateSalesOrderParams(TypedDict):
     """Qué se factura: delivered (por omisión), lo ya entregado; ordered, todo lo pedido desde el inicio (por ejemplo con pago por adelantado)."""
     ship_to: NotRequired[str]
     """Dónde se entrega."""
+    branch: NotRequired[str | None]
+    """La sucursal que vende (brn_…): sus facturas salen con su código postal y, si es de la frontera, con su IVA. null u omitido: la Matriz."""
+    warehouse: NotRequired[str | None]
+    """El almacén del que sale (whs_…): ahí se aparta lo pedido al confirmarlo. null u omitido: el de su sucursal."""
     terms: NotRequired[str]
     """Condiciones del pedido."""
     internal_note: NotRequired[str]
     """Nota interna (su cliente no la ve)."""
+
+
+class CreateSalesOrderDeliveryParamsItemsItemLotsItem(TypedDict):
+    lot: str
+    """Lote del medicamento (LoteMedicamento)."""
+    quantity: float
+    """Cantidad (Cantidad). Por omisión 1."""
 
 
 class CreateSalesOrderDeliveryParamsItemsItem(TypedDict):
@@ -37500,9 +43698,15 @@ class CreateSalesOrderDeliveryParamsItemsItem(TypedDict):
     """El id del concepto (items[].id)."""
     quantity: float
     """Cantidad (Cantidad). Por omisión 1."""
+    lots: NotRequired[list[CreateSalesOrderDeliveryParamsItemsItemLotsItem]]
+    """De qué lotes sale, por su código; deben sumar quantity. Por omisión, los que caducan o entraron primero."""
+    serials: NotRequired[list[str]]
+    """Qué números de serie salen, uno por unidad."""
 
 
 class CreateSalesOrderDeliveryParams(TypedDict):
+    warehouse: NotRequired[str]
+    """El almacén del que sale (whs_…). Por omisión, el del pedido."""
     items: NotRequired[list[CreateSalesOrderDeliveryParamsItemsItem]]
     """Cuánto sale de cada concepto. Por omisión, todo lo que falta por entregar."""
     delivered_on: NotRequired[str]
@@ -37651,7 +43855,7 @@ class RollWebhookSecretParams(TypedDict):
 
 
 class TestWebhookEndpointParams(TypedDict):
-    type: NotRequired[Literal["invoice.stamped", "invoice.failed", "invoice.canceled", "invoice.cancellation_pending", "invoice.cancellation_rejected", "invoice.cancellation_failed", "invoice.paid", "invoice.partially_paid", "invoice.email_bounced", "invoice.email_complained", "invoice.draft_created", "invoice.draft_updated", "invoice.draft_deleted", "retention.stamped", "retention.failed", "retention.canceled", "invoice_batch.completed", "payroll_batch.completed", "retention_batch.completed", "idse_lote.processed", "idse_submission.failed", "idse_emision.ready", "idse_connection.failed", "customer.created", "customer.updated", "customer.deleted", "product.created", "product.updated", "product.deleted", "customer_data_request.completed", "sat_download.completed", "sat_download.failed", "sat_declaration.created", "sat_declaration.updated", "sat_refresh.completed", "sat_refresh.failed", "pos.shift_closed", "ticket.invoiced", "ticket.included_in_global", "recurring_invoice.failed", "quote.viewed", "quote.accepted", "quote.changes_requested", "quote.rejected", "quote.withdrawn", "sales_order.confirmed", "sales_order.customer_confirmed", "sales_order.delivered", "sales_order.paid", "sales_order.canceled", "purchase_order.created", "purchase_order.approved", "purchase_order.rejected", "purchase_order.sent", "purchase_order.partially_received", "purchase_order.received", "purchase_order.paid", "purchase_order.closed", "purchase_order.canceled", "supplier_invoice.received", "supplier_invoice.approved", "supplier_invoice.rejected", "supplier_invoice.scheduled", "supplier_invoice.paid", "portal_supplier.approved", "payout.approved", "payout.paid", "payout.partially_paid", "payout.failed", "payout.canceled", "payout_transfer.succeeded", "payout_transfer.failed", "payout_transfer.returned", "issuer.ready", "balance.low", "storage.high", "usage.high", "test_clock.ready", "rule.matched"]]
+    type: NotRequired[Literal["invoice.stamped", "invoice.failed", "invoice.canceled", "invoice.cancellation_pending", "invoice.cancellation_rejected", "invoice.cancellation_failed", "invoice.paid", "invoice.partially_paid", "invoice.email_bounced", "invoice.email_complained", "invoice.draft_created", "invoice.draft_updated", "invoice.draft_deleted", "retention.stamped", "retention.failed", "retention.canceled", "invoice_batch.completed", "payroll_batch.completed", "retention_batch.completed", "idse_lote.processed", "idse_submission.failed", "idse_emision.ready", "idse_connection.failed", "customer.created", "customer.updated", "customer.deleted", "product.created", "product.updated", "product.deleted", "customer_data_request.completed", "sat_download.completed", "sat_download.failed", "sat_declaration.created", "sat_declaration.updated", "sat_refresh.completed", "sat_refresh.failed", "pos.shift_closed", "ticket.invoiced", "ticket.included_in_global", "recurring_invoice.failed", "quote.viewed", "quote.accepted", "quote.changes_requested", "quote.rejected", "quote.withdrawn", "sales_order.confirmed", "sales_order.customer_confirmed", "sales_order.delivered", "sales_order.paid", "sales_order.canceled", "purchase_order.created", "purchase_order.approved", "purchase_order.rejected", "purchase_order.sent", "purchase_order.partially_received", "purchase_order.received", "purchase_order.paid", "purchase_order.closed", "purchase_order.canceled", "supplier_invoice.received", "supplier_invoice.approved", "supplier_invoice.rejected", "supplier_invoice.scheduled", "supplier_invoice.paid", "portal_supplier.approved", "payout.approved", "payout.paid", "payout.partially_paid", "payout.failed", "payout.canceled", "payout_transfer.succeeded", "payout_transfer.failed", "payout_transfer.returned", "issuer.ready", "issuer.certificate_deleted", "balance.low", "storage.high", "usage.high", "test_clock.ready", "rule.matched"]]
     """El evento a mandar. Por omisión invoice.stamped."""
 
 
@@ -37682,7 +43886,7 @@ ListEventsParams = TypedDict(
         "limit": "NotRequired[int]",
         "starting_after": "NotRequired[str]",
         "ending_before": "NotRequired[str]",
-        "type": "NotRequired[Literal[\"invoice.stamped\", \"invoice.failed\", \"invoice.canceled\", \"invoice.cancellation_pending\", \"invoice.cancellation_rejected\", \"invoice.cancellation_failed\", \"invoice.paid\", \"invoice.partially_paid\", \"invoice.email_bounced\", \"invoice.email_complained\", \"invoice.draft_created\", \"invoice.draft_updated\", \"invoice.draft_deleted\", \"retention.stamped\", \"retention.failed\", \"retention.canceled\", \"invoice_batch.completed\", \"payroll_batch.completed\", \"retention_batch.completed\", \"idse_lote.processed\", \"idse_submission.failed\", \"idse_emision.ready\", \"idse_connection.failed\", \"customer.created\", \"customer.updated\", \"customer.deleted\", \"product.created\", \"product.updated\", \"product.deleted\", \"customer_data_request.completed\", \"sat_download.completed\", \"sat_download.failed\", \"sat_declaration.created\", \"sat_declaration.updated\", \"sat_refresh.completed\", \"sat_refresh.failed\", \"pos.shift_closed\", \"ticket.invoiced\", \"ticket.included_in_global\", \"recurring_invoice.failed\", \"quote.viewed\", \"quote.accepted\", \"quote.changes_requested\", \"quote.rejected\", \"quote.withdrawn\", \"sales_order.confirmed\", \"sales_order.customer_confirmed\", \"sales_order.delivered\", \"sales_order.paid\", \"sales_order.canceled\", \"purchase_order.created\", \"purchase_order.approved\", \"purchase_order.rejected\", \"purchase_order.sent\", \"purchase_order.partially_received\", \"purchase_order.received\", \"purchase_order.paid\", \"purchase_order.closed\", \"purchase_order.canceled\", \"supplier_invoice.received\", \"supplier_invoice.approved\", \"supplier_invoice.rejected\", \"supplier_invoice.scheduled\", \"supplier_invoice.paid\", \"portal_supplier.approved\", \"payout.approved\", \"payout.paid\", \"payout.partially_paid\", \"payout.failed\", \"payout.canceled\", \"payout_transfer.succeeded\", \"payout_transfer.failed\", \"payout_transfer.returned\", \"issuer.ready\", \"balance.low\", \"storage.high\", \"usage.high\", \"test_clock.ready\", \"rule.matched\", \"invoice.*\", \"invoice_batch.*\", \"payroll_batch.*\", \"retention_batch.*\", \"idse_lote.*\", \"idse_submission.*\", \"idse_emision.*\", \"idse_connection.*\", \"recurring_invoice.*\", \"quote.*\", \"sales_order.*\", \"purchase_order.*\", \"supplier_invoice.*\", \"portal_supplier.*\", \"payout.*\", \"payout_transfer.*\", \"pos.*\", \"ticket.*\", \"retention.*\", \"customer.*\", \"product.*\", \"customer_data_request.*\", \"sat_download.*\", \"sat_declaration.*\", \"sat_refresh.*\", \"issuer.*\", \"balance.*\", \"storage.*\", \"usage.*\", \"test_clock.*\", \"rule.*\"]]",
+        "type": "NotRequired[Literal[\"invoice.stamped\", \"invoice.failed\", \"invoice.canceled\", \"invoice.cancellation_pending\", \"invoice.cancellation_rejected\", \"invoice.cancellation_failed\", \"invoice.paid\", \"invoice.partially_paid\", \"invoice.email_bounced\", \"invoice.email_complained\", \"invoice.draft_created\", \"invoice.draft_updated\", \"invoice.draft_deleted\", \"retention.stamped\", \"retention.failed\", \"retention.canceled\", \"invoice_batch.completed\", \"payroll_batch.completed\", \"retention_batch.completed\", \"idse_lote.processed\", \"idse_submission.failed\", \"idse_emision.ready\", \"idse_connection.failed\", \"customer.created\", \"customer.updated\", \"customer.deleted\", \"product.created\", \"product.updated\", \"product.deleted\", \"customer_data_request.completed\", \"sat_download.completed\", \"sat_download.failed\", \"sat_declaration.created\", \"sat_declaration.updated\", \"sat_refresh.completed\", \"sat_refresh.failed\", \"pos.shift_closed\", \"ticket.invoiced\", \"ticket.included_in_global\", \"recurring_invoice.failed\", \"quote.viewed\", \"quote.accepted\", \"quote.changes_requested\", \"quote.rejected\", \"quote.withdrawn\", \"sales_order.confirmed\", \"sales_order.customer_confirmed\", \"sales_order.delivered\", \"sales_order.paid\", \"sales_order.canceled\", \"purchase_order.created\", \"purchase_order.approved\", \"purchase_order.rejected\", \"purchase_order.sent\", \"purchase_order.partially_received\", \"purchase_order.received\", \"purchase_order.paid\", \"purchase_order.closed\", \"purchase_order.canceled\", \"supplier_invoice.received\", \"supplier_invoice.approved\", \"supplier_invoice.rejected\", \"supplier_invoice.scheduled\", \"supplier_invoice.paid\", \"portal_supplier.approved\", \"payout.approved\", \"payout.paid\", \"payout.partially_paid\", \"payout.failed\", \"payout.canceled\", \"payout_transfer.succeeded\", \"payout_transfer.failed\", \"payout_transfer.returned\", \"issuer.ready\", \"issuer.certificate_deleted\", \"balance.low\", \"storage.high\", \"usage.high\", \"test_clock.ready\", \"rule.matched\", \"invoice.*\", \"invoice_batch.*\", \"payroll_batch.*\", \"retention_batch.*\", \"idse_lote.*\", \"idse_submission.*\", \"idse_emision.*\", \"idse_connection.*\", \"recurring_invoice.*\", \"quote.*\", \"sales_order.*\", \"purchase_order.*\", \"supplier_invoice.*\", \"portal_supplier.*\", \"payout.*\", \"payout_transfer.*\", \"pos.*\", \"ticket.*\", \"retention.*\", \"customer.*\", \"product.*\", \"customer_data_request.*\", \"sat_download.*\", \"sat_declaration.*\", \"sat_refresh.*\", \"issuer.*\", \"balance.*\", \"storage.*\", \"usage.*\", \"test_clock.*\", \"rule.*\"]]",
         "object": "NotRequired[str]",
         "delivery_success": "NotRequired[bool]",
         "created[gte]": "NotRequired[str]",
@@ -37733,7 +43937,7 @@ class CreatePayrollBatchParamsExternalReceiptsItem(ExternalPayrollReceiptCreate)
 
 
 class CreateInvoiceBatchParamsInvoicesItem(InvoiceCreate):
-    """Una factura del lote: el cuerpo de POST /v1/invoices, sin issuer, type, global ni metadata (el lote es de un emisor y de facturas de ingreso), con su reference."""
+    """Una factura del lote: el cuerpo de POST /v1/invoices, sin issuer, type ni global (el lote es de un emisor y de facturas de ingreso), con su reference. Su metadata queda en la factura timbrada y vuelve en sus eventos."""
     reference: NotRequired[str]
     """Su identificador de esta factura (su número de pedido), hasta 100 caracteres."""
 

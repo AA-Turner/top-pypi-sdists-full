@@ -7,12 +7,16 @@ import hashlib
 import json
 import os
 import sys
-from datetime import datetime
+from collections.abc import Iterable
 from pathlib import Path
 from typing import Any
 from urllib.parse import quote
 
-from cayu._validation import require_durable_clean_nonblank, require_durable_nonblank
+from cayu._validation import (
+    require_durable_clean_nonblank,
+    require_durable_nonblank,
+    require_zoned_time,
+)
 from cayu.cli._cloud_agent_api import CayuApi, CayuApiError, add_wake_options
 from cayu.cli._json_inputs import json_object_file
 from cayu.cli._output import add_output_options, output_destination, terminal_safe
@@ -139,6 +143,16 @@ def _mutation_result(args: argparse.Namespace, body: dict[str, Any], result: Any
             if not _receipt_identity(result.get("task_id")):
                 raise invalid
             return {"task_id": result["task_id"], "replayed_task_id": args.task_id}
+        if args.task_command == "delete":
+            deleted = result.get("deleted_task_ids")
+            if (
+                result.get("id") != args.task_id
+                or not isinstance(deleted, list)
+                or not all(_receipt_identity(item) for item in deleted)
+                or args.task_id not in deleted
+            ):
+                raise invalid
+            return {"task_id": args.task_id, "deleted_task_ids": deleted}
         if (
             not _receipt_identity(result.get("id"))
             or result["id"] != args.task_id
@@ -208,6 +222,30 @@ def read_knowledge_text(file: Path | None, text: str | None) -> str:
     return require_durable_nonblank(text, "text")
 
 
+def knowledge_basis_items(given: Iterable[list[str]]) -> list[dict[str, str]]:
+    """The request's basis from each `--basis KIND REFERENCE [FINGERPRINT]`, as `cayu
+    knowledge add` and `cayu knowledge edit` read it."""
+
+    basis = []
+    for values in given:
+        if len(values) not in {2, 3}:
+            raise ValueError("--basis takes a kind, a reference and optionally a fingerprint.")
+        item = {"kind": values[0], "reference": values[1]}
+        if len(values) == 3:
+            item["fingerprint"] = values[2]
+        basis.append(
+            {key: require_durable_clean_nonblank(value, "--basis") for key, value in item.items()}
+        )
+    return basis
+
+
+def knowledge_valid_until(given: str) -> str:
+    """The request's `valid_until` from `--valid-until TIME`, as `cayu knowledge add` and
+    `cayu knowledge edit` read it."""
+
+    return require_zoned_time(given, "--valid-until").isoformat()
+
+
 def knowledge_addition_body(args: argparse.Namespace) -> dict[str, Any]:
     """The `POST /knowledge` body for `cayu knowledge add`: its text, fields and labels."""
 
@@ -222,27 +260,12 @@ def knowledge_addition_body(args: argparse.Namespace) -> dict[str, Any]:
         value = getattr(args, name)
         if value is not None:
             body[name] = require_durable_clean_nonblank(value, f"--{name.replace('_', '-')}")
-    basis = []
-    for values in getattr(args, "basis", None) or ():
-        if len(values) not in {2, 3}:
-            raise ValueError("--basis takes a kind, a reference and optionally a fingerprint.")
-        item = {"kind": values[0], "reference": values[1]}
-        if len(values) == 3:
-            item["fingerprint"] = values[2]
-        basis.append(
-            {key: require_durable_clean_nonblank(value, "--basis") for key, value in item.items()}
-        )
+    basis = knowledge_basis_items(getattr(args, "basis", None) or ())
     if basis:
         body["basis"] = basis
     valid_until = getattr(args, "valid_until", None)
     if valid_until is not None:
-        try:
-            parsed = datetime.fromisoformat(valid_until.strip())
-        except ValueError:
-            raise ValueError("--valid-until must be an ISO 8601 time.") from None
-        if parsed.tzinfo is None or parsed.utcoffset() is None:
-            raise ValueError("--valid-until must include a timezone, such as Z or +00:00.")
-        body["valid_until"] = parsed.isoformat()
+        body["valid_until"] = knowledge_valid_until(valid_until)
     return body
 
 
@@ -409,6 +432,9 @@ def run_action(args: argparse.Namespace) -> int:
                         body["operation_id"] = operation
                     elif command == "cancel" and args.task_id is None:
                         path, body = "/tasks/cancellations", bulk_cancellation_body(args)
+                    elif command == "delete":
+                        path = f"/tasks/{quote(args.task_id, safe='')}/delete"
+                        body = {"allow_repeat": True} if args.allow_repeat else {}
                     elif command in {"cancel", "resume", "replay"}:
                         path = f"/tasks/{quote(args.task_id, safe='')}/{command}"
                         reason = getattr(args, "reason", None)

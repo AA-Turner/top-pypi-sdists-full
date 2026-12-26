@@ -17,7 +17,7 @@ from datetime import datetime
 from typing import Any, get_args
 
 import httpx
-from websockets.asyncio.client import ClientConnection, connect
+from websockets.asyncio.client import connect
 from websockets.exceptions import ConnectionClosed, InvalidStatus, WebSocketException
 from websockets.typing import Subprotocol
 
@@ -36,6 +36,8 @@ from muxtower.sessions.monitor import Monitor
 logger = logging.getLogger("muxtower.hub")
 
 MAX_BACKOFF_SECONDS = 30.0
+FOLLOW_SECONDS = 5.0  # how often a node that follows its hub looks whether an update is due
+UNREAD_SECONDS = 1.0  # at the start, how often the file that names the hub is tried again while it cannot be read
 STABLE_LINK_SECONDS = 5.0  # a link open this long resets backoff even when it drops with an error
 ASK_SECONDS = 20.0
 START_ASK_SECONDS = 60.0  # start_session: the hub may start it on another node, which may take 45 s there
@@ -73,12 +75,14 @@ class HubClient:
         self.hub_accounts = False
         self.hub_launch_prefs = False  # whether its start_session takes a model and an effort
         self.updater = updater or Updater("never")
+        self._update_trouble: str | None = None  # why the last try to start an update failed, as logged
         self._following: asyncio.Task[None] | None = None  # installing the hub's version, `_follow`
         self.connected = False
         self.error: str | None = None
         self._wake: asyncio.Event | None = None
+        self._closing: set[asyncio.Task[None]] = set()  # links to a hub before, saying goodbye
         self._loop: asyncio.AbstractEventLoop | None = None
-        self._ws: ClientConnection | None = None
+        self._hub: Joined | None = None  # the one the loop links to: what it said is kept, until another is stored
         self._session: LinkSession | None = None
         self.hub_protocol: int | None = None  # the link protocol the hub speaks, from its `hub` event
         # Whether this machine reads its plans (`subscriptions/`), as the hub last said; None: it never said (an
@@ -88,6 +92,7 @@ class HubClient:
         # Which choice of a plan Approve picks (`approval/plans.py`), as the hub last said; None: it never said.
         self.plan_approval: PlanPick | None = None
         self.plan_approval_told: list[Callable[[], None]] = []
+        self.hub_changed: Callable[[], None] = lambda: None  # its hub is another now, or none: what waited for it goes
         self.started = time.monotonic()
         self._connected_at: float | None = None
         self.down_since: datetime | None = datetime.now().astimezone()  # since when it has had no link
@@ -98,10 +103,11 @@ class HubClient:
         joined = self.store.load()
         if joined is None:
             return HubStatus()
+        connected = self.connected and self._hub in (None, joined)  # not the link to a hub before
         return HubStatus(
-            url=joined.url, name=joined.name, connected=self.connected, error=self.error,
+            url=joined.url, name=joined.name, connected=connected, error=self.error,
             hub_version=self.updater.hub, update=self.updater.available,
-            update_how=self.updater.how,
+            update_how=self.updater.how, update_error=self.updater.failed(),
         )  # fmt: skip
 
     def join(self, url: str, code: str) -> HubStatus:
@@ -125,23 +131,47 @@ class HubClient:
             claimed = NodeClaimResult.model_validate(response.json())
         except ValueError as exc:  # pydantic's ValidationError is one too
             raise Unavailable("the hub's answer was not a node token; is a gate in front of it?") from exc
-        self.store.save(Joined(url=url, name=claimed.name, token=claimed.token))
         self.error = None
-        self._poke()
+        self.store.save(Joined(url=url, name=claimed.name, token=claimed.token))
+        self._forget_told()  # before this answers: what the hub before said is not this one's
+        self._changed()
         return self.status()
 
     def leave(self) -> None:
         if self.store.load() is None:
             raise Conflict("this daemon has not joined a hub")
         self.store.clear()
-        self.plan_usage = None  # its own setting again
-        self.plan_approval = None
+        self._forget_told()  # its own settings again, from now
+        self._changed()
+
+    def _changed(self) -> None:
+        """Another hub is stored, or none. The loop sees to it, in order: it drops the link to the one before, forgets
+        what that one said, then links to the new one."""
+        if self._loop is None:
+            self._forget_told()
+            self._forget_kept()
+        else:
+            self._poke()
+
+    def _forget_told(self) -> None:
+        """What the hub before said: until the new one says its own (or, with none, for good) this machine's counts."""
+        self.plan_usage = self.plan_approval = self.hub_protocol = self.updater.hub = None
         for told in (*self.plan_usage_told, *self.plan_approval_told):
-            told()
-        self._poke()
+            try:
+                told()
+            except Exception:  # the loop that links to the new hub calls this: it goes on
+                logger.exception("could not take back what the hub before had said")
+
+    def _forget_kept(self) -> None:
+        """After the hub changed. A failure is only logged: what is left behind does no harm, a link that is not
+        dropped or a loop that ends would."""
+        try:
+            self.hub_changed()
+        except Exception:
+            logger.exception("could not forget what was kept for the hub before")
 
     def _poke(self) -> None:
-        """Wakes the loop: to link now, or to drop a link it should no longer have."""
+        """Wakes the loop: to link now, or to drop the link to a hub that is not the stored one any more."""
         if self._loop is None:
             return
         self._loop.call_soon_threadsafe(self._wake_now)
@@ -149,77 +179,126 @@ class HubClient:
     def _wake_now(self) -> None:
         if self._wake is not None:
             self._wake.set()
-        if self._ws is not None and self.store.load() is None:
-            asyncio.ensure_future(self._ws.close())
 
     # --- the link (event loop) ----------------------------------------------------------------
 
     async def run_loop(self) -> None:
         self._loop = asyncio.get_running_loop()
-        self._wake = asyncio.Event()
+        wake = self._wake = asyncio.Event()
+        self._hub = await self._joined_before(wake)
+        link: asyncio.Task[None] | None = None
         backoff = 1.0
         last_logged_error: str | None = None
-        while True:
-            self._wake.clear()
-            joined = self.store.load()
-            if joined is None:
-                self.connected = False
-                backoff = 1.0
-                last_logged_error = None
-                await self._wake.wait()
-                continue
-            self._connected_at = None
-            incompatible = False
-            try:
-                await self._link(joined)
-                backoff = 1.0
-            except ConnectionClosed as exc:
-                if exc.rcvd is not None and exc.rcvd.code == protocol.CLOSE_REVOKED:
-                    logger.warning("the hub %s no longer knows this node; join it again", joined.url)
-                    self.error = "the hub removed this node: join it again"
-                    self.store.clear()
-                    backoff = 1.0
-                    last_logged_error = None
+        try:
+            while True:
+                self._wake.clear()
+                joined = self.store.load()
+                if joined != self._hub:
+                    self._hub, self.error = joined, None
+                    backoff, last_logged_error = 1.0, None
+                    self._forget_told()
+                    await asyncio.to_thread(self._forget_kept)
+                    continue  # yet another one may be stored by now
+                if joined is None:
+                    await self._wake.wait()
                     continue
-                if exc.rcvd is not None and exc.rcvd.code == protocol.CLOSE_INCOMPATIBLE:
-                    incompatible = True
-                    if target := self.updater.refused():
-                        await asyncio.to_thread(self.updater.install, target)  # restarts when it worked
-                    self.error = self.updater.advice()
-                    logger.warning("the hub refused this node: %s", self.error)
-                else:
-                    self.error = f"link closed ({exc.rcvd.code if exc.rcvd else 'no close frame'})"
-            except InvalidStatus as exc:
-                self.error = f"the hub answered {exc.response.status_code}"
-            except (OSError, TimeoutError, WebSocketException) as exc:
-                self.error = f"cannot reach the hub: {exc}"
-            except Exception as exc:
-                logger.exception("hub link failed")
-                self.error = str(exc)
-            self.connected = False
-            if self.store.load() is None:
-                backoff = 1.0
-                last_logged_error = None
-                continue
-            if (
-                not incompatible
-                and self._connected_at is not None
-                and time.monotonic() - self._connected_at >= STABLE_LINK_SECONDS
-            ):
-                backoff = 1.0
-            delay = backoff + random.uniform(0, backoff / 2)  # noqa: S311 - jitter, not security
-            backoff = min(backoff * 2, MAX_BACKOFF_SECONDS)
-            if not incompatible:
-                if self._connected_at is not None:
-                    logger.info("lost hub link, reconnecting in %.1fs", delay)
-                    last_logged_error = self.error
-                elif self.error != last_logged_error:
-                    logger.info("hub link failed, retrying in %.1fs", delay)
-                    last_logged_error = self.error
+                self._connected_at = None
+                link = asyncio.create_task(self._link(joined))
+                await self._while_joined(link, joined)
+                if self.store.load() != joined:  # first of all: however it ended, that hub does not count any more
+                    self._drop(link)
+                    continue
+                incompatible = False
+                try:
+                    link.result()
+                    backoff = 1.0
+                except ConnectionClosed as exc:
+                    if exc.rcvd is not None and exc.rcvd.code == protocol.CLOSE_REVOKED:
+                        if self.store.clear_if(joined):
+                            logger.warning("the hub %s no longer knows this node; join it again", joined.url)
+                        continue
+                    if exc.rcvd is not None and exc.rcvd.code == protocol.CLOSE_INCOMPATIBLE:
+                        incompatible = True
+                        await self._try_update(self.updater.refused, joined)
+                        self.error = await asyncio.to_thread(self.updater.advice)
+                        logger.warning("the hub refused this node: %s", self.error)
+                    else:
+                        self.error = f"link closed ({exc.rcvd.code if exc.rcvd else 'no close frame'})"
+                except InvalidStatus as exc:
+                    self.error = f"the hub answered {exc.response.status_code}"
+                except (OSError, TimeoutError, WebSocketException) as exc:
+                    self.error = f"cannot reach the hub: {exc}"
+                except Exception as exc:
+                    logger.exception("hub link failed")
+                    self.error = str(exc)
+                if self.store.load() != joined:
+                    continue
+                if (
+                    not incompatible
+                    and self._connected_at is not None
+                    and time.monotonic() - self._connected_at >= STABLE_LINK_SECONDS
+                ):
+                    backoff = 1.0
+                delay = backoff + random.uniform(0, backoff / 2)  # noqa: S311 - jitter, not security
+                backoff = min(backoff * 2, MAX_BACKOFF_SECONDS)
+                if not incompatible:
+                    if self._connected_at is not None:
+                        logger.info("lost hub link, reconnecting in %.1fs", delay)
+                        last_logged_error = self.error
+                    elif self.error != last_logged_error:
+                        logger.info("hub link failed, retrying in %.1fs", delay)
+                        last_logged_error = self.error
+                try:
+                    await asyncio.wait_for(self._wake.wait(), delay)
+                except TimeoutError:
+                    pass
+        finally:  # this daemon stops
+            ending = [task for task in (link, *self._closing) if task is not None]
+            for task in ending:
+                task.cancel()
+            await asyncio.gather(*ending, return_exceptions=True)
+            if self._wake is wake:
+                self._loop = self._wake = None  # `_changed` sees to it itself from now on
+
+    async def _joined_before(self, wake: asyncio.Event) -> Joined | None:
+        """The hub this daemon was a node of as it started, which is no change. Waited for while its file cannot be
+        read: taken for none, it would be a new hub once it can."""
+        while (joined := self.store.load()) is None and self.store.unread:
             try:
-                await asyncio.wait_for(self._wake.wait(), delay)
+                await asyncio.wait_for(wake.wait(), UNREAD_SECONDS)
+                return None  # joined one meanwhile: that is a change
             except TimeoutError:
                 pass
+        return joined
+
+    async def _while_joined(self, link: "asyncio.Task[None]", joined: Joined) -> None:
+        """Until the link ends, or its hub is not the stored one any more."""
+        assert self._wake is not None
+        while not link.done():
+            woken = asyncio.create_task(self._wake.wait())
+            try:
+                await asyncio.wait({link, woken}, return_when=asyncio.FIRST_COMPLETED)
+            finally:
+                woken.cancel()
+            if self.store.load() != joined:
+                return
+            self._wake.clear()
+
+    def _drop(self, link: "asyncio.Task[None]") -> None:
+        """A link to a hub before: nothing is read from it or asked over it from now on. Its closing (up to 10 s with a
+        hub that does not answer) goes on by itself, and may overlap the next link."""
+        self._session = None
+        if self.connected:
+            self.connected, self.down_since = False, datetime.now().astimezone()
+
+        def over(ended: "asyncio.Task[None]") -> None:
+            self._closing.discard(ended)
+            if not ended.cancelled() and (exc := ended.exception()) is not None:
+                logger.debug("the link to the hub before ended: %s", exc)
+
+        self._closing.add(link)
+        link.add_done_callback(over)
+        link.cancel()
 
     async def _link(self, joined: Joined) -> None:
         subprotocols = [Subprotocol("muxtower"), Subprotocol(f"bearer.{joined.token}")]
@@ -227,17 +306,20 @@ class HubClient:
             link_url(joined.url), additional_headers=self.headers, subprotocols=subprotocols,
             max_size=protocol.MAX_FRAME_BYTES, open_timeout=20, ping_interval=PING_SECONDS, ping_timeout=PONG_SECONDS,
         ) as ws:  # fmt: skip
-            self._ws = ws
             self.connected, self.error, self.down_since = True, None, None
             self._connected_at = time.monotonic()
             logger.info("linked to the hub %s as %s", joined.url, joined.name)
             self.hub_accounts = self.hub_launch_prefs = False
-            self._session = LinkSession(ws, self.api, self.monitor, self.bus, self.hello, self._told)
+            session = LinkSession(
+                ws, self.api, self.monitor, self.bus, self.hello, self._told, lambda: self.store.last == joined
+            )
+            self._session = session
             try:
-                await self._session.run()
+                await session.run()
             finally:
-                self._ws, self._session = None, None
-                self.connected, self.down_since = False, datetime.now().astimezone()
+                if self._session is session:  # else the next link is up already
+                    self._session = None
+                    self.connected, self.down_since = False, datetime.now().astimezone()
 
     def _told(self, kind: str, data: Any) -> None:
         """What the hub tells this node unasked: its version (`update.py`)."""
@@ -256,16 +338,41 @@ class HubClient:
                 self.plan_approval = data["pick"]
                 for told in self.plan_approval_told:
                     told()
-        following = self._following is not None and not self._following.done()
-        if kind == "hub" and (target := self.updater.heard(data)) and not following:
-            self._following = asyncio.create_task(self._follow(target))
+        if kind == "hub":
+            self.updater.hear(data)
+            if self.updater.follows and (self._following is None or self._following.done()):
+                self._following = asyncio.create_task(self._follow())
 
-    async def _follow(self, target: str | None) -> None:
-        """Installs the hub's version (and restarts on it); after a failure, again later while it runs one."""
-        while target:
-            await asyncio.to_thread(self.updater.install, target)
-            await asyncio.sleep(self.updater.retry_after(target))  # sooner while the index has not listed it yet
-            target = self.updater.heard()
+    async def _follow(self) -> None:
+        """Installs the hub's version (and restarts on it); after a failure, again when that is due, whatever the
+        link does meanwhile, while this node has a hub that runs a later one."""
+        while self.updater.follows and (joined := await asyncio.to_thread(self.store.load)) is not None:
+            await self._try_update(self.updater.heard, joined)
+            await asyncio.sleep(FOLLOW_SECONDS)
+
+    async def _try_update(self, due: Callable[[], str | None], joined: Joined) -> None:
+        """Starts the update that is due, if one is (none while one runs). Never raises: whatever fails here (a locked
+        database, say) is logged and tried again, on the next refusal or look; the link and the following go on."""
+        try:
+            if target := await asyncio.to_thread(due):
+                await asyncio.to_thread(self.updater.install, target, self._left(joined, target))
+            self._update_trouble = None
+        except Exception as exc:  # noqa: BLE001 - see above
+            if str(exc) != self._update_trouble:  # once, not every few seconds
+                logger.warning("could not start an update to the hub's version, trying again: %s", exc, exc_info=True)
+            self._update_trouble = str(exc)
+
+    def _left(self, joined: Joined, version: str) -> Callable[[], str | None]:
+        """Whether an update that hub's version asked for is still wanted, for just before it changes anything."""
+
+        def why() -> str | None:
+            if self.store.load() != joined:
+                return "this computer left the hub that asked for it: nothing was changed"
+            if self.updater.available != version:  # it moved on, or another was joined and has not said its own yet
+                return f"the hub no longer runs muxtower {version}: nothing was changed"
+            return "hub.update is never now: nothing was changed" if self.updater.policy == "never" else None
+
+        return why
 
     # --- asking the hub (blocking, from a request thread) --------------------------------------
 
@@ -299,6 +406,10 @@ class HubClient:
                 f"this machine is a node of the hub {joined.url if joined else ''}, which runs an older muxtower "
                 "that answers no team tools: update the hub; other machines are not listed here"
             )
+        # Use the protocol of the very link we will call, even during reconnect.
+        if method == "team_tool" and params.get("tool") in ("approve", "send_message"):
+            if not protocol.supports(session.hub_protocol or 1, "restricted_input"):
+                raise NotSent("update the hub to protect owner-only prompts before forwarding this tool")
         if _picks(params) and not self.hub_launch_prefs:  # an older hub would drop them unsaid
             raise NotSent("the hub runs an older muxtower that takes no model or effort: update the hub")
         asked = asyncio.run_coroutine_threadsafe(session.asks.call(method, params, timeout), loop)

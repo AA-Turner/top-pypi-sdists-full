@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import sys
 from datetime import datetime
+from operator import attrgetter
 from typing import Any, List, Optional, Tuple
 
 
@@ -112,6 +113,7 @@ def arrow_ready(frame: Any) -> Any:
 
 def _polars(frame: Any, positions: Optional[List[int]]) -> Any:
     import polars as pl
+    from polars.exceptions import PanicException
 
     if positions is None:
         positions = [
@@ -129,9 +131,10 @@ def _polars(frame: Any, positions: Optional[List[int]]) -> Any:
             columns.append(
                 frame.to_series(i).alias("_").dt.replace_time_zone(None).alias(frame.columns[i])
             )
-        except (KeyboardInterrupt, SystemExit):
+        except MemoryError:
             raise
-        except BaseException as exc:  # polars aborts with a PanicException on some values
+        # polars aborts with a PanicException, a BaseException, on some values.
+        except (Exception, PanicException) as exc:
             raise ValueError(
                 f"column '{frame.columns[i]}' holds a datetime whose local time cannot be "
                 f"worked out: {exc}"
@@ -141,7 +144,7 @@ def _polars(frame: Any, positions: Optional[List[int]]) -> Any:
 
 def _dictionary_values(dtype: Any) -> Any:
     """The value type of a dictionary-encoded ``ArrowDtype``, else ``None``."""
-    arrow_type = getattr(dtype, "pyarrow_dtype", None)
+    arrow_type: Any = getattr(dtype, "pyarrow_dtype", None)
     # Only a ``DictionaryType`` has ``index_type``; a list type also has ``value_type``.
     if getattr(arrow_type, "index_type", None) is None:
         return None
@@ -170,7 +173,7 @@ def _naive(value: Any) -> Any:
 
 
 def _pandas(frame: Any, positions: Optional[List[int]]) -> Any:
-    import pandas as pd
+    import pandas as pd  # type: ignore[import-untyped, unused-ignore]
 
     if positions is None:
         positions = [i for i, dtype in enumerate(frame.dtypes) if _is_aware_dtype(dtype)]
@@ -227,11 +230,13 @@ def _wall_clock(column: Any) -> Any:
 
     if isinstance(column.dtype, pd.ArrowDtype):
         # pandas before 3 drops an ArrowDtype zone but keeps the UTC values.
-        import pyarrow as pa
-        import pyarrow.compute as pc
+        import pyarrow as pa  # type: ignore[import-untyped, unused-ignore]
+        import pyarrow.compute as pc  # type: ignore[import-untyped, unused-ignore]
 
         local = pc.local_timestamp(pa.array(column))
-        return pd.Series(local, dtype=pd.ArrowDtype(local.type), index=column.index, name=column.name)
+        return pd.Series(
+            local, dtype=pd.ArrowDtype(local.type), index=column.index, name=column.name
+        )
     return column.dt.tz_localize(None)
 
 
@@ -267,11 +272,10 @@ def misread_timestamp(frame: Any, fields: List[Tuple[int, str]]) -> Optional[Tup
     import datetime as dt
 
     import numpy as np
-
     import pandas as pd
 
     # Once for the frame: only object columns and categories are read.
-    readable = [d == object or isinstance(d, pd.CategoricalDtype) for d in frame.dtypes]
+    readable = [d == object or isinstance(d, pd.CategoricalDtype) for d in frame.dtypes]  # noqa: E721
     for i, kind in fields:
         if not readable[i]:
             continue
@@ -291,6 +295,16 @@ def misread_timestamp(frame: Any, fields: List[Tuple[int, str]]) -> Optional[Tup
                 if isinstance(value, (bool, np.bool_)):
                     return i, value, False
             continue
+        # A column of plain dates, or of datetimes all naive or all aware, is
+        # what a date or timestamp field holds; telling it apart in C skips
+        # the walk below.
+        types = set(map(type, column))
+        if kind == "date" and types <= {dt.date, type(None)}:
+            continue
+        if kind in ("naive", "aware") and types == {dt.datetime}:
+            zones = set(map(attrgetter("tzinfo"), column))
+            if (zones == {None}) if kind == "naive" else (None not in zones):
+                continue
         for value in column:
             if value is None or type(value).__name__ in ("NAType", "NaTType"):
                 continue
@@ -332,6 +346,7 @@ def refuse_polars_far_years(frame: Any, positions: List[int]) -> None:
     if frame_kind(frame) == "pandas" or not hasattr(frame, "get_column"):
         return
     import polars as pl
+    from polars.exceptions import PanicException
 
     names, dtypes = frame.columns, frame.dtypes
     for i in positions:
@@ -350,9 +365,9 @@ def refuse_polars_far_years(frame: Any, positions: List[int]) -> None:
                 y.null_count() > nulls or (y.min() is not None and (y.min() < 1 or y.max() > 9999))
                 for y in years
             )
-        except (KeyboardInterrupt, SystemExit):
+        except MemoryError:
             raise
-        except BaseException:
+        except (Exception, PanicException):
             far = True
         if far:
             raise ValueError(

@@ -2,6 +2,7 @@
 credential re-reads."""
 
 from __future__ import annotations
+import collections
 import contextlib
 import math
 import os
@@ -206,9 +207,18 @@ class _Progress:
     _RATIO = 1.25
     _BINS = 80
 
+    #: `bump` folds this many into the histogram at a time.
+    _FOLD_AT = 256
+    #: How long `snapshot` waits for a fold: a signal handler may have interrupted it on this very thread.
+    _FOLD_WAIT_SECONDS = 1.0
+
     def __init__(self) -> None:
-        self._lock = threading.Lock()
-        self.count = 0
+        #: When each bump not folded yet came, and as a negative time when a paused job went on: added in one C call, so
+        #: a signal handler that logs in the middle of a `log()` waits on nothing.
+        self._times: collections.deque[float] = collections.deque()
+        self._fold_lock = threading.Lock()
+        self._folded = 0
+        self._last_snapshot: dict = {}
         self._last: float | None = None
         #: hour index -> (bin counts, longest gap that hour)
         self._hours: dict[int, tuple[list[int], float]] = {}
@@ -218,19 +228,33 @@ class _Progress:
         self._longest_ever = 0.0
 
     def bump(self) -> None:
-        now = time.monotonic()
-        with self._lock:
-            if self._last is not None and now > self._last:
-                self._record(now, now - self._last)
-            self._last = now
-            self.count += 1
+        self._times.append(time.monotonic())
+        if len(self._times) >= self._FOLD_AT and self._fold_lock.acquire(blocking=False):
+            try:
+                self._fold()
+            finally:
+                self._fold_lock.release()
+
+    @property
+    def count(self) -> int:
+        return self._folded + sum(1 for at in list(self._times) if at >= 0)
 
     def restart(self) -> None:
         """A paused job goes on (D23): the next gap is measured from now, so the time held is never read as idle
         or learned as a normal gap."""
-        with self._lock:
-            if self._last is not None:
-                self._last = time.monotonic()
+        self._times.append(-time.monotonic())
+
+    def _fold(self) -> None:
+        """Every time added so far, into the count and the gaps. Under `_fold_lock`."""
+        while self._times:
+            now = self._times.popleft()
+            if now < 0:
+                self._last = None if self._last is None else -now
+                continue
+            if self._last is not None and now > self._last:
+                self._record(now, now - self._last)
+            self._last = now
+            self._folded += 1
 
     def _record(self, now: float, gap: float) -> None:
         hour = int(now // 3600)
@@ -244,12 +268,15 @@ class _Progress:
 
     def snapshot(self) -> dict:
         """The beat's progress fields (none before the first bump)."""
-        now = time.monotonic()
-        with self._lock:
+        if not self._fold_lock.acquire(timeout=self._FOLD_WAIT_SECONDS):
+            return self._last_snapshot
+        try:
+            self._fold()
+            now = time.monotonic()  # after the fold: a bump that came during it is never later than now
             if self._last is None:
                 return {}
             out: dict[str, Any] = {
-                "progress": self.count,
+                "progress": self._folded,
                 "progress_idle_seconds": round(now - self._last, 3),
             }
             live = {h: v for h, v in self._hours.items() if h > int(now // 3600) - self._WINDOW_HOURS}
@@ -267,7 +294,10 @@ class _Progress:
                         break
             if self._longest_ever > 0:
                 out["progress_longest_gap_seconds"] = round(self._longest_ever, 3)
+            self._last_snapshot = out
             return out
+        finally:
+            self._fold_lock.release()
 
 
 #: `_recover_after_outage` could not finish for a reason that may pass (see

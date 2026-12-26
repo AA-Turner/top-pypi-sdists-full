@@ -356,15 +356,21 @@ fn test_set_multiple_env_vars() {
 #[test]
 fn test_set_cwd() {
     let mut session = new_test_session(80, 24, 1000);
-    let path = std::path::Path::new("/tmp");
-    session.set_cwd(path);
+    #[cfg(unix)]
+    let dir = "/tmp";
+    #[cfg(windows)]
+    let dir = "C:\\Windows";
+    session.set_cwd(std::path::Path::new(dir));
     // The stored cwd must reach the spawned process: /bin/pwd prints it.
     #[cfg(unix)]
     let result = session.spawn("/bin/pwd", &[]);
     #[cfg(windows)]
     let result = session.spawn("cmd.exe", &["/C", "cd"]);
-    assert!(result.is_ok());
+    assert!(result.is_ok(), "spawn in {dir}: {result:?}");
+    #[cfg(unix)]
     let content = wait_for_text(&session, "tmp");
+    #[cfg(windows)]
+    let content = wait_for_text(&session, dir);
     // On macOS /tmp is a symlink to /private/tmp, so accept either
     #[cfg(unix)]
     assert!(
@@ -372,10 +378,7 @@ fn test_set_cwd() {
         "child ran in the set cwd: {content}"
     );
     #[cfg(windows)]
-    assert!(
-        !content.trim().is_empty(),
-        "child printed its cwd: {content}"
-    );
+    assert!(content.contains(dir), "child ran in the set cwd: {content}");
 }
 
 #[test]
@@ -680,8 +683,12 @@ fn test_spawn_shell_with_env_cwd() {
     let mut session = new_test_session(80, 24, 1000);
 
     // Spawn shell with cwd
-    let result = session.spawn_shell_with_env(None, Some("/tmp"));
-    assert!(result.is_ok());
+    #[cfg(unix)]
+    let dir = "/tmp";
+    #[cfg(windows)]
+    let dir = "C:\\";
+    let result = session.spawn_shell_with_env(None, Some(dir));
+    assert!(result.is_ok(), "spawn in {dir}: {result:?}");
 
     // Shell should be running
     assert!(session.is_running());
@@ -1115,12 +1122,23 @@ fn test_generation_counter_after_ctrl_c() {
 
     // Send Ctrl+C, and let its ^C echo and prompt redraw land before the
     // command, so the shell has handled the interrupt first.
+    // cmd.exe draws its prompt before it starts to read: a Ctrl+C in that gap
+    // draws nothing, so send it again until the shell answers.
     let gen_before_ctrl_c = session.update_generation();
-    session.write(b"\x03").unwrap();
-    session
-        .update_waiter()
-        .wait_for_update(gen_before_ctrl_c, std::time::Duration::from_secs(30))
-        .expect("the shell redrew after Ctrl+C");
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+    loop {
+        session.write(b"\x03").unwrap();
+        if session
+            .wait_for_update(gen_before_ctrl_c, std::time::Duration::from_secs(1))
+            .is_some()
+        {
+            break;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the shell never redrew after Ctrl+C"
+        );
+    }
 
     // Now send a normal command
     let gen_before_echo = session.update_generation();
@@ -2484,7 +2502,7 @@ fn input_queue_keeps_parts_together_and_records_in_queue_order() {
             }
         });
     });
-    queue.shutdown();
+    queue.shutdown(None);
 
     let written = sink.0.lock().clone();
     assert_eq!(written.len(), 8000);
@@ -2554,7 +2572,7 @@ fn closing_the_input_queue_releases_a_sender_while_the_tty_is_stuck() {
         if abort {
             queue.abort();
         } else {
-            queue.shutdown();
+            queue.shutdown(None);
         }
         assert!(started.elapsed() < Duration::from_secs(5), "abort={abort}");
         let blocked = results.recv_timeout(Duration::from_secs(5));
@@ -2601,7 +2619,7 @@ fn input_queue_latches_tty_errors_sticky() {
         "unexpected error: {err}"
     );
 
-    queue.shutdown();
+    queue.shutdown(None);
     assert!(
         queue.write(b"third").is_err(),
         "writes after shutdown must fail"
@@ -2929,6 +2947,30 @@ fn redact_secret_assignments_unit_cases() {
         redact_secret_assignments("bash -c 'MY_TOKEN=x make dev'"),
         "bash -c 'MY_TOKEN=<redacted> make dev'"
     );
+    // An assignment that is itself the value of an option (BINDINGS-15).
+    for (input, expected) in [
+        ("x --env=API_KEY=v y", "x --env=API_KEY=<redacted> y"),
+        (
+            "--build-arg=NPM_TOKEN=abc .",
+            "--build-arg=NPM_TOKEN=<redacted> .",
+        ),
+        (
+            r#"--env="API_KEY=v w" y"#,
+            r#"--env="API_KEY=<redacted>" y"#,
+        ),
+        ("--env='API_KEY=v' y", "--env='API_KEY=<redacted>' y"),
+        (
+            "sh -c 'd run --env=API_KEY=v i'",
+            "sh -c 'd run --env=API_KEY=<redacted> i'",
+        ),
+        ("--set=--env=API_KEY=v", "--set=--env=API_KEY=<redacted>"),
+    ] {
+        assert_eq!(redact_secret_assignments(input), expected);
+    }
+    assert_eq!(
+        super::lifecycle::redact_args(&["run", "--env=API_KEY=a b", "--env=PATH=/bin"]),
+        ["run", "--env=API_KEY=<redacted>", "--env=PATH=/bin"]
+    );
     // The whole quoted value goes, spaces included (RC-135).
     for (input, expected) in [
         ("env MY_TOKEN='one two' x", "env MY_TOKEN=<redacted> x"),
@@ -2970,9 +3012,10 @@ fn pty_recording_holds_each_output_chunk_once() {
     assert!(
         session
             .update_waiter()
-            .wait_until(std::time::Duration::from_secs(5), |t| t
-                .content()
-                .contains("ONE")),
+            .wait_until(std::time::Duration::from_secs(5), |t| {
+                // The line and its end can arrive in two reads.
+                t.content().contains("ONE") && t.cursor().row == 1
+            }),
         "no output"
     );
     session.wait().unwrap();
@@ -3319,4 +3362,105 @@ fn applied_output_hook_runs_under_the_terminal_lock_then_marks_the_end() {
         }
     }
     assert_eq!(seen, b"hello");
+}
+
+/// BINDINGS-03: a child that never reads its replies does not stop the
+/// reader, so its later output still reaches the screen.
+#[cfg(unix)]
+#[test]
+fn a_flood_of_queries_a_child_never_reads_does_not_stop_output() {
+    let mut session = new_test_session(80, 24, 100);
+    session
+        .spawn(
+            "/bin/sh",
+            &[
+                "-c",
+                "stty raw -echo; awk 'BEGIN{for(i=0;i<20000;i++)printf \"\\033[c\"}'; printf DONE; sleep 20",
+            ],
+        )
+        .expect("spawn");
+    let content = wait_for_text(&session, "DONE");
+    let dropping = std::time::Instant::now();
+    drop(session);
+    let dropped_in = dropping.elapsed();
+    assert!(content.contains("DONE"), "the reader stopped: {content:?}");
+    assert!(
+        dropped_in < std::time::Duration::from_millis(1500),
+        "drop took {dropped_in:?}"
+    );
+}
+
+/// Host input its child never read does not hold up the drop either, and the
+/// writer thread ends with the session.
+#[cfg(unix)]
+#[test]
+fn unread_host_input_does_not_delay_the_drop() {
+    let mut session = new_test_session(80, 24, 100);
+    session
+        .spawn(
+            "/bin/sh",
+            &["-c", "stty raw -echo; printf ready; exec sleep 20"],
+        )
+        .expect("spawn");
+    assert!(wait_for_text(&session, "ready").contains("ready"));
+    session.write(&vec![b'y'; 400_000]).expect("write");
+    let queue = Arc::downgrade(session.input_queue.as_ref().expect("queue"));
+    let dropping = std::time::Instant::now();
+    drop(session);
+    let dropped_in = dropping.elapsed();
+    assert!(
+        dropped_in < std::time::Duration::from_millis(1500),
+        "drop took {dropped_in:?}"
+    );
+    assert!(
+        queue.upgrade().is_none(),
+        "the input queue outlived the drop"
+    );
+}
+
+/// BINDINGS-03: a reply waiting behind blocked host input does not stop the
+/// reader, so a child that reads afterwards still finishes.
+#[cfg(unix)]
+#[test]
+fn a_query_behind_blocked_host_input_does_not_stop_output() {
+    let mut session = new_test_session(80, 24, 100);
+    session
+        .spawn(
+            "/bin/sh",
+            &[
+                "-c",
+                "stty raw -echo; printf ready; sleep 1; printf '\\033[c'; \
+                 dd if=/dev/zero bs=1000 count=100 2>/dev/null | tr '\\0' x; \
+                 head -c 200000 >/dev/null; printf ALLREAD; sleep 20",
+            ],
+        )
+        .expect("spawn");
+    assert!(wait_for_text(&session, "ready").contains("ready"));
+    session.write(&vec![b'y'; 200_000]).expect("write");
+    let content = wait_for_text(&session, "ALLREAD");
+    assert!(content.contains("ALLREAD"), "the child never finished");
+}
+
+/// BINDINGS-01: dropping a session reaps a child that exited by itself.
+#[cfg(unix)]
+#[test]
+fn drop_reaps_a_child_that_exited_by_itself() {
+    let mut session = new_test_session(80, 24, 100);
+    session.spawn("/usr/bin/true", &[]).expect("spawn");
+    let pid = session.child_pid().expect("pid") as libc::pid_t;
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+    while session.is_running() {
+        assert!(std::time::Instant::now() < deadline, "no end of output");
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    drop(session);
+    let mut status = 0;
+    // SAFETY: `status` outlives the call.
+    let waited = unsafe { libc::waitpid(pid, &mut status, libc::WNOHANG) };
+    let error = std::io::Error::last_os_error().raw_os_error();
+    assert_eq!(
+        (waited, error),
+        (-1, Some(libc::ECHILD)),
+        "the child was left for this process to reap"
+    );
 }

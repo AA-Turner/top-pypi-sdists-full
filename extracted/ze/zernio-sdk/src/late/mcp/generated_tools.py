@@ -1258,19 +1258,19 @@ def register_generated_tools(mcp, _get_client):
     def accounts_delete_account(account_id: str, purge: bool = False) -> str:
         """Disconnect account
 
-        Disconnects and removes a connected account, and fires account.disconnected with disconnectionType intentional.
+        Disconnects an account. Disconnecting or deleting an Outlook parent account also disconnects its active shared mailboxes. Zernio deletes each mailbox's inbox history after its own one-hour grace period unless you reconnect that mailbox.
 
-        The account is kept for a 1h grace window, 7 days for a WhatsApp Business app number that Meta had already disconnected (after a phone move, for example). After that it is deleted permanently and its remaining scheduled posts are cancelled.
+        Disconnecting triggers `account.disconnected` with `disconnectionType` set to `intentional`. It clears stored access and refresh tokens, removes the account from groups and deletes imported posts and account statistics.
 
-        Reconnecting the same account within the grace window restores it with the same accountId and its scheduled posts. Posts that came due in the meantime then publish late, if their scheduled time is less than 7 days past.
+        Linked ad accounts with separate credentials also disconnect. Zernio can move ad records to another connection that still has access before deleting the remaining ad records for this account.
 
-        Repeating the call for an account already disconnected returns 404, the account stays in its grace window and the disconnect is not re-run. With `purge=true` the repeat deletes that account at once instead.
+        By default, Zernio keeps the connection and inbox for 1 hour, until `gracePeriodEndsAt`. Reconnect the same account on the same profile during this period to keep its `accountId` and pending posts. Overdue posts can still publish if less than 7 days late.
 
-        A WhatsApp Business app (coexistence) number is kept for 30 days with its synced chat history, because Meta shares a number's history only once. Connecting the same number again in the same workspace within that ...
+        For a WhatsApp Business app number, the grace period is 7 days if Meta already ...
 
         Args:
             account_id: (required)
-            purge: Delete the account and all its data now, including the chat history of a WhatsApp Business app number, instead of keeping it through the grace window. Only true or false is accepted."""
+            purge: Skip the grace period and delete the connection and inbox history, including WhatsApp chats. Also queues redaction of eligible comment automation logs. Identifiers, workspace posts and other records remain. Accepts true or false, including during the grace period."""
         client = _get_client()
         try:
             response = client.accounts.delete_account(
@@ -7121,7 +7121,6 @@ def register_generated_tools(mcp, _get_client):
     def ad_accounts_create_managed_ads_enrollment(
         legal_name: str,
         website: str,
-        vat_id: str,
         entity_type: Literal["business", "individual"] | None = None,
         profile_id: str | None = None,
         industry: Literal[
@@ -7148,6 +7147,7 @@ def register_generated_tools(mcp, _get_client):
             "tobacco",
         ]
         | None = None,
+        vat_id: str | None = None,
         country: str | None = None,
         currency: Literal["USD"] | None = None,
         contact_name: str | None = None,
@@ -7167,11 +7167,11 @@ def register_generated_tools(mcp, _get_client):
 
         One application per business: an agency, or a platform for its customers, applies once for each business it advertises for. Each is verified on its own; one Zernio approved opens more ad accounts without applying again.
 
-        No email verification code is sent. A clean application (tax id confirmed, funded usage balance or active auto-recharge, unrestricted industry) is approved at once; any other waits for Zernio's review (`pending`).
+        No email verification code is sent. Businesses can omit `vatId` and go through the same automatic checks. A clean application can be approved and a requested account can open with $5 in the balance.
 
-        In the dashboard, unfunded workspaces add a first top-up or save a card for auto-recharge on the final step (skipped for already-funded owners and internal-billing workspaces).
+        To add the number later, send `vatId` to `PATCH /v2/ads/managed-businesses/{enrollmentId}` with the same API key. Use `enrollment.id` from this response. This works after approval without reopening review or pausing the account.
 
-        Unfunded workspaces can still create an enrollment through the API. Its `201` response includes `next_action` with a hosted link for a first top-up. The owner can follow it to ...
+        If Google requests business verification and we cannot retrieve the registration document without the number, ...
 
         Platforms: meta, google
 
@@ -7181,7 +7181,7 @@ def register_generated_tools(mcp, _get_client):
             legal_name: The business's registered name, or the person's full legal name with `entityType: individual`. (required)
             website: The business's website (http or https). (required)
             industry: Optional: inferred from the website when omitted. Network-certified verticals (`crypto`, `gambling`, `finance`, `health`) require Meta or Google advertiser certification before ad launch.
-            vat_id: Required: the business's VAT ID, EIN, or national tax ID. (required)
+            vat_id: Optional VAT ID, EIN or national tax ID. Add it later with `PATCH /v2/ads/managed-businesses/{enrollmentId}`, even after approval. If Google asks and we cannot retrieve the document without it, send the number or a registration document by the deadline when Google provides one (usually about 30 days).
             country: Optional: two-letter country code of the business. Derived from `vatId` prefix, address, website ccTLD or workspace billing when omitted.
             currency: Only USD for now (the default).
             contact_name: Optional: defaults to the workspace owner's name when omitted.
@@ -9968,7 +9968,7 @@ def register_generated_tools(mcp, _get_client):
 
         `pageId` matches none of them, since a campaign with no ads has no Page. With a delivery filter (`hasDelivery=true`, or `minSpend` above 0), only campaigns that delivered in the range stay.
                 page: Page number (1-based)
-                limit
+                limit: Campaigns per page, at most 100. With `live=true` at most 20: a higher value answers 400, so use `page` for more.
                 source: `all` (default) returns both Zernio-created ads and those discovered from the platform's ad manager. Matches the web UI's default view. Pass `zernio` to restrict to isExternal=false only. Status is NOT filtered by default; use the `status` param for that.
                 platform: A content name filters that platform only. An ads connection name covers all its rows: metaads matches facebook and instagram.
                 status: Filter by derived campaign status (post-aggregation). `not_deleted` keeps every status except `cancelled`.
@@ -11172,11 +11172,11 @@ def register_generated_tools(mcp, _get_client):
                 account_id: Account ID
                 ad_account_id: Platform ad account id (Meta act_<n>). Lists every synced ad set of that ad account; no campaignId needed.
                 campaign_id: Platform campaign ID
-                ad_set_id: Platform ad set ID, or up to 100 comma-separated (`?adSetId=123,456`).
+                ad_set_id: Platform ad set ID, or up to 100 comma-separated (`?adSetId=123,456`). With `live=true` at most 20: more answer 400.
                 platform: A content name filters that platform only. An ads connection name covers all its rows: metaads matches facebook and instagram.
                 status: Filter by the ad set's stored `status`, the value each row returns. A live read does not change it. Rows whose `status` is null match no filter.
                 page
-                limit: Default 20, at most 40 per call; page through for more.
+                limit: Ad sets per page, at most 500. With `live=true` only the first 20 of each page are read live: use `limit=20` and `page` to reach the rest. Default 20, at most 40 per call; page through for more.
                 live: Read the on/off switches live from the platform instead of returning synced values. See "Status freshness" in the operation description.
 
         - The fresh values are stored (later reads return them too), and the response carries `statusReadAt`, the time of the read.
@@ -12996,7 +12996,7 @@ def register_generated_tools(mcp, _get_client):
         - campaigns that spent on 3 or more of the last 7 days without a result (conversion, lead, purchase or conversation goals)
         - budgets spent to their daily cap yesterday
         - ads connections that need reconnecting while they still hold live ads
-        - ad accounts whose sync has been failing
+        - ad accounts whose sync has been failing, including Meta, Google and TikTok ones that are disabled or refuse the connected login
 
         Built from stored data and the last 7 days of synced metrics, so it costs no platform call.
 
@@ -14493,6 +14493,8 @@ def register_generated_tools(mcp, _get_client):
         **Google Performance Max**: validates the complete atomic campaign and asset group, with no resource creation or local persistence. Validation still downloads image URLs and consumes quota.
 
         **Meta**: validates the inline campaign, ad set, creative and ad with execution_options validate_only. Nothing is uploaded or created; validation bypasses Idempotency-Key storage. Success returns 200 with per-node results; a Meta rejection returns an error.
+
+        In the dry run Meta downloads each image from its URL itself. A real create has Zernio download the image and upload the file, so an image Meta cannot download here (`invalid_field_value` on `imageUrl`) may still work there.
 
         Before the dry run, Meta validateOnly runs the account status and payment checks of GET /v1/ads/accounts/health: an ad account that is not ready answers its blocker `code` (`ad_account_unusable`, `ad_account_payment_required`) with `details.hint` and `details.fix`, and Meta is not called.
 

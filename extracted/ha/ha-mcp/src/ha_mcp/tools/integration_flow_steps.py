@@ -21,12 +21,14 @@ import json
 from typing import Any, NoReturn
 
 from .._vendor.fastmcp.exceptions import ToolError
+from ..client.exceptions import NO_ANSWER_ERRORS
 from ..client.rest_client import (
-    _NO_ANSWER_ERRORS,
+    HomeAssistantCommandError,
     HomeAssistantCommandNotSent,
     HomeAssistantConnectionError,
 )
-from ..errors import ErrorCode, create_error_response
+from ..errors import ErrorCode
+from .component_advice import raise_component_unusable
 from .component_api import (
     component_supports,
     get_component_caps,
@@ -34,8 +36,8 @@ from .component_api import (
 from .component_flow import flow_outline, steps_after
 from .config_entry_flow import (
     _reject_redaction_sentinels,
-    config_entry_of_domain,
     refuse_component_entry,
+    require_entry_domain,
 )
 from .config_entry_flow_errors import (
     auth_caused,
@@ -48,6 +50,7 @@ from .config_entry_flow_errors import (
 )
 from .config_entry_flow_form import _rejected_on_submit, form_submission
 from .config_entry_flow_introspect import shielded_abort
+from .core_refusals import raise_core_refusal
 from .flow_steps_rest import RestFlowRoute
 from .flow_target import (
     FlowKind,
@@ -55,11 +58,11 @@ from .flow_target import (
     FlowRoute,
     FlowTarget,
     ends_in_error,
-    flow_ended,
     record_matches,
 )
-from .helpers import raise_tool_error, tool_error_from_response
+from .helpers import tool_error_from_response
 from .ignored_entries import refuse_ignored_entry
+from .integration_schema import declared_form
 
 __all__ = [
     "FlowKind",
@@ -97,31 +100,42 @@ class _ComponentRoute:
         # A reauth flow is a config flow Core opened; the command knows it so.
         return "config" if self._target.kind == "reauth" else self._target.kind
 
+    def _other_domain(self, action: str) -> list[str]:
+        """The hint for a refused start on an entry of another integration than
+        the one the caller named: Core refuses it at the first call for it."""
+        target = self._target
+        if action != "start" or not target.entry_domain:
+            return []
+        hint = (
+            f"HA-MCP hint: {target.entry_id} is a {target.entry_domain} entry. "
+            f"List the {target.domain} entries with "
+            f"ha_get_integration(domain='{target.domain}')."
+        )
+        return [hint]
+
     async def _call(self, action: str, **params: Any) -> dict[str, Any]:
         """One ``flow_step`` command. Sent directly rather than through
         ``ask_component``, which answers ``None`` for a command it could not
         send: a write must keep why (a refused token stays an auth error)."""
         flow_id = params.get("flow_id")
-        reply = await self._client.send_websocket_message(
-            {
-                "type": _COMMAND_TYPE,
-                "action": action,
-                "kind": self._kind,
-                **{key: value for key, value in params.items() if value is not None},
-            }
-        )
-        result = reply.get("result") if reply.get("success") else None
-        if not isinstance(result, dict):
-            raise_tool_error(
-                create_error_response(
-                    ErrorCode.SERVICE_CALL_FAILED,
-                    f"{_COMMAND_TYPE} failed: {reply.get('error')}",
-                    suggestions=[_FAILED_IN_HOME_ASSISTANT],
-                    context={
-                        "flow_id": flow_id,
-                        "ha_error_code": reply.get("error_code"),
+        try:
+            result: dict[str, Any] = await self._client.run_ws_command(
+                {
+                    "type": _COMMAND_TYPE,
+                    "action": action,
+                    "kind": self._kind,
+                    **{
+                        key: value for key, value in params.items() if value is not None
                     },
-                )
+                }
+            )
+        except HomeAssistantCommandError as refusal:
+            raise_core_refusal(
+                f"{_COMMAND_TYPE} failed",
+                refusal,
+                {"flow_id": flow_id},
+                [_FAILED_IN_HOME_ASSISTANT],
+                code=ErrorCode.SERVICE_CALL_FAILED,
             )
         if not result.get("ok"):
             error = result.get("error")
@@ -131,7 +145,9 @@ class _ComponentRoute:
             message = error.get("error_text") or error.get("error") or str(error)
             # The command names the flow only while Core still holds it.
             open_id = flow_id if result.get("flow") else None
-            raise_flow_refusal(str(message), error, open_id)
+            raise_flow_refusal(
+                str(message), error, open_id, suggestions=self._other_domain(action)
+            )
         return result
 
     async def _write(self, action: str, **params: Any) -> FlowOutcome:
@@ -139,7 +155,7 @@ class _ComponentRoute:
         submitted = params.get("user_input") or {}
         try:
             reply = await self._call(action, **params)
-        except _NO_ANSWER_ERRORS as lost:
+        except NO_ANSWER_ERRORS as lost:
             if isinstance(lost, HomeAssistantCommandNotSent) or auth_caused(lost):
                 raise
             raise_no_answer(lost, flow_id=params.get("flow_id"), submitted=submitted)
@@ -153,7 +169,7 @@ class _ComponentRoute:
             )
         return await self._write(
             "start",
-            domain=target.domain if target.kind == "config" else None,
+            domain=target.domain,
             entry_id=None if target.kind == "config" else target.entry_id,
             subentry_type=target.subentry_type,
             subentry_id=target.subentry_id,
@@ -161,7 +177,8 @@ class _ComponentRoute:
 
     async def inspect(self, flow_id: str) -> FlowOutcome:
         await self.check(flow_id)
-        return _outcome(await self._call("continue", flow_id=flow_id))
+        domain = self._target.domain
+        return _outcome(await self._call("continue", domain=domain, flow_id=flow_id))
 
     async def answer(
         self,
@@ -172,6 +189,7 @@ class _ComponentRoute:
     ) -> FlowOutcome:
         return await self._write(
             "continue",
+            domain=self._target.domain,
             flow_id=flow_id,
             user_input=user_input,
             next_step_id=next_step_id,
@@ -187,7 +205,7 @@ class _ComponentRoute:
             raise_not_opened(self._target, flow_id, unreadable=False)
 
     async def abort(self, flow_id: str) -> None:
-        await self._call("abort", flow_id=flow_id)
+        await self._call("abort", domain=self._target.domain, flow_id=flow_id)
 
 
 def _outcome(reply: dict[str, Any]) -> FlowOutcome:
@@ -198,8 +216,10 @@ def _outcome(reply: dict[str, Any]) -> FlowOutcome:
     entry = entry if isinstance(entry, dict) else {}
     warnings = [_RELOAD_PENDING] if entry.get("reload_pending") else []
     return FlowOutcome(
-        flow_id=None if flow_ended(step) or not isinstance(flow_id, str) else flow_id,
+        # Core's flow managers hold a flow until it ends.
+        flow_id=flow_id if "flow" in reply and isinstance(flow_id, str) else None,
         step=step,
+        aborted=reply["aborted"],
         entry_id=reply.get("entry_id"),
         subentry_id=reply.get("subentry_id"),
         entry_state=entry.get("state"),
@@ -215,7 +235,7 @@ async def _route(client: Any, target: FlowTarget) -> FlowRoute:
     answers at all (or, under ``legacy_component_fallback``, when it answers
     without the command)."""
     caps = await get_component_caps(client, strict=True)
-    if not component_supports(caps, _COMMAND):
+    if not component_supports(caps):
         return RestFlowRoute(client, target)
     return _ComponentRoute(client, target)
 
@@ -253,34 +273,12 @@ def _judged(target: FlowTarget, outcome: FlowOutcome) -> FlowOutcome:
     return outcome
 
 
-def _refuse(message: str, flow_id: str | None) -> None:
-    raise_tool_error(
-        create_error_response(
-            ErrorCode.VALIDATION_INVALID_PARAMETER,
-            message,
-            context={"flow_id": flow_id},
-        )
-    )
-
-
 async def _opened(
-    route: FlowRoute, target: FlowTarget, flow_id: str | None, both: bool
+    route: FlowRoute, target: FlowTarget, flow_id: str | None
 ) -> FlowOutcome:
     """The step the flow is at: a new flow's first, or the open flow's."""
     if flow_id is None:
-        if target.kind == "reauth":
-            _refuse(
-                "Home Assistant opens a reauth flow itself: continue it with "
-                "the flow_id its Repairs issue names",
-                None,
-            )
         return _judged(target, await route.start())
-    if both:
-        _refuse(
-            "Pass menu_choice or config, not both: with flow_id each answers "
-            "the step the flow is at",
-            flow_id,
-        )
     return _judged(target, await route.inspect(flow_id))
 
 
@@ -288,8 +286,8 @@ async def _opened(
 _FAILED_IN_HOME_ASSISTANT = (
     "Home Assistant raised an error while running the flow command; its log "
     "has the error (ha_get_logs(source='system')). A flow named by flow_id may "
-    "still be open: read its step again with flow_id alone, or end it with "
-    "flow_id and abort=True."
+    "still be open: read its step again with the same target and flow_id, or "
+    "add abort=True to end it."
 )
 
 
@@ -310,8 +308,7 @@ def _raise_with_progress(
         f"The first {applied} of this call's answers were applied; the refused "
         f"one was sent to step {step.get('step_id')!r}."
     )
-    ended = body.get("step")
-    if not (isinstance(ended, dict) and flow_ended(ended)):
+    if body.get("flow_id"):  # Core still holds the flow.
         progress += " With flow_id, send only the answers from that one on."
     error = body["error"]
     error["suggestions"] = [
@@ -340,9 +337,16 @@ async def advance_flow(
     for given in answers:
         _reject_redaction_sentinels(given)
     route = await _route(client, target)
-    outcome = await _opened(
-        route, target, flow_id, menu_choice is not None and bool(answers)
-    )
+    if flow_id and menu_choice is not None and answers:
+        if isinstance(route, RestFlowRoute):
+            # Without the component an open flow takes one step per call; an
+            # outdated one (legacy_component_fallback) is told to update.
+            raise_component_unusable(
+                await get_component_caps(client, strict=True),
+                "an open flow's menu choice and its form are answered in two "
+                "calls, one step each",
+            )
+    outcome = await _opened(route, target, flow_id)
     pending: list[tuple[str | None, dict[str, Any]]] = [
         (None, given) for given in answers
     ]
@@ -413,6 +417,7 @@ async def preview_flow(
     return FlowOutcome(
         flow_id=None,
         step=redacted_step(outcome.step),
+        aborted=outcome.aborted,
         warnings=[*route.warnings, *outcome.warnings],
     )
 
@@ -427,10 +432,11 @@ _LATER_FORMS_NOTE = (
     "not say which of these it can pick."
 )
 _OPEN_STEP_MESSAGE = (
-    "The flow is open at this step. Answer a form with flow_id and config, "
-    "a menu with flow_id and menu_choice; read the step again with flow_id "
-    "alone (that also moves a progress step on once its work is done); or end "
-    "the flow with flow_id and abort=True."
+    "The flow is open at this step. Go on with flow_id and the same target "
+    "arguments as this call (such as domain or entry_id): add config to answer "
+    "a form or menu_choice to answer a menu; add neither to read the step again "
+    "(that also moves a progress step on once its work is done); or add "
+    "abort=True to end the flow."
 )
 _OUTLINE_LOST_WARNING = (
     "The flow's later forms could not be read: the connection to Home "
@@ -440,11 +446,7 @@ _OUTLINE_LOST_WARNING = (
 
 
 def _later_form(step: dict[str, Any], always: bool) -> dict[str, Any]:
-    form = dict(step)
-    if form.pop("schema_from_answers", False):
-        form["fields_depend_on_answers"] = True
-    if isinstance(form.get("data_schema"), list):
-        form["data_schema"] = redacted_step(form)["data_schema"]
+    form = declared_form(step)
     if not always:
         form["may_follow"] = True
     return form
@@ -500,11 +502,15 @@ def unsent_answers_warning(unsent: int) -> str:
 
 
 async def _entry(
-    client: Any, entry_id: str, action: str, expected_domain: str | None = None
+    client: Any, entry_id: str, action: str, domain: str | None = None
 ) -> dict[str, Any]:
-    entry = await config_entry_of_domain(client, entry_id, expected_domain)
+    entry: dict[str, Any] = await client.get_config_entry(entry_id)
     refuse_component_entry(entry.get("domain"), action=action, entry_id=entry_id)
-    refuse_ignored_entry(entry, action=action, entry_id=entry_id)
+    if not component_supports(await get_component_caps(client, strict=True)):
+        # Core's REST endpoints start a flow for an ignored entry or one of
+        # another domain; its flow tools refuse both.
+        refuse_ignored_entry(entry, action=action, entry_id=entry_id)
+        await require_entry_domain(client, entry, domain)
     return entry
 
 
@@ -515,14 +521,18 @@ def _text(value: Any) -> str | None:
 async def options_target(
     client: Any, entry_id: str, expected_domain: str | None = None
 ) -> FlowTarget:
-    """The entry's options flow, refused for an entry this tool must not edit
-    and, with ``expected_domain``, for an entry of another domain."""
+    """The entry's options flow, refused for an entry this tool must not edit.
+    With the component, ``expected_domain`` goes into the target, and Core's flow
+    tool refuses an entry of another domain at the first call for it; without
+    the component, such an entry is refused here."""
     entry = await _entry(client, entry_id, "change the options of", expected_domain)
+    own = _text(entry.get("domain"))
     return FlowTarget(
         "options",
-        _text(entry.get("domain")),
+        expected_domain or own,
         entry_id,
         title=_text(entry.get("title")),
+        entry_domain=own if expected_domain and own != expected_domain else None,
     )
 
 

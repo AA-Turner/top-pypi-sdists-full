@@ -48,11 +48,13 @@ class ConnectedServer:
             it sent, each a non-negative number; empty for a reporter installed before usage existed.
         connected_at (datetime.datetime | None | Unset):
         last_report_at (datetime.datetime | None | Unset):
-        panel_state (str | Unset): One of "", awaiting_line, provisioning, failed, revoking (not an enum: the Python
-            generator cannot name the empty value). The optional control panel on this machine. Empty = watch only, no
-            panel. `awaiting_line` = consent given, the panel line not yet run; `provisioning` = the line ran and the build
-            is under way; `failed` = the build failed (retry, or go back to watch); `revoking` = going back to watch, our
-            access is being removed by the machine's own agent on its next report.
+        panel_state (str | Unset): One of "", awaiting_line, provisioning, failed, revoking, move_access (not an enum:
+            the Python generator cannot name the empty value). The optional control panel on this machine. Empty = watch
+            only, no panel. `awaiting_line` = consent given, the panel line not yet run; `provisioning` = the line ran and
+            the build is under way; `failed` = the build failed (retry, or go back to watch); `revoking` = going back to
+            watch, our access is being removed by the machine's own agent on its next report; `move_access` (P092) = the
+            machine already runs cPanel or Plesk, so the line stored our login ONLY, as access for the whole-server move,
+            and nothing is built (mode stays watch; `back-to-watch` removes it).
         created_at (datetime.datetime | Unset):
         line_expires_at (datetime.datetime | None | Unset):
         discovered_sites (int | Unset): How many web sites the agent found already on this machine (0 until it reports).

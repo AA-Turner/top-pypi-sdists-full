@@ -36,7 +36,7 @@ PYPI_VERSIONS: dict[str, str] = {
     "pylint": "4.0.8",
     "pytest": "9.0.3",
     "ruff": "0.15.9",
-    "semgrep": "1.189.0",
+    "semgrep": "1.190.0",
     "sqlfluff": "4.3.0",
     "yamllint": "1.37.1",
 }

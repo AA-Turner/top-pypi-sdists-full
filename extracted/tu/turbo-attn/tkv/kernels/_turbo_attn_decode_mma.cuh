@@ -1387,30 +1387,50 @@ __device__ __forceinline__ void tq_decode_mma_split(
                 const uint16_t nb = (uint16_t)(word >> ((kv_head_idx & 1) * 16));
                 return __bfloat162float(*reinterpret_cast<const __nv_bfloat16*>(&nb));
             };
-            // Dims (2p, 2p + 1) of row r's side, as the fp32 values the staging
-            // store would round.
-            auto pair = [&](auto side, int r, int p, float f) -> float2 {
+            // Dims (2p, 2p + 1) of a row as an fp16 pair: the values the staging
+            // store would round. A ring row's come from the halfword that holds
+            // them, a code row's from its codes.
+            auto s8_bits = [](uint32_t u16, float f) -> uint32_t {
+                return h2_bits(__floats2half2_rn((float)(int8_t)(u16 & 0xFFu) * f,
+                                                 (float)(int8_t)((u16 >> 8) & 0xFFu) * f));
+            };
+            auto code_bits = [&](auto side, const uint8_t* row, int p, float f) -> uint32_t {
                 constexpr bool kIsV = decltype(side)::value;
-                const uint8_t* row = row_of(r);
-                if (kind_of(r) == 1) {
-                    const int8_t* q8 = reinterpret_cast<const int8_t*>(row) + (kIsV ? D : 0) + 2 * p;
-                    return make_float2((float)q8[0] * f, (float)q8[1] * f);
-                }
                 const float2 c = cent_pair(
                     side, pair_code<kIsV ? V_BIT_WIDTH : K_BIT_WIDTH>(row + (kIsV ? kKB : 0), p));
-                return make_float2(c.x * f, c.y * f);
+                return h2_bits(__floats2half2_rn(c.x * f, c.y * f));
             };
+            // Whether a row holds codes is asked once per row and group of
+            // pairs, never per pair: lanes whose rows differ in kind then take
+            // turns once, and a ring row is read in 16-byte words. A dead row
+            // (kind 0) reads as a ring row; no value of it is used.
             const int ra = g, rb = g + 8;
             const float fa = factor(ra, 0), fb = factor(rb, 0);
-            // K chunk c holds dims 8c + 2qd, +1: pair 4c + qd.
+            const bool ca = kind_of(ra) == 2, cb = kind_of(rb) == 2;
+            // K chunk c holds dims 8c + 2qd, +1: pair 4c + qd. Group j's four
+            // are the halfwords at 2 (4x + qd) of the row's j-th 32 bytes.
+            auto k_group = [&](int r, bool codes, float f, int j, uint32_t (&wd)[4]) {
+                const uint8_t* row = row_of(r);
+                if (codes) {
+                    #pragma unroll
+                    for (int x = 0; x < 4; ++x) wd[x] = code_bits(KSide{}, row, 4 * (4 * j + x) + qd, f);
+                } else {
+                    const uint4* at = reinterpret_cast<const uint4*>(row + 32 * j);
+                    const uint4 u0 = at[0], u1 = at[1];
+                    const uint32_t xr[8] = {u0.x, u0.y, u0.z, u0.w, u1.x, u1.y, u1.z, u1.w};
+                    #pragma unroll
+                    for (int x = 0; x < 4; ++x)
+                        wd[x] = s8_bits(((qd >> 1) ? xr[2 * x + 1] : xr[2 * x]) >> (16 * (qd & 1)), f);
+                }
+            };
             auto af = [&](int j, uint32_t (&a)[4][2]) {
+                uint32_t wa[4], wb[4];
+                k_group(ra, ca, fa, j, wa);
+                k_group(rb, cb, fb, j, wb);
                 #pragma unroll
                 for (int x = 0; x < 4; ++x) {
-                    const int p = 4 * (4 * j + x) + qd;
-                    const float2 ca = pair(KSide{}, ra, p, fa);
-                    const float2 cb = pair(KSide{}, rb, p, fb);
-                    a[x][0] = h2_bits(__floats2half2_rn(ca.x, ca.y));
-                    a[x][1] = h2_bits(__floats2half2_rn(cb.x, cb.y));
+                    a[x][0] = wa[x];
+                    a[x][1] = wb[x];
                 }
             };
             // Rolled: only the splits that hold a zone run this, a few SMs a
@@ -1434,15 +1454,39 @@ __device__ __forceinline__ void tq_decode_mma_split(
             }
             const uint32_t m01 = (kind_of(rv[0]) ? 0x0000FFFFu : 0u) | (kind_of(rv[1]) ? 0xFFFF0000u : 0u);
             const uint32_t m23 = (kind_of(rv[2]) ? 0x0000FFFFu : 0u) | (kind_of(rv[3]) ? 0xFFFF0000u : 0u);
-            // V rows g, g + 8 of m block mb are the dims of pair g kMBlocks + mb.
+            // V rows g, g + 8 of m block mb are the dims of pair g kMBlocks + mb,
+            // so a row's kMBlocks pairs are adjacent.
+            uint32_t vb[4][kMBlocks];
+            #pragma unroll
+            for (int k = 0; k < 4; ++k) {
+                const uint8_t* row = row_of(rv[k]);
+                if (kind_of(rv[k]) == 2) {
+                    #pragma unroll
+                    for (int mb = 0; mb < kMBlocks; ++mb)
+                        vb[k][mb] = code_bits(VSide{}, row, g * kMBlocks + mb, fv[k]);
+                } else {
+                    const uint32_t* at = reinterpret_cast<const uint32_t*>(row + D + 2 * g * kMBlocks);
+                    if constexpr (kMBlocks % 8 == 0) {
+                        #pragma unroll
+                        for (int i = 0; i < kMBlocks / 8; ++i) {
+                            const uint4 u = reinterpret_cast<const uint4*>(at)[i];
+                            const uint32_t uw[4] = {u.x, u.y, u.z, u.w};
+                            #pragma unroll
+                            for (int m = 0; m < 8; ++m)
+                                vb[k][8 * i + m] = s8_bits(uw[m >> 1] >> (16 * (m & 1)), fv[k]);
+                        }
+                    } else {
+                        const uint16_t* h = reinterpret_cast<const uint16_t*>(at);
+                        #pragma unroll
+                        for (int mb = 0; mb < kMBlocks; ++mb) vb[k][mb] = s8_bits(h[mb], fv[k]);
+                    }
+                }
+            }
             auto vf = [&](int mb, uint32_t (&r)[4]) {
-                float2 c[4];
-                #pragma unroll
-                for (int k = 0; k < 4; ++k) c[k] = pair(VSide{}, rv[k], g * kMBlocks + mb, fv[k]);
-                r[0] = h2_bits(__floats2half2_rn(c[0].x, c[1].x)) & m01;
-                r[1] = h2_bits(__floats2half2_rn(c[0].y, c[1].y)) & m01;
-                r[2] = h2_bits(__floats2half2_rn(c[2].x, c[3].x)) & m23;
-                r[3] = h2_bits(__floats2half2_rn(c[2].y, c[3].y)) & m23;
+                r[0] = __byte_perm(vb[0][mb], vb[1][mb], 0x5410) & m01;
+                r[1] = __byte_perm(vb[0][mb], vb[1][mb], 0x7632) & m01;
+                r[2] = __byte_perm(vb[2][mb], vb[3][mb], 0x5410) & m23;
+                r[3] = __byte_perm(vb[2][mb], vb[3][mb], 0x7632) & m23;
             };
             #pragma unroll
             for (int gr = 0; gr < kGroups; ++gr) accumulate_pv_a<D, MT>(vf, pf.f[gr], o[gr]);

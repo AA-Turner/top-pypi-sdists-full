@@ -20,6 +20,7 @@ The split is deliberate and the report says which numbers came from which.
 
 from __future__ import annotations
 
+import math
 import re
 import sys
 from dataclasses import dataclass, field
@@ -27,6 +28,7 @@ from pathlib import Path
 
 import numpy as np
 
+from doppler.ber import BerMeter
 from doppler.detection import (
     det_dwell,
     det_dwell_gauss,
@@ -36,11 +38,18 @@ from doppler.detection import (
     det_pd,
     det_pd_noncoherent,
     det_pd_power,
+    det_pfa_cell,
     det_q_inv,
+    det_rate_interval,
+    det_ratio_block_len,
+    det_ratio_lock_len,
+    det_ratio_pd,
+    det_ratio_threshold,
     det_snr,
     det_snr_power,
     det_threshold,
     det_threshold_f,
+    det_threshold_f_dof,
     det_threshold_gauss,
     det_threshold_noncoherent,
     det_threshold_power,
@@ -49,10 +58,30 @@ from doppler.detection import (
     marcum_q,
 )
 from doppler.tests._repo import repo_root
-from doppler.tests._validation_common import Report, cli
+from doppler.tests._validation_common import Report, cli, wilson
 
 HERE = Path(__file__).resolve().parent
 R = Report()
+
+#: Records a marker length is counted over.
+MARKER_TRIALS = 4000
+SHORT_TRIALS = 1000  # at three quarters of the length: far from the limit
+#: What each column of the marker table is: its name, m, and Es/N0 in dB
+#: (None is no noise).
+MARKER_COLUMNS = (
+    ("BPSK, no noise", 2, None),
+    ("BPSK at 4 dB", 2, 4.0),
+    ("QPSK, no noise", 4, None),
+)
+#: Marker lengths by lags searched, one a column: what `--lengths` finds.
+MARKER_LENGTHS = {
+    7: (1149, 1443, 139),
+    8: (608, 741, 100),
+    16: (140, 171, 47),
+    32: (83, 105, 33),
+    64: (61, 82, 27),
+    200: (46, 71, 24),
+}
 
 #: Draws for the coarse H0 slice. Resolves pfa=1e-2 to ~3 % relative, which
 #: is enough to tell the five families apart (their thresholds differ by more
@@ -80,10 +109,21 @@ class Data:
     f_ratio_monotone: bool = False
     est_quality_rows: list[list[str]] = field(default_factory=list)
     est_rel_16: float = 0.0
+    lock_len: list[tuple[float, int, int, float, float]] = field(
+        default_factory=list
+    )
     sens_db_16: float = 0.0
     sens_db_halves: bool = False
     budget_rows: list[list[str]] = field(default_factory=list)
     budget_100_1e3: float = 0.0
+    search_over_16: float = 0.0
+    search_over_200: float = 0.0
+    f_dof_closed_worst: float = 1.0
+    f_dof_equal: bool = False
+    #: Per width and column: the lower limit of the share placed at the
+    #: stated length, and the upper limit at three quarters of it.
+    marker: list[tuple[float, float]] = field(default_factory=list)
+    marker_8psk: float = 0.0
     power_exact: bool = False
     power_worst: float = 0.0
     noncoh_reduces: bool = False
@@ -102,6 +142,10 @@ class Data:
     pd_is_pfa_worst: float = 0.0
     quadruple_db_worst: float = 0.0
     marcum_special_ok: bool = False
+    #: Of 95 % intervals on a rate: the least and greatest mean coverage over
+    #: the trial counts, and the normal approximation's least.
+    rate_cover: tuple[float, float] = (0.0, 1.0)
+    rate_cover_normal: float = 1.0
 
 
 def _rng(tag: int) -> np.random.Generator:
@@ -246,10 +290,13 @@ def characterise() -> Data:
     _sec_coherent(d)
     _sec_noncoherent(d)
     _sec_fratio(d)
+    _sec_search_floor(d)
     _sec_inverses(d)
     _sec_marcum(d)
     _sec_identities(d)
     _sec_boundaries(d)
+    _sec_rate_interval(d)
+    _sec_lock_len(d)
     return d
 
 
@@ -462,6 +509,47 @@ def _sec_noncoherent(d: Data) -> None:
     R.md()
 
 
+def _sec_lock_len(d: Data) -> None:
+    R.md("### 2.10 A lock block a strong signal can hold")
+    R.md()
+    R.md(
+        "`det_ratio_block_len` gives the shortest block that detects, which "
+        "on a strong signal is a few terms, at a threshold a steady phase "
+        "error can keep it under. `det_ratio_lock_len` also keeps "
+        "the threshold at or below a level the caller names, 0.5 here. "
+        "`pfa` is 1e-3, `pd` 0.99 and the jitter 0.005 rad^2."
+    )
+    R.md()
+    rows = []
+    for g in (1.0, 1.884, 2.397, 10.0, 100.0, 1000.0):
+        b = det_ratio_block_len(g, 0.005, 1e-3, 0.99, 10**6)
+        n = det_ratio_lock_len(g, 0.005, 1e-3, 0.99, 0.5, 10**6)
+        t = det_ratio_threshold(1e-3, n)
+        p = det_ratio_pd(n, 1e-3, g, 0.005)
+        d.lock_len.append((g, b, n, t, p))
+        rows.append(
+            [
+                f"{g:g}",
+                str(b),
+                f"{det_ratio_threshold(1e-3, b):.3f}",
+                str(n),
+                f"{t:.3f}",
+                f"{p:.4f}",
+            ]
+        )
+    R.table(
+        [
+            "SNR a term",
+            "shortest that detects",
+            "its threshold",
+            "`det_ratio_lock_len`",
+            "its threshold",
+            "its Pd",
+        ],
+        rows,
+    )
+
+
 def _sec_fratio(d: Data) -> None:
     R.md("### 2.4 A threshold on an estimated reference, and how good it is")
     R.md()
@@ -666,6 +754,181 @@ def _sec_fratio(d: Data) -> None:
         "at n = 5). `det_threshold_f` has no such restriction, deliberately: "
         "a burst's prompt count is whatever the burst contained. Raw sweep: "
         "`data/fratio_penalty.csv`."
+    )
+    R.md()
+
+
+def _sec_search_floor(d: Data) -> None:
+    R.md("#### A search's floor, from its own other cells")
+    R.md()
+    R.md(
+        "The same price where the reference is not the test's own twin: a "
+        "search takes the largest of its cells over the mean of the others. "
+        "`BerMeter.align()` does, over lags, with a guard of 3 either side "
+        "of the peak. One correlation is 2 degrees of freedom where it is "
+        "circular and 1 where it is real (BPSK), so the law is "
+        "`F(d, d*N)` over `N` reference lags and the gate is "
+        "`det_threshold_f_dof`. The rows are a whole search at 1e-6; "
+        "`delivered` is what a gate that takes the floor as known gives."
+    )
+    R.md()
+    rows, closed, over = [], [], {}
+    for dof, kind in ((1, "BPSK"), (2, "QPSK, 8PSK")):
+        for span in (7, 16, 64, 200):
+            nl, n_ref = 2 * span + 1, 2 * span - 6
+            cell = det_pfa_cell(1e-6, float(nl))
+            known = det_q_inv(cell / 2) ** 2 if dof == 1 else -np.log(cell)
+            gate = det_threshold_f_dof(cell, dof, dof * n_ref)
+            lo, hi = cell, 0.5
+            for _ in range(100):
+                mid = float(np.sqrt(lo * hi))
+                if det_threshold_f_dof(mid, dof, dof * n_ref) > known:
+                    lo = mid
+                else:
+                    hi = mid
+            got = 1.0 - (1.0 - lo) ** nl
+            over[dof, span] = got / 1e-6
+            rows.append(
+                [
+                    kind,
+                    f"±{span}",
+                    str(n_ref),
+                    f"{known:.1f}",
+                    f"{gate:.1f}",
+                    f"{got:.1e}",
+                    f"{10 * np.log10(gate / known):.2f} dB",
+                ]
+            )
+            if dof == 2:
+                exact = n_ref * (cell ** (-1.0 / n_ref) - 1.0)
+                closed.append(abs(gate / exact - 1.0))
+    R.table(
+        [
+            "symbols",
+            "lags",
+            "in the floor",
+            "gate, floor known",
+            "gate, F",
+            "delivered, floor known",
+            "sensitivity given up",
+        ],
+        rows,
+    )
+    d.search_over_16 = over[1, 16]
+    d.search_over_200 = over[1, 200]
+    d.f_dof_closed_worst = max(closed)
+    d.f_dof_equal = all(
+        det_threshold_f_dof(1e-3, n, n) == det_threshold_f(1e-3, n)
+        for n in (1, 2, 15, 16, 64)
+    )
+    _marker_lengths(d)
+
+
+def _marker_pass(
+    m: int, span: int, length: int, trials: int, es_db: float | None
+) -> int:
+    """Records of random data that `BerMeter.align()` places, and rightly.
+
+    Every trial is its own stretch of one long record, with its own marker
+    and its own reference lags, so no two share a symbol.
+    """
+    rng = np.random.default_rng([3568, m, span, length])
+    step = length + 2 * span + 1
+    truth = rng.integers(0, m, step * trials).astype(np.uint8)
+    rx = np.exp(2j * np.pi * truth / m)
+    if es_db is not None:
+        noise = rng.standard_normal((2, truth.size))
+        rx += np.sqrt(0.5 * 10 ** (-es_db / 10)) * (noise[0] + 1j * noise[1])
+    rx = rx.astype(np.complex64)
+    met = BerMeter(m=m)
+    met.set_truth(truth)
+    good = 0
+    for k in range(trials):
+        met.align(
+            rx, t0=k * step + span, n_marker=length, lag_span=span, pfa=1e-6
+        )
+        good += bool(met.align_ok and met.lag == 0)
+    return good
+
+
+def _shortest_marker(m: int, span: int, es_db: float | None) -> int:
+    """The length 99 % of records pass at, by bisection."""
+    lo, hi = 8, 4000
+    while hi - lo > 1:
+        mid = (lo + hi) // 2
+        if _marker_pass(m, span, mid, MARKER_TRIALS, es_db) >= (
+            0.99 * MARKER_TRIALS
+        ):
+            hi = mid
+        else:
+            lo = mid
+    return hi
+
+
+def _marker_lengths(d: Data) -> None:
+    """The marker each search width needs, counted through the meter."""
+    R.md(
+        "**A narrow search needs a longer marker than its gate suggests.** A "
+        "clean marker of `L` symbols stands `L` over its average floor, but "
+        "each record's floor is an estimate of its own, and a rough one over "
+        "few lags. These are the lengths, in symbols, at which about 99 in "
+        "100 records of random data are placed by `BerMeter.align()` at 1e-6 "
+        "(the guide includes this table from here; `validate.py --lengths` "
+        "searches for them):"
+    )
+    R.md()
+    R.md("<!-- --8<-- [start:marker-length] -->")
+    R.md()
+    R.table(
+        ["lags searched", *(name for name, *_ in MARKER_COLUMNS)],
+        [
+            [f"±{span}", *(str(n) for n in lengths)]
+            for span, lengths in MARKER_LENGTHS.items()
+        ],
+    )
+    R.md("<!-- --8<-- [end:marker-length] -->")
+    R.md()
+    R.md(
+        f"Counted over {MARKER_TRIALS} records each, and over {SHORT_TRIALS} "
+        "at three quarters of the length, with 99 % intervals:"
+    )
+    R.md()
+    rows = []
+    for span, lengths in MARKER_LENGTHS.items():
+        # zip(strict=True) is 3.10+; the floor is 3.9, so check by hand.
+        assert len(lengths) == len(MARKER_COLUMNS), span
+        for (name, m, es_db), n in zip(MARKER_COLUMNS, lengths):
+            cells = []
+            for length, trials in (
+                (n, MARKER_TRIALS),
+                (3 * n // 4, SHORT_TRIALS),
+            ):
+                k = _marker_pass(m, span, length, trials, es_db)
+                lo, hi = wilson(k, trials, 0.99)
+                cells.append((length, k / trials, lo, hi))
+            d.marker.append((cells[0][2], cells[1][3]))
+            rows.append(
+                [f"±{span}", name]
+                + [
+                    f"{length}: {p:.3f} ({lo:.3f} to {hi:.3f})"
+                    for length, p, lo, hi in cells
+                ]
+            )
+    R.table(
+        ["lags searched", "symbols", "placed", "placed at 3/4 of it"], rows
+    )
+    eight = [
+        wilson(
+            _marker_pass(8, span, lengths[-1], MARKER_TRIALS, None),
+            MARKER_TRIALS,
+            0.99,
+        )[0]
+        for span, lengths in MARKER_LENGTHS.items()
+    ]
+    d.marker_8psk = min(eight)
+    R.md(
+        "8PSK takes QPSK's lengths: the lower limit is at least "
+        f"{d.marker_8psk:.3f} at every width."
     )
     R.md()
 
@@ -1054,6 +1317,62 @@ def _sec_boundaries(d: Data) -> None:
 # ── 3. review ─────────────────────────────────────────────────────────
 
 
+def _sec_rate_interval(d: Data) -> None:
+    """The coverage of `det_rate_interval`, computed and not sampled."""
+    R.md("### 2.9 The interval on a rate over a fixed number of trials")
+    R.md()
+    R.md(
+        "`det_rate_interval` is asked for 95 %. How often its interval holds "
+        "the true rate is computed, not sampled: at each true rate from 0.01 "
+        "to 0.99, the binomial weight of the counts whose interval holds it. "
+        "Beside it is the usual approximation, `p ± 1.96 sqrt(p (1 - p) / "
+        "n)` at the measured rate, which says a rate is exactly 0 when no "
+        "trial succeeds."
+    )
+    R.md()
+    rates = np.arange(1, 100) / 100
+    rows, means, normals = [], [], []
+    for n in (10, 20, 50, 200, 1000):
+        k = np.arange(n + 1)
+        lgam = np.array([math.lgamma(i + 1) for i in range(n + 1)])
+        log_c = lgam[n] - lgam - lgam[::-1]
+        pmf = np.exp(
+            log_c
+            + np.outer(np.log(rates), k)
+            + np.outer(np.log1p(-rates), n - k)
+        )
+        got = [det_rate_interval(int(i), n) for i in k]
+        lo = np.array([r.lo for r in got])
+        hi = np.array([r.hi for r in got])
+        half = 1.959964 * np.sqrt(k / n * (1 - k / n) / n)
+        p = rates[:, None]
+        cover = (pmf * ((lo <= p) & (p <= hi))).sum(axis=1)
+        normal = (pmf * (np.abs(k / n - p) <= half)).sum(axis=1)
+        means.append(float(cover.mean()))
+        normals.append(float(normal.mean()))
+        rows.append(
+            [
+                str(n),
+                f"{cover.mean():.3f}",
+                f"{cover.min():.3f}",
+                f"{normal.mean():.3f}",
+                f"{normal.min():.3f}",
+            ]
+        )
+    d.rate_cover = (min(means), max(means))
+    d.rate_cover_normal = min(normals)
+    R.table(
+        ["trials", "mean", "worst rate", "approximation, mean", "worst rate"],
+        rows,
+    )
+    R.md(
+        "The mean is what is certified. At a single rate the coverage of any "
+        "interval on a count moves in steps, and near a rate of 0 or 1 it "
+        "can be below what was asked, as the worst rate shows."
+    )
+    R.md()
+
+
 def review(d: Data) -> None:
     R.md("## 3. Review — findings")
     R.md()
@@ -1242,6 +1561,31 @@ def limits(d: Data) -> None:
         f"{d.budget_100_1e3:.2f} dB — the budget table a caller reads off",
     )
     R.limit(
+        d.f_dof_closed_worst < 1e-9,
+        f"det_threshold_f_dof is the F quantile: its closed form at d1 = 2 "
+        f"to {d.f_dof_closed_worst:.1e}",
+    )
+    R.limit(
+        d.f_dof_equal,
+        "det_threshold_f is det_threshold_f_dof at equal degrees, exactly",
+    )
+    R.limit(
+        200.0 < d.search_over_16 < 350.0 and 2.0 < d.search_over_200 < 2.5,
+        f"a BPSK search asked for 1e-6 with its floor taken as known "
+        f"delivers {d.search_over_16:.0f} times that at ±16 lags and "
+        f"{d.search_over_200:.1f} times at ±200",
+    )
+    R.limit(
+        min(lo for lo, _ in d.marker) > 0.98 and d.marker_8psk > 0.98,
+        "`BerMeter.align()` places at least 98 % of records at the marker "
+        "lengths stated, at every width",
+    )
+    R.limit(
+        max(hi for _, hi in d.marker) < 0.98,
+        "and at three quarters of those lengths it does not, so they are "
+        "not longer than they need to be",
+    )
+    R.limit(
         d.inverse_worst < 1e-9,
         f"det_snr inverts det_pd to {d.inverse_worst:.1e} across 12 cells",
     )
@@ -1303,6 +1647,26 @@ def limits(d: Data) -> None:
         d.marcum_special_ok,
         "marcum_q's special cases hold: b <= 0 returns 1, and Q_1(0,b) is "
         "exp(-b^2/2)",
+    )
+    R.limit(
+        d.rate_cover[0] >= 0.945 and d.rate_cover[1] <= 0.965,
+        f"det_rate_interval's 95 % interval holds the true rate "
+        f"{d.rate_cover[0]:.3f} to {d.rate_cover[1]:.3f} of the time, "
+        f"averaged over rates 0.01 to 0.99, at 10 to 1000 trials (the normal "
+        f"approximation: down to {d.rate_cover_normal:.3f})",
+    )
+    # The least: one shorter fails to detect or needs a higher threshold.
+    R.limit(
+        len(d.lock_len) == 6
+        and all(
+            n >= b
+            and t <= 0.5
+            and p >= 0.99
+            and (n == b or det_ratio_threshold(1e-3, n - 1) > 0.5)
+            for _, b, n, t, p in d.lock_len
+        ),
+        "det_ratio_lock_len gives the shortest block that both detects at "
+        "`pd` and keeps its threshold at or under the level asked for",
     )
 
 
@@ -1828,26 +2192,18 @@ def _sizer_figure(
     plt.close(fig)
 
 
-DESIGN_PAGE = (
-    repo_root(__file__)
-    / "docs"
-    / "design"
-    / "async-dsss-receiver-measurements.md"
-)
+DESIGN_PAGE = repo_root(__file__) / "docs" / "design" / "detection.md"
 
 
 def _design_alpha() -> float:
     """The gap-block false-update target, read from the design page.
 
-    The design states it once, as ``α = m × 10⁻ᵉ`` beside "a false update on
-    a gap block". Parsing that sentence keeps the figure's line and the
-    design's target from drifting apart.
+    The page states it once, as "The design's target is ``α = m×10⁻ᵉ``".
+    Parsing that sentence keeps the figure's line and the design's target
+    from drifting apart.
     """
     text = DESIGN_PAGE.read_text(encoding="utf-8")
-    pat = (
-        r"false update on a gap block of at most `α = ([\d.]+) × 10⁻"
-        r"([⁰¹²³⁴⁵⁶⁷⁸⁹]+)`"
-    )
+    pat = r"design's target is\s+`α = ([\d.]+)×10⁻([⁰¹²³⁴⁵⁶⁷⁸⁹]+)`"
     m = re.search(pat, text)
     assert m is not None, "gap-block alpha not found in the design page"
     sup = str.maketrans("⁰¹²³⁴⁵⁶⁷⁸⁹", "0123456789")
@@ -2031,4 +2387,14 @@ def build(write: bool = True) -> Report:
 
 
 if __name__ == "__main__":
+    if "--lengths" in sys.argv[1:]:
+        for width in MARKER_LENGTHS:
+            print(
+                f"{width}:",
+                tuple(
+                    _shortest_marker(m, width, es_db)
+                    for _, m, es_db in MARKER_COLUMNS
+                ),
+            )
+        sys.exit(0)
     sys.exit(cli(build, HERE))

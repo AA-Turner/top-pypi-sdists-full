@@ -39,7 +39,6 @@ from __future__ import annotations
 import contextvars
 import os
 import re
-import threading
 import uuid
 from collections.abc import Callable, Iterator, Mapping
 from contextlib import contextmanager
@@ -206,7 +205,6 @@ def resolve_limit(context: Mapping | None, environ: Mapping[str, str] | None = N
 #: credential fingerprint: two teams can both have an `eng` workspace, and a switched
 #: login must never reuse the other's uuid.
 _RESOLVED: dict[tuple[str, str, str], str] = {}
-_RESOLVED_LOCK = threading.Lock()
 
 
 def account_key(bearer: str | None) -> str:
@@ -246,8 +244,7 @@ def resolve_id(
             detail={"code": errors.WORKSPACE_LIMIT_UNKNOWN},
         )
     key = (str(base_url or "").rstrip("/"), account, ref)
-    with _RESOLVED_LOCK:
-        hit = _RESOLVED.get(key)
+    hit = _RESOLVED.get(key)
     if hit is not None:
         return hit
     found = _match(list_workspaces(), ref)
@@ -259,8 +256,7 @@ def resolve_id(
             status=None,
             detail={"code": errors.WORKSPACE_LIMIT_UNKNOWN},
         )
-    with _RESOLVED_LOCK:
-        _RESOLVED[key] = found
+    _RESOLVED[key] = found
     return found
 
 

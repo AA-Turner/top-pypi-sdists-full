@@ -48,7 +48,7 @@ this (an older one replaces the whole record and files a diff as `other`). Then,
    Until it lands the state is read off the record, and never as `tracked`: with a `base_commit`, `changes_uploading`
    until the run has ended and then `not_checked`; else `git_unreadable` with a `vcs`, else `not_tracked`.
 
-Git details set by hand (D66, D67: `probe snapshot RUN --repo URL --commit SHA`, `--git FOLDER`, `PROBE_GIT_*`) are the
+Git details set by hand (D66, D67: `probe code save RUN --repo URL --commit SHA`, `--git FOLDER`, `PROBE_GIT_*`) are the
 same record and row under a new `snapshot_id`, with `set_by_hand` true in the state. The client compares the files with
 the commit first; the server never contacts a remote a client names. All the same: `tracked`. Some differ: `differs`, the
 count and names as the reason, each also in `changed_files` with a `not_saved`. Not possible to compare: `not_checked`,
@@ -480,7 +480,7 @@ def describe_code_state(
 def describe_code_fix(
     state: str, run_ref: str, reason: str | None = None, is_set_by_hand: bool = False, code: Mapping[str, Any] | None = None
 ) -> str | None:
-    """What clears a warning: `push the commit, then run `probe snapshot RUN` in that folder`. None: no warning.
+    """What clears a warning: `push the commit, then run `probe code save RUN` in that folder`. None: no warning.
     ``reason`` is the state's: a folder that is in git needs its files added, not a repository, and a large new file may
     be no code. ``code``: what the run recorded; its `remote`, `base_commit` and `folder` are filled in when they were set by hand
     and are to be given again."""
@@ -495,7 +495,7 @@ def describe_code_fix(
     elif state in (NOT_PUSHED, NOT_CHECKED, GIT_UNREADABLE) and not is_set_by_hand and _has_late_file(code):
         fix = _FIX_CHANGED_AFTER_START
     fix = fix or _FIXES.get(state)
-    command = f"probe snapshot {run_ref}"
+    command = f"probe code save {run_ref}"
     # Not `format`: a run or file name may hold a brace.
     return fix.replace("{here}", f"`{command}`").replace("{named}", f"`{command} {words or '--repo URL --commit SHA'}`") if fix else None
 

@@ -1,14 +1,13 @@
-# Copyright (C) 2021-2024 by Vd.
+# Copyright (C) 2021-2026 by Vd.
 # This file is part of Snowflake package.
-# Snowflake is released under the MIT License (see LICENSE).
+# Snowflake is released under the MIT License (see LICENSE-MIT) or Apache 2.0 (see LICENSE-APACHE) at your option.
 
 
-from datetime import tzinfo, timedelta
+from datetime import timedelta, tzinfo
 
 import pytest
 
-from snowflake import Snowflake
-from snowflake import MAX_TS, MAX_SEQ, MAX_INSTANCE
+from snowflake_id import MAX_INSTANCE, MAX_SEQ, MAX_TS, Snowflake
 
 
 def test_parse():
@@ -77,7 +76,7 @@ def test_instance_overflow():
 def test_epoch_overflow():
     Snowflake(0, 0, epoch=0)
 
-    with pytest.raises(ValueError, match="epoch must be greater than 0!"):
+    with pytest.raises(ValueError, match="epoch must not be negative!"):
         Snowflake(0, 0, epoch=-1)
 
 

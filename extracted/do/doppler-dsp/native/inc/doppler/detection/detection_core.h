@@ -465,6 +465,43 @@ double dp_det_verify_delay(double p_look, int n);
 double dp_det_threshold_f(double pfa, int n);
 
 /**
+ * @brief Threshold for a power over a noise floor ESTIMATED from other
+ *        cells: the upper-pfa quantile of F(d1, d2).
+ *
+ * The statistic is a ratio of means: a test power of @p d1 degrees of
+ * freedom over a floor averaged from reference cells holding @p d2 in all.
+ * A complex cell counts 2, a real one 1. For one complex cell against the
+ * mean of N others, `d1 = 2` and `d2 = 2 N`; for K of them summed against
+ * a floor of the same N lags, `d1 = 2 K` and `d2 = 2 K N`, with the test sum
+ * divided by K. The reference cells must be independent of the test cell
+ * and of each other, and hold noise alone.
+ *
+ * det_threshold_noncoherent() prices the same power over a KNOWN floor.
+ * With the floor estimated the tail is heavier, and that gate delivers more
+ * false alarms than it is asked for: at 1e-6, one real cell against 26
+ * needs a power ratio of 40.3, not 23.9. As @p d2 grows the two agree.
+ * `det_threshold_f(pfa, n)` is `det_threshold_f_dof(pfa, n, n)`.
+ *
+ * @param pfa  Tail probability of ONE test, in (0, 1); for the largest of
+ *             many cells pass det_pfa_cell() of the whole search's.
+ * @param d1   Degrees of freedom of the test power (>= 1).
+ * @param d2   Degrees of freedom of the floor (>= 1).
+ * @return     The threshold on the ratio of means; NaN on invalid input.
+ *
+ * @code
+ * >>> from doppler.detection import det_threshold_f_dof
+ * >>> round(det_threshold_f_dof(1e-3, 2, 2), 6)  # exact: (1 - pfa)/pfa
+ * 999.0
+ * >>> round(det_threshold_f_dof(1e-6, 1, 26), 1)
+ * 40.3
+ * >>> round(det_threshold_f_dof(1e-6, 1, 1000000), 1)  # the floor known
+ * 23.9
+ *
+ * @endcode
+ */
+double dp_det_threshold_f_dof(double pfa, int d1, int d2);
+
+/**
  * @brief The threshold on a block's ratio of sums `R = sum(I^2 - Q^2) /
  *        sum(I^2 + Q^2)` at a false-alarm rate, exact on noise.
  *
@@ -592,6 +629,44 @@ double dp_det_ratio_pd(int n, double pfa, double gamma, double phase_var);
  */
 int dp_det_ratio_block_len(double gamma, double phase_var, double pfa,
                            double pd, int max_n);
+
+/**
+ * @brief The least block that detects with probability @p pd and whose
+ *        threshold is no higher than @p max_threshold.
+ *
+ * Sizes a lock that a strong signal must be able to hold. The least block
+ * that detects, det_ratio_block_len(), is a few terms on a strong signal, and
+ * a short block needs a high threshold (the first example: 0.935 for five
+ * terms), which a steady phase error keeps a good signal under for ever. The
+ * ratio of a signal @p theta radians off is about `cos(2 theta)`, so the
+ * threshold you allow says how far off it may sit. A longer block has a lower
+ * threshold and detects no worse, so both conditions hold from the returned
+ * length up.
+ *
+ * @param gamma          Signal-to-noise ratio a term, linear, > 0.
+ * @param phase_var      Phase jitter, rad^2, >= 0.
+ * @param pfa            The false-alarm rate a block, in (0, 1).
+ * @param pd             The detection probability a block, in (0, 1).
+ * @param max_threshold  The highest threshold allowed, > 0. At 1 or more it
+ *                       asks nothing, and this is det_ratio_block_len().
+ * @param max_n          The longest block to consider (>= 2).
+ * @return               The block length, 2 to @p max_n; 0 for an argument
+ *                       out of range, or when no block that long does both.
+ *
+ * @code
+ * >>> from doppler.detection import det_ratio_block_len, det_ratio_lock_len
+ * >>> from doppler.detection import det_ratio_threshold
+ * >>> n = det_ratio_block_len(100.0, 1e-3, 1e-3, 0.99, 10**7)
+ * >>> n, round(det_ratio_threshold(1e-3, n), 3)      # a strong signal
+ * (5, 0.935)
+ * >>> n = det_ratio_lock_len(100.0, 1e-3, 1e-3, 0.99, 0.5, 10**7)
+ * >>> n, round(det_ratio_threshold(1e-3, n), 3)
+ * (34, 0.498)
+ *
+ * @endcode
+ */
+int dp_det_ratio_lock_len(double gamma, double phase_var, double pfa,
+                          double pd, double max_threshold, int max_n);
 
 /**
  * @brief Detection probability for n_noncoh non-coherent looks.
@@ -1012,6 +1087,51 @@ double dp_det_transition_tail (size_t B, double pe, uint32_t k, int model);
  * @endcode
  */
 int dp_det_transition_threshold(size_t B, double pe, double target, uint32_t *k_out, double *miss);
+
+
+/** @brief A rate from a fixed number of trials, with its interval. */
+typedef struct
+{
+  double p_hat;     /**< successes / trials; NAN with no trials */
+  double lo;        /**< lower limit, never below 0             */
+  double hi;        /**< upper limit, never above 1             */
+  double conf;      /**< two-sided confidence used              */
+  double successes; /**< as given                               */
+  double trials;    /**< as given                               */
+} dp_det_rate_t;
+
+/**
+ * @brief The interval on a rate measured over a FIXED number of trials.
+ *
+ * For a detection rate, a false-alarm rate or the share of trials that
+ * locked: the number of trials was chosen, and the successes were counted.
+ * It is the Wilson score interval, which stays between 0 and 1 and does not
+ * shrink to a point when every trial succeeds or none does.
+ *
+ * An error rate whose run stopped on an ERROR count is the other
+ * experiment, with the trials as what was counted: dp_ber_confidence().
+ *
+ * @param successes Trials that succeeded, 0 to @p trials. It may be a
+ *                  fraction, for the interval about an expected count.
+ * @param trials    Trials made.
+ * @param conf      Two-sided confidence in (0, 1); anything else selects
+ *                  0.95.
+ * @return The rate and its interval. With no trials nothing is known:
+ *         `p_hat` is NAN and the limits are 0 and 1. A count below 0 or
+ *         above @p trials is refused, with NAN in all three.
+ *
+ * @code
+ * >>> from doppler.detection import det_rate_interval
+ * >>> r = det_rate_interval(95, 100)
+ * >>> round(r.p_hat, 2), round(r.lo, 3), round(r.hi, 3)
+ * (0.95, 0.888, 0.978)
+ * >>> r = det_rate_interval(0, 100)       # none seen is not a rate of zero
+ * >>> r.lo, round(r.hi, 3)
+ * (0.0, 0.037)
+ * @endcode
+ */
+dp_det_rate_t dp_det_rate_interval (double successes, double trials,
+                                    double conf);
 
 #ifdef __cplusplus
 }

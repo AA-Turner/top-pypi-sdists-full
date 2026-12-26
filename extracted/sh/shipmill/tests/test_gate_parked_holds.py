@@ -12,11 +12,16 @@ from typing import Any
 
 import pytest
 
-from shipmill.findings import Finding
-from shipmill.gate import Action, StateRead, WatchState, held_items, state_dir
-from shipmill.gitrepo import Git
+from shipmill.domain.gate.change_check import Changes, Pull
+from shipmill.domain.gate.gate_records import Hand, Handed, Head, WaitedItem
+from shipmill.domain.gate.gate_session import GateSession
+from shipmill.domain.gate.walk_records import CURSOR_OVERLAP
+from shipmill.domain.gate.watch_row import WatchRow as Finding
+from shipmill.gate import Action, held_items, state_dir, watch_state
+from shipmill.host.git import Git
 from shipmill.model import ItemRef, Kind
-from shipmill.walk import CURSOR_OVERLAP, Changes, Hand, Handed, Head, Pull, WaitedItem
+from shipmill.reconcile.state_read import StateRead
+from shipmill.store.gate_records import save_handed
 
 from .test_gate import checkout
 from .test_gate_walk import LATER, NOW, REPO, Source, cfg, handed, tick
@@ -92,8 +97,8 @@ def test_s092_17_no_such_query_without_waits_or_a_pull_request_naming_an_item(ch
 
 def test_s092_17_one_read_for_both_the_waits_and_the_depends_on_items(checkout: Git) -> None:
     waits = ItemRef("o/r", 5)
-    idle = {"PRS_OPEN #3": Hand("s0", BEFORE, HEAD, idle=True, waits=waits)}
-    Handed(idle).save(state_dir(checkout) / "handed.json")
+    idle = {"PRS_OPEN #3": Hand(GateSession("s0"), BEFORE, HEAD, idle=True, waits=waits)}
+    save_handed(state_dir(checkout) / "handed.json", Handed(idle))
     prs = [pr(3), pr(4, ("o/lib#12",))]
     source = Bodies({3: [Finding("PRS_OPEN", REPO, "#3", False, ((3, SHA),), "land"), PARKED]}, prs=prs)
     source.named[3] = waits
@@ -110,7 +115,7 @@ def test_s092_17_the_gate_reads_100_items_in_one_query_and_101_in_two(checkout: 
         calls.append(cmd)
         return json.dumps({"data": {}})
 
-    read = WatchState(REPO, checkout.root, StateRead(), state_dir(checkout), NOW, gh)
+    read = watch_state(REPO, checkout.root, StateRead(), state_dir(checkout), NOW, gh)
     items = [ItemRef("o/r", n) for n in range(1, 61)] + [ItemRef("o/lib", n) for n in range(1, 41)]
     read.waited_items(items)
     assert len(calls) == 1
@@ -241,9 +246,10 @@ def test_s092_20_no_snapshot_reads_quiet(checkout: Git) -> None:
 def test_s092_19_with_state_labels_the_wake_reads_tier_6_though_no_listed_item_is_due(checkout: Git) -> None:
     # review of #2457: spec 123's list read names no item due when #39's hold is a Depends on
     # line alone (no native blocked-by), and the walk would skip tier 6 and lose the wake
+    from shipmill.domain.gate.walk_records import ListedMark
     from shipmill.item_list import Listed, Listing
     from shipmill.model import Labels
-    from shipmill.walk import LISTED, ListedMark, save_listed
+    from shipmill.store.walk_records import LISTED, save_listed
 
     @dataclass
     class Listing39(Closing):

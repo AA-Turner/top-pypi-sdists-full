@@ -206,6 +206,27 @@ class MeshTri1(MeshSimplex, Mesh2D):
             m = replace(m, doflocs=tmp)
         return m
 
+    @classmethod
+    def init_sphere(cls: Type, nrefs: int = 3):
+        """Initialize a sphere triangle mesh embedded into 3D.
+
+        Parameters
+        ----------
+        nrefs
+            Number of refinements, by default 3.
+
+        """
+        from .mesh_tet_1 import MeshTet1 as MeshTet
+
+        m = MeshTet.init_tensor(*(3 * [np.linspace(-1, 1, 3)]))
+        f = m.facets[:, m.boundary_facets()]
+        ix, t = np.unique(f, return_inverse=True)
+        m = cls(m.p[:, ix], t.reshape(f.shape))
+        for _ in range(nrefs):
+            m = m.refined()
+            m = cls(m.p / np.linalg.norm(m.p, axis=0), m.t)
+        return m
+
     def _uniform(self):
 
         p = self.doflocs
@@ -226,7 +247,7 @@ class MeshTri1(MeshSimplex, Mesh2D):
             _subdomains=None,
         )
 
-        if self._boundaries is not None:
+        if self._boundaries:
             # mapping of indices between old and new facets
             new_facets = np.zeros((2, self.facets.shape[1]), dtype=np.int32)
             ix0 = np.arange(t.shape[1], dtype=np.int32)
@@ -241,13 +262,12 @@ class MeshTri1(MeshSimplex, Mesh2D):
             new_facets[1, t2f[1]] = m.t2f[2, ix2]
             new_facets[1, t2f[0]] = m.t2f[0, ix1]
 
-            m = replace(
-                m,
-                _boundaries={
-                    name: np.sort(new_facets[:, ixs].flatten())
-                    for name, ixs in self._boundaries.items()
-                },
-            )
+            m = m._replace(_boundaries=m._transfer_boundaries(
+                self,
+                new_facets,
+                np.broadcast_to(np.arange(self.nfacets, dtype=np.int32),
+                                new_facets.shape),
+            ))
 
         return m
 
@@ -382,13 +402,38 @@ class MeshTri1(MeshSimplex, Mesh2D):
             self._subdomains,
         )
 
-        return replace(
+        m = replace(
             self,
             doflocs=doflocs,
             t=t,
             _boundaries=None,
             _subdomains=subdomains,
         )
+
+        if self._boundaries:
+            # split facets are halved at the new vertex, others are kept
+            f = self.facets
+            mid = f.copy()
+            mid[:, facets == 1] = (np.arange(np.count_nonzero(facets))
+                                   + self.p.shape[1])
+            subfacets = np.sort(np.hstack((
+                np.vstack((f[0], mid[1])),
+                np.vstack((mid[0], f[1])),
+            )), axis=0)
+            _, ix = np.unique(np.hstack((m.facets, subfacets)),
+                              axis=1,
+                              return_inverse=True)
+            new_facets = (ix.flatten()[m.nfacets:]
+                          .reshape(2, -1)
+                          .astype(np.int32))
+            m = m._replace(_boundaries=m._transfer_boundaries(
+                self,
+                new_facets,
+                np.broadcast_to(np.arange(self.nfacets, dtype=np.int32),
+                                new_facets.shape),
+            ))
+
+        return m
 
     def __mul__(self, other):
 
@@ -421,7 +466,7 @@ class MeshTri1(MeshSimplex, Mesh2D):
     def element_finder(self, mapping=None):
 
         if mapping is None:
-            mapping = self._mapping()
+            mapping = self.mapping()
 
         if not hasattr(self, '_cached_tree'):
             from scipy.spatial import cKDTree

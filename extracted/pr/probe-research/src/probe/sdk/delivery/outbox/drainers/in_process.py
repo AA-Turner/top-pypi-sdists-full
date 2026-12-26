@@ -8,6 +8,7 @@ import weakref
 
 from .....foundation.os_backend import os_backend as oscompat
 from .....foundation.durable import durable
+from .....foundation.signal_safe import SignalSafeEvent
 from ...transport.deadlines import without_patience
 from ..drain.lanes import LaneBackoff
 from ..drain.drain import drain
@@ -25,8 +26,8 @@ class OutboxExporter:
         self.client = client
         self.journal = client.journal
         self.interval = max(float(interval), MIN_INTERVAL_SECONDS)
-        self._stop = threading.Event()
-        self._wake = threading.Event()
+        self._stop = SignalSafeEvent()
+        self._wake = SignalSafeEvent()
         self._lease_handle = None
         self._thread = threading.Thread(
             target=self._loop,
@@ -244,7 +245,11 @@ class ThreadDrainer(Drainer):
                     with without_patience():
                         exporter = OutboxExporter(client, client._drain_interval)
                         client._learn_identity()
-                    client._exporter = exporter
+                    if client._exporter is None:
+                        client._exporter = exporter
+                    else:  # a signal handler that logged meanwhile started one
+                        exporter.close()
+                        exporter = client._exporter
         exporter.wake()
 
     def close(self, timeout: float | None = None) -> bool:

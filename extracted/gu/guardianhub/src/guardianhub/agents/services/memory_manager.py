@@ -98,11 +98,11 @@ class MemoryManager:
         logger.info(
             f"⚖️ [DHARMA] Harvesting lessons for Archetype [{archetype}] under constraints {safety_constraints}")
         raw_beliefs = await self.librarian.get_ace_lessons(
-            query=query,
-            keywords=final_keywords,
-            suggested_archetype=archetype,
             tenant_id=tenant_id,
-            template_id=template_id if intent.get("own_lessons_only") else None
+            template_id=template_id,
+            lineage_key=lineage_key,
+            fingerprint=intent.get("fingerprint"),
+            entities=intent.get("entities")         # what the mission is about, as 'namespace/workload'
         ) if tenant_id else []          # no tenant known: nobody's lessons, rather than everybody's
         beliefs = self._filter_beliefs_by_safety(raw_beliefs, safety_constraints)
 

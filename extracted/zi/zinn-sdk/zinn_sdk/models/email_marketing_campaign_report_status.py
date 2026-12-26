@@ -5,6 +5,7 @@ class EmailMarketingCampaignReportStatus(StrEnum):
     DRAFT = "draft"
     PAUSED = "paused"
     REFUSED = "refused"
+    SCHEDULED = "scheduled"
     SENDING = "sending"
     SENT = "sent"
 

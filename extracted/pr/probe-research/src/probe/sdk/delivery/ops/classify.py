@@ -218,7 +218,7 @@ _EDGE_EXISTS = "lineage edge already exists"
 def edge_already_exists(exc: Exception) -> bool:
     """Is this the server's "lineage edge already exists" 409 (the exact edge is there),
     not its other 409 on `POST /v1/edges` (a second genealogy parent, a DIFFERENT edge)?
-    One rule for the outbox (`_edge_already_there`) and `probe edge add`."""
+    One rule for the outbox (`_edge_already_there`) and `probe lineage add`."""
     if not isinstance(exc, errors.ConflictError):
         return False
     detail = exc.detail if isinstance(exc.detail, dict) else {}
@@ -292,7 +292,7 @@ def _resolve_queued_run_ref(
     retention window) names its id; one it answered with no row raises `RefNotFound`.
 
     ``kind="project"``: a project's or experiment's slug instead (one namespace, `GET /v1/scopes?slug=`),
-    which a queued `edge add` end carries when its lookup went unanswered (outbox T9.12, D4)."""
+    which a queued `lineage add` end carries when its lookup went unanswered (outbox T9.12, D4)."""
     if not ref or _is_uuid(ref):
         return None
     # Per server and credential (T9.13): one pass may send for several queues, and a slug names a row per team.
@@ -328,14 +328,14 @@ def _get_cache_owner(client) -> str:
                                                 getattr(settings, "ingest_token", None)) or "")))
 
 
-#: The edge end types a queued `edge add` may carry by slug or petname (`_resolve_queued_edge_ends`).
+#: The edge end types a queued `lineage add` may carry by slug or petname (`_resolve_queued_edge_ends`).
 _EDGE_END_KINDS = frozenset({"run", "project"})
 
 
 def _resolve_queued_edge_ends(client, method: str, path: str, body: Any, cache: dict[str, str]) -> dict | None:
     """A queued `POST /v1/edges` body a 422 just rejected, its run petname and project or experiment slug ends
-    named by id (`_resolve_queued_run_ref`, which raises `RefNotFound`), or None to re-raise it. `edge add` queues an end as typed when
-    Probe did not answer its lookup (outbox T9.12, D4); the route takes only ids."""
+    named by id (`_resolve_queued_run_ref`, which raises `RefNotFound`), or None to re-raise it. `lineage add`
+    queues an end as typed when Probe did not answer its lookup (outbox T9.12, D4); the route takes only ids."""
     if method.upper() != "POST" or path.partition("?")[0] != "/v1/edges" or not isinstance(body, dict):
         return None
     resolved = dict(body)

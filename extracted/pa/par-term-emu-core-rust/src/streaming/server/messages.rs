@@ -2,7 +2,7 @@
 //! subscribe, mouse, focus, paste, selection, clipboard.
 
 use super::*;
-use crate::streaming::session::{default_tab_stops, OutputCut};
+use crate::streaming::session::{default_tab_stops, trim_history, OutputCut};
 use tokio::sync::broadcast;
 
 /// The admission outcome shared by the four upload verbs: the session's
@@ -14,25 +14,6 @@ enum UploadAdmission {
 
 /// The bundled frontend rejects a snapshot above 1 MiB.
 const MAX_REFRESH_CONTENT_BYTES: usize = 1024 * 1024;
-
-/// Shrink a screen restore sequence to `limit` bytes by dropping its oldest
-/// scrollback lines. The sequence opens with `ESC[H` and then one
-/// `CR line LF` per history line, oldest first.
-fn drop_oldest_history(mut sequence: String, limit: usize) -> String {
-    const HOME: &str = "\x1b[H";
-    if sequence.len() <= limit || !sequence.starts_with("\x1b[H\r") {
-        return sequence;
-    }
-    let mut end = HOME.len();
-    while sequence.len() - (end - HOME.len()) > limit && sequence[end..].starts_with('\r') {
-        match sequence[end..].find('\n') {
-            Some(newline) => end += newline + 1,
-            None => break,
-        }
-    }
-    sequence.replace_range(HOME.len()..end, "");
-    sequence
-}
 
 impl StreamingServer {
     /// Build the refresh reply from the session's current visible terminal
@@ -52,7 +33,7 @@ impl StreamingServer {
         let tabs = default_tab_stops(cols);
         let history_limit = MAX_REFRESH_CONTENT_BYTES.saturating_sub(tabs.len());
         let content =
-            tabs + &drop_oldest_history(terminal.export_screen_restore_sequence(), history_limit);
+            tabs + &trim_history(terminal.export_screen_restore_sequence(), history_limit);
         let mut replies = vec![ServerMessage::refresh(cols as u16, rows as u16, content)];
         if with_borders {
             if let Some(borders) = StreamSessionState::border_snapshot_message_locked(terminal) {
@@ -381,7 +362,8 @@ impl StreamingServer {
                     &session_id,
                     name.as_deref(),
                     &mut replies,
-                );
+                )
+                .await;
             }
         }
         replies
@@ -781,8 +763,8 @@ impl StreamingServer {
     /// pane) on the session factory's mux daemon, gated by the opt-in
     /// `allow_pane_create` config flag. Default-shell only — no command
     /// passthrough, no split-window. The verb blocks on daemon I/O,
-    /// bounded by the reply deadline, stalling this one connection's loop
-    /// and never other sessions (the upload verbs' shape).
+    /// bounded by the reply deadline, so it runs on the blocking pool and
+    /// stalls only this one connection's loop (the upload verbs' shape).
     ///
     /// The refusal ladder is ordered least-revealing first: a disabled
     /// server always answers `pane_create_disabled` (even to read-only
@@ -796,7 +778,7 @@ impl StreamingServer {
     /// retry blind; `correlation_id` exists so a late reply can still be
     /// matched to its request.
     #[allow(clippy::too_many_arguments)]
-    fn handle_pane_create(
+    async fn handle_pane_create(
         self: &Arc<Self>,
         session: &Arc<StreamSessionState>,
         transport_label: &str,
@@ -875,7 +857,13 @@ impl StreamingServer {
             ));
             return;
         };
-        match factory.pane_create(mux_session, name) {
+        let factory = Arc::clone(factory);
+        let (target, window) = (mux_session.to_string(), name.map(str::to_string));
+        let created =
+            tokio::task::spawn_blocking(move || factory.pane_create(&target, window.as_deref()))
+                .await
+                .unwrap_or_else(|join_err| Err(std::io::Error::other(join_err)));
+        match created {
             Ok((window_id, pane_id)) => {
                 replies.push(ServerMessage::PaneCreated {
                     correlation_id: correlation_id.to_string(),

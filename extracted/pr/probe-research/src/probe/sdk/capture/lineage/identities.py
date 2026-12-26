@@ -282,13 +282,13 @@ def hash_in_service(
 HASH_HERE_MARGIN_S = 15.0
 #: Every `_hash_here` worker that outlived its wait (a stalled read), until it ends: none more starts meanwhile.
 _stuck_workers: set[threading.Thread] = set()
-_stuck_lock = threading.Lock()
+_stuck_lock = threading.RLock()
 
 
 def _reset_stuck_workers() -> None:
     """A forked child has none of its parent's threads, and a lock one of them held stays held: start clean."""
     global _stuck_lock
-    _stuck_lock = threading.Lock()
+    _stuck_lock = threading.RLock()
     _stuck_workers.clear()
 
 

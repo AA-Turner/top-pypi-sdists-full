@@ -358,7 +358,8 @@ tq_verify_streamk_gqa_kernel(
     const int lse_stride_row, const int lse_stride_head, const int sliding_window,
     float* __restrict__ aging_scores_out, const int aging_window_start, const int w_track,
     const int num_qo_heads, const float* __restrict__ q_prescale,
-    TqFinal fin, const int out_stride_r, const int lse_out_stride_r
+    TqFinal fin, const int out_stride_r, const int lse_out_stride_r,
+    const uint16_t* __restrict__ page_token_mask = nullptr
 #if TQ_ALIBI
     , const float* __restrict__ alibi_slopes = nullptr
 #endif
@@ -393,8 +394,9 @@ tq_verify_streamk_gqa_kernel(
                 q_stride_h, pc.b, pc.kvh, pc.p_start, pc.seq_len, pc.split_start, pc.split_end,
                 (int64_t)pc.slot * o_stride_split, o_stride_row, o_stride_head,
                 (int64_t)pc.slot * lse_stride_split, lse_stride_row, lse_stride_head,
-                sliding_window);
+                sliding_window, page_token_mask);
           } else {
+            (void)page_token_mask;
             tq_verify_mma_piece<Loader, RangePolicy, OutputPolicy>(
                 q, cache, loader_tensors, page_indices, partial_o, partial_lse, token_stride,
                 page_stride, num_kv_heads, head_dim, page_size, q_stride_seq, q_stride_tok,

@@ -21,7 +21,7 @@ from ...capture.code.diff import CodeSnapshot
 #: A close waits for the start's captures only until this long after the start: a run of two seconds is recorded
 #: whole, and a longer one never waits.
 SETTLE_SECONDS = 3.0
-#: An asked-for snapshot (`run.snapshot()`, `probe snapshot`) may read git this long, and so may a start's second read of
+#: An asked-for snapshot (`run.snapshot()`, `probe code save`) may read git this long, and so may a start's second read of
 #: the changes: nothing waits for either to start.
 SNAPSHOT_TIMEOUT_SECONDS = 120.0
 

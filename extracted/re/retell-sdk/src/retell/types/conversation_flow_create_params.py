@@ -2288,6 +2288,7 @@ class NodeConversationNodeModelConfigNodeModelConfigPrimary(TypedDict, total=Fal
             "claude-5-opus",
             "claude-5.5-opus",
             "claude-5-sonnet",
+            "claude-5.6-sonnet",
             "claude-5.5-sonnet",
             "claude-5.5-haiku",
             "claude-4.5-haiku",
@@ -3068,6 +3069,7 @@ class NodeSubagentNodeModelConfigNodeModelConfigPrimary(TypedDict, total=False):
             "claude-5-opus",
             "claude-5.5-opus",
             "claude-5-sonnet",
+            "claude-5.6-sonnet",
             "claude-5.5-sonnet",
             "claude-5.5-haiku",
             "claude-4.5-haiku",
@@ -5004,6 +5006,7 @@ class NodeEndNodeModelConfigNodeModelConfigPrimary(TypedDict, total=False):
             "claude-5-opus",
             "claude-5.5-opus",
             "claude-5-sonnet",
+            "claude-5.6-sonnet",
             "claude-5.5-sonnet",
             "claude-5.5-haiku",
             "claude-4.5-haiku",
@@ -5531,6 +5534,7 @@ class NodeFunctionNodeModelConfigNodeModelConfigPrimary(TypedDict, total=False):
             "claude-5-opus",
             "claude-5.5-opus",
             "claude-5-sonnet",
+            "claude-5.6-sonnet",
             "claude-5.5-sonnet",
             "claude-5.5-haiku",
             "claude-4.5-haiku",
@@ -5611,6 +5615,16 @@ class NodeFunctionNode(TypedDict, total=False):
 
     name: str
     """Optional name for display purposes"""
+
+    node_exec_settings_override: bool
+    """
+    Defaults to true for each function node submitted when creating or updating a
+    flow or component. When true, the node's wait_for_result,
+    speak_before_execution, speak_during_execution, enable_typing_sound, and
+    instruction override the tool as a group. Set to false to inherit all five
+    settings from the tool, including when resubmitting an existing node. Responses
+    include the effective values.
+    """
 
     speak_before_execution: bool
     """During voice calls, finish speaking before starting this function.
@@ -6073,6 +6087,7 @@ class NodeCodeNodeModelConfigNodeModelConfigPrimary(TypedDict, total=False):
             "claude-5-opus",
             "claude-5.5-opus",
             "claude-5-sonnet",
+            "claude-5.6-sonnet",
             "claude-5.5-sonnet",
             "claude-5.5-haiku",
             "claude-4.5-haiku",
@@ -6583,6 +6598,7 @@ class NodeEscalateChatNodeModelConfigNodeModelConfigPrimary(TypedDict, total=Fal
             "claude-5-opus",
             "claude-5.5-opus",
             "claude-5-sonnet",
+            "claude-5.6-sonnet",
             "claude-5.5-sonnet",
             "claude-5.5-haiku",
             "claude-4.5-haiku",
@@ -7323,6 +7339,7 @@ class NodeTransferCallNodeModelConfigNodeModelConfigPrimary(TypedDict, total=Fal
             "claude-5-opus",
             "claude-5.5-opus",
             "claude-5-sonnet",
+            "claude-5.6-sonnet",
             "claude-5.5-sonnet",
             "claude-5.5-haiku",
             "claude-4.5-haiku",
@@ -7860,6 +7877,7 @@ class NodePressDigitNodeModelConfigNodeModelConfigPrimary(TypedDict, total=False
             "claude-5-opus",
             "claude-5.5-opus",
             "claude-5-sonnet",
+            "claude-5.6-sonnet",
             "claude-5.5-sonnet",
             "claude-5.5-haiku",
             "claude-4.5-haiku",
@@ -8363,6 +8381,7 @@ class NodeBranchNodeModelConfigNodeModelConfigPrimary(TypedDict, total=False):
             "claude-5-opus",
             "claude-5.5-opus",
             "claude-5-sonnet",
+            "claude-5.6-sonnet",
             "claude-5.5-sonnet",
             "claude-5.5-haiku",
             "claude-4.5-haiku",
@@ -8861,6 +8880,7 @@ class NodeSMSNodeModelConfigNodeModelConfigPrimary(TypedDict, total=False):
             "claude-5-opus",
             "claude-5.5-opus",
             "claude-5-sonnet",
+            "claude-5.6-sonnet",
             "claude-5.5-sonnet",
             "claude-5.5-haiku",
             "claude-4.5-haiku",
@@ -9545,6 +9565,7 @@ class NodeExtractDynamicVariablesNodeModelConfigNodeModelConfigPrimary(TypedDict
             "claude-5-opus",
             "claude-5.5-opus",
             "claude-5-sonnet",
+            "claude-5.6-sonnet",
             "claude-5.5-sonnet",
             "claude-5.5-haiku",
             "claude-4.5-haiku",
@@ -9976,6 +9997,7 @@ class NodeAgentSwapNodeModelConfigNodeModelConfigPrimary(TypedDict, total=False)
             "claude-5-opus",
             "claude-5.5-opus",
             "claude-5-sonnet",
+            "claude-5.6-sonnet",
             "claude-5.5-sonnet",
             "claude-5.5-haiku",
             "claude-4.5-haiku",
@@ -10524,6 +10546,7 @@ class NodeMcpNodeModelConfigNodeModelConfigPrimary(TypedDict, total=False):
             "claude-5-opus",
             "claude-5.5-opus",
             "claude-5-sonnet",
+            "claude-5.6-sonnet",
             "claude-5.5-sonnet",
             "claude-5.5-haiku",
             "claude-4.5-haiku",
@@ -11353,6 +11376,7 @@ class NodeBridgeTransferNodeModelConfigNodeModelConfigPrimary(TypedDict, total=F
             "claude-5-opus",
             "claude-5.5-opus",
             "claude-5-sonnet",
+            "claude-5.6-sonnet",
             "claude-5.5-sonnet",
             "claude-5.5-haiku",
             "claude-4.5-haiku",
@@ -11717,6 +11741,7 @@ class NodeCancelTransferNodeModelConfigNodeModelConfigPrimary(TypedDict, total=F
             "claude-5-opus",
             "claude-5.5-opus",
             "claude-5-sonnet",
+            "claude-5.6-sonnet",
             "claude-5.5-sonnet",
             "claude-5.5-haiku",
             "claude-4.5-haiku",
@@ -12426,6 +12451,7 @@ class ComponentNodeConversationNodeModelConfigNodeModelConfigPrimary(TypedDict, 
             "claude-5-opus",
             "claude-5.5-opus",
             "claude-5-sonnet",
+            "claude-5.6-sonnet",
             "claude-5.5-sonnet",
             "claude-5.5-haiku",
             "claude-4.5-haiku",
@@ -13215,6 +13241,7 @@ class ComponentNodeSubagentNodeModelConfigNodeModelConfigPrimary(TypedDict, tota
             "claude-5-opus",
             "claude-5.5-opus",
             "claude-5-sonnet",
+            "claude-5.6-sonnet",
             "claude-5.5-sonnet",
             "claude-5.5-haiku",
             "claude-4.5-haiku",
@@ -15164,6 +15191,7 @@ class ComponentNodeEndNodeModelConfigNodeModelConfigPrimary(TypedDict, total=Fal
             "claude-5-opus",
             "claude-5.5-opus",
             "claude-5-sonnet",
+            "claude-5.6-sonnet",
             "claude-5.5-sonnet",
             "claude-5.5-haiku",
             "claude-4.5-haiku",
@@ -15697,6 +15725,7 @@ class ComponentNodeFunctionNodeModelConfigNodeModelConfigPrimary(TypedDict, tota
             "claude-5-opus",
             "claude-5.5-opus",
             "claude-5-sonnet",
+            "claude-5.6-sonnet",
             "claude-5.5-sonnet",
             "claude-5.5-haiku",
             "claude-4.5-haiku",
@@ -15779,6 +15808,16 @@ class ComponentNodeFunctionNode(TypedDict, total=False):
 
     name: str
     """Optional name for display purposes"""
+
+    node_exec_settings_override: bool
+    """
+    Defaults to true for each function node submitted when creating or updating a
+    flow or component. When true, the node's wait_for_result,
+    speak_before_execution, speak_during_execution, enable_typing_sound, and
+    instruction override the tool as a group. Set to false to inherit all five
+    settings from the tool, including when resubmitting an existing node. Responses
+    include the effective values.
+    """
 
     speak_before_execution: bool
     """During voice calls, finish speaking before starting this function.
@@ -16244,6 +16283,7 @@ class ComponentNodeCodeNodeModelConfigNodeModelConfigPrimary(TypedDict, total=Fa
             "claude-5-opus",
             "claude-5.5-opus",
             "claude-5-sonnet",
+            "claude-5.6-sonnet",
             "claude-5.5-sonnet",
             "claude-5.5-haiku",
             "claude-4.5-haiku",
@@ -16777,6 +16817,7 @@ class ComponentNodeEscalateChatNodeModelConfigNodeModelConfigPrimary(TypedDict, 
             "claude-5-opus",
             "claude-5.5-opus",
             "claude-5-sonnet",
+            "claude-5.6-sonnet",
             "claude-5.5-sonnet",
             "claude-5.5-haiku",
             "claude-4.5-haiku",
@@ -17546,6 +17587,7 @@ class ComponentNodeTransferCallNodeModelConfigNodeModelConfigPrimary(TypedDict, 
             "claude-5-opus",
             "claude-5.5-opus",
             "claude-5-sonnet",
+            "claude-5.6-sonnet",
             "claude-5.5-sonnet",
             "claude-5.5-haiku",
             "claude-4.5-haiku",
@@ -18094,6 +18136,7 @@ class ComponentNodePressDigitNodeModelConfigNodeModelConfigPrimary(TypedDict, to
             "claude-5-opus",
             "claude-5.5-opus",
             "claude-5-sonnet",
+            "claude-5.6-sonnet",
             "claude-5.5-sonnet",
             "claude-5.5-haiku",
             "claude-4.5-haiku",
@@ -18602,6 +18645,7 @@ class ComponentNodeBranchNodeModelConfigNodeModelConfigPrimary(TypedDict, total=
             "claude-5-opus",
             "claude-5.5-opus",
             "claude-5-sonnet",
+            "claude-5.6-sonnet",
             "claude-5.5-sonnet",
             "claude-5.5-haiku",
             "claude-4.5-haiku",
@@ -19104,6 +19148,7 @@ class ComponentNodeSMSNodeModelConfigNodeModelConfigPrimary(TypedDict, total=Fal
             "claude-5-opus",
             "claude-5.5-opus",
             "claude-5-sonnet",
+            "claude-5.6-sonnet",
             "claude-5.5-sonnet",
             "claude-5.5-haiku",
             "claude-4.5-haiku",
@@ -19814,6 +19859,7 @@ class ComponentNodeExtractDynamicVariablesNodeModelConfigNodeModelConfigPrimary(
             "claude-5-opus",
             "claude-5.5-opus",
             "claude-5-sonnet",
+            "claude-5.6-sonnet",
             "claude-5.5-sonnet",
             "claude-5.5-haiku",
             "claude-4.5-haiku",
@@ -20252,6 +20298,7 @@ class ComponentNodeAgentSwapNodeModelConfigNodeModelConfigPrimary(TypedDict, tot
             "claude-5-opus",
             "claude-5.5-opus",
             "claude-5-sonnet",
+            "claude-5.6-sonnet",
             "claude-5.5-sonnet",
             "claude-5.5-haiku",
             "claude-4.5-haiku",
@@ -20805,6 +20852,7 @@ class ComponentNodeMcpNodeModelConfigNodeModelConfigPrimary(TypedDict, total=Fal
             "claude-5-opus",
             "claude-5.5-opus",
             "claude-5-sonnet",
+            "claude-5.6-sonnet",
             "claude-5.5-sonnet",
             "claude-5.5-haiku",
             "claude-4.5-haiku",
@@ -21662,6 +21710,7 @@ class ComponentNodeBridgeTransferNodeModelConfigNodeModelConfigPrimary(TypedDict
             "claude-5-opus",
             "claude-5.5-opus",
             "claude-5-sonnet",
+            "claude-5.6-sonnet",
             "claude-5.5-sonnet",
             "claude-5.5-haiku",
             "claude-4.5-haiku",
@@ -22049,6 +22098,7 @@ class ComponentNodeCancelTransferNodeModelConfigNodeModelConfigPrimary(TypedDict
             "claude-5-opus",
             "claude-5.5-opus",
             "claude-5-sonnet",
+            "claude-5.6-sonnet",
             "claude-5.5-sonnet",
             "claude-5.5-haiku",
             "claude-4.5-haiku",
@@ -22634,6 +22684,7 @@ class ModelConfigCascadingModelConfigBackupBackupModelRef(TypedDict, total=False
             "claude-5-opus",
             "claude-5.5-opus",
             "claude-5-sonnet",
+            "claude-5.6-sonnet",
             "claude-5.5-sonnet",
             "claude-5.5-haiku",
             "claude-4.5-haiku",
@@ -22703,6 +22754,7 @@ class ModelConfigCascadingModelConfigPrimary(TypedDict, total=False):
             "claude-5-opus",
             "claude-5.5-opus",
             "claude-5-sonnet",
+            "claude-5.6-sonnet",
             "claude-5.5-sonnet",
             "claude-5.5-haiku",
             "claude-4.5-haiku",
@@ -22810,6 +22862,7 @@ class ModelConfigDuplexModelConfigBackend(TypedDict, total=False):
             "claude-5-opus",
             "claude-5.5-opus",
             "claude-5-sonnet",
+            "claude-5.6-sonnet",
             "claude-5.5-sonnet",
             "claude-5.5-haiku",
             "claude-4.5-haiku",
@@ -22873,6 +22926,7 @@ class ModelConfigDuplexModelConfigBackupBackupModelRef(TypedDict, total=False):
             "claude-5-opus",
             "claude-5.5-opus",
             "claude-5-sonnet",
+            "claude-5.6-sonnet",
             "claude-5.5-sonnet",
             "claude-5.5-haiku",
             "claude-4.5-haiku",
@@ -22914,7 +22968,7 @@ ModelConfigDuplexModelConfigBackup: TypeAlias = Union[
 
 
 class ModelConfigDuplexModelConfigPrimary(TypedDict, total=False):
-    model: Required[Literal["gpt-live-1.1", "gpt-live-1"]]
+    model: Required[Literal["gpt-live-1.2", "gpt-live-1.1", "gpt-live-1"]]
 
 
 class ModelConfigDuplexModelConfig(TypedDict, total=False):

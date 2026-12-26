@@ -5,6 +5,10 @@ from abc import ABCMeta, abstractmethod
 from operator import itemgetter
 from ..types import Vector
 
+# Converting a color can introduce noise, so a channel that should be at a limit, or channels that should be equal,
+# may be slightly off. This is large enough to cover the noise, but still much smaller than an 8-bit step.
+TOLERANCE = 1e-4
+
 
 # -----------------------------------------
 # Non-separable blending helper functions
@@ -51,7 +55,8 @@ def set_sat(rgb: Vector, s: float) -> Vector:
 
     final = [0.0] * 3
     indices, rgb_sort = zip(*sorted(enumerate(rgb), key=itemgetter(1)))
-    if rgb_sort[2] > rgb_sort[0]:
+    # If achromatic, do not scale floating point noise up to the desired saturation.
+    if rgb_sort[2] - rgb_sort[0] > TOLERANCE:
         final[indices[1]] = (((rgb_sort[1] - rgb_sort[0]) * s) / (rgb_sort[2] - rgb_sort[0]))
         final[indices[2]] = s
     else:
@@ -155,9 +160,12 @@ class BlendColorDodge(SeperableBlend):
     def apply(self, cb: float, cs: float) -> float:
         """Blend two values."""
 
-        if cb == 0:
+        # The formula is only defined for channels in the range of [0, 1]. Treat channels at or beyond the limits
+        # as being at the limit, whether they are out of gamut or just off due to floating point noise. The
+        # result jumps when the backdrop reaches the limit, so a backdrop within tolerance is also at the limit.
+        if cb <= TOLERANCE:
             return 0
-        elif cs == 1:
+        elif cs >= 1:
             return 1
         else:
             return min(1, cb / (1 - cs))
@@ -169,9 +177,12 @@ class BlendColorBurn(SeperableBlend):
     def apply(self, cb: float, cs: float) -> float:
         """Blend two values."""
 
-        if cb == 1:
+        # The formula is only defined for channels in the range of [0, 1]. Treat channels at or beyond the limits
+        # as being at the limit, whether they are out of gamut or just off due to floating point noise. The
+        # result jumps when the backdrop reaches the limit, so a backdrop within tolerance is also at the limit.
+        if cb >= 1 - TOLERANCE:
             return 1
-        elif cs == 0:
+        elif cs <= 0:
             return 0
         else:
             return 1 - min(1, (1 - cb) / cs)

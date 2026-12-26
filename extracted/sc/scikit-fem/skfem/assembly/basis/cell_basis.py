@@ -1,17 +1,15 @@
 import logging
-import sys
+from warnings import warn
 from typing import Callable, Optional, Tuple, Any
 
 import numpy as np
 from numpy import ndarray
 from skfem.element import DiscreteField, Element
-from skfem.mapping import Mapping
+from skfem.mapping import Mapping, MappingManifold
 from skfem.mesh import Mesh
+from skfem.generic_utils import Removed
 
-if "pyodide" in sys.modules:
-    from scipy.sparse.coo import coo_matrix
-else:
-    from scipy.sparse import coo_matrix
+from scipy.sparse import coo_matrix
 
 from .abstract_basis import AbstractBasis
 from ..dofs import Dofs
@@ -123,8 +121,17 @@ class CellBasis(AbstractBasis):
 
     def default_parameters(self):
         """Return default parameters for `~skfem.assembly.asm`."""
-        return {'x': self.global_coordinates(),
-                'h': self.mesh_parameters()}
+        params = {'x': self.global_coordinates(),
+                  'h': self.mesh_parameters()}
+        if isinstance(self.mapping, MappingManifold):
+            # embedded curves and surfaces
+            if self.mesh.dim() == 1:
+                params['t'] = DiscreteField(
+                    self.mapping.tangents(self.X, tind=self.tind))
+            if self.mapping.gdim - self.mesh.dim() == 1:
+                params['n'] = DiscreteField(
+                    self.mapping.cell_normals(self.X, tind=self.tind))
+        return params
 
     def global_coordinates(self) -> DiscreteField:
         if self._global_coordinates is None:
@@ -144,55 +151,26 @@ class CellBasis(AbstractBasis):
                   y: ndarray,
                   nrefs: int = 1,
                   Nrefs: Optional[int] = None) -> Tuple[Mesh, ndarray]:
-        """Refine and interpolate (for plotting)."""
+        """Refine and interpolate (for plotting).
+
+        Thin wrapper around :func:`skfem.visuals.data.sample` which returns
+        a discontinuous linear mesh of the subdivided elements and the values
+        of ``y`` at its vertices.  Vector- and tensor-valued fields are
+        returned component by component, i.e. the length of the output is a
+        multiple of the number of vertices.
+
+        """
+        from ...visuals.data import sample
         if Nrefs is not None:
-            nrefs = Nrefs  # for backwards compatibility
-        # mesh reference domain, refine and take the vertices
-        meshclass = type(self.mesh)
-        m = meshclass.init_refdom().refined(nrefs)
-
-        if self.mesh.dim() == 1:
-            # this workaround makes sorting preserve correct order of duplicate
-            # nodes in skfem.visuals.matplotlib.plot_meshline
-            X = (1. - 1e-10) * m.p + 5e-11
-        else:
-            X = m.p
-
-        # map vertices to global elements
-        x = self.mapping.F(X)
-
-        # interpolate some previous discrete function at the vertices
-        # of the refined mesh
-        test = self.elem.gbasis(self.mapping, X, 0)[0]
-        if len(test.shape) == 3:
-            w = np.zeros_like(x, dtype=y.dtype)
-        elif len(test.shape) == 2:
-            w = np.zeros_like(x[0], dtype=y.dtype)
-        else:
-            raise NotImplementedError
-        for j in range(self.Nbfun):
-            basis = self.elem.gbasis(self.mapping, X, j)
-            w += y[self.element_dofs[j]][:, None] * basis[0]
-
-        # create connectivity for the new mesh
-        nt = self.nelems
-        t = np.tile(m.t, (1, nt))
-        dt = np.max(t)
-        t += (dt + 1) *\
-            (np.tile(np.arange(nt), (m.t.shape[0] * m.t.shape[1], 1))
-             .flatten('F')
-             .reshape((-1, m.t.shape[0])).T)
-
-        if X.shape[0] == 1:
-            p = np.array([x.flatten()])
-        else:
-            p = x[0].flatten()
-            for itr in range(len(x) - 1):
-                p = np.vstack((p, x[itr + 1].flatten()))
-
-        M = meshclass(p, t)
-
-        return M, w.flatten()
+            warn("The keyword argument Nrefs is deprecated and will be "
+                 "removed in scikit-fem 14.0.0. Use nrefs instead.",
+                 DeprecationWarning, stacklevel=2)
+            nrefs = Nrefs
+        # in 1D, shrinking the reference points makes sorting preserve
+        # correct order of duplicate nodes in skfem.visuals.matplotlib
+        data = sample(self, y, nrefs=nrefs, _shrink=self.mesh.dim() == 1)
+        w = data.point_data['u']
+        return data.to_mesh(), np.ascontiguousarray(w.T).flatten()
 
     def probes(self, x: ndarray):
         """Return matrix which acts on a solution vector to find its values
@@ -254,7 +232,7 @@ class CellBasis(AbstractBasis):
                 out = out.reshape(self._base_tensor_order + (x.shape[1],))
             # reshape output back to original shape
             if shape is not None:
-                return out.reshape(*shape[1:])
+                return out.reshape(self._base_tensor_order + shape[1:])
             return out
 
         return interpfun
@@ -270,7 +248,17 @@ class CellBasis(AbstractBasis):
         )
 
     def with_elements(self, elements: Optional[Any] = None) -> 'CellBasis':
-        """Return a similar basis on a subset of element indices."""
+        """Return a similar basis on a subset of element indices.
+
+        .. deprecated:: 13.0.0
+           Initialize a new basis instead, e.g.,
+           ``Basis(basis.mesh, basis.elem, elements=elements)``.
+
+        """
+        warn("CellBasis.with_elements is deprecated. Initialize a new "
+             "basis instead, e.g., "
+             "Basis(basis.mesh, basis.elem, elements=elements).",
+             DeprecationWarning, stacklevel=2)
         return type(self)(
             self.mesh,
             self.elem,
@@ -336,3 +324,10 @@ class CellBasis(AbstractBasis):
         elif self.tind is not None:
             return solve(*condense(M, f, I=self.get_dofs(elements=self.tind)))
         return solve(M, f)
+
+    find_dofs = Removed(
+        version="8.0.0", era="pre-4.0",
+        message=("Use Basis.get_dofs, which returns a DofsView directly "
+                 "rather than a dict:\n"
+                 "    D = basis.get_dofs('left')\n"
+                 "The tag is passed positionally, not as a dict of lambdas."))

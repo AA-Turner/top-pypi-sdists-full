@@ -1304,6 +1304,25 @@ async function killZombieChrome(snapDir = null, options = {}) {
 // Chrome launching
 // ============================================================================
 
+function headlessGpuArgs(args) {
+  // Chrome handles desktop graphics itself. Without X11, headless Linux
+  // defaults to software even with a working Vulkan driver and render node.
+  if (process.platform !== "linux" || process.env.DISPLAY ||
+      args.some(arg => /^--(?:disable-gpu|use-gl|use-angle)(?:=|$)/.test(arg))) return [];
+
+  // Containers can see host PCI devices in sysfs without permission to use
+  // them. Check the actual render devices as the user launching Chrome.
+  for (const device of fs.globSync(["/dev/dri/renderD[0-9]*", "/dev/nvidia[0-9]*"])) {
+    try {
+      fs.accessSync(device, fs.constants.R_OK | fs.constants.W_OK);
+      return ["--use-angle=vulkan"];
+    } catch (error) {
+      if (!["ENOENT", "EACCES", "EPERM"].includes(error.code)) throw error;
+    }
+  }
+  return [];
+}
+
 /**
  * Launch Chromium and return the live browser process + browser-level CDP endpoint.
  *
@@ -1334,7 +1353,6 @@ async function launchChromium(options = {}) {
     outputDir = "chrome",
     enableExtensionDebugging = false,
     extensionPaths = [],
-    timeoutMs = getEnvInt("CHROME_TIMEOUT", 60) * 1000,
     onSpawn = null,
   } = options;
   const {
@@ -1440,6 +1458,7 @@ async function launchChromium(options = {}) {
 
     // Headless mode
     ...(CHROME_HEADLESS ? ["--headless=new"] : []),
+    ...(CHROME_HEADLESS ? headlessGpuArgs([...baseArgs, ...extraArgs]) : []),
 
     // SSL certificate checking
     ...(CHROME_CHECK_SSL_VALIDITY ? [] : ["--ignore-certificate-errors"]),
@@ -2373,7 +2392,6 @@ async function isTargetExtension(target, options = {}) {
 async function loadExtensionFromTarget(extensions, target, options = {}) {
   const {
     target_is_bg,
-    target_is_extension,
     target_type,
     target_ctx,
     target_url,
@@ -3424,89 +3442,44 @@ async function waitForChromeSessionState(chromeSessionDir, options = {}) {
 
   return await new Promise((resolve, reject) => {
     let settled = false;
-    let inspectionRunning = false;
-    let inspectionPending = false;
-    let watcher = null;
-    let timeout = null;
     let recheck = null;
+    const timeout = setTimeout(() => finish(null), Math.max(timeoutMs, 0));
 
-    const finish = (state) => {
+    function finish(state, error) {
       if (settled) return;
       settled = true;
-      if (timeout) clearTimeout(timeout);
+      clearTimeout(timeout);
       if (recheck) clearTimeout(recheck);
-      if (watcher) watcher.close();
-      resolve(state);
-    };
+      if (error) reject(error);
+      else resolve(state);
+    }
 
+    // Each hook runs in a separate Node process. Even a short-lived fs.watch
+    // uses a per-user inotify instance until that process exits. Inspect ready
+    // sessions immediately and only schedule another read for pending ones.
     const inspect = async () => {
-      if (settled) return;
-      if (recheck) {
-        clearTimeout(recheck);
-        recheck = null;
-      }
-      if (inspectionRunning) {
-        inspectionPending = true;
-        return;
-      }
-      inspectionRunning = true;
       try {
-        const inspection = await inspectChromeSessionArtifacts(sessionDir, {
+        const { state, stale } = await inspectChromeSessionArtifacts(sessionDir, {
           requireTargetId,
           validateLiveness: requireConnectable,
           probeTimeoutMs,
           puppeteer,
         });
-        const state = inspection.state;
-        if (
-          state?.cdpUrl &&
+        if (settled) return;
+        const published = state?.cdpUrl &&
           (!requireTargetId || state.targetId) &&
-          (!requireBrowserReady || state.ready) &&
-          (!requireConnectable || !inspection.stale)
-        ) {
+          (!requireBrowserReady || state.ready);
+        if (published && (!requireConnectable || !stale)) {
           finish(state);
+          return;
         }
+        const delay = published ? Math.min(Math.max(probeTimeoutMs, 100), 1000) : 50;
+        recheck = setTimeout(inspect, delay);
       } catch (error) {
-        if (!settled) {
-          settled = true;
-          if (timeout) clearTimeout(timeout);
-          if (watcher) watcher.close();
-          reject(error);
-        }
-      } finally {
-        inspectionRunning = false;
-        if (inspectionPending && !settled) {
-          inspectionPending = false;
-          void inspect();
-        } else if (!settled && requireConnectable) {
-          recheck = setTimeout(() => {
-            recheck = null;
-            void inspect();
-          }, Math.min(Math.max(probeTimeoutMs, 100), 1000));
-        }
+        finish(null, error);
       }
     };
 
-    const markerNames = new Set(
-      getChromeSessionArtifactPaths(sessionDir).map((filePath) =>
-        path.basename(filePath)
-      )
-    );
-    watcher = fs.watch(sessionDir, (_eventType, filename) => {
-      if (!filename || markerNames.has(String(filename))) {
-        void inspect();
-      }
-    });
-    watcher.on("error", (error) => {
-      if (!settled) {
-        settled = true;
-        if (timeout) clearTimeout(timeout);
-        if (recheck) clearTimeout(recheck);
-        watcher.close();
-        reject(error);
-      }
-    });
-    timeout = setTimeout(() => finish(null), Math.max(timeoutMs, 0));
     void inspect();
   });
 }
@@ -3960,6 +3933,7 @@ async function captureBrowserDownloads({
       try {
         await session.detach();
       } catch (error) {
+        // oxlint-disable-next-line no-unsafe-finally -- Only propagate cleanup failures after a successful capture.
         if (!captureError) throw error;
         console.error(`Provider download cleanup failed: ${error.stack || error.message}`);
       }
@@ -3975,6 +3949,7 @@ async function captureBrowserDownloads({
           "Timed out restoring background export rendering"
         );
       } catch (error) {
+        // oxlint-disable-next-line no-unsafe-finally -- Only propagate cleanup failures after a successful capture.
         if (!captureError) throw error;
         console.error(`Provider export focus cleanup failed: ${error.stack || error.message}`);
       }
@@ -5728,7 +5703,7 @@ async function holdBaselineEmulation(session, metrics, unemulated, focus) {
   await session.send("Page.enable");
 }
 
-async function startPersonaHydration(puppeteer, cdpUrl, config, { importStorage = true, outputDir, downloadsDir, userAgentCache } = {}) {
+async function startPersonaHydration(puppeteer, cdpUrl, config, { importStorage = true, outputDir, downloadsDir, userAgentCache, launchedNewBrowser } = {}) {
   // This connection belongs to the launch daemon. Keep emulation sessions alive:
   // disconnecting them clears CDP overrides, including for other CDP clients.
   const browser = await connectToBrowserEndpoint(puppeteer, cdpUrl, { defaultViewport: null });
@@ -5747,6 +5722,14 @@ async function startPersonaHydration(puppeteer, cdpUrl, config, { importStorage 
       behavior: "allowAndName", downloadPath: downloadsDir,
     });
     console.error(`[+] Configured Chrome download directory via CDP: ${downloadsDir}`);
+  }
+  // The temporary launch connection can close before Chrome reports its GPU.
+  // Use the daemon connection without delaying the first navigation.
+  if (launchedNewBrowser) {
+    sendBrowserCommand(browser, "SystemInfo.getInfo").then(({ gpu }) => {
+      const { gpu_compositing, rasterization, webgl } = gpu.featureStatus;
+      console.error(`[*] Chrome GPU: ${gpu.auxAttributes.glRenderer || "unavailable"}; compositing=${gpu_compositing} raster=${rasterization} webgl=${webgl}`);
+    }).catch(error => console.error(`[*] Chrome GPU status unavailable: ${error.message}`));
   }
   const version = await root.send("Browser.getVersion");
   const nativeUserAgent = version.userAgent.replace("HeadlessChrome/", "Chrome/");
@@ -5937,7 +5920,7 @@ async function startPersonaHydration(puppeteer, cdpUrl, config, { importStorage 
       autoAttach: true, waitForDebuggerOnStart: true, flatten: true,
       filter: [{ type: "page" }, { type: "iframe" }],
     });
-    await Promise.all([...pending]);
+    await Promise.all(pending);
     if (failure) throw failure;
     startup = false;
     if (outputDir && (config.ABX_RUNTIME === "archivebox" || config.OPENCODE_ENABLED)) {
@@ -6280,7 +6263,7 @@ async function ensureChromeSession(options = {}) {
     ...chromeLaunchOptions, CHROME_BINARY: resolvedBinary,
   }, personaConfig.TMP_DIR, true);
   const personaHydration = personaConfig && (!reusingSession || hydrateReusedSession)
-    ? await startPersonaHydration(puppeteer, resolvedCdpUrl, personaConfig, { importStorage: !importState.imported, outputDir, downloadsDir, userAgentCache })
+    ? await startPersonaHydration(puppeteer, resolvedCdpUrl, personaConfig, { importStorage: !importState.imported, outputDir, downloadsDir, userAgentCache, launchedNewBrowser })
     : null;
   importState.save();
   // Snapshot hooks inherit browser.json; navigation re-applies this identity.

@@ -9,7 +9,7 @@ from typing import Any
 
 import pytest
 
-from shipmill import item_cache, question_family
+from shipmill import question_family
 from shipmill.agent_marker import marked
 from shipmill.domain.author import Association, Author
 from shipmill.domain.errors import ShipmillError
@@ -24,6 +24,7 @@ from shipmill.domain.reference import ItemRef
 from shipmill.forge import item_facts
 from shipmill.model import CommentRef
 from shipmill.policy import role_table
+from shipmill.store.codec import encode
 
 from . import questions, threads
 
@@ -199,7 +200,7 @@ def test_s160_18_a_remark_keeps_the_asks_of_shipmills_own_question_alone() -> No
 
     one, other = (hashlib.sha256(ask.encode()).hexdigest() for ask in (ASK, OTHER_ASK))
     assert kept(question) == (one,) and kept(twice) == (one, other) and kept(asks(1)) == ()
-    stored = item_cache.encode(item_facts.issue_facts(issue(question), REPO, BOT), T0)
+    stored = encode(item_facts.issue_facts(issue(question), REPO, BOT), T0)
     assert one in str(stored.texts) and "src/a.py" not in str(stored)
     assert [kept(said(1, body, **who)) for who in by] == [(), ()]
     assert [kept(said(1, body, **who), None) for who in by] == [(one,), ()]
@@ -257,7 +258,7 @@ def test_s171_46_a_relay_left_with_the_label_off_is_taken_up_or_asked_again(
     if owed is not None:
         owed = (owed[0] + first, *owed[1:])
     facts = item_rules.decisions_facts(item_facts.issue_facts(node, REPO, BOT), BOT, MAINTAINERS)
-    text = item_rules.decisions_text(node, "Triage:", BOT, MAINTAINERS)
+    text = item_rules.decisions_text(node, BOT, MAINTAINERS)
     assert (facts.relay, text.relay) == (owed, owed)
     pending = watch_questions.relay_pending(item_rules.comment_tuples(node, BOT), BOT, MAINTAINERS)
     why = None if owed is None else owed[2]

@@ -114,6 +114,7 @@ class DecodeAttend:
     name = "decode"
 
     _core = None  # set by TKVCore.__init__
+    supports_page_token_mask_verify = True
 
     def __init__(self, impl) -> None:
         """Bind to the engine-specific impl; ``_core`` is filled by ``TKVCore``."""
@@ -341,8 +342,10 @@ class DecodeAttend:
             # verify path (tensor-core, K-independent registers). Decline
             # quietly (debug), reserving the loud error below for a genuine
             # non-MTP-shaped multi-token batch.
+            has_page_mask = getattr(attn_metadata, "_tq_page_token_mask", None) is not None
             if (
-                uniform
+                not has_page_mask
+                and uniform
                 and tokens_per_seq == core._mtp_block_m
                 and self._declines_high_k_verify(tokens_per_seq)
             ):
@@ -363,8 +366,12 @@ class DecodeAttend:
             # the same way: both kernels read the window as W keys ending
             # at the row's own position, and the Turbo prefill kernel sizes its split grid and
             # its KV scan off the window rather than the context.
+            # Masked union-page verify (_tq_page_token_mask) MUST stay on the
+            # packed stream-K verify kernel: the prefill kernel does not read
+            # page_token_mask and would attend the unmasked full context.
             if (
-                uniform
+                not has_page_mask
+                and uniform
                 and tokens_per_seq == core._mtp_block_m
                 and self._declines_verify_to_prefill_split(tokens_per_seq, num_seqs=num_seqs)
             ):
@@ -374,10 +381,11 @@ class DecodeAttend:
                     tokens_per_seq,
                 )
                 return False
+            max_m = 16 if has_page_mask else _mtp_gate_block_m_max()
             if (
                 uniform
                 and tokens_per_seq == core._mtp_block_m
-                and 1 < tokens_per_seq <= _mtp_gate_block_m_max()
+                and 1 < tokens_per_seq <= max_m
                 and core._mtp_attend is not None
             ):
                 # MTP fused-rotation: pre-resolve the per-layer prescale

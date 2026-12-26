@@ -1,7 +1,6 @@
 """Spec 127: the state table, `STATES` in `shipmill.item_rules` (the triage read's rules, moved
 out of triage_state.py's logic by #3114), as the package reads it. Spec 166 section 1: lifted from
-`triage_states.py`, which imports each name back; it still reads `item_rules` and `state.triage`
-until the state readers move (4.1, `tests/test_v2_imports.py`'s `ALLOWED`).
+`triage_states.py`, which imports each name back.
 
 It turns each row's `holder` and `step` into `Holder` and `Step` at load, refusing a value it
 doesn't know with a `ReleaseError`, so the package's types never see a bare string (S-127-11). An
@@ -17,6 +16,7 @@ from shipmill.domain.errors import ShipmillError
 from shipmill.domain.items import item_rules
 from shipmill.domain.items.holder import Holder
 from shipmill.domain.items.stage import StageKind
+from shipmill.domain.items.state import StateName
 from shipmill.domain.items.step import Step
 
 HOLDERS = frozenset(h.value for h in Holder)
@@ -29,7 +29,7 @@ class State:
     place, the watch row that hands it, who holds it and the kind of its next step, whether its
     note or verdict may change the holder, and the fact on GitHub that produces it and its writer"""
 
-    name: str
+    name: StateName
     tier: int | None
     place: int | None
     row: str | None
@@ -69,7 +69,7 @@ def parse(rows: Sequence[object]) -> tuple[State, ...]:
         place_row = getattr(row, "row", None)
         found.append(
             State(
-                _text(name, "name", name),
+                StateName(_text(name, "name", name)),
                 _int(getattr(row, "tier", None), "tier", name),
                 _int(getattr(row, "place", None), "place", name),
                 None if place_row is None else _text(place_row, "row", name),

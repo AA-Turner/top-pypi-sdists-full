@@ -18,6 +18,7 @@ from hyperi_ci.config import (
     ConfigError,
     _parse_env_value,
     load_config,
+    shipped_default,
 )
 from hyperi_ci.vocabulary import merge_deep
 
@@ -190,6 +191,40 @@ class TestLoadConfig:
             "linux/arm64",
             "darwin/arm64",
         ]
+
+
+class TestARepoOutsideOurOrg:
+    """Its owner's accounts replace ours in the shipped defaults."""
+
+    _KEYS = (
+        "release.destinations.binaries",
+        "release.helm.registry",
+        "notify.alerts.url",
+    )
+
+    def _values(self, root: Path) -> list[object]:
+        config = load_config(reload=True, project_dir=root)
+        return [config.get(key) for key in self._KEYS]
+
+    def test_ships_to_its_owner(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        assert self._values(tmp_path) == [shipped_default(k) for k in self._KEYS]
+        monkeypatch.setenv("GITHUB_REPOSITORY", "Acme/thing")
+        assert self._values(tmp_path) == [
+            "github-releases",
+            "oci://ghcr.io/acme/charts",
+            "",
+        ]
+
+    def test_its_own_settings_still_win(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setenv("GITHUB_REPOSITORY", "acme/thing")
+        (tmp_path / ".hyperi-ci.yaml").write_text(
+            "release:\n  destinations:\n    binaries: false\n", encoding="utf-8"
+        )
+        assert self._values(tmp_path)[0] is False
 
 
 class TestSectionShape:
@@ -379,3 +414,46 @@ class TestProjectStatus:
         # The unknown value is preserved in raw config so operators can
         # see what they wrote; only the log line warns.
         assert config.get("project.status") == "stable"
+
+
+@pytest.mark.parametrize(
+    ("key", "project", "env", "expected"),
+    [
+        ("download_retries", None, None, 7),
+        ("download_retries", "9", None, 9),
+        ("download_retries", "9", "12", 12),
+        ("download_retries", "true", None, 7),
+        ("download_retries", None, "1", 7),
+        ("pgo_setup_seconds", "7200", None, 7200),
+        ("pgo_setup_seconds", "36000", None, 36000),
+        ("pgo_setup_seconds", "36001", None, 3600),
+        ("semgrep_rule_seconds", "29", None, 30),
+        ("semgrep_rule_seconds", "soon", None, 30),
+        ("semgrep_rule_seconds", "60.5", None, 30),
+    ],
+)
+def test_a_limit_can_only_be_raised(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    key: str,
+    project: str | None,
+    env: str | None,
+    expected: int,
+) -> None:
+    warned: list[str] = []
+    monkeypatch.setattr(cfg_module, "warn", warned.append)
+    shipped = cfg_module.shipped_default(f"limits.{key}")
+    if project is not None:
+        (tmp_path / ".hyperi-ci.yaml").write_text(
+            f"limits:\n  {key}: {project}\n", encoding="utf-8"
+        )
+    name = f"HYPERCI_LIMITS__{key.upper()}"
+    monkeypatch.delenv(name, raising=False)
+    if env is not None:
+        monkeypatch.setenv(name, env)
+    monkeypatch.chdir(tmp_path)
+    assert cfg_module.limit(f"limits.{key}") == shipped
+    assert load_config(project_dir=tmp_path).setting(f"limits.{key}") == expected
+    assert cfg_module.limit(f"limits.{key}") == expected
+    refused = (project or env) is not None and expected == shipped
+    assert [f"limits.{key}: " in line for line in warned] == [True] * refused

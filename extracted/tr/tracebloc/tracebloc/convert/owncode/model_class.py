@@ -110,6 +110,16 @@ class ClassIndex:
         ]
         return [b for b in found if b]
 
+    def local_base_names(self, key: str) -> set[str]:
+        """The last name each local base of ``key`` goes by in its module (an
+        alias included); a base the tree cannot read is left out."""
+        cls = self.classes[key]
+        return {
+            name[-1]
+            for b in cls.node.bases
+            if (name := dotted(b)) and _local_class(self.tree, self.tree.qualify(cls.module, b))
+        }
+
     def foreign_bases(self, key: str) -> bool:
         """Whether ``key`` has a base the tree cannot read: not a class of the tree,
         and not plain ``nn.Module``, ``object`` or a ``LightningModule``. Such a base

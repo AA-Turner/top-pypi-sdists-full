@@ -19,6 +19,7 @@ from dataclasses import replace
 from pathlib import Path
 from typing import Any, Callable, Iterator
 
+from ....foundation.signal_safe import keep_handlers_out
 from ... import routes
 from ..ops.ops import UPLOADER_SESSION_KEY
 from .record import SlotRecord, delete_record, has_unsent_writes, save_record
@@ -197,8 +198,8 @@ class UploaderSlots:
     """This process's slots, one per server and run."""
 
     def __init__(self) -> None:
+        #: No lock: a signal handler's write may look here on another thread, in the middle of a look of the main one's.
         self._slots: dict[tuple[str, str], UploaderSlot] = {}
-        self._lock = threading.Lock()
         self._is_exit_hooked = False
 
     def get_slot(self, settings: Any, transport: Any, run_ref: object) -> UploaderSlot | None:
@@ -213,15 +214,15 @@ class UploaderSlots:
         if any(check(run_id) for check in list(_run_handle_checks)):
             return None
         key = (str(settings.base_url), str(run_id).lower())
-        with self._lock:  # never across a request: a fork meanwhile would leave the child's lock held
-            slot = self._slots.get(key)
-            is_opener = slot is None
-            if is_opener:
-                slot = self._slots[key] = UploaderSlot(settings, str(run_id), transport)
-                if not self._is_exit_hooked:
-                    self._is_exit_hooked = True
-                    atexit.register(self.close_all)
+        slot, is_opener = self._slots.get(key), False
+        if slot is None:
+            new_slot = UploaderSlot(settings, str(run_id), transport)
+            slot = self._slots.setdefault(key, new_slot)
+            is_opener = slot is new_slot
         if is_opener:
+            if not self._is_exit_hooked:
+                self._is_exit_hooked = True
+                atexit.register(self.close_all)
             try:
                 slot.send_beat(budget=OPEN_BUDGET_SECONDS)  # on the write's path: short
             finally:
@@ -233,10 +234,9 @@ class UploaderSlots:
         slot.note_write(transport)
         return slot
 
+    @keep_handlers_out
     def close_all(self) -> None:
-        with self._lock:
-            slots = list(self._slots.values())
-        for slot in slots:
+        for slot in list(self._slots.values()):
             try:
                 slot.close()
             except Exception:  # noqa: BLE001 -- the server's 24 h rule ends what this missed
@@ -245,12 +245,10 @@ class UploaderSlots:
     def forget_after_fork(self) -> None:
         """In a forked child: its parent's slots are the parent's to end, never the child's (it opens its own)."""
         self._slots = {}
-        self._lock = threading.Lock()
 
     def reset(self) -> None:
         """Tests: forget every slot, sending nothing."""
-        with self._lock:
-            slots, self._slots = list(self._slots.values()), {}
+        slots, self._slots = list(self._slots.values()), {}
         for slot in slots:
             slot.stop()
 

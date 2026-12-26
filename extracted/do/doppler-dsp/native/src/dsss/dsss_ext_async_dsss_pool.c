@@ -305,9 +305,9 @@ AsyncDsssPoolObj_init (AsyncDsssPoolObject *self, PyObject *args,
                        "the carrier loop's (about 101 / 135 at the 415.1-B-1 "
                        "floor); a symbol of at least a code period; with "
                        "refine, a fine hand-over whose estimate is within "
-                       "ASYNC_DSSS_RX_FINE_MAX_POINTS: another sample_rate "
-                       "or a larger refine_max_error_db gives it fewer sums "
-                       "a code period)");
+                       "DP_ASYNC_DSSS_RX_FINE_MAX_POINTS: another "
+                       "sample_rate or a larger refine_max_error_db gives it "
+                       "fewer sums a code period)");
       return -1;
     }
   return 0;
@@ -355,7 +355,7 @@ AsyncDsssPoolObj_push (AsyncDsssPoolObject *self, PyObject *args,
 }
 
 static PyStructSequence_Field AsyncDsssPoolObj_status_fields[] = {
-  { "state", "ASYNC_DSSS_RX_SEARCHING .. _LOST -- where it is." },
+  { "state", "DP_ASYNC_DSSS_RX_SEARCHING .. _LOST -- where it is." },
   { "doppler_hz", "Where the emitter is NOW: the whole carrier estimate, Hz "
                   "-- loop 1's plus what loop 2 has taken up beyond it (the "
                   "seed while refining, 0 while searching, frozen where it "
@@ -371,10 +371,13 @@ static PyStructSequence_Field AsyncDsssPoolObj_status_fields[] = {
     "carrier aid; a coasting Dll's is its held rate." },
   { "cn0_dbhz_est", "C/N0 estimate, dB-Hz (the seed's)." },
   { "code_locked", "Presence flag: the Dll's lock detector." },
-  { "locked", "The symbols can be used: tracking, with `code_locked`, "
-              "`carrier_locked`, `demod_carrier_locked`, `symbol_locked` and "
-              "`sync_locked` all up. It says so of a signal at or above "
-              "`cn0_dbhz`; a weaker one can decode with this at 0." },
+  { "locked",
+    "A guide to how reliable the delivered symbols are. It has latency: those "
+    "after it rises are deemed reliable, some before it may be as well, and "
+    "some just before it falls may not be. Tracking, with `code_locked`, "
+    "`carrier_locked`, `demod_carrier_locked`, `symbol_locked` and "
+    "`sync_locked` all up. It says so of a signal at or above `cn0_dbhz`; a "
+    "weaker one can decode with this at 0." },
   { "symbol_locked", "The symbol detector alone, on `lock_metric`: what the "
                      "release and the coast act on, with `code_locked`." },
   { "carrier_locked",
@@ -386,10 +389,10 @@ static PyStructSequence_Field AsyncDsssPoolObj_status_fields[] = {
   { "sync_locked",
     "The demodulator's timing (sync) lock detector, "
     "dp_mpsk_receiver_get_sync_locked(), once the loop's rate has settled too "
-    "(dp_async_dsss_receiver_settle_rule()). Only a symbol that differs from "
-    "the one before shows the rate, so on a signal that repeats one symbol "
-    "from the start this stays 0, and `locked` with it. 0 with no demodulator "
-    "built. With `symbol_locked`, `code_locked`, `carrier_locked` and "
+    "(dp_ratesync_settle_rule()). Only a symbol that differs from the one "
+    "before shows the rate, so on a signal that repeats one symbol from the "
+    "start this stays 0, and `locked` with it. 0 with no demodulator built. "
+    "With `symbol_locked`, `code_locked`, `carrier_locked` and "
     "`demod_carrier_locked`, the five flags the error-rate window opens on, "
     "each read as up only while `state` is tracking: the flags of a receiver "
     "searching or refining are not its link's (dp_ber_lock_all(); "
@@ -476,7 +479,7 @@ AsyncDsssPoolObj_status (AsyncDsssPoolObject *self, PyObject *args,
       PyErr_SetString (PyExc_RuntimeError, "destroyed");
       return NULL;
     }
-  async_dsss_receiver_status_t _r
+  dp_async_dsss_receiver_status_t _r
       = dp_async_dsss_pool_status (self->handle, receiver);
   PyObject *_o = PyStructSequence_New (AsyncDsssPoolObj_status_type);
   if (!_o)
@@ -1072,7 +1075,7 @@ static PyMethodDef AsyncDsssPoolObj_methods[] = {
     "Step every receiver on one block, running the controller at every\n"
     "group of code periods it completes.\n"
     "\n"
-    "Hands every whole group of ASYNC_DSSS_POOL_PERIODS_PER_JOIN code\n"
+    "Hands every whole group of DP_ASYNC_DSSS_POOL_PERIODS_PER_JOIN code\n"
     "periods it completes to the search and every receiver, one period a\n"
     "call (header steps 1 and 2), keeps each one's symbols for symbols(),\n"
     "and after each group releases the lost, resolves duplicates, releases\n"
@@ -1116,7 +1119,7 @@ static PyMethodDef AsyncDsssPoolObj_methods[] = {
     "dp_async_dsss_receiver_status() of that receiver, as of the last whole\n"
     "code period fed, after the controller's step on it: a receiver the\n"
     "controller released reads idle. A receiver past the pool returns a\n"
-    "zeroed record with `state` ASYNC_DSSS_POOL_NO_RECEIVER.\n"
+    "zeroed record with `state` DP_ASYNC_DSSS_POOL_NO_RECEIVER.\n"
     "\n"
     "Parameters\n"
     "----------\n"
@@ -1395,12 +1398,18 @@ static PyTypeObject AsyncDsssPoolObjType = {
   .tp_doc
   = "Create a pool of n_receivers receivers built alike.\n"
     "\n"
+    "Every parameter after n_receivers and before threads is\n"
+    "dp_async_dsss_receiver_create()'s, passed through to each receiver\n"
+    "unchanged; see it for each one's meaning, range and default. Each\n"
+    "receiver's search engine is then set to one thread.\n"
+    "\n"
     "Parameters\n"
     "----------\n"
     "code : NDArray[np.uint8]\n"
     "    Spreading code, 0/1 chips.\n"
     "n_receivers : int, default 3\n"
-    "    Receivers, 1 to ASYNC_DSSS_POOL_MAX_RECEIVERS; the most signals the\n"
+    "    Receivers, 1 to DP_ASYNC_DSSS_POOL_MAX_RECEIVERS; the most signals "
+    "the\n"
     "    pool holds at once (default 3).\n"
     "chip_rate : float, default 1000000.0\n"
     "    Chip rate, Hz.\n"
@@ -1501,11 +1510,9 @@ static PyTypeObject AsyncDsssPoolObjType = {
     "the\n"
     "    415.1-B-1 floor); a symbol of at least a code period; with refine, "
     "a\n"
-    "    fine hand-over whose estimate is within "
-    "ASYNC_DSSS_RX_FINE_MAX_POINTS:\n"
-    "    another sample_rate or a larger refine_max_error_db gives it fewer "
-    "sums\n"
-    "    a code period)``.\n"
+    "    fine hand-over whose estimate is within\n"
+    "    DP_ASYNC_DSSS_RX_FINE_MAX_POINTS: another sample_rate or a larger\n"
+    "    refine_max_error_db gives it fewer sums a code period)``.\n"
     "\n"
     "Examples\n"
     "--------\n"

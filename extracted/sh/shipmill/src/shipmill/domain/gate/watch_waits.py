@@ -10,6 +10,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from shipmill.domain.gate.gate_records import End, Hand, age
+from shipmill.domain.gate.walk_records import CURSOR_OVERLAP
 from shipmill.domain.gate.watch_facts import WatchRefused
 from shipmill.domain.gate.watch_host import NO_GITHUB_WORDS
 from shipmill.domain.gate.watch_row import WatchRow, made
@@ -39,9 +40,6 @@ def idle_ending(hand: Hand, idle_days: int) -> str:
     return f"session {hand.session} wrote nothing on it; {waits}"
 
 
-CURSOR_OVERLAP = dt.timedelta(minutes=5)  # shipmill's walk.CURSOR_OVERLAP: an update GitHub indexed late
-
-
 @dataclass(frozen=True)
 class Subject:
     """A handed subject as GitHub has it now (#2085): when it was last updated, and a pull
@@ -66,7 +64,7 @@ def ended_subjects(hands: Mapping[str, Hand]) -> list[int]:
 
 
 def unchanged(hand: Hand, subject: Subject | None) -> bool:
-    """#2085: nothing changed on a hand's subject since the hand, as shipmill's walk.idle reads
+    """#2085: nothing changed on a hand's subject since the hand, as `hands.idle` reads
     it (D-87): its updatedAt earlier than the hand's at less CURSOR_OVERLAP, and a pull
     request's head and check rollup the hand's. One GitHub didn't answer for reads changed"""
     if subject is None or subject.updated >= hand.at - CURSOR_OVERLAP:
@@ -105,9 +103,9 @@ def idle_rows(
 
 LOGIN_CREDENTIAL = "login"  # a gate with no token file: the host's Claude Code login
 PAUSE_KEYS = frozenset({"cause", "session", "at", "resets_at", "notified", "lifted"})
-HOST_KEYS = frozenset({"cause", "session", "at", "resets_at", "lifted", "bucket"})  # host_pause.KEYS
-GITHUB_WINDOW_HOURS = 1  # shipmill's host_pause.GITHUB_WINDOW
-DISK_FLOOR_GIB = 2  # shipmill's host_pause.DISK_FLOOR, in GiB
+HOST_KEYS = frozenset({"cause", "session", "at", "resets_at", "lifted", "bucket"})  # store.host_pause.KEYS
+GITHUB_WINDOW_HOURS = 1  # domain.gate.host_pause.GITHUB_WINDOW
+DISK_FLOOR_GIB = 2  # domain.gate.host_pause.DISK_FLOOR, in GiB
 
 
 @dataclass(frozen=True)
@@ -136,7 +134,7 @@ def pause_times(path: Path, data: Mapping[str, object], keys: tuple[str, ...]) -
 
 
 def credential_pause(path: Path, data: object) -> Pause:
-    """A credential's pause as shipmill's claude_pause.load_pause reads it, from its file's JSON;
+    """A credential's pause as store.credential_pauses.load_pause reads it, from its file's JSON;
     anything else the gate never writes is refused"""
     if not isinstance(data, dict) or not {"cause", "session", "at"} <= set(data) <= PAUSE_KEYS:
         raise WatchRefused(f"{path}: expected cause, session, at, and resets_at, notified, and lifted or not")
@@ -147,7 +145,7 @@ def credential_pause(path: Path, data: object) -> Pause:
 
 
 def host_pause(path: Path, data: object, cause: str) -> Pause:
-    """A host pause as shipmill's host_pause.load_host_pause reads it, from its file's JSON; anything
+    """A host pause as store.host_pause.load_host_pause reads it, from its file's JSON; anything
     else the gate never writes is refused"""
     if not isinstance(data, dict) or not {"cause", "session", "at"} <= set(data) <= HOST_KEYS:
         raise WatchRefused(f"{path}: expected cause, session, at, and resets_at and lifted or not")

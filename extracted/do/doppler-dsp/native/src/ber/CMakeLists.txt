@@ -6,7 +6,7 @@ if(NOT JM_MATH_LIBRARY)
   set(JM_MATH_LIBRARY "")
 endif()
 
-add_library(ber_core OBJECT ber_core.c ber_theory_ser.c ber_theory_ber.c ber_esn0_db_for_ser.c ber_evm_scatter_floor_db.c ber_evm_ideal_db.c ber_settle_syms.c ber_lock_symbol.c ber_evm_db.c ber_settle_from.c)
+add_library(ber_core OBJECT ber_core.c ber_theory_ser.c ber_theory_ber.c ber_esn0_db_for_ser.c ber_evm_scatter_floor_db.c ber_evm_ideal_db.c ber_settle_syms.c ber_lock_symbol.c ber_evm_db.c ber_settle_from.c ber_qfunc.c ber_loss_db.c ber_confidence.c ber_lock_window.c)
 target_include_directories(ber_core PUBLIC ${CMAKE_SOURCE_DIR}/native/inc)
 
 if(BUILD_PYTHON)
@@ -17,6 +17,7 @@ target_link_libraries(ber PRIVATE
     ber_meter_core
     frame_meter_core
     detection_core
+    snr_core
     Python3::NumPy)
 target_include_directories(ber PRIVATE ${CMAKE_SOURCE_DIR}/native/inc)
 set_target_properties(ber PROPERTIES

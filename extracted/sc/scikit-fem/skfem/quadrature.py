@@ -44,13 +44,11 @@ def get_quadrature(refdom_or_elem: Union[Type[Refdom], Type[Element], Element],
     elif refdom == RefWedge:
         X1, W1 = get_quadrature_line(norder)
         X2, W2 = get_quadrature_tri(norder)
-        A, B, C = np.meshgrid(X1, X2[:1], X2[1:])
-        Y = np.vstack((A.flatten(order="F"),
-                       B.flatten(order="F"),
-                       C.flatten(order="F")))
-        A, B, C = np.meshgrid(W1, W2, W2)
-        Z = A * B * C
-        W = Z.flatten(order="F")
+        X1 = np.asarray(X1).reshape(-1)
+        Y = np.vstack((np.tile(X2[0], len(W1)),
+                       np.tile(X2[1], len(W1)),
+                       np.repeat(X1, len(W2))))
+        W = np.outer(W1, W2).ravel()
         return Y, W
     elif refdom == RefQuad:
         X, W = get_quadrature_line(norder)
@@ -77,11 +75,42 @@ def get_quadrature(refdom_or_elem: Union[Type[Refdom], Type[Element], Element],
                                   "is not supported!".format(refdom))
 
 
+def _get_quadrature_collapsed(dim: int,
+                              norder: int) -> Tuple[np.ndarray, np.ndarray]:
+    """Return a quadrature rule for the reference triangle or tetrahedron
+    exact for polynomials of degree norder.
+
+    The Gauss-Legendre rule on the unit square or cube is transformed to the
+    simplex using the collapsed coordinates.
+
+    """
+    g, w = leggauss(norder // 2 + 2)
+    g, w = (g + 1.) / 2., w / 2.
+    U = np.array([a.flatten() for a in np.meshgrid(*(dim * [g]),
+                                                   indexing='ij')])
+    W = np.prod(np.array([a.flatten() for a in np.meshgrid(*(dim * [w]),
+                                                           indexing='ij')]),
+                axis=0)
+    if dim == 2:
+        u, v = U
+        return np.array([u * (1. - v), v]), W * (1. - v)
+    u, v, s = U
+    return (np.array([u * (1. - v) * (1. - s), v * (1. - s), s]),
+            W * (1. - v) * (1. - s) ** 2)
+
+
 def get_quadrature_tet(norder: int) -> Tuple[np.ndarray, np.ndarray]:
     """Return a nth order accurate quadrature rule for the reference
-    tetrahedron (0,0,0) (0,0,1) (0,1,0) (1,0,0)."""
+    tetrahedron (0,0,0) (0,0,1) (0,1,0) (1,0,0).
+
+    The tabulated rules are used up to the order 8 and the collapsed
+    Gauss-Legendre rules for the higher orders.
+
+    """
     if norder < 1:
         norder = 1
+    if norder > 8:
+        return _get_quadrature_collapsed(3, norder)
     try:
         return {
             1: (
@@ -235,79 +264,6 @@ def get_quadrature_tet(norder: int) -> Tuple[np.ndarray, np.ndarray]:
                 np.array(
                     [
                         [
-                            0.00000000000000000,
-                            0.50000000000000000,
-                            0.50000000000000000,
-                            0.50000000000000000,
-                            0.00000000000000000,
-                            0.00000000000000000,
-                            0.69841970432438660,
-                            0.10052676522520450,
-                            0.10052676522520450,
-                            0.10052676522520450,
-                            0.05688137952042340,
-                            0.31437287349319221,
-                            0.31437287349319221,
-                            0.31437287349319221
-                        ],
-                        [
-                            0.50000000000000000,
-                            0.00000000000000000,
-                            0.50000000000000000,
-                            0.00000000000000000,
-                            0.50000000000000000,
-                            0.00000000000000000,
-                            0.10052676522520450,
-                            0.10052676522520450,
-                            0.10052676522520450,
-                            0.69841970432438660,
-                            0.31437287349319221,
-                            0.31437287349319221,
-                            0.31437287349319221,
-                            0.05688137952042340
-                        ],
-                        [
-                            0.50000000000000000,
-                            0.50000000000000000,
-                            0.00000000000000000,
-                            0.00000000000000000,
-                            0.00000000000000000,
-                            0.50000000000000000,
-                            0.10052676522520450,
-                            0.10052676522520450,
-                            0.69841970432438660,
-                            0.10052676522520450,
-                            0.31437287349319221,
-                            0.31437287349319221,
-                            0.05688137952042340,
-                            0.31437287349319221
-                        ],
-                    ]
-                ),
-                np.array(
-                    [
-                            0.01904761904761900,
-                            0.01904761904761900,
-                            0.01904761904761900,
-                            0.01904761904761900,
-                            0.01904761904761900,
-                            0.01904761904761900,
-                            0.08858982474298070,
-                            0.08858982474298070,
-                            0.08858982474298070,
-                            0.08858982474298070,
-                            0.13283874668559070,
-                            0.13283874668559070,
-                            0.13283874668559070,
-                            0.13283874668559070
-                    ]
-                )
-                / 6.0,
-            ),
-            6: (
-                np.array(
-                    [
-                        [
                             0.25000000000000000,
                             0.00000000000000000,
                             0.33333333333333331,
@@ -381,7 +337,7 @@ def get_quadrature_tet(norder: int) -> Tuple[np.ndarray, np.ndarray]:
                 )
                 / 6.0,
             ),
-            7: (
+            6: (
                 np.array(
                     [
                         [
@@ -494,7 +450,7 @@ def get_quadrature_tet(norder: int) -> Tuple[np.ndarray, np.ndarray]:
                 )
                 / 6.0,
             ),
-            8: (
+            7: (
                 np.array(
                     [
                         [
@@ -635,7 +591,7 @@ def get_quadrature_tet(norder: int) -> Tuple[np.ndarray, np.ndarray]:
                 )
                 / 6.0,
             ),
-            9: (
+            8: (
                 np.array(
                     [
                         [
@@ -846,9 +802,16 @@ def get_quadrature_tet(norder: int) -> Tuple[np.ndarray, np.ndarray]:
 
 def get_quadrature_tri(norder: int) -> Tuple[np.ndarray, np.ndarray]:
     """Return a nth order accurate quadrature rule for the reference triangle
-    (0,0) (0,1) (1,0)."""
+    (0,0) (0,1) (1,0).
+
+    The tabulated rules are used up to the order 19 and the collapsed
+    Gauss-Legendre rules for the higher orders.
+
+    """
     if norder <= 1:
         norder = 2
+    if norder > 19:
+        return _get_quadrature_collapsed(2, norder)
     try:
         return {
             2: (

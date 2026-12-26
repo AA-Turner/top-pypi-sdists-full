@@ -16,7 +16,7 @@ from cayu._resource_store_surface import model_store_surface
 from cayu.storage import _postgres_base as postgres_base
 from cayu.storage import _postgres_support as pg_support
 from cayu.storage._phase_timing import PostgresTimingScope
-from cayu.storage._task_worker_stop_schema import TASK_WORKER_STOP_REVISION
+from cayu.storage._task_first_start_schema import TASK_FIRST_START_REVISION
 from cayu.tasks._series_store import (
     advance_series_async,
     advances_after,
@@ -36,6 +36,7 @@ from cayu.tasks.continuation_claims import (
     prepare_continuation_expectation,
     require_expected_continuation,
 )
+from cayu.tasks.deletion import require_deletion_access
 from cayu.tasks.series import TaskSeries, TaskSeriesReconciliation, TaskSeriesState
 from cayu.tasks.single_worker import SingleWorkerDeclaration
 from cayu.tasks.worker_stops import TaskWorkerStop
@@ -327,7 +328,7 @@ def _busy_concurrency_key_sql(prefix: Literal["", "busy."] = "") -> str:
     )
 
 
-_POSTGRES_TASK_MIN_REQUIRED_REVISION = TASK_WORKER_STOP_REVISION
+_POSTGRES_TASK_MIN_REQUIRED_REVISION = TASK_FIRST_START_REVISION
 _CONTINUATION_CANDIDATE_SAVEPOINT = "cayu_continuation_candidate"
 # Statuses whose unadmitted schedule the expiry sweep settles; the wakeup
 # observation must report exactly these.
@@ -346,7 +347,7 @@ _TASK_RETURNING_COLUMNS = (
     "task.created_at, task.updated_at, task.started_at, task.completed_at, task.invocation, "
     "task.retry_series, task.work_contract, task.schedule, task.graph_id, task.prerequisite_task_ids, "
     "task.restartable, task.restart_count, task.concurrency_key, task.max_restarts, "
-    "task.restart_history, task.claim_generation"
+    "task.restart_history, task.claim_generation, task.first_started_at"
 )
 
 
@@ -1327,7 +1328,7 @@ class PostgresTaskStore(PostgresVerifiedWorkMixin, postgres_base._PostgresStoreB
                     %s, %s, %s, %s, %s, %s, %s, %s,
                     %s, %s, %s, %s, %s, %s, %s, %s,
                     %s, %s, %s, %s, %s, %s, %s, %s,
-                    %s, %s, %s
+                    %s, %s, %s, %s
                 )
                 """,
                 pg_support.task_insert_values(task),
@@ -1543,7 +1544,7 @@ class PostgresTaskStore(PostgresVerifiedWorkMixin, postgres_base._PostgresStoreB
         await self._record_schedule_transition(cur, prior, current, operation_id=operation_id)
         finished = finished_occurrence(prior, current)
         if finished is not None:
-            state = await self._load_task_series_row(cur, finished[0], lock=True)
+            state = await self._load_task_series_row(cur, finished.series_id, lock=True)
             if state is not None:
                 next_task = (
                     None
@@ -1551,7 +1552,9 @@ class PostgresTaskStore(PostgresVerifiedWorkMixin, postgres_base._PostgresStoreB
                     else await self._load_task(cur, state.next_task_id)
                 )
                 if advances_after(state, current, next_task):
-                    await self._advance_task_series(cur, state, after=finished[1])
+                    await self._advance_task_series(
+                        cur, state, after=finished.at, ran_at=finished.ran_at
+                    )
 
     async def _load_task_series_row(
         self, cur: Any, series_id: str, *, lock: bool = False
@@ -1572,13 +1575,19 @@ class PostgresTaskStore(PostgresVerifiedWorkMixin, postgres_base._PostgresStoreB
         )
 
     async def _advance_task_series(
-        self, cur: Any, state: TaskSeriesState, *, after: datetime | None
+        self,
+        cur: Any,
+        state: TaskSeriesState,
+        *,
+        after: datetime | None,
+        ran_at: datetime | None = None,
     ) -> TaskSeriesState:
         state, created = await advance_series_async(
             state,
             after=after,
             now=await self._verified_evidence_now(cur),
             load=lambda task_id: self._load_task(cur, task_id),
+            ran_at=ran_at,
         )
         if created is not None:
             await self._insert_task_occurrence(cur, created)
@@ -1595,7 +1604,7 @@ class PostgresTaskStore(PostgresVerifiedWorkMixin, postgres_base._PostgresStoreB
                 %s, %s, %s, %s, %s, %s, %s, %s,
                 %s, %s, %s, %s, %s, %s, %s, %s,
                 %s, %s, %s, %s, %s, %s, %s, %s,
-                %s, %s, %s
+                %s, %s, %s, %s
             )
             ON CONFLICT (id) DO NOTHING
             """,
@@ -2572,10 +2581,7 @@ class PostgresTaskStore(PostgresVerifiedWorkMixin, postgres_base._PostgresStoreB
     ) -> None:
         """Delete a bounded, quiescent session task graph transactionally."""
         from cayu.storage._postgres_task_graphs import lock_task_graphs, require_deletion_ready
-        from cayu.storage._session_closure_sql import (
-            TASK_CLOSURE_DEPENDENCIES,
-            task_closure_deletion_steps,
-        )
+        from cayu.storage._task_deletion import delete_task_rows_postgres
 
         session_id = require_clean_nonblank(session_id, "session_id")
         await self._ensure_ready()
@@ -2624,47 +2630,24 @@ class PostgresTaskStore(PostgresVerifiedWorkMixin, postgres_base._PostgresStoreB
                     for row in rows
                 ):
                     raise ValueError("Task closure requires quiescent terminal tasks.")
-                await cur.execute(
-                    """
-                    SELECT DISTINCT kcu.table_name, kcu.column_name
-                    FROM information_schema.table_constraints AS tc
-                    JOIN information_schema.key_column_usage AS kcu
-                      ON tc.constraint_name = kcu.constraint_name
-                     AND tc.table_schema = kcu.table_schema
-                    JOIN information_schema.constraint_column_usage AS ccu
-                      ON tc.constraint_name = ccu.constraint_name
-                     AND tc.constraint_schema = ccu.constraint_schema
-                    WHERE tc.constraint_type = 'FOREIGN KEY'
-                      AND tc.table_schema = current_schema()
-                      AND ccu.table_name = 'cayu_tasks'
-                      AND ccu.column_name = 'id'
-                    """
-                )
-                discovered = {
-                    (table, column)
-                    for table, column in await cur.fetchall()
-                    if (table, column) in TASK_CLOSURE_DEPENDENCIES
-                }
-                for table, column, parent in task_closure_deletion_steps(discovered):
-                    if parent is None:
-                        statement = sql.SQL("DELETE FROM {} WHERE {} = ANY(%s)").format(
-                            sql.Identifier(table), sql.Identifier(column)
-                        )
-                    else:
-                        statement = sql.SQL(
-                            "DELETE FROM {} WHERE {} IN (SELECT {} FROM {} WHERE task_id = ANY(%s))"
-                        ).format(
-                            sql.Identifier(table),
-                            sql.Identifier(column),
-                            sql.Identifier(column),
-                            sql.Identifier(parent),
-                        )
-                    await cur.execute(statement, (list(task_ids),))
-                await cur.execute(
-                    "DELETE FROM cayu_tasks WHERE session_id = %s AND id = ANY(%s)",
-                    (session_id, list(task_ids)),
-                )
+                await delete_task_rows_postgres(cur, [row[0] for row in rows])
             await conn.commit()
+
+    async def delete_task(
+        self, task_id: str, *, allow_repeat: bool = False, check_only: bool = False
+    ) -> tuple[str, ...]:
+        from cayu.storage._task_deletion import delete_task_postgres
+
+        await require_deletion_access()
+        task_id = require_clean_nonblank(task_id, "task_id")
+        await self._ensure_ready()
+
+        async def operation(_conn: Any, cur: Any) -> tuple[str, ...]:
+            return await delete_task_postgres(
+                self, cur, task_id, allow_repeat=allow_repeat, check_only=check_only
+            )
+
+        return await self._run_task_series_mutation(operation)
 
     async def query_task_topology(
         self,
@@ -4472,7 +4455,7 @@ class PostgresTaskStore(PostgresVerifiedWorkMixin, postgres_base._PostgresStoreB
                                 %s, %s, %s, %s, %s, %s, %s, %s,
                                 %s, %s, %s, %s, %s, %s, %s, %s,
                                 %s, %s, %s, %s, %s, %s, %s, %s,
-                                %s, %s, %s
+                                %s, %s, %s, %s
                             )
                             """,
                             pg_support.task_insert_values(successor),
@@ -4727,7 +4710,7 @@ class PostgresTaskStore(PostgresVerifiedWorkMixin, postgres_base._PostgresStoreB
                                 %s, %s, %s, %s, %s, %s, %s, %s,
                                 %s, %s, %s, %s, %s, %s, %s, %s,
                                 %s, %s, %s, %s, %s, %s, %s, %s,
-                                %s, %s, %s
+                                %s, %s, %s, %s
                             )
                             """,
                             pg_support.task_insert_values(successor),
@@ -6013,7 +5996,7 @@ class PostgresTaskStore(PostgresVerifiedWorkMixin, postgres_base._PostgresStoreB
                     # Reads after waiting for attempt and event locks need fresh snapshots.
                     await cur.execute("SET TRANSACTION ISOLATION LEVEL READ COMMITTED")
                 task = await self._load_task_locked(cur, task_id)
-                available_at = event_now = event = None
+                available_at = event_now = event = first_started_at = None
                 fenced = False
                 if defer_seconds is not None:
                     fenced = await self._locked_local_execution_blocked(cur, task)
@@ -6057,6 +6040,8 @@ class PostgresTaskStore(PostgresVerifiedWorkMixin, postgres_base._PostgresStoreB
                         now=event_now,
                         event=event,
                     )
+                    # A plain release may undo a claim whose handler never ran.
+                    first_started_at = task.first_started_at or task.started_at
                 await cur.execute(
                     f"""
                     UPDATE cayu_tasks
@@ -6064,6 +6049,7 @@ class PostgresTaskStore(PostgresVerifiedWorkMixin, postgres_base._PostgresStoreB
                         worker_id = NULL,
                         lease_expires_at = NULL,
                         claim_generation = claim_generation + 1,
+                        first_started_at = COALESCE(%s, first_started_at),
                         started_at = NULL,
                         available_at = COALESCE(%s, available_at),
                         updated_at = %s
@@ -6076,6 +6062,7 @@ class PostgresTaskStore(PostgresVerifiedWorkMixin, postgres_base._PostgresStoreB
                     """,
                     (
                         str(TaskStatus.PENDING),
+                        first_started_at,
                         available_at,
                         now,
                         task_id,

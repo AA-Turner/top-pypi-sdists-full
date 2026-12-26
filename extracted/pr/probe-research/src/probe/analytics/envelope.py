@@ -27,6 +27,8 @@ _ARCH_NAMES = {"x86_64": "x64", "amd64": "x64", "aarch64": "arm64", "arm64": "ar
 #: The event property, and the key the sign-in records it under in the context's `identity` (alerting audit D1):
 #: the server's `GET /v1/me` says the signed-in team is one of Probe's own test teams.
 TEST_TEAM_KEY = "test_team"
+#: The event property, and the key a pinned computer identity carries it under (`TelemetryContext.pin_machine`).
+INTERNAL_KEY = "internal"
 
 #: The install stamp once read, keyed by the reader that answered it (`foundation.install_stamp`).
 _install_read: tuple[object, dict[str, object]] | None = None

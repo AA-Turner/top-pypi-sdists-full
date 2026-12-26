@@ -9,7 +9,6 @@ from __future__ import annotations
 
 import bisect
 import functools
-import io
 import itertools
 import json
 import re
@@ -196,16 +195,28 @@ def scrub_string(value: str, *, _depth: int = 0) -> str:
 def _scrub_string(value: str, *, _depth: int = 0) -> str:
     """`scrub_string` without the cache."""
     from probe.foundation.transcripts.credential_scan.nested import ScrubLoop
+    from probe.sdk.escaped_secrets import hide_in_strings, merge_hidden
 
-    loop = ScrubLoop(can_skip=_ENCODED_ESCAPE.search(value) is None)
-    clean = loop.run(_scrub_steps(loop, value, depth=_depth, is_whole=_depth > 0))
-    return _hide_escaped(value, clean)
+    def scrub(text: str, *, is_nested: bool = False) -> str:
+        loop = ScrubLoop(can_skip=_ENCODED_ESCAPE.search(text) is None)
+        steps = _scrub_steps(loop, text, depth=_depth, is_whole=_depth > 0, is_nested=is_nested)
+        return _hide_escaped(text, loop.run(steps))
+
+    shown = hide_in_strings(value)
+    clean = scrub(shown)
+    if shown != value and _ENCODED_ESCAPE.search(value):
+        return merge_hidden(value, clean, scrub(value, is_nested=True))
+    return clean
 
 
-def _scrub_steps(loop: ScrubLoop, value: str, *, depth: int = 0, is_whole: bool = False) -> ScrubSteps:
-    """`scrub_string`, step by step. `is_whole`: an encoded credential hides the text, never its lines alone."""
+def _scrub_steps(
+    loop: ScrubLoop, value: str, *, depth: int = 0, is_whole: bool = False, is_nested: bool = False
+) -> ScrubSteps:
+    """`scrub_string`, step by step. `is_whole`: an encoded credential hides the text, never its lines alone.
+    `is_nested`: its strings were read already, in the whole text."""
     from probe.foundation.transcripts.credential_scan.decoding import decode_layer
     from probe.foundation.transcripts.credential_scan.nested import ScrubLoop
+    from probe.sdk.escaped_secrets import hide_encoded_lines, hide_in_strings
 
     # Inspect the original credential before ordinary scrubbing can remove
     # its prefix and leave a NUL-separated suffix behind. The inspection view
@@ -218,15 +229,16 @@ def _scrub_steps(loop: ScrubLoop, value: str, *, depth: int = 0, is_whole: bool 
     if _ENCODED_ESCAPE.search(value):
         if depth >= 4:
             raise ValueError("encoded content exceeds scrubber nesting limit")
-        decoded = decode_layer(value)
+        view = decode_layer(value)
+        decoded = view if is_nested else hide_in_strings(view)
         already_read = loop.read
         clean = yield _scrub_steps(loop, decoded, depth=depth + 1, is_whole=True)
-        if clean != decoded:
+        if clean != view:
             # A changed decoded view proves the text holds a credential. Benign encoded text goes on.
             if is_whole:
                 return "<redacted>"
             limit = 3 * len(value) + 2 * (loop.read - already_read)
-            return _hide_encoded_lines(value, decoded, clean, functools.partial(
+            return hide_encoded_lines(value, view, clean, functools.partial(
                 ScrubLoop, free_levels=0, limit=limit, unchanged=loop.unchanged))
 
     # Parse embedded serialized objects so key context survives JSON escaping.
@@ -240,7 +252,7 @@ def _scrub_steps(loop: ScrubLoop, value: str, *, depth: int = 0, is_whole: bool 
             if clean != decoded:
                 return json.dumps(clean, ensure_ascii=False)
             return value  # Every semantic leaf was inspected; retain formatting.
-    clean = yield from _scrub_prose(loop, value, functools.partial(_scrub_steps, loop, is_whole=is_whole))
+    clean = yield from _scrub_prose(loop, value, functools.partial(_scrub_steps, loop, is_whole=is_whole, is_nested=True))
     if is_whole and clean == value:
         loop.remember_unchanged(value)
     return clean
@@ -248,7 +260,9 @@ def _scrub_steps(loop: ScrubLoop, value: str, *, depth: int = 0, is_whole: bool 
 
 def _scrub_addresses(value: str, *, is_typed: bool = False) -> str:
     """The first passes: the credentials in addresses and `Authorization` headers."""
-    value = _EMBEDDED_URL.sub(lambda m: _scrub_url(m.group(0), is_typed=is_typed), value)
+    from probe.sdk.escaped_secrets import scrub_embedded_url
+
+    value = _EMBEDDED_URL.sub(lambda m: scrub_embedded_url(m.group(0), is_typed=is_typed), value)
     return _AUTH_VALUE.sub(lambda m: m.group(1) + "<redacted>", value)
 
 
@@ -262,7 +276,8 @@ def _scrub_prose(
     from probe.foundation.transcripts.credential_scan.nested import find_nested_start
 
     scrubbed = _scrub_addresses(value)
-    scrubbed, _ = _replaced(scrubbed, scan(scrubbed, _decode=should_decode, should_read_markdown=False))
+    scrubbed, _ = _replaced(scrubbed, scan(
+        scrubbed, _decode=should_decode, should_read_markdown=False, should_read_escaped=False))
     out: list[str] = []
     cursor = at = 0
     # `search`, not `finditer`: a waiting iterator keeps ~200 bytes per character it matched, at every link.
@@ -270,6 +285,9 @@ def _scrub_prose(
         is_sensitive = is_sensitive_key(name["key"])
         if is_sensitive and (count := read_pair_count(name)):
             at = name.end() + count  # before its value is read: that can be the rest of the line
+            continue
+        if is_sensitive and (hidden_end := _find_marker_end(scrubbed, name.end())):
+            at = hidden_end  # as above: what follows is read here, not in a call for each marker
             continue
         # A name that is no secret's needs only where its value ends, not its key read again.
         match = _KEYED_VALUE.match(scrubbed, name.start()) if is_sensitive else _VALUE.match(scrubbed, name.end())
@@ -313,6 +331,7 @@ def _hide_escaped(value: str, clean: str) -> str:
         hide_rests,
     )
     from probe.foundation.transcripts.credential_scan.values import is_token_shaped
+    from probe.sdk.escaped_secrets import read_lines
 
     is_typed, is_encoded = (escape.search(value) is not None for escape in (_MARKDOWN_ESCAPE, _ENCODED_ESCAPE))
     if clean == "<redacted>" or not (is_typed or is_encoded) or _is_json(value):
@@ -336,10 +355,10 @@ def _hide_escaped(value: str, clean: str) -> str:
             text = text.replace(before + found, f"{before}<redacted:{key.rule}>")
     if is_encoded and _MARKDOWN_ESCAPE.search(decoded := decode_layer(text)):
         typed = _hide_typed(decoded)
-        if typed != decoded:  # as in `_hide_encoded_lines`: such a key costs its line
+        if typed != decoded:  # as in `hide_encoded_lines`: such a key costs its line
             if not text.count("\n") == decoded.count("\n") == typed.count("\n"):
                 return "<redacted>"
-            lines = zip(_read_lines(text), _read_lines(decoded), _read_lines(typed), strict=True)
+            lines = zip(read_lines(text), read_lines(decoded), read_lines(typed), strict=True)
             text = "".join(line if before == after else "<redacted>" + "\n" * line.endswith("\n")
                            for line, before, after in lines)
     return text + clean[_ESCAPED_LIMIT:]
@@ -410,6 +429,8 @@ def _find_escaped_values(text: str, names: Iterable[re.Match[str]]) -> Iterator[
 
     cursor = 0
     for key in names:
+        if key["q"] and (key.start() < cursor or not _ESCAPED_NAME.match(text, key.start())):
+            key = _ESCAPED_KEY.match(text, key.start("key")) or key  # the quote before it was the last value's
         start = key.start()
         if start < cursor or not is_sensitive_key(key["key"]):
             continue
@@ -417,6 +438,9 @@ def _find_escaped_values(text: str, names: Iterable[re.Match[str]]) -> Iterator[
         if is_name_new or _plain_word_key(key["key"]):
             name = _ESCAPED_NAME.match(text, start)
             if name is not None and read_pair_count(name):
+                continue
+            if name is not None and (hidden_end := _find_marker_end(text, name.end())):
+                cursor = hidden_end
                 continue
             reach = len(text) if is_name_new else start + _PLAIN_WORD_REACH
             pair = _ESCAPED_KEYED_VALUE.match(text, start, reach)
@@ -442,75 +466,6 @@ def _find_hidden_end(text: str, start: int, end: int) -> int:
         if is_sensitive_key(key["key"]) and (pair := _ESCAPED_KEYED_VALUE.match(text, key.start())):
             end = max(end, pair.end())
     return end
-
-
-#: A text up to this long is read by its lines even when it is mostly escapes: that costs milliseconds.
-_FREE_ESCAPED_CHARS = 10_000
-
-
-def _hide_encoded_lines(value: str, decoded: str, clean: str, make_loop: Callable[[], ScrubLoop]) -> str:
-    """`value`, whose escape view `decoded` scrubs to `clean`, with its credentials hidden.
-
-    One readable as written costs its line what it costs in a text with no escapes; one that shows
-    only once decoded costs its line, and one that spans lines the whole text. So every line kept is
-    one each decoded scan kept too. A changed line with an escape goes whole: the cut may have left a
-    piece. No pass adds a newline, so equal counts mean the lines pair up. `make_loop` bounds each
-    further reading: a text whose escapes break up a long chain costs far more as written than decoded.
-    """
-    from probe.foundation.transcripts.credential_scan.decoding import _ENCODED_CHAR, decode_all, decode_layer
-
-    if "\n" not in value or _is_json(value):
-        return "<redacted>"
-    if len(value) > max(_FREE_ESCAPED_CHARS, 1.5 * len(decoded)):
-        return "<redacted>"  # long and mostly escapes: reading it as written costs several times the decoded read
-    count = value.count("\n")
-    if decoded.count("\n") != count:
-        return "<redacted>"
-    loops = [make_loop(), make_loop()]
-    views = [(decoded, clean)]
-    try:
-        written = loops[0].run(_scrub_as_written(loops[0], value))
-        if clean == "<redacted>":  # an escape in an escape hid it whole: read both levels by their lines
-            if _ENCODED_ESCAPE.search(decode_layer(decoded)):
-                return "<redacted>"  # encoded three times or more: each level costs one more reading
-            loops.append(make_loop())
-            views = [(decoded, loops[2].run(_scrub_as_written(loops[2], decoded)))]
-        # The key-name passes never decode `\\xNN`, so `clean` can miss `password\\x3d...`.
-        fully_decoded = decode_all(decoded)
-        if fully_decoded != decoded:
-            views.append((fully_decoded, loops[1].run(_scrub_steps(loops[1], fully_decoded, is_whole=True))))
-    except ValueError:  # nested too deep, or a lone surrogate in a link only this view holds
-        return "<redacted>"
-    if any(loop.is_cut for loop in loops) or any(
-        text.count("\n") != count for text in (written, *itertools.chain(*views))
-    ):
-        return "<redacted>"
-    kept = io.StringIO()
-    pairs = (zip(_read_lines(view), _read_lines(scrubbed), strict=True) for view, scrubbed in views)
-    for line, scrubbed, *seen in zip(_read_lines(value), _read_lines(written), *pairs, strict=True):
-        has_escape = _ENCODED_CHAR.search(line) is not None
-        is_hidden = has_escape and scrubbed != line
-        for before, after in seen:
-            is_hidden = is_hidden or (before != after and (has_escape or scrubbed != after))
-        kept.write("<redacted>" + "\n" * line.endswith("\n") if is_hidden else scrubbed)
-    return kept.getvalue()
-
-
-def _scrub_as_written(loop: ScrubLoop, value: str) -> ScrubSteps:
-    """The regex passes with nothing decoded, nested values included."""
-    clean = yield from _scrub_prose(loop, value, functools.partial(_scrub_as_written, loop), should_decode=False)
-    if clean == value:
-        loop.remember_unchanged(value)
-    return clean
-
-
-def _read_lines(text: str) -> Iterator[str]:
-    """Each line with its newline, one at a time: a list of them takes 20 times the text's memory."""
-    start = 0
-    while (end := text.find("\n", start) + 1):
-        yield text[start:end]
-        start = end
-    yield text[start:]
 
 
 def _is_json(value: str) -> bool:
@@ -656,8 +611,10 @@ def scrub_changes(
     """
     from probe.foundation.transcripts.credential_scan.credential_scan import _ACCEL_MIN_CHARS, scan
     from probe.foundation.transcripts.credential_scan.decoding import _ESCAPE_REACH, _snap, decode_layer
+    from probe.foundation.transcripts.credential_scan.escaped import find_escaped
     from probe.foundation.transcripts.credential_scan.quick import _merge
     from probe.foundation.transcripts.credential_scan.windows import _matches, find_neighbourhoods
+    from probe.sdk.escaped_secrets import WORDS_IN_STRINGS, read_level_values, scrub_embedded_url
 
     if accel is None or len(value) < _ACCEL_MIN_CHARS:
         return scrub_string(value, _depth=_depth) != value
@@ -690,8 +647,10 @@ def scrub_changes(
             pass
         else:
             return _json_changes(document, accel, scanned=_scanned)
+    if next(find_escaped(value, read_level_values, more_words=WORDS_IN_STRINGS), None) is not None:
+        return True
     for match in _matches(_EMBEDDED_URL, value, windows):
-        if _scrub_url(match.group(0)) != match.group(0):
+        if scrub_embedded_url(match.group(0)) != match.group(0):
             return True
     if next(_matches(_AUTH_VALUE, value, windows), None) is not None:
         return True
@@ -875,7 +834,7 @@ _ESCAPED_TOKEN_PREFIXED = re.compile(
 _ENCODED_ESCAPE = re.compile(r"%[0-9a-fA-F]{2}|\\u[0-9a-fA-F]{4}")
 _AUTH_VALUE = re.compile(
     r"(?i)(\bauthorization[\"']?\s*[:=]\s*[\"']?(?:Bearer|Basic)\s+)"
-    r"([^\s\"'<>;,]+)"
+    r"((?:[^\s\"'<>;,\\]|\\+(?![\\\"'nrt]))+)"
 )
 _ENV_NAME = r"(?:'[A-Za-z_][A-Za-z0-9_]*'|\"[A-Za-z_][A-Za-z0-9_]*\")"
 _ENV_LOOKUP = re.compile(
@@ -891,7 +850,8 @@ _VALUE = re.compile(_VALUE_TEXT)
 _SEPARATED_VALUE = r"(?P=q)\s*[:=]\s*" + _VALUE_TEXT
 #: Its start alone, before the value is read; `value` is empty.
 _VALUE_START = r"(?P=q)\s*[:=]\s*(?P<value>)(?=[^\s,&;)}\]])"
-_KEY = r"(?<![A-Za-z0-9_.-])(?P<q>['\"]?)(?P<key>[A-Za-z_][A-Za-z0-9_.-]*)"
+#: The name of a pair. Never the `redacted` of a marker: `<redacted:jwt>|cookie:` took the next name for its value.
+_KEY = r"(?<![A-Za-z0-9_.-])(?!redacted:[a-z0-9-]+>)(?P<q>['\"]?)(?P<key>[A-Za-z_][A-Za-z0-9_.-]*)"
 _KEYED_VALUE = re.compile(_KEY + _SEPARATED_VALUE)
 _KEYED_NAME = re.compile(_KEY + _VALUE_START)
 #: The same for a key that may hold Markdown escapes (`api\\_key`).
@@ -906,6 +866,9 @@ _ESCAPED_NAME = re.compile(_ESCAPED_KEY.pattern + _VALUE_START)
 #: A marker that a name directly follows (`<redacted:jwt>|key=`): it took the name for its own value.
 _AFTER_MARKER = re.compile(r"<redacted[:a-z0-9-]*>[^\w\s\\]{0,8}\Z")
 _MARKER_REACH = 64
+#: A value already hidden, with the quotes of the JSON string it is in.
+_HIDDEN_IN_STRING = re.compile(r"(?P<open>\\+[\"'])?<redacted[:a-z0-9-]*>(?P<close>\\+[\"'])?")
+_CLOSING_QUOTE = re.compile(r"(?<!\\)\\+[\"']\Z")
 #: How long a value under a plain word (`token: a\\_b`) is read again: the name after it reads the rest once more.
 _PLAIN_WORD_REACH = 1_024
 #: A value typed in angle brackets: a key, or the `<YOUR_KEY>` of an example.
@@ -958,6 +921,32 @@ def _credential_shaped(value: str) -> bool:
     return classes >= 2 or shannon_entropy(value) >= _PLAIN_WORD_ENTROPY_MIN
 
 
+def _is_secret_value(key: str, value: str, *, is_quoted: bool, is_readable: bool = True) -> bool:
+    """Whether the sensitive `key` has a live secret for its `value` (without its quotes). `is_readable`: no Markdown
+    escape is left in it."""
+    if is_readable and _indirect_value(value, allow_lookup=not is_quoted):
+        return False
+    # An ordinary English word before `=` is a credential slot only when the
+    # VALUE is also key-shaped -- the same test `default_scrub` applies to a
+    # dictionary key. URL query parameters keep the name-only rule, because
+    # there the name is machine syntax rather than a word in a sentence.
+    return not _plain_word_key(key) or (is_readable and _credential_shaped(value))
+
+
+def _find_marker_end(text: str, start: int) -> int | None:
+    """Where the marker in its own quotes (`\\"<redacted>\\"`) that starts at `start` ends; None for anything else."""
+    hidden = _HIDDEN_IN_STRING.match(text, start)
+    return hidden.end() if hidden and hidden["open"] and hidden["close"] else None
+
+
+def get_hidden_length(value: str) -> int | None:
+    """Where a value already hidden ends, at the closing `\\"` of its string; None for one that still shows something."""
+    end = _find_marker_end(value, 0)
+    if end is None and _HIDDEN_IN_STRING.fullmatch(value):
+        return len(value)
+    return end
+
+
 def _keyed(match: re.Match[str], *, is_typed: bool = False) -> str:
     """The pair with its value hidden, if that is one to hide. `is_typed`: read it through its Markdown escapes."""
     if not is_sensitive_key(match.group("key")):
@@ -971,19 +960,18 @@ def _keyed(match: re.Match[str], *, is_typed: bool = False) -> str:
         rest = match.start("value") + count
         return match.string[match.start():rest] + scrub_string(match.string[rest:match.end()])
     value = match.group("value")
+    if (end := get_hidden_length(value)) is not None:
+        rest = match.start("value") + end
+        return match.string[match.start():rest] + scrub_string(match.string[rest:match.end()])
     quoted = value[:1] in ("'", '"')
     if len(value) >= 2 and value[0] in ("'", '"') and value[-1] == value[0]:
         value = value[1:-1]
     is_readable = is_typed or _MARKDOWN_ESCAPE.search(value) is None
-    if is_readable and _indirect_value(value, allow_lookup=not quoted):
+    if not _is_secret_value(match.group("key"), value, is_quoted=quoted, is_readable=is_readable):
         return match.group(0)
-    # An ordinary English word before `=` is a credential slot only when the
-    # VALUE is also key-shaped -- the same test `default_scrub` applies to a
-    # dictionary key. URL query parameters keep the name-only rule, because
-    # there the name is machine syntax rather than a word in a sentence.
-    if _plain_word_key(match.group("key")) and not (is_readable and _credential_shaped(value)):
-        return match.group(0)
-    return f"{match.group('q')}{match.group('key')}{match.group('q')}=<redacted>"
+    # A bare value never opened the `\\"` it ends with: that closes the JSON string it is in.
+    closing = None if quoted or value[:1] == "\\" else _CLOSING_QUOTE.search(value)
+    return f"{match.group('q')}{match.group('key')}{match.group('q')}=<redacted>{closing[0] if closing else ''}"
 
 
 def scrub_text(value: str, *, max_chars: int | None = None) -> str:
@@ -991,7 +979,8 @@ def scrub_text(value: str, *, max_chars: int | None = None) -> str:
     if not isinstance(value, str):
         value = str(value)
     scrubbed = scrub_string(value)
-    scrubbed = _HOME_PATH.sub("<path>", scrubbed)
+    # The backslashes a path ends with belong to the quote of the JSON string it is in.
+    scrubbed = _HOME_PATH.sub(lambda path: "<path>" + path[0][len(path[0].rstrip("\\")):], scrubbed)
     if max_chars is not None and len(scrubbed) > max_chars:
         scrubbed = scrubbed[:max_chars] + f"...<+{len(scrubbed) - max_chars} chars>"
     return scrubbed

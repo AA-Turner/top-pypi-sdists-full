@@ -14,6 +14,7 @@ import socket
 import stat
 import time
 from pathlib import Path
+from typing import Iterator
 
 from ...foundation.safe_warn import safe_warn
 
@@ -108,24 +109,54 @@ FOLDER_MAX_SECONDS = 2.0
 
 
 def folder_size(root: str) -> tuple[int, int, bool]:
-    """``(bytes, files, complete)`` under ``root``: regular files only, symlinks not
-    followed, unreadable entries skipped; ``lstat`` only. Stops after
-    :data:`FOLDER_MAX_ENTRIES` entries or :data:`FOLDER_MAX_SECONDS` with ``complete=False``."""
-    total = count = seen = 0
+    """``(bytes, files, complete)`` under ``root``, within :func:`_walk`'s limits."""
+    total = count = 0
+    for info in _walk(root):
+        if info is None:
+            return total, count, False
+        if stat.S_ISREG(info.st_mode):
+            total += info.st_size
+            count += 1
+    return total, count, True
+
+
+def get_newest_times(root: str | os.PathLike) -> tuple[float | None, float | None, bool]:
+    """``(newest file mtime, newest folder mtime, complete)`` of ``root`` and what is under it, within :func:`_walk`'s
+    limits; None: there is none."""
+    files: float | None = None
+    folders: float | None = None
+    for info in _walk(root):
+        if info is None:
+            return files, folders, False
+        if stat.S_ISREG(info.st_mode):
+            files = info.st_mtime if files is None else max(files, info.st_mtime)
+        else:
+            folders = info.st_mtime if folders is None else max(folders, info.st_mtime)
+    return files, folders, True
+
+
+def _walk(root: str | os.PathLike) -> Iterator[os.stat_result | None]:
+    """``root``, and each folder and regular file under it: symlinks not followed, unreadable entries skipped. A last
+    None says it stopped early, after :data:`FOLDER_MAX_ENTRIES` entries or :data:`FOLDER_MAX_SECONDS`."""
+    seen = 0
     deadline = time.monotonic() + FOLDER_MAX_SECONDS
     for dirpath, dirnames, filenames in os.walk(root, onerror=lambda _e: None):
+        try:
+            yield os.stat(dirpath)  # `root` itself may be a link to a folder; no other `dirpath` is one
+        except OSError:
+            pass
         seen += len(dirnames)
         if seen > FOLDER_MAX_ENTRIES or time.monotonic() > deadline:
-            return total, count, False
+            yield None
+            return
         for filename in filenames:
             seen += 1
             if seen > FOLDER_MAX_ENTRIES or time.monotonic() > deadline:
-                return total, count, False
+                yield None
+                return
             try:
                 info = os.lstat(os.path.join(dirpath, filename))
             except OSError:
                 continue
             if stat.S_ISREG(info.st_mode):
-                total += info.st_size
-                count += 1
-    return total, count, True
+                yield info

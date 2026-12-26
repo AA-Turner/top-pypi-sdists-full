@@ -50,9 +50,7 @@ MIRRORED = {
 
 def _rust_keys(filename: str, const: str) -> set:
     source = (SRC / filename).read_text()
-    match = re.search(
-        rf"const {const}: \[&str; \d+\] = \[(.*?)\];", source, re.DOTALL
-    )
+    match = re.search(rf"const {const}: \[&str; \d+\] = \[(.*?)\];", source, re.DOTALL)
     assert match, f"{const} not found in {filename}"
     return set(re.findall(r'"([^"]+)"', match.group(1)))
 
@@ -63,12 +61,8 @@ def test_typed_dict_matches_the_rust_keys(name):
     assert set(getattr(_types, name).__annotations__) == _rust_keys(filename, const)
 
 
-def test_outline_groups_match_their_inline_keys():
-    """These keys are an inline array in ``group_parts``, not a named const."""
-    source = (SRC / "outline.rs").read_text()
-    match = re.search(r'if !\[(.*?)\]\.contains', source, re.DOTALL)
-    assert match, "the group key list moved"
-    keys = set(re.findall(r'"([^"]+)"', match.group(1)))
+def test_outline_groups_match_their_keys():
+    keys = _rust_keys("outline.rs", "GROUP_KEYS")
 
     assert set(_types.OutlineRowGroup.__annotations__) == keys
     assert set(_types.OutlineColumnGroup.__annotations__) == keys
@@ -93,3 +87,19 @@ def test_chartsheet_is_a_chart_without_placement_or_size_plus_its_own_keys():
     chart = _rust_keys("charts.rs", "KEYS") - {"row", "col", "width", "height"}
     own = _rust_keys("charts.rs", "CHARTSHEET_KEYS")
     assert set(_types.Chartsheet.__annotations__) == chart | own
+
+
+def test_chart_and_chartsheet_share_the_chart_keys():
+    placement = {"row", "col", "width", "height"}
+    base = set(_types.ChartBase.__annotations__)
+    assert base == _rust_keys("charts.rs", "KEYS") - placement
+    assert set(_types.Chart.__annotations__) == base | placement
+    assert not _types.ChartBase.__required_keys__
+
+
+def test_fastexcel_chartsheet_takes_the_chart_without_placement():
+    import typing
+
+    from rustpy_xlsxwriter import FastExcel
+
+    assert typing.get_type_hints(FastExcel.chartsheet)["chart"] is _types.ChartBase

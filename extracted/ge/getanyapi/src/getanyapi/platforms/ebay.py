@@ -246,8 +246,6 @@ class EbaySoldListingsInput(TypedDict, total=False):
     """Item condition filter (e.g. used). Default: any."""
     endDate: NotRequired[str]
     """Only return listings sold on or before this date, inclusive, in YYYY-MM-DD format (e.g. 2026-09-15). This bound is applied to each page after it is fetched, so a page can hold fewer than limit listings, or none, while hasMore is still true: keep requesting the next page until hasMore is false."""
-    freeShipping: NotRequired[bool]
-    """Not supported by the current sources: only false (no filter) is accepted; true is refused without charge."""
     ignoreSources: NotRequired[list[str]]
     """Optional. Source ids to skip for this request, taken from this endpoint's `lanes[].source.id`. The cheapest remaining source serves. You are charged for the source that serves, plus any source tried before it that charged for its attempt, and never more than the most this endpoint can cost with the remaining sources. An id that does not serve this endpoint, or that is also in `source`, is rejected as invalid input with no charge; skipping every source is rejected the same way."""
     limit: NotRequired[int]
@@ -266,8 +264,6 @@ class EbaySoldListingsInput(TypedDict, total=False):
     """Optional; omit it and routing is unchanged, with the cheapest source serving. Choose `best_value` to prefer the source with the lowest price per quality-weighted benchmark score, or `best_quality` to prefer the source with the highest published benchmark score, which may choose a dearer source even for a small score difference. This can raise your price: when a dearer source scores better, you are quoted and charged its price. Sources without a current benchmark are tried last, and the request is never refused for lacking one. Cannot be combined with `preferLatencyUnderMs`. Has no effect on an API without a benchmark, and on a paginated walk applies to the first page only: later pages stay with the source that page chose, at the price it was quoted."""
     query: Required[str]
     """Search keyword for sold items (e.g. iphone 13 pro)."""
-    returnsAccepted: NotRequired[bool]
-    """Not supported by the current sources: only false (no filter) is accepted; true is refused without charge."""
     seller: NotRequired[str]
     """Only this eBay seller's sold listings (eBay username)."""
     site: NotRequired[Literal["ebay.com"]]

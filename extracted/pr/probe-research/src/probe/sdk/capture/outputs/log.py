@@ -348,6 +348,8 @@ class LogTeeMixin:
         # text: a credential printed beside one stray binary byte would
         # otherwise ship byte-for-byte.
         text = raw.decode("utf-8", errors="replace")
+        # What tells this log from one another process of the attempt stored under the same name (`recovery._is_log_stored`).
+        self._rewrite_record(log_total_bytes=meta.get("total_bytes"))
         if get_keep_reason(self.run_id) is not None:
             return self._queue_generated(self.log_name, text.encode("utf-8"), meta=meta, tag=tag)
         data, result = redact_log_text(text)

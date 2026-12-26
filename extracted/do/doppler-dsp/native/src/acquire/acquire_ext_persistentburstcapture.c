@@ -444,16 +444,16 @@ PersistentBurstCaptureObj_detections_get_dtype (void)
   PyList_SET_ITEM (formats, 3, (PyObject *)PyArray_DescrFromType (NPY_DOUBLE));
   PyList_SET_ITEM (formats, 4, (PyObject *)PyArray_DescrFromType (NPY_DOUBLE));
   offsets = Py_BuildValue (
-      "[nnnnn]", (Py_ssize_t)offsetof (burst_capture_detection_t, epoch),
-      (Py_ssize_t)offsetof (burst_capture_detection_t, doppler_hz),
-      (Py_ssize_t)offsetof (burst_capture_detection_t, cn0_dbhz),
-      (Py_ssize_t)offsetof (burst_capture_detection_t, test_stat),
-      (Py_ssize_t)offsetof (burst_capture_detection_t, peak_mag));
+      "[nnnnn]", (Py_ssize_t)offsetof (dp_burst_capture_detection_t, epoch),
+      (Py_ssize_t)offsetof (dp_burst_capture_detection_t, doppler_hz),
+      (Py_ssize_t)offsetof (dp_burst_capture_detection_t, cn0_dbhz),
+      (Py_ssize_t)offsetof (dp_burst_capture_detection_t, test_stat),
+      (Py_ssize_t)offsetof (dp_burst_capture_detection_t, peak_mag));
   if (!offsets)
     goto done;
   spec = Py_BuildValue ("{s:O,s:O,s:O,s:n}", "names", names, "formats",
                         formats, "offsets", offsets, "itemsize",
-                        (Py_ssize_t)sizeof (burst_capture_detection_t));
+                        (Py_ssize_t)sizeof (dp_burst_capture_detection_t));
   if (!spec)
     goto done;
   if (!PyArray_DescrConverter (spec, &out))
@@ -545,7 +545,7 @@ PersistentBurstCaptureObj_detections (PersistentBurstCaptureObject *self,
         }
       size_t n_out = dp_burst_capture_detections (
           self->handle, (size_t)n,
-          (burst_capture_detection_t *)PyArray_DATA (out_arr), _cap);
+          (dp_burst_capture_detection_t *)PyArray_DATA (out_arr), _cap);
       if ((size_t)(n_out) > (size_t)(_cap))
         {
           Py_DECREF (out_arr);
@@ -609,8 +609,8 @@ PersistentBurstCaptureObj_detections (PersistentBurstCaptureObject *self,
     {
       return NULL;
     }
-  burst_capture_detection_t *_d0
-      = (burst_capture_detection_t *)PyArray_DATA ((PyArrayObject *)arr0);
+  dp_burst_capture_detection_t *_d0
+      = (dp_burst_capture_detection_t *)PyArray_DATA ((PyArrayObject *)arr0);
   if (!self->handle)
     {
       Py_DECREF (arr0);
@@ -696,16 +696,17 @@ PersistentBurstCaptureObj_events_get_dtype (void)
   PyList_SET_ITEM (formats, 3, (PyObject *)PyArray_DescrFromType (NPY_DOUBLE));
   PyList_SET_ITEM (formats, 4, (PyObject *)PyArray_DescrFromType (NPY_DOUBLE));
   offsets = Py_BuildValue (
-      "[nnnnn]", (Py_ssize_t)offsetof (burst_capture_event_t, preamble_start),
-      (Py_ssize_t)offsetof (burst_capture_event_t, doppler_hz_est),
-      (Py_ssize_t)offsetof (burst_capture_event_t, doppler_res_hz),
-      (Py_ssize_t)offsetof (burst_capture_event_t, cn0_dbhz_est),
-      (Py_ssize_t)offsetof (burst_capture_event_t, doppler_rate_hz_s));
+      "[nnnnn]",
+      (Py_ssize_t)offsetof (dp_burst_capture_event_t, preamble_start),
+      (Py_ssize_t)offsetof (dp_burst_capture_event_t, doppler_hz_est),
+      (Py_ssize_t)offsetof (dp_burst_capture_event_t, doppler_res_hz),
+      (Py_ssize_t)offsetof (dp_burst_capture_event_t, cn0_dbhz_est),
+      (Py_ssize_t)offsetof (dp_burst_capture_event_t, doppler_rate_hz_s));
   if (!offsets)
     goto done;
   spec = Py_BuildValue ("{s:O,s:O,s:O,s:n}", "names", names, "formats",
                         formats, "offsets", offsets, "itemsize",
-                        (Py_ssize_t)sizeof (burst_capture_event_t));
+                        (Py_ssize_t)sizeof (dp_burst_capture_event_t));
   if (!spec)
     goto done;
   if (!PyArray_DescrConverter (spec, &out))
@@ -795,7 +796,7 @@ PersistentBurstCaptureObj_events (PersistentBurstCaptureObject *self,
         }
       size_t n_out = dp_burst_capture_events (
           self->handle, (size_t)n,
-          (burst_capture_event_t *)PyArray_DATA (out_arr), _cap);
+          (dp_burst_capture_event_t *)PyArray_DATA (out_arr), _cap);
       if ((size_t)(n_out) > (size_t)(_cap))
         {
           Py_DECREF (out_arr);
@@ -858,8 +859,8 @@ PersistentBurstCaptureObj_events (PersistentBurstCaptureObject *self,
     {
       return NULL;
     }
-  burst_capture_event_t *_d0
-      = (burst_capture_event_t *)PyArray_DATA ((PyArrayObject *)arr0);
+  dp_burst_capture_event_t *_d0
+      = (dp_burst_capture_event_t *)PyArray_DATA ((PyArrayObject *)arr0);
   if (!self->handle)
     {
       Py_DECREF (arr0);
@@ -1801,7 +1802,7 @@ static PyMethodDef PersistentBurstCaptureObj_methods[] = {
     "    min(detections held, max_out): the rows copied, or with a NULL out\n"
     "    the rows that would have been.\n"
     "\n"
-    "    One row per `burst_capture_detection_t` record, with fields:\n"
+    "    One row per `dp_burst_capture_detection_t` record, with fields:\n"
     "\n"
     "    epoch : int\n"
     "        Stream-absolute code epoch of the hit.\n"
@@ -1867,7 +1868,7 @@ static PyMethodDef PersistentBurstCaptureObj_methods[] = {
     "    min(windows of the last push, max_out): the rows copied, or with a\n"
     "    NULL out the rows that would have been.\n"
     "\n"
-    "    One row per `burst_capture_event_t` record, with fields:\n"
+    "    One row per `dp_burst_capture_event_t` record, with fields:\n"
     "\n"
     "    preamble_start : int\n"
     "        Refined stream position of the preamble.\n"
@@ -2160,6 +2161,44 @@ static PyTypeObject PersistentBurstCaptureObjType = {
   .tp_flags     = Py_TPFLAGS_DEFAULT,
   .tp_doc
   = "Create a capture whose look-back lives in a FILE.\n"
+    "\n"
+    "Same object, same behaviour, one difference in where the history ring's\n"
+    "pages come from: they are a `MAP_SHARED` mapping of path, so the ring's\n"
+    "samples ARE the file's contents. There is no copy and no separate flush\n"
+    "path — the kernel writes the pages back, and `get_state()` forces the "
+    "point\n"
+    "so a checkpoint and its history agree.\n"
+    "\n"
+    "Two things follow, and they are the reason to reach for this "
+    "constructor:\n"
+    "\n"
+    "- **The blob stops carrying the look-back.** For an in-RAM capture the\n"
+    "  retained history IS the blob (measured 2026-10-10: 8.47 MB at a\n"
+    "  1029-symbol frame, 33.64 MB at 8029). Backed, `state_bytes()` is the\n"
+    "  detection queue plus the acquisition child (83-88 kB there), because "
+    "the\n"
+    "  samples are already durable and the blob only has to name where in "
+    "the\n"
+    "  ring they sit.\n"
+    "- **The history outlives the process.** Point a new capture at the same\n"
+    "  path and the samples are there; restore the blob and it reaches back\n"
+    "  across the restart into a burst that began before it.\n"
+    "\n"
+    "The file is created if absent and truncated to the ring's mapped size,\n"
+    "which zeroes it. An existing file of exactly that size is adopted as it\n"
+    "stands. That size is the capacity in bytes, `capacity * sizeof(float\n"
+    "_Complex)`, rounded up to a whole page -- do not compute it from\n"
+    "`burst_len`. The blob saves exactly the capacity in bytes; on a "
+    "large-page\n"
+    "system the file can be bigger.\n"
+    "\n"
+    "A blob from a backed capture does NOT restore into an in-RAM one, or "
+    "the\n"
+    "reverse: `state_bytes()` differs, so jm's length check rejects it. That "
+    "is\n"
+    "the intent — they are different configurations, and silently accepting "
+    "one\n"
+    "for the other would resume a capture whose history was somewhere else.\n"
     "\n"
     "Parameters\n"
     "----------\n"

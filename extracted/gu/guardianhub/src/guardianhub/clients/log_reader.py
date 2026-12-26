@@ -147,3 +147,24 @@ async def recent_errors(namespace: str, workload: str, minutes: float = 15, limi
     return await (reader or get_log_reader()).lines(
         namespace, workload, now - minutes * 60, now, matching=[log_filter("error")],
         excluding=[log_filter("narration")], limit=limit)
+
+
+_REGISTERED_READER_EXPORTS = frozenset({
+    "AssignmentRefusedError",
+    "CapabilityMapping",
+    "LOKI_DATA_DEFINITION",
+    "LOKI_MAPPINGS",
+    "LOKI_OPERATIONS",
+    "LogReadError",
+    "OperationSpec",
+    "RegisteredLogReader",
+    "clear_registered_reader_cache",
+    "resolve_registered_log_reader",
+})
+
+
+def __getattr__(name: str):
+    if name in _REGISTERED_READER_EXPORTS:
+        from guardianhub.clients import registered_log_reader as _reg
+        return getattr(_reg, name)
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")

@@ -179,9 +179,9 @@ static const char *const _enum_8_RateSync_ratesync_lifecycle[] = {
   NULL,
 };
 static const int _enumval_8_RateSync_ratesync_lifecycle[] = {
-  RATESYNC_ACQUIRING,
-  RATESYNC_TRACKING,
-  RATESYNC_COASTING,
+  DP_RATESYNC_ACQUIRING,
+  DP_RATESYNC_TRACKING,
+  DP_RATESYNC_COASTING,
 };
 static inline const char *
 _enumstr_8_RateSync_ratesync_lifecycle (long v)
@@ -794,6 +794,17 @@ RateSync_getprop_lock_stat (RateSyncObject *self, void *Py_UNUSED (closure))
   return PyFloat_FromDouble (dp_ratesync_get_lock_stat (self->handle));
 }
 static PyObject *
+RateSync_getprop_lock_interval (RateSyncObject *self,
+                                void           *Py_UNUSED (closure))
+{
+  if (!self->handle)
+    {
+      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      return NULL;
+    }
+  return PyFloat_FromDouble (dp_ratesync_get_lock_interval (self->handle));
+}
+static PyObject *
 RateSync_getprop_locked (RateSyncObject *self, void *Py_UNUSED (closure))
 {
   if (!self->handle)
@@ -924,6 +935,8 @@ static PyGetSetDef RateSync_getset[] = {
     "indicator -- a single cycle slip during acquisition drags a windowed EVM "
     "by 20 dB while the eye stays wide open at +0.75.\n",
     NULL },
+  { "lock_interval", (getter)RateSync_getprop_lock_interval, NULL,
+    "Input samples between two decisions of the lock.\n", NULL },
   { "locked", (getter)RateSync_getprop_locked, NULL,
     "Current timing-lock decision: True after the verify count of consecutive "
     "above-threshold decisions, False again after the drop count of "
@@ -1013,9 +1026,9 @@ static PyMethodDef RateSyncObj_methods[] = {
     "that steers the terminal stage's control port. State carries across "
     "calls, so contiguous blocks give the same symbols as one large block.\n"
     "\n"
-    "ratesync_step() in a loop, with the TED specialised per detector; state\n"
-    "carries across calls, so contiguous blocks give the same symbols as one\n"
-    "large block.\n"
+    "dp_ratesync_step() in a loop, with the TED specialised per detector;\n"
+    "state carries across calls, so contiguous blocks give the same symbols\n"
+    "as one large block.\n"
     "\n"
     "Parameters\n"
     "----------\n"
@@ -1432,6 +1445,46 @@ static PyTypeObject RateSyncObjType = {
   .tp_doc
   = "Create a RateSync instance.\n"
     "\n"
+    "Builds a `RateConverter(rate = m/sps, pulse, ..., pulse_sps = m)` with "
+    "CIC\n"
+    "droop compensation on — folded into the bank, so it costs six taps per "
+    "arm\n"
+    "and no extra stage, and is worth ~28 dB of EVM on any cascade that plans "
+    "a\n"
+    "CIC. See dp_RateConverter_create_matched().\n"
+    "\n"
+    "**The level axis is two-sided and it is not monotone**, so \"as long as "
+    "it\n"
+    "is not clipping\" is not a level check. Both ends cost EVM for one "
+    "reason:\n"
+    "the Gardner error carries an `A^2` factor, so the input level "
+    "multiplies\n"
+    "the loop gain and the level axis IS the `bn` axis — too hot tracks "
+    "noisily,\n"
+    "too cold has not settled. Measured, EVM is flat to within a few tenths "
+    "of a\n"
+    "dB either side of the contracted level and falls off sharply outside "
+    "that,\n"
+    "by well over 15 dB at twice amplitude and again at a quarter of it "
+    "(report\n"
+    "§2.6, regenerated every push).\n"
+    "\n"
+    "**Nothing here reports either end reliably.** Over-drive is reported "
+    "only\n"
+    "on the subset of plans that happen to contain a CIC:\n"
+    "dp_ratesync_get_clipped() is a CIC quantiser flag, and whether the plan "
+    "HAS\n"
+    "a CIC is the planner's decision, not the caller's — a CIC-free cascade\n"
+    "(which is what `sps = 8` plans) reads 0 however hard it is driven.\n"
+    "Under-drive has no flag on any plan at all; that gap is tracked as "
+    "gh-661.\n"
+    "And `locked` is not a substitute for either: it answers \"is the eye "
+    "open\",\n"
+    "which even a badly mis-levelled loop eventually manages, so it declares\n"
+    "lock while demodulating far worse. Judge the input level by measuring "
+    "it,\n"
+    "not by reading a flag off this object.\n"
+    "\n"
     "Parameters\n"
     "----------\n"
     "sps : float, default 4.0\n"
@@ -1513,6 +1566,25 @@ static PyTypeObject RateSyncObjType = {
     "    num_phases a power of two >= 2, bn >= 0 and zeta > 0 both finite, "
     "whose\n"
     "    loop gains come out finite)``.\n"
+    "\n"
+    "Notes\n"
+    "-----\n"
+    "The caller owns the input level Present **unit-amplitude symbols**. "
+    "This\n"
+    "object carries no AGC, and that is deliberate: a receiver composing it\n"
+    "already levels in its own front-end cascade "
+    "(dp_RateConverter_enable_agc(),\n"
+    "one per receiver), so an AGC here would be a second one integrating "
+    "against\n"
+    "the first. The level to hit is not a tuned number — the TED normalises "
+    "by\n"
+    "its own construct-time slope, and that slope is computed for the "
+    "reference\n"
+    "the bank already defines, `10*log10(bank_e0 / bank_sps)`, which is ~0 "
+    "dB\n"
+    "because the bank normalises by its own pulse energy. See\n"
+    "dp_RateConverter_agc_ref_db(), which is defined for any matched cascade\n"
+    "whether or not an AGC is enabled.\n"
     "\n"
     "Examples\n"
     "--------\n"

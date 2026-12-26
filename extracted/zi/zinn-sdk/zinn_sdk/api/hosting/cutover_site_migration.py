@@ -98,8 +98,11 @@ def sync_detailed(
     running it earlier would re-read the whole estate, and running it on a finished job would reopen a
     session on a server the customer may already have cancelled. A website-only migration is **refused**
     rather than accepted as a no-op (422 `migration_has_no_mail`) — a control that reports success and
-    does nothing is how a customer concludes their mail moved when it did not. Requires
-    `hosting.import.manage`.
+    does nothing is how a customer concludes their mail moved when it did not.
+
+    One exception: a **completed** website-only migration whose domain still points at the old server
+    because it publishes no MX record. Its email follows the web address, so we do not switch the
+    address ourselves; this call does it. Requires `hosting.import.manage`.
 
     Args:
         site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
@@ -144,8 +147,11 @@ def sync(
     running it earlier would re-read the whole estate, and running it on a finished job would reopen a
     session on a server the customer may already have cancelled. A website-only migration is **refused**
     rather than accepted as a no-op (422 `migration_has_no_mail`) — a control that reports success and
-    does nothing is how a customer concludes their mail moved when it did not. Requires
-    `hosting.import.manage`.
+    does nothing is how a customer concludes their mail moved when it did not.
+
+    One exception: a **completed** website-only migration whose domain still points at the old server
+    because it publishes no MX record. Its email follows the web address, so we do not switch the
+    address ourselves; this call does it. Requires `hosting.import.manage`.
 
     Args:
         site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
@@ -185,8 +191,11 @@ async def asyncio_detailed(
     running it earlier would re-read the whole estate, and running it on a finished job would reopen a
     session on a server the customer may already have cancelled. A website-only migration is **refused**
     rather than accepted as a no-op (422 `migration_has_no_mail`) — a control that reports success and
-    does nothing is how a customer concludes their mail moved when it did not. Requires
-    `hosting.import.manage`.
+    does nothing is how a customer concludes their mail moved when it did not.
+
+    One exception: a **completed** website-only migration whose domain still points at the old server
+    because it publishes no MX record. Its email follows the web address, so we do not switch the
+    address ourselves; this call does it. Requires `hosting.import.manage`.
 
     Args:
         site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
@@ -229,8 +238,11 @@ async def asyncio(
     running it earlier would re-read the whole estate, and running it on a finished job would reopen a
     session on a server the customer may already have cancelled. A website-only migration is **refused**
     rather than accepted as a no-op (422 `migration_has_no_mail`) — a control that reports success and
-    does nothing is how a customer concludes their mail moved when it did not. Requires
-    `hosting.import.manage`.
+    does nothing is how a customer concludes their mail moved when it did not.
+
+    One exception: a **completed** website-only migration whose domain still points at the old server
+    because it publishes no MX record. Its email follows the web address, so we do not switch the
+    address ourselves; this call does it. Requires `hosting.import.manage`.
 
     Args:
         site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:

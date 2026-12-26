@@ -20,51 +20,45 @@ from shipmill.agents import AgentsConfig, Mode
 from shipmill.app import AppCheck, app_check
 from shipmill.autonomy import Hold
 from shipmill.config import Table
+from shipmill.domain.gate.item_identity import fingerprint
+from shipmill.domain.gate.prompt import gate_paragraph, headless_paragraph
+from shipmill.domain.gate.session_launch import BG_WAIT_CEILING, HEADLESS_DENIED, HEADLESS_REFUSED, HEADLESS_TOOLS
+from shipmill.domain.gate.session_waits import Waiting
+from shipmill.domain.gate.watch_row import WatchRow as Finding
+from shipmill.domain.gate.worktrees import Judged
+from shipmill.domain.items.origin import GATE_ENV as GATE_SESSION
+from shipmill.domain.items.origin import SESSION_ENV
 from shipmill.errors import ReleaseError
 from shipmill.gate import (
-    BG_WAIT_CEILING,
-    GATE_SESSION,
-    HEADLESS_DENIED,
-    HEADLESS_REFUSED,
-    HEADLESS_TOOLS,
-    MAINTAINER,
     RECORD,
-    SESSION_ENV,
-    SESSIONS,
     Action,
-    ClaudeCli,
     Decision,
-    Finding,
     Launch,
     Process,
     SessionEnv,
-    StateRead,
-    Waiting,
-    fingerprint,
-    gate,
-    gate_paragraph,
-    headless_paragraph,
     host_login,
     load_launch,
-    prompt,
     save_launch,
     skills_dir,
-    spawn_detached,
     start_time,
     state_dir,
     tick_lines,
-    watch_command,
 )
-from shipmill.gitrepo import Git
+from shipmill.host.claude_session import ClaudeCli, spawn_detached
+from shipmill.host.git import Git
 from shipmill.launchd import build
+from shipmill.policy.roles import GATE_MAINTAINER as MAINTAINER
+from shipmill.reconcile.state_read import StateRead, watch_words
 from shipmill.requires import running
-from shipmill.worktrees import Judged
+from shipmill.store.session_log import SESSIONS
 
 from . import watch_out
 from .conftest import TEMPLATES
+from .prompt_text import prompt
 from .test_app import APP_ID, BOT, REPO, FakeApi, FakeSigner, key_file
 from .test_gate import ISSUES, NO_PRUNE, NOW, FakeClaude, bg
 from .test_gate_app import Prepared, gh_path
+from .tick_cases import gate
 
 NAME = f"shipmill {REPO} {NOW:%Y-%m-%d %H:%M}"
 SESSION = uuid.UUID("0b8f3c52-6a3e-4d55-9a8e-6d1f3f0b2a11")
@@ -269,9 +263,8 @@ def test_s005_2_interactive_launches_as_it_did_before(checkout: Git, config: Age
 
 
 def test_s005_2_interactive_reads_the_state_without_the_trust_filter(checkout: Git) -> None:
-    script = skills_dir() / "github-ship-watch" / "scripts" / "watch_state.py"
-    cmd = watch_command(REPO, checkout.root, StateRead())
-    assert cmd == [sys.executable, str(script), REPO, "--repo-dir", str(checkout.root), "--json"]
+    cmd = watch_words(REPO, checkout.root, StateRead())
+    assert cmd == [REPO, "--repo-dir", str(checkout.root), "--json", "--sweep"]
 
 
 def test_s005_2_interactive_with_an_app_reads_the_state_with_its_bot_login(checkout: Git, tmp_path: Path) -> None:
@@ -707,8 +700,8 @@ def test_s005_11_headless_reads_the_state_with_the_trust_filter(checkout: Git) -
     decision, *_ = tick(checkout, headless(), FakeClaude(), reads)
     assert decision.action is Action.QUIET
     assert reads.seen == [StateRead(trusted_only=True)]
-    cmd = watch_command(REPO, checkout.root, reads.seen[0])
-    assert cmd[-2:] == ["--json", "--trusted-only"] and "--bot-login" not in cmd
+    cmd = watch_words(REPO, checkout.root, reads.seen[0])
+    assert cmd[-3:] == ["--json", "--sweep", "--trusted-only"] and "--bot-login" not in cmd
 
 
 def test_s005_11_headless_with_an_app_passes_its_bot_login(checkout: Git, tmp_path: Path) -> None:
@@ -716,13 +709,13 @@ def test_s005_11_headless_with_an_app_passes_its_bot_login(checkout: Git, tmp_pa
     decision, *_ = tick(checkout, headless(APP_ID), FakeClaude(), reads, app=app_check_for(tmp_path))
     assert decision.action is Action.QUIET
     assert reads.seen == [StateRead(trusted_only=True, bot_login=BOT)]
-    cmd = watch_command(REPO, checkout.root, reads.seen[0])
-    assert cmd[-4:] == ["--json", "--trusted-only", "--bot-login", BOT]
+    cmd = watch_words(REPO, checkout.root, reads.seen[0])
+    assert cmd[-5:] == ["--json", "--sweep", "--trusted-only", "--bot-login", BOT]
 
 
 def test_s005_11_watch_state_takes_the_flags_the_gate_passes(checkout: Git) -> None:
     ws = watch_out
-    args = ws.arguments().parse_args(watch_command(REPO, checkout.root, StateRead(True, BOT))[2:])
+    args = ws.arguments().parse_args(watch_words(REPO, checkout.root, StateRead(True, BOT)))
     assert (args.trusted_only, args.bot_login, args.json) == (True, BOT, True)
 
 
@@ -816,6 +809,7 @@ def ended_ok(git: Git) -> None:
     """SESSION's log, its last result without an error: it ended ok (spec 089)"""
     log_of(git).parent.mkdir(parents=True, exist_ok=True)
     log_of(git).write_text('{"type": "result", "subtype": "success", "is_error": false}\n', encoding="utf-8")
+    os.utime(log_of(git), (NOW.timestamp(), NOW.timestamp()))  # its end's time, in the tick's record
 
 
 def write_headless_record(git: Git, started: str | None = STARTED) -> None:

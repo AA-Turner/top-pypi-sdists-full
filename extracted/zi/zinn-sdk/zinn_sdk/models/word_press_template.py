@@ -20,8 +20,9 @@ class WordPressTemplate:
         name (str):
         product_line (str):
         stack_type (str):
-        plugins (list[str]): The plugin slugs this template declares, so a customer sees what applying it will install
-            **before** they apply it.
+        plugins (list[str]): The plugin slugs applying this template installs (`plugins.must_use`, then
+            `plugins.bundled`), so a customer sees what it will install **before** they apply it. The same reader feeds the
+            `blueprint_apply` bulk operation, whose `params.blueprint_id` is one of these rows' `id`.
         theme (str):
     """
 

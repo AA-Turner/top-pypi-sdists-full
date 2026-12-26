@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: readcon-db
-Version: 0.4.0
+Version: 0.4.1
 Requires-Dist: readcon>=0.27.3,<0.28
 Summary: Mmap CON corpus store (LMDB/Heed) with xxHash exact match
 License: MIT

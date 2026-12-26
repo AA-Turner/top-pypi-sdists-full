@@ -29,7 +29,7 @@ class ProducerStream:
             self._run: Callable[[], Run | None] = weakref.ref(run)
         except TypeError:  # a stand-in with no weakref slot (a test's namespace): held plainly
             self._run = lambda: run
-        self._lock = threading.Lock()
+        self._lock = threading.RLock()  # a signal handler's finish() closes this in the middle of a `follow`
         self._followers: dict[str, list[Callable[[Any], object]]] = {}
         self.subscription: Any = None
 

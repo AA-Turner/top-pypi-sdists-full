@@ -58,7 +58,7 @@ class TypedMessages:
             self._typed[row.session_id] = Typed.read_back(row, record.pane, self.clock(), self.key())
 
     def expect(self, session_id: str, pane: PaneRef, runtime: Runtime | None, text: str, images: int,
-               files: list[Path], pasted: bool = False) -> bool:  # fmt: skip
+               files: list[Path], pasted: bool = False, *, restricted: bool = False) -> bool:  # fmt: skip
         """A message is about to be typed and its Enter pressed: known as muxtower's own from here, its proof looked
         for once `pressed`. False when nothing is checked. Any earlier one is let go."""
         config = runtime.config.submit if runtime else None
@@ -71,7 +71,9 @@ class TypedMessages:
             before = self._typed.pop(session_id, None)
             self._seq += 1
             if checked:
-                typed = Typed(pane, expected, images, math.inf, key, prefix=prefix, seq=self._seq)
+                typed = Typed(
+                    pane, expected, images, math.inf, key, prefix=prefix, seq=self._seq, persist=not restricted
+                )
                 if pasted:  # tmux pastes each new line as a carriage return, and the agent counts each of those
                     typed.lines, typed.chars = text.count("\n") + text.count("\r"), len(text)
                 self._typed[session_id] = typed
@@ -86,12 +88,23 @@ class TypedMessages:
                 self.monitor.sessions_changed()
         return typed is not None
 
+    def withheld(self, session_id: str) -> None:
+        """A protected prompt appeared after typing. Never retry that Enter, even after a restart."""
+        self._drop(session_id, verdict=False)
+
     def pressed(self, session_id: str) -> None:
         """The message `expect`ed is typed and its Enter pressed (or that failed): its proof is due from now."""
         with self._lock:
             typed = self._typed.get(session_id)
             if typed is not None and typed.since == math.inf:
                 typed.since = self.clock()
+                if not typed.persist:
+                    typed.persist = True
+                    try:
+                        self._keep(session_id, typed)
+                    except Exception:  # noqa: BLE001 - Enter may already have delivered it
+                        typed.persist = False
+                        logger.warning("delivery check kept in memory only and will be lost on restart")
 
     def pasted(self, session_id: str, runtime: Runtime) -> None:
         """Blocking. It was just pasted, its Enter not pressed yet: how the box shows it is learnt now, while nothing
@@ -182,7 +195,8 @@ class TypedMessages:
             if current is None or (typed is not None and current is not typed):
                 return
             del self._typed[session_id]
-        self._forget(session_id)
+        if current.persist:
+            self._forget(session_id)
         self._tell(current, verdict)  # proved, gone from the box, or let go (an unsent one was told already)
         if current.unsent is not None:
             self.monitor.sessions_changed()
@@ -203,7 +217,8 @@ class TypedMessages:
         return look
 
     def _keep(self, session_id: str, typed: Typed) -> None:
-        if self.store is not None and not typed.prefix:  # with files its token needs their paths, which are not kept
+        # A restricted Enter still awaiting its check cannot be replayed on restart. File paths are never kept.
+        if typed.persist and self.store is not None and not typed.prefix:
             self.store.save(typed.stored(session_id))
 
     def _forget(self, session_id: str) -> None:

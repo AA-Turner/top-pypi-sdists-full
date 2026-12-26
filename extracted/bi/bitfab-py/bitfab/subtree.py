@@ -1401,6 +1401,34 @@ def enter_framework_span(
     return entry
 
 
+@contextlib.contextmanager
+def framework_llm_call() -> Iterator[None]:
+    entry = _Open(
+        code=None,
+        span_id=None,
+        parent_span_id="",
+        name="",
+        inputs={},
+        started_at="",
+        emit=False,
+        framework_span=True,
+        records_llm_call=True,
+    )
+    stacks = _open.get() or {}
+    token = _open.set(
+        {
+            **stacks,
+            **{
+                session: (*stacks.get(session, ()), entry) for session in _session.get()
+            },
+        }
+    )
+    try:
+        yield
+    finally:
+        _open.reset(token)
+
+
 def framework_llm_call_open(session: Session) -> bool:
     stack = (_open.get() or {}).get(session, ())
     return any(entry.records_llm_call and not entry.closed for entry in stack)

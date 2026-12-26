@@ -6,6 +6,7 @@ Headers on every A2A MCP connection:
     X-A2A-Hop      how many agent-to-agent hops this call is (1 = first peer call)
     X-A2A-Caller   the calling agent
     X-A2A-Session  the mission session the call belongs to
+    X-Tenant-ID    whose work it is: the peer has no other way to know (there is no default tenant)
     traceparent    W3C trace context, when an OpenTelemetry span is active
 
 The server rejects a call whose hop is above A2A_MAX_HOPS (default 2) and remembers the inbound
@@ -17,6 +18,7 @@ import os
 HOP_HEADER = "x-a2a-hop"
 CALLER_HEADER = "x-a2a-caller"
 SESSION_HEADER = "x-a2a-session"
+TENANT_HEADER = "x-tenant-id"
 
 INBOUND_HOP: contextvars.ContextVar = contextvars.ContextVar("a2a_inbound_hop", default=0)
 INBOUND_SESSION: contextvars.ContextVar = contextvars.ContextVar("a2a_inbound_session", default=None)

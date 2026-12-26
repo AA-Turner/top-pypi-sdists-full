@@ -406,6 +406,13 @@ def class_methods(index: ClassIndex, key: str) -> ClassMembers:
             return
         seen.add(current)
         node = index.classes[current].node
+        for stmt in index.classes[current].module.tree.body:
+            if isinstance(stmt, ast.Import):
+                found.modules.update((a.asname or a.name).split(".")[0] for a in stmt.names)
+            elif isinstance(stmt, ast.ImportFrom):
+                found.modules.update(a.asname or a.name for a in stmt.names if a.name != "*")
+        found.classes.add(node.name)
+        found.classes.update(index.local_base_names(current))
         if index.foreign_bases(current) or node.decorator_list:
             found.opaque = True  # an unreadable base or a class decorator can rewrite any member
         if len(index.local_bases(current)) > 1:

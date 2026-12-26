@@ -89,6 +89,7 @@ class Session:
     # Transport 4.1: the control plane offers this session the live link, {"video": bool};
     # absent means punched QUIC only.
     live_link: dict[str, bool] | None = None
+    live_link_video_obs: bool = False
     # Shared models: this session's place in its pool's queue (1 = next).
     queue_position: int | None = None
     queue_eta_s: int | None = None
@@ -163,6 +164,7 @@ class Session:
             ),
             transport_profile=_transport_profile(data.get("transport_profile")),
             live_link=_live_link(data.get("live_link")),
+            live_link_video_obs=data.get("live_link_video_obs") is True,
             queue_position=data.get("queue_position"),
             queue_eta_s=data.get("queue_eta_s"),
             starting_region=(
@@ -991,6 +993,10 @@ class ControlPlaneClient:
         """The run's summary, contract and exact quote, with the balance (nothing starts)."""
         return await self._training_call("POST", f"{TRAININGS_PATH}/estimate", json=body)
 
+    async def preflight_training(self, body: dict[str, Any]) -> dict[str, Any]:
+        """Run the fast, cached CPU structural dataset health check before starting a run."""
+        return await self._training_call("POST", f"{TRAININGS_PATH}/preflight", json=body)
+
     async def create_training(self, body: dict[str, Any], *, idempotency_key: str) -> dict:
         """Start a run. The same key from the same organization returns the same run."""
         return await self._training_call(
@@ -1006,16 +1012,136 @@ class ControlPlaneClient:
             "GET", f"{TRAININGS_PATH}/{run_id}", run_id=run_id, params=params
         )
 
+    async def update_training(
+        self, run_id: str, *, name: Any = ..., notes: Any = ...
+    ) -> dict[str, Any]:
+        """Update a training run's display name and/or user notes."""
+        body: dict[str, Any] = {}
+        if name is not ...:
+            body["name"] = name
+        if notes is not ...:
+            body["notes"] = notes
+        return await self._training_call(
+            "PATCH", f"{TRAININGS_PATH}/{run_id}", run_id=run_id, json=body
+        )
+
+    async def update_training_checkpoint(
+        self, run_id: str, step: int, *, starred: Any = ..., label: Any = ...
+    ) -> dict[str, Any]:
+        """Star/unstar and/or label a saved checkpoint on a training run."""
+        body: dict[str, Any] = {}
+        if starred is not ...:
+            body["starred"] = starred
+        if label is not ...:
+            body["label"] = label
+        return await self._training_call(
+            "PATCH",
+            f"{TRAININGS_PATH}/{run_id}/checkpoints/{step}",
+            run_id=run_id,
+            json=body,
+        )
+
     async def cancel_training(self, run_id: str) -> dict[str, Any]:
         return await self._training_call(
             "POST", f"{TRAININGS_PATH}/{run_id}/cancel", run_id=run_id
         )
 
-    async def save_checkpoint_now(self, run_id: str) -> dict[str, Any]:
+    async def save_checkpoint_now(
+        self,
+        run_id: str,
+        *,
+        deploy: bool = False,
+        into: str | None = None,
+        region: str | None = None,
+        region_fallback: bool | None = None,
+        note: str | None = None,
+    ) -> dict[str, Any]:
         """A training run saves a deployable checkpoint at its next update and trains on
-        (409 when it can't: not training, one already pending, its model can't yet)."""
+        (409 when it can't: not training, one already pending, its model can't yet). When
+        ``deploy=True``, also arms mid-run deploy into ONE versioned deployment."""
+        if (
+            not deploy
+            and into is None
+            and region is None
+            and region_fallback is None
+            and note is None
+        ):
+            return await self._training_call(
+                "POST", f"{TRAININGS_PATH}/{run_id}/checkpoint", run_id=run_id
+            )
+        body: dict[str, Any] = {"deploy": bool(deploy)}
+        if into is not None:
+            body["into"] = into
+        if region is not None:
+            body["region"] = region
+        if region_fallback is not None:
+            body["region_fallback"] = region_fallback
+        if note is not None:
+            body["note"] = note
         return await self._training_call(
-            "POST", f"{TRAININGS_PATH}/{run_id}/checkpoint", run_id=run_id
+            "POST", f"{TRAININGS_PATH}/{run_id}/checkpoint", run_id=run_id, json=body
+        )
+
+    async def set_auto_deploy(
+        self,
+        run_id: str,
+        *,
+        enabled: bool = True,
+        mode: str = "first",
+        into: str | None = None,
+        region: str | None = None,
+        region_fallback: bool | None = None,
+        note: str | None = None,
+    ) -> dict[str, Any]:
+        """Enable or disable mid-run auto-deploy into a single versioned deployment."""
+        body: dict[str, Any] = {"enabled": bool(enabled), "mode": mode}
+        if into is not None:
+            body["into"] = into
+        if region is not None:
+            body["region"] = region
+        if region_fallback is not None:
+            body["region_fallback"] = region_fallback
+        if note is not None:
+            body["note"] = note
+        return await self._training_call(
+            "POST", f"{TRAININGS_PATH}/{run_id}/auto-deploy", run_id=run_id, json=body
+        )
+
+    async def update_guardrails(
+        self,
+        run_id: str,
+        *,
+        auto_pause: bool | None = None,
+        dismiss: bool | None = None,
+    ) -> dict[str, Any]:
+        """Configure silent-failure auto-pause or dismiss an active health warning."""
+        body: dict[str, Any] = {}
+        if auto_pause is not None:
+            body["auto_pause"] = bool(auto_pause)
+        if dismiss is not None:
+            body["dismiss"] = bool(dismiss)
+        return await self._training_call(
+            "POST", f"{TRAININGS_PATH}/{run_id}/guardrails", run_id=run_id, json=body
+        )
+
+    async def extend_estimate_training(
+        self, run_id: str, body: dict[str, Any]
+    ) -> dict[str, Any]:
+        """Get an exact locked incremental quote to extend a finished/stopped run."""
+        return await self._training_call(
+            "POST", f"{TRAININGS_PATH}/{run_id}/extend/estimate", run_id=run_id, json=body
+        )
+
+    async def extend_training(
+        self, run_id: str, body: dict[str, Any], *, idempotency_key: str
+    ) -> dict[str, Any]:
+        """Extend a finished/stopped run from its latest checkpoint."""
+        return await self._training_call(
+            "POST",
+            f"{TRAININGS_PATH}/{run_id}/extend",
+            run_id=run_id,
+            json=body,
+            headers={"Idempotency-Key": idempotency_key},
         )
 
     async def stop_training(self, run_id: str) -> dict[str, Any]:
@@ -1458,7 +1584,7 @@ def _unprocessable(
 
 def _live_link(raw: object) -> dict[str, bool] | None:
     """The session response's ``live_link`` (``{"video": bool}``); anything else offers none."""
-    if not isinstance(raw, dict) or set(raw) != {"video"} or not isinstance(raw["video"], bool):
+    if not isinstance(raw, dict) or not isinstance(raw.get("video"), bool):
         return None
     return {"video": raw["video"]}
 

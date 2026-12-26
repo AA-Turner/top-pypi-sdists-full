@@ -2,6 +2,7 @@ from enum import StrEnum
 
 
 class MarketplaceLinkGuaranteeState(StrEnum):
+    CLOSED_NO_CREDIT_DUE = "closed_no_credit_due"
     CREDITED = "credited"
     EXPIRED = "expired"
     FAILING = "failing"

@@ -719,6 +719,15 @@ def _find_closest_line_hint(target: str, content: str) -> str:
             "\nDiff (target -> file):\n" + "\n".join(diff[:20])
             + (f"\n... {more} more differing line(s)" if more > 0 else "")
         )
+    # Self-healing numbered context window (~15 lines) when the miss is not a
+    # tiny confident diff (which already echoes the exact differing lines).
+    file_lines = content.splitlines()
+    if file_lines and (not located["confident"] or len(diff) >= 4) and 1 <= start <= len(file_lines):
+        win_lo = start
+        win_hi = min(len(file_lines), min(end, win_lo + 14))
+        if win_lo <= win_hi:
+            numbered = "\n".join(f"{ln}: {file_lines[ln - 1]}" for ln in range(win_lo, win_hi + 1))
+            hint += f"\nContext (L{win_lo}-L{win_hi}):\n{numbered}"
     return hint
 
 
@@ -1837,6 +1846,25 @@ def _execute_batch_edits_impl(
         # What was on disk when this call read the file: the write re-checks it.
         original_text = prior_prepared.get("original_text") if prior_prepared is not None else current_text
 
+        # Compact OCC-guarded line-range edits (v5.25): optional expected_version
+        # proves the caller holds a fresh SHA prefix from smart_read_file (`ver=`).
+        _exp_ver = str(item.get("expected_version") or item.get("expectedVersion") or "").strip().lower()
+        if _exp_ver.startswith("sha256:"):
+            _exp_ver = _exp_ver[7:]
+        _occ_verified = False
+        if _exp_ver and os.path.isfile(abs_path):
+            _cur_sha = hashlib.sha256(original_text.encode("utf-8", errors="replace")).hexdigest()
+            if not _cur_sha.startswith(_exp_ver):
+                failed_files.append({
+                    "path": rel_path,
+                    "error": (
+                        f"CONFLICT_DETECTED: expected_version '{_exp_ver}' does not match "
+                        f"current version '{_cur_sha[:12]}'. Re-read '{rel_path}' before retrying."
+                    ),
+                })
+                continue
+            _occ_verified = True
+
         file_failed = False
         applied_hunk_count = 0
         noop_hunk_count = prev_noop_count
@@ -1947,6 +1975,7 @@ def _execute_batch_edits_impl(
                 target is None
                 and read_coverage is not None
                 and not allow_unread_range
+                and not _occ_verified
                 and not hunk.get("allow_unread_range")
                 and s_val is not None
                 and e_val is not None
@@ -2347,6 +2376,14 @@ def _execute_batch_edits_impl(
 
             _verify_cache_key = verify_cache.key_for(verify_cwd, verified_argv, applied_files_info)
             _verify_cache_hit = verify_cache.lookup(_verify_cache_key)
+            if _verify_cache_hit is None:
+                _sem_pairs = [
+                    (pf.get("rel_path") or p, pf.get("original_text") or "", pf.get("new_text") or "")
+                    for p, pf in prepared_files.items()
+                    if isinstance(pf, dict) and not pf.get("is_create")
+                ]
+                if _sem_pairs:
+                    _verify_cache_hit = verify_cache.lookup_semantic(verify_cwd, verified_argv, _sem_pairs)
         except Exception:
             _verify_cache_hit = None
     if _verify_cache_hit is not None:

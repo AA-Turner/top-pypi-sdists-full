@@ -27,7 +27,7 @@ import re
 
 from .vendor.xform import xform_name
 
-_VERSION = re.compile(r"^v\d+$")
+_VERSION = re.compile(r"v[0-9]+")
 
 
 def is_param(segment: str) -> bool:
@@ -39,7 +39,19 @@ def kebab(name: str) -> str:
     """``name`` in lower kebab-case.
 
     ``backing_services``, ``BackingServices`` and ``Backing_Services`` all give ``backing-services``.
+    Leading hyphens go, because a command named ``-cidrs`` reads as an option. A name
+    that is only hyphens, such as the ``-`` in ``/-/healthy``, keeps them.
     """
+    kebabed = _hyphenated(name)
+    return kebabed.lstrip("-") or kebabed
+
+
+def loses_hyphen(name: str) -> bool:
+    """Whether :func:`kebab` drops a leading hyphen of ``name``, so that another name may be spelt like it."""
+    return kebab(name) != _hyphenated(name)
+
+
+def _hyphenated(name: str) -> str:
     return xform_name(name.replace("_", "-"), "-").replace("_", "-").lower()
 
 
@@ -62,7 +74,7 @@ def api_segments(path: str, base_path: str | None = None) -> list[str]:
         return parts
     if parts[:1] == ["api"]:
         parts = parts[1:]
-    if parts and _VERSION.match(parts[0]):
+    if parts and _VERSION.fullmatch(parts[0]):
         parts = parts[1:]
     return parts
 

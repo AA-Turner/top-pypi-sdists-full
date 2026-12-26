@@ -152,7 +152,7 @@ To fix this, you need to provide your Home Assistant connection details:
      Example: http://homeassistant.local:8123
 
   2. HOMEASSISTANT_TOKEN - A long-lived access token (an administrator's is recommended)
-     Get one from: Home Assistant -> Profile -> Long-Lived Access Tokens
+     Get one from: Home Assistant -> Profile -> Security -> Long-Lived Access Tokens
 
 Configuration options:
   - Set environment variables directly:
@@ -499,17 +499,6 @@ def _get_timestamped_uvicorn_log_config() -> dict:
 async def cleanup_resources() -> None:
     """Clean up all server resources gracefully."""
     logger.info("Cleaning up server resources...")
-
-    # Close WebSocket listener service if running
-    try:
-        from ha_mcp.client.websocket_listener import stop_websocket_listener
-
-        await stop_websocket_listener()
-        logger.debug("WebSocket listener stopped")
-    except ImportError:
-        logger.debug("WebSocket listener module not available")
-    except Exception as e:  # noqa: BLE001
-        logger.warning(f"WebSocket listener cleanup failed: {e}")
 
     # Close WebSocket manager connections
     try:

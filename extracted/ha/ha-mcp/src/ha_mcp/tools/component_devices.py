@@ -2,39 +2,36 @@
 
 Several tools resolve a device the same wasteful way today — pull the ENTIRE
 device registry and filter for one entry (``ha_get_device`` single lookup,
-``ha_remove_device``'s body and the ``@with_auto_backup`` capture read). When
-the component advertises the ``device_get`` / ``device_list`` capabilities,
-that whole-registry dump becomes a single in-process read: ``device_get`` returns one ``DeviceEntry.dict_repr`` by
-id, ``device_list`` returns them all — each byte-identical to a
-``config/device_registry/list`` element by construction (see
+``ha_remove_device``'s body and the ``@with_auto_backup`` capture read). With
+the component, that whole-registry dump becomes a single in-process read: ``device_get`` returns one ``DeviceEntry.dict_repr`` by
+id, ``device_list`` returns them all — each a ``config/device_registry/list``
+element, with the area Core places the device in as ``effective_area_id``:
+beside the device in ``device_get``, in the row in ``device_list`` (see
 ``custom_components/ha_mcp_tools/websocket_api/lookups.py``). Consumers keep their own
 transforms over that raw shape.
 
 This module owns the caps-gated fetch so the routing discipline — probe caps,
-send one frame, invalidate on ``unknown_command``, fall back to the legacy path
-on any component error — lives in one place instead of being duplicated per
-consumer (the pattern ``search.state.fetch_states_via_component`` established
-for the ``states`` capability). Both helpers return ``None`` to mean "component
-unavailable — use the legacy path"; a component that answers authoritatively
-returns its payload (with ``device`` possibly ``None`` for "no such device").
+send one frame, invalidate on ``unknown_command`` — lives in one place instead
+of being duplicated per consumer (the pattern
+``search.state.fetch_states_via_component`` established for ``states``). Both
+helpers return ``None`` to mean "no component answers — use the legacy path"; a
+component that answers authoritatively returns its payload (with ``device``
+possibly ``None`` for "no such device"), and one that is outdated or fails is
+the tool's error (``component_failed``) unless ``legacy_component_fallback`` is on.
 
 ``device_get`` also carries an opt-in per-device entity join: with
 ``include_entities`` the component returns the device's
 ``config/entity_registry/list``-shaped rows as a SIBLING ``entities`` key, so a
 single-device lookup no longer dumps the whole entity registry to list one
-device's entities. The join is additive within schema_version 1, so the server
-tolerates its absence rather than depending on a version bump. An older
-``device_get`` that predates the param never round-trips the entities half — the
-extra field is rejected by the command's ``PREVENT_EXTRA`` base schema, surfacing
-as an error that maps to the ``None`` miss — and a response that carries the
-device but no ``entities`` key means the same. Each caller decides what that
-miss means: ``ha_get_device`` falls back to the legacy registries, the scene
-capture refuses.
+device's entities. ``None`` is the miss when no component answers. Each caller
+decides what that miss means: ``ha_get_device`` reads the full device list
+(:func:`device_list_rows`) and the entity registry, the scene capture refuses.
 """
 
 from __future__ import annotations
 
 import logging
+from collections.abc import Iterable, Mapping
 from typing import Any
 
 from ..client.rest_client import (
@@ -49,7 +46,8 @@ from .component_api import (
     invalidate_caps,
     is_unknown_command,
 )
-from .component_registries import core_registry_list_reply
+from .component_registries import core_registry_list_rows
+from .no_component import no_component_only
 
 logger = logging.getLogger(__name__)
 
@@ -64,33 +62,22 @@ async def fetch_device_via_component(
 
     Returns the component's ``{"device": <raw dict> | None}`` payload (the raw
     ``DeviceEntry.dict_repr`` for the id, byte-identical to a
-    ``config/device_registry/list`` element) or ``None`` when the component lacks
-    the ``device_get`` capability, was downgraded (``unknown_command`` →
-    invalidate the cached caps), or errored (logged). A component that answers
-    with ``{"device": None}`` is authoritative — the device does not exist — so
-    the caller must distinguish that from a ``None`` return (which means "component
-    unavailable, fall back"). Falls back **silently**: the legacy path returns the
-    byte-identical device either way and the ``log.warning`` preserves operator
-    visibility. A
-    ``HomeAssistantConnectionError`` — a pooled-WS drop, or a failed
-    (re)connect — is caught here and mapped to ``None``: the consumers' legacy
-    paths ride the ``send_websocket_message`` bridge (registry tools) or a
-    dedicated one-shot WS
-    client (the auto-backup capture) — NOT this pooled socket — so a transport
-    failure must fall back rather than block a tool / a wrapped write.
+    ``config/device_registry/list`` element), with the ``effective_area_id`` of a
+    found device as a sibling key. A component that answers with
+    ``{"device": None}`` is authoritative — the device does not exist — so the
+    caller must distinguish that from a ``None`` return, which means that no
+    component answers. An outdated component, a refused or unanswered command
+    and a malformed reply are the tool's error (``component_failed``); only with
+    ``legacy_component_fallback`` on are they ``None`` too.
 
     With ``include_entities`` the payload also carries a sibling ``entities`` list
     (the device's ``config/entity_registry/list``-shaped rows), so a single-device
     lookup that needs the device's entities skips the whole-entity-registry dump.
     ``include_entities`` is only sent when true, so the frames of callers that need
     only the device (capture / remove) are unchanged.
-
-    Each fallback named here runs when no component answers or with
-    ``legacy_component_fallback`` on; by default an outdated or failing component is
-    the tool's error (``component_failed``).
     """
     caps = await get_component_caps(client)
-    if not component_supports(caps, "device_get"):
+    if not component_supports(caps):
         return None
     kwargs: dict[str, Any] = {"device_id": device_id}
     if include_entities:
@@ -100,7 +87,7 @@ async def fetch_device_via_component(
             url=client.base_url,
             token=client.token,
             # verify_ssl keys the client pool, so omitting it hands back a
-            # DIFFERENT pooled client than the capability probe used and a
+            # DIFFERENT pooled client than the handshake probe used and a
             # self-signed setup fails the read after passing detection.
             verify_ssl=getattr(client, "verify_ssl", None),
         )
@@ -111,10 +98,6 @@ async def fetch_device_via_component(
         component_failed(WS_DEVICE_GET, f"refused: {exc!r}", exc)
         return None
     except Exception as exc:  # noqa: BLE001
-        # HomeAssistantConnectionError: a pooled-WS drop or a failed
-        # (re)connect. The legacy paths ride the send_websocket_message bridge /
-        # a dedicated capture socket, so fall back to legacy; if the transport
-        # itself is dead the bridge raises there in turn (#1947).
         component_failed(WS_DEVICE_GET, f"not answered: {exc!r}", exc)
         return None
     result = raw.get("result")
@@ -127,26 +110,19 @@ async def fetch_device_via_component(
 async def fetch_device_list_via_component(client: Any) -> dict[str, Any] | None:
     """One ``ha_mcp_tools/device_list`` read; ``None`` ⇒ use the legacy path.
 
-    Returns the component's ``{"devices": [<raw dict>, ...]}`` payload (each a raw
-    ``DeviceEntry.dict_repr``, the in-process equivalent of
-    ``config/device_registry/list``) or ``None`` on capability miss, downgrade
-    (``unknown_command`` → invalidate caps), command error/timeout, or a
-    connection-establishment failure (all logged) — same error-taxonomy and silent
-    fallback as :func:`fetch_device_via_component`.
-
-    Each fallback named here runs when no component answers or with
-    ``legacy_component_fallback`` on; by default an outdated or failing component is
-    the tool's error (``component_failed``).
+    Returns the component's ``{"devices": [<row>, ...]}`` payload (each a
+    ``config/device_registry/list`` row plus ``effective_area_id``), or ``None`` as
+    :func:`fetch_device_via_component` returns it.
     """
     caps = await get_component_caps(client)
-    if not component_supports(caps, "device_list"):
+    if not component_supports(caps):
         return None
     try:
         ws = await get_websocket_client(
             url=client.base_url,
             token=client.token,
             # verify_ssl keys the client pool, so omitting it hands back a
-            # DIFFERENT pooled client than the capability probe used and a
+            # DIFFERENT pooled client than the handshake probe used and a
             # self-signed setup fails the read after passing detection.
             verify_ssl=getattr(client, "verify_ssl", None),
         )
@@ -157,8 +133,6 @@ async def fetch_device_list_via_component(client: Any) -> dict[str, Any] | None:
         component_failed(WS_DEVICE_LIST, f"refused: {exc!r}", exc)
         return None
     except Exception as exc:  # noqa: BLE001
-        # HomeAssistantConnectionError or any other error → legacy (the
-        # legacy device list rides the send_websocket_message bridge).
         component_failed(WS_DEVICE_LIST, f"not answered: {exc!r}", exc)
         return None
     result = raw.get("result")
@@ -168,14 +142,41 @@ async def fetch_device_list_via_component(client: Any) -> dict[str, Any] | None:
     return result
 
 
-async def device_list_reply(client: Any) -> dict[str, Any]:
-    """The device registry as a ``config/device_registry/list`` reply, the
-    component asked first; without its answer Core's command is sent.
-
-    Not for rows the visibility resolver or the bulk selector judges: those
-    read :func:`~ha_mcp.visibility.resolver.core_device_list_reply`.
-    """
+async def device_list_rows(client: Any) -> list[dict[str, Any]]:
+    """The rows of ``config/device_registry/list``, each with Core's
+    ``effective_area_id``; the component is asked first. Core's refusal raises."""
     via_component = await fetch_device_list_via_component(client)
     if via_component is not None:
-        return {"success": True, "result": via_component["devices"]}
-    return await core_registry_list_reply(client, "device")
+        rows: list[dict[str, Any]] = via_component["devices"]
+        return rows
+    return await _core_device_list_rows(client)
+
+
+@no_component_only
+async def _core_device_list_rows(client: Any) -> list[dict[str, Any]]:
+    """Core's own list, which leaves the effective area out: the device's own
+    area, for a child device without one its parent's."""
+    rows = await core_registry_list_rows(client, "device")
+    own = {row["id"]: row["area_id"] for row in rows}
+    return [
+        {
+            **row,
+            "effective_area_id": row["area_id"]
+            if row["area_id"] is not None
+            else own.get(row.get("parent_device_id")),
+        }
+        for row in rows
+    ]
+
+
+def device_areas(rows: Iterable[Mapping[str, Any]]) -> dict[str, str | None]:
+    """``{device id: effective_area_id}`` of :func:`device_list_rows`' rows."""
+    return {row["id"]: row["effective_area_id"] for row in rows}
+
+
+def entity_area(
+    entry: Mapping[str, Any], areas: Mapping[str, str | None]
+) -> str | None:
+    """The area of an entity-registry row: its own, else its device's."""
+    own: str | None = entry.get("area_id")
+    return own if own is not None else areas.get(entry.get("device_id") or "")

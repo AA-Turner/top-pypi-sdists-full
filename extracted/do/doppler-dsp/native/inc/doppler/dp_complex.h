@@ -65,7 +65,8 @@
  * and defines nothing, and a function a header DEFINES with that surface is
  * C-only there:
  *
- * - a per-sample fast path (`fir_step`, `lo_step`) is not declared to C++
+ * - a per-sample fast path (`dp_fir_step`, `dp_lo_step`) is not declared to
+ * C++
  *   at all; call the object's block function instead;
  * - a function that is part of an object's API and has an out-of-line copy
  *   in the library is declared to C++ as a prototype, and the call links
@@ -87,7 +88,7 @@
  * below compiles, runs and compares with its C twin.
  *
  * `make cxx-headers-check` holds this: every installed header must parse
- * as C++, bar the private and Python-only headers in
+ * as C++, bar the Python-only headers in
  * `scripts/.cxx-headers-not-cxx`, which no consumer includes (the shrinking
  * list `scripts/.cxx-headers-exempt` is empty). It also reads each header's
  * linkage: a function a header declares outside `extern "C"` that is

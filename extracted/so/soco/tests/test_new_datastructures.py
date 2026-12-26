@@ -631,16 +631,34 @@ def test_parsed_didl_objects_are_independent():
         '<res protocolInfo="http-get:*:audio/mpeg:*">http://example.com/track.mp3</res>'
         "</item></DIDL-Lite>"
     )
-    data_structures_entry._parse_didl_string.cache_clear()
+    data_structures_entry.from_didl_string.cache_clear()
     first = data_structures_entry.from_didl_string(xml)
     first[0].title = "Changed title"
     first[0].album_art_uri = "/getaa?u=changed"
     first[0].resources[0].uri = "http://example.com/changed.mp3"
 
     second = data_structures_entry.from_didl_string(xml)
-    assert data_structures_entry._parse_didl_string.cache_info().hits == 1
+    cache_info = data_structures_entry.from_didl_string.cache_info()
+    assert cache_info.hits == 1
+    assert cache_info.misses == 1
+    assert cache_info.currsize == 1
     assert second[0].title == "Original title"
     assert second[0].album_art_uri == "/getaa?u=original"
     assert second[0].resources[0].uri == "http://example.com/track.mp3"
     first.clear()
     assert len(data_structures_entry.from_didl_string(xml)) == 1
+    data_structures_entry.from_didl_string.cache_clear()
+    cache_info = data_structures_entry.from_didl_string.cache_info()
+    assert cache_info.hits == cache_info.misses == cache_info.currsize == 0
+
+
+def test_audio_line_in_didl_round_trip():
+    """A line-in item can be parsed back from its own DIDL-Lite string."""
+    from soco.data_structures_entry import from_didl_string
+
+    line_in = data_structures.DidlAudioLineIn(
+        title="Line-In", parent_id="AI:", item_id="AI:0"
+    )
+    parsed = from_didl_string(data_structures.to_didl_string(line_in))
+    assert parsed == [line_in]
+    assert parsed[0].title == "Line-In"

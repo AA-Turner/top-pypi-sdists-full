@@ -102,8 +102,9 @@ def sync_detailed(
     app's own user, so the answer shows exactly what the app can see. With no `path` it opens `/data`
     (an app with a volume) or the app's working folder. `persistent` says whether the folder survives a
     deploy (only under `/data`). `/proc`, `/sys`, `/dev` and paths through a symbolic link are refused
-    (400 `FILES_PATH`). 409 `FILES_NOT_RUNNING`: the app is not running. At most 2000 entries
-    (`truncated`).
+    (400 `FILES_PATH`). 409 `FILES_NOT_RUNNING`: the app is not running. 409 `FILES_NOT_READY`: the app
+    is running but no pod of its newest release is ready yet (the refusal names the app's port and
+    points to Live output; r268). At most 2000 entries (`truncated`).
 
     Args:
         app_id (UUID):
@@ -141,8 +142,9 @@ def sync(
     app's own user, so the answer shows exactly what the app can see. With no `path` it opens `/data`
     (an app with a volume) or the app's working folder. `persistent` says whether the folder survives a
     deploy (only under `/data`). `/proc`, `/sys`, `/dev` and paths through a symbolic link are refused
-    (400 `FILES_PATH`). 409 `FILES_NOT_RUNNING`: the app is not running. At most 2000 entries
-    (`truncated`).
+    (400 `FILES_PATH`). 409 `FILES_NOT_RUNNING`: the app is not running. 409 `FILES_NOT_READY`: the app
+    is running but no pod of its newest release is ready yet (the refusal names the app's port and
+    points to Live output; r268). At most 2000 entries (`truncated`).
 
     Args:
         app_id (UUID):
@@ -175,8 +177,9 @@ async def asyncio_detailed(
     app's own user, so the answer shows exactly what the app can see. With no `path` it opens `/data`
     (an app with a volume) or the app's working folder. `persistent` says whether the folder survives a
     deploy (only under `/data`). `/proc`, `/sys`, `/dev` and paths through a symbolic link are refused
-    (400 `FILES_PATH`). 409 `FILES_NOT_RUNNING`: the app is not running. At most 2000 entries
-    (`truncated`).
+    (400 `FILES_PATH`). 409 `FILES_NOT_RUNNING`: the app is not running. 409 `FILES_NOT_READY`: the app
+    is running but no pod of its newest release is ready yet (the refusal names the app's port and
+    points to Live output; r268). At most 2000 entries (`truncated`).
 
     Args:
         app_id (UUID):
@@ -212,8 +215,9 @@ async def asyncio(
     app's own user, so the answer shows exactly what the app can see. With no `path` it opens `/data`
     (an app with a volume) or the app's working folder. `persistent` says whether the folder survives a
     deploy (only under `/data`). `/proc`, `/sys`, `/dev` and paths through a symbolic link are refused
-    (400 `FILES_PATH`). 409 `FILES_NOT_RUNNING`: the app is not running. At most 2000 entries
-    (`truncated`).
+    (400 `FILES_PATH`). 409 `FILES_NOT_RUNNING`: the app is not running. 409 `FILES_NOT_READY`: the app
+    is running but no pod of its newest release is ready yet (the refusal names the app's port and
+    points to Live output; r268). At most 2000 entries (`truncated`).
 
     Args:
         app_id (UUID):

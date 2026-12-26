@@ -131,6 +131,17 @@ params = [
 ]
 
 [[carrier_nda.methods]]
+name = "hold_here"
+arg_type = "void"
+return_type = "void"
+
+[[carrier_nda.methods]]
+name = "set_coast"
+arg_type = "void"
+return_type = "void"
+params = [{ name = "coast", type = "bool" }]
+
+[[carrier_nda.methods]]
 name = "reset"
 doc = "Re-seed the loop to the create-time frequency/phase; preserve config."
 arg_type = "void"
@@ -165,6 +176,10 @@ error_message = "CarrierNda: bn is outside the loop filter's domain (need bn >= 
 
 [[carrier_nda.properties]]
 name = "block_thresh"
+type = "double"
+
+[[carrier_nda.properties]]
+name = "lock_interval"
 type = "double"
 
 [[carrier_nda.properties]]

@@ -75,7 +75,11 @@ mod messages;
 mod page_session;
 mod send;
 mod sessions;
+mod stall;
+mod verify;
 mod ws_session;
+
+use stall::{Bounded, Progress, ProgressIo};
 
 mod http;
 pub use http::validate_csp_connect_origin;
@@ -252,9 +256,11 @@ impl ConnectionParams {
         let preset = params.get("preset").cloned();
         // A preset runs in a session of its own unless one is named: joining
         // `default` would hand the client the shared shell instead.
+        // With a preset an unusable id is treated as absent: the fallback
+        // below would join the shared shell and ignore the preset.
         let session_id = params
             .get("session")
-            .filter(|id| !id.is_empty())
+            .filter(|id| !id.is_empty() && (preset.is_none() || is_valid_session_id(id)))
             .cloned()
             .unwrap_or_else(|| match preset {
                 Some(_) => format!("preset-{}", uuid::Uuid::new_v4().simple()),
@@ -403,9 +409,8 @@ struct MouseInput {
 
 /// One client connection as [`StreamingServer::run_ws_session`] sees it:
 /// decoded client messages in, server messages out. Each transport keeps
-/// its own frame policy (ping/pong, text frames, undecodable frames) inside
-/// `recv`, so the shared session loop does not change either path's
-/// behavior.
+/// its own frame handling inside `recv`; both skip text frames and messages
+/// with no known member, and return an error for any other undecodable frame.
 trait WsTransport: Send {
     /// This connection's client id.
     fn id(&self) -> uuid::Uuid;
@@ -430,7 +435,7 @@ trait WsTransport: Send {
 }
 
 /// tungstenite transport (plain TCP or TLS): protobuf and ping/pong live in
-/// [`Client`]. A text or undecodable frame ends the session.
+/// [`Client`].
 impl<S> WsTransport for Client<S>
 where
     S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send,
@@ -463,8 +468,7 @@ where
     }
 }
 
-/// axum transport (the HTTP-served `/ws` route). Text and undecodable
-/// frames are logged and skipped; the session continues.
+/// axum transport (the HTTP-served `/ws` route).
 struct AxumTransport {
     id: uuid::Uuid,
     socket: axum::extract::ws::WebSocket,
@@ -485,9 +489,15 @@ impl WsTransport for AxumTransport {
             match frame {
                 Some(Ok(AxumMessage::Binary(data))) => match decode_client_message(&data) {
                     Ok(msg) => return Ok(Some(msg)),
-                    Err(e) => {
-                        crate::debug_error!("STREAMING", "Failed to parse client message: {}", e);
+                    // ST-019: a message naming no known member comes from a
+                    // newer client and must not end the session.
+                    Err(e) if e.to_string().contains("Empty client message") => {
+                        crate::debug_log!(
+                            "STREAMING",
+                            "skipping a client message with no known member"
+                        );
                     }
+                    Err(e) => return Err(e),
                 },
                 Some(Ok(AxumMessage::Text(_))) => {
                     crate::debug_error!(
@@ -676,10 +686,12 @@ impl StreamingServer {
 
     /// Set the theme to be sent to clients on connection
     pub fn set_theme(&mut self, theme: ThemeInfo) {
-        self.theme = Some(theme.clone());
-        // We can't directly modify the theme on StreamSessionState without
-        // interior mutability, so theme lives on the server and is read when
-        // building connect messages (server.theme in build_connect_message).
+        // Each connect message reads its session's copy. A session created
+        // later takes the server's.
+        for session in self.sessions.all() {
+            *session.theme.write() = Some(theme.clone());
+        }
+        self.theme = Some(theme);
     }
 
     // -- Backward-compatible single-session accessors --

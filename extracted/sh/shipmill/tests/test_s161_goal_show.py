@@ -5,17 +5,19 @@ moved onto S-162-15, S-162-17 and S-162-19)"""
 
 import datetime as dt
 import json
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import Any
 
 import pytest
 
-from shipmill import item_cache, marker_text, model, plan_marks
+from shipmill import marker_text, model, plan_marks
 from shipmill.commands.items_show import GoalReads
-from shipmill.item_cache import ANSWER_AGE, Cache
+from shipmill.forge.reads import GitHubDirection
 from shipmill.model import EdgeType, Holder, ItemFacts, ItemGraph, ItemRef, Node, Triaged
 from shipmill.ops import item_answer
+from shipmill.store.answers import ANSWER_AGE
+from shipmill.store.cache import Cache
 
 from . import item_commands, pairs
 from .test_s158_item_cache import LOCAL, REPO, T0, Clock, Forge, issue, ref
@@ -320,8 +322,8 @@ def test_s162_10_a_goals_member_is_held_by_the_wip_clause_as_items_show_n_holds_
     forge.put(issue(70, parent=ref(60)))  # a build candidate under the project
     record = {"unheld": "NEEDS_PR", "holds": []}
 
-    def start_of(facts: ItemFacts, known: Mapping[ItemRef, ItemFacts], now: dt.datetime) -> Mapping[str, object] | None:
-        return record if facts.number == 70 else None
+    def start_of(derivation: model.Derivation) -> Callable[[ItemFacts], Mapping[str, object] | None]:
+        return lambda facts: record if facts.number == 70 else None
 
     found = show(cache, direction, start_of=start_of, limits=item_answer.Limits(wip=1))
     take = found.nodes[ref(70)].take
@@ -399,7 +401,7 @@ def test_s161_28_the_github_reads_take_the_tree_in_one_query_and_a_file_at_its_c
         repository = {"commit": {"oid": "c9"}, "direction": {"oid": "b1"}, "sections": {"entries": entries}}
         return {"data": {"repository": repository}}
 
-    reads = item_cache.GitHubDirection(graphql)
+    reads = GitHubDirection(graphql)
     tree = reads.tree(REPO)
     assert tree == model.DirectionTree(
         "c9", {"docs/product.md": "b1", "docs/product/goals.md": "b2", "docs/product/more/users.md": "b3"}

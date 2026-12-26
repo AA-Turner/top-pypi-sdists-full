@@ -4,6 +4,7 @@ import io
 import os
 import tempfile
 import threading
+import time
 import zipfile
 import zlib
 from collections.abc import Iterator
@@ -43,10 +44,17 @@ from excel_mcp.errors import (
 from excel_mcp.lazy_edit import LazyEdit
 from excel_mcp.lazy_workbook import Parts, held_cells, load_lazy
 from excel_mcp.package import lazy_records
-from excel_mcp.paths import MACRO_SUFFIXES, TEMPLATE_SUFFIXES, PathPolicy
+from excel_mcp.paths import BINARY_SUFFIXES, MACRO_SUFFIXES, TEMPLATE_SUFFIXES, PathPolicy
+from excel_mcp.process_lock import process_lock
 from excel_mcp.values import text_length
+from excel_mcp.xlsb import DamagedError, is_binary_package, load_binary
 from excel_mcp.zip_limits import check_expansion, too_large
 
+_REPLACE_SECONDS = 1.0
+NO_SHEETS = (
+    "has no sheets that can be read here. If it was saved as 'Strict Open XML Spreadsheet', save "
+    "it in Excel as an ordinary Excel Workbook (.xlsx)."
+)
 MAX_IMAGE_BYTES = 10 * 1024 * 1024
 # The cells loaded by the edit this call is part of, which reads it makes for results share.
 _edit_budget: ContextVar[CellBudget | None] = ContextVar("edit_budget", default=None)
@@ -75,7 +83,17 @@ class Workspace:
         return self.paths.resolve(raw_path)
 
     def resolve_existing(self, raw_path: str) -> Path:
-        path = self.resolve(raw_path)
+        return self._check_existing(self.resolve(raw_path))
+
+    def resolve_readable(self, raw_path: str) -> Path:
+        """`resolve_existing`, also for .xlsb files, which only some readers can open."""
+        return self._check_existing(self.paths.resolve_readable(raw_path))
+
+    def is_binary(self, raw_path: str) -> bool:
+        """Whether this is an .xlsb workbook, of which only the saved values are read."""
+        return self.paths.resolve_readable(raw_path).suffix.lower() in BINARY_SUFFIXES
+
+    def _check_existing(self, path: Path) -> Path:
         if not path.is_file():
             raise WorkbookNotFoundError(f"Workbook {self.display(path)} does not exist.")
         size = path.stat().st_size
@@ -121,7 +139,7 @@ class Workspace:
 
     def store_csv(self, raw_path: str, content: bytes, *, overwrite: bool) -> Path:
         path = self.paths.resolve_csv(raw_path)
-        with self._write_lock:
+        with self._writing(path):
             self._check_overwrite(path, overwrite)
             write_atomically(path, content)
         return path
@@ -175,8 +193,12 @@ class Workspace:
 
         Its worksheets are openpyxl read-only views: they hold only cell values (no
         formatting, merged ranges, tables or charts) and re-parse the sheet on each pass.
+        Of an .xlsb workbook only stored results can be read (``data_only``).
         """
-        path = self.resolve_existing(raw_path)
+        path = self.resolve_readable(raw_path)
+        if path.suffix.lower() in BINARY_SUFFIXES:
+            yield from self._stream_binary(path, data_only=data_only)
+            return
         if not data_only:  # stored results are read as they are, without translating formulas
             self._check_zip(path)
             try:
@@ -193,10 +215,28 @@ class Workspace:
             finally:
                 close_workbook(workbook)
 
+    def _stream_binary(self, path: Path, *, data_only: bool) -> Iterator[Workbook]:
+        if not data_only:
+            raise InvalidArgumentError(
+                f"The formulas of {self.display(path)} cannot be shown, because .xlsb files "
+                "store them compiled. Use mode='values' for their saved results, or save the "
+                "workbook as .xlsx in Excel."
+            )
+        self._check_zip(path)
+        try:
+            workbook = load_binary(path)
+        except Exception as error:
+            raise self._unreadable(path, error) from None
+        try:
+            with self._damage_as_error(path):
+                yield workbook
+        finally:
+            close_workbook(workbook)
+
     @contextmanager
     def edit(self, raw_path: str) -> Iterator[Workbook]:
         """Open a workbook and save it only if the block finishes without error."""
-        with self._write_lock:
+        with self._writing(self.resolve(raw_path)):
             path = self.resolve_existing(raw_path)
             budget = CellBudget(self.limits.max_loaded_cells)
             workbook, lazy = self._load_for_edit(path, budget)
@@ -212,7 +252,7 @@ class Workspace:
                 from excel_mcp.operations.results import store_results
                 from excel_mcp.operations.spill import refresh_spills
 
-                refresh_spills(workbook, self.limits.max_cells)
+                refresh_spills(workbook, self.limits)
                 if lazy is None:  # the rows of a large sheet that were not parsed are unknown
                     store_results(workbook)
                 _pin_hyperlinks(workbook)
@@ -234,7 +274,7 @@ class Workspace:
         workbook.template = path.suffix.lower() in TEMPLATE_SUFFIXES
         if macro_enabled:
             macros.store_project(workbook, macros.new_project(workbook))
-        with self._write_lock:
+        with self._writing(path):
             try:
                 self._check_overwrite(path, overwrite)
                 save_atomically(workbook, path, self.limits.max_file_bytes)
@@ -252,10 +292,16 @@ class Workspace:
             self._check_macro_target(path, "Uploads cannot be stored as macro-enabled workbooks")
         else:
             content = macros.without_macros(content)
-        with self._write_lock:
+        with self._writing(path):
             self._check_overwrite(path, overwrite)
             write_atomically(path, content)
         return path
+
+    @contextmanager
+    def _writing(self, path: Path) -> Iterator[None]:
+        """Let one edit at a time through, here and in other server processes."""
+        with self._write_lock, process_lock(path):
+            yield
 
     def _check_macro_target(self, path: Path, problem: str) -> None:
         if path.suffix.lower() in MACRO_SUFFIXES and not self.allow_macro_workbooks:
@@ -275,7 +321,7 @@ class Workspace:
     ) -> Workbook:
         self._check_zip(path)
         try:
-            return load_workbook(
+            workbook = load_workbook(
                 handle,
                 data_only=data_only,
                 read_only=stream,
@@ -284,6 +330,9 @@ class Workspace:
             )
         except Exception as error:
             raise self._unreadable(path, error) from None
+        if not workbook.sheetnames:
+            raise WorkbookError(f"{self.display(path)} {NO_SHEETS}")
+        return workbook
 
     def _budget(self) -> CellBudget:
         """The budget of the edit that this call is part of, or else a new one."""
@@ -308,8 +357,14 @@ class Workspace:
     def _check_zip(self, path: Path) -> None:
         if not zipfile.is_zipfile(path):
             raise WorkbookError(
-                f"{self.display(path)} is not an Excel workbook. Only .xlsx/.xlsm files are "
-                "supported; legacy .xls and CSV files must be converted first."
+                f"{self.display(path)} is not an Excel workbook. Only .xlsx/.xlsm files, "
+                "and .xlsb files for reading, are supported; legacy .xls and CSV files must be "
+                "converted first."
+            )
+        if path.suffix.lower() not in BINARY_SUFFIXES and is_binary_package(path):
+            raise WorkbookError(
+                f"{self.display(path)} is a binary workbook with the wrong extension. Rename it to "
+                ".xlsb to read its values, or save it as .xlsx in Excel."
             )
 
     @contextmanager
@@ -317,7 +372,7 @@ class Workspace:
         """Parts are parsed as sheets are read, so damage surfaces after the workbook is open."""
         try:
             yield
-        except (ParseError, zipfile.BadZipFile, zlib.error) as error:
+        except (ParseError, zipfile.BadZipFile, zlib.error, EOFError, DamagedError) as error:
             raise self._unreadable(path, error) from None
 
     def _unreadable(self, path: Path, error: Exception) -> ExcelMCPError:
@@ -384,11 +439,25 @@ def write_atomically(path: Path, content: bytes) -> None:
     try:
         with os.fdopen(handle, "wb") as file:
             file.write(content)
-        temp_path.replace(path)
+        _swap_in(temp_path, path)
     except OSError as error:
         raise WorkbookError(f"Could not save the workbook: {error.strerror}.") from None
     finally:
         temp_path.unlink(missing_ok=True)
+
+
+def _swap_in(temp_path: Path, path: Path) -> None:
+    """Replace ``path``. Windows refuses while a virus scanner or indexer has the file open,
+    which it does for a moment after each save, so a refusal only counts if it lasts."""
+    deadline = time.monotonic() + _REPLACE_SECONDS
+    while True:
+        try:
+            temp_path.replace(path)
+            return
+        except PermissionError:
+            if os.name != "nt" or time.monotonic() > deadline:
+                raise
+            time.sleep(0.02)
 
 
 def close_workbook(workbook: Workbook) -> None:

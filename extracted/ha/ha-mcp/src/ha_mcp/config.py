@@ -9,6 +9,7 @@ module holds the settings singleton and the embedded-mode connection.
 # isort: off
 import threading
 
+from ha_mcp._version import is_embedded
 from ha_mcp.runtime_config import register_settings_reset
 
 from ha_mcp.config_backup import (
@@ -19,7 +20,6 @@ from ha_mcp.config_overrides import (
     _BETA_GATE_LOGGED as _BETA_GATE_LOGGED,
     _apply_advanced_overrides as _apply_advanced_overrides,
     _apply_feature_flag_overrides as _apply_feature_flag_overrides,
-    _coerce_advanced_override_value as _coerce_advanced_override_value,
     _read_feature_flag_override_file as _read_feature_flag_override_file,
     get_feature_flag_origin as get_feature_flag_origin,
 )
@@ -64,7 +64,6 @@ __all__ = [
     "BackupOverrideField",
     "FeatureFlagField",
     "Settings",
-    "_coerce_advanced_override_value",
     "_read_feature_flag_override_file",
     "_settings",
     "get_backup_setting_origin",
@@ -73,6 +72,7 @@ __all__ = [
     "get_feature_flag_origin",
     "get_global_settings",
     "get_settings",
+    "load_settings",
     "parse_extra_yaml_write_keys",
     "reset_global_settings",
     "set_embedded_connection",
@@ -92,10 +92,8 @@ def parse_extra_yaml_write_keys(settings: Settings) -> list[str]:
     would mean a second copy to keep in lockstep for no gain: a denied key sent
     on the wire is dropped there anyway.
 
-    Lives in this module rather than next to the YAML tool because the backup
-    restore path needs it too, and ``backup_manager`` importing a ``tools_*``
-    module would add an import edge that binds ``tools_yaml_config``'s
-    module-level names at restore time.
+    Lives in this module rather than next to the YAML tool because the restore
+    of a YAML backup (``backup_yaml``) needs it too.
     """
     # Direct attribute access, matching ``_disabled_packages_keys``: a future
     # rename must raise loudly rather than silently return an empty list,
@@ -122,7 +120,7 @@ def set_embedded_connection(
     token: str,
     verify_ssl: bool | None = None,
     config_dir: str | None = None,
-    llm_api_enabled: bool | None = None,
+    llm_api_enabled: bool = False,
 ) -> None:
     """Register the in-process HA connection for embedded mode.
 
@@ -144,8 +142,7 @@ def set_embedded_connection(
     derives an ``https://127.0.0.1`` loopback URL from Home Assistant's SSL
     config (issue #1890): HA's certificate is issued for its hostname, never
     for 127.0.0.1, so verification on the loopback connection can only fail.
-    ``None`` (the default, and what pre-#1890 components pass implicitly)
-    leaves ``Settings.verify_ssl`` alone.
+    ``None`` (the default) leaves ``Settings.verify_ssl`` alone.
 
     ``config_dir`` is Home Assistant's own configuration directory (#2329).
     Embedded mode is its only writer and it is read back through
@@ -155,6 +152,10 @@ def set_embedded_connection(
     routing the read through the component, and grants nothing an external
     server could not already reach.
     """
+    # Validate both before changing the live connection. Assignment to an
+    # existing Settings instance bypasses Pydantic's field validators.
+    url = Settings.validate_homeassistant_url(url)
+    token = Settings.validate_homeassistant_token(token)
     _EMBEDDED_CONNECTION["url"] = url
     _EMBEDDED_CONNECTION["token"] = token
     if verify_ssl is None:
@@ -165,10 +166,7 @@ def set_embedded_connection(
         _EMBEDDED_CONNECTION.pop("config_dir", None)
     else:
         _EMBEDDED_CONNECTION["config_dir"] = config_dir
-    if llm_api_enabled is None:
-        _EMBEDDED_CONNECTION.pop("llm_api_enabled", None)
-    else:
-        _EMBEDDED_CONNECTION["llm_api_enabled"] = llm_api_enabled
+    _EMBEDDED_CONNECTION["llm_api_enabled"] = llm_api_enabled
     if _settings is not None:
         _apply_embedded_connection(_settings)
 
@@ -198,9 +196,8 @@ def offered_feature_flags() -> tuple[FeatureFlagField, ...]:
 def get_embedded_config_dir() -> str | None:
     """Home Assistant's configuration directory, when running embedded.
 
-    ``None`` outside embedded mode, and on an embedded install whose component
-    predates the ``config_dir`` keyword. Consumers must treat it as an optional
-    capability and fall back to their component / service path.
+    ``None`` outside embedded mode, where consumers take their component /
+    service path.
     """
     config_dir = _EMBEDDED_CONNECTION.get("config_dir")
     return config_dir if isinstance(config_dir, str) and config_dir else None
@@ -211,13 +208,9 @@ def should_emit_llm_api_metadata() -> bool:
 
     Standalone and add-on clients have no consumer for ``_meta.ha_mcp``. An
     embedded server needs it only when the custom component exposes its LLM
-    API. A missing flag means an older component, so preserve the historical
-    embedded behavior until that component is upgraded.
+    API.
     """
-    if not _EMBEDDED_CONNECTION:
-        return False
-    enabled = _EMBEDDED_CONNECTION.get("llm_api_enabled")
-    return enabled if isinstance(enabled, bool) else True
+    return _EMBEDDED_CONNECTION.get("llm_api_enabled") is True
 
 
 def reset_embedded_connection() -> None:
@@ -233,6 +226,8 @@ def reset_embedded_connection() -> None:
 def _apply_embedded_connection(settings: Settings) -> None:
     """Apply the in-process embedded HA connection (url/token/verify_ssl) if registered.
 
+    Also defaults ``code_mode_saved_tools_path`` to the data directory when unset.
+
     No-op outside embedded mode. Plain ``setattr`` (``validate_assignment`` is off
     on ``Settings``, mirroring ``_apply_backup_overrides``), so the loopback URL
     and admin token are set in memory without ever passing through ``os.environ``.
@@ -247,6 +242,36 @@ def _apply_embedded_connection(settings: Settings) -> None:
     verify_ssl = _EMBEDDED_CONNECTION.get("verify_ssl")
     if isinstance(verify_ssl, bool):
         settings.verify_ssl = verify_ssl
+    if _EMBEDDED_CONNECTION and not settings.code_mode_saved_tools_path:
+        # The integration has no option for this path, so saved custom tools
+        # go to the server's data directory and survive a restart (#3359).
+        from .utils.data_paths import get_data_dir
+
+        settings.code_mode_saved_tools_path = str(get_data_dir() / "saved_tools.json")
+
+
+def load_settings() -> Settings:
+    """Build the settings as saved now, without publishing them.
+
+    For showing and checking saved values: several of them apply only at the
+    next start, so they must not reach the readers of ``get_global_settings``.
+    In the app (add-on), its options are the ones from the last start;
+    ``settings_ui._handlers_server.saved_settings`` adds the saved feature flags.
+    """
+    if is_embedded() or is_embedded_mode():
+        # Core may import us before registering its connection. Use the
+        # usual unset defaults instead of validating inherited credentials.
+        settings = Settings(
+            HOMEASSISTANT_URL=OAUTH_MODE_URL,
+            HOMEASSISTANT_TOKEN=OAUTH_MODE_TOKEN,
+        )
+    else:
+        settings = get_settings()
+    _apply_feature_flag_overrides(settings)
+    _apply_backup_overrides(settings)
+    _apply_advanced_overrides(settings)
+    _apply_embedded_connection(settings)
+    return settings
 
 
 def get_global_settings() -> Settings:
@@ -266,12 +291,7 @@ def get_global_settings() -> Settings:
     global _settings
     with _SETTINGS_LOCK:
         if _settings is None:
-            settings = get_settings()
-            _apply_feature_flag_overrides(settings)
-            _apply_backup_overrides(settings)
-            _apply_advanced_overrides(settings)
-            _apply_embedded_connection(settings)
-            _settings = settings
+            _settings = load_settings()
         return _settings
 
 

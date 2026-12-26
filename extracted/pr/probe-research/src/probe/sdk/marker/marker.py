@@ -405,7 +405,7 @@ def home_path(session_id: str) -> Path:
 def write_run_home(session_id: str, *, project: str, project_id: str, experiment: "str | None" = None,
                    experiment_id: "str | None" = None, base_url: str, customer_id: "str | None",
                    set_by: "str | None" = None) -> bool:
-    """Record where this session's runs go (`probe session home set`): the project, and the
+    """Record where this session's runs go (`probe session project set`): the project, and the
     experiment when one is named, by slug and id, with the server and team they were
     resolved on, and who set it (`set_by`: a `HOME_SET_BY_*`). True when it landed. No expiry:
     the daemon replaces it when the work moves."""

@@ -193,6 +193,14 @@ class TestTagCodec:
         with pytest.raises(ValueError):
             encode_tag(tag, bytearray(2), 1)
 
+    @pytest.mark.parametrize("value", [[], [1, 2], [1, 2, 3, 4]])
+    def test_wrong_number_of_array_values(self, value: list[int]) -> None:
+        tag = parse_tag("DB1:0:INT[3]")
+        buf = bytearray(b"123456")
+        with pytest.raises(ValueError, match=f"expected 3 INT values, got {len(value)}"):
+            encode_tag(tag, buf, value)
+        assert buf == bytearray(b"123456")
+
     def test_private_names_still_work(self) -> None:
         from snap7.client import _decode_tag, _encode_tag
 
@@ -720,6 +728,12 @@ class TestTagStringRendering:
         tag = NodeS7Tag(area=Area.DB, db_number=1, byte_offset=0, datatype="INT", count=5)
         assert str(tag) == "DB1:0:INT[5]"
         assert parse_tag(str(tag)).count == 5
+
+    @pytest.mark.parametrize("address", ["DB1.DBX9.4:BOOL[6]", "M9.4:BOOL[6]", "I0.0:BOOL[16]"])
+    def test_bool_array_keeps_count(self, address: str) -> None:
+        tag = parse_tag(address)
+        assert str(tag) == address
+        assert parse_tag(str(tag)) == tag
 
     def test_bare_tag_defaults_to_plc4x(self) -> None:
         t = Tag(area=Area.DB, db_number=1, byte_offset=4, datatype="REAL")

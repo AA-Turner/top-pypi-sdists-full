@@ -17,41 +17,33 @@ import pytest
 
 from shipmill.agents import AgentsConfig, Mode
 from shipmill.autonomy import Hold
-from shipmill.claude_pause import LOGIN, Pause, save_pause
+from shipmill.domain.gate.change_check import Changes
+from shipmill.domain.gate.credential_pause import LOGIN
+from shipmill.domain.gate.credential_pause import CredentialPause as Pause
+from shipmill.domain.gate.gate_records import End, Flight, Hand, Handed, WaitedItem
+from shipmill.domain.gate.gate_session import GateSession
+from shipmill.domain.gate.host_pause import HostPause
+from shipmill.domain.gate.item_identity import item_key
+from shipmill.domain.gate.walk_records import CURSOR_OVERLAP, SweepFailed, Swept
+from shipmill.domain.gate.watch_row import WatchRow as Finding
 from shipmill.errors import ReleaseError
-from shipmill.findings import Finding
+from shipmill.forge import precheck
 from shipmill.gate import (
-    PRECHECK,
     TICK,
     Action,
     Decision,
     Prechecker,
-    gate,
     load_tick,
-    never,
-    precheck_script,
     state_dir,
     tick_record,
 )
-from shipmill.gitrepo import Git
-from shipmill.host_pause import HostPause, HostSeams, save_host_pause
+from shipmill.host.git import Git
 from shipmill.model import ItemRef
-from shipmill.walk import (
-    CURSOR,
-    CURSOR_OVERLAP,
-    HANDED,
-    SWEEP,
-    SWEEP_FAILED,
-    Changes,
-    End,
-    Flight,
-    Hand,
-    Handed,
-    SweepFailed,
-    Swept,
-    WaitedItem,
-    item_key,
-)
+from shipmill.store.credential_pauses import save_pause
+from shipmill.store.gate_records import HANDED, save_handed
+from shipmill.store.host_pause import HostSeams, save_host_pause
+from shipmill.store.precheck import PRECHECK
+from shipmill.store.walk_records import CURSOR, SWEEP, SWEEP_FAILED, save_sweep_failed, save_swept
 
 from .test_gate import NO_PRUNE, FakeClaude, checkout, host
 from .test_gate_parked_holds import BEFORE, HEAD, SHA, Bodies
@@ -59,11 +51,16 @@ from .test_gate_parked_holds import pr as parked_pr
 from .test_gate_probe import Probe
 from .test_gate_walk import INCIDENT, NOW, ONE, REPO, Source, cfg, dead_launch
 from .test_hooks_selftest import BROKEN, PASSED, FakeSelfTest
+from .tick_cases import gate
 
 __all__ = ["checkout"]  # the fixture, imported for the tests below
 
 WORKFLOW = "release.yml"
 MINUTE = dt.timedelta(minutes=1)
+
+
+def never(now: dt.datetime) -> bool:
+    return False
 
 
 def at(minutes: float) -> dt.datetime:
@@ -183,7 +180,7 @@ def kept(git: Git) -> dict[str, Any]:
 
 
 def paths() -> list[str]:
-    found: list[str] = precheck_script().paths(REPO, "main", (WORKFLOW,))
+    found: list[str] = precheck.paths(REPO, "main", (WORKFLOW,))
     return found
 
 
@@ -289,28 +286,29 @@ def test_s103_3_a_failed_pre_check_read_is_a_move(checkout: Git, failing: str) -
 
 def test_s103_3_gh_api_i_output_reads_as_its_status_etag_and_body() -> None:
     """gh exits 1 on a 304 or a 404, so the status comes from what `gh api -i` printed"""
-    script = precheck_script()
     ok = 'HTTP/2.0 200 OK\r\nEtag: W/"abc"\r\nX-Other: 1\r\n\r\n{"tag_name": "v1"}'
-    assert script.parse_include(ok) == (200, 'W/"abc"', '{"tag_name": "v1"}')
-    assert script.parse_include('HTTP/2.0 304 Not Modified\nETag: "x"\n\n') == (304, '"x"', "")
-    assert script.parse_include("gh: not logged in")[0] == 0  # no answer: a failed read, so a move
+    assert precheck.parse_include(ok) == (200, 'W/"abc"', '{"tag_name": "v1"}')
+    assert precheck.parse_include('HTTP/2.0 304 Not Modified\nETag: "x"\n\n') == (304, '"x"', "")
+    assert precheck.parse_include("gh: not logged in")[0] == 0  # no answer: a failed read, so a move
 
 
 # -- when the change check runs (spec 138 took the --every window out: tests/test_gate_precheck_move.py)
 
 
 def hand_past_retry(git: Git) -> None:
-    Handed({item_key(INCIDENT): Hand("s0", NOW - dt.timedelta(hours=25))}).save(state_dir(git) / HANDED)
+    save_handed(
+        state_dir(git) / HANDED, Handed({item_key(INCIDENT): Hand(GateSession("s0"), NOW - dt.timedelta(hours=25))})
+    )
 
 
 def sweep_due(git: Git) -> None:
-    Swept(NOW - dt.timedelta(hours=7), (), None).save(state_dir(git) / SWEEP)
+    save_swept(state_dir(git) / SWEEP, Swept(NOW - dt.timedelta(hours=7), (), None))
 
 
 def idle_hand_due(git: Git) -> None:
     """Spec 092 (S-092-5): an idle hand naming nothing to wait on, idle_days old, is due"""
     old = NOW - dt.timedelta(days=cfg().idle_days + 1)
-    Handed({"PRS_OPEN #5": Hand("s0", old, idle=True)}).save(state_dir(git) / HANDED)
+    save_handed(state_dir(git) / HANDED, Handed({"PRS_OPEN #5": Hand(GateSession("s0"), old, idle=True)}))
 
 
 GATE_SIDE: dict[str, Callable[[Git], None]] = {
@@ -343,7 +341,7 @@ def test_s112_14_a_sweep_backing_off_is_wanted_only_once_the_back_off_passed(
     source, forge = Source(), Forge()
     first(checkout, source, forge)
     sweep_due(checkout)
-    SweepFailed(at(failed_at), 2, "boom").save(state_dir(checkout) / SWEEP_FAILED)
+    save_sweep_failed(state_dir(checkout) / SWEEP_FAILED, SweepFailed(at(failed_at), 2, "boom"))
     tick(checkout, source, forge, at(30), agents=cfg(Mode.HEADLESS))
     assert ("changes" in source.reads) is wanted
 
@@ -375,7 +373,9 @@ def outside_hold(git: Git) -> Bodies:
 def outside_wait(git: Git) -> Bodies:
     """An idle hand waiting on another repo's item (S-092-2), as a walk keeps it"""
     waits = ItemRef("o/r", 5)
-    Handed({"PRS_OPEN #3": Hand("s0", BEFORE, HEAD, idle=True, waits=waits)}).save(state_dir(git) / HANDED)
+    save_handed(
+        state_dir(git) / HANDED, Handed({"PRS_OPEN #3": Hand(GateSession("s0"), BEFORE, HEAD, idle=True, waits=waits)})
+    )
     source = Bodies({3: [Finding("PRS_OPEN", REPO, "#3", False, ((3, SHA),), "land")]}, prs=[parked_pr(3)])
     source.named[3] = waits
     source.items[waits] = WaitedItem(BEFORE, False)

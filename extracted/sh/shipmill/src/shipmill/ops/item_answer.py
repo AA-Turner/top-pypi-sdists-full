@@ -22,10 +22,12 @@ from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from typing import Protocol
 
-from shipmill import cli_command, start
+from shipmill import cli_command
 from shipmill.domain import author as author_rules
 from shipmill.domain.errors import ShipmillError
+from shipmill.domain.gate import start, start_record
 from shipmill.domain.gate.claim import Claim
+from shipmill.domain.gate.triage_line import note_waits
 from shipmill.domain.items import graph_build, label, label_registry, readings
 from shipmill.domain.items.command_marks import remark_holds
 from shipmill.domain.items.goal import DirectionReads, DirectionTree, GoalFacts, KeptDirection
@@ -37,14 +39,13 @@ from shipmill.domain.items.item_marks import goal_of
 from shipmill.domain.items.kind import Kind
 from shipmill.domain.items.listing import Listing
 from shipmill.domain.items.source import AS_IS, ItemSource, Known, Unread
-from shipmill.domain.items.state import Rules
+from shipmill.domain.items.state import Derivation, Rules, Triaged
 from shipmill.domain.items.verdict import QUEUED, BaseHead, StoredVerdict, VerdictKey, VerdictStore
 from shipmill.domain.items.walk import GateRecord, Reading, Walk, chain, derive
 from shipmill.domain.items.window import queued
 from shipmill.domain.marks import plan_marks, thread_marks
 from shipmill.domain.marks.codec import CommentRef, Marker
 from shipmill.domain.reference import ItemRef
-from shipmill.item_records import note_waits
 from shipmill.ops.refusal import HOLD_CODES, Next, Refusal
 from shipmill.ops.stored import refusals as stored_refusals
 from shipmill.policy.direction import DIRECTION, Direction, GoalForm, Horizon, MeasureForm, Text
@@ -60,7 +61,7 @@ class ItemStore(ItemSource, Protocol):
     waits on, its sub-issues and the pull requests that close it, transitively, to depth), its
     parent, and the items whose links say they wait on it, one level; ref itself not among them.
     A closed item is named but not drilled through: its links keep nothing open.
-    `item_cache.Cache` drills with one recursive query over its `links` (S-158-14)"""
+    `store.cache.Cache` drills with one recursive query over its `links` (S-158-14)"""
 
     def drill(self, ref: ItemRef, depth: int) -> tuple[ItemRef, ...]: ...
 
@@ -363,7 +364,7 @@ def facts_record(facts: ItemFacts, bot_login: str | None = None) -> dict[str, ob
 
 def linked(readings: Sequence[Reading]) -> tuple[Reading, ...]:
     """The readings `chain` places: an issue counts with what its state's note says it waits
-    on, as `status --item` reads it (`item_records.note_waits`): an IN_PROGRESS or AGENT_DRAFT
+    on, as `status --item` reads it (`triage_line.note_waits`): an IN_PROGRESS or AGENT_DRAFT
     one its open pull requests, a BLOCKED one its targets not closed (#2947: a hold a comment
     names, an open pull request among them). A pull request in a waiting row clears by that row,
     the row's own text being the watch's and no fact; every other reading as derived"""
@@ -418,8 +419,15 @@ def root_verdict(
 
 # -- spec 161: `items show N`'s one typed answer (section 1) ----------------------------------------
 
-type StartOf = Callable[[ItemFacts, Mapping[ItemRef, ItemFacts], dt.datetime], Mapping[str, object] | None]
+type StartOf = Callable[[Derivation], Callable[[ItemFacts], Mapping[str, object] | None]]
+"""Each open issue's start record over one derivation, by its facts: the caller keeps the
+derivation and what this gives for it while it reads its records (#3430)"""
 type Listed = Callable[[str], Listing]
+
+
+def no_start(derivation: Derivation) -> Callable[[ItemFacts], Mapping[str, object] | None]:
+    """The start records of rules that give none: no issue is a candidate"""
+    return lambda facts: None
 
 
 class ListedOnce:
@@ -530,7 +538,7 @@ class NoGoal(ShipmillError):
 
 class GoalStore(Protocol):
     """S-161 section 8: where a repo's goal rows and the direction SHAs they were read from are
-    kept; `item_cache.Cache` keeps them in its `goals` and `direction` tables. `keep_direction`
+    kept; `store.cache.Cache` keeps them in its `goals` and `direction` tables. `keep_direction`
     with no SHAs (no direction file left) and no goals clears the repo's rows"""
 
     def direction(self, repo: str) -> KeptDirection | None: ...
@@ -725,8 +733,10 @@ def built(
     facts = {r: k.facts for r, k in known.items()}
     repo = root.repo
     readings: tuple[Reading, ...] = ()
+    triaged: Mapping[ItemRef, Triaged] = {}
     if any(f.open for f in facts.values()):
-        readings, _ = derive(tuple(facts.values()), ctx.gate, ctx.now, ctx.rules)
+        readings, triaged = derive(tuple(facts.values()), ctx.gate, ctx.now, ctx.rules)
+    start_of = ctx.start_of(Derivation(facts, ctx.now, triaged))  # #3430: kept here while its records are read
     by_ref = {r.item.facts.ref: r for r in readings}
     home = [r for r in linked(readings) if r.item.facts.ref.repo.casefold() == repo.casefold()]
     chained = chain(home, repo)
@@ -737,21 +747,21 @@ def built(
         placed[ref] = (reading.item.state or reading.item.row, holder)
     clauses = start_facts(repo, readings, ctx)
     goal_needs: dict[ItemRef, str] = {}
-    starts: dict[ItemRef, start.Start] = {}
+    starts: dict[ItemRef, start_record.Start] = {}
     failed: dict[ItemRef, tuple[tuple[ItemRef | None, str], ...]] = {}
     for ref, row in sorted(facts.items()):
         if row.kind is not Kind.ISSUE or not row.open or ref.repo.casefold() != repo.casefold():
             continue
         missing = unread_relations(row, facts, unread)
         try:
-            record = ctx.start_of(row, facts, ctx.now)
+            record = start_of(row)
         except ShipmillError:
             if not missing:
                 raise
             failed[ref] = missing
             continue
         if record is not None:  # read by the start predicate's own parser (#3065): a refusal raises
-            ((_, starts[ref]),) = start.parse_start({str(ref.number): dict(record)})
+            starts[ref] = start_record.start_of(str(ref.number), dict(record))
     stacks = {r: [h.on for h in start.stack_bases(start.Candidate(r.number, s), clauses)] for r, s in starts.items()}
     edges = graph_build.edges_of(facts, starts, {repo: ctx.listing}, ctx.now, stacks=stacks, bot_login=ctx.bot_login)
     nodes_facts: dict[ItemRef, GraphFacts] = {**facts, **unread}
@@ -1090,9 +1100,7 @@ def goal_graph(
     more, missed = with_parents(source, known, unread, open_age, later)
     known.update(more)
     unread.update(missed)
-    ctx = Context(
-        gate_state, rules, now, start_of or (lambda facts, known, now: None), listing, limits, bot_login, source
-    )
+    ctx = Context(gate_state, rules, now, start_of or no_start, listing, limits, bot_login, source)
 
     def state_of(plans: Mapping[ItemRef, Node], projects: Mapping[ItemRef, Node]) -> tuple[str, Holder | None, str]:
         found = goal_state(goal, plans, projects, tagged=is_tagged, reviewed=is_reviewed)

@@ -32,6 +32,8 @@
 //! interrupted check stops instead of being silently reported as a non-member.
 
 use std::cmp::{Ordering, Reverse};
+use std::collections::hash_map::Entry;
+use std::hash::BuildHasher;
 use std::mem::ManuallyDrop;
 use std::ops::ControlFlow;
 
@@ -40,14 +42,15 @@ use pyo3::intern;
 use pyo3::prelude::*;
 use pyo3::sync::PyOnceLock;
 use pyo3::types::{PyBytes, PyDict, PyFrozenSet, PyList, PySet, PyString, PyTuple, PyType};
+use rustc_hash::{FxBuildHasher, FxHashMap};
 use valgebra_core::{
-    ClassIx, CollKind, ConstIx, Constraint, DefIx, Field, MapClause, OperandIx, PathSegment,
-    PredIx, Schema, Violation,
+    ClassIx, CollKind, ConstIx, DefIx, Field, MapClause, OperandIx, PathSegment, PredIx, Schema,
+    Violation,
 };
 
 use crate::build::declares_of_kind;
 use crate::check::ctx::{Ctx, Entered, MAX_RECURSION_DEPTH, MAX_WALK_DEPTH, WalkMode};
-use crate::check::index::{Tagged, TaggedPlan, in_its_records, pinned_to};
+use crate::check::index::{Tagged, TaggedPlan};
 use crate::check::memo::{Answer, Room};
 use crate::check::violation::{class_label_in, summarize_in, summarize_value, type_mismatch};
 use crate::codes::{
@@ -60,17 +63,18 @@ use crate::oracle::special_lookup;
 mod record;
 mod scalar;
 mod sequence;
+mod tags;
 mod tree;
 
 use record::{
-    Decided, check_attr_record, check_keyed_map_apart, field_holds, keyed_map_explain,
-    keyed_map_matches,
+    Decided, check_attr_record, check_keyed_map_apart, keyed_map_explain, keyed_map_matches,
 };
 use scalar::{
     admit, check_literal, check_refine, homogeneous_scalar, is_of_its_kind, scalar_admits,
     scalar_member, scalar_of,
 };
 use sequence::{check_frozenset, check_seq, check_set};
+use tags::read_the_tags;
 use tree::tree_member;
 
 pub(crate) use scalar::root_scalar;
@@ -573,7 +577,7 @@ fn operand_at<'a, 'py>(
     pool_slot(ctx, index.get(), py)
 }
 
-/// The callable behind a [`Constraint::Predicate`].
+/// The callable behind a [`Constraint::Predicate`](valgebra_core::Constraint::Predicate).
 fn predicate_at<'a, 'py>(
     ctx: Ctx<'a>,
     index: PredIx,
@@ -1315,10 +1319,16 @@ fn explain_union(members: &[Schema], value: &Value<'_, '_>, frame: &mut Frame<'_
     if ctx.state.signals.fatal_seen.get() {
         return false;
     }
-    let named = named_record(members, value, ctx);
+    // The record branch the value's tags choose, whose place in the union the
+    // report of a tag every record refuses takes.
+    let tags = read_the_tags(members, &refused, value, frame);
+    let (told, refused_there, mut outside) = match tags {
+        Some(tags) => (Some(tags.at), tags.refused_there, tags.report),
+        None => (None, 0, None),
+    };
     // A branch past the probe, or one a class beside its record refused, was
     // decided and not kept, so it is explained from its first field.
-    if let Some(at) = named
+    if let Some(at) = told
         && !refused.iter().any(|(kept, _)| *kept == at)
         && let Some(branch) = members.get(at)
     {
@@ -1332,7 +1342,7 @@ fn explain_union(members: &[Schema], value: &Value<'_, '_>, frame: &mut Frame<'_
             },
         ));
     }
-    let chosen = named.or_else(|| chosen_record(&refused));
+    let chosen = told.or_else(|| chosen_record(&refused));
     // The branch whose first failure lies furthest past the union's location,
     // in levels of the value. A path longer than the location's goes at least
     // one level past it, since a key's mark, which is no level, follows its
@@ -1358,12 +1368,9 @@ fn explain_union(members: &[Schema], value: &Value<'_, '_>, frame: &mut Frame<'_
     let entered = ctx.state.memo.entered();
     for (at, walked) in refused {
         let branch = match walked {
-            // A record behind a rule or a meet that the tag does not name.
-            Refused::Pending(branch_schema)
-                if named.is_some_and(|named| named != at) && holds_a_record(branch_schema) =>
-            {
-                continue;
-            }
+            // A branch the tag is outside of, whatever else it holds.
+            _ if told.is_some_and(|told| told != at) && refused_there & (1 << at) != 0 => continue,
+            _ if told == Some(at) && outside.is_some() => outside.take().unwrap_or_default(),
             Refused::Pending(branch_schema) => {
                 let mut branch = Vec::new();
                 let matched = {
@@ -1379,7 +1386,7 @@ fn explain_union(members: &[Schema], value: &Value<'_, '_>, frame: &mut Frame<'_
                 }
                 branch
             }
-            Refused::Record(..) if Some(at) != chosen => continue,
+            Refused::Record(..) if told.is_none() && Some(at) != chosen => continue,
             Refused::Record(fields, defaults, decided) => {
                 let mut branch = Vec::new();
                 let mut explaining = Frame::new(&mut *frame.path, &mut branch, ctx);
@@ -1392,7 +1399,7 @@ fn explain_union(members: &[Schema], value: &Value<'_, '_>, frame: &mut Frame<'_
         };
         // A rule over the record the tag names refuses at the union's own
         // location, having got as far as the tag.
-        if first.path.len() <= base_depth && named != Some(at) {
+        if first.path.len() <= base_depth && told != Some(at) {
             if declined.is_none() && walk_declined(first.code) {
                 declined = Some(branch);
             }
@@ -1402,7 +1409,7 @@ fn explain_union(members: &[Schema], value: &Value<'_, '_>, frame: &mut Frame<'_
         // earliest.
         best = match best {
             Some(held) => match progress(&held).cmp(&progress(&branch)) {
-                Ordering::Equal if named == Some(at) => Some(branch),
+                Ordering::Equal if told == Some(at) => Some(branch),
                 Ordering::Less => Some(branch),
                 Ordering::Equal | Ordering::Greater => Some(held),
             },
@@ -1630,113 +1637,8 @@ fn named_record_decided(
     ControlFlow::Continue(Some((position, Some(decided))))
 }
 
-/// The record branch a refused value's tag names, as its position in the union:
-/// where every record branch pins one key to constants, the one whose constants
-/// hold the value's entry there, or `None` where no such key tells one branch
-/// from the rest. A rule or a meet over a record is a record branch, whose
-/// values are the record's ([`in_its_records`]).
-///
-/// Every other record refuses that entry whatever the rest of the value holds,
-/// so this one is the only record the value can be made a member of, and its
-/// failures are the ones to report, however many fields another admitted. The
-/// design reference is `pydantic-core`'s tagged union, which reports the branch
-/// its tag selects and no other. A key one record leaves free names nothing: a
-/// value carrying another constant may be meant for the record that reads it as
-/// any value.
-///
-/// Read off the members rather than off a [`TaggedPlan`], which a union holds
-/// only where it is three records or more and nothing else, and asked only once
-/// the union has refused, so a member pays nothing for it. The walk asks the
-/// constants, so a constant of any type names its record. A document is built
-/// before it is explained, so the value is a Python one.
-#[inline(never)]
-fn named_record(members: &[Schema], value: &Value<'_, '_>, ctx: Ctx<'_>) -> Option<usize> {
-    let Value::Py(value) = value else {
-        return None;
-    };
-    let dict = value.cast::<PyDict>().ok()?;
-    let records = || {
-        members
-            .iter()
-            .enumerate()
-            .filter(|(_, member)| holds_a_record(member))
-    };
-    let (_, first) = records().next()?;
-    // A lone record is the one explained whatever its tag says.
-    records().nth(1)?;
-    // The level the record's own walk opens, as its deciding pass held it.
-    let _level = ctx.descend()?;
-    let room = ctx.room_to_descend();
-    in_its_records(first, &mut |first| {
-        first
-            .iter()
-            .filter(|field| pinned(&field.schema, ctx).is_some())
-            .find_map(|key| {
-                let tag = entry_at(dict, &key.name, ctx)?;
-                let mut named = None;
-                for (at, record) in records() {
-                    let constants = in_its_records(record, &mut |fields| {
-                        fields
-                            .iter()
-                            .filter(|field| field.name == key.name)
-                            .find_map(|field| pinned(&field.schema, ctx))
-                    })?;
-                    let is_named = constants.iter().any(|constant| {
-                        field_holds(
-                            constant,
-                            &Value::Py(&tag),
-                            room,
-                            &mut Unwritten::default().frame(ctx),
-                        )
-                    });
-                    if is_named && named.replace(at).is_some() {
-                        return None;
-                    }
-                }
-                named
-            })
-    })
-}
-
-/// Whether every value of `branch` is one of a record's: it is a record, or a
-/// rule or a meet over one.
-fn holds_a_record(branch: &Schema) -> bool {
-    in_its_records(branch, &mut |_| Some(())).is_some()
-}
-
-/// The constants a field's value is one of, where its schema pins it to some:
-/// literals, and `str`s under a pattern that lists its words ([`pinned_to`]).
-fn pinned<'s>(schema: &'s Schema, ctx: Ctx<'_>) -> Option<&'s [Schema]> {
-    pinned_to(schema, &|one| match one {
-        Schema::Literal(_) => true,
-        Schema::Refine { base, constraints } => match (base.as_ref(), &constraints[..]) {
-            (Schema::Str, [Constraint::Regex(pattern)]) => ctx
-                .index
-                .regexes
-                .get(&(pattern.as_ptr() as usize))
-                .is_some_and(|program| program.holds_its_words()),
-            _ => false,
-        },
-        _ => false,
-    })
-}
-
-/// The entry `dict` holds at `key`, or `None` where it holds none or the lookup
-/// raises. A fatal signal it raised is recorded, which unwinds the walk.
-fn entry_at<'py>(dict: &Bound<'py, PyDict>, key: &str, ctx: Ctx<'_>) -> Option<Bound<'py, PyAny>> {
-    match dict.get_item(key) {
-        Ok(entry) => entry,
-        Err(err) => {
-            if is_fatal(&err, dict.py()) {
-                record_fatal(err, ctx);
-            }
-            None
-        }
-    }
-}
-
-/// Which of a union's refused record branches is explained where the value's tag
-/// names none ([`named_record`]), as its position in the union: the one whose
+/// Which of a union's refused record branches is explained where the value's tags
+/// tell nothing ([`read_the_tags`]), as its position in the union: the one whose
 /// deciding walk got furthest -- the most fields admitted, then a refusal inside
 /// a structured field's value before one at a field itself -- the earliest on a
 /// tie ([`Decided::progress`]).
@@ -1871,43 +1773,173 @@ fn made_by_type(class: &Bound<'_, PyAny>) -> bool {
 /// intersected [FCB08, Def. 4.1].
 ///
 /// An explaining walk collects each member's failure until one rejects the
-/// value itself ([`rejected_the_value`]).
+/// value itself ([`rejected_the_value`]), and one two members share once
+/// ([`Told`]).
 fn check_intersection(
     members: &[Schema],
     value: &Value<'_, '_>,
     frame: &mut Frame<'_, '_>,
 ) -> bool {
     let ctx = frame.ctx;
-    // Every member must hold; in explain mode each member's failure is collected,
-    // until one rejects the value itself. A member walked after one that
-    // entered a definition is walked again ([`member_again`]).
-    let mut ok = true;
     let entered = ctx.state.memo.entered();
-    for member_schema in members {
-        // A member running a caller's predicate is asked of no value a member
-        // before it refused: the meet refuses the value already, and the rule
-        // would read the parts the refusing member was there to guarantee. The
-        // meet's order puts every such member after the ones that run none. The
-        // fast walk stops at the first failure and never reaches one.
-        if !ok && member_schema.asks_a_predicate() {
+    let start = frame.out.len();
+    let mut rest = members.iter();
+    for member_schema in rest.by_ref() {
+        if member_of_a_meet(members, member_schema, value, entered, frame) {
             continue;
         }
-        let before = frame.out.len();
-        ok &= if ctx.state.memo.entered() == entered {
-            member(member_schema, value, frame)
-        } else {
-            member_again(members.as_ptr() as usize, member_schema, value, frame)
-        };
-        if !ok && (stop(ctx.mode, frame) || rejected_the_value(frame.out, before, frame.path.len()))
-        {
-            return false;
+        if !stop(ctx.mode, frame) && !rejected_the_value(frame.out.get(start..), frame.path.len()) {
+            explain_the_rest(members, rest.as_slice(), value, entered, start, frame);
         }
+        return false;
     }
-    ok
+    true
 }
 
-/// Whether the violations recorded since `before` include one about the value at
-/// the current path, rather than about something inside it.
+/// Walk one member of the meet of `members`: again ([`member_again`]) after one that
+/// entered a definition since the meet read `entered`.
+#[inline]
+fn member_of_a_meet(
+    members: &[Schema],
+    schema: &Schema,
+    value: &Value<'_, '_>,
+    entered: usize,
+    frame: &mut Frame<'_, '_>,
+) -> bool {
+    if frame.ctx.state.memo.entered() == entered {
+        member(schema, value, frame)
+    } else {
+        member_again(members.as_ptr() as usize, schema, value, frame)
+    }
+}
+
+/// Report what the `rest` of a meet's members say of a value one before them refused
+/// inside it, from `start` on in the report, until one rejects the value itself.
+///
+/// A member running a caller's predicate is asked of no value a member before it
+/// refused: the meet refuses the value already, and the rule would read the parts the
+/// refusing member was there to guarantee. The meet's order puts every such member
+/// after the ones that run none. The fast walk stops at the first failure and never
+/// gets here.
+#[cold]
+#[inline(never)]
+fn explain_the_rest(
+    members: &[Schema],
+    rest: &[Schema],
+    value: &Value<'_, '_>,
+    entered: usize,
+    start: usize,
+    frame: &mut Frame<'_, '_>,
+) {
+    let ctx = frame.ctx;
+    let mut told = Told::since(start);
+    for schema in rest.iter().filter(|schema| !schema.asks_a_predicate()) {
+        let mut report = Vec::new();
+        let mut own = Frame::new(&mut *frame.path, &mut report, ctx);
+        member_of_a_meet(members, schema, value, entered, &mut own);
+        let rejected = rejected_the_value(Some(&report), frame.path.len());
+        told.join(frame.out, report);
+        if rejected || stop(ctx.mode, frame) {
+            return;
+        }
+    }
+}
+
+/// The failures the members of a meet have reported, for the next member's to join.
+///
+/// A value outside two sets for one reason is outside their meet for that one, and a
+/// key two records require is missing once; two failures of one member that read alike
+/// are two. So the reports join as multisets do, each failure as often as the member
+/// that reports it most.
+///
+/// The member writes a report of its own first, so one cut at a limit holds the count
+/// whatever the others reported: each failure held stands in for one of the member's at
+/// most, so what they hold and what it adds are never fewer than it reported, and a
+/// limited report stays the first of the full one.
+struct Told {
+    /// Each failure that reads apart, by its hash, or by the next number free where
+    /// another has that hash.
+    alike: FxHashMap<u64, Alike>,
+    /// How much of the report is held.
+    until: usize,
+    /// The member joining, counted from one.
+    member: usize,
+}
+
+/// The failures of a meet's report that read alike.
+struct Alike {
+    /// Where the first stands in the report.
+    first: usize,
+    times: usize,
+    /// How many the member numbered `member` has reported.
+    member: usize,
+    shared: usize,
+}
+
+impl Told {
+    /// Nothing held of a report whose failures from `start` on are the meet's.
+    fn since(start: usize) -> Self {
+        Self {
+            alike: FxHashMap::default(),
+            until: start,
+            member: 0,
+        }
+    }
+
+    /// Add to `out` the failures of one more member that no member before it reported.
+    fn join(&mut self, out: &mut Vec<Violation>, report: Vec<Violation>) {
+        if report.is_empty() {
+            return;
+        }
+        for at in self.until..out.len() {
+            if let Some(held) = out.get(at) {
+                self.is_told(held, out, at);
+            }
+        }
+        self.member += 1;
+        for violation in report {
+            if !self.is_told(&violation, out, out.len()) {
+                out.push(violation);
+            }
+        }
+        self.until = out.len();
+    }
+
+    /// Whether one of the failures held stands for `violation`, which the member
+    /// joining reports; else it is held, at the place `at` of the report `out`.
+    fn is_told(&mut self, violation: &Violation, out: &[Violation], at: usize) -> bool {
+        let mut hash = FxBuildHasher.hash_one(violation);
+        loop {
+            match self.alike.entry(hash) {
+                Entry::Vacant(free) => {
+                    free.insert(Alike {
+                        first: at,
+                        times: 1,
+                        member: self.member,
+                        shared: 1,
+                    });
+                    return false;
+                }
+                Entry::Occupied(held) if out.get(held.get().first) != Some(violation) => {
+                    hash = hash.wrapping_add(1);
+                }
+                Entry::Occupied(mut held) => {
+                    let alike = held.get_mut();
+                    if alike.member != self.member {
+                        (alike.member, alike.shared) = (self.member, 0);
+                    }
+                    alike.shared += 1;
+                    let is_told = alike.shared <= alike.times;
+                    alike.times = alike.times.max(alike.shared);
+                    return is_told;
+                }
+            }
+        }
+    }
+}
+
+/// Whether the violations a member reported include one about the value at the
+/// current path, rather than about something inside it.
 ///
 /// A member that rejects the value *itself* has settled the meet, and what the
 /// remaining members would say describes a value that is already the wrong kind
@@ -1921,11 +1953,10 @@ fn check_intersection(
 /// This is the rule [`scalar::check_refine`] already applies between a base and its
 /// constraints, said once for the meet: `Annotated[int, Gt(0)]` does not report
 /// a bound on a string.
-fn rejected_the_value(out: &[Violation], before: usize, depth: usize) -> bool {
+fn rejected_the_value(reported: Option<&[Violation]>, depth: usize) -> bool {
     // The walk only appends to `path` as it descends, so a violation whose path
     // is as long as the current one is at the current one.
-    out.get(before..)
-        .is_some_and(|since| since.iter().any(|v| v.path.len() == depth))
+    reported.is_some_and(|reported| reported.iter().any(|v| v.path.len() == depth))
 }
 
 /// Whether `value` is outside the inner schema: the negation clause of the
@@ -2352,6 +2383,9 @@ mod memo_tests;
 
 #[cfg(test)]
 mod label_tests;
+
+#[cfg(test)]
+mod meet_tests;
 
 // Noted by the readings chosen for their cost, behind `cfg(test)` at each
 // site, and read by `taken_tests`: compiled into every test build, since the

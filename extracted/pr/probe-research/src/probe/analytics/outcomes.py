@@ -76,6 +76,8 @@ class BackfillOutcome(StrEnum):
     ALREADY_IMPORTED = "already_imported"
     CREDENTIALS_FAILED = "credentials_failed"
     NO_PLAN = "no_plan"
+    #: Nobody could approve the plan and no `--yes`: it was shown and nothing was imported.
+    PLAN_SHOWN = "plan_shown"
     #: Historical (a classifier path the walk lacked); not raised since the classifier selects
     #: through `probe-backfill-plan` (2026-10-25). Kept so old events still read.
     UNTRUSTED_CLASSIFICATION = "untrusted_classification"
@@ -129,6 +131,7 @@ class TranscriptsOutcome(StrEnum):
     ENQUEUED = "enqueued"  # handed to a background worker; see import_job.*
     COMPLETED = "completed"  # ran to completion in this process
     SKIPPED = "skipped"  # declined at the review or the source picker
+    PLAN_SHOWN = "plan_shown"  # nobody to ask and no --yes: said what would go, uploaded nothing
     BACK = "back"  # navigated back to the import selection; not an answer
     NO_SOURCES = "no_sources"  # no agent histories selected at all
     NO_SAVED_SESSIONS = "no_saved_sessions"  # nothing on disk to offer

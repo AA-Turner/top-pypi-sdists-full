@@ -8,7 +8,7 @@ from datetime import timedelta
 from enum import StrEnum
 from functools import cache, partial
 import io
-from itertools import batched, groupby, takewhile
+from itertools import batched, chain, groupby, takewhile
 import json
 import os
 from pathlib import Path, PurePosixPath
@@ -59,7 +59,7 @@ from sarj_standards.libs.staged_git import staged_environment
 from sarj_standards.libs.typed_containers import is_object_list, is_object_mapping
 from sarj_standards.libs.yaml_boundary import parse_yaml
 
-from . import mobile_tools, oxlint, security_tools, stylelint
+from . import mobile_tools, oxlint, oxlint_overlay, oxlint_results, security_tools, stylelint
 from .cpu_wait import CpuWaitClock
 from .execution_plan import RuffProjectPlan, ShellCheckFamilyPlan
 from .process import (
@@ -74,6 +74,7 @@ from .process import (
     executor_capabilities,
     initialize_process_cancellation,
     raise_if_cancelled,
+    wait_for_fixes,
 )
 from .result_cache import (
     CachedResult,
@@ -143,6 +144,7 @@ _MAX_OXLINT_PROJECTS = 128
 _MAX_PYTHON_PROJECTS = 32
 _SHELLCHECK_BATCH_SIZE = 250
 _SHELLCHECK_VERSION: Final = "0.12.0"
+_HIGHEST_ORDINARY_EXIT: Final = 128
 _SHELLCHECK_VERSION_RE: Final = re.compile(r"^version:\s*(?P<version>\S+)\s*$", re.MULTILINE)
 _BASEDPYRIGHT_BASELINE_SHRINK_RE: Final = re.compile(
     r"updated [^\r\n]+ with (?:1 error|(?:0|[2-9]|[1-9][0-9]+) errors) "
@@ -225,6 +227,7 @@ _REACT_DOCTOR_METADATA_NAMES = frozenset(
         "yarn.lock.yml",
     }
 )
+_VIRTUAL_ENVIRONMENT: Final = ".venv"
 _JAVASCRIPT_SCAN_SKIP_DIRS = frozenset(
     {
         ".git",
@@ -485,11 +488,14 @@ def analyze_external(
         execute = DEFAULT_EXECUTOR if runner is None else runner
         local_tools = executor_capabilities(execute).tool_resolution is ToolResolution.LOCAL
         normalized_trust = TrustMode(trust)
-        react_execute = _staged_react_runner(root, runner=runner) if react_doctor_staged else execute
+        index_environment = staged_environment(root) if react_doctor_staged else None
         root, contained, routed = _prepare_inputs(files, root, policy=policy, grouped=grouped)
     except (OSError, TypeError, ValueError) as exc:
         issue = ExecutionIssue("external", "invalid-input", str(exc))
         return (ToolReport("external", Completion.FAILED, issues=(issue,)),)
+    react_execute = execute
+    if runner is None and index_environment is not None:
+        react_execute = _staged_react_runner(index_environment)
     source_reports = partial(
         _source_reports,
         contained,
@@ -513,6 +519,7 @@ def analyze_external(
         routed,
         root=root,
         runner=react_execute,
+        index_environment=index_environment,
         capabilities=capabilities,
         enabled=include_react_doctor,
         force=force_react_doctor,
@@ -617,6 +624,7 @@ def _source_reports(
 
     def collect_python_reports() -> None:
         if routed.python:
+            wait_for_fixes()
             if capabilities is None or "ruff" in capabilities:
                 ruff = cached_python_analysis(
                     "ruff",
@@ -693,6 +701,7 @@ def _react_doctor_reports(
     *,
     root: Path,
     runner: ProcessExecutor,
+    index_environment: Mapping[str, str] | None,
     capabilities: frozenset[str] | None,
     enabled: bool,
     force: bool,
@@ -708,6 +717,7 @@ def _react_doctor_reports(
         or bool(routed.typescript)
         or any(is_react_doctor_metadata(Path(item)) for item in contained),
         capabilities=capabilities,
+        index_environment=index_environment,
     )
     if react_selection is None:
         return ()
@@ -728,10 +738,7 @@ def _react_doctor_reports(
     )
 
 
-def _staged_react_runner(root: Path, *, runner: ProcessExecutor | None) -> ProcessExecutor:
-    environment = staged_environment(root)
-    if runner is not None:
-        return runner
+def _staged_react_runner(environment: Mapping[str, str]) -> ProcessExecutor:
     if (index_file := environment.get("GIT_INDEX_FILE")) is not None:
         return RequestExecutor(partial(_run_staged_process, index_file=index_file), DEFAULT_EXECUTOR.capabilities)
     return DEFAULT_EXECUTOR
@@ -816,7 +823,7 @@ def _typescript_reports(
     if not enabled:
         return []
     try:
-        commands, unowned = oxlint.select_oxlint_commands(root, files, label="analysis")
+        commands, unowned = _oxlint_commands(root, files, trust)
     except (OSError, TypeError, ValueError) as exc:
         message = redact_message(f"{type(exc).__name__}: {exc}", root)
         return [
@@ -838,31 +845,54 @@ def _typescript_reports(
             ToolReport("oxlint", Completion.FAILED, issues=(ExecutionIssue("oxlint", "project-limit", message),))
         )
         commands = ()
-    limited = _SharedTimeLimit(runner)
-    environment = {**_analysis_environment(), "NODE_OPTIONS": _node_options()}
-    for command in commands:
-        with _SUPPRESSIONS_LOCK:
-            report = _invoke_oxlint(
-                command,
-                root=root,
-                runner=limited,
-                local_tools=local_tools,
-                trust=trust,
-                request=request,
-                environment=environment,
-            )
-        if pass_on_unpruned_suppressions:
-            report = replace(
-                report,
-                diagnostics=tuple(item for item in report.diagnostics if item.rule_id != oxlint.UNUSED_SUPPRESSION),
-            )
-        reports.append(report)
+    invoke = partial(
+        _invoke_oxlint,
+        root=root,
+        runner=_SharedTimeLimit(runner),
+        local_tools=local_tools,
+        trust=trust,
+        request=request,
+        environment={**_analysis_environment(), "NODE_OPTIONS": _node_options()},
+    )
+    finished = _run_lost_projects_again(commands, invoke)
+    reports.extend(map(_without_unpruned_suppressions, finished) if pass_on_unpruned_suppressions else finished)
     if request.rules is None:
         from . import oxfmt  # ruff: ignore[import-outside-top-level] -- oxfmt imports this module's process helpers.
 
         projects = tuple(oxlint.config_directory(command) for command in commands)
         reports.extend(oxfmt.reports(inputs, projects, root=root, runner=runner, trust=trust))
     return reports
+
+
+def _run_lost_projects_again(
+    commands: Sequence[Command], invoke: Callable[[Command], ToolReport]
+) -> tuple[ToolReport, ...]:
+    def run(command: Command) -> ToolReport:
+        with _SUPPRESSIONS_LOCK:
+            return invoke(command)
+
+    first = tuple(map(run, commands))
+    return tuple(
+        _after_second_run(report, run(command)) if oxlint.lost_a_process(report) else report
+        for command, report in zip(commands, first, strict=True)
+    )
+
+
+def _without_unpruned_suppressions(report: ToolReport) -> ToolReport:
+    return replace(
+        report, diagnostics=tuple(item for item in report.diagnostics if item.rule_id != oxlint.UNUSED_SUPPRESSION)
+    )
+
+
+def _oxlint_commands(root: Path, files: Sequence[str], trust: TrustMode) -> oxlint.OxlintSelection:
+    selection = oxlint.select_oxlint_commands(root, files, label="analysis")
+    if trust is not TrustMode.TRUSTED:
+        return selection
+    oxlint_overlay.remove_configs_of_killed_checks(map(oxlint.config_directory, selection.commands), root=root)
+    selected = chain.from_iterable(map(oxlint.command_files, selection.commands))
+    if any(map(oxlint_overlay.is_generated_config, selected)):
+        return oxlint.select_oxlint_commands(root, files, label="analysis")
+    return selection
 
 
 class _SharedTimeLimit:
@@ -876,6 +906,10 @@ class _SharedTimeLimit:
     @property
     def capabilities(self) -> ProcessCapabilities:
         return self._runner.capabilities
+
+    def exclude(self, seconds: float) -> None:
+        self._deadline += seconds
+        self._ceiling += seconds
 
     def start_project(self) -> bool:
         now = monotonic()
@@ -917,13 +951,21 @@ def _invoke_oxlint(
             command = Command(
                 command.label, _local_node_binary_argv("oxlint", command.argv, command.cwd, root), command.cwd
             )
-        report = oxlint.run_oxlint(
+        report = oxlint_results.reused_or_run(
             command,
             root=root,
             runner=runner,
+            exclude_from_limit=runner.exclude,
             environment=environment,
             request=request,
+            run=partial(oxlint.run_oxlint, command, root=root, runner=runner, environment=environment, request=request),
         )
+    except subprocess.TimeoutExpired as exc:
+        message = (
+            f"TimeoutExpired: this Oxlint process timed out after {exc.timeout:.1f} seconds on {file_count} file(s); "
+            f"all projects share {_ANALYSIS_DEADLINE.total_seconds():g} seconds, on Linux plus time spent waiting for a CPU"
+        )
+        report = ToolReport("oxlint", Completion.FAILED, issues=(ExecutionIssue("oxlint", "tool-failure", message),))
     except (OSError, TypeError, ValueError, RecursionError, subprocess.SubprocessError) as exc:
         message = redact_message(f"{type(exc).__name__}: {exc}", root)
         report = ToolReport("oxlint", Completion.FAILED, issues=(ExecutionIssue("oxlint", "tool-failure", message),))
@@ -933,6 +975,16 @@ def _invoke_oxlint(
         invocation_id=invocation,
         duration_ms=round((monotonic() - started) * _MILLISECONDS_PER_SECOND),
         file_count=report.file_count or file_count,
+    )
+
+
+def _after_second_run(first: ToolReport, second: ToolReport) -> ToolReport:
+    if second.completion is Completion.COMPLETE:
+        return second
+    return replace(
+        second,
+        diagnostics=tuple(dict.fromkeys((*first.diagnostics, *second.diagnostics))),
+        issues=(*first.issues, *(issue for issue in second.issues if issue not in first.issues)),
     )
 
 
@@ -1294,7 +1346,7 @@ def _mobile_command(name: Literal["detekt", "ktlint"], *, managed: bool) -> tupl
 
 
 def _mobsfscan_argv(rules: Path, *, config: Path | None, managed: bool = False) -> tuple[str, ...]:
-    argv = (
+    argv = [
         *(mobile_tools.semgrep_command() if managed else ("semgrep",)),
         "scan",
         "--metrics=off",
@@ -1307,7 +1359,7 @@ def _mobsfscan_argv(rules: Path, *, config: Path | None, managed: bool = False) 
         "--json",
         "--config",
         str(rules),
-    )
+    ]
     if config is None:
         return (*argv, "--severity", "WARNING", "--severity", "ERROR")
     raw = parse_yaml(_read_mobile_config(config))
@@ -1321,7 +1373,7 @@ def _mobsfscan_argv(rules: Path, *, config: Path | None, managed: bool = False) 
         msg = "mobsfscan severity-filter must contain both WARNING and ERROR"
         raise ValueError(msg)
     for severity in severities:
-        argv = (*argv, "--severity", severity)
+        argv.extend(("--severity", severity))
     if _mobsfscan_string_list(settings.get("ignore-rules", []), "ignore-rules"):
         msg = "mobsfscan ignore-rules must remain empty; use reviewed manifest exclusions"
         raise ValueError(msg)
@@ -1334,11 +1386,11 @@ def _mobsfscan_argv(rules: Path, *, config: Path | None, managed: bool = False) 
         if candidate.is_absolute() or ".." in candidate.parts:
             msg = f"mobsfscan exclusion must be repository-relative: {path!r}"
             raise ValueError(msg)
-        argv = (*argv, "--exclude", path)
+        argv.extend(("--exclude", path))
     if _table(settings.get("severity-overrides", {}), "severity-overrides"):
         msg = "mobsfscan severity-overrides are not supported by the managed Semgrep adapter"
         raise ValueError(msg)
-    return argv
+    return tuple(argv)
 
 
 def _mobsfscan_string_list(value: object, label: str) -> tuple[str, ...]:
@@ -1386,7 +1438,6 @@ def _invoke_text_tool(
     parser: ProtocolParser,
     finding_codes: frozenset[int],
     file_count: int,
-    fatal_codes: frozenset[int] = frozenset(),
     empty_payload: str = "",
     report_stream: Literal["stdout", "stderr"] = "stdout",
 ) -> ToolReport:
@@ -1396,7 +1447,7 @@ def _invoke_text_tool(
         if report_stream == "stderr":
             request = replace(request, max_stderr_bytes=request.max_stdout_bytes)
         output = runner.run(request)
-        if output.returncode in fatal_codes or output.returncode not in {0, *finding_codes}:
+        if output.returncode not in {0, *finding_codes}:
             message = redact_message(output.stderr.strip() or f"{name} exited {output.returncode}", root)
             issue = ExecutionIssue(name, "tool-failure", message, output.returncode)
             return ToolReport(name, Completion.FAILED, issues=(issue,))
@@ -1502,6 +1553,7 @@ def _selected_react_doctor_projects(
     enabled: bool,
     has_typescript: bool,
     capabilities: frozenset[str] | None,
+    index_environment: Mapping[str, str] | None = None,
 ) -> _ReactDoctorSelection | None:
     if (
         not enabled
@@ -1512,7 +1564,11 @@ def _selected_react_doctor_projects(
     adopted = manifest.load(root)
     project = _react_doctor_root(root, adopted=adopted)
     excluded = () if adopted is None else adopted.doctor_excluded_paths
-    if project is None or not (projects := _react_project_roots(project, repository=root, excluded=excluded)):
+    if project is None or not (
+        projects := _react_project_roots(
+            project, repository=root, excluded=excluded, index_environment=index_environment
+        )
+    ):
         return None
     return _ReactDoctorSelection(project, projects)
 
@@ -1529,6 +1585,7 @@ def _react_project_roots(
     *,
     repository: Path | None = None,
     excluded: Sequence[str] = (),
+    index_environment: Mapping[str, str] | None = None,
 ) -> tuple[Path, ...]:
     repository_root = root.resolve() if repository is None else repository.resolve()
     exclusions = PathSpec.from_lines("gitignore", excluded)
@@ -1539,7 +1596,7 @@ def _react_project_roots(
         if relative and exclusions.match_file(relative):
             directories[:] = []
             continue
-        directories[:] = sorted(name for name in directories if name not in _JAVASCRIPT_SCAN_SKIP_DIRS)
+        directories[:] = _searched_directories(directory, directories, repository_root, index_environment)
         if "package.json" not in filenames:
             continue
         package_json = directory / "package.json"
@@ -1554,6 +1611,37 @@ def _react_project_roots(
         if declared.intersection(_REACT_RUNTIME_PACKAGES):
             projects.append(directory)
     return tuple(projects)
+
+
+def _searched_directories(
+    parent: Path, names: Sequence[str], repository: Path, index_environment: Mapping[str, str] | None
+) -> list[str]:
+    searched = sorted(name for name in names if name not in _JAVASCRIPT_SCAN_SKIP_DIRS)
+    if (
+        index_environment is not None
+        and _VIRTUAL_ENVIRONMENT in searched
+        and not _may_hold_indexed_files(parent / _VIRTUAL_ENVIRONMENT, repository, index_environment)
+    ):
+        searched.remove(_VIRTUAL_ENVIRONMENT)
+    return searched
+
+
+def _may_hold_indexed_files(directory: Path, repository: Path, environment: Mapping[str, str]) -> bool:
+    if (git := shutil.which("git")) is None:
+        return True
+    pathspec = f":(icase,literal){directory.relative_to(repository).as_posix()}"
+    try:
+        listed = subprocess.run(  # ruff: ignore[subprocess-without-shell-equals-true] -- fixed read-only Git argv.
+            (git, "--no-optional-locks", "ls-files", "--cached", "-z", "--", pathspec),
+            cwd=repository,
+            env=dict(environment),
+            check=False,
+            capture_output=True,
+            timeout=_TIMEOUT.total_seconds(),
+        )
+    except OSError, subprocess.SubprocessError:
+        return True
+    return listed.returncode != 0 or bool(listed.stdout)
 
 
 def is_react_doctor_metadata(path: Path) -> bool:
@@ -2255,6 +2343,19 @@ def _invoke_shellcheck(
     )
 
 
+def shellcheck_is_absent(root: Path) -> bool:
+    try:
+        output = DEFAULT_EXECUTOR.run(process_request(("shellcheck", "--version"), cwd=root, timeout_seconds=5))
+    except FileNotFoundError:
+        return True
+    except OSError, subprocess.SubprocessError:
+        return False
+    if output.returncode < 0 or output.returncode > _HIGHEST_ORDINARY_EXIT:
+        return False
+    match = _SHELLCHECK_VERSION_RE.search(output.stdout)
+    return output.returncode != 0 or match is None or match.group("version") != _SHELLCHECK_VERSION
+
+
 def _shellcheck_version_issue(root: Path, *, runner: ProcessExecutor = DEFAULT_EXECUTOR) -> ExecutionIssue | None:
     try:
         output = runner.run(process_request(("shellcheck", "--version"), cwd=root, timeout_seconds=5))
@@ -2689,6 +2790,7 @@ def _analysis_environment() -> dict[str, str]:
         if key in _SAFE_ENVIRONMENT_KEYS or key.startswith("LC_")
     }
     environment["TFLINT_DISABLE_VERSION_CHECK"] = "true"
+    environment["CHECKPOINT_DISABLE"] = "true"
     environment["GIT_OPTIONAL_LOCKS"] = "0"
     return environment
 
@@ -3333,7 +3435,17 @@ def _react_doctor_location(
 
 
 def _ruff_argv(files: Sequence[str], *, config: Path | None) -> tuple[str, ...]:
-    return ("ruff", "check", "--output-format", "json", *ruff_config_arguments(config), "--", *files)
+    return (
+        "ruff",
+        "check",
+        "--no-fix",
+        "--no-fix-only",
+        "--output-format",
+        "json",
+        *ruff_config_arguments(config),
+        "--",
+        *files,
+    )
 
 
 def ruff_config_arguments(config: Path | None) -> tuple[str, ...]:

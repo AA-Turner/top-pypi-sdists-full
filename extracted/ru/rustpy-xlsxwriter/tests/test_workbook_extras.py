@@ -93,14 +93,14 @@ def test_a_custom_integer_past_32_bits_is_refused():
 
 
 def test_an_unsupported_custom_value_is_refused():
-    with pytest.raises(TypeError, match="'Tags'"):
+    with pytest.raises(ValueError, match="'Tags'"):
         _write(properties={"custom": {"Tags": ["a", "b"]}})
 
 
 @pytest.mark.parametrize("missing", ["NaT", "NA"])
 def test_a_missing_custom_value_is_refused_by_name(missing):
     pd = pytest.importorskip("pandas")
-    with pytest.raises(TypeError, match="'Cutoff'"):
+    with pytest.raises(ValueError, match="'Cutoff'"):
         _write(properties={"custom": {"Cutoff": getattr(pd, missing)}})
 
 
@@ -198,7 +198,9 @@ def test_fast_excel_takes_all_three():
 
 @pytest.mark.parametrize("option", ["properties", "protection", "defined_names"])
 def test_csv_output_warns_that_they_are_dropped(option):
-    value = {"defined_names": {"X": "=S!$A$1"}}.get(option, {"title": "x"} if option == "properties" else {"sort": True})
+    value = {"defined_names": {"X": "=S!$A$1"}}.get(
+        option, {"title": "x"} if option == "properties" else {"sort": True}
+    )
     with warnings.catch_warnings(record=True) as caught:
         warnings.simplefilter("always")
         FastExcel(io.BytesIO(), output_format="csv", **{option: value}).sheet("S", ROWS).save()

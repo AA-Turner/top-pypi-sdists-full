@@ -128,8 +128,9 @@ _VIEW_OPTIONS_DOC = """View-specific keys.
   grep           transcript: literal, case-insensitive; not with start_line.
   context_lines  transcript: lines around each grep hit (max 20).
   start_line     transcript: read plainly from line N; continue with `cursor`.
+  last_lines     transcript: only the last N lines; not with grep or start_line.
   requirement    versions on an artifact: ">=2"-style; versions are ints, not semver.
-  compare_to     code on a run: `run:<ref>` to diff against.
+  compare_to     compare on a run (required): `run:<ref>`, or a list of up to 9; code on a run: the one to diff against.
   depth          lineage on a run: walk upstream N hops (1-5); on a dataset, source or checkpoint: 1-8 (default 4).
   direction      lineage on a dataset, source or checkpoint: upstream (default, to its sources) or downstream (what used it).
   steps          same: true = the methods view, the upstream chain as ordered steps, source first; no direction/depth.

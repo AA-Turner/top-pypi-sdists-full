@@ -11,7 +11,7 @@ class DeliveryState:
     """Whether the hints posted to a session reach its agent (`delivery_receipt`)."""
 
     OK = "ok"  # a deliverer is there (its heartbeat), or a hint was shown lately
-    UNPROVEN = "unproven"  # neither yet: the session's reader keeps its prompt turns and check-ins
+    UNPROVEN = "unproven"  # neither yet
     UNDELIVERABLE = "undeliverable"  # hints posted here keep missing chances to be shown
 
 

@@ -24,7 +24,7 @@ IGNORED_POINTS_FILE = "ignored_points.json"
 #: same bound.
 _WARNED: set[tuple[str, str, str]] = set()
 _WARNED_MAX = 1000
-_WARNED_LOCK = threading.Lock()
+_WARNED_LOCK = threading.RLock()
 
 
 def warn_ignored_points(method: str, path: str, answer: object) -> None:

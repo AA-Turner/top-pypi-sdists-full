@@ -2911,6 +2911,8 @@ class KnowledgeCorpusSource(Base, BaseMixin):
     authority: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
     render_js: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     default_org_tag: Mapped[Optional[str]] = mapped_column(String(128), nullable=True)
+    metadata_filters: Mapped[List[Dict[str, Any]]] = mapped_column(JSONB, nullable=False, default=list)
+    upload_prefix: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
 
     corpus: Mapped["KnowledgeCorpus"] = relationship("KnowledgeCorpus", back_populates="sources")
 
@@ -2930,4 +2932,6 @@ class KnowledgeCorpusSource(Base, BaseMixin):
             "authority": self.authority,
             "render_js": self.render_js,
             "default_org_tag": self.default_org_tag,
+            "metadata_filters": self.metadata_filters or [],
+            "upload_prefix": self.upload_prefix,
         }

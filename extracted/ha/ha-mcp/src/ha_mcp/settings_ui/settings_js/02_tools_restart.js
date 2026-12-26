@@ -1,3 +1,30 @@
+// Strict best-practices mode locks its guide's row, so a save of the mode has
+// to update that row. Only that row is taken from the answer: an unsaved edit
+// of it would make every later save fail, and one of another tool stays.
+async function refreshBpsLock() {
+  let data;
+  try {
+    const resp = await fetch('./api/settings/tools');
+    if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+    data = await resp.json();
+  } catch (err) {
+    console.error('refreshBpsLock failed:', err);
+    return;
+  }
+  const locked = data.bps_locked_tools || [];
+  for (const name of [...bpsLockedTools, ...locked]) {
+    toolLlm[name] = (data.llm_api || {})[name];
+    for (const [mine, saved] of [
+      [toolStates, data.states], [toolLlmOverrides, data.llm_api_overrides],
+    ]) {
+      if (saved && name in saved) mine[name] = saved[name];
+      else delete mine[name];
+    }
+  }
+  bpsLockedTools = new Set(locked);
+  render();
+}
+
 async function loadTools() {
   let resp;
   try {
@@ -102,8 +129,7 @@ function _applyRestartChrome(info) {
     }
   } else if (info.deployment_mode === 'embedded') {
     // In-process (custom component) server: the restart endpoint reloads
-    // the server config entry, which reinstalls-if-newer and swaps the
-    // worker onto the freshly installed code.
+    // the server config entry, which restarts the worker.
     const rbtn = document.getElementById('restartBtn');
     rbtn.style.display = '';
     restartTargetEmbedded = true;
@@ -314,8 +340,7 @@ async function _probeAddonRestarted(previousInstanceId) {
   // proves a NEW process is serving, not the same OLD one (which
   // would happen if supervisor silently failed to restart and the
   // probe just saw the still-running upstream answer 200). When
-  // ``previousInstanceId`` is null (couldn't capture pre-restart,
-  // or server is on an older build that doesn't expose the field)
+  // ``previousInstanceId`` is null (couldn't capture pre-restart)
   // fall back to "any 200 means it's back" — same behavior as
   // before this fix landed, so we degrade gracefully.
   const deadline = Date.now() + RESTART_PROBE_MAX_TOTAL_MS;

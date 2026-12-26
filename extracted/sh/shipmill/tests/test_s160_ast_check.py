@@ -31,9 +31,18 @@ READERS = (
     "domain/items/state.py",
     "ops/item_answer.py",  # spec 169: `items show`'s answer, moved out of items_show.py
     "commands/items_show.py",
-    "walk.py",
+    "domain/gate/listing.py",  # spec 173: the listing and a tick's items, moved out of walk.py
+    "domain/gate/tick_items.py",
+    "reconcile/walk.py",  # spec 173: the walk and its rules of a hand, moved out of it
+    "domain/gate/hands.py",
     "gate.py",
-    "scripts/pr_gate.py",
+    "domain/gate/session_launch.py",  # spec 173: a session's start, moved out of it
+    "domain/gate/prompt.py",
+    "domain/gate/launch_preflight.py",
+    "host/claude_session.py",
+    "store/live_sessions.py",
+    "domain/gate/incident.py",
+    "commands/script_pr__gate.py",
     "domain/items/allowed_files.py",  # spec 171 slice 5: the plan, allowed files and closing readers
     "domain/items/pull_plan.py",
     "domain/items/pull_text.py",
@@ -42,8 +51,7 @@ READERS = (
     "ops/gate_plan.py",
     "ops/gate_specs.py",
     "ops/gate_thread.py",
-    "state/intake.py",
-    "domain/items/intake_text.py",  # spec 169: the intake read's rules, moved out of it into domain
+    "domain/items/intake_text.py",  # spec 169: the intake read's rules, moved out of state/intake.py into domain
     "domain/items/intake_answers.py",
     "domain/items/intake_rows.py",
     "domain/items/plan_answers.py",
@@ -203,7 +211,7 @@ KEPT = {
         "domain/items/plan_rows.py",
         "plan_serves",
     ): "a pull request's `Serves:` line (spec 024), kept as text (#2983)",
-    ("scripts/pr_gate.py", "is_revert"): "a revert's `Reverts #N` line, kept as text (#2983)",
+    ("domain/gate/incident.py", "is_revert"): "a revert's `Reverts #N` line, kept as text (#2983)",
     ("domain/measures/decision_tally.py", "reverted"): "a revert's `Reverts #N` line, kept as text (#2983)",
     ("domain/items/triage_text.py", "spec_files"): "the spec paths a body names (spec_files), kept as text (#2983)",
     ("domain/items/plan_rows.py", "dropped_items"): "a dropped Work item's words, read as their writer reads them",
@@ -276,7 +284,7 @@ class Module:
             if isinstance(node, ast.ImportFrom) and node.module is not None:
                 for alias in node.names:
                     local = alias.asname or alias.name
-                    if node.module in ("shipmill", "shipmill.domain", *AREA_PACKAGES):
+                    if node.module in ("shipmill", "shipmill.domain", "shipmill.ops", *AREA_PACKAGES):
                         self.modules[local] = alias.name
                     elif node.module.startswith("shipmill."):
                         self.names[local] = (node.module.rsplit(".", 1)[1], alias.name)

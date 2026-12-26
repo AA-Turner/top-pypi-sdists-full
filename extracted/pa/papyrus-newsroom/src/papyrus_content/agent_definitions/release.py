@@ -24,7 +24,7 @@ from __future__ import annotations
 from dataclasses import dataclass, replace
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any
+from typing import Iterable, Any
 
 from ..graphql_authoring import AUTOMATION_FIELDS
 from ..automations import AutomationError, build_record, read_record, stored_payload
@@ -126,8 +126,13 @@ def plan(client, definitions: list[Definition], procedures: set[str]) -> tuple[l
                 row = rows[adopted[0]]
         if row is None:
             if client.get_record("Automation", item.id) is not None:   # a point read: the row exists, so the tenantId index does not list it
-                problems.append(f"{item.id}: the automation {item.id} exists but carries no tenantId, so the site's tenantId index does not list it, and creating it again would fail. "
-                                "Stamp it first: papyrus content backfill-tenant-id --tenant <the site's tenant id> --models Automation (a dry run unless --apply).")
+                if getattr(client, "tenant_id", None):
+                    problems.append(f"{item.id}: the automation {item.id} exists but carries no tenantId, so this site's tenantId index does not list it, and creating it again would fail. "
+                                    f"Stamp it first: papyrus content backfill-tenant-id --tenant {client.tenant_id} --models Automation (a dry run unless --apply).")
+                else:
+                    problems.append(f"{item.id}: the automation {item.id} exists but carries a tenantId, and this site has no tenant: its deploy lists only rows with none, so it does not list it, "
+                                    "and creating it again would fail. Do not stamp anything and do not delete the row: it keeps its settings, schedule and history. Clear only its tenantId: "
+                                    f"papyrus system content clear-tenant-id --model Automation --ids {item.id} (a dry run unless --apply).")
                 continue
             entries.append(Entry(item.id, "new", 1, digest(item.data)))
             continue
@@ -218,6 +223,13 @@ def _adopted_onto(rows: dict[str, dict[str, Any]], item: Definition) -> list[str
         if existing.get("responsibility") == item.responsibility and existing.get("definitionId") in (None, item.id):
             found.append(row_id)
     return found
+
+
+def registered_automation_ids(rows: Iterable[dict[str, Any]], definitions: list[Definition]) -> tuple[dict[str, str], list[str]]:
+    """The id of the Automation each definition is registered onto, by definition id, read from the site's records, and the definitions no live automation carries yet.
+    The listener index lists the first and warns about the second: one definition that is not registered must not silence the site's other agents."""
+    carrying = {row["definitionId"]: row["id"] for row in rows if row.get("definitionId") and not row.get("definitionRetiredAt")}
+    return ({item.id: carrying[item.id] for item in definitions if item.id in carrying}, sorted(item.id for item in definitions if item.id not in carrying))
 
 
 def check_drift(client, definitions: list[Definition], procedures: set[str]) -> list[dict[str, Any]]:

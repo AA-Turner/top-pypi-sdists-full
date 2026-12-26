@@ -5,6 +5,15 @@
 /// push. Never a bare `CSI u`, which restores the cursor.
 const KEYBOARD_OFF: &[u8] = b"\x1b[<99u\x1b[=0u";
 
+/// Puts back the palette, the default and cursor colors and the pointer
+/// shape, and closes an open hyperlink. A replay carries none of them.
+pub(crate) const PANE_LOOKS_OFF: &[u8] =
+    b"\x1b]104\x07\x1b]110\x07\x1b]111\x07\x1b]112\x07\x1b]22;text\x1b\\\x1b]8;;\x1b\\";
+
+/// Saves the host's window and icon titles, and puts them back.
+pub(crate) const TITLE_SAVE: &[u8] = b"\x1b[22;0t";
+pub(crate) const TITLE_RESTORE: &[u8] = b"\x1b[23;0t";
+
 /// The modes a replay does not carry, turned off on the showing screen.
 fn process_modes_off() -> Vec<u8> {
     // `CSI > 4 m` puts modifyOtherKeys at the host's initial value. A reset
@@ -23,6 +32,7 @@ fn process_modes_off() -> Vec<u8> {
 pub(crate) fn dead_process_reset(alt_screen: bool) -> Vec<u8> {
     let mut out = process_modes_off();
     out.extend_from_slice(b"\x1b[0m");
+    out.extend_from_slice(PANE_LOOKS_OFF);
     if alt_screen {
         out.extend_from_slice(b"\x1b[?47l");
         out.extend_from_slice(KEYBOARD_OFF);
@@ -32,7 +42,7 @@ pub(crate) fn dead_process_reset(alt_screen: bool) -> Vec<u8> {
 }
 
 /// A pane replay minus the history it opens with: history lines from the
-/// home position, then a push off the bottom row (the shape
+/// home position, then a push off the bottom row and an erase (the shape
 /// `export_screen_restore_sequence` writes). Any other shape is returned
 /// whole, so nothing is dropped on a guess.
 #[cfg(feature = "attach")]
@@ -46,7 +56,10 @@ pub(crate) fn without_history(replay: &str) -> &str {
     for (at, _) in replay.match_indices(";1H\n") {
         let before = replay[..at].trim_end_matches(|c: char| c.is_ascii_digit());
         if before.len() < at && before.ends_with("\x1b[") {
-            return replay[at + 3..].trim_start_matches('\n');
+            let screen = replay[at + 3..].trim_start_matches('\n');
+            // The push ends by erasing what it left, for a target of
+            // another size; without the push that erase goes too.
+            return screen.strip_prefix("\x1b[H\x1b[J").unwrap_or(screen);
         }
     }
     replay
@@ -72,7 +85,7 @@ pub(crate) fn passthrough_host_reset(cols: u16, reset_tabs: bool) -> Vec<u8> {
     let mut out = b"\x1b[?1049l".to_vec();
     out.extend_from_slice(HOST_TERMINAL_RESET);
     out.extend_from_slice(
-        b"\x1b[?1l\x1b>\x1b[?2004l\x1b[?1004l\x1b[?9l\x1b[?1000l\x1b[?1002l\x1b[?1003l\
+        b"\x1b[?1l\x1b>\x1b[?2004l\x1b[?2032l\x1b[?1004l\x1b[?9l\x1b[?1000l\x1b[?1002l\x1b[?1003l\
           \x1b[?1005l\x1b[?1006l\x1b[?1015l\x1b[0 q",
     );
     if reset_tabs {
@@ -87,11 +100,13 @@ pub(crate) fn passthrough_host_reset(cols: u16, reset_tabs: bool) -> Vec<u8> {
 
 /// What passthrough mode writes to the host when it leaves:
 /// [`passthrough_host_reset`] plus the modes a replay does not carry, which
-/// stay on across one because the pane showing still wants them. Alternate
+/// stay on across a redraw of the same pane (a switch to another pane takes
+/// them back itself). Alternate
 /// scroll (1007) is left alone: its default is the host's own setting and
 /// cannot be read back.
 pub(crate) fn passthrough_exit_reset(cols: u16, reset_tabs: bool) -> Vec<u8> {
     let mut out = process_modes_off();
+    out.extend_from_slice(PANE_LOOKS_OFF);
     out.extend_from_slice(&passthrough_host_reset(cols, reset_tabs));
     out.extend_from_slice(KEYBOARD_OFF);
     out

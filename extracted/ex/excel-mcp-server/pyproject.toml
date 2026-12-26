@@ -1,6 +1,6 @@
 [project]
 name = "excel-mcp-server"
-version = "2.5.8"
+version = "2.6.1"
 description = "MCP server for creating, reading and editing Excel workbooks without Microsoft Excel"
 readme = "README.md"
 license = "MIT"
@@ -67,6 +67,7 @@ dev = [
     "pyright>=1.1.414",
     "pytest>=9.1",
     "pytest-timeout>=2.4.0",
+    "pytest-xdist>=3.8",
     "ruff>=0.16",
 ]
 

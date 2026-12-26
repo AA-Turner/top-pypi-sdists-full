@@ -144,13 +144,13 @@ PSDObj_init (PSDObject *self, PyObject *args, PyObject *kwds)
   size_t bits = (size_t)bits_raw;
   int    mode = 0;
   if (strcmp (mode_str, "mean") == 0)
-    mode = ACC_TRACE_MEAN;
+    mode = DP_ACC_TRACE_MEAN;
   else if (strcmp (mode_str, "exp") == 0)
-    mode = ACC_TRACE_EXP;
+    mode = DP_ACC_TRACE_EXP;
   else if (strcmp (mode_str, "maxhold") == 0)
-    mode = ACC_TRACE_MAXHOLD;
+    mode = DP_ACC_TRACE_MAXHOLD;
   else if (strcmp (mode_str, "minhold") == 0)
-    mode = ACC_TRACE_MINHOLD;
+    mode = DP_ACC_TRACE_MINHOLD;
   else
     {
       PyErr_Format (PyExc_ValueError,
@@ -1908,6 +1908,12 @@ static PyTypeObject PSDObjType = {
   .tp_flags                               = Py_TPFLAGS_DEFAULT,
   .tp_doc
   = "Create an averaging PSD estimator whose frames are spaced by a hop.\n"
+    "\n"
+    "Frame k covers stream samples k*hop through k*hop + n - 1. A hop equal "
+    "to n\n"
+    "gives non-overlapping frames. A trailing partial frame is carried to "
+    "the\n"
+    "next accumulate call, not dropped.\n"
     "\n"
     "Parameters\n"
     "----------\n"

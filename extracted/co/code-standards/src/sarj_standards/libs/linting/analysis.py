@@ -34,6 +34,7 @@ from sarj_standards.libs.diagnostics import (
     ToolReport,
     diagnostic_fingerprint,
 )
+from sarj_standards.libs.diagnostics.failure import failure_text
 from sarj_standards.libs.filesystem import contained_path as _contained_path
 from sarj_standards.libs.rules import RuleEngine, RuleSelection
 
@@ -109,6 +110,15 @@ _RULE_MEASURES: Final[Mapping[str, re.Pattern[str]]] = {
     "sarj-python-lint:pytest-test-size-budget": re.compile(r"` has (\d+) statements;"),
 }
 _FORMER_MESSAGES: Final[Mapping[str, str]] = {
+    "oxlint:@sarj/no-busy-label-in-closing-action": (
+        "`AlertDialogAction` closes the dialog immediately on click, so this busy label or indicator never shows and "
+        "failures can be hidden. Call `event.preventDefault()` in `onClick` and close after the work settles, or use a "
+        "regular `Button` instead."
+    ),
+    "oxlint:@sarj/no-log-only-catch": (
+        "Empty catch silently swallows the error. Rethrow it, handle it, or add a comment explaining why it is safe to "
+        "ignore."
+    ),
     "oxlint:@sarj/no-unnecessary-div-wrapper": (
         "This bare `<div>` has no attributes and wraps a single JSX element. Remove the redundant wrapper node or add "
         "the layout/semantic attributes it requires."
@@ -149,10 +159,14 @@ _ADDED_TEXT: Final[Mapping[str, str]] = {
     "sarj-iac-lint:no-authoritative-iam": ". Destroying it ",
     "sarj-iac-lint:no-ignored-declared-attribute": ". Read the plan ",
     "sarj-iac-lint:no-string-absence-sentinel": " Change every caller and reader together:",
+    "sarj-iac-lint:require-cloud-sql-encrypted-connections": ". First ",
+    "sarj-iac-lint:require-namespace-pod-security-level": ". If pods already run there, ",
     "sarj-python-lint:no-empty-string-absence-default": " and is checked for absence at ",
     "sarj-python-lint:no-guarded-flag-pair": " Because `",
+    "sarj-python-lint:no-model-dump-revalidate": " That skips the source's",
     "sarj-python-lint:no-permissive-pydantic-input-config": " First check what deployed callers send",
     "sarj-python-lint:prefer-declarative-batch-validation": "; or use a named RootModel[list[",
+    "sarj-python-lint:prefer-model-validate-json": " Check ",
 }
 _RATCHET_SEARCH_SPAN = 10_000
 _REPLACED_PORT_EVIDENCE = "is typed directly by production classes and replaced in tests by a subclass or mock spec"
@@ -162,6 +176,7 @@ _IAC_PROJECT_RULES = frozenset(
     {
         "no-dead-environment-input",
         "no-delayed-module-reads",
+        "no-unreachable-environment-default",
         "no-unused-module-default",
         "no-unused-module-inputs",
         "no-unused-module-outputs",
@@ -321,7 +336,9 @@ def analyze(
         return AnalysisReport(root, Completion.FAILED, Conclusion.INCONCLUSIVE, (tool,))
 
     sources = SourceCatalog() if revision is None else _RevisionSources(revision)
-    iac_contracts = _iac_contracts(root, staged=staged, enabled=use_guard_contracts and revision is None)
+    iac_contracts = _iac_contracts(
+        root, staged=staged, enabled=use_guard_contracts and revision is None, has_sources=bool(routed.iac)
+    )
     reports = tuple(
         report
         for report in (
@@ -584,7 +601,7 @@ def _native_report(
             compute=lambda: CachedResult((run(),)),
         )
     except Exception as exc:  # ruff: ignore[catch-exception-or-base-exception] -- one analyzer failure must not erase other tool results.
-        issue = ExecutionIssue(name, "analyzer-failure", f"{type(exc).__name__}: {exc}")
+        issue = ExecutionIssue(name, "analyzer-failure", failure_text(exc))
         return ToolReport(name, Completion.FAILED, issues=(issue,))
     [report] = cached.reports
     return report
@@ -936,7 +953,7 @@ def _text_report(
         ]
         return replace(reports[0], diagnostics=tuple(item for report in reports for item in report.diagnostics))
     except Exception as exc:  # ruff: ignore[catch-exception-or-base-exception] -- retain results from independent analyzers.
-        issue = ExecutionIssue("sarj-text-lint", "analyzer-failure", f"{type(exc).__name__}: {exc}")
+        issue = ExecutionIssue("sarj-text-lint", "analyzer-failure", failure_text(exc))
         return ToolReport("sarj-text-lint", Completion.FAILED, issues=(issue,))
 
 
@@ -1111,17 +1128,19 @@ class _GuardContractsFailed:
 type _PreparedIAC = _NoGuardContracts | _GuardContractsReady | _GuardContractsFailed
 
 
-def _iac_contracts(root: Path, *, staged: bool, enabled: bool = True) -> _PreparedIAC:
+def _iac_contracts(root: Path, *, staged: bool, enabled: bool, has_sources: bool) -> _PreparedIAC:
     if not enabled:
         return _NoGuardContracts()
+    from . import repository_process  # ruff: ignore[import-outside-top-level] -- load the IaC contract adapter only during native analysis.
     from .iac_guard_contracts import CoreIAC  # ruff: ignore[import-outside-top-level] -- load the IaC contract adapter only during native analysis.
 
+    if staged and not has_sources and repository_process.has_guard_proof(root):
+        return _NoGuardContracts()
     try:
         contracts = CoreIAC(root, staged=staged).prepare()
         return _NoGuardContracts() if contracts is None else _GuardContractsReady(contracts)
     except (OSError, ValueError, TypeError, subprocess.SubprocessError) as exc:
-        issue = ExecutionIssue("sarj-iac-lint", "guard-contract-failure", f"{type(exc).__name__}: {exc}")
-        return _GuardContractsFailed(issue)
+        return _GuardContractsFailed(ExecutionIssue("sarj-iac-lint", "guard-contract-failure", failure_text(exc)))
 
 
 def _iac_outputs_report(
@@ -1137,7 +1156,7 @@ def _iac_outputs_report(
             required=rule_ids is not None,
         )
     except Exception as exc:  # ruff: ignore[catch-exception-or-base-exception] -- incomplete consumer evidence must fail this analysis without erasing other engines.
-        issue = ExecutionIssue(_IAC_OUTPUTS_TOOL, "module-output-consumer-failure", f"{type(exc).__name__}: {exc}")
+        issue = ExecutionIssue(_IAC_OUTPUTS_TOOL, "module-output-consumer-failure", failure_text(exc))
         return ToolReport(_IAC_OUTPUTS_TOOL, Completion.FAILED, issues=(issue,))
 
 
@@ -1169,6 +1188,7 @@ def _iac_project_report(root: Path, *, staged: bool, rule_ids: frozenset[str], r
         return empty_report
     from sarj_iac_lint.rules.no_dead_environment_input import NoDeadEnvironmentInput  # ruff: ignore[import-outside-top-level] -- selected complete-project assignment analysis.
     from sarj_iac_lint.rules.no_delayed_module_reads import NoDelayedModuleReads  # ruff: ignore[import-outside-top-level] -- selected complete-project ordering analysis.
+    from sarj_iac_lint.rules.no_unreachable_environment_default import NoUnreachableEnvironmentDefault  # ruff: ignore[import-outside-top-level] -- selected complete-project environment analysis.
     from sarj_iac_lint.rules.no_unused_module_default import NoUnusedModuleDefault  # ruff: ignore[import-outside-top-level] -- selected complete-project default analysis.
     from sarj_iac_lint.rules.no_unused_module_inputs import NoUnusedModuleInputs  # ruff: ignore[import-outside-top-level] -- selected complete-project input analysis.
     from sarj_iac_lint.rules.no_unused_module_outputs import NoUnusedModuleOutputs  # ruff: ignore[import-outside-top-level] -- selected complete-project semantic analysis.
@@ -1182,6 +1202,11 @@ def _iac_project_report(root: Path, *, staged: bool, rule_ids: frozenset[str], r
             native.extend(NoDeadEnvironmentInput.check_project(root, source_text))
         except (OSError, ValueError) as exc:
             issues.append(ExecutionIssue(_IAC_OUTPUTS_TOOL, "environment-input-incomplete", str(exc)))
+    if NoUnreachableEnvironmentDefault.id in rule_ids:
+        try:
+            native.extend(NoUnreachableEnvironmentDefault.check_project(root, {**source_text, **selected.tests}))
+        except (OSError, ValueError, RecursionError) as exc:
+            issues.append(ExecutionIssue(_IAC_OUTPUTS_TOOL, "environment-default-incomplete", str(exc)))
     documents: dict[Path, SourceDocument | PythonSourceDocument | None] = {
         root / path: SourceDocument(root / path, source) for path, source in source_text.items()
     }
@@ -1194,6 +1219,7 @@ def _iac_project_report(root: Path, *, staged: bool, rule_ids: frozenset[str], r
                 NoUnusedModuleDefault,
                 NoDelayedModuleReads,
                 NoDeadEnvironmentInput,
+                NoUnreachableEnvironmentDefault,
             )
         }
     )

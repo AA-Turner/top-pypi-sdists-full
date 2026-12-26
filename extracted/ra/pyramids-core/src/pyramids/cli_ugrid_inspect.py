@@ -9,8 +9,8 @@ Thin 1:1 wrappers over the read-only inspection surface of
 - **geometry verbs** (``exterior-edges``, ``exterior-faces``, ``circumcenters``,
   ``bounding-polygon``) derive vector geometry and write it to a vector file whose
   driver is resolved from the extension (or ``--driver``).
-- **array verbs** (``sparse-adjacency``, ``connected-components``, ``active-mask``,
-  ``masked-values``) print a numeric summary and, with ``--output``, persist the
+- **array verbs** (``sparse-adjacency``, ``connected-components``, `aspect-ratios`,
+  ``active-mask``, ``masked-values``) print a numeric summary and, with ``--output``, persist the
   array (``.npy``, or ``.npz`` for the sparse matrix).
 
 No mesh logic lives here — every handler maps 1:1 onto an existing ``MeshDataset``
@@ -134,7 +134,7 @@ def _cmd_mesh_names(args: argparse.Namespace) -> int:
 def _cmd_get(args: argparse.Namespace) -> int:
     """Handle ``pyramids mesh get`` — describe a single data variable.
 
-    Wraps :meth:`MeshDataset.get_data` (the strict lookup shared with ``get``); an
+    Uses the strict ``mesh[name]`` lookup (shared with ``get``); an
     unknown name is surfaced as a clean error.
 
     Args:
@@ -209,6 +209,25 @@ def _cmd_values(args: argparse.Namespace) -> int:
     else:
         for record in payload:
             print(record)
+    return 0
+
+
+def _cmd_mesh_dim_values(args: argparse.Namespace) -> int:
+    """Handle ``pyramids mesh inspect dim-values`` — the coordinate values of a dimension.
+
+    Args:
+        args: Parsed args with ``file``, ``dim``, ``json``.
+
+    Returns:
+        int: ``0`` on success.
+    """
+    mesh = MeshDataset.read_file(args.file)
+    values = mesh.get_dimension_values(args.dim)
+    listed = None if values is None else np.asarray(values).tolist()
+    if args.json:
+        print(json.dumps(json_sanitize({"dimension": args.dim, "values": listed})))
+    else:
+        print(f"{args.dim}: {listed}")
     return 0
 
 
@@ -332,6 +351,41 @@ def _cmd_connected_components(args: argparse.Namespace) -> int:
     if args.output:
         refuse_existing(args.output, args.overwrite)
         np.save(args.output, labels)
+        info_print(args, f"wrote {args.output}")
+    elif args.json:
+        print(json.dumps(payload))
+    else:
+        for key, value in payload.items():
+            print(f"{key}: {value}")
+    return 0
+
+
+def _cmd_aspect_ratios(args: argparse.Namespace) -> int:
+    """Handle `pyramids mesh inspect aspect-ratios` — the quality score of every triangle.
+
+    Prints the number of faces, how many are degenerate (their corners lie on one line, which
+    scores `inf`), and the smallest, largest and mean score of the others. With `--output` every
+    score is written to a `.npy` file instead.
+
+    Args:
+        args: Parsed args with `file`, `output`, `overwrite`, `json`.
+
+    Returns:
+        int: `0` on success.
+    """
+    mesh = MeshDataset.read_file(args.file)
+    scores = mesh.topology.aspect_ratios()
+    shaped = scores[np.isfinite(scores)]
+    payload = {
+        "n_elements": int(scores.size),
+        "n_degenerate": int(scores.size - shaped.size),
+        "min": float(shaped.min()) if shaped.size else None,
+        "max": float(shaped.max()) if shaped.size else None,
+        "mean": float(shaped.mean()) if shaped.size else None,
+    }
+    if args.output:
+        refuse_existing(args.output, args.overwrite)
+        np.save(args.output, scores)
         info_print(args, f"wrote {args.output}")
     elif args.json:
         print(json.dumps(payload))
@@ -483,6 +537,17 @@ def _add_values(msub: argparse._SubParsersAction) -> None:
     parser.set_defaults(func=_cmd_values)
 
 
+def _add_dim_values(msub: argparse._SubParsersAction) -> None:
+    """Register ``dim-values``."""
+    parser = msub.add_parser("dim-values", help="the coordinate values of a dimension")
+    parser.add_argument("file", help=_HELP_MESH_FILE)
+    parser.add_argument(
+        "--dim", required=True, help="dimension name, as listed by dimension_names"
+    )
+    parser.add_argument("--json", action="store_true", help=_HELP_JSON)
+    parser.set_defaults(func=_cmd_mesh_dim_values)
+
+
 def _add_geometry_verb(
     msub: argparse._SubParsersAction, name: str, help_text: str, func: object
 ) -> None:
@@ -550,6 +615,7 @@ def add_ugrid_inspect_commands(
     """
     _add_summary(msub)
     _add_mesh_names(msub)
+    _add_dim_values(msub)
     _add_get(advanced or msub)
     _add_keys(advanced or msub)
     _add_items(advanced or msub)
@@ -577,6 +643,14 @@ def add_ugrid_inspect_commands(
         "bounding-polygon",
         "write the mesh outline polygon",
         _cmd_bounding_polygon,
+    )
+    _add_array_verb(
+        msub,
+        "aspect-ratios",
+        "score the shape of every triangle (1.0 is best)",
+        _cmd_aspect_ratios,
+        with_variable=False,
+        output_ext=".npy",
     )
     sparse = (advanced or msub).add_parser(
         "sparse-adjacency", help="the mesh adjacency matrix (summary / .npz)"

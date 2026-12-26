@@ -45,7 +45,7 @@ target_include_directories(validate_dll_jitter
                                    ${CMAKE_SOURCE_DIR}/native/tests)
 target_link_libraries(validate_dll_jitter PRIVATE doppler_lib_static ${DP_MATH_LIBRARY})
 # -ffp-contract=off: the closed-loop integrator (`integ += ki*x` in
-# dp_loop_filter_step, `integ*inv_tsamps + kp*e*inv_tsamps_sf` in dll_update)
+# dp_loop_filter_step, `integ*inv_tsamps + kp*e*inv_tsamps_sf` in dp_dll_update)
 # fuses into a single fmadd under the default -ffp-contract=fast on hosts with
 # baseline FMA (arm64/AArch64 NEON), but stays separately-rounded on x86-64
 # without -mfma. That per-epoch LSB difference compounds over the 5000-8000
@@ -325,6 +325,29 @@ dp_gnu_compile_options(validate_lockdet_verify PRIVATE -O3 -funroll-loops)
 add_test(NAME validate_lockdet_verify
          COMMAND validate_lockdet_verify --check)
 
+# The Dll's lock interval and code wraps against counted decisions and a
+# second Dll's phase, one sample at a time.
+add_executable(validate_dll_timing
+               ${CMAKE_CURRENT_SOURCE_DIR}/dll_timing.c)
+target_include_directories(validate_dll_timing
+                           PRIVATE ${CMAKE_SOURCE_DIR}/native/inc
+                                   ${CMAKE_SOURCE_DIR}/native/tests)
+target_link_libraries(validate_dll_timing PRIVATE doppler_lib_static ${DP_MATH_LIBRARY})
+dp_gnu_compile_options(validate_dll_timing PRIVATE -O3)
+add_test(NAME validate_dll_timing
+         COMMAND validate_dll_timing --check)
+
+# The search's dwell fill against where its hits fall.
+add_executable(validate_correlator_dwell
+               ${CMAKE_CURRENT_SOURCE_DIR}/correlator_dwell.c)
+target_include_directories(validate_correlator_dwell
+                           PRIVATE ${CMAKE_SOURCE_DIR}/native/inc
+                                   ${CMAKE_SOURCE_DIR}/native/tests)
+target_link_libraries(validate_correlator_dwell PRIVATE doppler_lib_static ${DP_MATH_LIBRARY})
+dp_gnu_compile_options(validate_correlator_dwell PRIVATE -O3)
+add_test(NAME validate_correlator_dwell
+         COMMAND validate_correlator_dwell --check)
+
 # lock_combine's predicted drops, declares and times against real detectors
 # whose drops are common enough to count, each beside a wrong prediction.
 add_executable(validate_lock_combine_verify
@@ -336,6 +359,18 @@ target_link_libraries(validate_lock_combine_verify PRIVATE doppler_lib_static ${
 dp_gnu_compile_options(validate_lock_combine_verify PRIVATE -O3)
 add_test(NAME validate_lock_combine_verify
          COMMAND validate_lock_combine_verify --check)
+
+# The sync word search's false alarms and its place, against the closed form
+# and against the search without a span.
+add_executable(validate_syncword_verify
+               ${CMAKE_CURRENT_SOURCE_DIR}/syncword_verify.c)
+target_include_directories(validate_syncword_verify
+                           PRIVATE ${CMAKE_SOURCE_DIR}/native/inc
+                                   ${CMAKE_SOURCE_DIR}/native/tests)
+target_link_libraries(validate_syncword_verify PRIVATE doppler_lib_static ${DP_MATH_LIBRARY})
+dp_gnu_compile_options(validate_syncword_verify PRIVATE -O3)
+add_test(NAME validate_syncword_verify
+         COMMAND validate_syncword_verify --check)
 
 add_executable(validate_mpsk_diff_penalty
                ${CMAKE_CURRENT_SOURCE_DIR}/mpsk_diff_penalty.c)
@@ -538,6 +573,15 @@ dp_gnu_compile_options(validate_rx_frame_fer PRIVATE -O3 -funroll-loops)
 add_test(NAME validate_rx_frame_fer
          COMMAND validate_rx_frame_fer --check)
 
+# dp_rx_test.h's per-frame scorer on records whose faults are known. Here
+# because it links what the harnesses that use it link.
+add_executable(test_dp_rx ${CMAKE_SOURCE_DIR}/native/tests/test_dp_rx.c)
+target_include_directories(test_dp_rx
+                           PRIVATE ${CMAKE_SOURCE_DIR}/native/inc
+                                   ${CMAKE_SOURCE_DIR}/native/tests)
+target_link_libraries(test_dp_rx PRIVATE doppler_lib_static ${DP_MATH_LIBRARY})
+add_test(NAME test_dp_rx COMMAND test_dp_rx)
+
 add_executable(validate_interleave_burst_gain
                ${CMAKE_CURRENT_SOURCE_DIR}/interleave_burst_gain.c)
 target_include_directories(validate_interleave_burst_gain
@@ -731,12 +775,14 @@ add_test(NAME payload_ber_mapping_clean
          COMMAND validate_payload_ber_trial --fc 2.2 --seed 970000
                  --start-on-edge
                  --esn0 10 --noiseless --assert-clean --assert-genie-clean
-                 --assert-timing-rms 0.002)
+                 --assert-timing-rms 0.002
+                 --assert-found 1)
 add_test(NAME payload_ber_mapping_slip
          COMMAND validate_payload_ber_trial --fc 2.2 --seed 980004
                  --start-on-edge
                  --esn0 10 --secs 10 --noiseless --slip 13400
-                 --assert-lost 1)
+                 --assert-lost 1
+                 --assert-found 3 --assert-fecf-failed 1)
 add_test(NAME payload_ber_mapping_late_slip
          COMMAND validate_payload_ber_trial --fc 2.2 --seed 980004
                  --start-on-edge
@@ -754,6 +800,101 @@ add_test(NAME payload_ber_mapping_late_slip
 # start sequence precedes a late declaration did not occur in seeds
 # 980000-980030 at 10 dB: the receiver declares in the first scored
 # frame's own gap.
+# The alignment (doppler#3978): a frame's lag is detected on its own symbols
+# or refused, never the best of a set. A frame with no lag of its own or its
+# neighbors' is read where the finder put it, and --assert-by-finder counts
+# those: each is a frame the detection refused. On seed 980004 its 8,000-bit frame is
+# outputs 9197 to 17615:
+#   a slip of 10 symbols in its gap, and one of 300, past the search's own
+#   half-width: the lag is detected. The prediction moves with the outputs;
+#   most of the frame missing: refused, the finder has no place for it
+#   either, and the other two are read;
+#   a prediction 40 symbols off: detected, and refused by its time. The
+#   finder uses no prediction, so it reads all three;
+#   bits nobody sent as the truth: every detection refused. The finder's
+#   places read half wrong against them, and every frame is lost;
+#   random decisions: neither has a place, and every frame stays refused.
+# The finder (dp_s415_find_frame()) reads the decisions alone, on the same
+# records: --assert-found counts the frames it puts where the truth has them,
+# --assert-missed the one that is mostly gone, --assert-fecf-failed the one a
+# slip breaks after its opening, and against a truth nobody sent every frame it
+# finds is --assert-misplaced. So is one frame of the 300-symbol slip: that is
+# more than its 275-symbol gap, so its opening would start inside the frame
+# before, which the finder has already read. It is lost, though its bits read
+# clean at the place the truth gives. A slip of 10 in the gap costs nothing.
+add_test(NAME payload_ber_align_slip
+         COMMAND validate_payload_ber_trial --fc 2.2 --seed 980004
+                 --start-on-edge
+                 --esn0 10 --secs 10 --noiseless --slip 9300 --slip-len 10
+                 --assert-lost 0 --assert-unaligned 0
+                 --assert-found 3 --assert-misplaced 0)
+add_test(NAME payload_ber_align_long_slip
+         COMMAND validate_payload_ber_trial --fc 2.2 --seed 980004
+                 --start-on-edge
+                 --esn0 10 --secs 10 --noiseless --slip 9210 --slip-len 300
+                 --assert-lost 1 --assert-unaligned 0
+                 --assert-found 2 --assert-misplaced 1)
+add_test(NAME payload_ber_align_missing
+         COMMAND validate_payload_ber_trial --fc 2.2 --seed 980004
+                 --start-on-edge
+                 --esn0 10 --secs 10 --noiseless --slip 9300 --slip-len 8200
+                 --assert-lost 1 --assert-unaligned 1
+                 --assert-by-finder 0
+                 --assert-found 2 --assert-missed 1)
+add_test(NAME payload_ber_align_off_time
+         COMMAND validate_payload_ber_trial --fc 2.2 --seed 980004
+                 --start-on-edge
+                 --esn0 10 --secs 10 --noiseless --pred-off 40
+                 --assert-lost 0 --assert-unaligned 0
+                 --assert-by-finder 3)
+add_test(NAME payload_ber_align_other_data
+         COMMAND validate_payload_ber_trial --fc 2.2 --seed 980004
+                 --start-on-edge
+                 --esn0 10 --secs 10 --noiseless --other-data
+                 --assert-lost 3 --assert-unaligned 0
+                 --assert-by-finder 3 --assert-misplaced 3)
+# A frame too short to be detected, seed 980040's of 112 bits: read at the
+# lag its neighbors share, and delivered. The failing case drops one output
+# inside it (22959), so the neighbors differ. It is read where the finder
+# put it, and lost: its bits after the slip are wrong.
+add_test(NAME payload_ber_align_between
+         COMMAND validate_payload_ber_trial --fc 2.2 --seed 980040
+                 --esn0 10 --secs 10 --assert-between 1
+                 --assert-lost 0 --assert-unaligned 0
+                 --assert-found 5 --assert-misplaced 0)
+# Seed 980050 at 2.8 GHz: the 96-bit frame lies between a frame that began
+# before the lock, detected at its end alone, and one after the declaration,
+# which turned the outputs over. Its neighbors' lag is still one.
+add_test(NAME payload_ber_align_between_declared
+         COMMAND validate_payload_ber_trial --fc 2.8 --seed 980050
+                 --esn0 4 --secs 5 --assert-between 1
+                 --assert-lost 0 --assert-unaligned 0
+                 --assert-found 3)
+add_test(NAME payload_ber_align_between_slip
+         COMMAND validate_payload_ber_trial --fc 2.2 --seed 980040
+                 --esn0 10 --secs 10 --slip 22959 --assert-between 0
+                 --assert-lost 1 --assert-unaligned 0
+                 --assert-by-finder 1)
+# Seed 980003's 144-bit frame has no detected lag, and no frame before it in
+# the trial has one to share. The finder places it, and it is delivered.
+add_test(NAME payload_ber_align_by_finder
+         COMMAND validate_payload_ber_trial --fc 2.2 --seed 980003
+                 --esn0 4 --secs 10 --assert-by-finder 1
+                 --assert-lost 0 --assert-unaligned 0
+                 --assert-found 5 --assert-misplaced 0)
+# Seed 980014's second frame opens before the lock and reads right after it,
+# 92 errors, within its bound. No receiver finds a frame whose opening it
+# missed, so it is lost.
+add_test(NAME payload_ber_align_early
+         COMMAND validate_payload_ber_trial --fc 2.2 --seed 980014
+                 --esn0 4 --secs 10 --assert-early 1
+                 --assert-lost 1 --assert-unaligned 0)
+add_test(NAME payload_ber_align_random_out
+         COMMAND validate_payload_ber_trial --fc 2.2 --seed 980004
+                 --start-on-edge
+                 --esn0 10 --secs 10 --noiseless --random-out
+                 --assert-by-finder 0 --assert-lost 3 --assert-unaligned 3
+                 --assert-missed 3)
 add_test(NAME payload_ber_polarity_declared
          COMMAND validate_payload_ber_trial --fc 2.2 --seed 980004
                  --start-on-edge
@@ -765,12 +906,9 @@ add_test(NAME payload_ber_polarity_pre_decl
                  --esn0 10 --secs 4 --noiseless --no-reference
                  --assert-inverted-at-lock --assert-pre-decl 1
                  --assert-lost 0)
-# The lock-time lag is searched over the first second after lock. Seed
-# 980021 at 2.8 GHz starts inverted and declares upright 0.47 s into that
-# second, so one signed sum over the window cancels at the true lag and a
-# wrong one wins; the lag search takes the agreement's magnitude on each
-# side of the declaration (agree_split). The failing case is the one sum:
-# lag 1421, its scored frame lost at 1404 errors of 1880.
+# Seed 980021 at 2.8 GHz starts inverted and declares upright 0.47 s later,
+# so its outputs change sense inside the record. Each frame's lag is detected
+# on its own symbols, so the change costs none of them.
 add_test(NAME payload_ber_polarity_window
          COMMAND validate_payload_ber_trial --fc 2.8 --seed 980021 --esn0 10
                  --start-on-edge
@@ -831,6 +969,13 @@ add_test(NAME payload_ber_genie_band
                  --esn0 4 --secs 5 --genie-check --assert-genie-loss 0.731)
 set_tests_properties(payload_ber_mapping_clean payload_ber_mapping_slip
                      payload_ber_mapping_late_slip
+                     payload_ber_align_slip payload_ber_align_long_slip
+                     payload_ber_align_missing payload_ber_align_off_time
+                     payload_ber_align_other_data payload_ber_align_between
+                     payload_ber_align_between_declared
+                     payload_ber_align_between_slip
+                     payload_ber_align_by_finder payload_ber_align_random_out
+                     payload_ber_align_early
                      payload_ber_polarity_declared
                      payload_ber_polarity_pre_decl
                      payload_ber_polarity_window
@@ -1104,6 +1249,8 @@ endforeach()
 # The flag check is one 2 s trial and a byte comparison, not a sweep: it
 # runs in the default make test, so the loop's sweep label is taken back.
 set_tests_properties(payload_ber_tlm_trace PROPERTIES LABELS "")
+# So is test_dp_rx: a self-test, and a fast one.
+set_tests_properties(test_dp_rx PROPERTIES LABELS "")
 
 # The exceptions, and the reason the label is not simply "validation": a
 # validator that starts threads is one TSan can say something about, so it

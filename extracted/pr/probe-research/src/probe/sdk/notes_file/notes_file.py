@@ -39,6 +39,23 @@ class Report:
     detail: str = ""
     #: Probe could not be reached and the push waits in the outbox; the file keeps its edits.
     is_queued: bool = False
+    #: There was text to send and it was not saved (refused, not sent, not readable); `detail` says why.
+    is_failed: bool = False
+    #: The error behind `is_failed`, whose `status` and `code` `--json` prints; None for a failure on this machine.
+    cause: Exception | None = None
+
+
+def make_failed_report(why: str | Exception, version: int = 0) -> Report:
+    """A push that saved nothing, and why; or, when the answer to it was lost, that it may have saved it."""
+    from probe.sdk.delivery.transport.failures import is_possibly_landed
+
+    answer = getattr(why, "detail", None)
+    said = str(answer["message"] if isinstance(answer, dict) and answer.get("message") else why)
+    if isinstance(why, Exception) and is_possibly_landed(why):
+        said = f"Probe did not confirm this save, so it may be saved: read it back before you try again ({said})"
+    elif not said.startswith("Not saved"):
+        said = f"Not saved: {said}"
+    return Report(is_failed=True, version=version, detail=said, cause=why if isinstance(why, Exception) else None)
 
 
 class Unreadable(Exception):

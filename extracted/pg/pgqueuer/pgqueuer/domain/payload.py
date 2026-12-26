@@ -12,10 +12,14 @@ EnqueuePayload: TypeAlias = bytes | BaseModel | None
 """Payload of one enqueued job: bytes, a pydantic model, or None."""
 
 
-def encode_payload(payload: EnqueuePayload) -> bytes | None:
+def encode_payload(payload: EnqueuePayload | bytearray | memoryview) -> bytes | None:
     """Return the stored form of *payload*. A model becomes its JSON."""
     if isinstance(payload, BaseModel):
         return payload.model_dump_json().encode()
+    if isinstance(payload, (bytearray, memoryview)):
+        return bytes(payload)
+    # The driver judges any other value. psycopg stores a str or a psycopg.Binary, so
+    # callers can depend on it although the type does not allow it.
     return payload
 
 

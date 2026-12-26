@@ -68,9 +68,9 @@ FORGE_ITEM_READS = (
 
 DERIVES_ALONE: tuple[tuple[str, str], ...] = (
     (
-        "shipmill.walk",
-        "the walk reads each issue's holder with `held_by` over the triage read's rows, its snapshot's"
-        " too; removed by v2 phase 4.3, the gate and its tick, whose pull request deletes `walk.py`",
+        "shipmill.store.gate_snapshot",
+        "`not_taken` reads the holder of each issue the gate's snapshot keeps with `held_by`, lifted from"
+        " `walk.py` as it was; removed by v2 phase 4.3, spec 173's slice 22",
     ),
 )
 """`(module, reason)`: a module that derives an item's state or holder without `derive`"""
@@ -81,21 +81,6 @@ READS_FORGE_ALONE: tuple[tuple[str, str], ...] = (
         "the triage read, moved from `state/triage.py` by spec 169 slice 8 with its reads as they were: one"
         " read of the whole backlog that writes the item cache and patches the gate's snapshot; removed by"
         " v2 phase 4.3, the gate and its tick",
-    ),
-    (
-        "shipmill.cli",
-        "the old CLI reads an item with `item_list`'s `GraphQL` for its commands; removed by v2 phase 4.6,"
-        " with the old CLI",
-    ),
-    (
-        "shipmill.gate",
-        "the gate lists the open items with `item_list.read` (spec 123); removed by v2 phase 4.3, the gate"
-        " and its tick, whose pull request deletes `gate.py`",
-    ),
-    (
-        "shipmill.pool",
-        "a pool review reads the open items with `item_list`'s `read`, `GraphQL`, `repository` and"
-        " `whole`; removed by v2 phase 4.5, which moves `pool`",
     ),
     (
         "shipmill.state.triage",
@@ -388,8 +373,8 @@ def test_a_stale_entry_fails(tmp_path: Path) -> None:
         "from shipmill.forge import triage_facts\nX = triage_facts.ReadItems\n",
         "from shipmill.forge.triage_facts import ReadItems as R\n",
         "def f():\n    import shipmill.forge.reads\n",
-        "from shipmill.item_cache import GitHubReads as GitHubReads\nX = GitHubReads()\n",
-        "from shipmill import item_cache\nX = item_cache.GitHubReads()\n",
+        "from shipmill.old_cache import GitHubReads as GitHubReads\nX = GitHubReads()\n",
+        "from shipmill import old_cache\nX = old_cache.GitHubReads()\n",
     ],
 )
 def test_a_module_reading_the_forge_without_itemsource_is_found(tmp_path: Path, text: str) -> None:
@@ -401,7 +386,7 @@ def test_a_module_reading_the_forge_without_itemsource_is_found(tmp_path: Path, 
         "model.py": "from shipmill.domain.items.source import ItemSource as ItemSource\n",
         "forge/triage_facts.py": "class ReadItems: ...\n",
         "forge/reads.py": "class GitHubReads: ...\n",
-        "item_cache.py": "from shipmill.forge.reads import GitHubReads as GitHubReads\n",
+        "old_cache.py": "from shipmill.forge.reads import GitHubReads as GitHubReads\n",
     }
     root = tree(tmp_path, files | {"status.py": text})
     found = violations(root, None, (), ())
@@ -425,7 +410,7 @@ def test_forge_and_store_read_the_forge_themselves(tmp_path: Path) -> None:
             "forge/triage_facts.py": "class ReadItems: ...\n",
             "forge/other.py": "from shipmill.forge.triage_facts import ReadItems\n",
             "store/cache.py": "from shipmill.forge import triage_facts\n",
-            "item_cache.py": "from shipmill.forge.triage_facts import ReadItems as ReadItems\n",
+            "old_cache.py": "from shipmill.forge.triage_facts import ReadItems as ReadItems\n",
         },
     )
     assert violations(root, None, (), ()) == []

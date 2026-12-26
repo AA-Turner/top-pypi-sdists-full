@@ -77,13 +77,15 @@ class EpisodeTaskPart(StrEnum):
 
 class EpisodeTaskSort(StrEnum):
     """A run-wide task list's order. `worst` (default): train by learning signal, lowest first, then most
-    episodes; eval failed first (last validation failed, then most failed validations, then lowest pass rate)."""
+    episodes; eval failed first (last validation failed, then most failed validations, then lowest pass rate).
+    `signal_steps`: train by how many steps had a learning signal, fewest first; ties run `worst` descending both ways."""
 
     WORST = "worst"
     NAME = "name"
     EPISODES = "episodes"
     RATE = "rate"
     SCORED_STEPS = "scored_steps"
+    SIGNAL_STEPS = "signal_steps"
 
 
 class EpisodeTrendAxis(StrEnum):
@@ -143,6 +145,29 @@ class EpisodeTaskTotal(EpisodeOutcomeCounts):
     trend: list[EpisodeTrendPoint] = Field(default_factory=list)
 
 
+class EpisodeLatestOutcomes(BaseModel):
+    """A part's tasks by how their episodes went at its newest step or epoch; a task absent there is not counted."""
+
+    #: The step or 0-based data pass.
+    at: int
+    passed: int = 0
+    #: Some of its episodes passed and some failed.
+    learnt: int = 0
+    failed: int = 0
+    #: No episode passed or failed.
+    ungraded: int = 0
+
+
+class EpisodePartFacts(BaseModel):
+    """What the whole part says, whatever the list's order, filters and page."""
+
+    latest_step: EpisodeLatestOutcomes | None = None
+    #: None when the list's `trend_axis` is not `epoch`.
+    latest_epoch: EpisodeLatestOutcomes | None = None
+    #: Some task named a `family`.
+    has_families: bool = False
+
+
 class EpisodeTaskTotals(BaseModel):
     """`GET /v1/runs/{id}/episode-task-totals`: one part's tasks over the whole run, sorted and paged on the server."""
 
@@ -154,6 +179,14 @@ class EpisodeTaskTotals(BaseModel):
     #: The part's tasks, and those the filters keep.
     total_tasks: int = 0
     matching_tasks: int = 0
+    #: How many of the matching tasks come before this page.
+    offset: int = 0
+    #: How many come before the asked `task_key`; None when it is not among them, or none was asked.
+    task_position: int | None = None
+    #: With `facts`: the part's facts, and this page's tasks whose name another task of either part has too. None when
+    #: not asked, or when captured and archived steps are joined.
+    facts: EpisodePartFacts | None = None
+    shared_name_keys: list[str] | None = None
     #: False when some steps are not counted (an archived step cut short or past the archive's bound).
     is_complete: bool = True
     next_cursor: str | None = None

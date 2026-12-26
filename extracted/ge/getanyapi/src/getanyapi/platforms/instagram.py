@@ -5969,7 +5969,9 @@ class InstagramNamespace:
     ) -> RunResult[InstagramMediaTranscriptData]:
         """Instagram Media Transcript
 
-        Get the spoken-audio transcript text for an Instagram post or reel by URL.
+        Get the spoken-audio transcript text for an Instagram post or reel by URL,
+        for videos of up to two minutes. For longer videos, use
+        instagram.reel_transcript.
 
         Example:
             res = client.instagram.media_transcript(url="https://www.instagram.com/reel/DHsD6HGqJhp/")
@@ -7307,7 +7309,9 @@ class AsyncInstagramNamespace:
     ) -> RunResult[InstagramMediaTranscriptData]:
         """Instagram Media Transcript
 
-        Get the spoken-audio transcript text for an Instagram post or reel by URL.
+        Get the spoken-audio transcript text for an Instagram post or reel by URL,
+        for videos of up to two minutes. For longer videos, use
+        instagram.reel_transcript.
 
         Example:
             res = client.instagram.media_transcript(url="https://www.instagram.com/reel/DHsD6HGqJhp/")

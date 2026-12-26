@@ -4,12 +4,12 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "ha-garmin"
-version = "0.2.2"
+version = "0.3.0"
 description = "Python client for Garmin Connect API"
 readme = "README.md"
 license = "MIT"
 authors = [
-    {name = "Ron Klinkien", email = "ron@cyberjunky.nl"}
+    {name = "cyberjunky", email = "ron@cyberjunky.nl"}
 ]
 keywords = ["garmin", "garmin-connect", "fitness", "api", "health"]
 classifiers = [

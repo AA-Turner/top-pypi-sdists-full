@@ -3,7 +3,7 @@ event log (`events.py`) and the directions digest (`digest.py`)."""
 
 from .digest import DigestMixin, DigestResource
 from .events import FEED_START, EventFeed, EventsReadClient
-from .history import VersionsMixin, VersionsResource
+from .history import VersionsMixin, VersionsResource, make_restore_body
 
 __all__ = [
     "FEED_START",
@@ -13,4 +13,5 @@ __all__ = [
     "EventsReadClient",
     "VersionsMixin",
     "VersionsResource",
+    "make_restore_body",
 ]

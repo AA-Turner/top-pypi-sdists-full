@@ -8,11 +8,12 @@ from __future__ import annotations
 
 from typing import (
     Any,
-    BinaryIO,
     Dict,
     Iterable,
     List,
+    Mapping,
     Optional,
+    Sequence,
     Tuple,
     Union,
 )
@@ -25,92 +26,86 @@ Record = Dict[str, Any]
 """A single row of data represented as ``{column_name: value}``."""
 
 Records = Union[List[Record], Iterable[Record]]
-"""A list (or any iterable, including generators) of :data:`Record` dicts."""
+"""A list (or any iterable, including generators) of `Record` dicts."""
 
 DataFrame = Any
 """A *pandas* or *polars* ``DataFrame`` – kept as ``Any`` to avoid a hard dependency."""
 
 import os as _os
 
-FileTarget = Union[str, _os.PathLike, BinaryIO]
-"""A file path (``str`` / :class:`os.PathLike`) or a writable binary buffer (e.g. ``io.BytesIO``)."""
+from ._types import BinaryWriter as BinaryWriter
 
-FreezePanesConfig = Dict[str, Dict[str, int]]
-"""Freeze-pane configuration.
+FileTarget = Union[str, _os.PathLike[str], BinaryWriter]
+"""A file path (``str`` / `os.PathLike`) or a writable binary file object (e.g.
+``io.BytesIO``, a file opened in ``"wb"``, ``gzip.open(..., "wb")``)."""
 
-Example::
+# Input containers are ``Mapping``/``Sequence`` so a dict or list held in a
+# variable type-checks; the writers still want a real dict or list, as
+# typeshed's stubs assume of their own ``Mapping`` arguments.
+FreezePanesConfig = Mapping[str, Optional[Mapping[str, int]]]
+"""Freeze-pane configuration. ``None`` for a sheet means no pane there.
 
+Example:
+
+    ```python
     {
         "general":  {"row": 1, "col": 0},   # applies to every sheet
         "Sheet1":   {"row": 1, "col": 2},   # override for Sheet1
     }
+    ```
 """
 
-ColumnWidths = Union[Dict[str, float], List[float]]
-"""Per-column width — a dict keyed by header name or a positional list of widths."""
+ColumnWidths = Union[Mapping[str, float], Sequence[Optional[float]]]
+"""Per-column width — a dict keyed by header name or a positional list of widths (``None`` skips a column)."""
 
-ColumnFormats = Union[Dict[str, "Format"], List[Optional["Format"]]]
-"""Per-column formats — a dict keyed by header name or a positional list of :class:`Format` (``None`` skips a column)."""
-
-MergeRange = Union[
-    Tuple[int, int, int, int, Any],
-    Tuple[int, int, int, int, Any, Optional["Format"]],
-]
-"""One merged cell range: ``(first_row, first_col, last_row, last_col, value)``,
-optionally followed by a :class:`Format`."""
+ColumnFormats = Union[Mapping[str, "Format"], Sequence[Optional["Format"]]]
+"""Per-column formats — a dict keyed by header name or a positional list of [`Format`][rustpy_xlsxwriter.Format] (``None`` skips a column)."""
 
 # The dict-shaped options have their keys spelled out in ``_types``, so a
 # checker catches a misspelled one instead of leaving it to ``save()``.
-from ._types import (
-    Chart as Chart,
-    ChartErrorBars as ChartErrorBars,
-    ChartSeries as ChartSeries,
-    ChartTrendline as ChartTrendline,
-    Charts as Charts,
-    Chartsheet as Chartsheet,
-    ConditionalFormats as ConditionalFormats,
-    ConditionalRule as ConditionalRule,
-    DataValidation as DataValidation,
-    DataValidations as DataValidations,
-    DocProperties as DocProperties,
-    Image as Image,
-    Images as Images,
-    Textbox as Textbox,
-    Textboxes as Textboxes,
-    Button as Button,
-    Buttons as Buttons,
-    Margins as Margins,
-    Note as Note,
-    Notes as Notes,
-    CellSpec as CellSpec,
-    Cells as Cells,
-    Outline as Outline,
-    OutlineColumnGroup as OutlineColumnGroup,
-    OutlineRowGroup as OutlineRowGroup,
-    PageSetup as PageSetup,
-    Protection as Protection,
-    SheetView as SheetView,
-    Sparkline as Sparkline,
-    Sparklines as Sparklines,
-    FilterRule as FilterRule,
-    FilterSpec as FilterSpec,
-    TableOptions as TableOptions,
-)
-
-IgnoreErrors = Union[List[str], Dict[str, str]]
-"""Error indicators to suppress, by column."""
-
-UrlColumns = Union[List[str], Dict[str, str]]
-"""Link columns — a list of column names, or ``{url column: display-text column}``."""
+from ._types import Button as Button
+from ._types import Buttons as Buttons
+from ._types import Cells as Cells
+from ._types import CellSpec as CellSpec
+from ._types import Chart as Chart
+from ._types import ChartBase as ChartBase
+from ._types import ChartErrorBars as ChartErrorBars
+from ._types import Charts as Charts
+from ._types import ChartSeries as ChartSeries
+from ._types import Chartsheet as Chartsheet
+from ._types import ChartTrendline as ChartTrendline
+from ._types import ConditionalFormats as ConditionalFormats
+from ._types import ConditionalRule as ConditionalRule
+from ._types import DataValidation as DataValidation
+from ._types import DataValidations as DataValidations
+from ._types import DocProperties as DocProperties
+from ._types import FilterRule as FilterRule
+from ._types import FilterSpec as FilterSpec
+from ._types import IgnoreErrors as IgnoreErrors
+from ._types import Image as Image
+from ._types import Images as Images
+from ._types import Margins as Margins
+from ._types import MergeRange as MergeRange
+from ._types import Note as Note
+from ._types import Notes as Notes
+from ._types import Outline as Outline
+from ._types import OutlineColumnGroup as OutlineColumnGroup
+from ._types import OutlineRowGroup as OutlineRowGroup
+from ._types import PageSetup as PageSetup
+from ._types import Protection as Protection
+from ._types import SheetView as SheetView
+from ._types import Sparkline as Sparkline
+from ._types import Sparklines as Sparklines
+from ._types import TableOptions as TableOptions
+from ._types import Textbox as Textbox
+from ._types import Textboxes as Textboxes
+from ._types import UrlColumns as UrlColumns
 
 SheetData = Union[Records, DataFrame]
-"""Data accepted per sheet – either :data:`Records` or a :data:`DataFrame`."""
-
-SheetMap = Dict[str, SheetData]
-"""(Legacy alias) Maps a sheet name to its data."""
+"""Data accepted per sheet – either `Records` or a `DataFrame`."""
 
 SheetEntry = Tuple[str, SheetData]
-"""A ``(sheet_name, data)`` pair as accepted by :func:`write_worksheets`."""
+"""A ``(sheet_name, data)`` pair as accepted by [`write_worksheets`][rustpy_xlsxwriter.write_worksheets]."""
 
 # ---------------------------------------------------------------------------
 # Cell format
@@ -119,9 +114,11 @@ SheetEntry = Tuple[str, SheetData]
 class Format:
     """A reusable cell format (font, fill, border, alignment, number format).
 
-    Setters are chainable — each returns ``self``::
+    Setters are chainable — each returns ``self``:
 
+        ```python
         Format().set_bold().set_font_color("#FF0000").set_num_format("0.00%")
+        ```
 
     Colors accept ``"#RRGGBB"`` / ``"RRGGBB"`` hex or a color name
     (e.g. ``"red"``). Enum-valued setters accept lowercase string names.
@@ -177,9 +174,11 @@ class Format:
     def set_hyperlink(self) -> Format: ...
 
 class RichText:
-    """Text with more than one style in one cell, such as a bold label::
+    """Text with more than one style in one cell, such as a bold label:
 
+        ```python
         RichText(("Total: ", Format().set_bold()), "5 items")
+        ```
 
     Each segment is plain text or a ``(text, Format)`` pair, and none may be
     empty. Use it as a value in records, an object column or ``cells``. The
@@ -202,7 +201,7 @@ def write_worksheet(
     freeze_col: Optional[int] = None,
     float_format: Optional[str] = None,
     datetime_format: Optional[str] = None,
-    index_columns: Optional[List[str]] = None,
+    index_columns: Optional[Sequence[str]] = None,
     autofit: bool = False,
     bold_headers: bool = False,
     column_width: Optional[float] = None,
@@ -211,16 +210,16 @@ def write_worksheet(
     header_format: Optional[Format] = None,
     dedupe_strings: bool = False,
     header_row: Optional[int] = None,
-    merge_ranges: Optional[List[MergeRange]] = None,
-    row_heights: Optional[Dict[int, float]] = None,
-    row_formats: Optional[Dict[int, Format]] = None,
+    merge_ranges: Optional[Sequence[MergeRange]] = None,
+    row_heights: Optional[Mapping[int, float]] = None,
+    row_formats: Optional[Mapping[int, Format]] = None,
     banded_rows: Optional[str] = None,
-    autofilter: Optional[Union[bool, Dict[str, FilterSpec]]] = None,
+    autofilter: Optional[Union[bool, Mapping[str, FilterSpec]]] = None,
     url_columns: Optional[UrlColumns] = None,
-    totals_row: Optional[Dict[str, str]] = None,
+    totals_row: Optional[Mapping[str, str]] = None,
     totals_label: Optional[str] = None,
     totals_format: Optional[Format] = None,
-    formula_columns: Optional[Dict[str, str]] = None,
+    formula_columns: Optional[Mapping[str, str]] = None,
     na_rep: Optional[str] = None,
     inf_value: Optional[str] = None,
     page_setup: Optional[PageSetup] = None,
@@ -230,18 +229,18 @@ def write_worksheet(
     data_validations: Optional[DataValidations] = None,
     outline: Optional[Outline] = None,
     notes: Optional[Notes] = None,
-    note_columns: Optional[Dict[str, str]] = None,
+    note_columns: Optional[Mapping[str, str]] = None,
     cells: Optional[Cells] = None,
     images: Optional[Images] = None,
     textboxes: Optional[Textboxes] = None,
     buttons: Optional[Buttons] = None,
     sparklines: Optional[Sparklines] = None,
     charts: Optional[Charts] = None,
-    columns: Optional[List[str]] = None,
+    columns: Optional[Sequence[str]] = None,
     compression_level: Optional[int] = None,
     properties: Optional[DocProperties] = None,
     protection: Optional[Protection] = None,
-    defined_names: Optional[Dict[str, str]] = None,
+    defined_names: Optional[Mapping[str, str]] = None,
     table: Union[bool, TableOptions, None] = None,
     vba_project: Optional[Union[str, _os.PathLike[str]]] = None,
 ) -> None:
@@ -264,11 +263,27 @@ def write_worksheet(
         freeze_row: Freeze panes above this row number.
         freeze_col: Freeze panes to the left of this column number.
         float_format: Excel number format for floats (e.g. ``"0.00"``).
-        index_columns: Column names that should be rendered **bold**.
-        autofit: Automatically adjust column widths (default ``False``).
+        datetime_format: Excel number format for datetimes (default
+            ``"yyyy-mm-ddThh:mm:ss"``).
+        index_columns: Column names that should be rendered **bold**. A name
+            no column has warns and is skipped.
+        autofit: Size each column to its widest value (default ``False``).
+            Every row has to be seen, so the sheet is buffered in memory
+            instead of written in constant-memory mode; for a very large
+            export, set ``column_widths`` instead.
+        bold_headers: Render the header row in **bold** (default ``False``).
         column_width: Uniform width applied to every column. A width above
             255, Excel's maximum, is written as 255; so is one in ``column_widths``.
-        column_widths: Per-column width — a dict keyed by header name or a positional list.
+        column_widths: Per-column width — a dict keyed by header name
+            (``{"name": 22}``) or a positional list (``[7, None, 40]``, where
+            ``None`` leaves a column alone). Overrides ``column_width`` for
+            the columns it names.
+        column_formats: Per-column [`Format`][rustpy_xlsxwriter.Format] — a
+            dict keyed by header name (``{"name": Format().set_bold()}``) or a
+            positional list (``[Format().set_bold(), None]``, where ``None``
+            leaves a column alone).
+        header_format: [`Format`][rustpy_xlsxwriter.Format] applied to every
+            header cell.
         dedupe_strings: Store repeated strings once in the shared-string table
             instead of inline. Shrinks files with heavily repeated text, at the
             cost of buffering the sheet in memory (disables constant-memory
@@ -319,7 +334,10 @@ def write_worksheet(
             shows the URL. Values Excel rejects fall back to
             plain text.
         totals_row: ``{column_name: aggregate}`` written as formulas below the
-            data. Valid: sum, average, count, min, max, product, stdev.
+            data. Valid: sum, average, count, min, max, product, stdev. A
+            value starting with ``=`` is used as a formula instead, with
+            ``{col}`` the column letter and ``{first}``/``{last}`` the data
+            range. Skipped when there are no data rows.
         totals_label: Text for the first column of the totals row.
         totals_format: Format applied to the whole totals row.
         formula_columns: ``{header: formula}`` appended after the data, one
@@ -376,8 +394,11 @@ def write_worksheet(
             - ``duplicate`` / ``unique``
             - ``blank`` / ``no_blanks`` / ``error`` / ``no_errors`` —
               ``format``
-            - ``formula`` — ``value``, a formula relative to the column's
-              first data cell (``"=$A2<0"``), and ``format``
+            - ``formula`` — ``value``, a formula written for the column's
+              first data cell, which Excel shifts down the rows, and
+              ``format``. ``{row}`` (or ``{first}``, the same row) becomes the
+              first data row, so ``"=$C{row}>3000"`` stays right whatever
+              ``header_row`` is; a literal ``"=$C2>3000"`` works too
             - ``date`` — ``criteria`` (``yesterday``, ``today``,
               ``tomorrow``, ``last_7_days``, ``last_week``, ``this_week``,
               ``next_week``, ``last_month``, ``this_month``,
@@ -421,15 +442,19 @@ def write_worksheet(
               ``text_length`` raises instead of being truncated, and so does a
               value past a 32-bit integer (negative for ``text_length``), NaN
               or infinity
-            - ``custom`` — ``formula``
+            - ``custom`` — ``formula``, written for the first data cell like a
+              conditional format ``formula`` rule, with ``{row}`` or
+              ``{first}`` for that row (``"=MOD(B{row},10)=0"``)
             - ``any`` — accepts anything, useful only to carry a message
 
-            Any rule also takes ``input_title``, ``input_message``,
-            ``error_title``, ``error_message``, ``error_style``
-            (``stop``, ``warning``, ``information``), ``ignore_blank`` and
-            ``show_dropdown``. Rules cover the data rows only, never the
-            header. An unknown column warns and is skipped; an unknown type or
-            criteria raises.
+            Every type except ``any`` also takes ``input_title``,
+            ``input_message``, ``error_title``, ``error_message``,
+            ``error_style`` (``stop``, ``warning``, ``information``) and
+            ``ignore_blank``; ``show_dropdown`` is for ``list`` only, and
+            ``any`` takes just ``input_title`` and ``input_message``. Rules
+            cover the data rows only, never the header. An unknown column
+            warns and is skipped; an unknown type or criteria raises, as does
+            a key the type does not use.
         outline: Collapsible row and column groups — the +/- brackets in
             Excel's margin — as one mapping:
 
@@ -454,12 +479,14 @@ def write_worksheet(
             unknown target column warns and is skipped. A note column no
             record and no DataFrame column holds raises ``ValueError``.
         cells: Single cells outside the data, keyed by A1 reference, for a
-            title above the header or a line below the data::
+            title above the header or a line below the data:
 
+                ```python
                 cells={"A1": "Sales report", "A2": {"value": "Q3", "format": bold},
                        "E1": {"formula": "=SUM(B3:B100)", "note": "all regions"}}
+                ```
 
-            A value is text, ``RichText``, a number, a bool, a date or ``None``; text is never
+            A value is text, ``RichText``, a number, a bool, a date, a time or ``None``; text is never
             read as a formula, so a formula goes under ``formula``. The dict form
             also takes ``format`` and ``note``. Cells on or above the header row
             keep constant-memory mode; one below it is written after the data and
@@ -479,10 +506,12 @@ def write_worksheet(
             placed or sized past Excel's last row or column raises
             ``ValueError``.
         textboxes: Textboxes floating above the grid, as a list of dicts,
-            placed by 0-based ``row`` and ``col`` like images::
+            placed by 0-based ``row`` and ``col`` like images:
 
+                ```python
                 textboxes=[{"text": "Figures are provisional", "row": 1, "col": 6,
                             "fill": "#FFF2CC", "border": "#BF9000", "bold": True}]
+                ```
 
             Also takes ``width`` and ``height`` (pixels, at least 5), ``font_color``,
             ``font_size`` (1 to 4000 points), ``italic``, ``align`` (``left``, ``center``,
@@ -495,10 +524,12 @@ def write_worksheet(
             they warn, having no macro to run.
         sparklines: A one-cell chart per data row, as ``{column: rule}``.
             The column is one you left empty in the records, and ``from`` and
-            ``to`` name the span each row summarises, two different columns::
+            ``to`` name the span each row summarises, two different columns:
 
+                ```python
                 rows = [{"q1": 1, "q2": 5, "q3": 3, "q4": 8, "trend": None}]
                 sparklines={"trend": {"from": "q1", "to": "q4"}}
+                ```
 
             Also takes ``type`` (``line``, ``column``, ``win_lose``),
             ``color``, ``style`` (a ``color`` wins over the style's line
@@ -511,10 +542,12 @@ def write_worksheet(
             ``formula_columns`` uses, in both row loops, which is far more than
             the feature is worth. An unknown column warns and is skipped.
         charts: Charts anchored to a cell, as a list of dicts. Each needs a
-            ``type`` and a ``series``::
+            ``type`` and a ``series``:
 
+                ```python
                 charts=[{"type": "column", "series": ["q1", "q2"],
                          "categories": "region", "title": "Quarterly"}]
+                ```
 
             ``series`` is a list of column names, or of dicts with ``values``
             and an optional ``name`` — left out, the series name links to that
@@ -523,11 +556,13 @@ def write_worksheet(
 
             A series dict also takes ``color``, ``point_colors`` (one colour per
             point, for a pie or a highlighted bar), ``trendline``, ``error_bars``
-            and ``secondary_axis``::
+            and ``secondary_axis``:
 
+                ```python
                 {"values": "sales", "color": "#1F4E78",
                  "trendline": {"type": "polynomial", "order": 2, "equation": True},
                  "error_bars": {"type": "percent", "value": 5}}
+                ```
 
             Trendlines: ``linear``, ``exponential``, ``logarithmic``, ``power``,
             ``polynomial`` (``order``), ``moving_average`` (``period``), with
@@ -615,54 +650,54 @@ def write_worksheet(
     ...
 
 def write_worksheets(
-    records_with_sheet_name: List[SheetEntry],
+    records_with_sheet_name: Sequence[SheetEntry],
     file_name: FileTarget,
     password: Optional[str] = None,
     freeze_panes: Optional[FreezePanesConfig] = None,
     float_format: Optional[str] = None,
     datetime_format: Optional[str] = None,
-    index_columns: Optional[List[str]] = None,
+    index_columns: Optional[Sequence[str]] = None,
     autofit: bool = False,
     bold_headers: bool = False,
-    column_width: Optional[Dict[str, float]] = None,
-    column_widths: Optional[Dict[str, ColumnWidths]] = None,
-    column_formats: Optional[Dict[str, ColumnFormats]] = None,
-    header_format: Optional[Dict[str, Format]] = None,
-    dedupe_strings: Optional[Dict[str, bool]] = None,
-    header_row: Optional[Dict[str, int]] = None,
-    merge_ranges: Optional[Dict[str, List[MergeRange]]] = None,
-    row_heights: Optional[Dict[str, Dict[int, float]]] = None,
-    row_formats: Optional[Dict[str, Dict[int, Format]]] = None,
-    banded_rows: Optional[Dict[str, str]] = None,
-    autofilter: Optional[Dict[str, Union[bool, Dict[str, FilterSpec]]]] = None,
-    url_columns: Optional[Dict[str, UrlColumns]] = None,
-    totals_row: Optional[Dict[str, Dict[str, str]]] = None,
-    totals_label: Optional[Dict[str, str]] = None,
-    totals_format: Optional[Dict[str, Format]] = None,
-    formula_columns: Optional[Dict[str, Dict[str, str]]] = None,
+    column_width: Optional[Mapping[str, Optional[float]]] = None,
+    column_widths: Optional[Mapping[str, Optional[ColumnWidths]]] = None,
+    column_formats: Optional[Mapping[str, Optional[ColumnFormats]]] = None,
+    header_format: Optional[Mapping[str, Optional[Format]]] = None,
+    dedupe_strings: Optional[Mapping[str, Optional[bool]]] = None,
+    header_row: Optional[Mapping[str, Optional[int]]] = None,
+    merge_ranges: Optional[Mapping[str, Optional[Sequence[MergeRange]]]] = None,
+    row_heights: Optional[Mapping[str, Optional[Mapping[int, float]]]] = None,
+    row_formats: Optional[Mapping[str, Optional[Mapping[int, Format]]]] = None,
+    banded_rows: Optional[Mapping[str, Optional[str]]] = None,
+    autofilter: Optional[Mapping[str, Union[bool, Mapping[str, FilterSpec], None]]] = None,
+    url_columns: Optional[Mapping[str, Optional[UrlColumns]]] = None,
+    totals_row: Optional[Mapping[str, Optional[Mapping[str, str]]]] = None,
+    totals_label: Optional[Mapping[str, Optional[str]]] = None,
+    totals_format: Optional[Mapping[str, Optional[Format]]] = None,
+    formula_columns: Optional[Mapping[str, Optional[Mapping[str, str]]]] = None,
     na_rep: Optional[str] = None,
     inf_value: Optional[str] = None,
-    page_setup: Optional[Dict[str, PageSetup]] = None,
-    conditional_formats: Optional[Dict[str, ConditionalFormats]] = None,
-    sheet_view: Optional[Dict[str, SheetView]] = None,
-    ignore_errors: Optional[Dict[str, IgnoreErrors]] = None,
-    data_validations: Optional[Dict[str, DataValidations]] = None,
-    outline: Optional[Dict[str, Outline]] = None,
-    notes: Optional[Dict[str, Notes]] = None,
-    note_columns: Optional[Dict[str, Dict[str, str]]] = None,
-    cells: Optional[Dict[str, Cells]] = None,
-    images: Optional[Dict[str, Images]] = None,
-    textboxes: Optional[Dict[str, Textboxes]] = None,
-    buttons: Optional[Dict[str, Buttons]] = None,
-    sparklines: Optional[Dict[str, Sparklines]] = None,
-    charts: Optional[Dict[str, Charts]] = None,
-    columns: Optional[Dict[str, List[str]]] = None,
+    page_setup: Optional[Mapping[str, Optional[PageSetup]]] = None,
+    conditional_formats: Optional[Mapping[str, Optional[ConditionalFormats]]] = None,
+    sheet_view: Optional[Mapping[str, Optional[SheetView]]] = None,
+    ignore_errors: Optional[Mapping[str, Optional[IgnoreErrors]]] = None,
+    data_validations: Optional[Mapping[str, Optional[DataValidations]]] = None,
+    outline: Optional[Mapping[str, Optional[Outline]]] = None,
+    notes: Optional[Mapping[str, Optional[Notes]]] = None,
+    note_columns: Optional[Mapping[str, Optional[Mapping[str, str]]]] = None,
+    cells: Optional[Mapping[str, Optional[Cells]]] = None,
+    images: Optional[Mapping[str, Optional[Images]]] = None,
+    textboxes: Optional[Mapping[str, Optional[Textboxes]]] = None,
+    buttons: Optional[Mapping[str, Optional[Buttons]]] = None,
+    sparklines: Optional[Mapping[str, Optional[Sparklines]]] = None,
+    charts: Optional[Mapping[str, Optional[Charts]]] = None,
+    columns: Optional[Mapping[str, Optional[Sequence[str]]]] = None,
     compression_level: Optional[int] = None,
     properties: Optional[DocProperties] = None,
     protection: Optional[Protection] = None,
-    defined_names: Optional[Dict[str, str]] = None,
-    table: Optional[Dict[str, Union[bool, TableOptions]]] = None,
-    chartsheets: Optional[Dict[str, Chartsheet]] = None,
+    defined_names: Optional[Mapping[str, str]] = None,
+    table: Optional[Mapping[str, Union[bool, TableOptions, None]]] = None,
+    chartsheets: Optional[Mapping[str, Chartsheet]] = None,
     vba_project: Optional[Union[str, _os.PathLike[str]]] = None,
 ) -> None:
     """Write data to **multiple** worksheets in an Excel file.
@@ -674,15 +709,27 @@ def write_worksheets(
             that fails part-way leaves the old file untouched.
         password: Optional password for sheet protection. Not encryption:
             the data stays readable, and the protection is easily removed.
-        freeze_panes: Per-sheet and/or general freeze-pane config.
+        freeze_panes: Per-sheet and/or general freeze-pane config. ``None``
+            for a sheet means no pane there, overriding ``"general"``.
         float_format: Excel number format for floats (e.g. ``"0.00"``).
-        index_columns: Column names that should be rendered **bold**.
-        autofit: Automatically adjust column widths (default ``False``).
+        datetime_format: Excel number format for datetimes (default
+            ``"yyyy-mm-ddThh:mm:ss"``).
+        index_columns: Column names that should be rendered **bold**. A name
+            that no sheet has warns and is skipped.
+        autofit: Size each column to its widest value (default ``False``). Every
+            sheet is then buffered in memory instead of written in
+            constant-memory mode.
+        bold_headers: Render every sheet's header row in **bold** (default
+            ``False``).
         column_width: Uniform width per sheet — dict keyed by sheet name (``"general"`` applies to all).
-        column_widths: Per-column width per sheet — dict keyed by sheet name mapping to :data:`ColumnWidths`.
+        column_widths: Per-column width per sheet — dict keyed by sheet name mapping to `ColumnWidths`.
+        column_formats: Per-column formats per sheet — dict keyed by sheet
+            name (``"general"`` applies to all) mapping to `ColumnFormats`.
+        header_format: Per-sheet header-cell [`Format`][rustpy_xlsxwriter.Format]
+            — dict keyed by sheet name (``"general"`` applies to all).
         dedupe_strings: Per-sheet shared-string deduplication — dict keyed by
             sheet name (``"general"`` applies to all). See
-            :func:`write_worksheet` for the trade-off.
+            [`write_worksheet`][rustpy_xlsxwriter.write_worksheet] for the trade-off.
         header_row: Per-sheet header row index — dict keyed by sheet name.
         merge_ranges: Per-sheet merged cells — dict keyed by sheet name.
         row_heights: Per-sheet row heights — dict keyed by sheet name.
@@ -750,8 +797,11 @@ def write_worksheets(
             - ``duplicate`` / ``unique``
             - ``blank`` / ``no_blanks`` / ``error`` / ``no_errors`` —
               ``format``
-            - ``formula`` — ``value``, a formula relative to the column's
-              first data cell (``"=$A2<0"``), and ``format``
+            - ``formula`` — ``value``, a formula written for the column's
+              first data cell, which Excel shifts down the rows, and
+              ``format``. ``{row}`` (or ``{first}``, the same row) becomes the
+              first data row, so ``"=$C{row}>3000"`` stays right whatever
+              ``header_row`` is; a literal ``"=$C2>3000"`` works too
             - ``date`` — ``criteria`` (``yesterday``, ``today``,
               ``tomorrow``, ``last_7_days``, ``last_week``, ``this_week``,
               ``next_week``, ``last_month``, ``this_month``,
@@ -798,15 +848,19 @@ def write_worksheets(
               ``text_length`` raises instead of being truncated, and so does a
               value past a 32-bit integer (negative for ``text_length``), NaN
               or infinity
-            - ``custom`` — ``formula``
+            - ``custom`` — ``formula``, written for the first data cell like a
+              conditional format ``formula`` rule, with ``{row}`` or
+              ``{first}`` for that row (``"=MOD(B{row},10)=0"``)
             - ``any`` — accepts anything, useful only to carry a message
 
-            Any rule also takes ``input_title``, ``input_message``,
-            ``error_title``, ``error_message``, ``error_style``
-            (``stop``, ``warning``, ``information``), ``ignore_blank`` and
-            ``show_dropdown``. Rules cover the data rows only, never the
-            header. An unknown column warns and is skipped; an unknown type or
-            criteria raises.
+            Every type except ``any`` also takes ``input_title``,
+            ``input_message``, ``error_title``, ``error_message``,
+            ``error_style`` (``stop``, ``warning``, ``information``) and
+            ``ignore_blank``; ``show_dropdown`` is for ``list`` only, and
+            ``any`` takes just ``input_title`` and ``input_message``. Rules
+            cover the data rows only, never the header. An unknown column
+            warns and is skipped; an unknown type or criteria raises, as does
+            a key the type does not use.
         outline: Per sheet, keyed by sheet name (``"general"`` for all).
             Each value is that sheet's collapsible row and column groups — the
             +/- brackets in Excel's margin — as one mapping:
@@ -836,12 +890,14 @@ def write_worksheets(
             record and no DataFrame column holds raises ``ValueError``.
         cells: Per sheet, keyed by sheet name (``"general"`` for all). Each
             value is that sheet's single cells outside the data, keyed by A1
-            reference, for a title above the header or a line below the data::
+            reference, for a title above the header or a line below the data:
 
+                ```python
                 cells={"Sales": {"A1": "Sales report", "A2": {"value": "Q3", "format": bold},
                                  "E1": {"formula": "=SUM(B3:B100)", "note": "all regions"}}}
+                ```
 
-            A value is text, ``RichText``, a number, a bool, a date or ``None``; text is never
+            A value is text, ``RichText``, a number, a bool, a date, a time or ``None``; text is never
             read as a formula, so a formula goes under ``formula``. The dict form
             also takes ``format`` and ``note``. Cells on or above the header row
             keep constant-memory mode; one below it is written after the data and
@@ -863,10 +919,12 @@ def write_worksheets(
             ``ValueError``.
         textboxes: Per sheet, keyed by sheet name (``"general"`` for all).
             Each value is that sheet's textboxes floating above the grid, as a
-            list of dicts, placed by 0-based ``row`` and ``col`` like images::
+            list of dicts, placed by 0-based ``row`` and ``col`` like images:
 
+                ```python
                 textboxes={"Sales": [{"text": "Figures are provisional", "row": 1, "col": 6,
                                       "fill": "#FFF2CC", "border": "#BF9000", "bold": True}]}
+                ```
 
             Also takes ``width`` and ``height`` (pixels, at least 5), ``font_color``,
             ``font_size`` (1 to 4000 points), ``italic``, ``align`` (``left``, ``center``,
@@ -882,10 +940,12 @@ def write_worksheets(
             Each value is that sheet's one-cell charts per data row, as
             ``{column: rule}``. The column is one you left empty in the
             records, and ``from`` and ``to`` name the span each row
-            summarises, two different columns::
+            summarises, two different columns:
 
+                ```python
                 rows = [{"q1": 1, "q2": 5, "q3": 3, "q4": 8, "trend": None}]
                 sparklines={"Sales": {"trend": {"from": "q1", "to": "q4"}}}
+                ```
 
             Also takes ``type`` (``line``, ``column``, ``win_lose``),
             ``color``, ``style`` (a ``color`` wins over the style's line
@@ -899,10 +959,12 @@ def write_worksheets(
             the feature is worth. An unknown column warns and is skipped.
         charts: Per sheet, keyed by sheet name (``"general"`` for all). Each
             value is that sheet's charts anchored to a cell, as a list of
-            dicts. Each chart needs a ``type`` and a ``series``::
+            dicts. Each chart needs a ``type`` and a ``series``:
 
+                ```python
                 charts={"Sales": [{"type": "column", "series": ["q1", "q2"],
                                    "categories": "region", "title": "Quarterly"}]}
+                ```
 
             ``series`` is a list of column names, or of dicts with ``values``
             and an optional ``name`` — left out, the series name links to that
@@ -911,11 +973,13 @@ def write_worksheets(
 
             A series dict also takes ``color``, ``point_colors`` (one colour per
             point, for a pie or a highlighted bar), ``trendline``, ``error_bars``
-            and ``secondary_axis``::
+            and ``secondary_axis``:
 
+                ```python
                 {"values": "sales", "color": "#1F4E78",
                  "trendline": {"type": "polynomial", "order": 2, "equation": True},
                  "error_bars": {"type": "percent", "value": 5}}
+                ```
 
             Trendlines: ``linear``, ``exponential``, ``logarithmic``, ``power``,
             ``polynomial`` (``order``), ``moving_average`` (``period``), with
@@ -942,7 +1006,7 @@ def write_worksheets(
             so there is nothing to default them to.
         columns: Per-sheet column selection — dict keyed by sheet name (or
             ``"general"`` for every sheet) of column-name lists. Each works as
-            ``columns`` does in :func:`write_worksheet`.
+            ``columns`` does in [`write_worksheet`][rustpy_xlsxwriter.write_worksheet].
         compression_level: Zip deflate level, 1 to 9, default 6. Saving
             compresses every sheet's XML and that is most of the write, so
             this is the one knob that moves it: on four sheets of 200k rows,
@@ -984,10 +1048,12 @@ def write_worksheets(
             ``height`` (the chart fills its tab), plus
             ``source``, the data sheet it reads, and an optional
             ``position``, its 0-based place among all the sheets (left out,
-            it goes after them)::
+            it goes after them):
 
+                ```python
                 chartsheets={"Overview": {"source": "Sales", "position": 0,
                                           "type": "column", "series": ["q1"]}}
+                ```
 
             A column the source lacks raises ``ValueError``: a chartsheet
             without its chart would be an empty tab.
@@ -1024,7 +1090,7 @@ def write_csv(
     delimiter: Optional[str] = None,
     sanitize_formulas: bool = False,
     bom: bool = False,
-    columns: Optional[List[str]] = None,
+    columns: Optional[Sequence[str]] = None,
     header: bool = True,
     na_rep: Optional[str] = None,
     inf_value: Optional[str] = None,
@@ -1044,8 +1110,9 @@ def write_csv(
             file, FIFO or device, and a file in a directory where no new file
             can be created, is written through directly instead; a
             failure there empties a regular file and never unlinks the name. A
-            buffer receives the whole file in a single ``write()`` call, so it
-            is held in memory first.
+            file object (opened in binary mode) receives the output in chunks
+            too; bytes it has taken cannot be taken back, so a failed write may
+            leave some rows in it.
         delimiter: Column delimiter (default ``","``). Use ``"\\t"`` for TSV.
             A field holding it is quoted. A quote, a line break, a letter, a
             digit, or ``. - + :`` raises ``ValueError``. In a one-column file an empty field

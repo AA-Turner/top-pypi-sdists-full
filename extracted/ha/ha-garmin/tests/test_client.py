@@ -1372,6 +1372,120 @@ class TestGarminClient:
 
         assert solar == {}
 
+    async def test_get_device_solar_data_207_with_body(self):
+        """Test get_device_solar_data reads the body of a 207 like a 200."""
+        auth = _make_auth()
+        client = GarminClient(auth)
+
+        payload = {
+            "deviceSolarInput": {
+                "solarDailyDataDTOs": [
+                    {"solarInputReadings": [{"solarUtilization": 42.5}]}
+                ],
+            }
+        }
+
+        with patch.object(
+            client._http, "request", new_callable=AsyncMock
+        ) as mock_request:
+            mock_request.return_value = _mock_response(payload, 207)
+            solar = await client.get_device_solar_data(123)
+
+        readings = solar["solarDailyDataDTOs"][0]["solarInputReadings"]
+        assert readings[0]["solarUtilization"] == 42.5
+
+    @pytest.mark.parametrize("body", [b"", b"<multistatus/>", b"[]", b"{}"])
+    async def test_get_device_solar_data_207_without_data(self, body):
+        """Test get_device_solar_data returns empty dict for a 207 with no data."""
+        auth = _make_auth()
+        client = GarminClient(auth)
+
+        with patch.object(
+            client._http, "request", new_callable=AsyncMock
+        ) as mock_request:
+            mock_request.return_value = HttpResponse(status_code=207, content=body)
+            solar = await client.get_device_solar_data(123)
+
+        assert solar == {}
+
+    async def test_get_device_solar_data_207_after_refresh(self):
+        """Test get_device_solar_data accepts a 207 on the retry after a 401."""
+        auth = _make_auth()
+        client = GarminClient(auth)
+
+        payload = {"deviceSolarInput": {"solarDailyDataDTOs": []}}
+
+        with (
+            patch.object(auth, "refresh_session", AsyncMock(return_value=True)),
+            patch.object(
+                client._http, "request", new_callable=AsyncMock
+            ) as mock_request,
+        ):
+            mock_request.side_effect = [
+                _mock_response({}, 401),
+                _mock_response(payload, 207),
+            ]
+            solar = await client.get_device_solar_data(123)
+
+        assert solar == {"solarDailyDataDTOs": []}
+
+    async def test_get_device_solar_data_other_error_raises(self):
+        """Test get_device_solar_data still raises on other API errors."""
+        auth = _make_auth()
+        client = GarminClient(auth)
+
+        with patch.object(
+            client._http, "request", new_callable=AsyncMock
+        ) as mock_request:
+            mock_request.return_value = HttpResponse(status_code=400, content=b"")
+            with pytest.raises(GarminAPIError) as exc_info:
+                await client.get_device_solar_data(123)
+
+        assert exc_info.value.status_code == 400
+
+    async def test_request_207_still_raises_elsewhere(self):
+        """Test a 207 stays an error for endpoints that don't accept it."""
+        auth = _make_auth()
+        client = GarminClient(auth)
+
+        with patch.object(
+            client._http, "request", new_callable=AsyncMock
+        ) as mock_request:
+            mock_request.return_value = _mock_response({}, 207)
+            with pytest.raises(GarminAPIError) as exc_info:
+                await client.get_devices()
+
+        assert exc_info.value.status_code == 207
+
+    async def test_fetch_gear_data_207_solar_logs_no_warning(self, caplog):
+        """Test fetch_gear_data stays quiet when the solar endpoint answers 207."""
+        auth = _make_auth()
+        client = GarminClient(auth)
+
+        profile = MagicMock()
+        profile.profile_id = 999
+        device = {"deviceId": 456, "productDisplayName": "Edge 1050"}
+
+        with (
+            patch.object(client, "get_gear_list", return_value=[]),
+            patch.object(client, "get_user_profile", return_value=profile),
+            patch.object(client, "get_gear_defaults", return_value=[]),
+            patch.object(client, "get_devices", return_value=[device]),
+            patch.object(client, "get_device_last_used", return_value={}),
+            patch.object(client, "get_device_alarms", return_value=[]),
+            patch.object(client, "get_sensors", return_value=[]),
+            patch.object(
+                client._http,
+                "request",
+                AsyncMock(return_value=HttpResponse(status_code=207, content=b"")),
+            ),
+            caplog.at_level("WARNING", logger="ha_garmin.client"),
+        ):
+            data = await client.fetch_gear_data()
+
+        assert data["solarIntensity"] == []
+        assert "get_device_solar_data" not in caplog.text
+
     async def test_download_activity_gpx(self):
         """Test download_activity returns raw bytes for export formats."""
         auth = _make_auth()
@@ -3873,6 +3987,78 @@ class TestGetDailySummary:
             await client.get_daily_summary("2026-10-29")
 
 
+class TestGetTrainingReadiness:
+    """A day can hold several entries; the newest one counts."""
+
+    WAKEUP = {
+        "timestamp": "2026-12-07T09:44:04.0",
+        "inputContext": "AFTER_WAKEUP_RESET",
+        "score": 73,
+        "sleepScore": 67,
+    }
+    OVERNIGHT = {
+        "timestamp": "2026-12-07T01:21:27.0",
+        "inputContext": "UPDATE_REALTIME_VARIABLES",
+        "score": 75,
+        "sleepScore": None,
+    }
+    POST_EXERCISE = {
+        "timestamp": "2026-12-07T14:41:28.0",
+        "inputContext": "AFTER_POST_EXERCISE_RESET",
+        "score": 60,
+        "sleepScore": 67,
+    }
+
+    @pytest.mark.parametrize(
+        ("entries", "expected"),
+        [
+            ([WAKEUP, OVERNIGHT], WAKEUP),
+            ([OVERNIGHT, WAKEUP], WAKEUP),
+            ([WAKEUP, POST_EXERCISE, OVERNIGHT], POST_EXERCISE),
+            ([WAKEUP], WAKEUP),
+            ([], {}),
+        ],
+    )
+    async def test_returns_the_newest_entry(self, entries, expected):
+        client = GarminClient(_make_auth())
+        with patch.object(
+            client, "_request", new_callable=AsyncMock, return_value=entries
+        ):
+            result = await client.get_training_readiness(date(2026, 12, 7))
+        assert result == expected
+
+
+class TestGetSleepData:
+    async def test_returns_sleep_record_for_the_given_date(self):
+        client = GarminClient(_make_auth())
+        record = {
+            "dailySleepDTO": {"calendarDate": "2026-10-29", "lowestSpO2Value": 88},
+            "wellnessEpochSPO2DataDTOList": [
+                {"epochTimestamp": "2026-10-29T05:00:00.0", "spo2Reading": 95}
+            ],
+        }
+        with patch.object(
+            client, "_get_sleep_data_raw", new_callable=AsyncMock, return_value=record
+        ) as raw:
+            result = await client.get_sleep_data(date(2026, 10, 29))
+        raw.assert_awaited_once_with(date(2026, 10, 29))
+        assert result == record
+
+    async def test_requests_the_given_date(self):
+        client = GarminClient(_make_auth())
+        with patch.object(
+            client, "_request", new_callable=AsyncMock, return_value={}
+        ) as request:
+            await client.get_sleep_data(date(2026, 10, 29))
+        request.assert_awaited_once()
+        assert request.await_args.kwargs["params"]["date"] == "2026-10-29"
+
+    async def test_rejects_a_non_date(self):
+        client = GarminClient(_make_auth())
+        with pytest.raises(ValueError, match="must be a date"):
+            await client.get_sleep_data("2026-10-29")
+
+
 class TestLatestHeartRate:
     """The newest heart rate sample, fetched again only after a watch sync."""
 
@@ -4239,3 +4425,110 @@ async def test_401_passes_the_rejected_token_to_refresh() -> None:
     ):
         await client._request("GET", f"{GARMIN_CONNECT_API}/test")
     refresh.assert_awaited_once_with(rejected_token="tok_1")
+
+
+def _move_iq_event(day: str, start: str, end: str, duration: object, kind: str):
+    """A dailyEvents entry as Garmin returns it (ids are made up)."""
+    return {
+        "userProfilePk": 1,
+        "deviceId": 2,
+        "calendarDate": day,
+        "startTimestampGMT": f"{day}T{start}:00.0",
+        "endTimestampGMT": f"{day}T{end}:00.0",
+        "duration": duration,
+        "activityType": kind,
+        "activitySubType": None,
+        "startTimestampLocal": f"{day}T{start}:00.0",
+        "endTimestampLocal": f"{day}T{end}:00.0",
+    }
+
+
+class TestMoveIQ:
+    """Move IQ events: per-day fetch, trimmed events and totals."""
+
+    async def test_get_move_iq_events_queries_the_day(self):
+        client = GarminClient(_make_auth())
+        with patch.object(client, "_request", new_callable=AsyncMock) as request:
+            request.return_value = {"unexpected": "shape"}
+            assert await client.get_move_iq_events(date(2026, 12, 3)) == []
+        request.assert_awaited_once_with(
+            "GET",
+            f"{GARMIN_CONNECT_API}/wellness-service/wellness/dailyEvents",
+            params={"calendarDate": "2026-12-03"},
+        )
+
+    async def test_fetch_move_iq_data_trims_and_totals(self):
+        client = GarminClient(_make_auth())
+        days = {
+            date(2026, 12, 3): [
+                _move_iq_event("2026-12-03", "06:43", "07:05", 22, "cycling"),
+                _move_iq_event("2026-12-03", "18:25", "18:42", None, "cycling"),
+                _move_iq_event("2026-12-03", "12:00", "12:31", 31, "walking"),
+                {"calendarDate": "2026-12-03", "activityType": "walking"},
+            ],
+            date(2026, 11, 30): [
+                _move_iq_event("2026-11-30", "08:00", "08:40", 40, "RUNNING"),
+            ],
+        }
+        client.get_move_iq_events = AsyncMock(side_effect=lambda day: days.get(day, []))
+
+        data = await client.fetch_move_iq_data(date(2026, 12, 3))
+
+        assert client.get_move_iq_events.await_count == 7
+        assert [e["startTime"].hour for e in data["moveIqEvents"]] == [18, 12, 6, 8]
+        assert data["lastMoveIqEvent"] == {
+            "calendarDate": date(2026, 12, 3),
+            "activityType": "cycling",
+            "activitySubType": None,
+            "startTime": datetime(2026, 12, 3, 18, 25, tzinfo=UTC),
+            "endTime": datetime(2026, 12, 3, 18, 42, tzinfo=UTC),
+            "durationMinutes": 17,  # derived from the times when duration is missing
+        }
+        assert data["moveIqToday"] == {
+            "count": 3,
+            "minutes": 70,
+            "byType": {
+                "cycling": {"count": 2, "minutes": 39},
+                "walking": {"count": 1, "minutes": 31},
+            },
+        }
+        assert data["moveIqLast7Days"]["count"] == 4
+        assert data["moveIqLast7Days"]["minutes"] == 110
+        assert data["moveIqLast7Days"]["byType"]["running"] == {
+            "count": 1,
+            "minutes": 40,
+        }
+
+    async def test_fetch_move_iq_data_without_events(self):
+        client = GarminClient(_make_auth())
+        client.get_move_iq_events = AsyncMock(return_value=[])
+        data = await client.fetch_move_iq_data(date(2026, 12, 3))
+        assert data == {
+            "moveIqEvents": [],
+            "lastMoveIqEvent": {},
+            "moveIqToday": {"count": 0, "minutes": 0, "byType": {}},
+            "moveIqLast7Days": {"count": 0, "minutes": 0, "byType": {}},
+        }
+
+    async def test_past_days_fetched_once_an_hour(self):
+        client = GarminClient(_make_auth())
+        client.get_move_iq_events = AsyncMock(return_value=[])
+        await client.fetch_move_iq_data(date(2026, 12, 3))
+        await client.fetch_move_iq_data(date(2026, 12, 3))
+        # 7 days on the first poll, only today on the second.
+        assert client.get_move_iq_events.await_count == 8
+        assert client.get_move_iq_events.await_args_list[-1] == call(date(2026, 12, 3))
+
+        # A new day drops the cached day that left the window.
+        await client.fetch_move_iq_data(date(2026, 12, 4))
+        assert "move_iq_2026-11-27" not in client._slow_cache
+        assert "move_iq_2026-11-28" in client._slow_cache
+
+    async def test_fetch_move_iq_data_raises_on_error(self):
+        """A failed day is an error, not a day without events."""
+        client = GarminClient(_make_auth())
+        client.get_move_iq_events = AsyncMock(
+            side_effect=GarminAPIError("Request failed: 500", 500)
+        )
+        with pytest.raises(GarminAPIError):
+            await client.fetch_move_iq_data(date(2026, 12, 3))

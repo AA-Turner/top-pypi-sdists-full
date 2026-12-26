@@ -1087,7 +1087,7 @@ class Dtype(StrEnum):
 class EditActorKind(StrEnum):
     """
     Who made an edit: a person in the dashboard or CLI, a coding agent, the SDK (config, rewind), an import, or
-    Probe itself (a generated title or description).
+    Probe itself (a title or description it generated before 2026-12-25; it writes none now).
     """
 
     person = 'person'
@@ -1162,6 +1162,7 @@ class Ending(StrEnum):
     answer = 'answer'
     nothing = 'nothing'
     failed = 'failed'
+    cancelled = 'cancelled'
 
 
 class EnrollmentTokenKind(StrEnum):
@@ -1268,6 +1269,7 @@ class EpisodeTaskSort(StrEnum):
     """
     A run-wide task list's order. `worst` (default): train by learning signal, lowest first, then most
     episodes; eval failed first (last validation failed, then most failed validations, then lowest pass rate).
+    `signal_steps`: train by how many steps had a learning signal, fewest first; ties run `worst` descending both ways.
     """
 
     worst = 'worst'
@@ -1275,6 +1277,7 @@ class EpisodeTaskSort(StrEnum):
     episodes = 'episodes'
     rate = 'rate'
     scored_steps = 'scored_steps'
+    signal_steps = 'signal_steps'
 
 
 class EpisodeTrendAxis(StrEnum):
@@ -1591,10 +1594,11 @@ class IdentityStrength(StrEnum):
 
 class IdleActionKind(StrEnum):
     """
-    A team's setting (`tenant_settings.compute_idle_action`; NULL reads as EMAIL).
+    A team's setting (`tenant_settings`, read in store.py; none stored is EMAIL).
     """
 
     email = 'email'
+    digest = 'digest'
     off = 'off'
 
 
@@ -2765,9 +2769,9 @@ class PointsCheck(StrEnum):
 
 class PointsStore(StrEnum):
     """
-    Where one project's metric points are stored: `clickhouse` (the metrics store alone), `dual` (the
-    main database, with a copy in the metrics store) or `postgres` (the main database alone).
-    `GET /v1/projects/{ref}/points-store` serves these values.
+    Where one project's metric points are stored. This server always answers `clickhouse` (the metrics store alone);
+    a server from before 2026-12-26 could also answer `dual` (the main database, with a copy in the metrics store) or
+    `postgres` (the main database alone).
     """
 
     clickhouse = 'clickhouse'
@@ -3212,6 +3216,15 @@ class RunCompareState(StrEnum):
 
 class LivenessProtocol1Enum(StrEnum):
     leases = 'leases'
+
+
+class RunFlagSource(StrEnum):
+    """
+    Where a flag comes from. Neither value says that an email was sent.
+    """
+
+    alert = 'alert'
+    finding = 'finding'
 
 
 class RunListOrder(StrEnum):
@@ -4023,8 +4036,7 @@ class Via(StrEnum):
 
 class VisualsOrigin(StrEnum):
     """
-    Where an experiment section's list came from: a recorder's list read live (`recipe`), numbers the
-    lane stored (`stored`), or the server's own final-values table when no one set a list (`default`).
+    Saved recipe or stored numbers. Older servers may return `default`.
     """
 
     recipe = 'recipe'
@@ -4105,14 +4117,6 @@ class WorkloadKind(StrEnum):
     eval = 'eval'
     untracked = 'untracked'
     unknown = 'unknown'
-
-
-class State4(StrEnum):
-    absent = 'absent'
-    generating = 'generating'
-    fresh = 'fresh'
-    stale = 'stale'
-    failed = 'failed'
 
 
 class WorkspaceKind(StrEnum):

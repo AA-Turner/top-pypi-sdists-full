@@ -6,6 +6,8 @@ from typing import Any, TypeVar
 from attrs import define as _attrs_define
 from attrs import field as _attrs_field
 
+from ..types import UNSET, Unset
+
 T = TypeVar("T", bound="AgedDomainFacetCount")
 
 
@@ -15,16 +17,21 @@ class AgedDomainFacetCount:
     Attributes:
         value (str):
         count (int):
+        label (str | Unset): The value in the reader's language (signed-in list, languages and categories only); absent
+            until it is translated. A filter always sends `value`.
     """
 
     value: str
     count: int
+    label: str | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
         value = self.value
 
         count = self.count
+
+        label = self.label
 
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
@@ -34,6 +41,8 @@ class AgedDomainFacetCount:
                 "count": count,
             }
         )
+        if label is not UNSET:
+            field_dict["label"] = label
 
         return field_dict
 
@@ -44,9 +53,12 @@ class AgedDomainFacetCount:
 
         count = d.pop("count")
 
+        label = d.pop("label", UNSET)
+
         aged_domain_facet_count = cls(
             value=value,
             count=count,
+            label=label,
         )
 
         aged_domain_facet_count.additional_properties = d

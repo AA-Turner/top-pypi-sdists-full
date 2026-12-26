@@ -65,7 +65,7 @@ class LineageMixin:
         before any request, as does an edge from one end to itself (the server's own rule).
 
         ``unread_ends``: the ends (``"source"``, ``"target"``) named by a slug or petname Probe did not look up
-        (`probe edge add` while Probe is down, outbox T9.12 D4). Checked with a stand-in id and sent as typed:
+        (`probe lineage add` while Probe is down, outbox T9.12 D4). Checked with a stand-in id and sent as typed:
         the route refuses them and the outbox drain names them by id (`_resolve_queued_edge_ends`).
         """
         if source_type == target_type == "project":

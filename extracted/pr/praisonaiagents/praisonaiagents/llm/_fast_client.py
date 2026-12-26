@@ -32,6 +32,7 @@ import threading
 import time
 
 from .._logging import get_logger
+from ..utils.turn_limit import left_behind
 from ._fast_views import FastView, parse_completion, parse_response, to_sdk
 from .protocols import LLMTransportError
 
@@ -64,6 +65,16 @@ _SDK_DEFAULT_TIMEOUT = (5.0, 600.0)  # openai's Timeout(600, connect=5), per pha
 
 
 _transport_lock = threading.Lock()
+
+
+def _renew_lock_after_fork():
+    """The thread that held the lock at the fork does not exist in the child."""
+    global _transport_lock
+    _transport_lock = threading.Lock()
+
+
+if hasattr(os, "register_at_fork"):
+    os.register_at_fork(after_in_child=_renew_lock_after_fork)
 
 
 def register_llm_transport(transport):
@@ -700,6 +711,8 @@ class AsyncFastOpenAIClient(_FastClientBase):
             if not isinstance(result, _Retry):
                 return result
             await asyncio.sleep(result.delay)
+            if left_behind():
+                raise InterruptedError("The turn that sent this request is over")
             if self._closed:
                 raise RuntimeError("Cannot send a request, as the client has been closed.")
 

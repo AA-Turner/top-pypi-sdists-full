@@ -9,8 +9,8 @@ use pyo3::prelude::*;
 use pyo3::types::{PyAnyMethods, PyDict};
 use rust_xlsxwriter::{IgnoreError, Worksheet};
 
+use crate::errors::xlsx_err;
 use crate::options::{column_index, value_err};
-use crate::worksheet::xlsx_err;
 
 const NAMES: [&str; 9] = [
     "number_stored_as_text",
@@ -105,16 +105,22 @@ impl IgnoreErrors {
         data_rows: u32,
         py: Python,
     ) -> PyResult<()> {
-        if self.0.is_empty() || data_rows == 0 {
+        // No header at all (empty records): there is no column to check against.
+        if headers.is_empty() {
             return Ok(());
         }
         let first = header_row + 1;
         let last = header_row + data_rows;
 
+        let what = format!("ignore_errors on sheet '{}'", worksheet.name());
         for (column, error) in &self.0 {
-            let Some(idx) = column_index(headers, column, "ignore_errors", py)? else {
+            let Some(idx) = column_index(headers, column, &what, py)? else {
                 continue;
             };
+            // Checked above for an unknown column, but there is no range.
+            if data_rows == 0 {
+                continue;
+            }
             let col = idx as u16;
             worksheet
                 .ignore_error_range(first, col, last, col, *error)

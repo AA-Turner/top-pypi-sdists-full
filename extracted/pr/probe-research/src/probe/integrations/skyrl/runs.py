@@ -60,7 +60,7 @@ SKYRL_DEFAULT_RUN_NAMES = frozenset({"test_run", "skyrl_sft_run"})
 
 
 def get_run_name(train_config: Any) -> Any:
-    """The run's name: SkyRL's `trainer.run_name`; its shipped default is a ComposedName, so Probe may title it."""
+    """The run's name: SkyRL's `trainer.run_name`; its shipped default is a ComposedName, so an agent may rename it."""
     from probe.sdk.agent_session import ComposedName
 
     name = getattr(getattr(train_config, "trainer", None), "run_name", None)

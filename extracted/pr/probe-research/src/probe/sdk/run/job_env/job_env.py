@@ -4,7 +4,6 @@ it. `probe.ray.job_runtime_env()` puts the same run part in a Ray job's runtime_
 from __future__ import annotations
 
 import os
-import sys
 import time
 from collections.abc import Mapping
 
@@ -16,9 +15,12 @@ RUN_EPOCH_ENV = "PROBE_RUN_EPOCH"
 #: The most a launcher waits for Probe to look its project up, before it passes the name on as given.
 PROJECT_LOOKUP_S = 30.0
 
-NO_TOKEN_NOTE = (
-    "probe: job_env() has no token for this job: give it its own PROBE_TOKEN from your secret store. If the job "
-    "outlives this launcher, the launcher must run under probe exec --detached-launcher."
+#: Both ways out, for every launcher: an SDK key makes no run token, so `probe exec` alone may not be enough.
+NO_TOKEN_FIX = (
+    "probe: job_env() has no Probe token to give this job, so the job could not record. If the job's spec brings its "
+    "own PROBE_TOKEN (a Kubernetes Secret, your secret store), call probe.job_env(has_own_token=True). Else start this "
+    "launcher with `probe exec --name \"<title>\" --detached-launcher -- ...` while signed in to Probe (not with an SDK "
+    "key): the job then gets the run's own token."
 )
 #: Said before the reason nothing names a project: those texts are written for a run, which takes `project=`.
 NO_PROJECT_LEAD = (
@@ -27,21 +29,23 @@ NO_PROJECT_LEAD = (
 )
 
 
-def job_env() -> dict[str, str]:
+def job_env(*, has_own_token: bool = False) -> dict[str, str]:
     """Probe's variables for a job this process submits to another machine: call it before submitting and add them to
     the job's environment::
 
         env = [{"name": k, "value": v} for k, v in probe.job_env().items()]  # a Kubernetes container's
 
-    Under `probe exec` the job joins that run; a job that outlives the launcher, or has several pods, needs
-    ``probe exec --detached-launcher -- python launch.py``, which also gives it the run's own token. Outside it, the
-    job opens its own run in the project `probe.init()` would use here, and brings its own PROBE_TOKEN. A project that
-    does not exist yet is created now, as `probe.init()` would.
+    Under ``probe exec --name "<title>" --detached-launcher -- python launch.py`` the job joins that run with the run's
+    own token. Outside `probe exec` there is no token to give: pass ``has_own_token=True`` when the job's spec brings
+    its own PROBE_TOKEN (a Kubernetes Secret). The job then opens its own run in the project `probe.init()` would use
+    here; a project that does not exist yet is created now, as `probe.init()` would.
 
     An SDK key or a login is never returned: whoever can read the job's spec would see it.
 
-    Raises `ProjectRequired` when nothing names a project (after waiting up to 90 s for the Probe daemon to pick this
-    chat's), and `CannotJoinRun` for a run Probe does not have yet, so a job that could not record is never submitted."""
+    A job that could not record is never submitted. Raises `MissingJobToken` with no token to give and no
+    ``has_own_token``, before any project is looked up or created; `ProjectRequired` when nothing names a project
+    (after waiting up to 90 s for the Probe daemon to pick this chat's); `CannotJoinRun` for a run Probe does not have
+    yet."""
     from ...client.disabled import is_disabled_mode
     from ...fluent.attach import is_run_named_by_token
 
@@ -49,15 +53,16 @@ def job_env() -> dict[str, str]:
         return {settings_mod.MODE_ENV: settings_mod.Mode.DISABLED.value}  # as this launcher: the job records nothing
     settings = settings_mod.resolve()
     run_id = settings_mod.env_run_id()
+    run_env = build_run_env(os.environ, run_id) if run_id else {}
+    if settings_mod.TOKEN_ENV not in run_env and not has_own_token:
+        raise errors.MissingJobToken(NO_TOKEN_FIX)
     base_url = remove_url_login(settings.base_url)
     server = {settings_mod.BASE_URL_ENV: base_url} if base_url else {}
     if not run_id:
         return {settings_mod.PROJECT_ENV: _find_project_ref(settings), **server, **agent_session.forwarding_env()}
-    job = {**server, **build_run_env(os.environ, run_id)}
+    job = {**server, **run_env}
     if is_run_named_by_token() and settings_mod.TOKEN_ENV in job:
         del job[settings_mod.RUN_ID_ENV]  # beside an id, the token could reopen a run that already ended (D15)
-    if settings_mod.TOKEN_ENV not in job:
-        print(NO_TOKEN_NOTE, file=sys.stderr, flush=True)
     return job
 
 
@@ -69,7 +74,7 @@ def build_run_env(env: Mapping[str, str], run_id: str) -> dict[str, str]:
     if run_id.startswith(LOCAL_PREFIX):
         raise errors.CannotJoinRun(
             f"probe: a job on another machine can't join run {run_id}: it still waits on this machine (Probe was "
-            "unreachable, or its project was not set). Start the launcher again with `probe exec --detached-launcher "
+            "unreachable, or its project was not set). Start the launcher again with `probe exec --name \"<title>\" --detached-launcher "
             "-- ...`, which opens the run on Probe before anything is submitted."
         )
     job = {settings_mod.RUN_ID_ENV: run_id}

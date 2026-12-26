@@ -10,17 +10,15 @@ whole process. Why and the traps: DESIGN.md (removal.py).
 from __future__ import annotations
 
 import os
-import threading
 from pathlib import Path
 
-_lock = threading.Lock()
 #: str(path) -> st_ino of each watched folder, as this process first saw it (never st_dev: a
-#: remounted network home keeps its inodes and may change its device number).
+#: remounted network home keeps its inodes and may change its device number). No lock on it or
+#: `_removed`: a signal handler that logs looks here on another thread. `forget` puts new ones in
+#: place, so a look that began before it is void: it writes to the old ones.
 _seen: dict[str, int] = {}
 #: str(path) of each watched folder seen removed. Only ever added to, and only in `is_removed`.
 _removed: set[str] = set()
-#: Bumped by `forget`: a look that began before it is void (its `stat` may be of the removed folder).
-_generation = 0
 
 
 def _get_home() -> str:
@@ -49,29 +47,23 @@ def is_removed(path: str | os.PathLike) -> bool:
     network mount that stopped answering holds that `stat` for as long as it is gone: a write looks off its own
     thread (`sdk.delivery.sink.run_on_home`)."""
     key = str(Path(path))
-    if key in _removed or was_removed():
+    removed_folders, seen_folders = _removed, _seen  # the removals first: a `forget` in between leaves a stale one
+    if key in removed_folders or was_removed():
         return True
-    generation = _generation
     try:
         found = _get_inode(key)
     except OSError:
         return False  # cannot tell (no permission, a soft mount's timeout): never a removal
-    with _lock:
-        if generation != _generation:
-            return False  # looked before a `forget`: void
-        seen = _seen.get(key)
-        if seen is None and found is not None:
-            _seen[key] = found
+    seen = seen_folders.get(key) if found is None else seen_folders.setdefault(key, found)
     if seen is not None and found != seen:
-        # Look again, outside the lock (a hung mount stalls only this caller): our `stat` may predate
-        # another thread's first sight of the folder being made, and a stale "not there" is no removal.
+        # Look again: our `stat` may predate another thread's first sight of the folder being made, and a
+        # stale "not there" is no removal.
         try:
             again = _get_inode(key)
         except OSError:
             return False  # cannot tell: never a removal
-        with _lock:
-            if generation == _generation and _seen.get(key) == seen and again != seen:
-                _removed.add(key)
+        if again != seen:
+            removed_folders.add(key)
     return key in _removed or was_removed()
 
 
@@ -99,8 +91,5 @@ def was_removed() -> bool:
 def forget() -> None:
     """This process removed it itself (`probe uninstall`, an installer finishing one and going
     on): it is no bystander, and may make Probe's state again."""
-    global _generation
-    with _lock:
-        _generation += 1
-        _seen.clear()
-        _removed.clear()
+    global _seen, _removed
+    _seen, _removed = {}, set()

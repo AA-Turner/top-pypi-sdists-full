@@ -46,8 +46,10 @@ def _pref_literal(name: str, v: Any) -> str:
 
 
 def write_user_js(profile_dir: "str | os.PathLike[str]", prefs: Dict[str, Any], *, engine: "Optional[str | os.PathLike[str]]" = None,
-                  engine_argv: Optional[Sequence[str]] = None) -> Path:
-    """Write ``prefs`` as ``user_pref(...)`` lines into ``<profile_dir>/user.js``.
+                  engine_argv: Optional[Sequence[str]] = None, proxied: bool = False) -> Path:
+    """Write ``prefs`` as ``user_pref(...)`` lines into ``<profile_dir>/user.js``, followed by the date of the security state placed in the profile
+    (seconds since the epoch, `_security_state.place_and_date`).
+    `proxied` says that the launch has a proxy: the date is then the moment of the launch, so that the browser does not sync the state through it.
 
     Creates ``profile_dir`` if missing; overwrites any existing ``user.js``.
 
@@ -62,8 +64,7 @@ def write_user_js(profile_dir: "str | os.PathLike[str]", prefs: Dict[str, Any], 
     because a browser configured on the second launch was wrong on the first.
     The Python path once threw `firefoxUserPrefs` away and started Firefox on
     an empty profile: everything worked, every test was green, and every
-    stealth declaration was absent. A closed shadow root made it visible, since
-    the patch that reaches inside one is gated on a pref.
+    stealth declaration was absent, so the engine behaved as a stock one.
 
     ⛔ INSERTION ORDER, NO HEADER, LF ONLY, and the reason is one: the file has
     to match what Playwright's driver writes BYTE FOR BYTE (its `defaultArgs`
@@ -76,8 +77,6 @@ def write_user_js(profile_dir: "str | os.PathLike[str]", prefs: Dict[str, Any], 
     d = Path(profile_dir)
     d.mkdir(parents=True, exist_ok=True)
     out = d / "user.js"
-    lines = [f"user_pref({json.dumps(k)}, {_pref_literal(k, v)});" for k, v in prefs.items()]
-    out.write_bytes(("\n".join(lines) + "\n").encode("utf-8"))
     # ⛔ THE SECURITY STATE (the intermediates, OneCRL and the CRLite filters a retail Firefox has in `cert_storage` from its first second) IS PLACED HERE, AND ONLY
     # HERE: this is the one writer, so every launch of the core and of the wrapper passes through it exactly once, and the directory has one author. It is COPIED
     # into the profile (`<profile>/security_state/`, generated once by the engine and kept in the cache), never linked: the engine rewrites those files in place, and a
@@ -87,9 +86,14 @@ def write_user_js(profile_dir: "str | os.PathLike[str]", prefs: Dict[str, Any], 
     # with nothing ever generated, nothing to copy and no network there is NO directory, one warning is said once, and
     # the browser starts like a retail one with a new profile (`_security_state.place_security_state`). `engine` is the binary this launch will run, when the caller
     # chose it; `engine_argv` is its launch line without the profile (None: the invisible one, `[engine, -headless, -no-remote]`).
-    from ._security_state import place_security_state
+    # THE DATE OF WHAT WAS PLACED is the one pref the writer adds (`_security_state.place_and_date`): the engine takes the state for ours for seven days from it and
+    # then refreshes it as Mozilla's code does; 0 = nothing was placed, Mozilla's code alone. Always written: `prefs.js` of a reused profile keeps the previous value.
+    from ._security_state import place_and_date
 
-    place_security_state(d, engine=engine, engine_argv=engine_argv)
+    written = dict(prefs)
+    written.update(place_and_date(d, engine=engine, engine_argv=engine_argv, proxied=proxied))
+    lines = [f"user_pref({json.dumps(k)}, {_pref_literal(k, v)});" for k, v in written.items()]
+    out.write_bytes(("\n".join(lines) + "\n").encode("utf-8"))
     return out
 
 
@@ -255,7 +259,7 @@ def cached_font_manifest_path(manifest: str) -> "Path | None":
     """
     if not manifest:
         return None
-    raw = manifest.encode("ascii")
+    raw = manifest.encode("utf-8")
     digest = hashlib.sha256(raw).hexdigest()[:16]
     name = f"bundle-fonts-{digest}.list"
     out = state_dir("fonts") / name
@@ -370,9 +374,8 @@ def build_launch_plan(
     # Whether the engine uses the libraries this project rebuilt: True (the default) or False, written as the one pref
     # `zoom.stealth.libraries.enabled`. A non-bool is refused before anything is resolved.
     invisible_libraries: bool = True,
-    # Where the exit is measured from (`"ip:port"` IPv4 and `"[ipv6]:port"` IPv6 literals; None = the public defaults). The same
-    # list is written as the pref `stealthfox.network.exit_stun_servers`, where the engine asks for its STUN observation of the exit
-    # (the host address does not come from it: it is the road's). (This path takes no proxy, so the list does not measure a relay here; the keyword is validated all the same.)
+    # Where the exit is measured from (`"ip:port"` IPv4 and `"[ipv6]:port"` IPv6 literals; None = the public defaults).
+    # This path takes no proxy, so the list does not measure a relay here; the keyword is validated all the same.
     udp_stun_servers: Optional[List[str]] = None,
     # The engine's launch line WITHOUT the profile (`[binary, ...]`; the core appends `-profile <work profile>`). Used only when the core must GENERATE the security state
     # (a changed engine and no cached generation for it); None is invisible's own launch line, `[binary, -headless, -no-remote]`.
@@ -442,7 +445,7 @@ def build_launch_plan(
     from .persona_file import pin_of_profile
     pin = pin_of_profile(profile_dir, pin, seed=seed)
     fp = generate_profile(seed=seed, pin=pin, viewport=viewport)
-    # One composition for all three entry points (prefs.py). This path takes the
+    # One composition for all three entry points (prefs). This path takes the
     # proxy layer and the hard-kill layer; it does NOT write the humanize prefs,
     # which is what humanize=None means - see compose_session_prefs.
     prefs = compose_session_prefs(
@@ -450,7 +453,6 @@ def build_launch_plan(
         proxy=proxy, survive_hard_kill=True,
         show_cursor=show_cursor,
         invisible_libraries=invisible_libraries,
-        udp_stun_servers=udp_stun_servers,
         # This path starts no display of its own (`build_launch_env` below gets no `display_env`): the browser opens on
         # the host's, so the core's display is not the one in use.
         virtual_display=False,

@@ -219,14 +219,14 @@ ROUTE_WORDS = frozenset("""
     many points samples steps spans span metrics metric key-metrics chart-title chart-settings
     writers release heartbeat beat log-chunks traces delivery-stalled writer-gone interruptions hardware
     files file content groups grouped notes sub-notes team-note sessions workspaces workspace
-    workspace-files workspace-digest manifests versions edges lineage catalog datasets
+    workspace-files manifests versions edges lineage catalog datasets
     environments evals panes visuals overview summary execution-record execution-records events messages transcript
     trajectory status title data series inputs outputs references citations citation-graph
     papers paper-edges paragraph checkpoints commits branches branch code code-sources sources
     compute clusters machines nodes integrations wandb wandb-sources google-docs github accounts
     members teams team scopes scope-options tokens service-tokens enrollment-tokens enrollment-token credentials
     capture-credential companion-credential credential-attachment-grants access-groups
-    client-installations agents agent-actions-paused launches trials rules run-alerts decisions
+    client-installations agents agent-actions-paused launches trials rules run-alerts unnamed-runs decisions
     directions intent features capabilities onboarding settings options me server
     shared share unshare undelete restore retire retry revert revoke renew reopen reproduce fork move
     mark pins pin-impact claim cancel extend end refresh reconnect sync poll apply copied created

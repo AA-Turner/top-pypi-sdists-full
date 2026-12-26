@@ -13,11 +13,13 @@ from cayu.collaboration._contracts import (
     Identifier,
     OperationRef,
     OwnerRef,
+    only_reads_raw_input,
 )
 
 Counter = Annotated[StrictInt, Field(ge=0, le=2**53 - 1)]
 
 
+@only_reads_raw_input
 def _version_one(value: object) -> int:
     if type(value) is not int or value != 1:
         raise ValueError("Expected integer version one.")
@@ -33,6 +35,14 @@ class CollaborationNotInitialized(RuntimeError):
 
 class CollaborationUnavailable(RuntimeError):
     """Authoritative collaboration evidence or configuration is unavailable."""
+
+
+class CollaborationStoreBusy(CollaborationUnavailable):
+    """Another writer held a store's lock, so this attempt could not finish.
+
+    Temporary: send the identical operation again. Steps that already committed
+    are read back, not repeated.
+    """
 
 
 class CollaborationCapacityExceeded(RuntimeError):

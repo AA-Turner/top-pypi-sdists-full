@@ -12,6 +12,7 @@ import time
 from typing import Any, Callable
 
 from probe.foundation.compat.compat import StrEnum
+from probe.foundation.signal_safe import keep_handlers_out
 
 #: `each` keeps the per-op fsync (before 0.36x); `interval` (the default) leaves it to the flusher.
 FSYNC_ENV = "PROBE_OUTBOX_FSYNC"
@@ -172,6 +173,7 @@ class JournalFlusher:
             return FLUSH_EVERY_SECONDS
         return max(0.0, min(starts) + FLUSH_EVERY_SECONDS - time.monotonic())
 
+    @keep_handlers_out
     def _flush_at_exit(self) -> None:
         self.flush(deadline=time.monotonic() + _EXIT_FLUSH_SECONDS)
         self.warn_once_if_failed()
@@ -325,6 +327,7 @@ def get_journal_flusher() -> JournalFlusher:
     return flusher
 
 
+@keep_handlers_out
 def flush_journal(*, deadline: float | None = None, wait: bool = True, warn: bool = False) -> int:
     """Force this process's unsynced op files to disk now (a close, SIGTERM), starting no fsync
     after ``deadline`` (monotonic). ``wait=False`` never waits for a flush already running;
@@ -351,7 +354,6 @@ _EXIT_WAIT_SECONDS = 5.0
 _RETRY_PAUSE_S = 1.0
 
 _BACKLOGS: dict[str, AppendBacklog] = {}
-_REGISTRY_LOCK = threading.Lock()
 _appender = threading.local()
 
 
@@ -504,6 +506,7 @@ class AppendBacklog:
         except OSError:
             pass
 
+    @keep_handlers_out
     def _release_at_exit(self) -> None:
         if os.getpid() != self._pid:
             return
@@ -546,8 +549,7 @@ def get_backlog(directory: Any, *, should_create: bool = False) -> AppendBacklog
     key = f"{os.getpid()}:{directory}"
     backlog = _BACKLOGS.get(key)
     if backlog is None and should_create:
-        with _REGISTRY_LOCK:
-            backlog = _BACKLOGS.setdefault(key, AppendBacklog())
+        backlog = _BACKLOGS.setdefault(key, AppendBacklog())
     return backlog
 
 

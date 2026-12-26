@@ -18,10 +18,11 @@ from shipmill.agents import AgentsConfig
 from shipmill.autonomy import Hold
 from shipmill.config import Table
 from shipmill.errors import ReleaseError
-from shipmill.gate import TICK, Action, ClaudeCli, gate, load_tick, state_dir, tick_lines
-from shipmill.sandbox import (
+from shipmill.gate import TICK, Action, load_tick, state_dir, tick_lines
+from shipmill.host.claude_session import ClaudeCli
+from shipmill.host.sandbox import DEFAULT_DOMAINS, Where, launch
+from shipmill.policy.sandbox import (
     CREDENTIALS,
-    DEFAULT_DOMAINS,
     GRANT_TABLE,
     LINUX_PROBE,
     Domain,
@@ -32,12 +33,12 @@ from shipmill.sandbox import (
     SandboxPath,
     SshDestination,
     Tunnel,
-    Where,
-    launch,
 )
 from tests.test_gate import ISSUES, NO_PRUNE, NOW, FakeClaude, host
 from tests.test_gate_headless import LOGIN, NAME, SESSION, Spawned
 from tests.test_gate_refused import REPO, checkout, tick_json
+
+from .tick_cases import gate
 
 AGENTS = '[agents]\nprompt = "/t"\n'
 GRANTED = """\

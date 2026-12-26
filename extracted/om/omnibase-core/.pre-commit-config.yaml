@@ -2286,6 +2286,18 @@ repos:
         require_serial: true
         stages: [pre-commit]
 
+      # OMN-28360: compute and reducer nodes against a list that only shrinks.
+      # The test file is the ratchet; CI runs it over the whole tree.
+      - id: no-io-outside-effects-ratchet
+        name: No outside work in compute and reducer nodes (OMN-28360)
+        entry: env -u PYTHONPATH uv run python -m tests.ci.test_node_purity_ratchet_omn27106
+        language: system
+        args: [--baseline, .onex_ratchets/no_io_outside_effects_baseline.yaml]
+        files: ^(src/.*/nodes/.*\.py|\.onex_ratchets/no_io_outside_effects_baseline\.yaml)$
+        pass_filenames: true
+        require_serial: true
+        stages: [pre-commit]
+
       # Canonical Inference Gate (OMN-13219).
       # Fails on non-canonical model-inference surfaces: shelled model CLIs
       # (codex/claude/gemini/opencode via subprocess/exec/shutil.which) and
@@ -2477,6 +2489,18 @@ repos:
         language: system
         files: ^(\.pre-commit-config\.yaml|scripts/.*\.(sh|py)|\.pre-commit-hooks/.*\.sh)$
         pass_filenames: false
+        require_serial: true
+        stages: [pre-commit]
+
+      # Refuses a python -m target in a workflow, action or hook whose module has no entry
+      # point (OMN-28348): such a step exits 0 and checks nothing. always_run because moving
+      # a main() out of a module under src/ is what breaks a step that names it.
+      - id: module-entry-check
+        name: python -m targets have an entry point (OMN-28348)
+        entry: env -u PYTHONPATH uv run python -m omnibase_core.nodes.node_module_entry_check_compute.runtime_module_entry_check
+        language: system
+        pass_filenames: false
+        always_run: true
         require_serial: true
         stages: [pre-commit]
 

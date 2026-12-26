@@ -19,6 +19,7 @@ del _os, _sys
 
 from .detection import (  # noqa: E402
     DetOnmid,
+    DetRate,
     LockCombine,
     LockDet,
     LockReport,
@@ -36,7 +37,9 @@ from .detection import (  # noqa: E402
     det_pd_power,
     det_pfa_cell,
     det_q_inv,
+    det_rate_interval,
     det_ratio_block_len,
+    det_ratio_lock_len,
     det_ratio_pd,
     det_ratio_threshold,
     det_size_onmid,
@@ -45,6 +48,7 @@ from .detection import (  # noqa: E402
     det_snr_to_cn0,
     det_threshold,
     det_threshold_f,
+    det_threshold_f_dof,
     det_threshold_gauss,
     det_threshold_noncoherent,
     det_threshold_power,
@@ -91,4 +95,8 @@ __all__ = [
     "det_transition_threshold",
     "LockCombine",
     "LockReport",
+    "det_threshold_f_dof",
+    "DetRate",
+    "det_rate_interval",
+    "det_ratio_lock_len",
 ]

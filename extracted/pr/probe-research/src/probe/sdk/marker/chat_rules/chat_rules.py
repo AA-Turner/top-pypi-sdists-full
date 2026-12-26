@@ -179,7 +179,7 @@ DECISIONS_OFF_RULES_LINE = (
 #: How old the newest cached answer may be and still say decisions are off: older says nothing, so a team that
 #: turns decisions on is never told "off" for the cache's whole keep (TEAM_FEATURES_KEEP_S). What refreshes it: the
 #: daemon's read every 300 s while it records, the SDK's read of the switches (a pane push, a multipart upload),
-#: and every `probe decision add|list|remove` (its answer, or its 403 `decisions_off`, says whether they are on).
+#: and every `probe decision add|list|delete` (its answer, or its 403 `decisions_off`, says whether they are on).
 DECISIONS_OFF_MAX_AGE_S = 24 * 3600.0
 #: An entry stamped later than this past now (another clock, a bad one) never counts as the newest.
 TEAM_FEATURES_CLOCK_SKEW_S = 300.0

@@ -15,7 +15,7 @@ from collections.abc import Mapping
 from typing import Any
 
 from . import values as _coerce
-from ..errors import ValidationError
+from ..errors import BadArgument, ValidationError
 from ..routes import is_metrics_post, is_span_batch
 
 NUL = "\x00"
@@ -258,6 +258,22 @@ def step_out_of_range(step: Any) -> bool:
     return isinstance(step, int) and not isinstance(step, bool) and not (
         STEP_MIN <= step <= STEP_MAX
     )
+
+
+def to_step_index(step: Any, step_index: Any) -> int | None:
+    """``step_index``, else ``step``, as `Run.log` reads a step (`int()`: 12.5 is 12). One the server cannot store is a
+    `BadArgument`, so a guarded call drops it with a warning and still records the file or the span."""
+    name, value = ("step", step) if step_index is None else ("step_index", step_index)
+    if value is None:
+        return None
+    try:
+        index = int(value)
+    except (TypeError, ValueError, OverflowError, RuntimeError):  # RuntimeError: a tensor of several numbers
+        index = None
+    if index is None or step_out_of_range(index):
+        # Never the value itself: writing out a huge number raises.
+        raise BadArgument("a step is a whole number that fits in 64 bits", argument=name)
+    return index
 
 
 def key_too_long(key: Any) -> bool:

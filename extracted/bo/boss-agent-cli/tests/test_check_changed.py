@@ -93,7 +93,7 @@ def test_mcp_files_add_extra_tests() -> None:
 
 
 def test_release_change_selects_release_tests_and_receipt_tags() -> None:
-	"""改 workflow / 回执 / verify_release -> 发布测试 + 回执 tag 校验。"""
+	"""改回执 / verify_release -> 发布测试 + 回执 tag 校验。"""
 	module = _load_module()
 	for path in (
 		".github/workflows/ci.yml",
@@ -107,6 +107,43 @@ def test_release_change_selects_release_tests_and_receipt_tags() -> None:
 	joined = " ".join(labels)
 	assert "test_workflow_receipt_gate.py" in joined
 	assert "check_receipt_tags.py" in joined
+
+
+def test_workflow_only_change_selects_release_tests_without_receipt_tags() -> None:
+	"""非回执 workflow 改动跑发布测试，但不误触回执 tag 校验。"""
+	module = _load_module()
+	labels = _selected_labels(module, [".github/workflows/ci.yml"])
+	joined = " ".join(labels)
+	assert "test_workflow_receipt_gate.py" in joined
+	assert "test_release_verification.py" in joined
+	assert "check_receipt_tags.py" not in joined
+
+
+def test_constraints_change_selects_release_and_dependency_checks() -> None:
+	"""constraints 改动同时跑依赖锁定、发布测试和回执 tag 校验。"""
+	module = _load_module()
+	labels = _selected_labels(module, ["release-receipts/v1.0.0.constraints"])
+	joined = " ".join(labels)
+	assert "uv lock --check" in joined
+	assert "test_workflow_receipt_gate.py" in joined
+	assert "test_release_verification.py" in joined
+	assert "check_receipt_tags.py" in joined
+
+
+def test_toml_receipt_tests_are_deduplicated() -> None:
+	"""回执 TOML 同时命中发布面与回执面时，pytest 参数不重复。"""
+	module = _load_module()
+	labels = _selected_labels(module, ["release-receipts/v1.0.0.toml"])
+	pytest_labels = [label for label in labels if label.startswith("pytest ")]
+	assert len(pytest_labels) == 1, labels
+	paths = pytest_labels[0].removeprefix("pytest ").split()
+	assert len(paths) == len(set(paths))
+	assert paths == [
+		"tests/test_workflow_receipt_gate.py",
+		"tests/test_release_verification.py",
+		"tests/test_release_workflow_invariants.py",
+		"tests/test_release_receipt.py",
+	]
 
 
 def test_dependency_change_selects_lock_check_only() -> None:

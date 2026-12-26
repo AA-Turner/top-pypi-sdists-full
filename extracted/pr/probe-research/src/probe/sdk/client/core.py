@@ -95,7 +95,7 @@ class CoreMixin:
                 config_module.current_context_name() or None
             ):
                 self._credential_source = "env"
-        self._credential_lock = threading.Lock()
+        self._credential_lock = threading.RLock()
         self._credential_checked_at = float("-inf")
         self._credential_stale_warned = False
         #: (customer_id, user_id) of the starting credential. Looked up once, in the background,
@@ -166,7 +166,7 @@ class CoreMixin:
         self._discarded_requests = 0
         self._direct_closed_until = float("-inf")
         self._direct_failures = 0
-        self._direct_lock = threading.Lock()
+        self._direct_lock = threading.RLock()
         self._lanes: dict[str, Any] = {}
         if journal is not None and spool_dir is not None:
             raise ValueError("pass journal or spool_dir, not both")
@@ -227,7 +227,7 @@ class CoreMixin:
                 if value
             }
         self._exporter = None
-        self._exporter_lock = threading.Lock()
+        self._exporter_lock = threading.RLock()
         # A worker fork suits default-transport clients only, but a FORCED kick (deferred finish, F3) works from sync ones too.
         self._default_transport = transport is None
         auto_drain = self._ensure_async_drainer(

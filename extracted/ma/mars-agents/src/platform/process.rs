@@ -5,9 +5,7 @@
 use std::ffi::{OsStr, OsString};
 use std::io;
 use std::path::{Path, PathBuf};
-#[cfg(not(windows))]
-use std::process::Stdio;
-use std::process::{Child, Command};
+use std::process::{Child, Command, Stdio};
 use std::time::Duration;
 
 use wait_timeout::ChildExt;
@@ -215,10 +213,94 @@ impl Drop for ProcessTreeGuard {
     }
 }
 
+/// Background children that end with their owner: dropping the group, or this process ending in
+/// any way at all, kills each one left and whatever it started.
+///
+/// They have no terminal, so nothing in them can ask the user anything.
+pub(crate) struct BackgroundGroup {
+    /// Leads the process group. It waits on a pipe only this process holds open, so it outlives a
+    /// Ctrl-C or a SIGKILL here by just long enough to kill the group.
+    #[cfg(unix)]
+    leader: Child,
+    #[cfg(windows)]
+    jobs: Vec<WindowsJob>,
+}
+
+impl BackgroundGroup {
+    #[cfg(unix)]
+    pub(crate) fn new() -> io::Result<Self> {
+        use std::os::unix::process::CommandExt;
+        let leader = Command::new("/bin/sh")
+            .args(["-c", "read -r _; kill -s KILL 0"])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .process_group(0)
+            .spawn()?;
+        Ok(Self { leader })
+    }
+
+    #[cfg(windows)]
+    pub(crate) fn new() -> io::Result<Self> {
+        Ok(Self { jobs: Vec::new() })
+    }
+
+    #[cfg(unix)]
+    pub(crate) fn spawn(&mut self, command: &mut Command) -> io::Result<Child> {
+        use std::os::unix::process::CommandExt;
+        command.process_group(self.leader.id() as libc::pid_t);
+        // Sharing the terminal, `ssh` would ask on `/dev/tty` whatever its stdin is, and be
+        // stopped for doing it from the background.
+        // SAFETY: `open`, `ioctl` and `close` are async-signal-safe, and nothing is allocated.
+        unsafe {
+            command.pre_exec(|| {
+                let tty = libc::open(c"/dev/tty".as_ptr(), libc::O_RDWR | libc::O_CLOEXEC);
+                if tty >= 0 {
+                    let detached = libc::ioctl(tty, libc::TIOCNOTTY as _);
+                    let error = io::Error::last_os_error();
+                    libc::close(tty);
+                    if detached == -1 {
+                        return Err(error);
+                    }
+                }
+                Ok(())
+            });
+        }
+        command.spawn()
+    }
+
+    #[cfg(windows)]
+    pub(crate) fn spawn(&mut self, command: &mut Command) -> io::Result<Child> {
+        hide_window(command);
+        let mut child = command.spawn()?;
+        let Some(job) = WindowsJob::new_and_assign(&child) else {
+            let _ = child.kill();
+            return Err(io::Error::other("no job object to hold the process"));
+        };
+        self.jobs.push(job);
+        Ok(child)
+    }
+}
+
+#[cfg(unix)]
+impl Drop for BackgroundGroup {
+    fn drop(&mut self) {
+        // SAFETY: the leader is not reaped until the next line, so its group still has its id.
+        unsafe {
+            libc::kill(-(self.leader.id() as libc::pid_t), libc::SIGKILL);
+        }
+        let _ = self.leader.wait();
+    }
+}
+
 #[cfg(windows)]
 struct WindowsJob {
     handle: windows_sys::Win32::Foundation::HANDLE,
 }
+
+// SAFETY: a job handle belongs to the process, not to the thread that opened it.
+#[cfg(windows)]
+unsafe impl Send for WindowsJob {}
 
 #[cfg(windows)]
 impl WindowsJob {
@@ -334,6 +416,27 @@ pub fn run_git(args: &[&str], cwd: &Path, context: &str) -> Result<String, MarsE
     run_git_with_index(args, cwd, context, None)
 }
 
+/// Start `git` in `group`, with its output on a pipe. It asks for no password, on a terminal, in a
+/// window or through an askpass program: one it needs makes it fail.
+pub(crate) fn spawn_background_git(
+    args: &[&str],
+    group: &mut BackgroundGroup,
+) -> io::Result<Child> {
+    let mut command = Command::new("git");
+    remove_git_local_env(&mut command);
+    command
+        .args(args)
+        .env("GIT_TERMINAL_PROMPT", "0")
+        .env("GIT_ASKPASS", "")
+        .env("SSH_ASKPASS", "")
+        .env("SSH_ASKPASS_REQUIRE", "never")
+        .env("GCM_INTERACTIVE", "never")
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null());
+    group.spawn(&mut command)
+}
+
 /// `run_git` with `GIT_INDEX_FILE` set after the inherited repository environment is cleared.
 pub(crate) fn run_git_with_index(
     args: &[&str],
@@ -379,6 +482,31 @@ pub(crate) fn run_git_with_index(
             ),
         })
     }
+}
+
+/// The entries of the user's git configuration whose key matches the regular expression `keys`, as
+/// `(key, value)`: none without git, and `None` when git cannot read its configuration. Git gives a
+/// key in lowercase, except the part between its first and last dots.
+pub(crate) fn git_config(keys: &str) -> Option<Vec<(String, String)>> {
+    let mut command = Command::new("git");
+    remove_git_local_env(&mut command);
+    let output = match command
+        .args(["config", "--null", "--get-regexp", keys])
+        .stdin(Stdio::null())
+        .output()
+    {
+        Ok(output) => output,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Some(Vec::new()),
+        Err(_) => return None,
+    };
+    // 1 is no match.
+    matches!(output.status.code(), Some(0 | 1)).then(|| {
+        String::from_utf8_lossy(&output.stdout)
+            .split_terminator('\0')
+            .map(|entry| entry.split_once('\n').unwrap_or((entry, "")))
+            .map(|(key, value)| (key.to_string(), value.to_string()))
+            .collect()
+    })
 }
 
 /// Whether the repository at `cwd` has `commit` as a commit. `git rev-parse --verify --quiet`
@@ -432,9 +560,22 @@ pub(crate) struct GitWorkTree {
     pub submodules: Vec<String>,
 }
 
-/// Canonicalized repository root (`git rev-parse --show-toplevel`) containing `dir`, or `None`
-/// when `dir` is not in a git work tree or `git` is unavailable.
+/// Canonicalized repository root (`git rev-parse --show-toplevel`) containing the canonical path
+/// `dir`, or `None` when `dir` is not in a git work tree or `git` is unavailable.
 pub(crate) fn git_toplevel(dir: &Path) -> Option<PathBuf> {
+    // `git` finds a repository only at or above `dir`: a `.git` file naming it, or a `HEAD` in a
+    // `.git` folder or in the folder itself (`core.worktree` gives such a one a work tree). Most
+    // packages (the cache, the user level, a host's bundle) have none, and starting `git` to hear
+    // so costs milliseconds each time.
+    if !dir.ancestors().any(|folder| {
+        let dot_git = folder.join(".git");
+        dot_git.is_file()
+            || [dot_git, folder.to_path_buf()]
+                .iter()
+                .any(|repository| repository.join("HEAD").symlink_metadata().is_ok())
+    }) {
+        return None;
+    }
     let mut command = Command::new("git");
     remove_git_local_env(&mut command);
     let output = command

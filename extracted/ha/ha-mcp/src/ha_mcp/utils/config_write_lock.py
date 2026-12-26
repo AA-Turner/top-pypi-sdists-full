@@ -1,6 +1,6 @@
 """Event-loop and file locks serialising config/policy read-modify-write.
 
-The web settings handlers (async) and the developer tools (which run their
+The web settings handlers (async) and the developer tool (which runs its
 file I/O in ``asyncio.to_thread`` while holding the loop's lock) take these
 locks around any load-modify-save of ``tool_config.json``,
 ``tool_policy.json`` or ``feature_flags.json``, and the settings import takes
@@ -23,7 +23,6 @@ import asyncio
 import contextlib
 from collections.abc import AsyncIterator, Callable, Iterator
 from pathlib import Path
-from typing import Any
 from weakref import WeakValueDictionary
 
 from ..runtime_config import file_write_lock
@@ -102,7 +101,7 @@ def config_file_lock(data_dir: Path | None = None) -> Iterator[None]:
         yield
 
 
-def run_with_file_lock(fn: Callable[..., Any], /, *args: Any) -> Any:
+def run_with_file_lock[*Ts, T](fn: Callable[[*Ts], T], /, *args: *Ts) -> T:
     """Run ``fn(*args)`` holding the cross-process config file lock.
 
     Thread-side companion of ``config_write_guard()`` and the single entry

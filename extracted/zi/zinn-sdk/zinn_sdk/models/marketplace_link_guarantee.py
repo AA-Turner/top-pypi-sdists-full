@@ -23,7 +23,9 @@ class MarketplaceLinkGuarantee:
 
         Attributes:
             state (MarketplaceLinkGuaranteeState): `credited` (S3): the 14 days passed with no replacement; the buyer was
-                given the price back as Zinn® credit and it was taken from the seller's next earnings.
+                given the price back as Zinn® credit and it was taken from the seller's next earnings. `closed_no_credit_due`:
+                the 14 days passed with no replacement but there was nothing to give back (the buyer paid nothing, or the
+                invoice is already fully credited). Final; no money moved and the seller got no strike.
             live_url (str):
             target_url (str):
             replacements (int):

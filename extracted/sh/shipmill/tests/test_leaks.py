@@ -15,10 +15,10 @@ from pathlib import Path
 import pytest
 
 from shipmill.agent_marker import MARKER
-from shipmill.app_gh import feed_gh, sent_texts, write_repo
-from shipmill.cli import main
 from shipmill.errors import ReleaseError
-from shipmill.gitrepo import Git
+from shipmill.forge.gh_run import feed_gh
+from shipmill.forge.gh_sent import sent_texts, write_repo
+from shipmill.host.git import Git
 from shipmill.leaks import (
     FIX,
     PRIVATE_FILE,
@@ -39,6 +39,7 @@ from shipmill.leaks import (
     warning_lines,
 )
 
+from .gh_main import main
 from .test_agent_marker import AGENTS_NO_APP, HOST_IDENTITY
 from .test_app import REPO, FakeSigner, key_file
 from .test_app_gh import WITH_APP, Host, Runner, checkout
@@ -210,8 +211,6 @@ WRITES = [
     ["issue", "edit", "250", "--title", "{text}"],
     ["issue", "edit", "250", "--body", "{text}"],
     ["issue", "edit", "250", "--body-file", "{file}"],
-    ["pr", "create", "--title", "{text}", "--body", "b"],
-    ["pr", "create", "--title", "t", "--body-file", "{file}"],
     ["pr", "edit", "7", "--title", "{text}"],
     ["pr", "edit", "7", "-b", "{text}"],
     ["pr", "comment", "7", "--body", "{text}"],

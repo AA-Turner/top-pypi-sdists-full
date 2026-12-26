@@ -103,7 +103,8 @@ def sync_detailed(
     Amounts are USD **micros** (1 minor unit = 10,000 micros; 1 USD = 1,000,000), because one model call
     costs a fraction of a cent and rounding each one up to a penny over-bills by two orders of
     magnitude. `packs[].price_minor` is ordinary integer minor units, because that is what the customer
-    is charged. Requires `sites.view`.
+    is charged. Requires `sites.view` or `billing.view` (either opens it, so the billing role sees the
+    balance it tops up; a member holding the two in different orgs reaches each with `?org_id=`).
 
     The AI credits an active plan includes (`inference_credits_monthly`, Zinn® AI Hosting) are granted
     before the balance is read, once per monthly slot of the subscription's period: one credit is 1,000
@@ -159,7 +160,8 @@ def sync(
     Amounts are USD **micros** (1 minor unit = 10,000 micros; 1 USD = 1,000,000), because one model call
     costs a fraction of a cent and rounding each one up to a penny over-bills by two orders of
     magnitude. `packs[].price_minor` is ordinary integer minor units, because that is what the customer
-    is charged. Requires `sites.view`.
+    is charged. Requires `sites.view` or `billing.view` (either opens it, so the billing role sees the
+    balance it tops up; a member holding the two in different orgs reaches each with `?org_id=`).
 
     The AI credits an active plan includes (`inference_credits_monthly`, Zinn® AI Hosting) are granted
     before the balance is read, once per monthly slot of the subscription's period: one credit is 1,000
@@ -210,7 +212,8 @@ async def asyncio_detailed(
     Amounts are USD **micros** (1 minor unit = 10,000 micros; 1 USD = 1,000,000), because one model call
     costs a fraction of a cent and rounding each one up to a penny over-bills by two orders of
     magnitude. `packs[].price_minor` is ordinary integer minor units, because that is what the customer
-    is charged. Requires `sites.view`.
+    is charged. Requires `sites.view` or `billing.view` (either opens it, so the billing role sees the
+    balance it tops up; a member holding the two in different orgs reaches each with `?org_id=`).
 
     The AI credits an active plan includes (`inference_credits_monthly`, Zinn® AI Hosting) are granted
     before the balance is read, once per monthly slot of the subscription's period: one credit is 1,000
@@ -264,7 +267,8 @@ async def asyncio(
     Amounts are USD **micros** (1 minor unit = 10,000 micros; 1 USD = 1,000,000), because one model call
     costs a fraction of a cent and rounding each one up to a penny over-bills by two orders of
     magnitude. `packs[].price_minor` is ordinary integer minor units, because that is what the customer
-    is charged. Requires `sites.view`.
+    is charged. Requires `sites.view` or `billing.view` (either opens it, so the billing role sees the
+    balance it tops up; a member holding the two in different orgs reaches each with `?org_id=`).
 
     The AI credits an active plan includes (`inference_credits_monthly`, Zinn® AI Hosting) are granted
     before the balance is read, once per monthly slot of the subscription's period: one credit is 1,000

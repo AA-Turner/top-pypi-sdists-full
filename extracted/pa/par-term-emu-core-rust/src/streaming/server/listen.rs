@@ -3,6 +3,15 @@
 use super::*;
 use std::future::IntoFuture;
 
+/// An accepted WebSocket with the request's query string, or why not.
+type WsAccept<'s, S> = std::result::Result<
+    (
+        tokio_tungstenite::WebSocketStream<&'s mut verify::Prefixed<S>>,
+        Arc<Mutex<Option<String>>>,
+    ),
+    Box<tokio_tungstenite::tungstenite::Error>,
+>;
+
 /// How long a shut down HTTP(S) listener waits for open requests to finish.
 const HTTP_SHUTDOWN_GRACE: Duration = Duration::from_secs(1);
 
@@ -228,9 +237,10 @@ impl StreamingServer {
         // on open connections; the grace bounds a connection that never
         // finishes its request.
         let signal = Arc::clone(&self);
+        let app = app.layer(axum::middleware::from_fn(stall::peer_info_middleware));
         let serve = axum::serve(
-            listener,
-            app.into_make_service_with_connect_info::<std::net::SocketAddr>(),
+            stall::ProgressListener(listener),
+            app.into_make_service_with_connect_info::<stall::PeerInfo>(),
         )
         .with_graceful_shutdown(async move { signal.shutdown_requested().await })
         .into_future();
@@ -280,7 +290,7 @@ impl StreamingServer {
         .map_err(|e| StreamingError::ServerError(format!("Failed to create TLS config: {}", e)))?;
 
         // Start HTTPS server: on the bootstrap-bound listener (ST-023) when
-        // handed one, otherwise bind `addr` as before.
+        // handed one, otherwise bind `addr`.
         let handle = axum_server::Handle::new();
         let service = app.into_make_service_with_connect_info::<std::net::SocketAddr>();
         let signal = Arc::clone(&self);
@@ -291,39 +301,24 @@ impl StreamingServer {
             std::future::pending::<()>().await
         };
         let serve = async move {
-            let result = match pre_bound {
-                Some(std_listener) => {
-                    std_listener.set_nonblocking(true).map_err(|e| {
-                        StreamingError::ServerError(format!(
-                            "Failed to set the pre-bound listener handoff: {}",
-                            e
-                        ))
-                    })?;
-                    axum_server::from_tcp_rustls(std_listener, rustls_config)
-                        .map_err(|e| {
-                            StreamingError::ServerError(format!(
-                                "Failed to bind TLS listener: {}",
-                                e
-                            ))
-                        })?
-                        .handle(handle)
-                        .serve(service)
-                        .await
-                }
-                None => {
-                    let addr: std::net::SocketAddr = self.addr.parse().map_err(|e| {
-                        StreamingError::ServerError(format!(
-                            "Invalid address '{}': {}",
-                            self.addr, e
-                        ))
-                    })?;
-                    axum_server::bind_rustls(addr, rustls_config)
-                        .handle(handle)
-                        .serve(service)
-                        .await
-                }
-            };
-            result.map_err(|e| StreamingError::ServerError(format!("Server error: {}", e)))
+            // Bound like the other modes, which resolve a host name.
+            let listener = tokio_listener(pre_bound, &self.addr)
+                .await?
+                .into_std()
+                .map_err(|e| {
+                    StreamingError::ServerError(format!("Failed to hand over the listener: {}", e))
+                })?;
+            let acceptor = axum_server::tls_rustls::RustlsAcceptor::new(rustls_config)
+                .acceptor(stall::ProgressAcceptor);
+            axum_server::from_tcp(listener)
+                .map_err(|e| {
+                    StreamingError::ServerError(format!("Failed to bind TLS listener: {}", e))
+                })?
+                .acceptor(acceptor)
+                .handle(handle)
+                .serve(service)
+                .await
+                .map_err(|e| StreamingError::ServerError(format!("Server error: {}", e)))
         };
         tokio::select! {
             result = serve => result,
@@ -395,7 +390,7 @@ impl StreamingServer {
         label: &'static str,
     ) -> Result<()>
     where
-        U: Fn(TcpStream) -> Fut + Send + Sync + 'static,
+        U: Fn(ProgressIo<TcpStream>) -> Fut + Send + Sync + 'static,
         Fut: std::future::Future<Output = std::io::Result<S>> + Send + 'static,
         S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send + 'static,
     {
@@ -413,9 +408,7 @@ impl StreamingServer {
                 write_http_refusal(&mut stream, 503, "Service Unavailable", "server full").await;
                 continue;
             }
-            if let Err(e) = stream.set_nodelay(true) {
-                crate::debug_error!("STREAMING", "Failed to set TCP_NODELAY: {}", e);
-            }
+            stall::set_nodelay(&stream);
             crate::debug_info!("STREAMING", "New {} connection from {}", label, addr);
             let server = Arc::clone(&self);
             let upgrade = Arc::clone(&upgrade);
@@ -442,6 +435,62 @@ impl StreamingServer {
         rx
     }
 
+    /// The WebSocket handshake of the WebSocket-only listeners, header
+    /// auth included.
+    pub(super) async fn ws_handshake<'s, S>(
+        &self,
+        stream: &'s mut verify::Prefixed<S>,
+        addr: std::net::SocketAddr,
+        limit: Duration,
+    ) -> std::result::Result<WsAccept<'s, S>, tokio::time::error::Elapsed>
+    where
+        S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send,
+    {
+        // The callback refuses a foreign Origin and admits an API key before
+        // it looks at the password; hashing for those would only queue them.
+        let settled = |req: &WsHandshakeRequest| {
+            let origin = req.headers().get("origin").and_then(|v| v.to_str().ok());
+            !check_ws_origin(origin, self.config.allowed_origins.as_deref())
+                || validate_ws_handshake_auth(
+                    req,
+                    self.config.api_key.as_deref(),
+                    None,
+                    self.config.allow_api_key_in_query,
+                    self.config.allow_legacy_password_hashes,
+                )
+        };
+        let basic_verdict = stream
+            .preverify(
+                self.config.http_basic_auth.as_ref(),
+                self.config.allow_legacy_password_hashes,
+                limit,
+                settled,
+            )
+            .await?;
+        // Accept WebSocket with header callback to capture URI query and
+        // validate auth.
+        let (header_callback, uri_query) = build_ws_header_callback(
+            self.config.api_key.clone(),
+            self.config.http_basic_auth.clone(),
+            self.config.allowed_origins.clone(),
+            self.config.allow_api_key_in_query,
+            self.config.allow_legacy_password_hashes,
+            Arc::clone(&self.auth_throttle),
+            Some(addr),
+            basic_verdict,
+        );
+        // Borrowed, so a refusal can still be written afterwards.
+        // The tungstenite `Callback` trait fixes `ErrorResponse` as
+        // `HttpResponse<Option<String>>` — we cannot box or shrink it
+        // without violating the external API contract.
+        tokio::time::timeout(
+            limit,
+            accept_hdr_async_with_config(stream, header_callback, ws_accept_config()),
+        )
+        .await
+        .map(|accepted| accepted.map(|ws| (ws, uri_query)).map_err(Box::new))
+    }
+
     /// One accepted TCP connection, from handshake to session end:
     /// the transport handshake and the WebSocket handshake (with
     /// header-callback auth), each under `WS_HANDSHAKE_TIMEOUT`, then the
@@ -453,7 +502,7 @@ impl StreamingServer {
         upgrade: &U,
         label: &'static str,
     ) where
-        U: Fn(TcpStream) -> Fut,
+        U: Fn(ProgressIo<TcpStream>) -> Fut,
         Fut: std::future::Future<Output = std::io::Result<S>>,
         S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send,
     {
@@ -462,7 +511,9 @@ impl StreamingServer {
         // the oldest handshake is dropped, and the viewer slot is reserved
         // only once the handshake (and its auth) succeeded.
         let evicted = self.admit_handshake();
-        let mut stream = tokio::select! {
+        let stream = ProgressIo::new(stream);
+        let progress = stream.progress();
+        let stream = tokio::select! {
             _ = evicted => {
                 log::warn!(
                     "[STREAMING] too many pending {} handshakes, dropped the oldest from {}",
@@ -497,30 +548,16 @@ impl StreamingServer {
             },
         };
 
-        // Accept WebSocket with header callback to capture URI query and validate auth
-        let (header_callback, uri_query) = build_ws_header_callback(
-            self.config.api_key.clone(),
-            self.config.http_basic_auth.clone(),
-            self.config.allowed_origins.clone(),
-            self.config.allow_api_key_in_query,
-            self.config.allow_legacy_password_hashes,
-            Arc::clone(&self.auth_throttle),
-            Some(addr),
-        );
+        // A password hash is computed before the handshake, whose header
+        // callback runs synchronously on a runtime worker.
+        let mut stream = verify::Prefixed::new(stream);
         let evicted = self.admit_handshake();
-        // The tungstenite `Callback` trait fixes `ErrorResponse` as
-        // `HttpResponse<Option<String>>` — we cannot box or shrink it
-        // without violating the external API contract.
         let handshake = tokio::select! {
             _ = evicted => return,
-            handshake = tokio::time::timeout(
-                WS_HANDSHAKE_TIMEOUT,
-                // Borrowed, so a refusal can still be written afterwards.
-                accept_hdr_async_with_config(&mut stream, header_callback, ws_accept_config()),
-            ) => handshake.map(|result| result.map_err(Box::new)),
+            handshake = self.ws_handshake(&mut stream, addr, WS_HANDSHAKE_TIMEOUT) => handshake,
         };
-        let ws_stream = match handshake {
-            Ok(Ok(ws_stream)) => ws_stream,
+        let (ws_stream, uri_query) = match handshake {
+            Ok(Ok(accepted)) => accepted,
             Ok(Err(e)) => {
                 // tungstenite refuses these before the header callback runs
                 // and sends nothing (ST-016).
@@ -585,12 +622,14 @@ impl StreamingServer {
                 addr
             );
             let mut ws_stream = ws_stream;
-            let _ = ws_stream
-                .close(Some(tokio_tungstenite::tungstenite::protocol::CloseFrame {
+            self.send_bounded(
+                &progress,
+                ws_stream.close(Some(tokio_tungstenite::tungstenite::protocol::CloseFrame {
                     code: 1013.into(),
                     reason: "server full".into(),
-                }))
-                .await;
+                })),
+            )
+            .await;
             return;
         }
         let global_guard = GlobalClientGuard { server: self };
@@ -598,7 +637,14 @@ impl StreamingServer {
         let query_str = uri_query.lock().take();
         let params = ConnectionParams::from_uri_query(query_str.as_deref());
         if let Err(e) = self
-            .handle_ws_connection(ws_stream, &params, global_guard, label, Some(addr))
+            .handle_ws_connection(
+                ws_stream,
+                &params,
+                global_guard,
+                progress,
+                label,
+                Some(addr),
+            )
             .await
         {
             // IMP-002/ST-020: a refused session (unknown pane, unreachable

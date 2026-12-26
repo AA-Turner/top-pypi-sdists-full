@@ -34,6 +34,10 @@ class DomainSearchResult:
             year price times the years: the registrar charges a multi-year create at the renewal rate, so year 1 is the
             dearer of register and renew and years 2..N are renew. Screens show these figures and never multiply `price`.
             Empty for a premium name (one year only) or a row that cannot be bought.
+        renew_price (MoneyAmount | None | Unset): CHKWALK r31: what ONE year costs when the name renews, priced like the
+            renewal invoice (the same overlays and reseller rate). `price` is the first year only; a screen labels the two
+            ("first year" / "renews at") where they differ and never presents `price` as the yearly rate of a longer term
+            (that is `term_prices`). Null for a premium name or where no renewal price is held.
         reason (None | str | Unset): Why it is unavailable/unsellable (e.g. `taken`, `not_offered`, `not_registrable`,
             `price_unavailable`, `manual_only` — the registry needs documents, a token or a licence that cannot be taken
             online, or is closed to new registrations; `getTldRequirements` says which); null when the name can be bought.
@@ -71,6 +75,7 @@ class DomainSearchResult:
     is_premium: bool
     allowed_years: DomainSearchResultAllowedYearsType0 | None | Unset = UNSET
     term_prices: list[DomainSearchResultTermPricesItem] | Unset = UNSET
+    renew_price: MoneyAmount | None | Unset = UNSET
     reason: None | str | Unset = UNSET
     price: MoneyAmount | None | Unset = UNSET
     token: None | str | Unset = UNSET
@@ -102,6 +107,14 @@ class DomainSearchResult:
             for term_prices_item_data in self.term_prices:
                 term_prices_item = term_prices_item_data.to_dict()
                 term_prices.append(term_prices_item)
+
+        renew_price: dict[str, Any] | None | Unset
+        if isinstance(self.renew_price, Unset):
+            renew_price = UNSET
+        elif isinstance(self.renew_price, MoneyAmount):
+            renew_price = self.renew_price.to_dict()
+        else:
+            renew_price = self.renew_price
 
         reason: None | str | Unset
         if isinstance(self.reason, Unset):
@@ -150,6 +163,8 @@ class DomainSearchResult:
             field_dict["allowed_years"] = allowed_years
         if term_prices is not UNSET:
             field_dict["term_prices"] = term_prices
+        if renew_price is not UNSET:
+            field_dict["renew_price"] = renew_price
         if reason is not UNSET:
             field_dict["reason"] = reason
         if price is not UNSET:
@@ -201,6 +216,23 @@ class DomainSearchResult:
                 term_prices_item = DomainSearchResultTermPricesItem.from_dict(term_prices_item_data)
 
                 term_prices.append(term_prices_item)
+
+        def _parse_renew_price(data: object) -> MoneyAmount | None | Unset:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            try:
+                if not isinstance(data, dict):
+                    raise TypeError()
+                renew_price_type_0 = MoneyAmount.from_dict(data)
+
+                return renew_price_type_0
+            except (TypeError, ValueError, AttributeError, KeyError):
+                pass
+            return cast(MoneyAmount | None | Unset, data)
+
+        renew_price = _parse_renew_price(d.pop("renew_price", UNSET))
 
         def _parse_reason(data: object) -> None | str | Unset:
             if data is None:
@@ -269,6 +301,7 @@ class DomainSearchResult:
             is_premium=is_premium,
             allowed_years=allowed_years,
             term_prices=term_prices,
+            renew_price=renew_price,
             reason=reason,
             price=price,
             token=token,

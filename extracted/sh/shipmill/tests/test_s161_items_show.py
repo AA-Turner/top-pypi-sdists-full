@@ -8,22 +8,25 @@ import dataclasses
 import datetime as dt
 import json
 import subprocess
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import Any
 
 import pytest
 
 from shipmill import marker_text, model, present
-from shipmill import start as start_rules
 from shipmill.app import Openssl, UrllibApi
 from shipmill.commands.items_show import ItemsShown
+from shipmill.domain.gate import start as start_rules
+from shipmill.domain.gate.start_record import Hold, parse_start
 from shipmill.domain.items import item_rules, item_text
+from shipmill.domain.items.clause import Clause
 from shipmill.errors import ReleaseError
-from shipmill.item_cache import ANSWER_AGE, Cache, Mode
+from shipmill.host.git import Git
 from shipmill.model import EdgeType, GateRecord, Holder, ItemFacts, ItemGraph, ItemRef, Kind, Node, PullRow, Triaged
 from shipmill.ops import item_answer
-from shipmill.start import Clause
+from shipmill.store.answers import ANSWER_AGE
+from shipmill.store.cache import Cache, Mode
 
 from . import item_commands, source_tree, threads, triage_rules
 from . import test_s158_triage_context as context
@@ -45,12 +48,17 @@ NO_LIMITS = item_answer.Limits()
 NO_TICK = GateRecord()
 
 
-def candidate(facts: ItemFacts, known: Mapping[ItemRef, ItemFacts], now: dt.datetime) -> Mapping[str, object] | None:
-    return CANDIDATE if facts.number == ISSUE else None
+def candidate(derivation: model.Derivation) -> Callable[[ItemFacts], Mapping[str, object] | None]:
+    return lambda facts: CANDIDATE if facts.number == ISSUE else None
 
 
-def never(facts: ItemFacts, known: Mapping[ItemRef, ItemFacts], now: dt.datetime) -> None:
-    return None
+def never(derivation: model.Derivation) -> Callable[[ItemFacts], None]:
+    return lambda facts: None
+
+
+def only(number: int, record: Mapping[str, object]) -> item_answer.StartOf:
+    """The start records that give ``record`` for issue ``number`` alone"""
+    return lambda derivation: lambda facts: record if facts.number == number else None
 
 
 def answer(
@@ -386,11 +394,13 @@ def test_s162_9_only_start_py_builds_a_start_hold() -> None:
     """No module but start.py builds a `start.Held` (milestones.py's own Held is a milestone's)"""
     builders = []
     for path in source_tree.files():
-        if path.name == "start.py":
+        if path == Path(start_rules.__file__):
             continue
         walked = source_tree.nodes(path)
         imported = any(
-            isinstance(n, ast.ImportFrom) and n.module == "shipmill.start" and any(a.name == "Held" for a in n.names)
+            isinstance(n, ast.ImportFrom)
+            and n.module == start_rules.__name__
+            and any(a.name == "Held" for a in n.names)
             for n in walked
         )
         for node in walked:
@@ -569,7 +579,7 @@ def test_s162_10_a_stack_base_reads_as_stacked_from_the_list_reads_branch(cache:
     lone.put(dataclasses.replace(pull(PULL), labels=model.Labels.of(["needs-decision"])))
     base = {"kind": "blocker", "on": f"{REPO}#{BLOCKER}", "state": "open", "until": None, "vetoed": None}
     record = {"unheld": "NEEDS_PR", "holds": [{**base, "pr": f"#{PULL}"}]}
-    found = answer(cache, ISSUE, WIP, start_of=lambda facts, known, now: record if facts.number == ISSUE else None)
+    found = answer(cache, ISSUE, WIP, start_of=only(ISSUE, record))
     assert set(held(found)) == {"stack"}
     take = root(found).take
     assert take is not None and take.because[0].on == ref(PULL)
@@ -599,7 +609,7 @@ def test_s161_4_triage_rules_start_gives_the_triage_reads_start_record(tmp_path:
     known = {f.ref: f for f in found_held}
     rule = rules(group)
     for number, row in rows.items():
-        found = rule.start(known[ItemRef("o/r", number)], known, now)
+        found = rule.start(known[ItemRef("o/r", number)], model.Derivation(known, now, {}))
         assert found == row.get("start"), (number, row.get("start"), found)
 
 
@@ -611,7 +621,8 @@ def test_s161_4_the_triage_groups_compare_start_records_with_holds() -> None:
         found_held = held_facts(group, now, None)
         known = {f.ref: f for f in found_held}
         rule = rules(group)
-        records += [rule.start(known[ItemRef("o/r", int(n["number"]))], known, now) for n in group.nodes]
+        derived = model.Derivation(known, now, {})
+        records += [rule.start(known[ItemRef("o/r", int(n["number"]))], derived) for n in group.nodes]
     found = [r for r in records if r is not None]
     assert found and any(r["holds"] for r in found)
 
@@ -652,7 +663,7 @@ def test_s162_10_a_held_clauses_item_is_a_blocking_edge_from_the_root(cache: Cac
     base = {"kind": "blocker", "on": f"{REPO}#40", "state": "open", "until": None, "vetoed": None, "pr": None}
     closed = {**base, "on": f"{REPO}#41", "state": "closed"}
     record = {"unheld": "NEEDS_PR", "holds": [base, closed]}
-    found = answer(cache, ISSUE, WIP, start_of=lambda facts, known, now: record if facts.number == ISSUE else None)
+    found = answer(cache, ISSUE, WIP, start_of=only(ISSUE, record))
     kept = kept_open(found)
     assert set(kept) == {ref(40), ref(77)}
     assert (kept[ref(40)].state, kept[ref(40)].holder) == ("TRIAGED", "agent")
@@ -668,7 +679,7 @@ def test_3065_a_held_item_that_cant_be_read_is_a_node_named_unread(cache: Cache,
         cache,
         ISSUE,
         WIP,
-        start_of=lambda facts, known, now: {"unheld": "NEEDS_PR", "holds": [base]} if facts.number == ISSUE else None,
+        start_of=only(ISSUE, {"unheld": "NEEDS_PR", "holds": [base]}),
     )
     assert kept_open(found)[ref(40)].unread == f"{REPO}#40 can't be read: HTTP 502"
 
@@ -688,7 +699,7 @@ def test_3065_items_show_refuses_a_hold_the_start_predicate_refuses(
     refuse the same records: a malformed hold is a ReleaseError (exit 2), never a KeyError"""
     lone.put(issue(40))
     with pytest.raises(ReleaseError, match="a hold"):
-        answer(cache, ISSUE, WIP, start_of=lambda facts, known, now: {"unheld": "NEEDS_PR", "holds": [hold]})
+        answer(cache, ISSUE, WIP, start_of=lambda derivation: lambda facts: {"unheld": "NEEDS_PR", "holds": [hold]})
 
 
 # -- S-161-31, amended by spec 162: an issue's open sub-issues are its members
@@ -916,12 +927,10 @@ def on_forge(record: Mapping[str, Any]) -> dict[str, Any]:
     return dict(json.loads(json.dumps(record).replace('"o/r#', f'"{REPO}#')))
 
 
-def gate_holds(
-    number: int, record: Mapping[str, Any]
-) -> tuple[tuple[start_rules.Hold, ...], tuple[start_rules.Held, ...]]:
+def gate_holds(number: int, record: Mapping[str, Any]) -> tuple[tuple[Hold, ...], tuple[start_rules.Held, ...]]:
     """What the gate's walk reads of a start record (start.gather, as walk.py gathers it, with
     CLOSER open on a branch a stack can build from): its stack bases and its holding clauses"""
-    ((_, parsed),) = start_rules.parse_start({str(number): dict(record)})
+    ((_, parsed),) = parse_start({str(number): dict(record)})
     candidate = start_rules.Candidate(number, parsed)
     facts = start_rules.gather(REPO, [start_rules.OpenPull(CLOSER, f"fix/{BUSY}", False, False)], ())
     return start_rules.stack_bases(candidate, facts), start_rules.holds(candidate, facts, NOW)
@@ -944,9 +953,9 @@ def test_3176_a_parents_open_sub_issue_is_never_its_stack_base(
     assert [(h["on"], h["pr"]) for h in rows[DEPENDENT]["start"]["holds"]] == [(f"o/r#{BUSY}", f"#{CLOSER}")]
     now = dt.datetime.now(dt.UTC)
     known = {f.ref: f for f in held_facts(group, now, None)}
-    rule = rules(group)
+    rule, derived = rules(group), model.Derivation(known, now, {})
     for number in (PARENT, DEPENDENT):
-        assert rule.start(known[ItemRef("o/r", number)], known, now) == rows[number]["start"], number
+        assert rule.start(known[ItemRef("o/r", number)], derived) == rows[number]["start"], number
 
     # the gate's walk: no stack base for the parent, so stacks() hands no `UNBLOCKED stack on #P`
     record = on_forge(rows[PARENT]["start"])
@@ -965,7 +974,7 @@ def test_3176_a_parents_open_sub_issue_is_never_its_stack_base(
         forge.put(issue(IDLE, parent=ref(PARENT)))
     forge.put(pull(CLOSER))
     shown = Rules({BUSY: Triaged("IN_PROGRESS", f"#{CLOSER}:open", Holder.NOBODY)})
-    found = answer(cache, PARENT, shown, start_of=lambda facts, known, now: record if facts.number == PARENT else None)
+    found = answer(cache, PARENT, shown, start_of=only(PARENT, record))
     take = root(found).take
     assert take is not None
     assert [(b.clause, b.on, b.clears) for b in take.because] == [(h.clause, h.on, h.clears) for h in gate_held]
@@ -973,3 +982,17 @@ def test_3176_a_parents_open_sub_issue_is_never_its_stack_base(
     assert not [e for e in found.edges if e.type is EdgeType.STACK]
     members = {e.src for e in found.edges if e.type is EdgeType.PART_OF and e.dst == ref(PARENT)}
     assert {ref(n) for n in children} <= members
+
+
+def test_3167_items_show_reads_the_checkouts_tags_before_the_compare(checkout: Path, cache: Cache) -> None:
+    """The rules list the files changed between two tags from the --repo checkout: no process of gh runs"""
+    git = Git(checkout, "ana", "ana@example.com")
+    for tag, path in (("v1.2.0", "one.py"), ("v1.3.0", "two.py")):
+        (checkout / path).write_text("x = 1\n", encoding="utf-8")
+        git.run("add", path)
+        git.run("commit", "-q", "-m", tag)
+        git.run("tag", tag)
+    rules = item_commands.rules_on(lambda: "maint", "", Openssl(), UrllibApi(), checkout, execute=no_process)(
+        checkout, REPO, cache, False
+    )
+    assert rules.reads.revisits(REPO).changed("v1.2.0", "v1.3.0") == ["two.py"]  # type: ignore[attr-defined]

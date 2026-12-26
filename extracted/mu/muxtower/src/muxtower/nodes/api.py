@@ -56,7 +56,7 @@ MUTATING = frozenset({
     "input", "approve", "deny", "update", "terminate", "archive", "create", "recover", "resume_archived",
     "accept_suggestion", "send_now", "resolve_unsent", "owner_input", "resolve_held_input", "send_if_no_dialog",
     "send_held_input",
-    "interrupt", "fresh_start",
+    "interrupt", "fresh_start", "restricted_approve", "restricted_input",
 })  # fmt: skip
 # What changes the list here (as the same routes say for a device): the hub hears of it at once.
 CHANGES_LIST = MUTATING | {"mark_read"}
@@ -136,8 +136,13 @@ class NodeApi:
                 return {"media_type": image.media_type, "data": base64.b64encode(image.data).decode()}
             case "screen":
                 return _json(d.screen(sid, int(params.get("history", 200))))
-            case "input":
-                d.send_input(sid, SendInput.model_validate(params.get("body")), sender=_sender(params))
+            case "input" | "restricted_input":
+                body = SendInput.model_validate(params.get("body"))
+                if method == "restricted_input" and body.text is None:
+                    raise Invalid("a restricted message needs text")
+                # Before protocol 13 even an MCP message could arrive marked as the owner's.
+                restricted = body.text is not None and (method == "restricted_input" or params.get("owner") is not True)
+                d.send_input(sid, body, sender=_sender(params), restricted=restricted)
             case "owner_input" | "send_if_no_dialog":
                 try:
                     body = SendInput.model_validate(params.get("body"))
@@ -152,9 +157,10 @@ class NodeApi:
             case "send_held_input":  # protocol 10
                 unseen_ok = params.get("box_unseen_ok") is True
                 d.send_held(sid, str(params.get("input_id", "")), box_unseen_ok=unseen_ok)
-            case "approve":
+            case "approve" | "restricted_approve":
                 option, answers, expected = params.get("option"), params.get("answers"), params.get("expected")
-                return _json(d.approve(sid, option, answers, expected, params.get("typed")))
+                restricted = method == "restricted_approve" or params.get("owner") is not True
+                return _json(d.approve(sid, option, answers, expected, params.get("typed"), restricted=restricted))
             case "deny":
                 return _json(d.deny(sid, params.get("expected")))
             case "interrupt":  # protocol 6
@@ -191,7 +197,12 @@ class NodeApi:
             case "terminate":
                 d.terminate(sid)
             case "archive":
-                self.archiver.archive(sid, by_agent=params.get("by_agent") is True)
+                if not self.archiver.archive(sid, by_agent=params.get("by_agent") is True):
+                    return None  # only hidden here: it has no entry
+                kept = self.archiver.archive_store.not_sent(sid)
+                if kept is None:
+                    return None
+                return {"held_not_sent": kept.count, "login_input_notice_id": kept.login_notice}  # an older hub: unread
             case "recover":
                 if self.recover is None:
                     raise Invalid("this node cannot start sessions again")

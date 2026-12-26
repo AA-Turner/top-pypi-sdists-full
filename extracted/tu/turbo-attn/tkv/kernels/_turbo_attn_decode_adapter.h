@@ -293,14 +293,16 @@ struct Module : tq_host::Variant {
         c10::optional<torch::Tensor> oscar_out_opt, int vec_dequant,                      \
         c10::optional<torch::Tensor> ring_q_opt, c10::optional<torch::Tensor> ring_s_opt, \
         c10::optional<torch::Tensor> ring_tag_opt, int ring_w, int ring_entries,          \
-        int norm_stride, int reduce_nwarps
+        int norm_stride, int reduce_nwarps,                                               \
+        c10::optional<torch::Tensor> page_token_mask_opt
 #define TQ_MTP_CODEC_ARGS                                                                  \
     q, kv_cache, k_centroids, v_centroids, page_indices, page_indptr, last_page_len,       \
         num_kv_heads, page_size, k_packed_off, k_norm_off, v_packed_off, v_norm_off,       \
         k_packed_dim, v_packed_dim, num_splits, out_opt, sliding_window,                   \
         aging_scores_out_opt, aging_window_start, w_track, lse_out_opt, attn_sink_opt,     \
         q_prescale_opt, oscar_q_opt, oscar_out_opt, vec_dequant, ring_q_opt, ring_s_opt,   \
-        ring_tag_opt, ring_w, ring_entries, norm_stride, reduce_nwarps
+        ring_tag_opt, ring_w, ring_entries, norm_stride, reduce_nwarps,                    \
+        page_token_mask_opt
 #define TQ_MTP_BYPASS_PARAMS                                                              \
     torch::Tensor q, torch::Tensor kv_cache, torch::Tensor page_indices,                  \
         torch::Tensor page_indptr, torch::Tensor last_page_len, int num_kv_heads,         \

@@ -396,7 +396,7 @@ class ArtifactsMixin:
             #
             # Return an artifact-shaped row, NOT the presign: the presign carries
             # `upload_url` (a signed, bearer-equivalent write capability) and callers
-            # print this — `probe shared add` sends it straight to stdout, where it
+            # print this — `probe artifact add` sends it straight to stdout, where it
             # would land in CI logs. It also has no `id`/`status`, so every caller
             # relying on the documented uniform return shape would KeyError on exactly
             # this race.

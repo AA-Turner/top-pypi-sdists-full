@@ -5,11 +5,8 @@ from __future__ import annotations
 from types import UnionType
 from typing import Annotated, Any, Literal, TypeVar, Union, cast, get_args, get_origin
 
-from cayu._validation import canonical_bounded_durable_json_bytes
 from cayu.collaboration._contracts import (
-    MAX_DEPTH,
-    MAX_ENVELOPE_BYTES,
-    MAX_NODES,
+    AdmittedInput,
     CollaborationConflict,
     CollaborationContractError,
     ContractValue,
@@ -18,8 +15,11 @@ from cayu.collaboration._contracts import (
     ExactMatch,
     ExactNotFound,
     ExactUnavailable,
-    snapshot_input,
+    admit_input,
+    admitted_canonical_bytes,
+    hides_raw_input,
 )
+from cayu.collaboration._validation_snapshot import validation_snapshot_scope
 from cayu.vaults.redaction import SecretRedactor
 
 ValueT = TypeVar("ValueT", bound=ContractValue)
@@ -175,7 +175,12 @@ def _require_raw_secret_free(
             _require_raw_secret_free(_tuple_member_annotation(annotation, index), item, redactor)
 
 
-def _require_secret_free(annotation: object, value: object, redactor: SecretRedactor) -> None:
+def _require_secret_free(
+    annotation: object,
+    value: object,
+    redactor: SecretRedactor | None,
+) -> None:
+    """Check a validated value; no redactor means its text already screened clean."""
     controls = _literal_controls(annotation)
     if controls is not None:
         # After-validators can replace a value after its literal validation.
@@ -187,7 +192,7 @@ def _require_secret_free(annotation: object, value: object, redactor: SecretReda
             child = object.__getattribute__(value, "__dict__")[name]
             _require_secret_free(field.annotation, child, redactor)
     elif type(value) is str:
-        if redactor.redact_text(value) != value:
+        if redactor is not None and redactor.redact_text(value) != value:
             raise CollaborationContractError("Contract contains a workload secret.")
     elif type(value) is tuple:
         for index, child in enumerate(value):
@@ -197,6 +202,15 @@ def _require_secret_free(annotation: object, value: object, redactor: SecretReda
         raise CollaborationContractError("Contract requires immutable typed fields.")
     elif value is not None and type(value) not in (bool, int, float):
         raise CollaborationContractError("Unsupported contract field.")
+
+
+def _may_contain_secret(admitted: AdmittedInput, redactor: SecretRedactor) -> bool:
+    """Screen every key and text at once; a hit still needs the exact field walk.
+
+    A secret inside one string is also inside the joined text. A match across
+    two strings only costs the walk, which alone decides a refusal.
+    """
+    return redactor.may_change_text("\0".join(admitted.strings))
 
 
 def prepare_contract(
@@ -228,17 +242,21 @@ def _prepare_contract(
     failed = False
     result: ValueT | None = None
     try:
-        plain = snapshot_input(value)
-        _require_raw_secret_free(schema, plain, redactor)
-        result = schema.model_validate(plain)
-        _require_secret_free(schema, result, redactor)
-        encoded = canonical_bounded_durable_json_bytes(
-            snapshot_input(result),
-            "contract",
-            max_bytes=MAX_ENVELOPE_BYTES,
-            max_nodes=MAX_NODES,
-            max_nesting=MAX_DEPTH,
+        raw = admit_input(value, max_bytes=schema.max_input_bytes)
+        if _may_contain_secret(raw, redactor):
+            _require_raw_secret_free(schema, raw.plain, redactor)
+        with validation_snapshot_scope() as snapshots:
+            if hides_raw_input(schema):
+                snapshots.seal(raw.containers)
+            else:
+                snapshots.remember(raw.plain)
+            result = schema.model_validate(raw.plain)
+        # Owner validators can replace text, so the result is screened on its own.
+        final = admit_input(result, max_bytes=schema.max_input_bytes)
+        _require_secret_free(
+            schema, result, redactor if _may_contain_secret(final, redactor) else None
         )
+        encoded = admitted_canonical_bytes(final, max_bytes=schema.max_input_bytes)
     except (ValueError, TypeError, AttributeError):
         failed = True
     if failed:
@@ -255,6 +273,35 @@ def contract_bytes(value: ValueT, *, redactor: SecretRedactor) -> bytes:
     return encoded
 
 
+def checked_contract_bytes(checked: ContractValue) -> bytes:
+    """Canonical bytes of a value, or a field of a value, that the caller prepared.
+
+    ``checked`` must come from ``prepare_contract`` with the caller's redactor,
+    within the same operation, and nothing else may have held it since. Its
+    validators and secret checks have then just run on this content, so only the
+    encoding is left. A value from anywhere else needs ``contract_bytes``.
+    """
+    if not isinstance(checked, ContractValue):
+        raise CollaborationContractError("A typed collaboration contract is required.")
+    # Encoded from the current fields: a changed value never gets its old bytes.
+    return admitted_canonical_bytes(admit_input(checked))
+
+
+def _same_content(expected: ContractValue, observed: ContractValue) -> bool:
+    """Whether one preparation answers for both; False only means "not proven".
+
+    Canonical bytes write ``1.0`` as ``1``, which a strict integer field tells
+    apart, so content with a float or anything else that needs the walk proves nothing.
+    """
+    if not isinstance(expected, ContractValue) or not isinstance(observed, ContractValue):
+        return False
+    try:
+        encoded = admit_input(expected).canonical
+        return encoded is not None and encoded == admit_input(observed).canonical
+    except (ValueError, TypeError, AttributeError):
+        return False
+
+
 def require_exact_contract(
     expected: ValueT,
     observed: ValueT,
@@ -264,5 +311,26 @@ def require_exact_contract(
     """Full expected equality, not authentication or a current permission check."""
     if type(expected) is not type(observed):
         raise CollaborationConflict("Contract schema conflicts with expected input.")
+    if _same_content(expected, observed):
+        # Same schema and same content: a second preparation can't differ.
+        contract_bytes(expected, redactor=redactor)
+        return
     if contract_bytes(expected, redactor=redactor) != contract_bytes(observed, redactor=redactor):
         raise CollaborationConflict("Contract conflicts with expected input.")
+
+
+def require_checked_contract(
+    expected: ValueT,
+    checked: ValueT,
+    *,
+    redactor: SecretRedactor,
+) -> None:
+    """``require_exact_contract`` for an observed value that the caller prepared.
+
+    ``checked`` has the conditions of ``checked_contract_bytes``. Nothing is
+    assumed about ``expected``: content equal to checked content is checked, and
+    anything else is prepared in full, which decides the refusal.
+    """
+    if type(expected) is type(checked) and _same_content(expected, checked):
+        return
+    require_exact_contract(expected, checked, redactor=redactor)

@@ -791,8 +791,26 @@ fn a_workspace_reseed_tags_frames_with_the_new_pane() {
         (!has_line(&text, "GFX2-PLACED")).then_some(text)
     });
 
+    let mut updates = session.broadcast_tx.subscribe();
     control.send("select-workspace -t second").expect("switch");
     wait_mirror(&session, "GFX2-PLACED");
+    // STREAMSTATE-15: connected viewers get the new pane's image, after the
+    // reset that would erase it.
+    let mut reset = false;
+    wait("the new pane's image behind the reset", || {
+        while let Ok(msg) = updates.try_recv() {
+            match msg {
+                ServerMessage::Output { data, .. } if data.starts_with("\x1bc") => reset = true,
+                ServerMessage::InlineImage { image_id, .. } => {
+                    assert!(reset, "the image went out before the reset");
+                    assert!(image_id >= SEED_GRAPHICS_ID_OFFSET);
+                    return None;
+                }
+                _ => {}
+            }
+        }
+        Some(format!("reset seen: {reset}"))
+    });
 
     let connected = session.build_connect_message("late-joiner", false, false);
     let ServerMessage::Connected { graphics, .. } = connected else {
@@ -3772,4 +3790,235 @@ fn a_mirror_attached_after_the_title_was_set_has_it() {
     let server = streaming(&socket);
     let session = mirror(&server, &pane);
     assert_eq!(session.terminal.read().title(), "MUX-TITLE");
+}
+
+/// STREAMSTATE-02: a paste into a program that never reads its input must
+/// not stop the pane's output from reaching the mirror.
+#[cfg(unix)]
+#[test]
+fn a_paste_nobody_reads_does_not_freeze_the_mirror() {
+    let rt = runtime();
+    let _entered = rt.enter();
+    let (_dir, socket, _serving, mut control, pane) = daemon();
+    control
+        .send(&format!(
+            "respawn-pane -k -t {pane} sh -c 'stty raw -echo; \
+             (i=0; while :; do i=$((i+1)); printf \"tick %s\\r\\n\" $i; sleep 0.1; done) & \
+             exec sleep 120'"
+        ))
+        .expect("respawn");
+    let server = streaming(&socket);
+    let session = mirror(&server, &pane);
+    let tick = || {
+        session
+            .terminal
+            .read()
+            .content()
+            .lines()
+            .filter_map(|l| l.trim().strip_prefix("tick ")?.parse::<u64>().ok())
+            .max()
+            .unwrap_or(0)
+    };
+    wait("the first tick", || (tick() == 0).then(String::new));
+
+    let before = tick();
+    let paste = "0123456789abcdef\n".repeat(256 * 1024 / 17);
+    session.send_input(paste.into_bytes());
+
+    // Past the once-a-second status poll several times over.
+    let deadline = Instant::now() + Duration::from_secs(15);
+    while tick() < before + 40 {
+        assert!(
+            Instant::now() < deadline,
+            "output stopped at tick {} (paste sent at {before})",
+            tick()
+        );
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    // Release the blocked input: a dead pane fails the daemon's write.
+    control.send(&format!("kill-pane -t {pane}")).ok();
+}
+
+/// STREAMSTATE-01: the mirror has the pane's grid, which is not the layout
+/// rectangle once a client draws borders or the pane is zoomed.
+#[test]
+fn the_mirror_follows_the_pane_grid_under_borders_and_zoom() {
+    let rt = runtime();
+    let _entered = rt.enter();
+    let (_dir, socket, _serving, mut control, pane) = daemon();
+    let server = streaming(&socket);
+    let session = mirror(&server, &pane);
+    let follow = |control: &mut MuxClient, what: &str, expected: (usize, usize)| {
+        wait(what, || {
+            let pane_now = pane_size(control, &pane);
+            let mirror_now = session.terminal.read().size();
+            (pane_now != expected || mirror_now != expected)
+                .then(|| format!("want {expected:?}: pane {pane_now:?}, mirror {mirror_now:?}"))
+        });
+    };
+
+    control
+        .send(&format!(
+            "refresh-client -t {pane} -C 80x22 -I border=1,gap=0,gutter=0"
+        ))
+        .expect("a bordered desktop");
+    follow(&mut control, "the grid inside the border", (78, 20));
+
+    control
+        .send(&format!("split-window -t {pane} -h"))
+        .expect("split");
+    let split = pane_size(&mut control, &pane);
+    assert_ne!(split, (78, 20));
+    follow(&mut control, "the split cell", split);
+
+    control
+        .send(&format!("resize-pane -Z -t {pane}"))
+        .expect("zoom");
+    let zoomed = pane_size(&mut control, &pane);
+    assert!(zoomed.0 > split.0, "{zoomed:?} after {split:?}");
+    follow(&mut control, "the zoomed grid", zoomed);
+}
+
+/// Type `script` into the pane's shell from the desktop side.
+#[cfg(unix)]
+fn run_in_pane(control: &mut MuxClient, pane: &str, script: &str) {
+    let hex: Vec<String> = script
+        .bytes()
+        .chain(*b"\r")
+        .map(|b| format!("{b:02x}"))
+        .collect();
+    control
+        .send(&format!("send-keys -t {pane} -H {}", hex.join(" ")))
+        .expect("send-keys");
+}
+
+/// Collect broadcasts until `done` says so.
+#[cfg(unix)]
+fn collect_until(
+    updates: &mut tokio::sync::broadcast::Receiver<ServerMessage>,
+    what: &str,
+    mut done: impl FnMut(&[ServerMessage]) -> bool,
+) -> Vec<ServerMessage> {
+    let mut seen = Vec::new();
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while !done(&seen) {
+        match updates.try_recv() {
+            Ok(msg) => seen.push(msg),
+            Err(_) => {
+                assert!(Instant::now() < deadline, "never saw {what}: {seen:?}");
+                std::thread::sleep(Duration::from_millis(5));
+            }
+        }
+    }
+    seen
+}
+
+/// STREAMSTATE-03: a mode the program turns off reaches the viewers.
+#[cfg(unix)]
+#[test]
+fn a_mode_turned_off_in_the_pane_is_broadcast() {
+    let rt = runtime();
+    let _entered = rt.enter();
+    let (_dir, socket, _serving, mut control, pane) = daemon();
+    let server = streaming(&socket);
+    let session = mirror(&server, &pane);
+    let mut updates = session.broadcast_tx.subscribe();
+    let changed = |m: &ServerMessage, on: bool| {
+        matches!(m, ServerMessage::ModeChanged { mode, enabled }
+            if mode == "mouse_button_event" && *enabled == on)
+    };
+    run_in_pane(&mut control, &pane, r"printf '\033[?1002h'");
+    collect_until(&mut updates, "the mode on", |s| {
+        s.iter().any(|m| changed(m, true))
+    });
+    run_in_pane(&mut control, &pane, r"printf '\033[?1002l'");
+    collect_until(&mut updates, "the mode off", |s| {
+        s.iter().any(|m| changed(m, false))
+    });
+}
+
+/// STREAMSTATE-04: title, pointer shape and badge follow the pane.
+#[cfg(unix)]
+#[test]
+fn title_pointer_and_badge_changes_are_broadcast() {
+    let rt = runtime();
+    let _entered = rt.enter();
+    let (_dir, socket, _serving, mut control, pane) = daemon();
+    let server = streaming(&socket);
+    let session = mirror(&server, &pane);
+    let mut updates = session.broadcast_tx.subscribe();
+    run_in_pane(
+        &mut control,
+        &pane,
+        r"printf '\033]0;NEW-TITLE\007\033]22;pointer\007\033]1337;SetBadgeFormat=cGFuZQ==\007'",
+    );
+    collect_until(&mut updates, "all three", |s| {
+        s.iter()
+            .any(|m| matches!(m, ServerMessage::Title { title } if title == "NEW-TITLE"))
+            && s.iter().any(|m| {
+                matches!(m, ServerMessage::PointerShapeChanged { shape: Some(p) } if p == "pointer")
+            })
+            && s.iter().any(|m| {
+                matches!(m, ServerMessage::BadgeChanged { badge: Some(b) } if b == "pane")
+            })
+    });
+}
+
+/// STREAMSTATE-14: an image frame follows the output that placed it.
+#[cfg(unix)]
+#[test]
+fn an_image_frame_never_overtakes_its_output() {
+    let rt = runtime();
+    let _entered = rt.enter();
+    let (_dir, socket, _serving, mut control, pane) = daemon();
+    let server = streaming(&socket);
+    let session = mirror(&server, &pane);
+    let mut updates = session.broadcast_tx.subscribe();
+    run_in_pane(
+        &mut control,
+        &pane,
+        r"i=10; while [ $i -lt 40 ]; do printf 'M%s\n' $i; printf '\033[2J\033[H@%s\033_Ga=T,f=24,q=2,s=2,v=2;AAAAAAAAAAAAAAAA\033\\' $i; i=$((i+1)); sleep 0.02; done",
+    );
+    // The output before each frame, back to the frame before it. Two runs
+    // read as one chunk give one frame: the second clears the first's image.
+    let before_frames = |s: &[ServerMessage]| {
+        let mut texts = Vec::new();
+        let mut text = String::new();
+        for msg in s {
+            match msg {
+                ServerMessage::Output { data, .. } => text.push_str(data),
+                ServerMessage::InlineImage { .. } => texts.push(std::mem::take(&mut text)),
+                _ => {}
+            }
+        }
+        texts
+    };
+    // The typed line echoes `@%s`; only the run prints a number.
+    let numbered = |text: &String| (10..40).any(|n| text.contains(&format!("@{n}")));
+    collect_until(&mut updates, "the last frame", |s| {
+        let texts = before_frames(s);
+        for (index, text) in texts.iter().enumerate() {
+            assert!(numbered(text), "frame {index} overtook its output: {s:?}");
+        }
+        texts.last().is_some_and(|text| text.contains("@39"))
+    });
+}
+
+/// The mirror has its own terminal: the daemon's release has to reach it.
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_unclosed_synchronized_update_reaches_the_mirror() {
+    let (_dir, socket, _guard, mut control, pane) = daemon();
+    let streaming_server = streaming(&socket);
+    let session = mirror(&streaming_server, &pane);
+    control
+        .send(&format!(
+            "send-keys -t {pane} \"printf '\\033[?2026h%sHELD' SYNC-; sleep 600\" Enter"
+        ))
+        .expect("send-keys");
+    wait("the mirror terminal shows the held text", || {
+        let content = session.terminal.read().content();
+        (!content.contains("SYNC-HELD")).then_some(content)
+    });
+    assert!(!session.terminal.read().synchronized_updates());
 }

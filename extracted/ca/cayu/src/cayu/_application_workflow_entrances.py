@@ -110,6 +110,12 @@ class WorkflowEntrances:
         A proposal with a registered secret anywhere in its tool name, call ID,
         argument keys or values is refused, because it is recorded in the
         session transcript.
+
+        The session keeps the exact call, its approval and its result until the session is
+        deleted; with a durable session store they survive a restart. Pass your own
+        ``session_id``, store only that, and read the rest back with
+        ``read_tool_call_proposal``. A second proposal under the same id raises
+        ``ValueError``; ``run_tool_call_once`` reads the first one back instead.
         """
         from cayu.approvals.proposals import (
             ToolCallProposalOutcome,
@@ -163,6 +169,12 @@ class WorkflowEntrances:
 
         A session created for another agent, tool or arguments raises
         ``RunOnceMismatch``. Attach a call to a task with ``propose_tool_call``.
+
+        The session is the record that the call was made and what it returned, kept until
+        the session is deleted, so an application needs no "sent" column of its own. An
+        approval cut off before the tool started can read ``pending_approval`` or
+        ``unsettled``. This method doesn't finish it: repeat the same
+        ``resolve_tool_approval`` request.
         """
         from cayu.runtime._tool_call_once import run_tool_call_once
 
@@ -369,6 +381,39 @@ class WorkflowEntrances:
             force=force,
             inactive_for_seconds=inactivity_window(inactive_for_seconds),
         )
+
+    @_tracked_entrance
+    async def delete_task(
+        self: CayuApp, task_id: str, *, allow_repeat: bool = False
+    ) -> tuple[str, ...]:
+        """Delete a finished task and what is stored with it; return the ids deleted.
+
+        Its input, result, receipts, saved steps and progress go, and so does every
+        attempt of its ``retry_policy``. Returns ``()`` when there is no such task. After
+        a crash, call it again. Sessions the task's handler started stay: delete them
+        with ``delete_session``.
+
+        The work isn't queued again: the task's ``retry_key`` or event stays used and admits
+        no further attempt, so a late repeat of the event queues nothing, and
+        ``create_task_once`` returns ``task=None, created=False``. Creating a task with the
+        deleted id raises ``TaskCreationResultDeleted``. The id, the key and the key's
+        counts and times are all that is kept. ``allow_repeat=True`` drops those too; the
+        same event then queues a new task.
+
+        Raises ``TaskNotDeletable``, deleting nothing, for a task that:
+
+        - hasn't finished (cancel it first), or shares its key with one that hasn't;
+        - belongs to a session (deleting the session deletes it) or is part of a task graph;
+        - Cayu counts for itself: a session wake, an external wait's task, or a probe for a
+          running worker;
+        - has a child task: delete the child first;
+        - ran the latest occurrence of a series the store keeps, or, without
+          ``allow_repeat``, any occurrence of a series it doesn't keep.
+        """
+
+        from cayu.tasks.deletion import delete_task
+
+        return await delete_task(self, task_id, allow_repeat=allow_repeat)
 
 
 __all__ = ["WorkflowEntrances"]

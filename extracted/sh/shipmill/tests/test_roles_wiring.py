@@ -12,27 +12,18 @@ import pytest
 
 from shipmill.agents import AgentsConfig, RolesConfig
 from shipmill.autonomy import Autonomy, AutonomyPolicy, Hold
+from shipmill.domain.gate.watch_row import WatchRow as Finding
 from shipmill.errors import ReleaseError
-from shipmill.gate import (
-    Action,
-    Finding,
-    StateRead,
-    decide,
-    gate,
-    headless_prompt,
-    interactive_prompt,
-    parse_findings,
-    role_line,
-    skills_dir,
-    watch_command,
-)
-from shipmill.gitrepo import Git
+from shipmill.gate import Action, decide, skills_dir
+from shipmill.host.git import Git
+from shipmill.reconcile.state_read import StateRead, watch_words
 from shipmill.requires import running
 from shipmill.roles import resolve
 from shipmill.state import triage as triage_state
 from shipmill.status import TEAM, Issue, parse_issues, report
 
 from . import watch_out
+from .prompt_text import headless_prompt, interactive_prompt, role_line
 from .test_gate import DAY, ISSUES, NO_PRUNE, NOW, QUIET_ROWS, FakeClaude, bg
 from .test_gate import checkout as checkout  # the fixture
 from .test_s169_status import NEEDED, shipmill
@@ -42,6 +33,8 @@ from .test_s169_status import host as status_host
 from .test_status_picture import URL, facts, lines
 from .test_triage_human import handoff, person, run_script
 from .test_triage_state import first_page
+from .tick_cases import gate
+from .watch_lines import parse_findings
 
 pytestmark = pytest.mark.usefixtures("tmp_checkout")  # the command reads its checkout's settings (#3489)
 
@@ -139,7 +132,7 @@ def test_s036_5_the_gate_passes_one_role_flag_per_resolved_role_to_watch_state(c
     assert action is Action.LAUNCH
     (read,) = reads
     assert read.flags() == FLAGS
-    command = watch_command("romamo/demo", checkout.root, read)
+    command = watch_words("romamo/demo", checkout.root, read)
     assert command[-len(FLAGS) :] == FLAGS  # each flag and value its own argv item, never a shell string
     assert login.reads == 1  # once a tick: for the roles and the prompt both
     _, text = claude.launched[0]

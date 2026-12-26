@@ -3,9 +3,9 @@
  *
  * Public alias exposing the ANALYTIC root-raised-cosine pulse under the wfm
  * module namespace, evaluated at arbitrary (non-grid) times. The kernel lives
- * once in wfm_dsp.h as the header-inline `wfm_rrc_h` (C-first: the algorithm
- * is not duplicated here); this is the thin glue that gives it a stable wfm
- * public name and a vectorised Python binding.
+ * once in wfm_dsp.h as the header-inline `dp_wfm_rrc_h` (C-first: the
+ * algorithm is not duplicated here); this is the thin glue that gives it a
+ * stable wfm public name and a vectorised Python binding.
  *
  * WHY THIS EXISTS, when `rrc_taps` already ships. `rrc_taps` returns taps on
  * an INTEGER sample grid, which is all a filter needs. A stimulus builder
@@ -19,7 +19,7 @@
  * is scolding.
  */
 #include "doppler/wfm/wfm_core.h"
-#include "doppler/wfm/wfm_dsp.h" /* wfm_rrc_h — header-inline, no link edge */
+#include "doppler/wfm/wfm_dsp.h" /* dp_wfm_rrc_h — header-inline, no link edge */
 
 void
 dp_rrc_h (const double *t, size_t t_len, double *out, double beta)
@@ -36,5 +36,5 @@ dp_rrc_h (const double *t, size_t t_len, double *out, double beta)
       return;
     }
   for (size_t i = 0; i < t_len; i++)
-    out[i] = wfm_rrc_h (t[i], beta);
+    out[i] = dp_wfm_rrc_h (t[i], beta);
 }

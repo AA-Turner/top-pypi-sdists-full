@@ -22,13 +22,21 @@ from cayu.collaboration._producer_contracts import (
     ProducerOutputRegistration,
     ProducerRegistrationEvent,
 )
-from cayu.collaboration.prepared_admission import FreshRecipientAdmissionTarget, NativeCommitment
+from cayu.collaboration.prepared_admission import CreatedRecipientAdmissionTarget, NativeCommitment
 from cayu.sessions._producer_cleanup_contract import NativeProducerCleanupReceipt
 from cayu.vaults.redaction import SecretRedactor
 
 ROOT_KEY = "producer_output_owner"
 
 OPERATION_PREFIX = "producer-output:"
+# The record that says a retained output still waits for its workspace. It has its own
+# prefix because released versions refuse to erase a session that has any other
+# ``producer-output:`` record than the ones they know.
+_WORKSPACE_OWED_PREFIX = "producer-workspace-owed:"
+
+
+def workspace_owed_key(operation_key: str) -> str:
+    return _WORKSPACE_OWED_PREFIX + operation_key.removeprefix(OPERATION_PREFIX)
 
 
 class NativeProducerAttachment(ContractValue):
@@ -132,7 +140,7 @@ def attachment_operation_key(command: ProducerOutputRegistration) -> str:
 def attachment_index(attachment: NativeProducerAttachment) -> NativeProducerIndex:
     command = attachment.command
     prepared = command.admission.prepared
-    assert prepared is not None and isinstance(prepared.target, FreshRecipientAdmissionTarget)
+    assert prepared is not None and isinstance(prepared.target, CreatedRecipientAdmissionTarget)
     redactor = SecretRedactor()
     return NativeProducerIndex(
         session_id=prepared.target.session_id,
@@ -158,13 +166,14 @@ def checkpoint_visible(*, session_id: str) -> bool:
 
 
 def require_operation_key_access(key: str, *, read: bool) -> None:
-    if not read and key.startswith(OPERATION_PREFIX):
+    if not read and key.startswith((OPERATION_PREFIX, _WORKSPACE_OWED_PREFIX)):
         current = _PUBLICATION.get()
         if current is None or key not in (
             current.operation_key,
             current.operation_key + ":excluded",
             current.operation_key + ":cleanup",
             current.operation_key + ":output",
+            workspace_owed_key(current.operation_key),
         ):
             raise PermissionError("Producer operation requires its native owner.")
 

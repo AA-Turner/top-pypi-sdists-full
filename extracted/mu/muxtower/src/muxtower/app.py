@@ -93,13 +93,14 @@ from muxtower.nodes.api import NodeApi
 from muxtower.nodes.client import HubClient
 from muxtower.nodes.direct import DirectAccess, app_origins, tailscale_url, usable
 from muxtower.nodes.directory import HubDirectory
+from muxtower.nodes.failures import FailuresTaken
 from muxtower.nodes.hub import Nodes
 from muxtower.nodes.labels import MachineLabels
 from muxtower.nodes.processes import NodeProcesses
 from muxtower.nodes.repository import SqliteNodeRepository
 from muxtower.nodes.source import NodeSource
 from muxtower.nodes.store import HubStore
-from muxtower.nodes.update import Updater, newer
+from muxtower.nodes.update import Updater
 from muxtower.notify import notices
 from muxtower.notify.ended import EndedWatch
 from muxtower.notify.repository import SqliteShownStore, SqliteSubscriptionRepository
@@ -107,6 +108,7 @@ from muxtower.notify.service import PushService
 from muxtower.notify.webpush_sender import WebPushSender, subject
 from muxtower.origins import OriginPolicy
 from muxtower.playbook.service import PlaybookStore
+from muxtower.playbook.tools import PlaybookTools
 from muxtower.recovery.resumable import archived_accounts
 from muxtower.recovery.service import RecoveryService
 from muxtower.runtimes.icons import RuntimeIcons
@@ -125,7 +127,9 @@ from muxtower.sessions.archiving import Archiver
 from muxtower.sessions.ended_bridges import EndedBridges
 from muxtower.sessions.finding import StoredFinder
 from muxtower.sessions.former_bridges import FormerBridges
+from muxtower.sessions.fresh_failures import Failed
 from muxtower.sessions.fresh_start import FreshStartRepository, FreshStarts
+from muxtower.sessions.held_pictures import HeldPictures
 from muxtower.sessions.held_repository import SqliteHeldInputs
 from muxtower.sessions.launch_prefs import LaunchPrefsStore
 from muxtower.sessions.launcher import Launcher
@@ -177,6 +181,7 @@ from muxtower.triggers.service import TriggerService
 from muxtower.triggers.store import TriggerStore
 from muxtower.triggers.tools import TriggerTools
 from muxtower.tts.service import TtsService
+from muxtower.updates.versions import newer
 from muxtower.updates.wiring import wire_hub_installer, wire_update_check
 from muxtower.usage.sampler import UsageSampler
 from muxtower.writes.tracker import WriteTracker, Writing
@@ -328,8 +333,10 @@ def create_app(
         marks, transcripts, archive, sessions.default_accounts, nodes=node_sessions, node_processes=node_processes,
     )  # fmt: skip
     monitor.input_lock = directory.input_lock
+    directory.approvals.input_lock = directory.input_lock
     terminal.submits.key = InstallKey(settings.state_dir / "typed_input_key", "the typed messages' key")
     terminal.submits.read_back(SqliteTypedInputs(db))
+    directory.held_pictures = HeldPictures(settings.state_dir / "held")
     directory.load_held(SqliteHeldInputs(db))  # the owner's held messages, read back before anything sends
     shared = SharedStore(settings.state_dir / "shared", lambda: settings.attachments.max_mb * 1024 * 1024)
     directory.shared = shared  # files agents share (`share_file`), kept here for this daemon's sessions
@@ -415,6 +422,7 @@ def create_app(
     update_check = wire_update_check(settings, db, hub_store, feature_settings)
     restarter = Restarter()
     hub_installer = wire_hub_installer(settings, db, update_check, hub_store, audit, restarter.request)
+    updater.runs = hub_installer  # one update at a time, whoever asks
     monitor.after_tick = [
         directory.deliver_held,  # the owner's messages held for a dialog go in after it
         terminal.submits.check,  # a message typed and not sent gets its Enter again, else says so
@@ -422,7 +430,8 @@ def create_app(
     terminal.submits.input_lock = directory.input_lock
     sessions.prompt_submitted = terminal.submits.submitted
 
-    teams = TeamService(directory, SqliteTeamRepository(db), transcript_of=directory.local.transcript_of)
+    team_repo = SqliteTeamRepository(db)
+    teams = TeamService(directory, team_repo, transcript_of=directory.local.transcript_of)
     teams.ask_place = lambda node, cwd: node_sessions.call(node, "place", {"cwd": cwd}, 10.0)
     remote_places = RemotePlaces(teams, nodes)  # projects of sessions whose folder is on another machine
     writes = WriteTracker(lambda: settings.writes.window_minutes, teams.checkouts)
@@ -456,18 +465,25 @@ def create_app(
     token_usage = LocalTokens(db, sessions, archive, lambda: settings.inbox.zone())  # each session's tokens
     directory.token_context, directory.token_detail = token_usage.service.context, token_usage.detail
     fresh_starts = sessions.fresh_starts = FreshStarts(FreshStartRepository(db), sessions, bus.publish)
-    directory.fresh_sender = lambda sid, sender: fresh_starts.repo.remember_sender(sid, sender, fresh_starts.clock())
+    directory.fresh_sender = fresh_starts.repo.remember_sender
+    directory.fresh_clock = push.fresh_clock = lambda: fresh_starts.clock()
+    fresh_starts.is_node = lambda: hub_store.load() is not None
+    hub.hub_changed = fresh_starts.failures.clear
     directory.older_fresh_start = lambda name: bool(
         (node := nodes.all().get(name)) and not newer(node.record.version, LAST_SHORT_HANDOVER)
     )
 
-    def fresh_failed(sid: str, why: str) -> None:
-        if sender := fresh_starts.repo.take_sender(sid, fresh_starts.clock()):
-            team_tasks.bounce(sender, f"Fresh start of {sid} failed: {why}")
+    def fresh_failed(sid: str, failed: Failed) -> None:
+        now = fresh_starts.clock()
+        with db.transaction():  # who asked is forgotten only with their task written
+            if sender := fresh_starts.repo.take_sender(sid, now, failed.started):
+                team_tasks.bounce(sender, f"Fresh start of {sid} failed: {failed.text(now)}")
 
     push.fresh_failed = fresh_failed
+    fresh_failures = FailuresTaken(nodes.listed_here, fresh_failed, bus.publish, lambda: fresh_starts.clock())
     fresh_starts.send = partial(directory.send_input, fresh_start=True, sender=Sender.MUXTOWER)
     fresh_starts.box = directory.terminal.box_state
+    fresh_starts.shows_dialog = directory.terminal.shows_dialog
     fresh_starts.resuming = lambda: archive.repo.holds().keys()
     directory.fresh_start_message = lambda: settings.fresh_start.message  # read each time: settings change
 
@@ -712,6 +728,7 @@ def create_app(
     flags = FlagTools(directory, lambda: bus.publish("sessions", None))
     mcp.concierge_tools = {t.name: t for t in [*InboxTools(inbox).tools(), *flags.tools()]}
     mcp.is_node = lambda: hub_store.load() is not None
+    mcp.standalone = hub_store.standalone
 
     def versions_here() -> str:
         """muxtower's version here and on each node joined here (MCP `versions`, for an agent's own token)."""
@@ -822,6 +839,8 @@ def create_app(
     mcp.tools.update({t.name: t for t in trigger_tools.tools()})
     if (team_tools := getattr(mcp, "team_tools", None)) is not None:
         team_tools.playbook = playbook
+        edits = PlaybookTools(playbook, team_repo.registered_project, lambda: bus.publish("playbook", None))
+        mcp.register_local(edits.tools())
         team_tools.machines = lambda: [
             (machine_labels.shown(daemon_name), settings.sessions.folder()),
             *((machine_labels.shown(n.name), n.default_folder) for n in nodes.infos()),
@@ -857,6 +876,7 @@ def create_app(
         ),
         search=search, indexer=indexer, listen=listen, tts=tts,
         triggers=triggers, trigger_service=trigger_service,
+        fresh_failures=fresh_failures,
         account_logins=account_logins, node_sessions=node_sessions, mcp=mcp, asr=asr, asr_dictionary=dictionary_store,
         diagnostics=DiagnosticsService(settings.state_dir / "diagnostics"),
         terminal=terminal, approvals=approvals, audit=audit, push=push,

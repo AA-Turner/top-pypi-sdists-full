@@ -92,19 +92,64 @@ pub(crate) enum Checkpoint {
     Msgpack(MsgpackCheckpoint),
 }
 
-/// A map key rendered once at encoder-construction time: Entity/TypedDict keys
-/// are fixed by the type, so the hot path copies these bytes instead of re-escaping.
+/// Output rendered once at encoder-construction time: Entity/TypedDict keys and Literal/Enum
+/// values are fixed by the type, so the hot path copies these bytes instead of re-escaping.
 #[derive(Debug, Clone)]
-pub(crate) struct EncodedKey {
-    json: Box<[u8]>,
-    msgpack: Box<[u8]>,
+pub(crate) struct Encoded {
+    json: Rendered,
+    msgpack: Rendered,
 }
 
-impl EncodedKey {
-    pub(crate) fn new(key: &str) -> Self {
-        EncodedKey {
-            json: json::writer::encode_map_key(key),
-            msgpack: msgpack::writer::encode_map_key(key),
+impl Encoded {
+    /// A map key, with the JSON `:`.
+    pub(crate) fn key(key: &str) -> Self {
+        Encoded {
+            json: Rendered::new(&json::writer::encode_map_key(key)),
+            msgpack: Rendered::new(&msgpack::writer::encode_map_key(key)),
+        }
+    }
+
+    /// A value, given how to write it.
+    pub(crate) fn value<E>(write: impl Fn(&mut Writer) -> Result<(), E>) -> Result<Self, E> {
+        let mut json = Writer::Json(JsonWriter::with_capacity(0));
+        write(&mut json)?;
+        let mut msgpack = Writer::Msgpack(MsgpackWriter::with_capacity(0));
+        write(&mut msgpack)?;
+        Ok(Encoded {
+            json: Rendered::new(json.as_bytes()),
+            msgpack: Rendered::new(msgpack.as_bytes()),
+        })
+    }
+}
+
+/// Bytes split so that the usual short ones are copied as one block of a fixed size, which
+/// needs no `memcpy` call.
+#[derive(Debug, Clone)]
+struct Rendered {
+    head: [u8; 32],
+    head_len: usize,
+    tail: Box<[u8]>,
+}
+
+impl Rendered {
+    fn new(bytes: &[u8]) -> Self {
+        let mut head = [0; 32];
+        let (start, tail) = bytes.split_at(bytes.len().min(head.len()));
+        head[..start.len()].copy_from_slice(start);
+        Rendered {
+            head,
+            head_len: start.len(),
+            tail: tail.into(),
+        }
+    }
+
+    #[inline(always)]
+    fn append_to(&self, buf: &mut Vec<u8>) {
+        let end = buf.len() + self.head_len;
+        buf.extend_from_slice(&self.head);
+        buf.truncate(end);
+        if !self.tail.is_empty() {
+            buf.extend_from_slice(&self.tail);
         }
     }
 }
@@ -221,6 +266,15 @@ impl Writer {
         }
     }
 
+    /// [`Self::write_str`] for text known to need no JSON escaping.
+    #[inline]
+    pub(crate) fn write_plain_str(&mut self, v: &str) {
+        match self {
+            Writer::Json(w) => w.write_plain_str(v),
+            Writer::Msgpack(w) => w.write_str(v),
+        }
+    }
+
     #[inline]
     pub(crate) fn write_bytes(&mut self, v: &[u8]) -> Result<(), &'static str> {
         match self {
@@ -255,12 +309,12 @@ impl Writer {
         }
     }
 
-    /// Write a key pre-rendered by [`EncodedKey`] — no escaping, one copy.
+    /// Write a pre-rendered key or value — no escaping, one copy.
     #[inline]
-    pub(crate) fn map_key_encoded(&mut self, key: &EncodedKey) {
+    pub(crate) fn write_encoded(&mut self, encoded: &Encoded) {
         match self {
-            Writer::Json(w) => w.map_key_encoded(&key.json),
-            Writer::Msgpack(w) => w.map_key_encoded(&key.msgpack),
+            Writer::Json(w) => encoded.json.append_to(w.buf_mut()),
+            Writer::Msgpack(w) => encoded.msgpack.append_to(w.buf_mut()),
         }
     }
 
@@ -508,6 +562,15 @@ impl<'j> Parser<'j> {
         match self {
             Parser::Json(p) => p.skip_value(),
             Parser::Msgpack(p) => p.skip_value(),
+        }
+    }
+
+    /// Unread input from the value just `peek`ed, for a look-ahead with [`sub_parser`](Self::sub_parser).
+    #[inline]
+    pub(crate) fn rest(&self) -> &'j [u8] {
+        match self {
+            Parser::Json(p) => p.rest(),
+            Parser::Msgpack(p) => p.rest(),
         }
     }
 

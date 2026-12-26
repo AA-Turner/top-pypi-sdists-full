@@ -140,6 +140,8 @@ _CARD_FIELDS: dict[str, tuple[str, ...]] = {
 _CARD_DESCRIPTION_CHARS = 480
 _CARD_TEXT_CHARS = 240
 _CARD_LIST_ITEMS = 8
+#: Flags on a run's card: each is a sentence, so fewer than `_CARD_LIST_ITEMS`.
+_CARD_FLAGS = 5
 
 
 def _card_text(out: dict, entity: dict, key: str, limit: int) -> None:
@@ -244,6 +246,8 @@ def _entity_projection(kind: str, entity: dict, *, card: bool, document: bool = 
         out.pop("parent_project_id", None)
     if kind == EntityType.EXPERIMENT:
         _card_fork(out, entity)
+    if kind == EntityType.RUN:
+        _add_run_checks(out, entity)
     _card_text(out, entity, "description", _CARD_DESCRIPTION_CHARS)
     _card_text(out, entity, "question", _CARD_DESCRIPTION_CHARS)
     _card_text(out, entity, "conclusion", _CARD_DESCRIPTION_CHARS)
@@ -298,6 +302,24 @@ def _entity_projection(kind: str, entity: dict, *, card: bool, document: bool = 
         # immediately. The common delivery boundary pages it.
         out["body"] = entity.get("body") or ""
     return out
+
+
+def _add_run_checks(out: dict, run: dict) -> None:
+    """What Probe flagged on the run, newest first, and the metric ranges it declared, each only when there is one. A
+    cut list or sentence says so; `view="record"` holds all the server sent."""
+    flagged = run.get("flagged")
+    flags = flagged.get("items") if isinstance(flagged, dict) else None
+    if flags:
+        out["flagged"] = [dict(flag) for flag in flags[:_CARD_FLAGS]]
+        for flag in out["flagged"]:
+            _card_text(flag, flag, "text", _CARD_DESCRIPTION_CHARS)
+        if len(flags) > _CARD_FLAGS or flagged.get("has_more"):
+            out["flagged_truncated"] = True
+    ranges = run.get("metric_expectations")
+    if isinstance(ranges, dict) and ranges:
+        out["metric_expectations"] = dict(list(ranges.items())[:_CARD_LIST_ITEMS])
+        if len(ranges) > _CARD_LIST_ITEMS:
+            out["metric_expectations_truncated"] = True
 
 
 def _record_field(entity: dict, field: Any) -> tuple[list[str | int], Any]:

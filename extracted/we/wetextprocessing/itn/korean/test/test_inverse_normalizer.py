@@ -73,6 +73,32 @@ def test_additional_semantics(normalizer, source, expected):
     assert normalizer.normalize(source) == expected
 
 
+@pytest.mark.parametrize("source,expected", [
+    ("4만 명이", "4만명이"),
+    ("12만명", "12만명"),
+    ("12억 명", "12억명"),
+    ("만 명이", "10000명이"),
+    ("사만 명이", "40000명이"),
+])
+def test_counted_magnitude(normalizer, source, expected):
+    assert normalizer.normalize(source) == expected
+    result = normalizer.normalize_with_mapping(source, include_identity=True)
+    assert result.output_text == expected
+    assert [m.input_text for m in result.mappings] == [source]
+
+
+@pytest.mark.parametrize("source,expected", [
+    ("한 시간이", "1시간이"),
+    ("두시간", "2시간"),
+    ("백 시간", "100 h"),
+    ("중요한 시간", "중요한 시간"),
+    ("한 시", "1:00"),
+])
+def test_duration_and_clock_hours(normalizer, source, expected):
+    assert normalizer.normalize(source) == expected
+    assert normalizer.normalize_with_mapping(source).output_text == expected
+
+
 @pytest.mark.parametrize("source,kind,members", [
     ("마이너스십칠", "cardinal", {"negative": "마이너스", "integer": "십칠"}),
     ("이천년유월십일", "date", {"year": "이천", "month": "유", "day": "십"}),
@@ -136,6 +162,49 @@ def test_escaping_and_multibyte_offsets(normalizer):
     parser = normalizer.token_parser()
     parser.parse(normalizer.tag(source))
     assert parser.tokens[0].members["value"] == '한글\\경로"{x}'
+
+
+@pytest.mark.parametrize("source", [
+    "원하는 대로",
+    "말한 대로",
+    "약속한 대로",
+    "말한 대로부터",
+])
+def test_preserve_daero(normalizer, source):
+    assert normalizer.normalize(source) == source
+    assert normalizer.normalize_with_mapping(source).output_text == source
+
+
+@pytest.mark.parametrize("source, expected", [
+    ("차 한 대가 있다", "차 1대가 있다"),
+    ("한 대", "1대"),
+])
+def test_dae_counter_kept(normalizer, source, expected):
+    assert normalizer.normalize(source) == expected
+
+
+@pytest.mark.parametrize("source, expected", [
+    ("학대 등의 이유로", "학대 등의 이유로"),
+    ("이 유로", "€2"),
+    ("십이유로", "€12"),
+])
+def test_reason_and_euro_amounts(normalizer, source, expected):
+    assert normalizer.normalize(source) == expected
+    assert normalizer.normalize_with_mapping(source).output_text == expected
+
+
+@pytest.mark.parametrize("source, expected", [
+    ("소방 구조 대원들이", "소방 구조 대원들이"),
+    ("구조 대원", "구조 대원"),
+    ("인명구조 대원", "인명구조 대원"),
+    ("긴급구조 대원", "긴급구조 대원"),
+    ("119구조 대원", "119구조 대원"),
+    ("구조", "9000000000000"),
+    ("구조 원", "₩9000000000000"),
+])
+def test_rescue_workers_and_trillions(normalizer, source, expected):
+    assert normalizer.normalize(source) == expected
+    assert normalizer.normalize_with_mapping(source).output_text == expected
 
 
 def test_zero_is_three_tokens(normalizer):

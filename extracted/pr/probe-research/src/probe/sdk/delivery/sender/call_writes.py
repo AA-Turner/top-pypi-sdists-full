@@ -39,7 +39,7 @@ class CallWrites:
         self._parent = parent
         #: Held across a hand-back and the block's end, which run on different threads (the backlog's, the call's):
         #: a write is taken back before the call reads `handed_back`, or refused and counted, never neither.
-        self._hand_back_lock = threading.Lock()
+        self._hand_back_lock = threading.RLock()
 
     @property
     def is_all_landed(self) -> bool:

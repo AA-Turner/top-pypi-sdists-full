@@ -408,6 +408,7 @@ class MtpUnifiedSplitKCodecLaunchArgs:
     oscar_q_t: torch.Tensor | None = None
     oscar_out_t: torch.Tensor | None = None
     reduce_nwarps: int = 1
+    page_token_mask: torch.Tensor | None = None
     alibi_t: torch.Tensor | None = None
     # The relative bias' factors and table (tkv.rel_bias.RelBias, prepared): the last
     # two arguments of a relative-bias build's entry, absent from every other build's.
@@ -454,6 +455,7 @@ class MtpUnifiedSplitKCodecLaunchArgs:
             int(ld.ring_entries),
             int(ld.norm_stride),
             int(self.reduce_nwarps),
+            self.page_token_mask,
             *(() if self.alibi_t is None else (self.alibi_t,)),
             *(
                 ()

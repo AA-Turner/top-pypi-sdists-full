@@ -11,7 +11,9 @@ import pytest
 
 from shipmill.autonomy import Hold
 from shipmill.commands.state_intake import Intake
-from shipmill.gate import CONFIG_COPY, Action, Finding, Prechecker, StateRead, gate, state_dir, watch_command
+from shipmill.domain.gate.watch_row import WatchRow as Finding
+from shipmill.gate import CONFIG_COPY, Action, Prechecker, state_dir
+from shipmill.reconcile.state_read import StateRead, watch_words
 
 from . import watch_out
 from .intake_out import intake_with
@@ -22,8 +24,8 @@ from .test_gate_catch_up import repo as repo  # the fixture, used by the tests b
 from .test_gate_fetch_once import CONFIG, Counting, first
 from .test_goal_report_sweep import WATCH_STATE
 from .test_goal_report_sweep import ws as ws  # the fixture, used by the tests below
-from .test_intake_plans import ist as ist  # the fixture, used by the tests below
 from .test_product_kinds import direction
+from .tick_cases import gate
 
 pytestmark = pytest.mark.usefixtures("tmp_checkout")  # the command reads its checkout's settings (#3489)
 
@@ -63,7 +65,7 @@ def test_2502_a_walk_tick_reads_the_config_once_and_hands_that_read_to_watch_sta
     (read,) = reads
     assert read.config == state_dir(git).absolute() / CONFIG_COPY
     assert read.config.read_text(encoding="utf-8") == TEXT
-    cmd = watch_command(REPO, git.root, read, tier=6)
+    cmd = watch_words(REPO, git.root, read, tier=6)
     assert cmd[cmd.index("--config") + 1] == str(read.config)
 
 
@@ -104,9 +106,9 @@ def test_2502_a_dry_run_walk_writes_no_config_copy(repo: Repo) -> None:
 
 def test_2502_the_config_copy_stays_out_of_the_flags_a_session_reads_by_hand() -> None:
     read = StateRead(bot_login="b[bot]", fetched="main", config=Path("/state/config.toml"))
-    assert watch_command(REPO, Path("w"), read, tier=6)[-4:] == ["--fetched", "main", "--config", "/state/config.toml"]
+    assert watch_words(REPO, Path("w"), read, tier=6)[-4:] == ["--fetched", "main", "--config", "/state/config.toml"]
     assert "--config" not in read.flags()
-    assert "--config" not in watch_command(REPO, Path("w"), StateRead(fetched="main"), tier=6)
+    assert "--config" not in watch_words(REPO, Path("w"), StateRead(fetched="main"), tier=6)
 
 
 def checkout(tmp_path: Path) -> Path:

@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import hashlib
 import os
+import queue
 import threading
 import time
 from collections.abc import Callable, Iterable, Iterator
@@ -28,7 +29,10 @@ ITEM_MAX_BYTES = 8 * 1024 * 1024
 #: File bodies (PUTs) this process sends at once, whoever sends them: under one API worker's 20 (`values.yaml`),
 #: so trials publishing in parallel never crowd out the run's other writes (harbor-turns-durable D10).
 PUTS_AT_ONCE = 8
-_upload_slots = threading.BoundedSemaphore(PUTS_AT_ONCE)
+#: One item per free slot. Not a semaphore, whose own lock a signal handler's upload would wait on.
+_upload_slots: queue.SimpleQueue[None] = queue.SimpleQueue()
+for _ in range(PUTS_AT_ONCE):
+    _upload_slots.put(None)
 
 #: How long a server without the doors is not asked again: an older server costs
 #: one extra request per 10 min; a stray 404 (proxy mid-deploy) does not stick.
@@ -38,7 +42,7 @@ MISSING_TTL_SECONDS = 600.0
 _missing: dict[str, float] = {}
 #: (Base URL, credential) whose direct links this process could not use.
 _no_direct: set[str] = set()
-_missing_lock = threading.Lock()
+_missing_lock = threading.RLock()
 #: httpx connect/DNS/TLS failures and a proxy refusing the tunnel, matched by name: the outbox never imports httpx.
 _CONNECT_FAILURES = frozenset({"ConnectError", "ConnectTimeout", "ProxyError"})
 
@@ -61,12 +65,14 @@ def hold_upload_slot() -> Iterator[None]:
     from ...delivery.transport.deadlines import _request_deadline  # at call time: it loads httpx
 
     deadline = _request_deadline.get()
-    if not _upload_slots.acquire(timeout=None if deadline is None else max(0.0, deadline - time.monotonic())):
-        raise errors.DeadlineExceeded("the deadline passed while waiting for an upload slot")
+    try:
+        _upload_slots.get(timeout=None if deadline is None else max(0.0, deadline - time.monotonic()))
+    except queue.Empty:
+        raise errors.DeadlineExceeded("the deadline passed while waiting for an upload slot") from None
     try:
         yield
     finally:
-        _upload_slots.release()
+        _upload_slots.put(None)
 
 
 def _server(client: Any) -> str | None:

@@ -13,11 +13,11 @@ import pytest
 
 from shipmill.domain.items import pool_findings, pool_record, pool_text
 from shipmill.domain.items.label import Labels
-from shipmill.domain.items.pool_findings import PoolDirection
+from shipmill.domain.items.pool_findings import CITED, PoolDirection
 from shipmill.domain.items.pool_item import Pool, PoolItem
 from shipmill.domain.items.pool_proposal import is_proposal_id, ref_of
+from shipmill.domain.items.pull_plan import plan_serves
 from shipmill.errors import ReleaseError
-from shipmill.pr_plan import _gate
 
 from .test_pool import FIXTURE, fixture_pool, pull
 
@@ -42,17 +42,26 @@ def moved(pool: Pool) -> Pool:
 
 
 def found(pool: Pool, viewer: str, direction: PoolDirection | None, slots: int | None) -> pool_findings.Findings:
-    return pool_findings.find(pool, viewer, direction, slots, _gate().plan_serves)
+    return pool_findings.find(pool, viewer, direction, slots, plan_serves)
 
 
 def as_kept(value: object) -> Any:
     return json.loads(json.dumps(value))
 
 
+def kept(name: str) -> list[dict[str, Any]]:
+    """The release's proposals, each cited line cut at `CITED` characters, the one change since (#2776)"""
+
+    def cut(line: str) -> str:
+        return line if len(line) <= CITED else f"{line[: CITED - 3]}..."
+
+    return [{**p, "evidence": {k: cut(v) if k == "cites" else v for k, v in p["evidence"].items()}} for p in KEPT[name]]
+
+
 def test_s171_36_the_seeds_and_the_digest_are_the_last_releases() -> None:
     pool, viewer = fixture_pool()
     now = found(pool, viewer, None, None)
-    assert as_kept([pool_record.serialized(p) for p in now.proposals]) == KEPT["plain"]
+    assert as_kept([pool_record.serialized(p) for p in now.proposals]) == kept("plain")
     assert as_kept(now.references) == KEPT["references"]
     assert as_kept(now.near) == KEPT["near"]
     assert as_kept(now.items) == KEPT["items"]
@@ -62,7 +71,7 @@ def test_s171_36_the_proposals_are_the_last_releases_for_the_same_pool() -> None
     pool, viewer = fixture_pool()
     for name, read, slots in (("direction", pool, None), ("moved", moved(pool), 1)):
         now = [pool_record.serialized(p) for p in found(read, viewer, DIRECTION, slots).proposals]
-        assert as_kept(now) == KEPT[name], name
+        assert as_kept(now) == kept(name), name
     assert {p["kind"] for p in KEPT["moved"]} == {"duplicate", "focus", "no-goal", "idle-goal"}
 
 
@@ -93,9 +102,7 @@ def test_s171_36_changed_a_number_past_eighteen_digits_names_no_item_and_no_goal
     with pytest.raises(ReleaseError, match="no owner/name#N"):
         pool_record.parse_ref(f"Acme/App#{longer}")
     body = f"## Plan\n\n- Serves: G-{longer}, G-{longest}, G-12\n"
-    assert pool_findings.plan_serves(pull(9, body), _gate().plan_serves) == pool_findings.Serves(
-        (f"G-{longest}", "G-12")
-    )
+    assert pool_findings.plan_serves(pull(9, body), plan_serves) == pool_findings.Serves((f"G-{longest}", "G-12"))
 
 
 def test_s171_36_changed_a_fence_is_the_grammars() -> None:

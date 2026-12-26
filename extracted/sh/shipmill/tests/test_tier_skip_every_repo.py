@@ -7,42 +7,31 @@ from typing import Any
 import pytest
 
 from shipmill import item_list
+from shipmill.domain.gate.change_check import Pull
+from shipmill.domain.gate.gate_records import End, Hand, Handed, Head, WaitedItem
+from shipmill.domain.gate.gate_session import GateSession
+from shipmill.domain.gate.walk_records import CURSOR_OVERLAP, ListedMark, Swept
+from shipmill.domain.gate.walked import Pick, due_items
 from shipmill.gate import Action, state_dir
-from shipmill.gitrepo import Git
+from shipmill.host.git import Git
 from shipmill.item_list import Blocker, Listed
 from shipmill.model import ItemRef
-from shipmill.walk import (
-    CURSOR_OVERLAP,
-    LISTED,
-    SWEEP,
-    End,
-    Hand,
-    Handed,
-    Head,
-    ListedMark,
-    Pick,
-    Pull,
-    Swept,
-    WaitedItem,
-    due_items,
-    load_listed,
-    save_listed,
-    walk,
-)
+from shipmill.store.walk_records import LISTED, SWEEP, load_listed, save_listed, save_swept
 
 from .test_gate import FakeClaude
 from .test_gate_walk import DECIDED, LATER, NEEDS_PR, NOW, PLANS, Source, cfg, changed, graphql_answer, pull, tick
 from .test_gate_walk import checkout as checkout
 from .test_state_from_labels import AFTER, BEFORE, REPO, RETRY, T0, Listed4, Pages, item, listing, mark_of, node, page
+from .tick_cases import walk
 
 KEYS = [{}, {"state_labels": False}, {"state_labels": True}]
 KEY_IDS = ["unset", "false", "true"]
-ERRORED = Hand("s", T0, ended=End.ERROR, errors=1, until=AFTER)
+ERRORED = Hand(GateSession("s"), T0, ended=End.ERROR, errors=1, until=AFTER)
 
 
 def idle_on(number: int) -> Hand:
     """An idle hand waiting on #number of the repo"""
-    return Hand("s", T0, idle=True, waits=ItemRef(REPO, number))
+    return Hand(GateSession("s"), T0, idle=True, waits=ItemRef(REPO, number))
 
 
 def first_tick(git: Git, source: Listed4, keys: dict[str, Any]) -> None:
@@ -57,7 +46,7 @@ def test_s131_1_whatever_state_labels_says_a_walk_with_no_item_due_skips_tiers_4
     source = Listed4({}, listed=listing(item(7, "holder:agent")))
     first_tick(checkout, source, keys)
     (state_dir(checkout) / "gate.json").unlink(missing_ok=True)
-    Swept(NOW, (PLANS,), None).save(state_dir(checkout) / SWEEP)  # a tier 7 row the sweep left
+    save_swept(state_dir(checkout) / SWEEP, Swept(NOW, (PLANS,), None))  # a tier 7 row the sweep left
     source.tiers = {4: [DECIDED], 6: [NEEDS_PR]}
     source.reads.clear()
     source.signature = "moved"  # a change, and no item written on since listed.json's at
@@ -84,9 +73,19 @@ def test_s131_1_a_source_that_cant_list_reads_both_tiers_and_no_list(checkout: G
         ("updated at at", {}, [item(7, updated=T0)], {}),
         ("updated after at", {}, [item(7, updated=AFTER)], {}),
         ("a blocker closed since", {}, [item(7, blockers=(Blocker(REPO, 2, True, T0),))], {}),
-        ("past retry, not idle", {}, [item(7)], {"ISSUES NEEDS_PR #7": Hand("s", NOW - RETRY - dt.timedelta(1))}),
+        (
+            "past retry, not idle",
+            {},
+            [item(7)],
+            {"ISSUES NEEDS_PR #7": Hand(GateSession("s"), NOW - RETRY - dt.timedelta(1))},
+        ),
         ("an error end past its hold", {}, [item(7)], {"VETOED #7": ERRORED}),
-        ("idle and due", {}, [item(7)], {"ISSUES NEEDS_PR #7": Hand("s", NOW - dt.timedelta(days=4), idle=True)}),
+        (
+            "idle and due",
+            {},
+            [item(7)],
+            {"ISSUES NEEDS_PR #7": Hand(GateSession("s"), NOW - dt.timedelta(days=4), idle=True)},
+        ),
         ("idle on an unread item", {}, [item(7)], {"ISSUES DECIDED #7": idle_on(99)}),
         ("idle on an updated item", {}, [item(7)], {"ISSUES DECIDED #7": idle_on(98)}),
     ],
@@ -122,7 +121,7 @@ def test_s131_2_an_item_closed_since_and_a_hand_by_fingerprint_past_retry_are_du
         printed,
         printed.changes(None),
         Swept(NOW, (), None),
-        Handed({"f" * 16: Hand("s", NOW - RETRY * 2)}),
+        Handed({"f" * 16: Hand(GateSession("s"), NOW - RETRY * 2)}),
         NOW,
         RETRY,
         True,
@@ -156,7 +155,7 @@ def test_s131_2_the_idle_test_reads_the_raw_updated_at(is_pull: bool) -> None:
     entry keeps it idle"""
     handed_at = NOW - RETRY - dt.timedelta(hours=1)  # past retry, so only its being idle keeps it
     head = Head("a" * 40, "SUCCESS")
-    hand = Hand("s", handed_at, idle=True, head=head if is_pull else None)
+    hand = Hand(GateSession("s"), handed_at, idle=True, head=head if is_pull else None)
     relabelled = handed_at + dt.timedelta(hours=2)
     source = Listed4({6: [NEEDS_PR]}, listed=listing(item(7, updated=relabelled, pull=is_pull)))
     if is_pull:

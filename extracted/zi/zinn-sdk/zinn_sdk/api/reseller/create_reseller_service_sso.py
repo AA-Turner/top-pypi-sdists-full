@@ -9,14 +9,17 @@ from ... import errors
 from ...client import AuthenticatedClient, Client
 from ...models.error import Error
 from ...models.reseller_service_sso import ResellerServiceSso
+from ...models.reseller_service_sso_request import ResellerServiceSsoRequest
 from ...types import UNSET, Response, Unset
 
 
 def _get_kwargs(
     site_id: UUID,
     *,
+    body: ResellerServiceSsoRequest | Unset = UNSET,
     org_id: UUID | Unset = UNSET,
 ) -> dict[str, Any]:
+    headers: dict[str, Any] = {}
 
     params: dict[str, Any] = {}
 
@@ -35,6 +38,12 @@ def _get_kwargs(
         "params": params,
     }
 
+    if not isinstance(body, Unset):
+        _kwargs["json"] = body.to_dict()
+
+    headers["Content-Type"] = "application/json"
+
+    _kwargs["headers"] = headers
     return _kwargs
 
 
@@ -65,6 +74,11 @@ def _parse_response(
         response_409 = Error.from_dict(response.json())
 
         return response_409
+
+    if response.status_code == 422:
+        response_422 = Error.from_dict(response.json())
+
+        return response_422
 
     if response.status_code == 429:
         response_429 = Error.from_dict(response.json())
@@ -97,6 +111,7 @@ def sync_detailed(
     site_id: UUID,
     *,
     client: AuthenticatedClient | Client,
+    body: ResellerServiceSsoRequest | Unset = UNSET,
     org_id: UUID | Unset = UNSET,
 ) -> Response[Error | ResellerServiceSso]:
     """A one-time sign-in link into the panel for this client.
@@ -110,11 +125,19 @@ def sync_detailed(
     The session it opens is confined to that one client organization and is audit-logged against you,
     not against them.
 
+    **Just-in-time sign-in.** When the client organization has nobody in it yet (a client your billing
+    module created), send the billing client's own email in `client_email`: the first sign-on creates
+    that one person as the owner of that client organization only, signs them in and sends no email;
+    every later sign-on reuses them. An address that already belongs to another account is never linked
+    (409). Without `client_email` such a client is a 409 as before.
+
     Args:
         site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        body (ResellerServiceSsoRequest | Unset): The billing client's own details. Used only when
+            the client organization has nobody in it yet; ignored otherwise.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -126,6 +149,7 @@ def sync_detailed(
 
     kwargs = _get_kwargs(
         site_id=site_id,
+        body=body,
         org_id=org_id,
     )
 
@@ -140,6 +164,7 @@ def sync(
     site_id: UUID,
     *,
     client: AuthenticatedClient | Client,
+    body: ResellerServiceSsoRequest | Unset = UNSET,
     org_id: UUID | Unset = UNSET,
 ) -> Error | ResellerServiceSso | None:
     """A one-time sign-in link into the panel for this client.
@@ -153,11 +178,19 @@ def sync(
     The session it opens is confined to that one client organization and is audit-logged against you,
     not against them.
 
+    **Just-in-time sign-in.** When the client organization has nobody in it yet (a client your billing
+    module created), send the billing client's own email in `client_email`: the first sign-on creates
+    that one person as the owner of that client organization only, signs them in and sends no email;
+    every later sign-on reuses them. An address that already belongs to another account is never linked
+    (409). Without `client_email` such a client is a 409 as before.
+
     Args:
         site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        body (ResellerServiceSsoRequest | Unset): The billing client's own details. Used only when
+            the client organization has nobody in it yet; ignored otherwise.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -170,6 +203,7 @@ def sync(
     return sync_detailed(
         site_id=site_id,
         client=client,
+        body=body,
         org_id=org_id,
     ).parsed
 
@@ -178,6 +212,7 @@ async def asyncio_detailed(
     site_id: UUID,
     *,
     client: AuthenticatedClient | Client,
+    body: ResellerServiceSsoRequest | Unset = UNSET,
     org_id: UUID | Unset = UNSET,
 ) -> Response[Error | ResellerServiceSso]:
     """A one-time sign-in link into the panel for this client.
@@ -191,11 +226,19 @@ async def asyncio_detailed(
     The session it opens is confined to that one client organization and is audit-logged against you,
     not against them.
 
+    **Just-in-time sign-in.** When the client organization has nobody in it yet (a client your billing
+    module created), send the billing client's own email in `client_email`: the first sign-on creates
+    that one person as the owner of that client organization only, signs them in and sends no email;
+    every later sign-on reuses them. An address that already belongs to another account is never linked
+    (409). Without `client_email` such a client is a 409 as before.
+
     Args:
         site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        body (ResellerServiceSsoRequest | Unset): The billing client's own details. Used only when
+            the client organization has nobody in it yet; ignored otherwise.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -207,6 +250,7 @@ async def asyncio_detailed(
 
     kwargs = _get_kwargs(
         site_id=site_id,
+        body=body,
         org_id=org_id,
     )
 
@@ -219,6 +263,7 @@ async def asyncio(
     site_id: UUID,
     *,
     client: AuthenticatedClient | Client,
+    body: ResellerServiceSsoRequest | Unset = UNSET,
     org_id: UUID | Unset = UNSET,
 ) -> Error | ResellerServiceSso | None:
     """A one-time sign-in link into the panel for this client.
@@ -232,11 +277,19 @@ async def asyncio(
     The session it opens is confined to that one client organization and is audit-logged against you,
     not against them.
 
+    **Just-in-time sign-in.** When the client organization has nobody in it yet (a client your billing
+    module created), send the billing client's own email in `client_email`: the first sign-on creates
+    that one person as the owner of that client organization only, signs them in and sends no email;
+    every later sign-on reuses them. An address that already belongs to another account is never linked
+    (409). Without `client_email` such a client is a 409 as before.
+
     Args:
         site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        body (ResellerServiceSsoRequest | Unset): The billing client's own details. Used only when
+            the client organization has nobody in it yet; ignored otherwise.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -250,6 +303,7 @@ async def asyncio(
         await asyncio_detailed(
             site_id=site_id,
             client=client,
+            body=body,
             org_id=org_id,
         )
     ).parsed

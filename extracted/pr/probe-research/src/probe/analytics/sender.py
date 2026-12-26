@@ -153,14 +153,15 @@ def _add_envelope(entries: list[dict], ident: dict, *, is_test_team: bool | None
     """`os`, `arch` (C20), `internal` (D13, C9: a rig, CI runner or a Probe or smoke account) and, for a sign-in to
     one of Probe's own test teams, `test_team` (alerting audit D1) on every entry. `is_test_team`: the verdict
     pinned with the identity (`pin_identity`), else the current sign-in's."""
-    is_internal = envelope.is_internal_env() or envelope.is_internal_email(ident.get("email"))
+    is_internal = (envelope.is_internal_env() or envelope.is_internal_email(ident.get("email"))
+                   or ident.get(envelope.INTERNAL_KEY) is True)
     if is_test_team is None:
         is_test_team = envelope.is_test_team_login()
     for entry in entries:
         props = entry["properties"]
         props.setdefault("os", envelope.get_os_name())
         props.setdefault("arch", envelope.get_arch())
-        props["internal"] = is_internal
+        props[envelope.INTERNAL_KEY] = is_internal
         props.pop(envelope.TEST_TEAM_KEY, None)
         if is_test_team:
             props[envelope.TEST_TEAM_KEY] = True

@@ -73,6 +73,12 @@ from .smart_home_state import (
 _LOGGER = logging.getLogger(__name__)
 _ENDPOINT_STATE_BATCH_SIZE = 20
 _ENDPOINT_STATE_TIMEOUT = 8.0
+_EMPTY_ROUTINES_QUERY = """query {
+  automations(input: {filter: {types: [ROUTINE]}, limit: 20, includeSourceCode: true}) {
+    items { __typename }
+    nextToken
+  }
+}"""
 
 
 @dataclass(frozen=True)
@@ -448,6 +454,56 @@ class AlexaAPI:
         )
 
     @staticmethod
+    async def _static_retry_delay(
+        response: ClientResponse, login: AlexaLogin, method: str, url: URL
+    ) -> float | None:
+        """Log HTTP errors and calculate the delay if a throttle retry is needed."""
+        if response.status < 400:
+            return None
+        try:
+            body = await response.text()
+        except Exception:
+            body = "<unable to read body>"
+
+        _LOGGER.debug(
+            "HTTP static %s %s returned %s:%s; content_type=%s, body: %s",
+            hide_email(login.email),
+            response.request_info.url,
+            response.status,
+            response.reason,
+            response.content_type,
+            hide_serial(body),
+        )
+
+        if (
+            response.status in (400, 429)
+            and isinstance(body, str)
+            and any(
+                marker in body
+                for marker in (
+                    "Rate exceeded",
+                    "ThrottlingException",
+                    "Too many requests",
+                )
+            )
+            and not getattr(login, "_rate_retry_inflight", False)
+        ):
+            # Choose a delay similar to alexa-remote.js.
+            delay = random.uniform(10.0, 13.0)
+            if "Too many requests" in body:
+                delay += 20.0 + random.uniform(0.0, 30.0)
+            _LOGGER.debug(
+                "%s: Throttled (%s); retrying static %s %s once in %.1fs",
+                hide_email(login.email),
+                body,
+                method,
+                url,
+                delay,
+            )
+            return delay
+        return None
+
+    @staticmethod
     @backoff.on_exception(
         _min_expo_wait(random.uniform(0.8, 1.8)),
         (AlexapyTooManyRequestsError, AlexapyConnectionError, ClientConnectionError),
@@ -461,7 +517,7 @@ class AlexaAPI:
         method: str,
         login: AlexaLogin,
         uri: str,
-        data: dict[str, str | dict] | None = None,
+        data: dict[str, Any] | Callable[[], dict[str, Any] | None] | None = None,
         additional_headers: dict[str, str] | None = None,
         query: dict[str, str | int] | None = None,
         sub_domain: str = "alexa",
@@ -511,15 +567,25 @@ class AlexaAPI:
             if sub_domain == "alexa" or use_discovered_api_base
             else RequestProfile.AUXILIARY_API
         )
-        response = await send_request(
-            session,
-            method,
-            url,
-            login,
-            profile,
-            data=data,
-            overrides=additional_headers,
-        )
+
+        async def send() -> ClientResponse | None:
+            # Rebuild time-sensitive payloads on every attempt.
+            body = data() if callable(data) else data
+            if callable(data) and body is None:
+                return None
+            return await send_request(
+                login.session,
+                method,
+                url,
+                login,
+                profile,
+                data=body,
+                overrides=additional_headers,
+            )
+
+        response = await send()
+        if response is None:
+            return None
         _LOGGER.debug(
             "%s: static %s %s returned %s:%s:%s",
             hide_email(login.email),
@@ -536,15 +602,9 @@ class AlexaAPI:
             additional_headers = await AlexaAPI._refresh_csrf_overrides(
                 login, url, additional_headers
             )
-            response = await send_request(
-                login.session,
-                method,
-                url,
-                login,
-                profile,
-                data=data,
-                overrides=additional_headers,
-            )
+            response = await send()
+            if response is None:
+                return None
             _LOGGER.debug(
                 "Retried after login: %s: static %s: %s returned %s:%s:%s",
                 hide_email(login.email),
@@ -572,73 +632,28 @@ class AlexaAPI:
             login.status["login_successful"] = False
             raise AlexapyLoginError("Alexa API redirected to Amazon sign-in")
 
-        # ★★★ Error body logger + basic throttling retry ★★★
-        if response.status >= 400:
+        delay = await AlexaAPI._static_retry_delay(response, login, method, url)
+        if delay is not None:
+            # Prevent concurrent mass retries on the same login.
+            login._rate_retry_inflight = True
             try:
-                body = await response.text()
-            except Exception:
-                body = "<unable to read body>"
-
-            _LOGGER.debug(
-                "HTTP static %s %s returned %s:%s; content_type=%s, body: %s",
-                hide_email(login.email),
-                response.request_info.url,
-                response.status,
-                response.reason,
-                response.content_type,
-                hide_serial(body),
-            )
-
-            # Simple, alexa-remote-style throttle handling
-            if (
-                response.status in (400, 429)
-                and isinstance(body, str)
-                and any(
-                    marker in body
-                    for marker in (
-                        "Rate exceeded",
-                        "ThrottlingException",
-                        "Too many requests",
-                    )
-                )
-                and not getattr(login, "_rate_retry_inflight", False)
-            ):
-                # Choose a delay similar to alexa-remote.js
-                delay = random.uniform(10.0, 13.0)
-                if "Too many requests" in body:
-                    delay += 20.0 + random.uniform(0.0, 30.0)
-
-                _LOGGER.debug(
-                    "%s: Throttled (%s); retrying static %s %s once in %.1fs",
-                    hide_email(login.email),
-                    body,
+                await asyncio.sleep(delay)
+                return await AlexaAPI._static_request(
                     method,
-                    url,
-                    delay,
+                    login,
+                    uri,
+                    data=data,
+                    additional_headers=additional_headers,
+                    query=query,
+                    sub_domain=sub_domain,
+                    with_status=with_status,
+                    use_discovered_api_base=use_discovered_api_base,
                 )
+            finally:
+                login._rate_retry_inflight = False
 
-                # Prevent concurrent mass retries on the same login
-                login._rate_retry_inflight = True
-                try:
-                    await asyncio.sleep(delay)
-                    return await AlexaAPI._static_request(
-                        method,
-                        login,
-                        uri,
-                        data=data,
-                        additional_headers=additional_headers,
-                        query=query,
-                        sub_domain=sub_domain,
-                        with_status=with_status,
-                        use_discovered_api_base=use_discovered_api_base,
-                    )
-                finally:
-                    login._rate_retry_inflight = False
-
-        if with_status:
-            if response.status == 401:
-                # A 401 that survives the retry is a login failure, not a status.
-                return await AlexaAPI._process_response(response, login)
+        # A 401 that survives the retry is a login failure, not a status.
+        if with_status and response.status != 401:
             if login.stats:
                 login.stats["api_calls"] += 1
             return response.status, response
@@ -2498,15 +2513,65 @@ class AlexaAPI:
 
     @staticmethod
     @_catch_all_exceptions
-    async def get_automations(
+    async def get_automations(  # noqa: PLR0911
         login: AlexaLogin, items: int = 1000
     ) -> list[dict[str, Any]] | None:
-        """Identify all Alexa automations."""
+        """Identify automations, independently confirming empty amazon.de reads.
+
+        An empty successful REST body alone does not establish that no routines
+        exist. Only an explicit, complete empty GraphQL result confirms absence.
+        Other regions and nonempty REST responses never use this fallback.
+        Authentication/transport failures and caller cancellation still propagate.
+        """
         response = await AlexaAPI._static_request(
             "get", login, "/api/behaviors/v2/automations", query={"limit": items}
         )
-        response_json, *_ = await get_json_value(response, None, list)
-        return response_json
+        if response is None or response.status != 200:
+            response_json, *_ = await get_json_value(response, None, list)
+            return response_json
+        try:
+            body = await response.text()
+            if body.strip():
+                routines = json.loads(body)
+                return routines if isinstance(routines, list) else None
+        except ValueError:
+            # UnicodeDecodeError is a ValueError, as is malformed JSON.
+            return None
+
+        if login.url != "amazon.de":
+            return None
+        confirmation = await AlexaAPI._static_request(
+            "post",
+            login,
+            "/nexus/v1/graphql",
+            data={"query": _EMPTY_ROUTINES_QUERY},
+            additional_headers={
+                "Accept": "application/json",
+                "Accept-Language": "de-DE",
+            },
+        )
+        if confirmation is None or confirmation.status != 200:
+            return None
+        try:
+            payload = json.loads(await confirmation.text())
+        except ValueError:
+            return None
+        if not isinstance(payload, dict):
+            return None
+        errors = payload.get("errors", [])
+        if not isinstance(errors, list) or errors:
+            return None
+        data = payload.get("data")
+        result = data.get("automations") if isinstance(data, dict) else None
+        if not isinstance(result, dict):
+            return None
+        if (
+            result.get("items") == []
+            and "nextToken" in result
+            and result["nextToken"] is None
+        ):
+            return []
+        return None
 
     @staticmethod
     def _is_usable_history_activity(activity: dict[str, Any]) -> bool:
@@ -2517,7 +2582,12 @@ class AlexaAPI:
             isinstance(serial, str)
             and bool(serial.strip())
             and activity.get("utteranceType")
-            not in ("DEVICE_ARBITRATION", "ASR_TIMEOUT", "WAKE_WORD_ONLY")
+            not in (
+                "DEVICE_ARBITRATION",
+                "ASR_TIMEOUT",
+                "WAKE_WORD_ONLY",
+                "ROUTINES_3P",
+            )
             and isinstance(summary, str)
             and any(char.isalnum() for char in summary)
         )
@@ -4096,14 +4166,16 @@ class AlexaAPI:
         return result is not None
 
     @staticmethod
-    def _should_skip_notifications(email: str, now: float) -> bool:
+    def _should_skip_notifications(
+        email: str, now: float, *, skip_cooldown: bool = False
+    ) -> bool:
         """Return True if we should skip notifications due to cooldown."""
         if not hasattr(AlexaAPI, "_notif_last_call"):
             AlexaAPI._notif_last_call = {}
 
         last = AlexaAPI._notif_last_call.get(email, 0.0)
         cooldown = 10
-        if now - last < cooldown:
+        if not skip_cooldown and now - last < cooldown:
             _LOGGER.debug(
                 "%s: Skipping alexapy get_notifications; last %.1fs ago (cooldown %ss)",
                 hide_email(email),
@@ -4117,12 +4189,17 @@ class AlexaAPI:
 
     @staticmethod
     @_catch_all_exceptions
-    async def get_notifications(login: AlexaLogin) -> list[dict[str, Any]] | None:
-        """Get Alexa notifications using discovered API base."""
+    async def get_notifications(
+        login: AlexaLogin, *, skip_cooldown: bool = False
+    ) -> list[dict[str, Any]] | None:
+        """Get Alexa notifications using discovered API base.
+
+        Set skip_cooldown for an immediate refresh, such as after timer controls.
+        """
         email = login.email
         now = time.time()
 
-        if AlexaAPI._should_skip_notifications(email, now):
+        if AlexaAPI._should_skip_notifications(email, now, skip_cooldown=skip_cooldown):
             return None
 
         session = login.session
@@ -4824,6 +4901,42 @@ class AlexaAPI:
         )
 
     @staticmethod
+    def _push_payload(
+        message: dict[str, Any], *required: str
+    ) -> dict[str, Any] | None:
+        """Decode the payload of an Alexa push command."""
+        payload = message.get("payload")
+        if isinstance(payload, str):
+            try:
+                payload = json.loads(payload)
+            except JSONDecodeError:
+                return None
+        if not isinstance(payload, dict):
+            return None
+        if not all(isinstance(payload.get(k), str) and payload[k] for k in required):
+            return None
+        return {**payload, "command": message["command"]}
+
+    @staticmethod
+    def parse_notification_changes(message: dict[str, Any]) -> list[dict[str, Any]]:
+        """Decode notification changes in an HTTP/2 directive or one command."""
+        if not isinstance(message, dict):
+            return []
+        resources = (
+            (message,)
+            if "command" in message
+            else AlexaAPI._http2_push_resources(message)
+        )
+        events = []
+        for resource in resources:
+            if resource.get("command") != "PUSH_NOTIFICATION_CHANGE":
+                continue
+            event = AlexaAPI._push_payload(resource, "notificationId", "eventType")
+            if event is not None:
+                events.append(event)
+        return events
+
+    @staticmethod
     def parse_list_change(message: dict[str, Any]) -> dict[str, Any] | None:
         """Extract a list invalidation event from an Alexa push message.
 
@@ -4835,20 +4948,10 @@ class AlexaAPI:
         command = message.get("command")
         if command not in ("PUSH_LIST_CHANGE", "PUSH_LIST_ITEM_CHANGE"):
             return None
-        payload = message.get("payload")
-        if isinstance(payload, str):
-            try:
-                payload = json.loads(payload)
-            except JSONDecodeError:
-                return None
-        if not isinstance(payload, dict):
-            return None
         required = ["listId", "eventName"]
         if command == "PUSH_LIST_ITEM_CHANGE":
             required.append("listItemId")
-        if not all(isinstance(payload.get(k), str) and payload[k] for k in required):
-            return None
-        return {**payload, "command": command}
+        return AlexaAPI._push_payload(message, *required)
 
     @staticmethod
     def parse_list_changes(message: dict[str, Any]) -> list[dict[str, Any]]:
@@ -5046,6 +5149,76 @@ class AlexaAPI:
             "put", login, f"/{notification_index}/nextOccurrence/cancel"
         )
         return response is not None and 200 <= response.status < 300
+
+    @staticmethod
+    async def get_timers(
+        login: AlexaLogin, serial: str | None = None
+    ) -> list[dict[str, Any]] | None:
+        """List active and paused Echo timers, optionally for one device."""
+        notifications = await AlexaAPI.get_notifications(login, skip_cooldown=True)
+        if notifications is None:
+            return None
+        return [
+            item
+            for item in notifications
+            if item.get("type") == "Timer"
+            and item.get("status") in ("ON", "PAUSED")
+            and (serial is None or item.get("deviceSerialNumber") == serial)
+        ]
+
+    @staticmethod
+    async def _update_timer(
+        login: AlexaLogin, timer: dict[str, Any], status: str
+    ) -> bool:
+        """Update an Echo timer."""
+        if timer.get("type") != "Timer" or not timer.get("id"):
+            return False
+
+        def payload() -> dict[str, Any] | None:
+            now = int(time.time() * 1000)
+            if status == "PAUSED":
+                remaining = timer["triggerTime"] - now
+                if remaining <= 0:
+                    return None
+                return {**timer, "status": status, "remainingTime": remaining}
+            return {
+                **timer,
+                "status": status,
+                "triggerTime": now + timer["remainingTime"],
+            }
+
+        timer_id = urllib.parse.quote(timer["id"], safe="")
+        response = await AlexaAPI._static_request(
+            "put",
+            login,
+            f"/api/notifications/{timer_id}",
+            data=payload,
+            use_discovered_api_base=True,
+        )
+        return response is not None and 200 <= response.status < 300
+
+    @staticmethod
+    @_catch_all_exceptions
+    async def pause_timer(login: AlexaLogin, timer: dict[str, Any]) -> bool:
+        """Pause a running Echo timer using its latest notification record."""
+        if timer.get("status") != "ON" or not timer.get("triggerTime"):
+            return False
+        return await AlexaAPI._update_timer(login, timer, "PAUSED")
+
+    @staticmethod
+    @_catch_all_exceptions
+    async def resume_timer(login: AlexaLogin, timer: dict[str, Any]) -> bool:
+        """Resume a paused Echo timer using its latest notification record."""
+        if timer.get("status") != "PAUSED" or not timer.get("remainingTime"):
+            return False
+        return await AlexaAPI._update_timer(login, timer, "ON")
+
+    @staticmethod
+    async def cancel_timer(login: AlexaLogin, timer: dict[str, Any]) -> bool:
+        """Cancel an Echo timer using its latest notification record."""
+        if timer.get("type") != "Timer" or not timer.get("id"):
+            return False
+        return await AlexaAPI.delete_notification(login, timer)
 
     @staticmethod
     @_catch_all_exceptions

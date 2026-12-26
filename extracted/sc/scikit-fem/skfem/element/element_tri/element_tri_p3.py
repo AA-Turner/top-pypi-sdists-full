@@ -2,6 +2,7 @@ import numpy as np
 
 from ..element_h1 import ElementH1
 from ...refdom import RefTri
+from ..element_transforms import edge_values
 
 
 class ElementTriP3(ElementH1):
@@ -28,6 +29,12 @@ class ElementTriP3(ElementH1):
     )
 
     refdom = RefTri
+
+    _transform_params = ()
+
+    def _entity_dof_matrix(self, kind, vertices, basis):
+        # the values at the equispaced points along the facet
+        return edge_values(self, vertices, basis, self.facet_dofs)
 
     def lbasis(self, X, i):
         x, y = X

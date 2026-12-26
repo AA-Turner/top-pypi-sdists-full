@@ -8,9 +8,11 @@ from pathlib import Path
 
 import pytest
 
-from shipmill import findings, gate, walk
+from shipmill import gate
+from shipmill.domain.gate.change_check import Changes
 from shipmill.domain.gate.watch_row import WatchRow
-from shipmill.walk import Changes
+from shipmill.reconcile.state_read import StateRead
+from shipmill.store.walk_records import record_of, row_of
 
 from . import watch_out as watch
 from .fixtures.watch_rows import write as fixture
@@ -69,10 +71,10 @@ def test_s169_28_the_gate_walks_the_rows_the_watch_made(tmp_path: Path) -> None:
     def reader(words: list[str], env: Mapping[str, str] | None, known: Mapping[str, object]) -> watch.GateRead:
         return watch.GateRead(made, "")
 
-    source = gate.WatchState("o/r", tmp_path, gate.StateRead(), tmp_path / "state", NOW, reader=reader)
+    source = gate.watch_state("o/r", tmp_path, StateRead(), tmp_path / "state", NOW, reader=reader)
     for rows in (source.tier(3, Changes("sig", known={})), source.sweep(Changes("sig"))):
         assert [id(r) for r in rows] == [id(r) for r in made]
-    assert {type(r) for r in made} == {WatchRow} and findings.Finding is WatchRow
+    assert {type(r) for r in made} == {WatchRow}
 
 
 @pytest.mark.parametrize(
@@ -86,8 +88,8 @@ def test_s169_28_the_gate_walks_the_rows_the_watch_made(tmp_path: Path) -> None:
 def test_s169_28_a_sweep_row_another_release_kept_stays_as_it_wrote_it(kept: dict[str, object]) -> None:
     """gate.json's rows are read with their own agent and held to no rule of this release, and are
     written back with the same five keys, which is all another release takes"""
-    row = walk.row_of(kept)
-    assert row.agent is kept["agent"] and walk.record_of(row) == kept
+    row = row_of(kept)
+    assert row.agent is kept["agent"] and record_of(row) == kept
 
 
 def test_s169_28_two_reads_of_one_row_are_equal_whether_or_not_the_chain_walk_ran() -> None:

@@ -4,18 +4,21 @@ gone (S-089-1), and handed.json recording it on each hand as `ended` (S-089-2)""
 import datetime as dt
 import json
 import os
-import uuid
 from pathlib import Path
 from types import ModuleType
 
 import pytest
 
 from shipmill.agents import Mode
+from shipmill.domain.gate.gate_records import End, Hand, Handed, Head
+from shipmill.domain.gate.gate_session import GateSession
+from shipmill.domain.gate.item_identity import item_key
+from shipmill.domain.gate.watch_row import WatchRow as Finding
 from shipmill.errors import ReleaseError
-from shipmill.findings import Finding
-from shipmill.gate import RECORD, Action, Launch, Process, save_launch, session_end, session_log, state_dir
-from shipmill.gitrepo import Git
-from shipmill.walk import HANDED, End, Hand, Handed, Head, item_key
+from shipmill.gate import RECORD, Action, Launch, Process, save_launch, state_dir
+from shipmill.host.git import Git
+from shipmill.store.gate_records import HANDED, load_handed, save_handed
+from shipmill.store.session_log import SessionLog
 
 from .test_gate import FakeClaude, checkout
 from .test_gate_headless import PID, STARTED
@@ -39,7 +42,7 @@ REFUSED = {"type": "result", "subtype": "success", "is_error": True, "api_error_
 def logged(state: Path, *lines: object, session: str = SESSION, seconds: int = 5) -> Path:
     """A session's log of these lines, an event as its JSON and a str as written, last written
     seconds after NOW"""
-    log = session_log(state, session)
+    log = SessionLog.of(state, session).path
     log.parent.mkdir(parents=True, exist_ok=True)
     text = "".join((line if isinstance(line, str) else json.dumps(line)) + "\n" for line in lines)
     log.write_text(text, encoding="utf-8")
@@ -54,97 +57,6 @@ def launch(stopped: dt.datetime | None = None) -> Launch:
 # -- S-089-1: the end, from the log
 
 
-@pytest.mark.parametrize("seconds", [5, 3600])
-def test_s089_1_a_last_result_without_error_ends_ok(tmp_path: Path, seconds: int) -> None:
-    logged(tmp_path, INIT, SAID, FAILED, ALLOWED, OK, seconds=seconds)
-    assert session_end(tmp_path, launch(), SESSION) is End.OK
-
-
-@pytest.mark.parametrize(
-    "lines",
-    [
-        (INIT, SAID, LIMITED),  # api_error_status 429, its result success with is_error true
-        (INIT, REJECTED, SAID, OK),  # a rejected rate_limit_event, whatever the result says
-        (INIT, {**SAID, "api_error_status": 429}, OK),  # on any event
-        (INIT, REJECTED, REFUSED),  # a limit is read before auth
-    ],
-)
-@pytest.mark.parametrize("seconds", [5, 3600])
-def test_s089_1_a_429_or_a_rejected_rate_limit_ends_limit_however_long_it_ran(
-    tmp_path: Path, lines: tuple[object, ...], seconds: int
-) -> None:
-    logged(tmp_path, *lines, seconds=seconds)
-    assert session_end(tmp_path, launch(), SESSION) is End.LIMIT
-
-
-@pytest.mark.parametrize(
-    "lines",
-    [
-        (INIT, REFUSED),  # api_error_status 401
-        (INIT, "Failed to authenticate. API Error: 401", FAILED),  # Claude Code's stderr (#822)
-        (INIT, {"type": "result", "subtype": "success", "is_error": True, "result": "Invalid API key"}),
-        (INIT, "Invalid API key · Please run /login", OK),  # auth is read before ok
-    ],
-)
-def test_s089_1_a_401_or_an_auth_failure_line_ends_auth(tmp_path: Path, lines: tuple[object, ...]) -> None:
-    logged(tmp_path, *lines)
-    assert session_end(tmp_path, launch(), SESSION) is End.AUTH
-
-
-def test_s089_1_an_auth_failure_a_tool_or_the_assistant_quotes_is_no_auth(tmp_path: Path) -> None:
-    quoted = {"type": "assistant", "message": {"content": [{"type": "text", "text": "it said Invalid API key"}]}}
-    logged(tmp_path, INIT, quoted, OK)
-    assert session_end(tmp_path, launch(), SESSION) is End.OK
-
-
-@pytest.mark.parametrize(
-    "lines",
-    [
-        (INIT, SAID, FAILED),  # a result with is_error true
-        (INIT, OK, SAID, FAILED),  # the last result counts
-        (INIT, SAID),  # no result at all
-        (),  # an empty log
-        ("some text claude -p printed before spec 048",),  # a log not stream-json
-        (INIT, SAID, '{"type": "result", "subtype": "succ'),  # a result cut off mid-write
-    ],
-)
-@pytest.mark.parametrize("seconds", [5, 600])
-def test_s089_1_any_other_session_ends_error_one_without_a_result_past_60_s_included(
-    tmp_path: Path, lines: tuple[object, ...], seconds: int
-) -> None:
-    logged(tmp_path, *lines, seconds=seconds)
-    assert session_end(tmp_path, launch(), SESSION) is End.ERROR
-
-
-def test_s089_1_a_session_without_a_log_or_one_a_stalled_tick_stopped_ends_error(tmp_path: Path) -> None:
-    assert session_end(tmp_path, launch(), SESSION) is End.ERROR
-    logged(tmp_path, INIT, OK, seconds=900)
-    assert session_end(tmp_path, launch(stopped=NOW + dt.timedelta(minutes=10)), SESSION) is End.ERROR
-    # only the last launch's stop counts: another session's log is read as it is
-    assert session_end(tmp_path, launch(stopped=NOW), str(uuid.UUID(int=1))) is End.ERROR
-    other = Launch("f", str(uuid.UUID(int=1)), NOW, Process(PID, STARTED), None, None, NOW)
-    assert session_end(tmp_path, other, SESSION) is End.OK
-
-
-@pytest.mark.parametrize(
-    "event",
-    [
-        {"type": "result", "subtype": "success", "result": "Done"},  # no is_error
-        {"type": "result", "subtype": "success", "is_error": "false"},
-        {"type": "result", "subtype": "success", "is_error": None},
-        {"type": "result", "is_error": True, "api_error_status": "429"},
-        {"type": "assistant", "api_error_status": True},
-        {"type": "rate_limit_event", "rate_limit_info": "rejected"},
-        {"type": "rate_limit_event", "rate_limit_info": {"resetsAt": 1764000000}},
-    ],
-)
-def test_s089_1_a_malformed_log_fails_fast_instead_of_guessing_an_end(tmp_path: Path, event: object) -> None:
-    log = logged(tmp_path, INIT, event)
-    with pytest.raises(ReleaseError, match="malformed") as raised:
-        session_end(tmp_path, launch(), SESSION)
-    assert raised.value.fix == f"tail -n 20 {log}"
-
-
 # -- S-089-2: handed.json records the end
 
 
@@ -152,26 +64,29 @@ def test_s089_2_a_hand_records_its_end_and_one_without_it_loads_as_written_befor
     path = tmp_path / HANDED
     before = {"session": "s0", "at": NOW.isoformat()}
     path.write_text(json.dumps({item_key(INCIDENT): before}), encoding="utf-8")
-    assert Handed.load(path) == Handed({item_key(INCIDENT): Hand("s0", NOW)})
-    hands = {item_key(INCIDENT): Hand("s0", NOW, ended=End.LIMIT), "PRS_OPEN #3": Hand("s1", NOW, idle=True)}
-    Handed(hands).save(path)
+    assert load_handed(path) == Handed({item_key(INCIDENT): Hand(GateSession("s0"), NOW)})
+    hands = {
+        item_key(INCIDENT): Hand(GateSession("s0"), NOW, ended=End.LIMIT),
+        "PRS_OPEN #3": Hand(GateSession("s1"), NOW, idle=True),
+    }
+    save_handed(path, Handed(hands))
     assert json.loads(path.read_text())[item_key(INCIDENT)] == before | {"ended": "limit"}
     assert "ended" not in json.loads(path.read_text())["PRS_OPEN #3"]
-    assert Handed.load(path) == Handed(hands)
+    assert load_handed(path) == Handed(hands)
     for bad in ("dead", None, 1):
         path.write_text(json.dumps({item_key(INCIDENT): before | {"ended": bad}}), encoding="utf-8")
         with pytest.raises(ReleaseError, match="malformed"):
-            Handed.load(path)
+            load_handed(path)
 
 
 def test_s089_2_the_watch_reads_a_hand_with_its_end_as_the_gate_writes_it(ws: ModuleType, tmp_path: Path) -> None:
     path = tmp_path / HANDED
     hands = {
-        "ISSUES VERIFY_DUE #842": Hand("s0", NOW, idle=True, ended=End.OK),
-        "PRS_OPEN #12": Hand("s1", NOW, Head("a" * 40, None), ended=End.LIMIT),
-        "ISSUES VERIFY_DUE #900": Hand("s2", NOW),
+        "ISSUES VERIFY_DUE #842": Hand(GateSession("s0"), NOW, idle=True, ended=End.OK),
+        "PRS_OPEN #12": Hand(GateSession("s1"), NOW, Head("a" * 40, None), ended=End.LIMIT),
+        "ISSUES VERIFY_DUE #900": Hand(GateSession("s2"), NOW),
     }
-    Handed(hands).save(path)
+    save_handed(path, Handed(hands))
     assert [r.subject for r in ws.idle_rows(path, LATER)] == ["ISSUES VERIFY_DUE #842"]
     assert ws.End is End
     for bad in ("dead", None):
@@ -182,9 +97,9 @@ def test_s089_2_the_watch_reads_a_hand_with_its_end_as_the_gate_writes_it(ws: Mo
 
 def test_s089_2_each_hand_reads_its_sessions_end_once_and_keeps_one_it_has() -> None:
     hands = {
-        "ISSUES VERIFY_DUE #1": Hand("a", NOW),
-        "ISSUES VERIFY_DUE #2": Hand("a", NOW),
-        "ISSUES VERIFY_DUE #3": Hand("b", NOW, ended=End.LIMIT),
+        "ISSUES VERIFY_DUE #1": Hand(GateSession("a"), NOW),
+        "ISSUES VERIFY_DUE #2": Hand(GateSession("a"), NOW),
+        "ISSUES VERIFY_DUE #3": Hand(GateSession("b"), NOW, ended=End.LIMIT),
     }
     read: list[str] = []
 
@@ -194,9 +109,9 @@ def test_s089_2_each_hand_reads_its_sessions_end_once_and_keeps_one_it_has() -> 
 
     assert Handed(hands).ending(end) == Handed(
         {
-            "ISSUES VERIFY_DUE #1": Hand("a", NOW, ended=End.OK),
-            "ISSUES VERIFY_DUE #2": Hand("a", NOW, ended=End.OK),
-            "ISSUES VERIFY_DUE #3": Hand("b", NOW, ended=End.LIMIT),
+            "ISSUES VERIFY_DUE #1": Hand(GateSession("a"), NOW, ended=End.OK),
+            "ISSUES VERIFY_DUE #2": Hand(GateSession("a"), NOW, ended=End.OK),
+            "ISSUES VERIFY_DUE #3": Hand(GateSession("b"), NOW, ended=End.LIMIT),
         }
     )
     assert read == ["a"]
@@ -207,8 +122,11 @@ def ended_session(git: Git, *lines: object, seconds: int) -> None:
     older hand of BOT_FAILED, as written before spec 089, whose session left no log"""
     state = state_dir(git)
     save_launch(state / RECORD, launch())
-    hands = {item_key(INCIDENT): Hand(SESSION, NOW), item_key(BOT_FAILED): Hand("s0", NOW - dt.timedelta(hours=1))}
-    Handed(hands).save(state / HANDED)
+    hands = {
+        item_key(INCIDENT): Hand(GateSession(SESSION), NOW),
+        item_key(BOT_FAILED): Hand(GateSession("s0"), NOW - dt.timedelta(hours=1)),
+    }
+    save_handed(state / HANDED, Handed(hands))
     logged(state, *lines, seconds=seconds)
 
 

@@ -24,14 +24,12 @@ test_gzip = test_compress = test_singlefile_standard
 
 def extract_gzip(archive, compression, cmd, verbosity, interactive, outdir):
     """Extract given gzip archive."""
-    cmdlist = [util.shell_quote(cmd)]
+    cmdlist = [cmd]
     if verbosity > 1:
         cmdlist.append('-v')
     outfile = get_original_filename(cmd, outdir, archive)
-    cmdlist.extend(
-        ['-c', '-d', '--', util.shell_quote(archive), '>', util.shell_quote(outfile)]
-    )
-    return (cmdlist, {'shell': True})
+    cmdlist.extend(['-c', '-d', '--', archive])
+    return (cmdlist, {'stdout_file': outfile})
 
 
 extract_compress = extract_singlefile_standard
@@ -53,21 +51,30 @@ def get_original_filename(cmd, outdir, archive):
             basearchive = os.path.basename(archive)
             # avoid overwriting the original archive with the same name
             if os.path.normcase(basefilename) != os.path.normcase(basearchive):
-                outfile = os.path.join(outdir, basefilename)
+                candidate = os.path.abspath(os.path.join(outdir, basefilename))
+                # Use lexists so that dangling symlinks are rejected as well.
+                if not os.path.lexists(candidate) and fileutil.is_within_directory(
+                    outdir, candidate
+                ):
+                    outfile = candidate
+                else:
+                    log.log_error(
+                        f"ignoring unsafe original filename {basefilename!r} in {archive}"
+                    )
     except (OSError, subprocess.CalledProcessError) as err:
         log.log_error(f"could not run {cmd}: {err}")
+    fileutil.check_safe_output_file(outfile)
     return outfile
 
 
 def create_gzip(archive, compression, cmd, verbosity, interactive, filenames):
     """Create a GZIP archive."""
-    cmdlist = [util.shell_quote(cmd)]
+    cmdlist = [cmd]
     if verbosity > 1:
         cmdlist.append('-v')
     cmdlist.extend(['-c', '--'])
-    cmdlist.extend([util.shell_quote(x) for x in filenames])
-    cmdlist.extend(['>', util.shell_quote(archive)])
-    return (cmdlist, {'shell': True})
+    cmdlist.extend(filenames)
+    return (cmdlist, {'stdout_file': archive})
 
 
 def list_gzip(archive, compression, cmd, verbosity, interactive):

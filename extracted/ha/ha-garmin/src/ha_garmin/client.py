@@ -29,6 +29,7 @@ from .const import (
     BODY_COMPOSITION_URL,
     CALENDAR_EVENTS_URL,
     CALENDAR_URL,
+    DAILY_EVENTS_URL,
     DAILY_HEART_RATE_URL,
     DAILY_STEPS_URL,
     DEFAULT_HEADERS,
@@ -765,6 +766,63 @@ _SLOW_CACHE_SECONDS = 3600
 _NUTRITION_LOG_PARAMS = {"includeGoals": "true", "includeNutrition": "true"}
 
 
+# Move IQ events are fetched per calendar day; the window covers the last week.
+_MOVE_IQ_DAYS = 7
+_MOVE_IQ_CACHE_PREFIX = "move_iq_"
+
+
+def _parse_gmt(value: Any) -> datetime | None:
+    """Parse a Garmin GMT timestamp ("2026-12-03T06:43:00.0") as aware UTC."""
+    if not isinstance(value, str):
+        return None
+    try:
+        return datetime.fromisoformat(value).replace(tzinfo=UTC)
+    except ValueError:
+        return None
+
+
+def _trim_move_iq_event(event: dict[str, Any]) -> dict[str, Any] | None:
+    """Trim a dailyEvents entry to its type, times (UTC) and duration.
+
+    Returns None for an entry without a start time.
+    """
+    start = _parse_gmt(event.get("startTimestampGMT"))
+    if start is None:
+        return None
+    end = _parse_gmt(event.get("endTimestampGMT"))
+    duration = event.get("duration")  # minutes
+    if not isinstance(duration, (int, float)) or isinstance(duration, bool):
+        duration = round((end - start).total_seconds() / 60) if end else None
+    calendar_date = event.get("calendarDate")
+    activity_type = event.get("activityType")
+    return {
+        "calendarDate": (
+            date.fromisoformat(calendar_date) if calendar_date else start.date()
+        ),
+        "activityType": (
+            activity_type.lower() if isinstance(activity_type, str) else "unknown"
+        ),
+        "activitySubType": event.get("activitySubType"),
+        "startTime": start,
+        "endTime": end,
+        "durationMinutes": duration,
+    }
+
+
+def _summarize_move_iq(events: list[dict[str, Any]]) -> dict[str, Any]:
+    """Count and minutes of Move IQ events, in total and per activity type."""
+    by_type: dict[str, dict[str, int]] = {}
+    for event in events:
+        totals = by_type.setdefault(event["activityType"], {"count": 0, "minutes": 0})
+        totals["count"] += 1
+        totals["minutes"] += event["durationMinutes"] or 0
+    return {
+        "count": sum(t["count"] for t in by_type.values()),
+        "minutes": sum(t["minutes"] for t in by_type.values()),
+        "byType": dict(sorted(by_type.items())),
+    }
+
+
 def _seconds_to_minutes(seconds: int | float | None) -> int | None:
     """Convert seconds to minutes, rounded to nearest integer."""
     if seconds is None:
@@ -1348,6 +1406,7 @@ class GarminClient:
         url: str,
         params: dict[str, Any] | None = None,
         _retry_count: int = 0,
+        ok_statuses: tuple[int, ...] = (200,),
     ) -> dict[str, Any] | list[Any]:
         """Make authenticated API request.
 
@@ -1357,6 +1416,10 @@ class GarminClient:
         Retries up to 3 times for:
         - 429 (Too Many Requests) - rate limited
         - 5xx (Server errors) - temporary Garmin issues
+
+        ok_statuses lists the statuses whose body is returned. A status
+        other than 200 in it (207 from the solar endpoint) returns an empty
+        dict when its body isn't JSON.
         """
         MAX_RETRIES = 3
         RETRY_DELAYS = [1, 2, 4]
@@ -1389,14 +1452,14 @@ class GarminClient:
                     raise self._session_expired_error()
                 headers = self._auth.get_api_headers()
                 response = await _do_request()
-                if response.status_code not in (200, 204, 404):
+                if response.status_code in (204, 404):
+                    return {}
+                if response.status_code not in ok_statuses:
                     raise GarminAPIError(
                         f"Request failed after refresh: {response.status_code}",
                         response.status_code,
                     )
-                if response.status_code in (204, 404):
-                    return {}
-                return response.json()
+                return self._read_json(response, url)
 
             elif response.status_code == 204:
                 _LOGGER.debug("API %s returned 204 No Content", url)
@@ -1418,7 +1481,11 @@ class GarminClient:
                     )
                     await asyncio.sleep(delay)
                     return await self._request(
-                        method, url, params, _retry_count=_retry_count + 1
+                        method,
+                        url,
+                        params,
+                        _retry_count=_retry_count + 1,
+                        ok_statuses=ok_statuses,
                     )
                 raise GarminRateLimitError(f"Rate limited after {MAX_RETRIES} retries")
 
@@ -1435,14 +1502,18 @@ class GarminClient:
                     )
                     await asyncio.sleep(delay)
                     return await self._request(
-                        method, url, params, _retry_count=_retry_count + 1
+                        method,
+                        url,
+                        params,
+                        _retry_count=_retry_count + 1,
+                        ok_statuses=ok_statuses,
                     )
                 raise GarminAPIError(
                     f"Server error {response.status_code} after {MAX_RETRIES} retries",
                     response.status_code,
                 )
 
-            elif response.status_code != 200:
+            elif response.status_code not in ok_statuses:
                 _LOGGER.debug(
                     "API %s returned %d",
                     url,
@@ -1453,7 +1524,7 @@ class GarminClient:
                     response.status_code,
                 )
 
-            result = response.json()
+            result = self._read_json(response, url)
             _LOGGER.debug("API response from %s: %s", url, str(result)[:5000])
             return result
 
@@ -1461,6 +1532,24 @@ class GarminClient:
             raise
         except ValueError as err:  # a 200 whose body isn't JSON
             raise GarminAPIError(f"Invalid response from {url}: {err}") from err
+
+    @staticmethod
+    def _read_json(response: HttpResponse, url: str) -> dict[str, Any] | list[Any]:
+        """Return the JSON body of a response whose status was accepted.
+
+        A 200 must carry JSON. Another accepted status (see ok_statuses in
+        _request) may come without a JSON body, which reads as no data.
+        """
+        try:
+            result: dict[str, Any] | list[Any] = response.json()
+        except ValueError:
+            if response.status_code == 200:
+                raise
+            _LOGGER.debug(
+                "API %s returned %d without a JSON body", url, response.status_code
+            )
+            return {}
+        return result
 
     async def _request_bytes(self, url: str) -> bytes:
         """Make authenticated GET request returning raw response bytes.
@@ -1926,19 +2015,19 @@ class GarminClient:
     async def get_training_readiness(
         self, target_date: date | None = None
     ) -> dict[str, Any]:
-        """Get training readiness data."""
+        """Get the newest training readiness entry of a day.
+
+        Garmin adds an entry on every recalculation (overnight, after waking
+        up, after exercise); the newest is the one Garmin Connect shows.
+        """
         if target_date is None:
             target_date = self.today()
 
         url = f"{TRAINING_READINESS_URL}/{target_date.isoformat()}"
         data = await self._request("GET", url)
         if isinstance(data, list):
-            # Prefer the non-morning entry; fall back to first
-            regular = next(
-                (e for e in data if e.get("inputContext") != "AFTER_WAKEUP_RESET"),
-                None,
-            )
-            data = regular or (data[0] if data else {})
+            # ISO 8601 timestamps in UTC, so they sort as strings
+            data = max(data, key=lambda e: e.get("timestamp") or "", default={})
         return data if isinstance(data, dict) else {}
 
     async def get_training_status(
@@ -2021,6 +2110,10 @@ class GarminClient:
         Returns the deviceSolarInput dict with solarDailyDataDTOs containing
         solarInputReadings (solarUtilization %, activityTimeGainMs) per reading.
         Empty dict for devices without solar charging.
+
+        Garmin can answer this endpoint with 207 Multi-Status, so a 207 is
+        read like a 200: its deviceSolarInput when the body has one, else an
+        empty dict.
         """
         device_id = _validate_positive_int(device_id, "device_id")
         if target_date is None:
@@ -2029,7 +2122,7 @@ class GarminClient:
         day = target_date.isoformat()
         url = f"{DEVICE_SOLAR_URL}/{device_id}/{day}/{day}"
         params = {"singleDayView": "true"}
-        data = await self._request("GET", url, params=params)
+        data = await self._request("GET", url, params=params, ok_statuses=(200, 207))
         if isinstance(data, dict):
             solar_input = data.get("deviceSolarInput")
             if isinstance(solar_input, dict):
@@ -2205,6 +2298,20 @@ class GarminClient:
         data = await self._request("GET", url, params=params)
         return data if isinstance(data, dict) else {}
 
+    async def get_move_iq_events(
+        self, target_date: date | None = None
+    ) -> list[dict[str, Any]]:
+        """Get a day's Move IQ events: activities the watch detected on its own.
+
+        These are not saved activities; Garmin Connect shows them in the
+        day's timeline only.
+        """
+        if target_date is None:
+            target_date = self.today()
+        params = {"calendarDate": target_date.isoformat()}
+        data = await self._request("GET", DAILY_EVENTS_URL, params=params)
+        return data if isinstance(data, list) else []
+
     async def get_latest_heart_rate(self) -> dict[str, Any]:
         """The newest heart rate sample and when it was measured (UTC).
 
@@ -2231,6 +2338,22 @@ class GarminClient:
         if not isinstance(target_date, date):
             raise ValueError(f"target_date must be a date, got {target_date!r}")
         return await self._get_user_summary_raw(target_date)
+
+    async def get_sleep_data(self, target_date: date) -> dict[str, Any]:
+        """Get Garmin's sleep record for any date, as Garmin returns it.
+
+        The night that ends on that date: dailySleepDTO totals plus the
+        overnight series, e.g. Pulse Ox per minute
+        (wellnessEpochSPO2DataDTOList), heart rate (sleepHeartRate),
+        respiration (wellnessEpochRespirationDataDTOList), movement
+        (sleepMovement), sleep stages (sleepLevels), restless moments, stress,
+        Body Battery and HRV. One API call. Without sleep for that date Garmin
+        still returns a dailySleepDTO, with its totals set to None and most
+        series left out.
+        """
+        if not isinstance(target_date, date):
+            raise ValueError(f"target_date must be a date, got {target_date!r}")
+        return await self._get_sleep_data_raw(target_date)
 
     async def _get_sleep_data_raw(
         self, target_date: date | None = None
@@ -4119,3 +4242,53 @@ class GarminClient:
             return {}
 
         return _transform_nutrition_log(log)
+
+    async def fetch_move_iq_data(
+        self, target_date: date | None = None
+    ) -> dict[str, Any]:
+        """Fetch Move IQ events of the last 7 days, with today's and the week's totals.
+
+        API calls: get_move_iq_events for today on every poll, and for each of
+        the 6 days before at most once an hour (a late watch sync can still
+        add events to them).
+
+        Errors are raised rather than swallowed: a failed day would otherwise
+        read as a day without events and make the totals drop.
+        """
+        if target_date is None:
+            target_date = self.today()
+
+        oldest = target_date - timedelta(days=_MOVE_IQ_DAYS - 1)
+        for key in [
+            k
+            for k in self._slow_cache
+            if k.startswith(_MOVE_IQ_CACHE_PREFIX)
+            and k < f"{_MOVE_IQ_CACHE_PREFIX}{oldest.isoformat()}"
+        ]:
+            del self._slow_cache[key]
+
+        events: list[dict[str, Any]] = []
+        for offset in range(_MOVE_IQ_DAYS):
+            day = target_date - timedelta(days=offset)
+            key = f"{_MOVE_IQ_CACHE_PREFIX}{day.isoformat()}"
+            cached = self._slow_cache.get(key)
+            if offset and cached and time.monotonic() - cached[0] < _SLOW_CACHE_SECONDS:
+                raw = cached[1]
+            else:
+                raw = await self.get_move_iq_events(day)
+                self._slow_cache[key] = (time.monotonic(), raw)
+            events.extend(
+                trimmed
+                for item in raw
+                if isinstance(item, dict) and (trimmed := _trim_move_iq_event(item))
+            )
+
+        events.sort(key=lambda e: e["startTime"], reverse=True)
+        return {
+            "moveIqEvents": events,
+            "lastMoveIqEvent": events[0] if events else {},
+            "moveIqToday": _summarize_move_iq(
+                [e for e in events if e["calendarDate"] == target_date]
+            ),
+            "moveIqLast7Days": _summarize_move_iq(events),
+        }

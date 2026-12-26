@@ -55,6 +55,8 @@ _ENDED_OUTCOMES = {AttemptOutcome.CANCELED: EpisodeState.CANCELLED, AttemptOutco
 #: The endings an attempt's end part can name that settle its `ended` sample; with any other it still scores. An
 #: unplaced try one settles is closed (`make_open_start`).
 SETTLING_ENDINGS = frozenset(_ENDED_OUTCOMES)
+#: The settling endings that say the try broke: only these end its live sample too.
+FAILED_ENDINGS = frozenset(ending for ending, state in _ENDED_OUTCOMES.items() if state is not EpisodeState.COMPLETED)
 _ERROR_STATES = {SampleErrorReason.CANCELED: EpisodeState.CANCELLED, SampleErrorReason.TIMEOUT: EpisodeState.TIMED_OUT,
                  SampleErrorReason.GROUP_HAS_ABORTED: EpisodeState.CANCELLED}  # fmt: skip
 _DROP_STATES = {DropReason.ABORTED: EpisodeState.CANCELLED, DropReason.ERROR: EpisodeState.ERROR,
@@ -70,13 +72,16 @@ def to_episode_status(state: EpisodeState) -> EpisodeStatus:
 def derive_rollout_state(
     *, outcome: SampleOutcome, error_reason: str | None = None, finish_reason: str | None = None,
     drop_reason: str | None = None, has_error: bool = False, phase: str | None = None, ended: str | None = None,
+    is_run_finished: bool = False,
 ) -> tuple[EpisodeState, str | None]:  # fmt: skip
     """One rollout's state and its exact reason. `has_error`: its result is `error`; `phase`: a live attempt's newest
-    progress phase; `ended`: the outcome its attempt's end part named (an `ended` sample still waits on its bundle)."""
+    progress phase; `ended`: the outcome its attempt's end part named. An `ended` sample still waits on its bundle
+    until its run finishes, however it did: then it completed (D33)."""
     if outcome is SampleOutcome.IN_FLIGHT:
         return _LIVE_PHASES.get(phase or "", EpisodeState.RUNNING), phase or None
     if outcome is SampleOutcome.ENDED:
-        return _ENDED_OUTCOMES.get(ended or "", EpisodeState.SCORING), ended or None
+        waiting = EpisodeState.COMPLETED if is_run_finished and ended else EpisodeState.SCORING
+        return _ENDED_OUTCOMES.get(ended or "", waiting), ended or None
     if error_reason:
         return _ERROR_STATES.get(error_reason, EpisodeState.ERROR), error_reason
     if drop_reason in _DROP_STATES:

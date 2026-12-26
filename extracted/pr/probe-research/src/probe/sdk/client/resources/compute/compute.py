@@ -9,10 +9,18 @@ import time
 from typing import Any
 from urllib.parse import quote
 
-from probe.generated.enums import EnrollmentTokenKind
+from probe.generated.enums import EnrollmentTokenKind, IdleActionKind
 
 from .... import errors
 from ....delivery.transport.deadlines import deadline_scope
+
+_IDLE_ACTIONS = {
+    IdleActionKind.email: "When a machine goes idle, Probe emails the team.",
+    IdleActionKind.digest: "When a machine goes idle, its GPU-hours go in the team's research digest. "
+                           "Stalled jobs are still emailed.",
+    IdleActionKind.off: "When a machine goes idle, Probe does nothing: the team turned the idle email off.",
+}
+_DIGEST_LOST = "No digest reaches the team right now, so Probe emails the team when a machine goes idle."
 
 
 class ComputeMixin:
@@ -78,8 +86,9 @@ class ComputeMixin:
         return get_items(self.transport.get("/v1/compute/idle-alerts", params=query), "alerts")
 
     def get_idle_action(self) -> dict[str, Any]:
-        """``GET /v1/compute/idle-action``: what Probe does when a machine goes idle (`email` or `off`),
-        and `settings_url`, where owners and admins change it."""
+        """``GET /v1/compute/idle-action``: what Probe does when a machine goes idle: `email`, `digest`
+        (its GPU-hours go in the research digest; stalled jobs are still emailed) or `off`. `digest_available` False
+        under `digest`: no digest reaches the team, so it is emailed. `settings_url`: where owners and admins change it."""
         return _get_object(self.transport.get("/v1/compute/idle-action"))
 
     def get_compute_usage(
@@ -184,6 +193,16 @@ def get_items(answer: Any, key: str) -> list[dict[str, Any]]:
     if isinstance(answer, Mapping):
         answer = answer.get(key, answer.get("items"))
     return [dict(item) for item in answer or () if isinstance(item, Mapping)] if isinstance(answer, list) else []
+
+
+def describe_idle_action(answer: Mapping[str, Any]) -> str | None:
+    """A `get_idle_action` answer as a sentence, for the CLI and the MCP tool. None when the server names no action. One this CLI does not know is said by its name."""
+    action = answer.get("action")
+    if not action:
+        return None
+    if action == IdleActionKind.digest and answer.get("digest_available") is False:
+        return _DIGEST_LOST
+    return _IDLE_ACTIONS.get(action) or f"When a machine goes idle, Probe does: {action}."
 
 
 def summarize_series(history: Mapping[str, Any], *, max_points: int = 60) -> list[dict[str, Any]]:

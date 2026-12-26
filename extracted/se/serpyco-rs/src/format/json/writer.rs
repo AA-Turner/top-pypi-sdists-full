@@ -19,10 +19,9 @@ pub(crate) struct Checkpoint {
 /// Render `"key":` once, at encoder-construction time. Escaping still runs:
 /// a JSON key can come from an `Alias`, not just a Python identifier.
 pub(crate) fn encode_map_key(key: &str) -> Box<[u8]> {
-    let mut buf = Vec::with_capacity(key.len() + 3);
-    buf.push(b'"');
-    escape::escape_into(&mut buf, key);
-    buf.extend_from_slice(b"\":");
+    let mut buf = Vec::new();
+    escape::write_quoted(&mut buf, key);
+    buf.push(b':');
     buf.into_boxed_slice()
 }
 
@@ -108,10 +107,15 @@ impl JsonWriter {
 
     #[inline]
     pub(crate) fn write_str(&mut self, v: &str) {
-        // One growth check for the whole string instead of one per push/extend.
+        escape::write_quoted(&mut self.buf, v);
+    }
+
+    /// `v` must hold nothing JSON escapes: it is copied as is.
+    #[inline]
+    pub(crate) fn write_plain_str(&mut self, v: &str) {
         self.buf.reserve(v.len() + 2);
         self.buf.push(b'"');
-        escape::escape_into(&mut self.buf, v);
+        self.buf.extend_from_slice(v.as_bytes());
         self.buf.push(b'"');
     }
 
@@ -126,10 +130,10 @@ impl JsonWriter {
         self.buf.push(b':');
     }
 
-    /// Append a key already rendered by [`encode_map_key`] — quotes, escaping and `:` included.
-    #[inline]
-    pub(crate) fn map_key_encoded(&mut self, encoded: &[u8]) {
-        self.buf.extend_from_slice(encoded);
+    /// For output already rendered as JSON, see [`crate::format::Encoded`].
+    #[inline(always)]
+    pub(crate) fn buf_mut(&mut self) -> &mut Vec<u8> {
+        &mut self.buf
     }
 
     #[inline]

@@ -243,9 +243,8 @@ class WorkspacesMixin:
     def set_workspace_generation(self, workspace_id: str, is_enabled: bool) -> dict:
         """PATCH /v1/workspaces/{id}: turn AI-written text on or off for the work whose home is this workspace.
 
-        Off: no titles, descriptions, daily digests, search words or crash explanations. Text already
-        written stays; turning it back on covers new work only. Read `generation_enabled` in the answer:
-        a server older than the setting sends none.
+        Off: no search words or crash explanations. Text already written stays; turning it back on covers
+        new work only. Read `generation_enabled` in the answer: a server older than the setting sends none.
         """
         return self.transport.patch(f"/v1/workspaces/{workspace_id}", {"generation_enabled": is_enabled})
 
@@ -260,10 +259,9 @@ class WorkspacesMixin:
 
     # -- write permissions (0214) -------------------------------------------
     #
-    # THE INTERIM ADMIN SURFACE. The dashboard half of this feature ships in a
-    # later change, so until then these methods (and the `probe access-group` /
-    # `probe workspace writers` commands over them) are the only way to say who
-    # may edit a workspace. Every mutation is owner/admin-only server-side.
+    # Every change here is owner/admin-only server-side and needs a key with the
+    # admin scope, which a CLI sign-in never gets (PRB-002): the CLI has only the
+    # reads, and people make the changes in the dashboard.
     #
     # None of this touches READS: a restricted workspace stays fully visible to
     # every team member, which is the product decision, not an omission.

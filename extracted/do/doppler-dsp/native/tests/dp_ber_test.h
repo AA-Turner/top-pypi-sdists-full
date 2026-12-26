@@ -90,9 +90,8 @@
 
 #include "doppler/ber/ber_core.h" /* the measurement primitives, once  */
 #include "doppler/ber_meter/ber_meter_core.h" /* the accumulator + the detector    */
-#include "doppler/detection/detection_core.h" /* dp_det_q_inv */
 #include "doppler/dp_complex.h"
-#include "doppler/mpsk/mpsk_core.h" /* mpsk_bps, mpsk_phi0, gray encode    */
+#include "doppler/mpsk/mpsk_core.h" /* dp_mpsk_bps, dp_mpsk_phi0, gray encode    */
 #include "dp_sym_test.h"            /* EVM / M2M4 / the settling budget    */
 #include <limits.h>
 #include <math.h>
@@ -101,50 +100,15 @@
 #include <stdio.h>
 #include <stdlib.h>
 
-/** @brief Default operating point: the SER a characterisation anchors at.
+/* The operating point, the error target, the confidence level, the lag span
+ * and the marker's length and Pfa are the library's own: DP_BER_* in
+ * ber/ber_core.h. A copy here could drift from what BerMeter does.
  *
- * Anchoring at a fixed error rate rather than a fixed Es/N0 asks "does the
- * receiver meet its bound" at the SAME place on the curve for every
- * constellation (per-M that is 6.8 / 10.3 / 15.7 dB for BPSK / QPSK / 8PSK).
- * It is also where the squaring loss is comparable across M, which a fixed
- * Es/N0 is not. */
-#define DP_BER_TARGET_SER 1e-3
-
-/** @brief Default error target: ~7% relative standard error (`1/sqrt(r)`),
- * i.e. about +-14% at 95% and +-18% at 99%. Raise it for a tighter gate; the
- * cost is linear in run time and the precision is `1/sqrt` of it. */
-#define DP_BER_TARGET_ERRORS 200uL
-
-/** @brief Default two-sided confidence level for the reported interval. */
-#define DP_BER_CONF 0.99
-
-/** @brief Default lag search half-width, symbols.
- *
- * Generous on purpose. Group delay varies a lot with pulse shape, front end
- * and rate — RRC on the complex path needed lag -34 — and a clipped search
- * reported SER 0.48 on a receiver running at 0.0000. dp_ber_sync() reports
- * `saturated` when the peak lands on either end, so a too-small span is
- * visible rather than silent. */
-#define DP_BER_LAG_SPAN 200L
-
-/** @brief Default marker length when aligning on a prefix of the truth.
- *
- * 256 symbols gives `sqrt(2*256) = 22.6` of detection statistic against a
- * threshold of 6.3 for a 1e-6 Pfa over 401 lags at m >= 3 -- 11 dB of
- * margin -- and 8.4 at m = 2, whose null is rank-one (doppler#2496): 8.6
- * dB. Either way the alignment is decided, not guessed. */
-#define DP_BER_SYNC_SYMS 256u
-
-/** @brief Whole-experiment false-alarm probability for the alignment gate. */
-#define DP_BER_SYNC_PFA 1e-6
-
-/** @brief How far, in dB, dp_ber_report() lets the blind M2M4 Es/N0 sit from
- * the stated one before it calls the stimulus wrong. A name, so a record
- * can show how close a measurement sits to it. */
-#define DP_BER_M2M4_AGREE_DB 3.0
-
-/** @brief Largest lag search the fixed-size scratch supports. */
-#define DP_BER_MAX_LAGS 2048
+ * Why DP_BER_SYNC_SYMS is enough: 256 symbols give `sqrt(2*256) = 22.6` of
+ * detection statistic against a threshold of 6.3 for a 1e-6 Pfa over 401
+ * lags at m >= 3 -- 11 dB of margin -- and 8.4 at m = 2, whose null is
+ * rank-one (doppler#2496): 8.6 dB. Either way the alignment is decided, not
+ * guessed. */
 
 /* --- 1. Theory - the coherent M-PSK bound, in one place ------------------ */
 
@@ -207,18 +171,37 @@ typedef struct
   const char *why;
 } dp_ber_sync_t;
 
+/** @brief The library's alignment, in the harnesses' record. */
+static inline dp_ber_sync_t
+dp_ber_sync_of (dp_ber_align_t a)
+{
+  dp_ber_sync_t o;
+  o.lag         = a.lag;
+  o.phase       = a.phase;
+  o.stat        = a.stat;
+  o.threshold   = a.threshold;
+  o.margin_db   = a.margin_db;
+  o.runner_db   = a.runner_db;
+  o.occurrences = a.occurrences;
+  o.slips       = a.slips;
+  o.saturated   = a.saturated;
+  o.ok          = a.ok;
+  o.why         = a.ok ? "aligned" : dp_ber_align_why (a.refusal);
+  return o;
+}
+
 /**
  * @brief Detect the (lag, phase) alignment of @p rx by correlating a marker.
  *
  * For each candidate lag the marker is correlated against the recovered
  * symbols; occurrences of a repeating marker are combined NON-COHERENTLY (so
- * a slow phase drift between them cannot cancel the peak), which is exactly
- * the statistic `marcum_q(K, 0, .)` describes and
- * `dp_det_threshold_noncoherent()` inverts. The noise floor is estimated from
- * the off-peak lags themselves — a CFAR reference, so no knowledge of the
- * Es/N0 is needed and the partial correlation of the marker against random
- * data (which is what a false alarm actually looks like) is the reference, as
- * it should be.
+ * a slow phase drift between them cannot cancel the peak). The noise floor is
+ * estimated from the off-peak lags themselves, and the threshold is the F law
+ * of a power over a floor measured on that many lags
+ * (`dp_det_threshold_f_dof()`), so the rate asked for holds at any span. It is
+ * a CFAR reference, so no knowledge of the Es/N0 is needed and the partial
+ * correlation of the marker against random data (which is what a false alarm
+ * actually looks like) is the reference, as it should be.
  *
  * The peak's phase is the ABSOLUTE constellation rotation, so there is no
  * residual M-fold ambiguity to search: the marker resolves it. That is what
@@ -246,249 +229,74 @@ dp_ber_sync (const float _Complex *rx, size_t n_rx, const uint8_t *truth,
              double pfa)
 {
   dp_ber_marker_t def = { NULL, DP_BER_SYNC_SYMS, 0, 0, 0 };
-  dp_ber_sync_t   o;
-  ber_align_t     a;
+  dp_ber_align_t  a;
   if (!mk)
     mk = &def;
-  a     = dp_ber_align_detect (rx, n_rx, mk->sym ? mk->sym : truth, n_truth, m,
-                               mk->t0, mk->n, mk->period, (int)lag_span, pfa);
-  o.lag = a.lag;
-  o.phase       = a.phase;
-  o.stat        = a.stat;
-  o.threshold   = a.threshold;
-  o.margin_db   = a.margin_db;
-  o.runner_db   = a.runner_db;
-  o.occurrences = a.occurrences;
-  o.slips       = a.slips;
-  o.saturated   = a.saturated;
-  o.ok          = a.ok;
-  o.why         = a.ok          ? "aligned"
-                  : a.saturated ? "peak on the edge of the lag search"
-                  : (a.stat < a.threshold)
-                      ? "no marker detection: raise the marker length or Es/N0"
-                      : "ambiguous peak: a runner-up lag is within 3 dB";
-  return o;
+  a = dp_ber_align_detect (rx, n_rx, mk->sym ? mk->sym : truth, n_truth, m,
+                           mk->t0, mk->n, mk->period, (int)lag_span, pfa);
+  return dp_ber_sync_of (a);
 }
 
-/* dp_ber_marker_place()'s guard for one candidate start @p t: whether the
-   sync, on symbols carrying the marker at ANY true lag in +-span and with
-   the window's measured noise, clears its threshold and its 3 dB runner
-   gate. The geometry is the detector's (dp_ber_align_detect()): search
-   lag l reads rx[t - l], which carries truth[t - l + L] for true lag L,
-   so the truth's offset from the marker is d = L - l, and a lag is used
-   only where both records hold it. r2 is scratch for 4 span + 1 powers.
-   The derivation is the docblock of dp_ber_marker_place(). */
-static inline int
-ber_marker_holds (const uint8_t *truth, size_t n_truth,
-                  const float _Complex *rx, size_t n_rx, int m, size_t t,
-                  size_t n, size_t span, double pfa, double threshold,
-                  double *r2)
-{
-  const long   s2s = 2 * (long)span;
-  const double nn  = (double)n;
-  /* The truth against itself at offset d, |sum_j e^{j(th[t+j+d]-th[t+j])}|^2;
-     -1 where the shifted marker leaves the truth. */
-  for (long d = -s2s; d <= s2s; d++)
-    {
-      if ((long)t + d < 0 || (size_t)((long)t + d) + n > n_truth)
-        {
-          r2[d + s2s] = -1.0;
-          continue;
-        }
-      double cr = 0.0, ci = 0.0;
-      for (size_t j = 0; j < n; j++)
-        {
-          const double dth = 2.0 * M_PI
-                             * ((double)truth[(size_t)((long)t + d) + j]
-                                - (double)truth[t + j])
-                             / (double)m;
-          cr += cos (dth);
-          ci += sin (dth);
-        }
-      r2[d + s2s] = cr * cr + ci * ci;
-    }
-  /* The output noise over the symbols the marker can land on, relative to
-     the symbol power. */
-  const size_t n_rec = rx ? n_rx : n_truth;
-  double       s2    = 0.0;
-  if (rx)
-    {
-      const size_t lo = t > span ? t - span : 0;
-      size_t       hi = t + n + span;
-      hi              = hi < n_rx ? hi : n_rx;
-      s2 = pow (10.0, -dp_test_m2m4_snr_db_range (rx, lo, hi) / 10.0);
-    }
-  /* The peak, at its low quantile: amplitude n, less k noise sigmas
-     (sqrt (n s2 / 2) a quadrature), k at the sync's own Pfa -- a correct
-     marker missed no more often than a wrong one is taken. */
-  const double a_lo = nn - dp_det_q_inv (pfa) * sqrt (nn * s2 / 2.0);
-  if (!(a_lo > 0.0))
-    return 0;
-  const double pk  = a_lo * a_lo;
-  const double wn  = sqrt (nn * s2 * log (2.0 * (double)span + 1.0));
-  int          any = 0;
-  for (long L = -(long)span; L <= (long)span; L++)
-    {
-      double sum = 0.0, rmax = 0.0;
-      size_t cnt = 0;
-      for (long l = -(long)span; l <= (long)span; l++)
-        {
-          const long b = (long)t - l, d = L - l;
-          if (labs (l - L) <= 3 || b < 0 || (size_t)b + n > n_rec
-              || r2[d + s2s] < 0.0)
-            continue;
-          sum += r2[d + s2s];
-          rmax = r2[d + s2s] > rmax ? r2[d + s2s] : rmax;
-          cnt++;
-        }
-      /* A lag whose window the records cannot fill is one the detector
-         refuses at any stretch (cnt < 8, as dp_ber_align_detect()). */
-      if (cnt < 8)
-        continue;
-      any             = 1;
-      const double fl = sum / (double)cnt + nn * s2;
-      const double rn = sqrt (rmax) + wn;
-      if (sqrt (2.0 * pk / fl) < threshold
-          || (rn > 0.0 && 10.0 * log10 (pk / (rn * rn)) < 3.0))
-        return 0;
-    }
-  return any;
-}
+/** @brief Positions dp_ber_align_at() may move on to, half a marker apart:
+ * enough to step off a stretch that repeats and weakens a marker lying
+ * partly on it (#3978). */
+#define DP_BER_ALIGN_TRIES 4
+
+/** @brief Each try's share of DP_BER_SYNC_PFA, so all of them together
+ * false-alarm no more often than one detection would. */
+#define DP_BER_ALIGN_PFA (DP_BER_SYNC_PFA / DP_BER_ALIGN_TRIES)
 
 /**
- * @brief Where a marker borrowed from truth can fix an alignment at all.
+ * @brief A BPSK record's alignment, detected on a marker of its own truth.
  *
- * A blind marker (`sym = NULL`, `period = 0`) is a stretch of truth, and
- * whether a stretch can fix an alignment is first a property of the truth:
- * a run of identical symbols (a code-only window, an idle pattern, a
- * preamble of ones) correlates the same at every lag, so no Es/N0 makes
- * its peak unique. dp_ber_sync() then refuses, correctly, and a caller that
- * placed its marker at a fixed offset loses the burst for a reason that is
- * about where it looked, not about the receiver.
+ * The marker is the truth's `n_marker` symbols at @p t0, or at the first
+ * stretch from there toward @p dir that can fix an alignment at all
+ * (dp_ber_marker_place()). The placement reads the marker's own shape; where
+ * the detection there is then refused in the noise, the next position is
+ * tried. Every answer is a detection or a refusal, never the best of the
+ * positions.
  *
- * So this asks the detector itself. Starting at @p t, it replays truth
- * noiselessly over the marker and the lag search either side, and runs
- * dp_ber_align_detect() on that replay with the same marker length, span
- * and Pfa. Where @p t already is resolvable it is returned unchanged, so
- * a caller that never sat near a degenerate stretch measures the same
- * symbols as before.
- *
- * A clean replay that aligns at lag 0 is not enough (doppler#3131: a
- * marker the old guard accepted refused a link with 256 of 256 decisions
- * right, 0.63 dB short). The detector's CFAR floor is the mean off-peak
- * correlation power over the lags it searches, `[-span, span]`, and those
- * are offsets from the TRUE lag, which the placement does not know: with
- * the link at lag L, the floor averages the truth's own correlation
- * `|R(d)|^2` over `d` in `[-span - L, span - L]` (less the detector's
- * +-3 guard), and a stretch next to a constant run lifts it by a
- * different amount for every L. So the guard computes `R(d)` once over
- * `d` in `[-2 span, 2 span]` (the truth against itself: a property of
- * the truth, not a second detector) and takes the WORST L in the span:
- *
- *     floor_L  = mean |R(d)|^2 over that window   + n s2
- *     a_lo     = n - Q^-1(pfa) sqrt (n s2 / 2)
- *     stat_L   = sqrt (2 a_lo^2 / floor_L)        >= the threshold
- *
- * with `n s2` the received noise each lag's power gains, and the peak
- * taken at its low quantile `a_lo`: amplitude `n` (unit symbols against
- * themselves) less `Q^-1(pfa)` noise sigmas, `sqrt (n s2 / 2)` a
- * quadrature, so a correct marker is missed no more often than a wrong
- * one is taken. A true lag whose window holds fewer than the detector's
- * 8 usable lags (the end of a record) is skipped: the detector itself
- * refuses there, whatever the stretch. The noise is measured, not
- * stated: the blind M2M4 estimate (dp_test_m2m4_snr_db_range()) of @p rx
- * over the symbols the marker can land on, `[t - span, t + n + span)`,
- * gives the output noise relative to the symbol power,
- * `s2 = 10^(-snr/10)`, which needs neither phase nor lag and includes the
- * receiver's implementation loss a channel Es/N0 would leave out. The
- * runner-up is the detector's other gate: at each true lag, the largest
- * off-peak `|R(d)|` in its window plus the largest of the lags' noise
- * terms, `sqrt (n s2 ln L)` over L lags, must stay 3 dB under `a_lo`.
- * Every term is the truth's or the window's; nothing is fitted. The
- * threshold is the detector's own, read from the clean replay's call.
- *
- * @p rx NULL is the noiseless case (`s2 = 0`), for a caller asking only
- * whether the truth itself can align. A window shorter than M2M4 can read
- * (20 symbols) reads as all noise and is refused.
- *
- * Steps are half a marker, toward @p dir, until the marker would leave
- * the truth. Single occurrences only (`period = 0`), as every caller
- * syncs; a repeating marker would replay its K occurrences and add
- * `n s2` per occurrence to the per-occurrence floor.
- *
- * @param truth     Transmitted symbol indices (0..m-1).
- * @param n_truth   How many.
- * @param rx        The received symbols the caller will sync, indexed as
- *                  the truth is up to the lag (`rx[i]` carries
- *                  `truth[i + lag]`), or NULL for the noiseless question.
+ * @param rx        Recovered symbols.
  * @param n_rx      How many.
- * @param m         Constellation order.
- * @param t         The caller's preferred marker start.
+ * @param truth     Transmitted bits (0 or 1).
+ * @param n_truth   How many; no marker reaches past them.
+ * @param t0        The preferred marker start.
  * @param n_marker  Marker length; 0 selects DP_BER_SYNC_SYMS.
- * @param lag_span  The lag search half-width the caller will sync with.
- * @param pfa       The Pfa the caller will sync with.
+ * @param lag_span  Search half-width in symbols. DP_BER_LAG_SPAN when
+ *                  nothing bounds the lag; a caller that can predict it
+ *                  passes less, since a short marker's floor is the truth's
+ *                  own correlation over the lags searched (#3978).
  * @param dir       +1 to look later in the record, -1 earlier.
- * @return          The marker start to use, or SIZE_MAX when no stretch in
- *                  that direction can fix an alignment.
+ * @param mk        Out: the last marker tried.
+ * @param tries     Out: how many were; may be NULL.
+ * @return          The alignment, over +-@p lag_span symbols.
  */
-static inline size_t
-dp_ber_marker_place (const uint8_t *truth, size_t n_truth,
-                     const float _Complex *rx, size_t n_rx, int m, size_t t,
-                     size_t n_marker, long lag_span, double pfa, int dir)
+static inline dp_ber_sync_t
+dp_ber_align_at (const float _Complex *rx, size_t n_rx, const uint8_t *truth,
+                 size_t n_truth, size_t t0, size_t n_marker, long lag_span,
+                 int dir, dp_ber_marker_t *mk, int *tries)
 {
-  const size_t    n    = n_marker ? n_marker : DP_BER_SYNC_SYMS;
-  const size_t    span = (size_t)lag_span;
-  const size_t    step = n / 2 ? n / 2 : 1;
-  float _Complex *rep
-      = (float _Complex *)malloc ((n + 2 * span) * sizeof *rep);
-  double *r2  = (double *)malloc ((4 * span + 1) * sizeof *r2);
-  size_t  out = SIZE_MAX;
-  if (!rep || !r2)
+  dp_ber_sync_t sy   = { 0 };
+  const size_t  n    = n_marker ? n_marker : DP_BER_SYNC_SYMS;
+  const size_t  step = n / 2;
+  for (int t = 1; t <= DP_BER_ALIGN_TRIES; t++)
     {
-      free (rep);
-      free (r2);
-      return SIZE_MAX;
+      size_t at  = dp_ber_marker_place (truth, n_truth, rx, n_rx, 2, t0, n,
+                                        lag_span, DP_BER_ALIGN_PFA, dir);
+      mk->sym    = NULL;
+      mk->n      = n;
+      mk->t0     = at == SIZE_MAX ? n_truth : at;
+      mk->period = 0;
+      mk->reps   = 0;
+      sy         = dp_ber_sync (rx, n_rx, truth, n_truth, mk, 2, lag_span,
+                                DP_BER_ALIGN_PFA);
+      if (tries)
+        *tries = t;
+      if (sy.ok || at == SIZE_MAX || (dir < 0 && at < step))
+        break;
+      t0 = dir < 0 ? at - step : at + step;
     }
-  for (;;)
-    {
-      if (t + n > n_truth)
-        {
-          /* Past the end: only a step back can bring the marker inside. */
-          if (dir >= 0 || n > n_truth)
-            break;
-          t = n_truth - n;
-          continue;
-        }
-      /* The replay is the truth that exists around the marker, up to a
-         span either side: the detector needs no more than the record
-         holds, and neither does this. */
-      const size_t a = t > span ? t - span : 0;
-      const size_t b = t + n + span < n_truth ? t + n + span : n_truth;
-      const size_t w = b - a;
-      for (size_t i = 0; i < w; i++)
-        rep[i] = cexpf (
-            I * (float)(2.0 * M_PI * truth[a + i] / m + mpsk_phi0 (m)));
-      ber_align_t al = dp_ber_align_detect (rep, w, truth + a, w, m, t - a, n,
-                                            0, (int)lag_span, pfa);
-      if (al.ok && al.lag == 0
-          && ber_marker_holds (truth, n_truth, rx, n_rx, m, t, n, span, pfa,
-                               al.threshold, r2))
-        {
-          out = t;
-          break;
-        }
-      if (dir < 0)
-        {
-          if (t < step)
-            break;
-          t -= step;
-        }
-      else
-        t += step;
-    }
-  free (rep);
-  free (r2);
-  return out;
+  return sy;
 }
 
 /* --- 3. The settled window ----------------------------------------------- */
@@ -560,7 +368,6 @@ typedef struct
   int                   m, bps; /**< mirrors of its configuration          */
   unsigned long         target_errors;
   unsigned long         errors, symbols, bit_errors, bits, skipped, bursts;
-  double evm_sum, m2m4_sum; /**< test-side cross-checks               */
 } dp_ber_t;
 
 /** @brief Refresh the mirrors from the meter. */
@@ -572,19 +379,7 @@ dp_ber_refresh (dp_ber_t *b)
   b->bit_errors = (unsigned long)dp_ber_meter_get_bit_errors (b->meter);
   b->bits       = (unsigned long)dp_ber_meter_get_bits (b->meter);
   b->skipped    = (unsigned long)dp_ber_meter_get_skipped (b->meter);
-}
-
-/** @brief Accumulate the two truth-free cross-checks over `[lo, hi)` — the
- *  SAME window the error rate used. Composition over library primitives, not
- *  a second implementation of either. */
-static inline int
-dp_ber_evm_m2m4 (dp_ber_t *b, const float _Complex *rx, size_t lo, size_t hi)
-{
-  if (hi <= lo || hi - lo < 20)
-    return 0;
-  b->evm_sum += dp_ber_evm_db (rx, hi, lo, hi, b->m);
-  b->m2m4_sum += dp_snr_m2m4_db (rx + lo, hi - lo);
-  return 1;
+  b->bursts     = (unsigned long)b->meter->bursts;
 }
 
 /** @brief Reset an accumulator for constellation @p m and an error target. */
@@ -592,12 +387,11 @@ static inline void
 dp_ber_init (dp_ber_t *b, int m, unsigned long target_errors)
 {
   b->m             = (m < 2) ? 2 : m;
-  b->bps           = mpsk_bps (b->m);
+  b->bps           = dp_mpsk_bps (b->m);
   b->target_errors = target_errors ? target_errors : DP_BER_TARGET_ERRORS;
   b->meter         = dp_ber_meter_create (b->m, b->target_errors, DP_BER_CONF);
   b->errors = b->symbols = b->bit_errors = b->bits = 0;
   b->skipped = b->bursts = 0;
-  b->evm_sum = b->m2m4_sum = 0.0;
 }
 
 /** @brief Release the meter behind a dp_ber_t. */
@@ -644,7 +438,7 @@ dp_ber_score (dp_ber_t *b, const float _Complex *rx, size_t lo, size_t hi,
               const uint8_t *truth, size_t n_truth, const dp_ber_marker_t *mk,
               const dp_ber_sync_t *sy)
 {
-  ber_align_t a;
+  dp_ber_align_t a;
   /* No marker means no exclusion. dp_ber_meter_set_align() reads n_marker == 0
      as "use the default 256", so say it with a t0 past the end of the truth
      instead — every index then falls before the marker and is scored. */
@@ -661,8 +455,6 @@ dp_ber_score (dp_ber_t *b, const float _Complex *rx, size_t lo, size_t hi,
   dp_ber_meter_set_align (b->meter, a, t0, mn, pd);
   dp_ber_meter_score (b->meter, rx, hi, lo, hi);
   dp_ber_refresh (b);
-  if (dp_ber_evm_m2m4 (b, rx, lo, hi))
-    b->bursts++;
 }
 
 /* --- 5. The confidence interval - exact, at every error count ------------ */
@@ -710,8 +502,8 @@ typedef struct
 static inline dp_ber_ci_t
 dp_ber_ci (unsigned long errors, unsigned long symbols, double conf)
 {
-  ber_interval_t i = dp_ber_confidence (errors, symbols, conf);
-  dp_ber_ci_t    c;
+  dp_ber_interval_t i = dp_ber_confidence (errors, symbols, conf);
+  dp_ber_ci_t       c;
   c.p_hat   = i.p_hat;
   c.lo      = i.lo;
   c.hi      = i.hi;
@@ -754,37 +546,15 @@ typedef struct
 } dp_ber_report_t;
 
 /**
- * @brief Apply the three gates to an accumulated measurement.
+ * @brief The library's report, with a harness's two gates before it.
  *
- * The `sane` gate is the one that catches what a passing test never questions.
- * It fails when:
+ * The rates, the cross-checks and the verdict are dp_ber_meter_report()'s,
+ * whose header has the rules. A harness adds what only it can know, whether
+ * the window was settled and this burst aligned, and asks both first: no
+ * truth-free check sees an unsettled window. An 8PSK measurement once read an
+ * EVM within 0.3 dB of the bound beside an SER of 5.9e-3.
  *
- *   - **the EVM BEATS the matched-filter bound** by more than 1 dB. `EVM_dB =
- *     -(Es/N0)_dB` at the matched-filter output (an I/Q-plane quantity against
- *     an I/Q-plane bound — no factor of two, and quoting one flatters the
- *     result by 3 dB). Nothing can be better than that, so an EVM below it
- *     means the measurement is wrong, never that the receiver is brilliant;
- *   - **the whole SER interval sits BELOW the coherent bound.** A receiver
- *     cannot beat theory at its own Es/N0. Statistically significant "better
- *     than theory" is the signature of an alignment that was optimised over
- *     rather than detected, or of scoring known symbols;
- *   - **the blind M2M4 Es/N0 disagrees with the stated one by > 3 dB.** It is
- *     truth-free and independent, so a disagreement means the stimulus is not
- *     at the Es/N0 you think it is;
- *   - **EVM and M2M4 disagree with each other by > 4 dB.** They are not
- *     redundant: M2M4 uses only `|x|^2` and `|x|^4` moments, so it is
- *     ROTATION-BLIND, while the EVM estimates one global rotation. A spinning
- *     constant-modulus constellation reads a healthy M2M4 and a collapsed EVM
- *     — measured `ber=0.404 evm=-2.5 dB m2m4=15.3 dB`, which localised the
- *     fault to unrecovered carrier phase and ruled out SNR, timing and a
- *     symbol famine in one measurement.
- *
- * Note what `sane` does NOT claim. Both truth-free validators estimate the
- * constellation rotation from the data, so **neither can see an unsettled
- * window**: an 8PSK measurement once read an EVM within 0.3 dB of the bound,
- * a mean phase error of -0.0002 rad, and not one symbol beyond the +-pi/8
- * decision boundary, beside an SER of 5.9e-3. That is what the `settled` gate
- * is for, and why it is separate.
+ * `sane` is the verdict with few errors allowed: `enough` is its own gate.
  *
  * @param b        The accumulator.
  * @param esn0_db  Matched-filter-output Es/N0 the stimulus was built at.
@@ -798,18 +568,27 @@ static inline dp_ber_report_t
 dp_ber_report (const dp_ber_t *b, double esn0_db, const dp_ber_sync_t *sy,
                size_t lo, size_t hi, int settled, double conf)
 {
-  dp_ber_report_t r;
-  double          esn0 = pow (10.0, esn0_db / 10.0);
-  double          n    = (double)(b->bursts ? b->bursts : 1);
+  /* On a copy: the mirrors are the harness's to fill, the confidence is the
+     call's, and a harness judges a refused burst by `sy`, one at a time. */
+  dp_ber_meter_state_t met = *b->meter;
+  dp_ber_report_t      r;
+  met.errors                    = b->errors;
+  met.symbols                   = b->symbols;
+  met.bit_errors                = b->bit_errors;
+  met.bits                      = b->bits;
+  met.conf                      = conf;
+  met.refused                   = 0;
+  const dp_ber_meter_report_t q = dp_ber_meter_report (&met, esn0_db);
 
   r.ser          = dp_ber_ci (b->errors, b->symbols, conf);
   r.ber          = dp_ber_ci (b->bit_errors, b->bits, conf);
-  r.evm_db       = b->evm_sum / n;
+  r.evm_db       = q.evm_db;
   r.evm_floor_db = dp_test_evm_scatter_floor_db (b->m);
-  r.m2m4_db      = b->m2m4_sum / n;
+  r.m2m4_db      = q.snr_db;
   r.esn0_db      = esn0_db;
-  r.theory_ser   = dp_ber_theory_ser (b->m, esn0);
-  r.theory_ber   = dp_ber_theory_ber (b->m, esn0);
+  r.theory_ser   = q.theory_ser;
+  r.theory_ber   = q.theory_ber;
+  r.loss_db      = q.loss_db;
   r.window_lo    = lo;
   r.window_hi    = hi;
   r.lag          = (sy && sy->ok) ? sy->lag : 0;
@@ -817,62 +596,14 @@ dp_ber_report (const dp_ber_t *b, double esn0_db, const dp_ber_sync_t *sy,
   r.settled      = settled ? 1 : 0;
   r.aligned      = (sy && sy->ok) ? 1 : 0;
   r.enough       = dp_ber_enough (b);
-  r.loss_db      = (b->errors && b->symbols)
-                       ? esn0_db - dp_ber_esn0_db_for_ser (b->m, r.ser.p_hat)
-                       : NAN;
-
-  r.sane = 1;
-  r.why  = "ok";
-  if (!r.settled)
-    {
-      r.why  = "window is not settled: every metric in it measures settling";
-      r.sane = 0;
-    }
-  else if (!r.aligned)
-    {
-      r.why  = sy ? sy->why : "no alignment was detected";
-      r.sane = 0;
-    }
-  else if (b->symbols == 0)
-    {
-      r.why  = "no symbols scored";
-      r.sane = 0;
-    }
-  else if (r.evm_db < -esn0_db - 1.0)
-    {
-      r.why  = "EVM beats the matched-filter bound: the measurement is wrong";
-      r.sane = 0;
-    }
-  else if (r.evm_db > r.evm_floor_db - 1.0)
-    {
-      r.why  = "EVM is at the fully-scattered floor: no usable constellation";
-      r.sane = 0;
-    }
-  else if (fabs (r.evm_db + esn0_db) > 3.0)
-    {
-      r.why  = "EVM does not track -(Es/N0): the window or the level is wrong";
-      r.sane = 0;
-    }
-  else if (b->errors && r.ser.hi < r.theory_ser)
-    {
-      r.why  = "SER interval sits entirely below the coherent bound";
-      r.sane = 0;
-    }
-  else if (fabs (r.m2m4_db - esn0_db) > DP_BER_M2M4_AGREE_DB)
-    {
-      r.why  = "blind M2M4 Es/N0 disagrees with the stimulus";
-      r.sane = 0;
-    }
-  else if (fabs (r.m2m4_db + r.evm_db) > 4.0)
-    {
-      r.why  = "EVM and M2M4 disagree: suspect an unrecovered rotation";
-      r.sane = 0;
-    }
-  else if (!r.enough)
-    {
-      r.why = "error target not reached: the interval is wider than reported";
-    }
-  r.ok = r.settled && r.aligned && r.enough && r.sane;
+  r.sane         = r.settled && r.aligned
+                   && (q.verdict == DP_BER_VERDICT_OK
+                       || q.verdict == DP_BER_VERDICT_FEW_ERRORS);
+  r.why = !r.settled
+              ? "window is not settled: every metric in it measures settling"
+          : !r.aligned ? (sy ? sy->why : "no alignment was detected")
+                       : dp_ber_verdict_why (q.verdict);
+  r.ok  = r.sane && r.enough;
   return r;
 }
 
@@ -954,30 +685,18 @@ dp_ber_measure (dp_ber_t *b, const float _Complex *rx, size_t n_rx,
                 const uint8_t *truth, size_t n_truth, double esn0_db,
                 size_t settle, int settled, const dp_ber_marker_t *mk)
 {
-  dp_ber_marker_t local;
-  dp_ber_sync_t   sy;
-  size_t          lo, hi;
+  dp_ber_sync_t sy;
+  size_t        lo, hi;
 
   if (!mk)
     {
-      /* Align on truth symbols placed a full lag-span past the settling
-         point, so the marker is guaranteed to sit inside the settled part of
-         the record whatever the (still unknown) lag turns out to be. */
-      local.sym = NULL;
-      local.n   = DP_BER_SYNC_SYMS;
-      /* ... and moved on past any stretch of truth no alignment can be
-         fixed on (dp_ber_marker_place()). None at all is spelled as a t0
-         past the end of the truth, which the detector refuses, so the
-         burst reports unaligned rather than borrowing a SIZE_MAX that
-         wraps the detector's bounds check. */
-      local.t0 = dp_ber_marker_place (truth, n_truth, rx, n_rx, b->m,
-                                      settle + (size_t)DP_BER_LAG_SPAN, 0,
-                                      DP_BER_LAG_SPAN, DP_BER_SYNC_PFA, 1);
-      if (local.t0 == SIZE_MAX)
-        local.t0 = n_truth;
-      local.period = 0;
-      local.reps   = 0;
-      mk           = &local;
+      /* A blind marker is the library's own measurement. */
+      dp_ber_meter_set_truth (b->meter, truth, n_truth);
+      dp_ber_meter_measure (b->meter, rx, n_rx, esn0_db, settle, 0, 0, 0.0);
+      dp_ber_refresh (b);
+      sy = dp_ber_sync_of (b->meter->last);
+      return dp_ber_report (b, esn0_db, &sy, sy.ok ? b->meter->win_lo : settle,
+                            n_rx, settled, DP_BER_CONF);
     }
   sy = dp_ber_sync (rx, n_rx, truth, n_truth, mk, b->m, DP_BER_LAG_SPAN,
                     DP_BER_SYNC_PFA);

@@ -45,6 +45,7 @@ from collections.abc import Callable
 from typing import Any
 
 from probe.sdk import fluent
+from probe.sdk.fluent.exit import get_ending
 
 from ._worker_exit import WORKER_CLOSE_SECONDS, WORKER_HOLD_SECONDS, capped_finish_timeout, run_held
 
@@ -243,8 +244,9 @@ def _process_ending(in_flight: BaseException | None) -> str | None:
     """How this process is ending, as far as anything recorded it: fluent's
     exit hooks (the last word: an uncaught exception, ``sys.exit``), else the
     exception a worker is exiting on."""
-    if fluent._in_hooks_process() and fluent._exit_recorded:
-        return fluent._exit_status
+    recorded = get_ending()
+    if recorded is not None:
+        return recorded
     if in_flight is None:
         return None
     if isinstance(in_flight, KeyboardInterrupt):

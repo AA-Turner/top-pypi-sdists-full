@@ -14,8 +14,10 @@ except ImportError:  # pragma: no cover - CPU-only installs
 
 
 if triton is not None:
-
-    @triton.jit
+    # A step cut out of a longer one hands over the slots from its first token on, so their address
+    # is 16-byte aligned or not by where the cut falls. A second form for that would compile on the
+    # first request that needs it.
+    @triton.jit(do_not_specialize_on_alignment=["slot_ptr"])
     def _bypass_scatter_kernel(
         k_ptr,
         v_ptr,

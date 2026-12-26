@@ -11,9 +11,11 @@ from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import Any
 
-from shipmill import snapshot, walk
-from shipmill.domain.gate import watch_waits
-from shipmill.findings import Finding, fingerprint
+from shipmill.domain.gate import walk_order, watch_waits
+from shipmill.domain.gate.item_identity import fingerprint, item_key
+from shipmill.domain.gate.watch_row import WatchRow as Finding
+from shipmill.domain.gate.watch_snapshot import printed
+from shipmill.store.walk_records import record_of
 from tests import watch_out as watch
 
 NOW = dt.datetime(2026, 12, 23, 12, tzinfo=dt.UTC)
@@ -94,16 +96,16 @@ def shown(row: Any) -> dict[str, Any]:
         "gate": {
             "agent": item.agent,
             "kind": item.kind,
-            "tier": walk.tier_of(item),
+            "tier": walk_order.tier_of(item),
             "line": item.line(),
             "brief": item.brief(),
             "held": item.held,
             "first": item.first_by_impact,
             "started": repr([(n, item.started(n)) for n in (1, 2)]),
             "fingerprint": fingerprint([item]),
-            "key": walk.item_key(item),
-            "kept": walk.record_of(item),
-            "snapshot": snapshot.printed(item),
+            "key": item_key(item),
+            "kept": record_of(item),
+            "snapshot": printed(item),
         },
     }
 

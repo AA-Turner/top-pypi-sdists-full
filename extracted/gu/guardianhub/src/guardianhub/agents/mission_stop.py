@@ -60,7 +60,8 @@ async def read_mission(tenant_id: str, session_id: str, fresh: bool = False) -> 
         return hit[1]
     from guardianhub.agents.mission_ledger import MissionLedgerClient
     row = await MissionLedgerClient(key[0], timeout=READ_TIMEOUT_S).get_mission(key[1])
-    mission = {k: row.get(k) for k in ("status", "error", "masking")} if row else None
+    from guardianhub.agents.ignored_memories import ids_of
+    mission = {**{k: row.get(k) for k in ("status", "error", "masking")}, "ignored_memories": ids_of(row)} if row else None
     if len(_seen) > 2000:
         _seen.clear()
     _seen[key] = (now, mission)

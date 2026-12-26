@@ -8,6 +8,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from probe.foundation.signal_safe import keep_handlers_out
 from probe.sdk.delivery.ops.ops import is_past_attempt
 from probe.sdk.delivery.outbox.progress import QueueTally, load_progress
 from probe.sdk.delivery.status_fields import StatusField
@@ -105,6 +106,7 @@ def read_records(queues: list, run_ref: str) -> RunView:
     return view
 
 
+@keep_handlers_out
 def count_run(
     queues: list,
     run_ref: str,

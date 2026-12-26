@@ -76,10 +76,11 @@ extern "C" {
  * The Python binding passes the index of `"shift"` / `"midpoint"`, so these
  * values ARE that order; a C caller may use either spelling.
  */
-typedef enum {
-    U8_TO_F32_SHIFT    = 0, /**< `(x - 128) * 2^-7`: exact, fast, DC-biased */
-    U8_TO_F32_MIDPOINT = 1  /**< `(x - 127.5) / 127.5`: symmetric, unbiased */
-} u8_to_f32_mode_t;
+typedef enum
+{
+  DP_U8_TO_F32_SHIFT    = 0, /**< `(x - 128) * 2^-7`: exact, fast, DC-biased */
+  DP_U8_TO_F32_MIDPOINT = 1  /**< `(x - 127.5) / 127.5`: symmetric, unbiased */
+} dp_u8_to_f32_mode_t;
 
 /**
  * @brief U8ToF32 state.
@@ -87,7 +88,7 @@ typedef enum {
  * Allocate with dp_u8_to_f32_create().
  */
 typedef struct {
-    int   mode;   /**< Mapping, a u8_to_f32_mode_t value; set and
+    int   mode;   /**< Mapping, a dp_u8_to_f32_mode_t value; set and
                        validated at create, never changed. */
     float iscale; /**< `1/127.5f`, set at create for the midpoint
                        multiply (unused in shift mode). */
@@ -96,8 +97,8 @@ typedef struct {
 /**
  * @brief Create a u8_to_f32 instance.
  *
- * @param mode  #U8_TO_F32_SHIFT (0) or #U8_TO_F32_MIDPOINT (1); from Python,
- *              the string `"shift"` (default) or `"midpoint"`.
+ * @param mode  #DP_U8_TO_F32_SHIFT (0) or #DP_U8_TO_F32_MIDPOINT (1); from
+ *              Python, the string `"shift"` (default) or `"midpoint"`.
  * @return Heap-allocated state, or NULL for an unknown @p mode.  The
  *         allocation itself cannot fail visibly: it aborts on out-of-memory
  *         (dp_xcalloc), as every fixed-size internal allocation does.
@@ -144,7 +145,7 @@ void dp_u8_to_f32_reset(dp_u8_to_f32_state_t *state);
  * @return `(x - 128) / 128`, in `[-1, 127/128]`.
  */
 JM_FORCEINLINE float
-u8_to_f32_shift(uint8_t x)
+dp_u8_to_f32_shift(uint8_t x)
 {
     /* 2^-7, spelled as an exact quotient rather than `0x1p-7f`: a
      * hexadecimal float literal is C99 and C++17, and this header is
@@ -163,7 +164,7 @@ u8_to_f32_shift(uint8_t x)
  * @return `(x - 127.5) / 127.5` to within the last bit, in `[-1, +1]`.
  */
 JM_FORCEINLINE float
-u8_to_f32_midpoint(const dp_u8_to_f32_state_t *state, uint8_t x)
+dp_u8_to_f32_midpoint(const dp_u8_to_f32_state_t *state, uint8_t x)
 {
     return ((float)x - 127.5f) * state->iscale;
 }
@@ -192,8 +193,9 @@ u8_to_f32_midpoint(const dp_u8_to_f32_state_t *state, uint8_t x)
 JM_FORCEINLINE JM_HOT float
 dp_u8_to_f32_step(const dp_u8_to_f32_state_t *state, uint8_t x)
 {
-    return state->mode == U8_TO_F32_MIDPOINT ? u8_to_f32_midpoint(state, x)
-                                             : u8_to_f32_shift(x);
+  return state->mode == DP_U8_TO_F32_MIDPOINT
+             ? dp_u8_to_f32_midpoint (state, x)
+             : dp_u8_to_f32_shift (x);
 }
 
 /**

@@ -306,7 +306,7 @@ class SpotifyArtistTopTrack(BaseModel):
 
 class SpotifyPlayCountData(BaseModel):
     items: list[SpotifyPlayCountItem] = Field(
-        description="Play-count records for the requested Spotify entity (one per track). Populated whenever the provider has data for the entity."
+        description="Play-count records, one per track: the track itself for a track link, every track of the album for an album link, and the artist's top tracks (10 at most) for an artist link. Populated whenever the provider has data for the entity."
     )
 
 

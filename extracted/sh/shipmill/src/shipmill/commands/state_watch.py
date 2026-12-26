@@ -35,6 +35,7 @@ from shipmill.commands.script_base__red import Read as ReadBase
 from shipmill.commands.script_base__red import read as read_base
 from shipmill.commands.script_chains_show import Chain
 from shipmill.commands.script_chains_show import read as read_chain
+from shipmill.commands.script_precheck import read as prechecked
 from shipmill.commands.script_trends import Trends
 from shipmill.commands.script_trends import read as read_trends
 from shipmill.commands.state_intake import Asked as IntakeAsked
@@ -65,6 +66,7 @@ from shipmill.domain.gate import (
     watch_upstream,
     watch_waits,
 )
+from shipmill.domain.gate.precheck import KeptRead, kept_reads
 from shipmill.domain.gate.watch_facts import Issue, Known, Run, WatchRefused
 from shipmill.domain.gate.watch_feedback import Feedback
 from shipmill.domain.gate.watch_landing import Comments, HoldStates, Queue, Window
@@ -73,7 +75,15 @@ from shipmill.domain.gate.watch_plans import IntakeShown, Plans
 from shipmill.domain.gate.watch_plugin import PathCli
 from shipmill.domain.gate.watch_questions import DIRECTION, UPGRADE_LABEL, Direction, Upgrades
 from shipmill.domain.gate.watch_release import PlanFailed, pypi_wait_row
-from shipmill.domain.gate.watch_row import EXPEDITABLE, IN_PROGRESS_ISSUES, ISSUES, WatchRow, made
+from shipmill.domain.gate.watch_row import (
+    EXPEDITABLE,
+    IN_PROGRESS_ISSUES,
+    ISSUES,
+    GateRead,
+    GateReadFailed,
+    WatchRow,
+    made,
+)
 from shipmill.domain.gate.watch_snapshot import SNAPSHOT_FRESH, SNAPSHOT_KEYS, Snapshot, snapshot_row
 from shipmill.domain.gate.watch_tiers import TIERS, BaseReading, Due
 from shipmill.domain.gate.watch_waits import Subject
@@ -89,8 +99,10 @@ from shipmill.domain.measures import drift
 from shipmill.domain.reference import ItemRef
 from shipmill.forge import gh_call, permission, watch_reads
 from shipmill.forge.pinned_cli import no_version, pinned, unserved
+from shipmill.forge.precheck import gh_transport
 from shipmill.forge.repo_gh import RepoGh
 from shipmill.forge.watch_reads import DeploymentsForbidden, shown_command
+from shipmill.host import checkout, watch_checkout
 from shipmill.policy import role_table
 from shipmill.policy.autonomy import AGENT_STAGES, Autonomy, EnvironmentName, Hold, Stage, StageKind
 from shipmill.policy.environments import Environment
@@ -102,8 +114,7 @@ from shipmill.policy.triage_settings import TriageSettings
 from shipmill.release_marks import incident as incident_pair
 from shipmill.release_marks import proposal as proposal_pair
 from shipmill.script_commands import CHAINS_SCRIPT, TRENDS_SCRIPT, child_failure
-from shipmill.scripts import precheck
-from shipmill.store import checkout, watch_checkout
+from shipmill.store import plugin_pin
 from shipmill.store import watch_host as host_reads
 from shipmill.store.gate_records import HANDED
 from shipmill.thread_output import Pool, captured
@@ -186,13 +197,11 @@ def on_path(name: str) -> str | None:
 
 
 def plugin_version() -> str:
-    """The release the plugin pins (plugin_pin.plugin_version), its refusal as the watch's"""
-    from shipmill.plugin_pin import plugin_version  # noqa: PLC0415 - few reads name the pin
-
+    """The release the plugin pins (store.plugin_pin), its refusal as the watch's"""
     try:
-        return plugin_version()
-    except SystemExit as refused:  # plugin_pin's refusal, config.Refused
-        raise WatchRefused(str(refused).removeprefix("error: ")) from None
+        return plugin_pin.plugin_version()
+    except ShipmillError as refused:
+        raise WatchRefused(str(refused)) from None
 
 
 def shipmill_cli(tool: str | None = None) -> list[str]:
@@ -1714,7 +1723,7 @@ def swept_rows(w: Watch) -> list[WatchRow]:
 # -- the gate's snapshot (spec 103, Part 2) ---------------------------------------------------------
 
 
-def snapshot_of(data: object) -> tuple[str, dt.datetime, list[str], list[Any], tuple[int, ...], list[Any]]:
+def snapshot_of(data: object) -> tuple[str, dt.datetime, list[str], tuple[KeptRead, ...], tuple[int, ...], list[Any]]:
     """The snapshot the gate writes: at, flags, precheck, tiers, and rows, and tier 6's readings
     beside them or not (Part 3); ValueError otherwise"""
     if not isinstance(data, dict) or not SNAPSHOT_KEYS <= set(data) <= {*SNAPSHOT_KEYS, *PATCH_KEYS}:
@@ -1728,7 +1737,7 @@ def snapshot_of(data: object) -> tuple[str, dt.datetime, list[str], list[Any], t
     flags = data["flags"]
     if not isinstance(flags, list) or not all(isinstance(f, str) for f in flags):
         raise ValueError("flags must be a list of strings")
-    kept = precheck.kept_of(data["precheck"])
+    kept = kept_reads(data["precheck"])
     if not kept:
         raise ValueError("it holds no pre-check read, so nothing shows the forge unchanged")
     tiers = data["tiers"]
@@ -1773,7 +1782,7 @@ def fresh_snapshot(
     other = next((k.path for k in kept if not k.path.startswith(f"repos/{repo}/")), None)
     if other is not None:  # its rows are another repo's, whatever that repo's reads say (D-16)
         return f"it read another repo: {other}"
-    moved = [r.kept.path for r in precheck.precheck([k.path for k in kept], kept, transport) if r.moved]
+    moved = prechecked([k.path for k in kept], kept, transport).moved
     if moved:
         more = f" and {len(moved) - 1} more" if moved[1:] else ""
         return f"the forge moved since the gate read it: {moved[0]}{more}"
@@ -2008,7 +2017,7 @@ def read(
     config = config_of(top, asked.config) if configured is None else configured(top)
     notes: list[str] = []
     if asked.snapshot is not None:  # spec 103: the gate's rows when nothing moved since it read them
-        transport = precheck.gh_transport(str(top))
+        transport = gh_transport(str(top))
         fresh = fresh_snapshot(asked.snapshot.absolute(), asked.repo, asked.flags(), now, transport)
         if isinstance(fresh, Snapshot):
             return Watched(NAME, asked.repo, fresh.action, fresh.ordered(), (fresh.line(),))
@@ -2028,31 +2037,11 @@ def run(argv: Sequence[str], home: Path | None = None) -> Watched:
 # -- the gate's read ----------------------------------------------------------------------------------
 
 
-@dataclass(frozen=True)
-class GateRead:
-    """A --tier or --sweep read the gate made in this process (S-148-10): its rows in the order
-    the report prints them, and what the read had to say beside them, a line each, tier 6's patch
-    drift lines among it (S-103-21)"""
-
-    rows: list[WatchRow]
-    stderr: str
-
-
-class GateReadFailed(Exception):
-    """A gate read that raised (S-148-11): the exit code its process would have exited with, and
-    why, its traceback last for an uncaught error, as a failed child left them"""
-
-    def __init__(self, code: int, stderr: str) -> None:
-        super().__init__(f"exit {code}: {stderr.strip()[-500:]}")
-        self.code = code
-        self.stderr = stderr
-
-
 def gate_read(
     argv: Sequence[str], env: Mapping[str, str] | None = None, known: Mapping[str, object] | None = None
 ) -> GateRead:
     """S-148-10, S-148-12: the gate's --tier or --sweep read, made in this process with no child
-    for the watch: argv the command's words after `state watch`, as the gate's watch_command builds them,
+    for the watch: argv the command's words after `state watch`, as the gate's watch_words builds them,
     known what its change check read, given as a value rather than --known's file and checked as
     --known's file is (known_of; None for the sweep, and for a tier read none was given). Every command
     the read starts runs with env (the tick's read token; None: this process's own), and

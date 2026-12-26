@@ -31,9 +31,10 @@ from binascii import hexlify
 from requests import post
 
 from tplinkrouterc6u.client.c6u import TplinkBaseRouter
-from tplinkrouterc6u.common.exception import ClientException, ClientError
+from tplinkrouterc6u.common.exception import ClientException, ClientError, SessionExpired
 
-# SG_L1_S2 and CE_RED certifications that trigger enhanced encryption
+# These labels also appear on encrypted SG firmwares whose login still succeeds;
+# a certification match alone must not switch the client to plaintext.
 SG_CERTIFICATIONS = ['SG CLS L1 STAGE2', 'EU CE RED']
 
 SIGNATURE_OFFSET = 53
@@ -288,23 +289,19 @@ class TplinkRouterSG(TplinkBaseRouter):
         self._request_pwd_keys()
         self._request_auth_keys()
 
-        # SHA256 hash of username + password (not MD5)
+        # SG hashes username+password with SHA256; classic LuCI uses MD5.
         self._hash = sha256((self.username + self.password).encode()).hexdigest()
 
-        # Generate AES session key
         self._generate_aes_key()
 
-        # RSA encrypt password with PKCS1 v1.5 (password uses v1.5, not OAEP)
+        # Password stays PKCS#1 v1.5; OAEP is only for the login signature.
         encrypted_pwd = self._rsa_v15_encrypt(self.password, self._pwdNN, self._pwdEE)
 
-        # Build and AES-encrypt the login payload
         login_data = self._get_login_payload(encrypted_pwd)
         encrypted_data = self._aes_encrypt(login_data)
 
-        # Build OAEP-encrypted signature
         sign = self._build_login_signature(len(encrypted_data))
 
-        # Send login request
         url = '{}/cgi-bin/luci/;stok=/login?form=login'.format(self.host)
         body = 'sign={}&data={}'.format(sign, quote(encrypted_data))
         response = post(
@@ -423,6 +420,9 @@ class TplinkRouterSG(TplinkBaseRouter):
         if isinstance(resp, dict) and self._is_valid_response(resp):
             self._remember_envelope(resp)
             return resp.get(self._data_block, resp)
+        # Expiry raises even with ignore_errors: callers re-login only on SessionExpired.
+        if self._is_session_expired(resp):
+            self._raise_session_expired(path, resp)
         if ignore_errors:
             return resp
         message = ('TplinkRouterSG - Response with error; Request {} - Response {}'
@@ -448,13 +448,11 @@ class TplinkRouterSG(TplinkBaseRouter):
         is_write = 'operation=write' in data or 'operation=save' in data or 'operation=update' in data
         path, data = self._merge_path_and_body_params(path, data)
 
-        # AES encrypt the request data
         encrypted_data = self._aes_encrypt(data)
 
-        # REPLACE_HASH: update hash with SHA256 of encrypted data
+        # HMAC is keyed from SHA256 of the ciphertext, not the login password hash.
         self._hash = sha256(encrypted_data.encode()).hexdigest()
 
-        # Build HMAC-SHA256 signature
         sign = self._build_request_signature(len(encrypted_data))
 
         url = '{}/cgi-bin/luci/;stok={}/{}'.format(self.host, self._stok, path)
@@ -477,17 +475,34 @@ class TplinkRouterSG(TplinkBaseRouter):
             return None
 
         resp = None
+        decrypted = None
         decrypted_text = None
         try:
             resp = response.json()
+            raw = resp.get('data') if isinstance(resp, dict) else None
+            if isinstance(resp, dict) and not (isinstance(raw, str) and raw):
+                # Nothing to decrypt. A plaintext answer is not authenticated in this mode, so it
+                # never counts as data: expiry raises (callers re-login only on SessionExpired,
+                # even with ignore_errors) and with ignore_errors an error envelope is returned.
+                if self._is_session_expired(resp):
+                    self._raise_session_expired(path, resp)
+                if ignore_errors and (resp.get('success') is False
+                                      or resp.get('errorcode') not in (None, 0, '0')):
+                    return resp
+                raise ValueError('no encrypted data block')
             decrypted_text = self._aes_decrypt(resp['data'])
             decrypted = json.loads(decrypted_text)
 
             if self._is_valid_response(decrypted):
                 self._remember_envelope(decrypted)
                 return decrypted.get(self._data_block, decrypted)
+            elif (self._is_session_expired(decrypted)
+                  or self._is_session_expired(resp)):
+                self._raise_session_expired(path, decrypted if decrypted else resp)
             elif ignore_errors:
                 return decrypted
+        except SessionExpired:
+            raise
         except Exception as e:
             error = ('TplinkRouterSG - Unknown response - {}; Request {} - Response {}'
                      .format(e, path, response.text[:200] if response.text else ''))
@@ -498,6 +513,9 @@ class TplinkRouterSG(TplinkBaseRouter):
                     error += ' Decrypted response - {}'.format(self._aes_decrypt(resp['data']))
                 except Exception:
                     pass
+            if (self._is_session_expired(resp)
+                    or self._is_session_expired(decrypted)):
+                self._raise_session_expired(path, resp if resp is not None else decrypted)
             if self._logger:
                 self._logger.debug(error)
             raise ClientError(error)

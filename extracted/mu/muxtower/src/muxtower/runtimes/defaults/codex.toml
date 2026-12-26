@@ -81,7 +81,8 @@ under = '[ \t]|$|─{8,}[ \t]*$'
 composer = '[›»](?![ \t]*\d+\.)'
 # A dialog right under a message echoed above it: a cursor on a numbered choice, or its footer of keys.
 not_composer = '^[ \t]*[›>][ \t]*\d+\.|(?i:enter\s+(?:to\s+)?(?:submit|confirm|continue)|esc\s+(?:to\s+)?cancel)'
-# The draft's lines, then its footer: no later "›" or ">" line, indented or not (a dialog's).
+# The draft's lines, then its footer: no later "›" or ">" line, indented or not (a past message above a question's
+# choices, or a dialog's, is no box).
 typed = '[›»](?![ \t]*\d+\.)[ \t\u00a0]?([^\n]*(?:\n[ \t]{2}[ \t]*[^\s›][^\n]*)*)(?:\n(?![ \t]*[›>])[^\n]*)*\Z'
 # Shell mode: "!" in the place of "›", alone or before the command, over the composer's own rule (0.177.3).
 shell = '!(?![^ \t\u00a0\n])[^\n]*(?:\n(?:[ \t]+[^\n]*)?)*\n─{8,}[ \t]*$'
@@ -98,6 +99,11 @@ item = '(?:[■•◦›»⚠✔✗✘]|─+[ \t])[ \t]*\S'
 # line is under a draft's); or, for a tool's, indented under the call it asks about.
 # The first row with the cursor stands for all (`(?>`): tried from each, a screen full of them takes long.
 dialog_end = '\A(?:(?>(?s:.*?)^›[ \t]*\d+\.[ \t]+\S)(?s:.*)^[ \t]*(?i:(?!\d+\.[ \t])(?:press\s+enter\s+to\s+\w+(?:\s+\w+)?|(?:press\s+)?enter\s+to\s+\w+(?:[ \t]+\w+){0,3}(?:\s*,(?:\s+or)?|\s+or)\s+(?:press\s+)?(?:enter|esc|tab|space|\^c|(?:ctrl|shift|alt)\+\w+|[↑↓←→])\s+(?!~|/\w)[^\s·|•─■›]++(?:[ \t]++(?!~|/\w)[^\s·|•─■›]++){0,5}+(?:\n[ \t]*+(?!\d+\.[ \t])(?!~|/\w)[^\s·|•─■›]++(?:[ \t]++(?!~|/\w)[^\s·|•─■›]++){0,5}+)?+|(?:press\s+)?(?:(?:enter|esc|tab|space|\^c|(?:ctrl|shift|alt)\+\w+|[↑↓←→])(?:/|[ \t]+or[ \t]+)){0,3}(?:(?:enter|esc|tab|space|\^c|(?:ctrl|shift|alt)\+\w+|[↑↓←→])\s+or\s+)?(?:enter|esc)(?:(?:/|[ \t]+or[ \t]+)(?:enter|esc|tab|space|\^c|(?:ctrl|shift|alt)\+\w+|[↑↓←→])){0,3}(?:\s+or\s+(?:enter|esc|tab|space|\^c|(?:ctrl|shift|alt)\+\w+|[↑↓←→]))?\s+(?!~|/\w)[^\s·|•─■›]++(?:[ \t]++(?!~|/\w)[^\s·|•─■›]++){0,5}+(?:\n[ \t]*+(?!\d+\.[ \t])(?!~|/\w)[^\s·|•─■›]++(?:[ \t]++(?!~|/\w)[^\s·|•─■›]++){0,5}+)?+(?:\s*[·|•]\s*(?!~|/\w)[^\s·|•─■›]++(?:[ \t]++(?!~|/\w)[^\s·|•─■›]++){0,5}+(?:\n[ \t]*+(?!\d+\.[ \t])(?!~|/\w)[^\s·|•─■›]++(?:[ \t]++(?!~|/\w)[^\s·|•─■›]++){0,5}+)?+)+|(?:(?!~|/\w)[^\s·|•─■›]++(?:[ \t]++(?!~|/\w)[^\s·|•─■›]++){0,5}+(?:\n[ \t]*+(?!\d+\.[ \t])(?!~|/\w)[^\s·|•─■›]++(?:[ \t]++(?!~|/\w)[^\s·|•─■›]++){0,5}+)?+\s*[·|•]\s*)+(?:press\s+)?(?:(?:enter|esc|tab|space|\^c|(?:ctrl|shift|alt)\+\w+|[↑↓←→])(?:/|[ \t]+or[ \t]+)){0,3}(?:(?:enter|esc|tab|space|\^c|(?:ctrl|shift|alt)\+\w+|[↑↓←→])\s+or\s+)?(?:enter|esc)(?:(?:/|[ \t]+or[ \t]+)(?:enter|esc|tab|space|\^c|(?:ctrl|shift|alt)\+\w+|[↑↓←→])){0,3}(?:\s+or\s+(?:enter|esc|tab|space|\^c|(?:ctrl|shift|alt)\+\w+|[↑↓←→]))?\s+(?!~|/\w)[^\s·|•─■›]++(?:[ \t]++(?!~|/\w)[^\s·|•─■›]++){0,5}+(?:\n[ \t]*+(?!\d+\.[ \t])(?!~|/\w)[^\s·|•─■›]++(?:[ \t]++(?!~|/\w)[^\s·|•─■›]++){0,5}+)?+(?:\s*[·|•]\s*(?!~|/\w)[^\s·|•─■›]++(?:[ \t]++(?!~|/\w)[^\s·|•─■›]++){0,5}+(?:\n[ \t]*+(?!\d+\.[ \t])(?!~|/\w)[^\s·|•─■›]++(?:[ \t]++(?!~|/\w)[^\s·|•─■›]++){0,5}+)?+)*))|(?>(?s:.*?)^[ \t]+›[ \t]*\d+\.[ \t]+\S)(?s:.*)(?:(?i:enter\s+to\s+submit(?:\s+(?:answer|all))?(?:\s*\|?\s*(?:esc|[↑↓←→](?:/[↑↓←→])?)\s+to\s+\w+(?:[ \t]+\w+){0,2})++|tab\s+or\s+esc\s+to\s+clear\s+notes\s*\|?\s*enter\s+to\s+submit\s+(?:answer|all)))|(?s:.*)^[ \t]+(?:Would\s+you\s+like\s+to\s+(?:run\s+the\s+following\s+command|make\s+the\s+following\s+edits|grant\s+these\s+permissions)\?|Would\s+you\s+like\s+to\s+send\s+input\s+to\s|Approve\s+app\s+tool\s+call\?|Do\s+you\s+want\s+to\s+approve\s+network\s+access|Implement\s+this\s+plan\?|Trust\s+this\s+folder\?|Do\s+you\s+trust\s+the\s+contents\s+of\s+this\s+directory\?)[^\n]*(?:\n(?![•◦›■])[^\n]*)*\n›[ \t]*\d+\.[ \t]+\S[^\n]*(?:\n[ \t]*(?:\d+\.[ \t]|[ \t]{4}\S)[^\n]*|\n[ \t]*(?=\n|\Z))*|(?s:.*)^[•◦][ \t]+Calling\b[^\n]*(?:\n(?![•◦›■])[^\n]*)*\n[ \t]+›[ \t]*\d+\.[ \t]+\S[^\n]*(?:\n[ \t]*(?:\d+\.[ \t]|[ \t]{4}\S)[^\n]*|\n[ \t]*(?=\n|\Z))*)\Z'
+# The terminal's text cursor shows where one types and is hidden in every dialog of choices (seen in 0.172.0 and 0.179.0:
+# a command's and a tool's approval, a question, a plan, trust, the rate limit, the first sign-in, a new model's offer).
+# A question with its notes open takes typing: known by its footer.
+dialogs_hide_cursor = true
+typed_dialog = '(?i:tab\s+or\s+esc\s+to\s+clear\s+notes\s*\|?\s*enter\s+to\s+submit\s+(?:answer|all)(?:\s*\|?\s*(?:esc|[↑↓←→](?:/[↑↓←→])?)\s+to\s+\w+(?:[ \t]+\w+){0,2})*+)\s*\Z'
 # What waits to be sent, drawn between the conversation and the composer.
 aside = '•\s+(?:Messages\s+to\s+be\s+submitted|Queued\s+follow-up\s+inputs)[^↳]*\n[ \t]+↳'
 
@@ -345,13 +351,8 @@ id = "persistent"
 label = "Persistent"
 
 [submit]
-# `box`: only for the dialog rules, which tell a draft from a dialog by it; what is typed is read by `layout.typed`.
-# Its composer: "› " and what is typed, continued lines indented two spaces, then at most its footer: no later "›"
-# or ">" line, indented or not (a past message above a question's choices, or a dialog's, is no box; a "› 1." is a
-# choice). Typed text and an Enter right behind it can be taken for a paste and a new line (`enter_delay`): a
+# Typed text and an Enter right behind it can be taken for a paste and a new line (`enter_delay`): a
 # message still there is sent with Enter once more. Codex shows a burst of characters a moment late: given longer.
-# The first Enter and its retry can each leave a blank line immediately above the footer rule.
-box = '^›(?![ \t]*\d+\.)[ \t\u00a0]?([^\n]*(?:\n[ \t]{2}[ \t]*[^\s›][^\n]*)*)(?:(?:\n[ \t]*){1,2}(?=\n─{8,}))?(?:\n(?![ \t]*[›>])[^\n]*){0,5}\Z'
 image = '\[Image #\d+\]'
 # A paste past 1000 characters, collapsed: its characters counted; the same size again in one draft gets " #2".
 pasted = '\[Pasted Content (?P<chars>\d+) chars\](?: #\d+)?'

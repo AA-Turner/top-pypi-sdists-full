@@ -6155,7 +6155,9 @@ class TwitterNamespace:
     ) -> RunResult[TwitterTweetTranscriptData]:
         """Twitter Tweet Transcript
 
-        Extract the spoken transcript from a Twitter/X video tweet by URL.
+        Extract the spoken transcript from a Twitter/X video tweet by URL, for
+        videos of up to two minutes. A longer video can come back not found with
+        reason too_long.
 
         Example:
             res = client.twitter.tweet_transcript(url="https://x.com/TheoVon/status/1916982720317821050")
@@ -7775,7 +7777,9 @@ class AsyncTwitterNamespace:
     ) -> RunResult[TwitterTweetTranscriptData]:
         """Twitter Tweet Transcript
 
-        Extract the spoken transcript from a Twitter/X video tweet by URL.
+        Extract the spoken transcript from a Twitter/X video tweet by URL, for
+        videos of up to two minutes. A longer video can come back not found with
+        reason too_long.
 
         Example:
             res = client.twitter.tweet_transcript(url="https://x.com/TheoVon/status/1916982720317821050")

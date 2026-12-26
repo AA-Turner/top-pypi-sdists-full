@@ -11,10 +11,13 @@ from typing import Any
 
 from ....foundation.identity import get_mount_namespace, get_pid_namespace
 from ....foundation.os_backend import os_backend as oscompat
+from ....foundation.os_backend.boot import get_boot_id, is_same_boot
+from ....foundation.outbox_root import ensure_outbox_id, load_outbox_id
 from ...keep_secrets import get_keep_reason
 from ...recording_rules import recording_rules as _ignore
 from ....foundation.safe_warn import safe_warn as _diagnostics
 from ..logs import early as _early
+from .liveness.liveness import LifeLock, get_life_lock_path, have_same_reach, is_locked
 OWNER_ENV = "PROBE_CAPTURE_OWNER"
 ROOT_ENV = "PROBE_CAPTURE_ROOT"
 LOG_OWNER_ENV = "PROBE_CAPTURE_LOG_OWNER"
@@ -106,10 +109,23 @@ def _helper_alive(record: dict) -> bool:
     return _alive(record.get("helper_pid"), record.get("helper_start"))
 
 
+def _is_from_another_host(record: dict) -> bool:
+    """Was the window opened under another host name? The numbers of its namespaces then say nothing: every machine gives
+    its first ones the same. But a process of its that lives here, by boot, pid and start, proves a machine that was
+    renamed."""
+    if record.get("host") in (None, socket.gethostname()):
+        return False
+    is_here = record.get("pidns") == get_pid_namespace() and is_same_boot(record.get("boot"), get_boot_id()) is not False and any(
+        record.get(start) is not None and _alive(record.get(pid), record[start])
+        for pid, start in (("pid", "proc_start"), ("helper_pid", "helper_start"))
+    )
+    return not is_here
+
+
 def _has_pids_elsewhere(record: dict) -> bool:
-    """Was the window opened in another container, one that shares this folder and this host's name? Its pids mean nothing
+    """Was the window opened in another container, or on another machine, that shares this folder? Its pids mean nothing
     here."""
-    return "pidns" in record and record["pidns"] != get_pid_namespace()
+    return ("pidns" in record and record["pidns"] != get_pid_namespace()) or _is_from_another_host(record)
 
 
 def _has_pids_here(record: dict) -> bool:
@@ -120,7 +136,35 @@ def _has_pids_here(record: dict) -> bool:
 def _has_files_here(record: dict) -> bool:
     """Does this process see the files that the window's job saw, so that one it does not see is gone? Not the question
     of the pids: containers may share those and no mounts. False when nobody can tell: then the files decide."""
-    return record.get("mntns") is not None and record["mntns"] == get_mount_namespace()
+    return (record.get("mntns") is not None and record["mntns"] == get_mount_namespace()
+            and not _is_from_another_host(record))
+
+
+def is_outbox_elsewhere(record: dict) -> bool:
+    """Did the window's job queue into another outbox than the one that is at its path here: another machine's own disk, or
+    one deleted since? Then what the run's ledger calls queued may be nowhere that this machine sends from. An offline
+    run's queue has a path of its own: it is there or it is not."""
+    folder = record.get("journal_dir")
+    if not folder:
+        return False
+    if _is_offline_record(record) and not record.get("outbox_id"):
+        return bool(record.get("is_swept")) and not os.path.isdir(folder)
+    recorded = record.get("outbox_id")
+    if recorded is None:  # an older package's, or a folder that could not keep one
+        return _is_from_another_host(record)
+    return load_outbox_id(_get_outbox_root(folder)) != recorded
+
+
+def ensure_id_of_outbox(journal: Any) -> str | None:
+    """None too for an offline run's queue: only `probe sync` has business in that folder."""
+    root = getattr(journal, "outbox_root", None)
+    return ensure_outbox_id(root) if root is not None and getattr(journal, "op_ceiling", None) != 0 else None
+
+
+def _get_outbox_root(folder: str) -> Path:
+    from ...delivery.journal.journal import Journal
+
+    return Journal(folder).outbox_root
 
 
 def _is_log_unseen(record: dict) -> bool:
@@ -135,19 +179,10 @@ def _is_log_unseen(record: dict) -> bool:
 def _is_helper_locked(record: dict) -> bool | None:
     """Whether the window's log helper lives, by the lock it holds as long as it does (`logs/tee.py`); None: there is no
     lock to ask."""
-    try:
-        fd = os.open(str(record.get("helper_lock") or ""), os.O_RDWR)
-    except OSError:
-        return None
-    try:
-        oscompat.flock(fd, oscompat.LOCK_SH | oscompat.LOCK_NB)
-        return False  # and closing it lets go
-    except BlockingIOError:
-        return True
-    except OSError:
-        return None
-    finally:
-        os.close(fd)
+    is_held = is_locked(record.get("helper_lock"))
+    if is_held is False and _is_from_another_host(record) and not have_same_reach(record["helper_lock"], record.get("lock_reach")):
+        return None  # the lock of that machine may not show here
+    return is_held
 
 
 def _is_helper_at_work(record: dict) -> bool | None:
@@ -265,6 +300,29 @@ def _ledger_lock(run_id: str, deadline: float):
                 oscompat.flock(handle.fileno(), oscompat.LOCK_UN)
 
 
+def load_record(entry: Path) -> dict:
+    """Empty when it is gone, or no record."""
+    try:
+        record = json.loads(entry.read_text())
+    except (OSError, ValueError):
+        return {}
+    return record if isinstance(record, dict) else {}
+
+
+def rewrite_record(entry: Path, **fields: Any) -> None:
+    """Never brings back a record that is gone. Under the registry's lock: another process may be adding to it
+    (`shared_with`, `share_ignore`) at the same moment."""
+    try:
+        from ....foundation.durable.durable import file_lock
+
+        with file_lock(entry.parent / ".lock"):
+            record = json.loads(entry.read_text())
+            record.update(fields)
+            _write_json(entry, record)
+    except (OSError, ValueError, AttributeError, ImportError):
+        pass
+
+
 class CaptureRegistryMixin:
     """Part of OutputCapture: its methods run with `self` the OutputCapture; compose() folds them into OutputCapture."""
 
@@ -277,6 +335,7 @@ class CaptureRegistryMixin:
         _prune(registry)
         self._entry = self._entry or registry / f"{self._key}.json"
         shared: list[str] = []
+        self._life_lock = self._life_lock or LifeLock.take(get_life_lock_path(self._entry))
         with file_lock(registry / ".lock"):
             for path, other in _entries():
                 if path == self._entry or _is_done_with_folder(other):
@@ -323,8 +382,11 @@ class CaptureRegistryMixin:
             "pid": self.pid,
             "proc_start": _process_started(self.pid),
             "host": self.host,
+            "boot": get_boot_id(),
             "pidns": get_pid_namespace(),  # where ``pid`` means something (`_has_pids_elsewhere`)
             "mntns": get_mount_namespace(),  # where its files are seen (`_has_files_here`)
+            # Whom its locks keep out: a free one says to those that this process is gone. None: it says nothing.
+            "lock_reach": self._life_lock.reach if self._life_lock else None,
             "root": self.root,
             "started_at": self.started_at,
             "launcher": self.launcher,
@@ -336,6 +398,7 @@ class CaptureRegistryMixin:
             "helper_start": _process_started(self._helper_pid) if self._helper_pid else None,
             "helper_lock": self._helper_lock,
             "journal_dir": str(getattr(self.journal, "dir", "") or ""),
+            "outbox_id": ensure_id_of_outbox(self.journal),
             "context": {
                 "name": context.get("name"),
                 "base_url": context.get("base_url"),
@@ -354,19 +417,8 @@ class CaptureRegistryMixin:
         }
 
     def _rewrite_record(self, **fields: Any) -> None:
-        if self._entry is None:
-            return
-        try:
-            from ....foundation.durable.durable import file_lock
-
-            # Under the registry's lock: another process may be adding to
-            # this record (`shared_with`, `share_ignore`) at the same moment.
-            with file_lock(self._entry.parent / ".lock"):
-                record = json.loads(self._entry.read_text())
-                record.update(fields)
-                _write_json(self._entry, record)
-        except (OSError, ValueError, AttributeError, ImportError):
-            pass
+        if self._entry is not None:
+            rewrite_record(self._entry, **fields)
 
     def _sweep_ignore(self) -> Any:
         """This window's rules plus those other processes of the run handed
@@ -419,6 +471,9 @@ class CaptureRegistryMixin:
 
     def _unregister(self) -> None:
         """This window is over: the helper that still watches its record lets go of it (`logs.ClosingRecords`)."""
+        if self.is_left_to_outbox:
+            self._left_records.forget(self._entry)
+        life_lock, self._life_lock = self._life_lock, None
         markers = (
             list(self._entry.parent.glob(f"{self._entry.name}.writer-*"))
             if self._entry is not None
@@ -434,6 +489,8 @@ class CaptureRegistryMixin:
                     path.unlink(missing_ok=True)
                 except OSError:
                     pass
+        if life_lock is not None:  # after the record, which would look like a dead job's
+            life_lock.release()
 
 
 def _warn_shared(run_id: str, others: list[str], root: str) -> None:
@@ -447,3 +504,4 @@ def _warn_shared(run_id: str, others: list[str], root: str) -> None:
     )
 from probe.sdk.capture.outputs.plan import get_plan_path  # noqa: E402 -- pieces need each other; the front door loads this one first
 from probe.sdk.capture.outputs.log import LOG_NAME, _private_dir, _prune  # noqa: E402 -- pieces need each other; the front door loads this one first
+from probe.sdk.capture.outputs.recovery import _is_offline_record  # noqa: E402 -- pieces need each other; the front door loads this one first

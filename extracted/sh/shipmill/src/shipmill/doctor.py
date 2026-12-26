@@ -22,7 +22,6 @@ from shipmill import (
     deprecations,
     fragments,
     gh_call,
-    item_cache,
     label_registry,
     release_marks,
     ticks,
@@ -65,14 +64,24 @@ from shipmill.app_install import check as app_reads
 from shipmill.app_login import client_secret_file, secret_refused, stored_logins
 from shipmill.autonomy import AGENT_STAGES, HOLD_LABEL, Autonomy, Hold, Stage
 from shipmill.changelog import Changelog
-from shipmill.claude_auth import ClaudeAuth
-from shipmill.claude_pause import LOGIN as LOGIN_CREDENTIAL
-from shipmill.claude_pause import NAMED, credential_id, load_pause, pauses_dir
-from shipmill.claude_token import FLAG as TOKEN_FLAG
-from shipmill.claude_token import KEY_FLAG, LIFETIME, MAX_AGE, SETUP, Credential, KeySource, Kind, Token
 from shipmill.config import config_path, policy_branch
 from shipmill.config import read as read_config
 from shipmill.domain import ShipmillError
+from shipmill.domain.gate.credential import (
+    KEY_FLAG,
+    LIFETIME,
+    MAX_AGE,
+    SETUP,
+    TOKEN_FLAG,
+    ClaudeAuth,
+    Credential,
+    KeySource,
+    Token,
+)
+from shipmill.domain.gate.credential import CredentialKind as Kind
+from shipmill.domain.gate.credential_pause import LOGIN as LOGIN_CREDENTIAL
+from shipmill.domain.gate.session_launch import HEADLESS_TOOLS
+from shipmill.domain.grammar import CREDENTIAL_NAME as NAMED
 from shipmill.downstream import (
     INPUTS,
     RUN_NAME_RULE,
@@ -86,21 +95,22 @@ from shipmill.downstream import (
     not_installed,
 )
 from shipmill.errors import ReleaseError
-from shipmill.gate import (
-    HEADLESS_TOOLS,
-    RECORD,
-    VERIFY,
-    Launch,
-    for_mode,
-    load_launch,
-    sandbox_where,
-    state_dir,
-)
+from shipmill.gate import RECORD, VERIFY, Launch, for_mode, load_launch, state_dir
 from shipmill.github import UPGRADE_LABEL, GitHub
 from shipmill.github_budget import Bucket
-from shipmill.gitrepo import REMOTE, Git
 from shipmill.hooks import HookTest
-from shipmill.host_pause import preflight_pauses
+from shipmill.host.claude import credential_id
+from shipmill.host.git import REMOTE, Git
+from shipmill.host.sandbox import (
+    DEFAULT_DOMAINS,
+    EXPERIMENTAL,
+    WIDENING_FIX,
+    Unconfined,
+    confinement,
+    editable,
+    widening,
+)
+from shipmill.host.session_sandbox import sandbox_where
 from shipmill.label_registry import DECIDED, REGISTRY, ROLE, ConfigKey, Label, Prefix, Registry, Wanted
 from shipmill.label_waits import ANY_APP, BLOCKED, TEXT_WAIT
 from shipmill.land import BLOCKING_BRANCH, WORK_PREFIX, blocked
@@ -113,25 +123,17 @@ from shipmill.plugin import PLUGIN, USER_UPDATE, Fetch, GateCli, PyPI, publish_f
 from shipmill.plugin import pypi as ask_pypi
 from shipmill.policy import BumpFrom, Lane, Mode, Policy, VersionFiles
 from shipmill.policy.decide import PART_ZONES, VETO_HOURS_KEY, DecisionPolicy, Zone, zones
+from shipmill.policy.sandbox import GrantKind, SandboxConfig, Tunnel
 from shipmill.product import DIRECTION
 from shipmill.product import check as check_product
 from shipmill.product import read as read_product
 from shipmill.requires import FILE as CONFIG_FILE
 from shipmill.requires import Requires
 from shipmill.requires import check as check_requires
-from shipmill.sandbox import (
-    DEFAULT_DOMAINS,
-    EXPERIMENTAL,
-    WIDENING_FIX,
-    GrantKind,
-    SandboxConfig,
-    Tunnel,
-    Unconfined,
-    confinement,
-    editable,
-    widening,
-)
 from shipmill.stamp import project_version
+from shipmill.store.credential_pauses import load_pause, pauses_dir
+from shipmill.store.files import synced
+from shipmill.store.preflight_pauses import preflight_pauses
 from shipmill.upgrades import offers, pending
 from shipmill.verify import Result, Verified
 from shipmill.verify import fix as verify_fix
@@ -601,7 +603,7 @@ def cache_check(common: Path, mounts: str | None = None) -> Check | None:
     """S-158-13: a warning when the clone's git common dir, where the item cache sits, is on a
     network or synced file system, whose locks WAL can't trust; None on a local disk. mounts
     stands in for the host's mount table"""
-    why = item_cache.synced(common, mounts)
+    why = synced(common, mounts)
     if why is None:
         return None
     return Check(
@@ -2651,11 +2653,20 @@ def _landing(
     if Lane.HOTFIX in policy.lanes and stable:
         branches.append(Branch(f"release/{max(stable).series}", release=True))
     next_tag = max(stable).bump(Part.PATCH).tag if stable else Version(0, 1, 0).tag
-    app_id = None if policy.agents is None else policy.agents.app_id
+    app_id, agents_app = policy.land_app_id, None if policy.agents is None else policy.agents.app_id
     text = _uncommented(caller)
     copy = copy_check(root) if calls_local_land(text) else None
     found = Landing(
-        repo, policy.branch, tuple(branches), next_tag, land_environment(text), app_id, opts_in_to_bot_land(text), copy
+        repo,
+        policy.branch,
+        tuple(branches),
+        next_tag,
+        land_environment(text),
+        app_id,
+        opts_in_to_bot_land(text),
+        copy,
+        release_app=policy.release_app_id is not None,
+        agents_app=agents_app if agents_app != app_id else None,
     )
     return [Check(status, LANDING, detail) for status, detail in landing_checks(found, reader)]
 

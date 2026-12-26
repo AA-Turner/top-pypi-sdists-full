@@ -30,6 +30,11 @@ def validate_sheet_name(name: str, existing: list[str]) -> None:
         raise InvalidArgumentError("Sheet names cannot contain any of [ ] : * ? / \\.")
     if name.startswith("'") or name.endswith("'"):
         raise InvalidArgumentError("Sheet names cannot start or end with an apostrophe.")
+    if name.casefold() == "history":
+        raise InvalidArgumentError(
+            "'History' is a reserved sheet name Excel uses for change tracking; "
+            "choose another name."
+        )
     if name.casefold() in (other.casefold() for other in existing):
         raise InvalidArgumentError(f"A sheet named {name!r} already exists.")
 
@@ -42,8 +47,21 @@ def create_sheet(workbook: Workbook, name: str, position: int | None) -> Workshe
 
 def rename_sheet(workbook: Workbook, name: str, new_name: str) -> None:
     sheet = get_sheet(workbook, name)
-    validate_sheet_name(new_name, workbook.sheetnames)
+    # The sheet itself is not a conflict: Excel allows a case-only rename.
+    others = [other for other in workbook.sheetnames if other != sheet.title]
+    validate_sheet_name(new_name, others)
     old_name = sheet.title
+    if new_name != old_name and new_name.casefold() == old_name.casefold():
+        # openpyxl treats the sheet's own name as a duplicate and would append
+        # a number ("DATA1"), so a case-only rename goes through a spare name.
+        taken = {other.casefold() for other in workbook.sheetnames}
+        spare = next(
+            candidate
+            for number in range(1, 100)
+            if (candidate := f"{old_name[: 31 - len(str(number)) - 1]}~{number}").casefold()
+            not in taken
+        )
+        sheet.title = spare
     sheet.title = new_name
     refs = SheetRenameRefs(old_name, new_name)
     names = workbook.sheetnames

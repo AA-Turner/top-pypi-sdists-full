@@ -65,7 +65,7 @@ N_RECT = U / D  # 4.3 samples a symbol at the receiver
 # The root-raised cosine, generated at the receiver's rate.
 N_RRC, BETA, SPAN = 4, 0.35, 8
 
-PULSE = {"rect": 0, "rrc": 1}  # RC_PULSE_IANDD, RC_PULSE_RRC
+PULSE = {"rect": 0, "rrc": 1}  # DP_RC_PULSE_IANDD, DP_RC_PULSE_RRC
 
 
 def block(pulse, esn0_db, seed):
@@ -90,8 +90,8 @@ def block(pulse, esn0_db, seed):
             snr_mode="esno",
             seed=seed,
         )
-        x = np.asarray(gen.steps(nsym * U)).astype(np.complex64)
-        x = np.asarray(MovingAverage(D).steps(x))[D - 1 :: D]
+        x = gen.steps(nsym * U)
+        x = MovingAverage(D).steps(x)[D - 1 :: D]
         sps = N_RECT
         mf = MatchedRateConverter(rate=1.0, pulse="iandd", pulse_sps=sps)
     else:
@@ -107,12 +107,12 @@ def block(pulse, esn0_db, seed):
             snr_mode="esno",
             seed=seed,
         )
-        x = np.asarray(gen.steps(nsym * N_RRC)).astype(np.complex64)
+        x = gen.steps(nsym * N_RRC)
         sps = N_RRC
         mf = MatchedRateConverter(
             rate=1.0, pulse="rrc", beta=BETA, span=SPAN, pulse_sps=sps
         )
-    y = np.asarray(mf.execute(x.astype(np.complex64)))
+    y = mf.execute(x)
     first = round(LEAD * sps)
     return y[first : first + round(L * sps)], sps
 

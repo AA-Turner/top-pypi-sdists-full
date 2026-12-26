@@ -46,7 +46,7 @@ class MeshTet1(MeshSimplex, Mesh3D):
     def element_finder(self, mapping=None):
 
         if mapping is None:
-            mapping = self._mapping()
+            mapping = self.mapping()
 
         if not hasattr(self, '_cached_tree'):
             from scipy.spatial import cKDTree
@@ -125,7 +125,7 @@ class MeshTet1(MeshSimplex, Mesh3D):
             np.vstack((t2e[0, c3], t2e[5, c3], t2e[2, c3], t2e[1, c3])),
         ))
 
-        if self._subdomains is not None:
+        if self._subdomains:
             nt = t.shape[1]
             new_t = np.zeros((8, nt), dtype=np.int32)
             new_t[0] = np.arange(nt, dtype=np.int32)
@@ -157,13 +157,46 @@ class MeshTet1(MeshSimplex, Mesh3D):
         else:
             subdomains = None
 
-        return replace(
+        m = replace(
             self,
             doflocs=newp,
             t=newt,
             _boundaries=None,
             _subdomains=subdomains,
         )
+
+        if self._boundaries:
+            # each facet splits into four; find their indices in the new mesh
+            f = self.facets
+            f2e = self.f2e + sz
+            subfacets = np.sort(np.hstack((
+                np.vstack((f[0], f2e[0], f2e[2])),
+                np.vstack((f[1], f2e[0], f2e[1])),
+                np.vstack((f[2], f2e[1], f2e[2])),
+                np.vstack((f2e[0], f2e[1], f2e[2])),
+            )), axis=0)
+            nv = m.nvertices
+            if nv < 2 ** 21:
+                # m.facets is sorted lexicographically; encode each facet
+                # as a single int64 key and look up via binary search
+                mf = m.facets.astype(np.int64)
+                sf = subfacets.astype(np.int64)
+                ix = np.searchsorted((mf[0] * nv + mf[1]) * nv + mf[2],
+                                     (sf[0] * nv + sf[1]) * nv + sf[2])
+            else:
+                _, ix = np.unique(np.hstack((m.facets, subfacets)),
+                                  axis=1,
+                                  return_inverse=True)
+                ix = ix.flatten()[m.nfacets:]
+            new_facets = ix.reshape(4, -1).astype(np.int32)
+            m = m._replace(_boundaries=m._transfer_boundaries(
+                self,
+                new_facets,
+                np.broadcast_to(np.arange(self.nfacets, dtype=np.int32),
+                                new_facets.shape),
+            ))
+
+        return m
 
     def _adaptive_sort_mesh(self, p, t, marked):
         """Make (0, 1) the longest edge in t for marked."""
@@ -245,10 +278,19 @@ class MeshTet1(MeshSimplex, Mesh3D):
         t = np.zeros((4, 8 * nt), dtype=np.int32)
         p[:, :nv] = self.p.copy()
         t[:, :nt] = self.t.copy()
+        # the original element containing each element
+        parent_t = np.zeros(8 * nt, dtype=np.int32)
+        parent_t[:nt] = np.arange(nt, dtype=np.int32)
 
         nonconf = np.ones(8 * nv, dtype=np.int8)
         split_edge = np.zeros((3, 8 * nv), dtype=np.int32)
         ns = 0
+
+        # original vertices of the smallest original simplex
+        # containing each vertex, padded with 'pad'
+        pad = np.iinfo(np.int32).max
+        supp = np.full((4, 9 * nv), pad, dtype=np.int32)
+        supp[0, :nv] = np.arange(nv, dtype=np.int32)
 
         while len(marked) > 0:
             nm = len(marked)
@@ -284,6 +326,9 @@ class MeshTet1(MeshSimplex, Mesh3D):
 
                 # add new points
                 p[:, nv:(nv + nn)] = .5 * (p[:, i] + p[:, j])
+                supp[:, nv:(nv + nn)] = self._adaptive_union(
+                    np.vstack((supp[:, i], supp[:, j])), pad
+                )[:4]
 
                 nv += nn
                 assert len(np.unique(p[:, :nv].T, axis=0)) == nv
@@ -299,6 +344,7 @@ class MeshTet1(MeshSimplex, Mesh3D):
             # add new elements
             t[:, marked] = np.vstack((t3, t0, t2, tnew))
             t[:, nt:(nt + nm)] = np.vstack((t2, t1, t3, tnew))
+            parent_t[nt:(nt + nm)] = parent_t[marked]
             nt += nm
 
             check = np.nonzero(nonconf[:ns])[0].astype(np.int32)
@@ -317,11 +363,44 @@ class MeshTet1(MeshSimplex, Mesh3D):
             nonconf[check[i]] = 1
             marked = np.unique(j)
 
-        return replace(
+        parent_t = parent_t[:nt]
+        m = replace(
             self,
             doflocs=p[:, :nv],
             t=t[:, :nt],
+            _boundaries=None,
+            _subdomains={
+                name: np.nonzero(np.isin(parent_t, ixs))[0].astype(np.int32)
+                for name, ixs in self._subdomains.items()
+            } if self._subdomains else None,
         )
+
+        if self._boundaries:
+            # new facets inside an original facet are supported
+            # by exactly its three vertices
+            fsupp = self._adaptive_union(
+                np.vstack(tuple(supp[:, m.facets[k]] for k in range(3))),
+                pad,
+            )
+            onfacet = np.nonzero((fsupp[2] < pad) & (fsupp[3] == pad))[0]
+            _, ix = np.unique(np.hstack((self.facets, fsupp[:3, onfacet])),
+                              axis=1,
+                              return_inverse=True)
+            parent = ix.flatten()[self.nfacets:]
+            m = m._replace(_boundaries=m._transfer_boundaries(
+                self,
+                onfacet,
+                parent,
+            ))
+
+        return m
+
+    @staticmethod
+    def _adaptive_union(s, pad):
+        """Columnwise union of padded vertex sets, sorted, padding last."""
+        s = np.sort(s, axis=0)
+        s[1:][s[1:] == s[:-1]] = pad
+        return np.sort(s, axis=0)
 
     @classmethod
     def init_tensor(cls: Type,

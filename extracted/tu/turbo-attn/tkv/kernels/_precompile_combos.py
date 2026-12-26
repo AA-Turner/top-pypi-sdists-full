@@ -86,12 +86,31 @@ def _vq2_where_servable(c: BwCombo) -> BwCombo:
     )
 
 
+def _raced_combos(
+    raw: str, vq_override: tuple[bool, bool] | None, *, scalar_peers: bool
+) -> list[BwCombo]:
+    "Return the uniform pairs the race at budget ``raw`` serves, in the store's codecs."
+    from tkv.runtime.smartmix import uniform_pairs
+
+    if not raw.isdigit():
+        sys.exit(f"ERROR: --race needs the budget as an int TKV_BITS, not {raw!r}.")
+    served = _load_served(raw)
+    if served is None:
+        sys.exit("ERROR: --race needs TKV_CALIBRATION_FILE naming a store of the shape.")
+    combos = [
+        BwCombo(k, v, *(vq_override or (served.codec(k) == "vq2", served.codec(v) == "vq2")))
+        for k, v in uniform_pairs(served.store, int(raw))
+    ]
+    return _with_scalar_peers(combos) if scalar_peers else combos
+
+
 def store_servable_combos(
     *,
     scalar_peers: bool = True,
     uniform_only: bool = False,
     vq_override: tuple[bool, bool] | None = None,
     served: bool = False,
+    race: bool = False,
     every_codec: bool = False,
 ) -> list[BwCombo]:
     "Return kernel combos supported by the configured calibration store."
@@ -101,6 +120,7 @@ def store_servable_combos(
             uniform_only=uniform_only,
             vq_override=(False, False),
             served=served,
+            race=race,
         )
         return sorted(set(scalar) | {_vq2_where_servable(c) for c in scalar})
     if served:
@@ -112,7 +132,10 @@ def store_servable_combos(
             )
         # The store is loaded, so the widths are its per-layer view of TKV_BITS
         # (``ServedCalibration.allocation``); 4/4 only stands in for an unset one.
-        return resolve_bw_combos(4, 4, vq_override, scalar_peers=scalar_peers)
+        combos = resolve_bw_combos(4, 4, vq_override, scalar_peers=scalar_peers)
+        if not race:
+            return combos
+        return sorted({*combos, *_raced_combos(raw, vq_override, scalar_peers=scalar_peers)})
 
     from tkv.runtime.calibration import load_calibration_file
     from tkv.runtime.smartmix import table

@@ -13,6 +13,7 @@ from typing import Any
 import httpx
 
 from probe.foundation.durable import durable
+from probe.foundation.signal_safe import post_to_caller
 
 from ... import errors
 
@@ -249,15 +250,20 @@ def _announce_patience(status: int | None) -> None:
         return
     state["announced"] = True
     why = f"answered {status}" if status else "is not reachable"
-    try:
-        print(
-            f"probe: the Probe API {why}; {state['what']} keeps retrying for up to "
-            f"{state['seconds']:g}s ({state['budget_from']})",
-            file=sys.stderr,
-            flush=True,
-        )
-    except Exception:  # noqa: BLE001 -- a notice may never break the retry
-        pass
+
+    def say() -> None:
+        try:
+            print(
+                f"probe: the Probe API {why}; {state['what']} keeps retrying for up to "
+                f"{state['seconds']:g}s ({state['budget_from']})",
+                file=sys.stderr,
+                flush=True,
+            )
+        except Exception:  # noqa: BLE001 -- a notice may never break the retry
+            pass
+
+    if not post_to_caller(say):
+        say()
 
 
 def wait_out_retry_after(exc: BaseException, *, minimum: float = 0.0) -> bool:

@@ -16,11 +16,21 @@ Public surface:
 
 * :func:`geodesic_distance` -- metres between geographic points by the inverse
   geodesic problem, scalar or vectorised.
+* :func:`geodesic_azimuth` -- the forward bearing from the same inverse problem,
+  in degrees clockwise from north, which `FeatureCollection.geodesic_azimuth` is
+  built on.
+* :func:`geodesic_destination` -- the direct problem's endpoint: where you arrive
+  from a start by walking a ground distance along a bearing, which the
+  `FeatureCollection` geodesic buffer constructors (circles/ellipses/rectangles)
+  are built on.
 * :func:`ground_distance_in_crs` -- how many of a CRS's units span a ground
   distance at a location.
 * :func:`geodesic_geometry_length` / :func:`geodesic_geometry_area` -- the same
   measurement for a whole shapely geometry, which is what
   `FeatureCollection.geodesic_length` / `geodesic_area` are built on.
+* :func:`geodesic_points` -- points along the geodesic through a vertex sequence,
+  densified so no ground gap exceeds a step, which
+  `FeatureCollection.geodesic_segmentize` is built on.
 
 Every function here takes **geographic** coordinates and uses `crs` only to pick
 the ellipsoid. Reprojecting a projected geometry before measuring is the
@@ -397,6 +407,349 @@ def geodesic_distance(
     scaled = np.asarray(metres, dtype=float) / scale
     result: float | FloatArray = float(scaled) if scaled.ndim == 0 else scaled
     return result
+
+
+def geodesic_azimuth(
+    lon1: Any,
+    lat1: Any,
+    lon2: Any,
+    lat2: Any,
+    *,
+    crs: Any = 4326,
+) -> float | FloatArray:
+    """Forward bearing from the first point to the second, on the CRS's ellipsoid.
+
+    The direction `geodesic_distance` computes and discards: `pyproj.Geod.inv`
+    returns `(forward azimuth, back azimuth, distance)` and `geodesic_distance`
+    keeps only the third. This keeps the first, as a compass bearing in **degrees
+    clockwise from north, wrapped to [0, 360)** -- the initial heading of the
+    geodesic, which on a long span is not the heading you arrive on (that is the
+    back azimuth).
+
+    All four coordinate arguments are **geographic degrees**, whatever `crs` is;
+    `crs` selects only the ellipsoid, exactly as in :func:`geodesic_distance`.
+    Scalars in, scalar out; equal-length arrays in, array out, paired elementwise
+    by PROJ.
+
+    Two coincident points have no direction. `pyproj` reports `180.0` for them,
+    which would swing a stationary track's arrow due south; this returns `nan`
+    instead, so a caller can tell "no movement" from "heading south".
+
+    Args:
+        lon1: Longitude(s) of the first point, in degrees.
+        lat1: Latitude(s) of the first point, in degrees.
+        lon2: Longitude(s) of the second point, in degrees.
+        lat2: Latitude(s) of the second point, in degrees.
+        crs: The CRS whose datum names the ellipsoid. Any form
+            :func:`pyramids.base.crs.crs_from_user_input` accepts. Default `4326`
+            (WGS 84); a projected CRS contributes its own datum's ellipsoid.
+
+    Returns:
+        float | FloatArray: The bearing(s) in degrees in `[0, 360)`, `nan` where
+        the two points coincide. A float when every coordinate argument is scalar,
+        otherwise an array of the same shape as the inputs.
+
+    Raises:
+        ValueError: A coordinate is not numeric or not finite, a latitude lies
+            outside +-90, or the arrays are not all the same length. The message
+            names the offending argument.
+        CRSError: `crs` cannot be resolved, or its datum names no ellipsoid.
+
+    Examples:
+        - A leg due east reads 90 degrees; due north reads 0:
+            ```python
+            >>> from pyramids.base.geodesy import geodesic_azimuth
+            >>> round(geodesic_azimuth(0.0, 0.0, 1.0, 0.0), 1)
+            90.0
+            >>> round(geodesic_azimuth(0.0, 0.0, 0.0, 1.0), 1)
+            0.0
+
+            ```
+        - Amsterdam to Los Angeles heads north-west, not due west, because the
+          geodesic bends poleward:
+            ```python
+            >>> from pyramids.base.geodesy import geodesic_azimuth
+            >>> round(geodesic_azimuth(4.76, 52.31, -118.41, 33.94), 1)
+            315.3
+
+            ```
+        - A point has no bearing to itself:
+            ```python
+            >>> import math
+            >>> from pyramids.base.geodesy import geodesic_azimuth
+            >>> math.isnan(geodesic_azimuth(12.5, 41.9, 12.5, 41.9))
+            True
+
+            ```
+
+    See Also:
+        geodesic_distance: The distance half of the same inverse problem.
+    """
+    _, geod = _resolve_geod(crs)
+    x1 = _as_degrees("lon1", lon1)
+    y1 = _as_degrees("lat1", lat1, latitude=True)
+    x2 = _as_degrees("lon2", lon2)
+    y2 = _as_degrees("lat2", lat2, latitude=True)
+    try:
+        forward, _, _ = geod.inv(x1, y1, x2, y2)
+    except (ProjError, GeodError) as exc:
+        raise ValueError(
+            f"could not measure a geodesic azimuth: {exc} All four coordinate "
+            "arguments must be scalars or arrays of the same length."
+        ) from exc
+    azimuth = np.mod(np.asarray(forward, dtype=float), 360.0)
+    # A zero-length leg has no direction; `nan` says so, unlike PROJ's 180.0. Key
+    # the sentinel on the *inputs* being identical, not on the PROJ distance being
+    # exactly 0.0: macOS PROJ returns ~1e-11 m (not 0.0) for a zero-length geodesic
+    # (see memory/reference_macos_proj_zero_geodesic_noise.md), so a `metres == 0.0`
+    # test would miss coincident points there -- and it is the S1244 float-equality
+    # anti-pattern. Identical inputs compare exactly equal on every platform.
+    coincident = (x1 == x2) & (y1 == y2)
+    azimuth = np.where(coincident, np.nan, azimuth)
+    result: float | FloatArray = float(azimuth) if azimuth.ndim == 0 else azimuth
+    return result
+
+
+def geodesic_points(
+    lons: Any,
+    lats: Any,
+    *,
+    max_step_m: float,
+    crs: Any = 4326,
+) -> tuple[FloatArray, FloatArray]:
+    """Points along the geodesic through a vertex sequence, densified by step.
+
+    Walks each consecutive pair of vertices along the geodesic -- the shortest
+    path on the ellipsoid, the curve a flight route or a shipping lane follows --
+    and inserts enough intermediate points that no two neighbours are more than
+    `max_step_m` apart on the ground. The planar `segmentize` cannot do this: it
+    steps along a straight line in the CRS's own units, so Amsterdam to Los
+    Angeles stays near 52 N instead of arcing to 64 N, and comes out ~1,210 km
+    longer than the geodesic it should trace.
+
+    The original vertices are kept exactly; only intermediate points are added, so
+    a leg already shorter than `max_step_m` is returned unchanged. Inputs are
+    **geographic degrees**, whatever `crs` is -- `crs` selects only the ellipsoid,
+    as in :func:`geodesic_distance`.
+
+    **Antimeridian.** The geodesic between two points near +-180 longitude crosses
+    the antimeridian, so neighbouring output longitudes can jump from, say, 176 to
+    -161. The coordinates are correct on the sphere; a planar map that joins them
+    with a straight segment will draw a line across the whole world. Splitting the
+    line at the antimeridian is deliberately not done here -- it is map-drawing
+    work, and belongs to the caller or a separate request.
+
+    Args:
+        lons: Longitudes of the vertices, in degrees. A 1-D sequence of at least
+            one vertex.
+        lats: Latitudes of the vertices, in degrees, the same length as `lons`.
+        max_step_m: The largest allowed ground gap between neighbouring output
+            points, in metres. Must be positive.
+        crs: The CRS whose datum names the ellipsoid. Any form
+            :func:`pyramids.base.crs.crs_from_user_input` accepts. Default `4326`
+            (WGS 84); a projected CRS contributes its own datum's ellipsoid.
+
+    Returns:
+        tuple[FloatArray, FloatArray]: The densified `(lons, lats)`, starting and
+        ending on the first and last input vertices and including every original
+        vertex in order. A sequence of fewer than two vertices is returned as
+        given, since there is no segment to densify.
+
+    Raises:
+        ValueError: `max_step_m` is not a positive finite number, a coordinate is
+            not numeric or not finite, a latitude lies outside +-90, or `lons` and
+            `lats` differ in length or are not 1-D.
+        CRSError: `crs` cannot be resolved, or its datum names no ellipsoid.
+
+    Examples:
+        - A one-degree equatorial leg at a 60 km step gains its midpoint:
+            ```python
+            >>> from pyramids.base.geodesy import geodesic_points
+            >>> lons, lats = geodesic_points([0.0, 1.0], [0.0, 0.0], max_step_m=60_000)
+            >>> [round(float(v), 3) for v in lons]
+            [0.0, 0.5, 1.0]
+            >>> [round(float(v), 1) for v in lats]
+            [0.0, 0.0, 0.0]
+
+            ```
+        - A leg already shorter than the step keeps only its endpoints:
+            ```python
+            >>> from pyramids.base.geodesy import geodesic_points
+            >>> lons, lats = geodesic_points([0.0, 0.1], [0.0, 0.0], max_step_m=100_000)
+            >>> lons.tolist()
+            [0.0, 0.1]
+
+            ```
+
+    See Also:
+        geodesic_distance: The ground distance this densification keeps within
+            `max_step_m`.
+    """
+    step = _as_finite_scalar("max_step_m", max_step_m)
+    if step <= 0.0:
+        raise ValueError(
+            f"max_step_m must be a positive distance in metres, got {max_step_m!r}"
+        )
+    _, geod = _resolve_geod(crs)
+    xs = _as_degrees("lons", lons)
+    ys = _as_degrees("lats", lats, latitude=True)
+    if xs.shape != ys.shape:
+        raise ValueError(
+            f"lons and lats must be the same length; got {xs.size} and {ys.size}."
+        )
+    if xs.ndim != 1:
+        raise ValueError(
+            f"lons and lats must be 1-D sequences of vertices; got {xs.ndim} "
+            "dimensions."
+        )
+    if xs.size < 2:
+        out_lons, out_lats = xs.astype(float), ys.astype(float)
+    else:
+        acc_lon: list[float] = [float(xs[0])]
+        acc_lat: list[float] = [float(ys[0])]
+        for index in range(int(xs.size) - 1):
+            x1, y1 = float(xs[index]), float(ys[index])
+            x2, y2 = float(xs[index + 1]), float(ys[index + 1])
+            _, _, metres = geod.inv(x1, y1, x2, y2)
+            intervals = max(math.ceil(float(metres) / step), 1)
+            if intervals > 1:
+                # `npts` returns the equally spaced interior points only, so the
+                # original vertices are never moved or duplicated.
+                for mid_lon, mid_lat in geod.npts(x1, y1, x2, y2, intervals - 1):
+                    acc_lon.append(mid_lon)
+                    acc_lat.append(mid_lat)
+            acc_lon.append(x2)
+            acc_lat.append(y2)
+        out_lons = np.asarray(acc_lon, dtype=float)
+        out_lats = np.asarray(acc_lat, dtype=float)
+    return out_lons, out_lats
+
+
+def _as_finite_array(name: str, value: Any) -> FloatArray:
+    """Coerce a scalar-or-array argument to a finite float array, or refuse it.
+
+    The array counterpart of :func:`_as_finite_scalar`, for a quantity that is
+    neither a coordinate nor a latitude -- a ground distance in metres -- so the
+    degrees-flavoured message of :func:`_as_degrees` would misname its cause.
+
+    Args:
+        name: The argument's name, used in the error message.
+        value: The scalar or array to check.
+
+    Returns:
+        FloatArray: `value` as a float array.
+
+    Raises:
+        ValueError: `value` is not numeric or holds a non-finite entry. A scalar
+            `bool` is refused -- it passes every numeric test but is never a real
+            distance; a bool *array* is coerced to floats like any numeric array,
+            the same convention :func:`_as_degrees` follows for coordinates.
+    """
+    if isinstance(value, (bool, np.bool_)):
+        raise ValueError(f"{name} must be numeric metres, got {value!r}")
+    try:
+        array = np.asarray(value, dtype=float)
+    except (TypeError, ValueError) as exc:
+        raise ValueError(f"{name} must be numeric metres, got {value!r}") from exc
+    if not np.all(np.isfinite(array)):
+        raise ValueError(
+            f"{name} must be finite metres; it holds a nan or an infinity."
+        )
+    return array
+
+
+def geodesic_destination(
+    lons: Any,
+    lats: Any,
+    azimuths: Any,
+    distances_m: Any,
+    *,
+    crs: Any = 4326,
+) -> tuple[float, float] | tuple[FloatArray, FloatArray]:
+    """Endpoint reached from each start by walking a ground distance along a bearing.
+
+    The direct geodesic problem, the inverse of :func:`geodesic_distance` /
+    :func:`geodesic_azimuth`: those take two points and return the distance and
+    bearing between them; this takes a start, a bearing and a ground distance and
+    returns where you arrive on the ellipsoid. It is the walk a geodesic buffer is
+    built from -- step `radius` metres out along a fan of bearings and the
+    endpoints are the ring -- which `FeatureCollection.geodesic_circles` /
+    `geodesic_ellipses` / `geodesic_rectangles` use.
+
+    `lons`/`lats` are **geographic degrees** and `crs` selects only the ellipsoid,
+    exactly as in :func:`geodesic_distance`. `azimuths` are degrees clockwise from
+    north; `distances_m` are metres. The four arguments broadcast against one
+    another by NumPy rules, so one start with many bearings, or many starts each
+    with its own bearing, both work.
+
+    Args:
+        lons: Longitude(s) of the start point(s), in degrees.
+        lats: Latitude(s) of the start point(s), in degrees.
+        azimuths: Initial bearing(s), in degrees clockwise from north.
+        distances_m: Ground distance(s) to walk, in metres. May be negative to
+            step backwards along the bearing.
+        crs: The CRS whose datum names the ellipsoid. Any form
+            :func:`pyramids.base.crs.crs_from_user_input` accepts. Default `4326`
+            (WGS 84); a projected CRS contributes its own datum's ellipsoid.
+
+    Returns:
+        tuple: The destination `(lons, lats)` in degrees, broadcast to the common
+        shape of the inputs. A `(float, float)` pair when every argument is scalar,
+        otherwise a pair of arrays of the broadcast shape.
+
+    Raises:
+        ValueError: A coordinate or an azimuth is not numeric or not finite, a
+            latitude lies outside +-90, a distance is not finite, or the arguments
+            do not broadcast to a common shape. The message names the argument.
+        CRSError: `crs` cannot be resolved, or its datum names no ellipsoid.
+
+    Examples:
+        - One kilometre due east of the origin moves longitude by ~0.009 degrees:
+            ```python
+            >>> from pyramids.base.geodesy import geodesic_destination
+            >>> lon, lat = geodesic_destination(0.0, 0.0, 90.0, 1000.0)
+            >>> round(lon, 4), round(lat, 4)
+            (0.009, 0.0)
+
+            ```
+        - A fan of four bearings from one start gives four endpoints:
+            ```python
+            >>> from pyramids.base.geodesy import geodesic_destination
+            >>> lons, lats = geodesic_destination(0.0, 0.0, [0.0, 90.0, 180.0, 270.0], 1000.0)
+            >>> [round(float(v), 4) for v in lons]
+            [0.0, 0.009, 0.0, -0.009]
+
+            ```
+
+    See Also:
+        geodesic_distance: The inverse problem -- distance between two points.
+        geodesic_azimuth: The inverse problem -- bearing between two points.
+    """
+    _, geod = _resolve_geod(crs)
+    x = _as_degrees("lons", lons)
+    y = _as_degrees("lats", lats, latitude=True)
+    az = _as_degrees("azimuths", azimuths)
+    dist = _as_finite_array("distances_m", distances_m)
+    try:
+        shape = np.broadcast_shapes(x.shape, y.shape, az.shape, dist.shape)
+    except ValueError as exc:
+        raise ValueError(
+            "lons, lats, azimuths and distances_m must broadcast to a common "
+            f"shape; got {x.shape}, {y.shape}, {az.shape} and {dist.shape}."
+        ) from exc
+    # Flatten to 1-D for `Geod.fwd` (it does not broadcast scalars against arrays
+    # itself), then reshape the result back to the broadcast shape.
+    flat_lon, flat_lat, _ = geod.fwd(
+        np.broadcast_to(x, shape).ravel(),
+        np.broadcast_to(y, shape).ravel(),
+        np.broadcast_to(az, shape).ravel(),
+        np.broadcast_to(dist, shape).ravel(),
+    )
+    out_lons = np.asarray(flat_lon, dtype=float).reshape(shape)
+    out_lats = np.asarray(flat_lat, dtype=float).reshape(shape)
+    if shape == ():
+        return float(out_lons), float(out_lats)
+    return out_lons, out_lats
 
 
 def _as_finite_scalar(name: str, value: Any) -> float:
@@ -809,8 +1162,11 @@ def geodesic_geometry_area(
 
 
 __all__ = [
+    "geodesic_azimuth",
+    "geodesic_destination",
     "geodesic_distance",
     "geodesic_geometry_area",
     "geodesic_geometry_length",
+    "geodesic_points",
     "ground_distance_in_crs",
 ]

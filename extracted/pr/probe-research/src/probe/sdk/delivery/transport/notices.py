@@ -53,7 +53,7 @@ class NoticeWatcher:
     def __init__(self, reader_factory: "ReaderFactory | None" = None) -> None:
         #: Builds the transport the list is read with (`make_reader`; a test hands its own).
         self.reader_factory: ReaderFactory = reader_factory or make_reader
-        self._lock = threading.Lock()
+        self._lock = threading.RLock()
         #: Output (stderr, a mailbox post) and the exit flag: once `wait_at_exit` returns, nothing starts.
         self._output_lock = threading.Lock()
         #: (ledger folder name, agent session or "") -> the set revision handled: a host serving several
@@ -71,7 +71,7 @@ class NoticeWatcher:
     def reset_after_fork(self) -> None:
         """A forked child starts with fresh locks and no read: one its parent's thread held at the fork
         would never be released there, and the child's next answer would wait on it forever."""
-        self._lock = threading.Lock()
+        self._lock = threading.RLock()
         self._output_lock = threading.Lock()
         self._thread = None
 

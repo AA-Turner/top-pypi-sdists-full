@@ -31,7 +31,7 @@ impl Session {
     /// Size the shown pane for the host grid and draw it from the daemon's
     /// screen. Selects nothing, so a host resize does not take the active
     /// pane back from another client.
-    fn redraw_at_grid(&mut self, (cols, rows): (u16, u16), resized: bool) {
+    pub(super) fn redraw_at_grid(&mut self, (cols, rows): (u16, u16), resized: bool) {
         // The grid this pane is sized and drawn for.
         self.drawn_size = Some((cols, rows));
         // A refused replay must not leave the previous pane's fence armed.
@@ -82,7 +82,8 @@ impl Session {
         // The replay describes a fresh terminal: the shadow starts one, and
         // the host is put back below. The old shadow saw what the host did,
         // so it says whether a pane moved the tab stops.
-        let reset_tabs = has_custom_tab_stops(self.emulator.terminal());
+        let reset_tabs =
+            self.reporting.take_left_tabs() || has_custom_tab_stops(self.emulator.terminal());
         let (shadow_cols, shadow_rows) = if rows >= 2 && cols >= 2 {
             super::status_row::pane_grid(cols, rows)
         } else {
@@ -91,7 +92,7 @@ impl Session {
         };
         let old = std::mem::replace(
             &mut self.emulator,
-            render::PaneEmulator::new(shadow_cols, shadow_rows),
+            render::PaneEmulator::shadow(shadow_cols, shadow_rows),
         );
         self.emulator.feed(&bytes);
         // A dead process's reporting was taken back at its exit.
@@ -100,14 +101,23 @@ impl Session {
         } else {
             Vec::new()
         };
+        // The host kept its own stack across the redraw; the shadow starts
+        // one, so the application's pop finds the same there.
+        if !keys.is_empty() {
+            self.emulator
+                .feed(&reporting::pushed_flags(old.terminal().keyboard_flags()));
+        }
         self.emulator.feed(&keys);
+        // The host kept the pane's colors across the redraw.
+        self.emulator.feed(&reporting::colors(old.terminal()));
+        let returned = self.reporting.restore(self.emulator.terminal());
+        self.emulator.feed(&returned);
         self.note_host_tabs();
         // The reply's export-time generation fences the pane's feed (card
         // 01a20644); a reply without one (a pre-fence daemon) proves no
         // coverage, so the feed stays unfenced rather than trusting a
         // stale fence.
         self.output_fence = reply.generation;
-        let mut stdout = std::io::stdout().lock();
         // Clear before the replay: a switch lands here too, and the new
         // pane's screen must not mix with the previous pane's leftovers
         // (rows the last pane never wrote). The guard cleared at attach;
@@ -127,8 +137,8 @@ impl Session {
         };
         let mut replay = passthrough_replay(body, cols, shadow_rows, reset_tabs);
         replay.extend_from_slice(&keys);
-        let _ = write_all_blocking(&mut stdout, &replay);
-        let _ = stdout.flush();
+        replay.extend_from_slice(&returned);
+        write_host(&replay);
     }
 
     /// Record that a pane moved the host's tab stops.
@@ -255,24 +265,32 @@ impl Session {
         true
     }
 
-    /// The legacy per-fact re-read: pane-info, the session owner scan,
-    /// the workspace roster, pane-title, list-agents.
-    fn refresh_status_legacy(&mut self) -> bool {
-        if let Some(row) = self
+    /// The shown pane's window and exit state from `pane-info`. False when
+    /// the daemon does not know the pane.
+    pub(super) fn read_pane_info(&mut self) -> bool {
+        let Some(reply) = self
             .conn
             .send_checked(&format!("pane-info -t {}", self.pane))
             .ok()
             .filter(|reply| reply.ok)
-            .and_then(|reply| {
-                reply
-                    .body
-                    .first()
-                    .and_then(|l| crate::mux::ipc::PaneInfoRow::parse(l))
-            })
+        else {
+            return false;
+        };
+        if let Some(row) = reply
+            .body
+            .first()
+            .and_then(|l| crate::mux::ipc::PaneInfoRow::parse(l))
         {
             self.window = row.window;
             self.exited = row.exited;
         }
+        true
+    }
+
+    /// The legacy per-fact re-read: pane-info, the session owner scan,
+    /// the workspace roster, pane-title, list-agents.
+    fn refresh_status_legacy(&mut self) -> bool {
+        self.read_pane_info();
         self.session_name.clear();
         self.session_id = None;
         if let Ok(reply) = self.conn.send_checked("list-sessions") {
@@ -369,13 +387,38 @@ impl Session {
     /// Reset the host terminal state the session (or the pane app's own
     /// passthrough bytes) left borrowed, on every exit path.
     pub(super) fn restore_region(&self) {
-        let mut stdout = std::io::stdout().lock();
+        // Ended while stopped: the terminal is someone else's by now.
+        if super::lifecycle::suspended() {
+            return;
+        }
         let reset = passthrough_exit_reset(
             conn::terminal_grid().0,
             has_custom_tab_stops(self.emulator.terminal()),
         );
-        let _ = write_all_blocking(&mut stdout, &reset);
-        let _ = stdout.flush();
+        write_host(&reset);
+    }
+
+    /// Set the host up again and draw the pane as on a return to it: the
+    /// screen from the daemon's, the reporting from the shadow's.
+    pub(super) fn resume_after_stop(&mut self) {
+        write_host(TITLE_SAVE);
+        TITLE_SAVED.store(true, std::sync::atomic::Ordering::Relaxed);
+        let (cols, rows) = self.emulator.terminal().size();
+        let fresh = render::PaneEmulator::shadow(cols as u16, rows as u16);
+        let shadow = std::mem::replace(&mut self.emulator, fresh);
+        let title = shadow.terminal().title().to_string();
+        let modes = std::mem::take(&mut self.reporting.shown);
+        // A finished process gets nothing back.
+        if self.exited.is_none() {
+            self.reporting.returning = Some(reporting::Hidden {
+                emulator: shadow,
+                modes,
+            });
+        }
+        self.redraw_at_grid(conn::terminal_grid(), false);
+        if !title.is_empty() {
+            write_host(format!("\x1b]2;{title}\x07").as_bytes());
+        }
     }
 
     fn report_border_features(
@@ -414,6 +457,19 @@ impl Session {
             if super::lifecycle::pending_signal().is_some() {
                 return PumpOutcome::Detached;
             }
+            if super::lifecycle::take_stop() {
+                use super::lifecycle::Stopped;
+                match super::lifecycle::stop(super::TerminalGuard::give_back_host) {
+                    Stopped::SetUp => {
+                        super::TerminalGuard::resume();
+                        self.resume_after_stop();
+                        self.report_border_features(*features);
+                        status_dirty.mark();
+                    }
+                    Stopped::CarryOn => {}
+                    Stopped::End => return PumpOutcome::Detached,
+                }
+            }
             // 1. Drain daemon pushes.
             loop {
                 match self.conn.try_recv() {
@@ -445,6 +501,7 @@ impl Session {
             if self.pump_stdin(stdin, filter, features) {
                 return PumpOutcome::Detached;
             }
+            self.flush_expired_keys(std::time::Instant::now());
             if self.pane != previous_pane {
                 self.report_border_features(*features);
             }
@@ -508,16 +565,14 @@ impl Session {
     pub(super) fn reconnect(&mut self) -> bool {
         // A respawn may have gone unseen while the connection was down.
         self.dead_reset = false;
+        self.reporting.clear();
         let Ok(conn) = conn::AttachConn::connect(&self.socket_path) else {
             return false;
         };
         self.conn = conn;
         let _replay = self.conn.drain_pending_events();
-        if self
-            .conn
-            .send_checked(&format!("pane-info -t {}", self.pane))
-            .is_ok_and(|reply| reply.ok)
-        {
+        // The exit state too: it may have changed while disconnected.
+        if self.read_pane_info() {
             self.resync();
             self.refresh_status();
             self.draw_status();
@@ -538,7 +593,10 @@ impl Session {
         loop {
             match stdin.read_available() {
                 None => return false,
-                Some(Ok(bytes)) if bytes.is_empty() => return true, // EOF
+                Some(Ok(bytes)) if bytes.is_empty() => {
+                    self.flush_keys();
+                    return true; // EOF
+                }
                 Some(Ok(bytes)) => {
                     let bytes = filter.feed(&bytes);
                     if let Some(report) = filter.report.take() {

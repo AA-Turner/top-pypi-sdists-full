@@ -2383,6 +2383,7 @@ class AgentOverrideAgent(TypedDict, total=False):
             "claude-5-opus",
             "claude-5.5-opus",
             "claude-5-sonnet",
+            "claude-5.6-sonnet",
             "claude-5.5-sonnet",
             "claude-5.5-haiku",
             "claude-4.5-haiku",
@@ -2652,6 +2653,7 @@ class AgentOverrideConversationFlowModelConfigCascadingModelConfigBackupBackupMo
             "claude-5-opus",
             "claude-5.5-opus",
             "claude-5-sonnet",
+            "claude-5.6-sonnet",
             "claude-5.5-sonnet",
             "claude-5.5-haiku",
             "claude-4.5-haiku",
@@ -2721,6 +2723,7 @@ class AgentOverrideConversationFlowModelConfigCascadingModelConfigPrimary(TypedD
             "claude-5-opus",
             "claude-5.5-opus",
             "claude-5-sonnet",
+            "claude-5.6-sonnet",
             "claude-5.5-sonnet",
             "claude-5.5-haiku",
             "claude-4.5-haiku",
@@ -2828,6 +2831,7 @@ class AgentOverrideConversationFlowModelConfigDuplexModelConfigBackend(TypedDict
             "claude-5-opus",
             "claude-5.5-opus",
             "claude-5-sonnet",
+            "claude-5.6-sonnet",
             "claude-5.5-sonnet",
             "claude-5.5-haiku",
             "claude-4.5-haiku",
@@ -2891,6 +2895,7 @@ class AgentOverrideConversationFlowModelConfigDuplexModelConfigBackupBackupModel
             "claude-5-opus",
             "claude-5.5-opus",
             "claude-5-sonnet",
+            "claude-5.6-sonnet",
             "claude-5.5-sonnet",
             "claude-5.5-haiku",
             "claude-4.5-haiku",
@@ -2932,7 +2937,7 @@ AgentOverrideConversationFlowModelConfigDuplexModelConfigBackup: TypeAlias = Uni
 
 
 class AgentOverrideConversationFlowModelConfigDuplexModelConfigPrimary(TypedDict, total=False):
-    model: Required[Literal["gpt-live-1.1", "gpt-live-1"]]
+    model: Required[Literal["gpt-live-1.2", "gpt-live-1.1", "gpt-live-1"]]
 
 
 class AgentOverrideConversationFlowModelConfigDuplexModelConfig(TypedDict, total=False):
@@ -4479,6 +4484,7 @@ class AgentOverrideRetellLlmModelConfigCascadingModelConfigBackupBackupModelRef(
             "claude-5-opus",
             "claude-5.5-opus",
             "claude-5-sonnet",
+            "claude-5.6-sonnet",
             "claude-5.5-sonnet",
             "claude-5.5-haiku",
             "claude-4.5-haiku",
@@ -4548,6 +4554,7 @@ class AgentOverrideRetellLlmModelConfigCascadingModelConfigPrimary(TypedDict, to
             "claude-5-opus",
             "claude-5.5-opus",
             "claude-5-sonnet",
+            "claude-5.6-sonnet",
             "claude-5.5-sonnet",
             "claude-5.5-haiku",
             "claude-4.5-haiku",
@@ -4655,6 +4662,7 @@ class AgentOverrideRetellLlmModelConfigDuplexModelConfigBackend(TypedDict, total
             "claude-5-opus",
             "claude-5.5-opus",
             "claude-5-sonnet",
+            "claude-5.6-sonnet",
             "claude-5.5-sonnet",
             "claude-5.5-haiku",
             "claude-4.5-haiku",
@@ -4718,6 +4726,7 @@ class AgentOverrideRetellLlmModelConfigDuplexModelConfigBackupBackupModelRef(Typ
             "claude-5-opus",
             "claude-5.5-opus",
             "claude-5-sonnet",
+            "claude-5.6-sonnet",
             "claude-5.5-sonnet",
             "claude-5.5-haiku",
             "claude-4.5-haiku",
@@ -4759,7 +4768,7 @@ AgentOverrideRetellLlmModelConfigDuplexModelConfigBackup: TypeAlias = Union[
 
 
 class AgentOverrideRetellLlmModelConfigDuplexModelConfigPrimary(TypedDict, total=False):
-    model: Required[Literal["gpt-live-1.1", "gpt-live-1"]]
+    model: Required[Literal["gpt-live-1.2", "gpt-live-1.1", "gpt-live-1"]]
 
 
 class AgentOverrideRetellLlmModelConfigDuplexModelConfig(TypedDict, total=False):

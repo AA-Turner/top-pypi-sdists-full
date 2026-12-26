@@ -27,6 +27,7 @@ from .. import errors
 from ..capture import outputs as _outputs
 from ..capture.code.hand_set import init_code
 from ...foundation.compose.compose import compose
+from ...foundation.signal_safe import HighMark
 from ..guard import get_keywords, guard_methods, mark_forwarder
 from ..keep_secrets import adopt_run, use_run_reason
 from .context.context import FailureContext
@@ -55,9 +56,10 @@ from probe.sdk.run.launch.host_claims import HostClaimsMixin
 from probe.sdk.run.metadata import MetadataMixin
 from probe.sdk.run.metrics.derived import DerivedMetricsMixin
 from probe.sdk.run.metrics.metrics import MetricsMixin
-from probe.sdk.run.metrics.pending import PendingRowsMixin, _PendingRow
+from probe.sdk.run.metrics.pending import PendingRowsMixin, _PendingRow, add_run_with_rows
 from probe.sdk.run.metrics.resume import ResumeGuardMixin
 from probe.sdk.run.metrics.spans import SpansMixin
+from probe.sdk.run.metrics.step_records import StepRecords
 from probe.sdk.run.samples.mixin import SamplesMixin
 from probe.sdk.run.losses import LossKind, RunLosses, count_superseded_write
 from probe.sdk.run.launch.open_runs import find_open
@@ -106,25 +108,30 @@ class Run(
         # probe.foundation.durable.run_lock. None for detached runs, which use a lease instead.
         self._run_lock = None
         self._run_lock_leased = False
-        # Auto-step counters, per metric kind. Guarded because logging from
-        # several threads is ordinary (a sampler beside a training loop), and two
-        # threads reading the same counter would put two points on one step.
-        self._steps: dict[str, int] = {}
-        self._steps_lock = threading.Lock()
+        # Auto-step counters, per metric kind: the next step to draw. No lock: a
+        # sampler thread beside the loop, or a signal handler that logs in the
+        # middle of a log(), each draw a step of their own (`HighMark`).
+        self._steps: dict[str, HighMark[int]] = {}
+        # The resume guard's facts. Reentrant: that handler may drop a call too.
+        self._resume_lock = threading.RLock()
+        self._resume_drop_mark = HighMark(0)
         # Plan (d): (reason, key) pairs `log` already warned about while
         # flattening a nested dict -- once per key per run, not once per step.
         self._flatten_warned: set[tuple[str, str]] = set()
         # ...and the distinct keys nested dicts have minted on this run, against
         # `_NESTED_KEY_BUDGET` (#2009 review).
         self._nested_keys: set[str] = set()
-        # Plan (f): rows `log(commit=False)` is holding, one per metric kind, and
-        # the attributes recently sent per step (the server replaces a step
-        # record whole, so a repeat write sends the union). One lock for both.
-        self._pending_rows: dict[str, _PendingRow] = {}
+        # Plan (f): rows `log(commit=False)` is holding, one per metric kind, each
+        # in a list of its own: emptying that list takes the row. The lock is
+        # reentrant for a signal handler that logs (`PendingRowsMixin`).
+        self._pending_rows: dict[str, list[_PendingRow]] = {}
         #: Rows of every kind but hardware written so far (`MetricsMixin._run_commands_after_write`).
         self._rows_written = 0
-        self._step_records_sent: dict[int, tuple[str | None, dict[str, Any]]] = {}
-        self._pending_lock = threading.Lock()
+        self._step_records = StepRecords()
+        self._pending_lock = threading.RLock()
+        #: Whether a call holding `_pending_lock` is changing the rows: true for a handler that interrupted it.
+        self._is_row_in_hand = False
+        add_run_with_rows(self)
         self._commit_after_finish_warned = False
         # Plan (c): config keys `update_config` already warned about changing,
         # and whether it already said the server cannot merge config.
@@ -215,6 +222,14 @@ class Run(
         self._noted_exit: tuple[str, BaseException | None] | None = None
         # What `finish()` returned; `_UNSET` until it is called. See `finish`.
         self._finish_result: Any = _UNSET
+        # Whether that `finish()` began with a SIGTERM ending the process: it carries the ending's verdict and budget.
+        self._is_finish_for_sigterm = False
+        # When a wait of a `finish()` already running stops, once a SIGTERM ends the process (`_cap_by_ending`).
+        self._ending_wait_limit: float | None = None
+        # (ended_at, summary, is_end_named) of the close this handle last sent or queued: one sent again carries them.
+        self._sent_close: tuple[str | None, dict | None, bool] = (None, None, False)
+        # Neither the server nor the outbox took a verdict `set_status` sent: nothing on disk says so.
+        self._was_verdict_dropped = False
         # Writes the client had already DROPPED (outbox full, unwritable) when
         # this handle was made; finish() reports the ones dropped since (plan
         # 0.1). Per client, not per run: a client hosting two runs at once
@@ -250,10 +265,9 @@ class Run(
             body["write_epoch"] = self.write_epoch
         return body
 
-    #: Plan 2.4 (D6): calls dropped below the resume point, and what the
-    #: warning, the resume line and the `resume_guard` span report. Class
-    #: defaults, so a handle that never resumes carries nothing.
-    _resume_drops = 0
+    #: Plan 2.4 (D6): what the warning, the resume line and the `resume_guard` span
+    #: report of the calls dropped below the resume point. Class defaults, so a
+    #: handle that never resumes carries nothing.
     _resume_first_dropped: int | None = None
     _resume_last_dropped: int | None = None
     _resume_first_drop_at: str | None = None
@@ -379,9 +393,8 @@ class Run(
         """Open a run descended from this one. ``relation`` is REQUIRED. ``keep_secrets``: as `probe.init`'s, for
         this child only; this run's own switch never reaches it.
 
-        ``name`` is not: omitted, the server mints a petname and titles the run
-        from its own content once it finishes, exactly like any other run. A
-        name passed here is a person's and is never renamed.
+        ``name`` is not: omitted, the run shows its slug or petname until
+        someone names it. A name passed here is a person's and is never renamed.
 
         ``fork`` (branched off mid-flight), ``resume`` (continued after a stop),
         ``retry`` (another attempt at the same thing) or ``branch``. There is no
@@ -391,7 +404,7 @@ class Run(
 
         For a run that CONSUMED this one's output rather than re-attempting it --
         an eval of its checkpoint, an SFT run over its rollouts -- none of the four
-        is honest. That is a lineage edge, not parentage: ``probe edge add
+        is honest. That is a lineage edge, not parentage: ``probe lineage add
         --relation consumes`` (or ``evaluates_on`` / ``derived_from``).
 
         The child inherits this run's attachment, which is why it branches: a

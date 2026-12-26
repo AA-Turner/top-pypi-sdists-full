@@ -637,18 +637,22 @@ HEADER = (
 
 def header_codes(pattern: str) -> dict[int, str]:
     """A coded value's names, read from the receiver's header (one
-    declaration): ``pattern`` matches a name and its value."""
+    declaration): ``pattern`` matches a name and its value. A pattern the
+    header no longer matches is refused: the report would print bare codes."""
     text = HEADER.read_text(encoding="utf-8")
-    return {
+    codes = {
         int(v): n.lower().replace("_", " ")
         for n, v in re.findall(pattern, text)
     }
+    if not codes:
+        raise SystemExit(f"{HEADER.name} has no name matching {pattern!r}")
+    return codes
 
 
-#: The lifecycle (async_dsss_rx_state_t) and the hand-over's sources
-#: (ASYNC_DSSS_RX_HO_*), by value.
-STATES = header_codes(r"\n  ASYNC_DSSS_RX_([A-Z]+)\s*=\s*(\d)")
-SOURCES = header_codes(r"#define ASYNC_DSSS_RX_HO_([A-Z]+) (\d)")
+#: The lifecycle (dp_async_dsss_rx_state_t) and the hand-over's sources
+#: (DP_ASYNC_DSSS_RX_HO_*), by value.
+STATES = header_codes(r"\n  DP_ASYNC_DSSS_RX_([A-Z]+)\s*=\s*(\d)")
+SOURCES = header_codes(r"#define DP_ASYNC_DSSS_RX_HO_([A-Z]+) (\d)")
 #: The hand-over's sources as the rows carry them (a value's string).
 HO_SRC = {str(k): v for k, v in SOURCES.items() if k}
 
@@ -917,7 +921,7 @@ def handover(argv: list[str]) -> int:
             (
                 "cell, arm",
                 "hand-over error, every draw, Hz",
-                "outside ASYNC_DSSS_RX_CARRIER_PULLIN_HZ",
+                "outside DP_ASYNC_DSSS_RX_CARRIER_PULLIN_HZ",
                 "of those, pulled in",
                 "carrier lock, s",
                 "pulled in after the hand-over, s",
@@ -1244,7 +1248,7 @@ def shape(argv: list[str]) -> int:
     )
     built = float(
         re.search(
-            r"#define ASYNC_DSSS_RX_BN_CARRIER ([0-9.]+)",
+            r"#define DP_ASYNC_DSSS_RX_BN_CARRIER ([0-9.]+)",
             HEADER.read_text(encoding="utf-8"),
         ).group(1)
     )
@@ -1708,27 +1712,18 @@ def fig_refine(tlms: list[tuple[str, Path]], out: Path) -> list[list[str]]:
     import numpy as np
 
     from doppler.estimation import PolynomialPhaseEstimator
-    from doppler.spectral import kaiser_beta_for_sidelobe, kaiser_window
-
-    def spec(z2: Any, dt: float) -> tuple[Any, Any]:
-        # The estimator's own window and padding (ppe_core.c).
-        m = len(z2)
-        win = np.empty(m, dtype=np.float32)
-        kaiser_window(win, kaiser_beta_for_sidelobe(50.0))
-        pad = 4 * (1 << int(np.ceil(np.log2(m))))
-        db = 20 * np.log10(np.abs(np.fft.fft(z2 * win, pad)))
-        # Half: the squared tone is at twice the carrier's offset.
-        return np.fft.fftfreq(pad, dt) / 2, db - db.mean()
 
     rows = []
     fig, axes = plt.subplots(3, len(tlms), figsize=(13, 10), sharey="row")
     for col, (label, tlm) in zip(axes.T, tlms):
         d = refine_sums(tlm)
         z2, x, per = d["z2"], d["x"], d["per"]
-        hz, db = spec(z2, d["dt"])
         grow = [*range(20 * per, len(z2), 5 * per), len(z2)]
         ppe = PolynomialPhaseEstimator(max_len=len(z2))
         seen = z2.astype(np.complex64)
+        db = ppe.spectrum(seen)
+        # Half: the squared tone is at twice the carrier's offset.
+        hz = (np.arange(ppe.nfft) / ppe.nfft - 0.5) / d["dt"] / 2
         peak = [ppe.estimate(seen[:m]).snr_db for m in grow]
         if abs(peak[-1] - d["snr_db"]) > 0.1:
             raise SystemExit(
@@ -1751,8 +1746,7 @@ def fig_refine(tlms: list[tuple[str, Path]], out: Path) -> list[list[str]]:
             fontsize=10,
         )
         col[1].plot([x[m - 1] for m in grow], peak)
-        order = np.argsort(hz)
-        col[2].plot(hz[order], db[order], lw=0.9)
+        col[2].plot(hz, db, lw=0.9)
         for ax, at in ((col[1], x[-1]), (col[2], d["hz"])):
             ax.axhline(d["thr_db"], color="C3", ls="--", lw=0.9)
             ax.plot([at], [d["snr_db"]], "o", color="C1", zorder=5)

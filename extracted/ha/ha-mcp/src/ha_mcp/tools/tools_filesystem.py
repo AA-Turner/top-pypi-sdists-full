@@ -5,7 +5,7 @@ This module provides tools for reading and managing files within the Home Assist
 configuration directory, enabling AI assistants to:
 - Read configuration files, logs, and other allowed files
 - List files in allowed directories
-- Write/delete files in restricted directories (www/, themes/, custom_templates/)
+- Write/delete files in www/, themes/, custom_templates/, dashboards/ and custom paths
 
 **Dependency:** Requires the ha_mcp_tools custom component, added in HA via its
 "HA-MCP File & YAML Tools" config entry (NOT the "HA-MCP Server" entry, which
@@ -27,12 +27,19 @@ from pydantic import Field
 from ha_mcp._vendor.fastmcp.exceptions import ToolError
 from ha_mcp._vendor.fastmcp.tools import tool
 
+from ..client.exceptions import HomeAssistantCommandError
 from ..errors import ErrorCode, create_error_response
-from .auto_backup import with_auto_backup
+from .auto_backup import raise_file_read_failure, with_auto_backup
 from .coercion import JSON_STRING_COERCION
-from .component_api import ComponentCaps, get_component_caps
+from .component_advice import failed_component_remedies, install_the_integration_step
+from .component_api import (
+    SERVER_VERSION,
+    get_component_caps,
+    raise_component_outdated,
+)
 from .config_entry_flow import COMPONENT_DOMAIN as MCP_TOOLS_DOMAIN
 from .config_file_visibility import refuse_changing_hidden_definitions
+from .core_refusals import raise_core_refusal
 from .file_edit_refusal import raise_edit_file_refusal
 from .helpers import (
     exception_to_structured_error,
@@ -58,30 +65,6 @@ CALLER_TOKEN_FIELD = "_ha_mcp_token"
 CALLER_TOKEN_BOOTSTRAP_SERVICE = "get_caller_token"
 EDIT_FILE_SERVICE = "edit_file"
 
-# The ha_mcp_tools component version every call to the File & YAML Tools
-# entry's services needs (the file and YAML tools, their backups, the
-# settings UI's file handlers): this release's own. The
-# component and the server ship in lockstep, so semantic-release stamps this
-# with each release (``version_variables`` in ``pyproject.toml``), beside the
-# component's own version. An older component (a lower version, or no
-# ``version`` in the get_caller_token response) gets an actionable "update"
-# error.
-MIN_COMPONENT_VERSION = "9.5.0"
-
-
-def _version_tuple(version: str) -> tuple[int, ...]:
-    """Parse ``'0.5.1'`` → ``(0, 5, 1)`` for tuple-comparison.
-
-    Raises ``ValueError`` on any non-numeric segment. Coercing a bad
-    segment to ``0`` would not actually achieve the "fail closed"
-    intent: a malformed high-order segment like ``"1.x.0"`` would
-    still parse to ``(1, 0, 0)`` and pass a ``>= (0, 5, 1)`` gate.
-    The caller surfaces the ValueError as a distinct "malformed version"
-    error (reinstall / file-issue remediation), separate from the
-    "too old" update prompt.
-    """
-    return tuple(int(segment) for segment in version.split("."))
-
 
 # Weak-keyed by client object to support multi-client setups and self-evict
 # when a client is garbage-collected (avoids id() reuse if a freed client's
@@ -94,7 +77,7 @@ _CALLER_TOKEN_LOCKS: weakref.WeakKeyDictionary[Any, asyncio.Lock] = (
 # How long a live service-registry verdict stays memoized (see
 # ``_probe_tools_services``). 30 seconds deliberately matches
 # ``component_api._TRANSIENT_NEGATIVE_CACHE_TTL_S``: both cache an answer that
-# can flip at any moment — there a transport that may come back, here a config
+# can flip at any moment — there a refused handshake, here a config
 # entry the user can add or remove at runtime — so both stay short enough to
 # self-heal without a server restart.
 LIVE_TOOLS_PROBE_TTL_S = 30.0
@@ -143,12 +126,11 @@ async def _bootstrap_service_state(client: Any) -> tuple[bool, bool]:
     ``get_caller_token`` bootstrap can be missing (#1996):
 
     - No ``ha_mcp_tools`` services at all — the component's "HA-MCP File &
-      YAML Tools" config entry was never added (the services register only in
-      that entry's setup), or the component isn't installed. An update
-      cannot fix this.
-    - Domain services present but no ``get_caller_token`` — a genuinely old
-      (<0.5.0) component that pre-dates the bootstrap service; the call would
-      otherwise fail with an opaque 400 from HA. This one IS fixed by updating.
+      YAML Tools" config entry was never added, is disabled or failed to set up
+      (the services register only in that entry's setup), or the component
+      isn't installed. An update cannot fix this.
+    - Domain services present but no ``get_caller_token``: not a component of
+      this server's version. This one IS fixed by updating.
     """
     domain_services = await _registered_tool_services(client)
     if domain_services is None:
@@ -161,50 +143,29 @@ def _raise_tools_entry_not_set_up() -> NoReturn:
 
     Installing the HA-MCP integration is not enough for the file / YAML
     tools: they need the separate "HA-MCP File & YAML Tools" config entry,
-    which users routinely miss. Lead with the "Add entry" step; installing
-    the component is the fallback for one that isn't there at all.
+    which users routinely miss, and its services are just as missing while
+    that entry is disabled or failed. Adding it again is refused while it is
+    listed, so the advice covers both; installing the component is the
+    fallback for one that isn't there at all.
     """
     raise_tool_error(
         create_error_response(
             ErrorCode.COMPONENT_NOT_INSTALLED,
-            'The optional "HA-MCP File & YAML Tools" entry is not set up in '
-            "Home Assistant, so the file and YAML tools are unavailable. "
-            "Installing the HA-MCP integration alone is not enough — this "
-            "second entry must be added to it.",
+            'The optional "HA-MCP File & YAML Tools" entry is not set up or not '
+            "loaded in Home Assistant, so the file and YAML tools are "
+            "unavailable. Installing the HA-MCP integration alone is not "
+            "enough: this second entry has to be added and enabled.",
             suggestions=[
                 "In Home Assistant: Settings → Devices & Services → "
-                + '“HA-MCP — Manage Home Assistant with AI” (“HA-MCP Custom Component” on older installs) → "Add entry" → choose '
+                + "“HA-MCP — Manage Home Assistant with AI” (“HA-MCP Custom Component” on older installs). "
+                + 'If "HA-MCP File & YAML Tools" is not listed there: "Add entry" → choose '
                 + '"HA-MCP File & YAML Tools" (NOT '
                 + '"HA-MCP Server", which starts a second in-process server '
                 + "this ha-mcp server does not need)",
-                "If the HA-MCP integration is not listed there, install it "
-                + "from the default catalog: ha_manage_hacs("
-                + 'action="download", '
-                + 'repository_id="homeassistant-ai/ha-mcp"), '
-                + "then restart Home Assistant (ha_restart)",
+                "If it is listed: enable it if it is disabled, or open its ⋮ menu "
+                + "→ Logs if it failed to set up",
+                *install_the_integration_step(),
                 "Then retry the operation",
-            ],
-        )
-    )
-
-
-def _raise_component_too_old(detail: str) -> NoReturn:
-    """Single actionable 'update via the Marketplace' error path."""
-    raise_tool_error(
-        create_error_response(
-            ErrorCode.COMPONENT_NOT_INSTALLED,
-            f"The installed ha_mcp_tools custom component is too old: {detail}. "
-            f"This ha-mcp release requires >= {MIN_COMPONENT_VERSION}. "
-            "Update it in the Marketplace and restart Home Assistant.",
-            suggestions=[
-                "Settings → System → Updates → HA-MCP → Update",
-                "Restart Home Assistant after update completes",
-                "Then retry the operation",
-                (
-                    "If no update is listed yet, refresh its release data and "
-                    'look again: ha_manage_hacs(action="update_information", '
-                    'repository_id="homeassistant-ai/ha-mcp")'
-                ),
             ],
         )
     )
@@ -216,29 +177,21 @@ async def _fetch_caller_token(client: Any) -> str:
     Three gates, pre-flighted via ``_bootstrap_service_state``:
 
     1. No ``ha_mcp_tools`` services registered at all — the "HA-MCP File &
-       YAML Tools" config entry was never added (or the component isn't
-       installed). Surface the "add the entry" error, NOT an update prompt:
+       YAML Tools" config entry was never added, is disabled or failed to set
+       up (or the component isn't installed). Surface the entry error, NOT an
+       update prompt:
        a current component in this state misled users into fruitless
-       updates when the old code lumped it in with "too old" (#1996).
-    2. Domain present but no ``get_caller_token`` — pre-0.5.0 components
-       don't ship the bootstrap service. Surface an actionable "update"
-       error instead of letting HA return an opaque 400 to the caller.
-    3. ``MIN_COMPONENT_VERSION`` — the response carries the component's
-       manifest version, and a component older than this release is
-       rejected with the same actionable update prompt.
-
-    Components that pre-date the version-reporting field (returned no
-    ``version`` in the response) are treated as "too old" for the same
-    reason: the absence of the field IS the signal that the component
-    doesn't yet know how to report its capabilities to ha-mcp.
+       updates when the old code lumped it in with an outdated one (#1996).
+    2. Domain present but no ``get_caller_token``: not a component of this
+       server's version, so the Outdated error instead of HA's opaque 400.
+    3. The response carries the component's manifest version; any other than
+       this server's, a missing one included, is the same Outdated error.
     """
     domain_registered, bootstrap_registered = await _bootstrap_service_state(client)
     if not domain_registered:
         _raise_tools_entry_not_set_up()
     if not bootstrap_registered:
-        _raise_component_too_old(
-            "the get_caller_token bootstrap service is not registered (pre-0.5.0)"
-        )
+        raise_component_outdated("")
     result = await client.call_service(
         MCP_TOOLS_DOMAIN,
         CALLER_TOKEN_BOOTSTRAP_SERVICE,
@@ -248,58 +201,22 @@ async def _fetch_caller_token(client: Any) -> str:
     unwrapped = unwrap_service_response(result) if isinstance(result, dict) else {}
     token = unwrapped.get("token") if isinstance(unwrapped, dict) else None
     if not isinstance(token, str) or not token:
-        # The component says why it could not answer when it knows (an
-        # unreadable manifest reports itself as ``manifest_unreadable``).
-        # Report that verbatim rather than the generic wording: re-diagnosing a
-        # manifest problem as a missing token sends the operator to the token
-        # and reload suggestions below, which cannot fix it.
         reported = unwrapped.get("error") if isinstance(unwrapped, dict) else None
-        detail = (
-            reported
-            if isinstance(reported, str) and reported
-            else "ha_mcp_tools.get_caller_token did not return a usable token."
-        )
+        if isinstance(reported, str) and reported:
+            raise_core_refusal(
+                "ha_mcp_tools.get_caller_token",
+                HomeAssistantCommandError(reported, unwrapped.get("error_code")),
+            )
         raise_tool_error(
             create_error_response(
-                ErrorCode.SERVICE_CALL_FAILED,
-                detail,
-                suggestions=[
-                    "Reload the ha_mcp_tools integration in Home Assistant",
-                    "Verify the HA token used by ha-mcp has admin rights",
-                    "Then retry the operation",
-                ],
+                ErrorCode.INTERNAL_ERROR,
+                "ha_mcp_tools.get_caller_token did not return a usable token.",
+                suggestions=failed_component_remedies(),
             )
         )
-    raw_version: Any = unwrapped.get("version") if isinstance(unwrapped, dict) else None
-    if not isinstance(raw_version, str) or not raw_version:
-        _raise_component_too_old(
-            "the get_caller_token response did not include a version field"
-        )
-    version: str = raw_version
-    try:
-        parsed = _version_tuple(version)
-    except ValueError:
-        # A malformed version (non-numeric segment like "1.x.0", or a
-        # future suffixed/date scheme _version_tuple can't parse) is a
-        # different failure mode from "too old": an update won't help
-        # if the reported version itself is wrong. Point at reinstall /
-        # issue-filing instead of the version-bump remediation.
-        raise_tool_error(
-            create_error_response(
-                ErrorCode.COMPONENT_NOT_INSTALLED,
-                "The installed ha_mcp_tools custom component reports a "
-                f"malformed version: {version!r}, so ha-mcp can't verify it "
-                f"meets the required >= {MIN_COMPONENT_VERSION}.",
-                suggestions=[
-                    "Reinstall ha_mcp_tools via the Marketplace",
-                    "Restart Home Assistant after reinstalling",
-                    "If the version is still malformed, file an issue at "
-                    + "https://github.com/homeassistant-ai/ha-mcp/issues",
-                ],
-            )
-        )
-    if parsed < _version_tuple(MIN_COMPONENT_VERSION):
-        _raise_component_too_old(f"reported version is {version}")
+    version = unwrapped.get("version")
+    if version != SERVER_VERSION:
+        raise_component_outdated(version if isinstance(version, str) else "")
     _CALLER_TOKEN_CACHE[client] = token
     return token
 
@@ -336,11 +253,18 @@ async def call_mcp_tools_service(
 ) -> Any:
     """Call an ha_mcp_tools.* service with the caller token injected.
 
+    The handshake is asked on every call: the component keeps its token across
+    an update, so a cached token says nothing about its version. These services
+    have no no-component route for ``legacy_component_fallback`` to open.
+
     On `unauthorized` response (token rotation or stale cache): refetch the
     token from the bootstrap service and retry once. Subsequent unauthorized
     responses are returned as-is — the wrapper tool surfaces the error.
     """
     token = await _ensure_caller_token(client)
+    caps = await get_component_caps(client)
+    if caps is not None and caps.outdated:
+        raise_component_outdated(caps.component_version)
     payload = dict(service_data)
     payload[CALLER_TOKEN_FIELD] = token
     result = await client.call_service(
@@ -400,48 +324,6 @@ async def _is_mcp_tools_available(client: Any) -> bool:
     return domain_registered
 
 
-def _assert_caps_version_ok(caps: ComponentCaps) -> None:
-    """Reject a caps-present component below ``MIN_COMPONENT_VERSION``.
-
-    Mirrors the authoritative gate in ``_fetch_caller_token`` for a caller that
-    already holds the caps. An empty / unparseable ``component_version`` (never
-    emitted by a real caps-present component) is left to that downstream
-    token-fetch gate rather than rejected here.
-    """
-    try:
-        parsed = _version_tuple(caps.component_version)
-    except ValueError:
-        return
-    if parsed < _version_tuple(MIN_COMPONENT_VERSION):
-        _raise_component_too_old(f"reported version is {caps.component_version}")
-
-
-async def _assert_file_edits_supported(client: Any) -> None:
-    """Replace an opaque missing-service failure with an update prompt.
-
-    Asks the service registry instead of comparing versions, which cannot tell
-    either way: an unreleased build (master, E2E, the dev environment) reports
-    the previous release's number while already carrying the service, and a dev
-    pre-release carries the next release's number, also when it was cut before
-    the service existed. Scoped to edits, unlike MIN_COMPONENT_VERSION, so
-    whole-file writes need no component update.
-    """
-    if EDIT_FILE_SERVICE in (await _registered_tool_services(client) or {}):
-        return
-    raise_tool_error(
-        create_error_response(
-            ErrorCode.COMPONENT_NOT_INSTALLED,
-            "ha_write_file(edits=...) needs a newer ha_mcp_tools custom component: "
-            f"the installed one has no {EDIT_FILE_SERVICE} service.",
-            suggestions=[
-                "Settings → System → Updates → HA-MCP → Update",
-                "Restart Home Assistant after the update completes",
-                "Or send the whole file with content= instead of edits",
-            ],
-        )
-    )
-
-
 async def _probe_tools_services(client: Any) -> bool:
     """``_is_mcp_tools_available`` behind a short per-client TTL memo.
 
@@ -451,7 +333,7 @@ async def _probe_tools_services(client: Any) -> bool:
     in front of each file read. Memoizing the verdict for
     ``LIVE_TOOLS_PROBE_TTL_S`` costs at most one probe per window instead.
 
-    A ``False`` verdict is memoized too: a user who adds the tools entry
+    A ``False`` verdict is memoized too: a user who adds or enables the tools entry
     mid-session waits at most the TTL for the tools to start working, which is
     the same self-healing bound the caps transient negative accepts, and far
     better than the restart the cached caps boolean would have required.
@@ -476,33 +358,22 @@ async def _assert_mcp_tools_available(client: Any) -> None:
     """Raise ToolError if ha_mcp_tools is not available.
 
     Caps-first: a component that answers ``ha_mcp_tools/info``
-    (``get_component_caps`` returns caps) obviously exists — reuse that shared
-    cached probe and enforce ``MIN_COMPONENT_VERSION`` from
-    ``caps.component_version``. Caps alone do not prove the SERVICES exist,
+    (``get_component_caps`` returns caps, after refusing one of another
+    version) obviously exists — reuse that shared cached probe. Caps alone do
+    not prove the SERVICES exist,
     though: the server entry also registers the WS surface (#2289), so ``info``
     answers on a server-entry-only install too, and the caps snapshot is
-    cached for the client's lifetime while config entries come and go at
+    cached for the connection while config entries come and go at
     runtime (#2292, #2302). So consult the live service registry
     (``_probe_tools_services``), which is memoized for
     ``LIVE_TOOLS_PROBE_TTL_S`` — one ``get_services()`` per window, not one
     per gated call.
 
-    Caps is None when no component answered ``info`` (none installed, or the
-    probe failed), so the same live probe is the only signal available. A
-    no-services verdict raises the "File & YAML Tools entry not set up" error
-    (``_raise_tools_entry_not_set_up``), not an install-the-component prompt —
-    the entry-not-added state is the common cause (#1996).
-
-    Must be called within a try block that handles API errors via
-    exception_to_structured_error, so connection failures are classified
-    correctly rather than masked as COMPONENT_NOT_INSTALLED. ``get_component_caps``
-    returns None (not raises) when Home Assistant was not reached, so the live
-    ``get_services()`` probe still surfaces the connection error to that handler
-    (a raise is never memoized — only a verdict is).
+    A discovery error stops the call. Without a component the live probe
+    distinguishes a File & YAML Tools entry that is missing, disabled or
+    failed from a registered service.
     """
-    caps = await get_component_caps(client)
-    if caps is not None:
-        _assert_caps_version_ok(caps)
+    await get_component_caps(client)
     if not await _probe_tools_services(client):
         _raise_tools_entry_not_set_up()
 
@@ -675,7 +546,7 @@ class FilesystemTools:
         - `home-assistant.log`, `home-assistant.log.fault` (tail only)
         - `www/**`, `themes/**`, `custom_templates/**`, `dashboards/**`, `blueprints/**`
         - `custom_components/**/*.py` (read-only)
-        - Plus any custom directories OR HAOS sibling volumes (`/share`,
+        - Plus any custom paths OR HAOS sibling volumes (`/share`,
           `/media`, `/ssl`) configured in the ha-mcp settings UI
         Path traversal (../) is blocked.
 
@@ -702,7 +573,7 @@ class FilesystemTools:
             if isinstance(result, dict):
                 result = unwrap_service_response(result)
                 if result.get("success") is not True:
-                    raise_tool_error(result)
+                    raise_file_read_failure(result, path)
                 return result
 
             raise_tool_error(
@@ -814,10 +685,10 @@ class FilesystemTools:
         - `themes/` - Theme YAML files
         - `custom_templates/` - Jinja2 template files
         - `dashboards/` - YAML-mode dashboard files
-        - Plus custom directories OR HAOS sibling volumes (`/share`, `/media`, `/ssl`)
+        - Plus custom paths OR HAOS sibling volumes (`/share`, `/media`, `/ssl`)
           from the ha-mcp settings UI; `/ssl` is read-only on HAOS and Supervised
-        Configuration files (configuration.yaml, etc.) cannot be written; path
-        traversal (../) is blocked.
+        Configuration files (configuration.yaml, etc.) are refused unless the user
+        added them as custom paths; path traversal (../) is blocked.
 
         Text content only. Overwriting a file that currently holds binary
         content still succeeds, but its prior bytes cannot be captured by
@@ -856,7 +727,6 @@ class FilesystemTools:
             service: str
             service_data: dict[str, Any]
             if edits is not None:
-                await _assert_file_edits_supported(self._client)
                 service = EDIT_FILE_SERVICE
                 service_data = {"path": path, "edits": edits}
             else:
@@ -941,9 +811,9 @@ class FilesystemTools:
         recent auto-backup snapshot; a binary file has no snapshot and its
         deletion is permanent. Allowed directories:
         `www/`, `themes/`, `custom_templates/`, `dashboards/`, plus any custom
-        directories OR HAOS sibling volumes (`/share`, `/media`, `/ssl`) configured
+        paths OR HAOS sibling volumes (`/share`, `/media`, `/ssl`) configured
         in the ha-mcp settings UI; `/ssl` is read-only on HAOS and Supervised.
-        Configuration files cannot be deleted; path traversal (../) is blocked.
+        Configuration files are refused unless listed there; traversal (../) is blocked.
         A deleted theme or custom template is reloaded; a YAML dashboard or
         dashboard resource that still loads the file is named in a warning.
 

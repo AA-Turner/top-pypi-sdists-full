@@ -40,18 +40,25 @@
  *     marker of the burst's own truth, under a false-alarm gate, at the
  *     window's start; a failure there is its own verdict, UNALIGNED AT
  *     LOCK, never a silent nothing scored. The marker's symbols are not
- *     scored. A refusal moves on to the next position, up to ALIGN_TRIES of
- *     them under one false-alarm budget. A second detection at the scored
- * stretch's end must find the same lag and phase: a timing slip or a cycle
- * slip in between would make every later symbol a coin toss, so a burst that
- * slipped is reported as one, never folded in quietly.
+ *     scored. A refusal moves on to the next position, up to
+ * DP_BER_ALIGN_TRIES of them under one false-alarm budget. A second detection
+ * at the scored stretch's end must find the same lag and phase: a timing slip
+ * or a cycle slip in between would make every later symbol a coin toss, so a
+ * burst that slipped is reported as one, never folded in quietly.
  *   - ENOUGH. Bursts run until the error target is reached (inverse
  *     binomial sampling), so the precision is fixed by the error count:
  *     the interval is exact, at DP_BER_CONF.
+ *   - DATA SYMBOLS. A frame opens with 275 symbols of 1,000 that carry the
+ *     code alone. With no transition, neither the timing nor the symbol's
+ *     shape costs them anything, so they read close to the bound and a count
+ *     that takes them in reads a smaller loss than a user's data has. Each
+ *     burst is therefore scored whole and by kind (split_score()), and the
+ *     errors counted to, the loss and its limit are the data symbols'.
  *   - WITHIN THE LIMIT. The upper end of the loss's DP_BER_CONF interval is
- *     at or below LOSS_LIMIT_DB at every point, the header's claim. --check
- *     holds the two 4 dB points and the regression point to it; the sweep
- *     holds all eight. --check then shows the limit can be missed: with
+ *     at or below LOSS_LIMIT_DB at every point, the header's claim. The
+ *     sweep holds all eight to it and --check the two 4 dB points; its
+ *     7 dB point has too few errors to show it, and holds that the interval
+ *     is not wholly above. --check then shows the limit can be missed: with
  *     1 dB taken from the signal and the score not told, the whole interval
  *     must lie above it, and the loss must read 1 dB more than it did with
  *     the signal whole. That holds the loss's scale and not its zero, since
@@ -72,9 +79,12 @@
  *                                               4 dB at both carriers
  *   ... --emit                                  CSV blocks on stdout for
  *                                               the record: `# ber`, one row
- *                                               a carrier and Es/N0, and `#
- * burst`, one row a burst
- *   ... --errors N                              the sweep to N errors a point
+ *                                               a carrier and Es/N0 over
+ *                                               every symbol; `# split`, a
+ *                                               row a kind of symbol; and
+ *                                               `# burst`, one row a burst
+ *   ... --errors N                              the sweep to N errors on
+ *                                               data symbols a point
  *                                               (default LOSS_ERRORS): the
  *                                               loss's interval narrows as
  *                                               1/sqrt(N)
@@ -137,7 +147,16 @@ static double g_fs = DP_CCSDS_415_FS;
    by --tlm-trace, files every record the receiver delivers, as
    payload_ber_trial's --tlm-trace does, with the per-500-symbol error count
    as the probe ber.err500. */
-static int         g_burst    = 0;
+static int g_burst = 0;
+/* A point's symbols by kind, beside its whole count (DATA SYMBOLS, above).
+   g_split is main()'s for the point it runs, and NULL for the bursts that
+   belong to no point. */
+typedef struct
+{
+  dp_ber_t data;    /* the frame's data symbols          */
+  dp_ber_t opening; /* its code-only opening's symbols   */
+} split_t;
+static split_t    *g_split    = NULL;
 static const char *g_tlm_path = NULL;
 #define ERR_STRIP 500u /* symbols a ber.err500 record counts over          */
 
@@ -149,9 +168,9 @@ static const char *g_tlm_path = NULL;
      it is a harness that mis-scores, and fails. With it, dp_ber_report()'s
      own validity (settled, aligned, enough errors, cross-checks agree) and
      the carrier loop's reliable pull-in below.
-   - ASSERTED, the owner's figure (doppler#3157): the loss from the bound,
-     LOSS_LIMIT_DB. The row prints it beside the one part of it derived so
-     far, the Dll replica's correlation loss rho^2/kappa
+   - ASSERTED, the owner's figure (doppler#3157): the data symbols' loss
+     from the bound, LOSS_LIMIT_DB. The row prints it beside the one part of
+     it derived so far, the Dll replica's correlation loss rho^2/kappa
      (replica_loss_db()).
    - PRINTED until a run classifies them: bursts that never settle and
      bursts that slip. The 3.069 Mcps ratchet on unsettled bursts retired
@@ -159,7 +178,7 @@ static const char *g_tlm_path = NULL;
      from the run it would gate. */
 
 /* The pre-despread loop is "reliable to twice" its bound,
-   ASYNC_DSSS_RX_CARRIER_PULLIN_HZ at the receiver's own bandwidth (the one
+   DP_ASYNC_DSSS_RX_CARRIER_PULLIN_HZ at the receiver's own bandwidth (the one
    create() derives from the floor's C/N0, which every receiver here is
    built at),
    measured on the seed it is handed,
@@ -168,7 +187,7 @@ static const char *g_tlm_path = NULL;
    failure, and fails. Past it a burst may settle or not (#2409). */
 #define PULLIN_RELIABLE_HZ(fc)                                                \
   (2.0                                                                        \
-   * ASYNC_DSSS_RX_CARRIER_PULLIN_HZ (                                        \
+   * DP_ASYNC_DSSS_RX_CARRIER_PULLIN_HZ (                                     \
        dp_async_dsss_receiver_carrier_bn (                                    \
            dp_ccsds_415_cn0 (DP_CCSDS_415_FLOOR_ESN0_DB),                     \
            dp_ccsds_415_chip_rate (fc), DP_CCSDS_415_SF),                     \
@@ -186,11 +205,12 @@ static const double ber_esn0[] = { 4.0, 5.0, 6.0, 7.0 };
    the DP_BER_CONF interval: the owner's figure (doppler#3157), stated as a
    claim in async_dsss_receiver_core.h. */
 #define LOSS_LIMIT_DB 1.0
-/* Errors a point for the limit to be decidable. The interval's half width is
-   about 0.13 dB at 4 dB for 1,000 errors, against a loss near 0.75; at
-   DP_BER_TARGET_ERRORS it is 0.3 dB, and the interval reaches past the limit
-   on a receiver that meets it. */
-#define LOSS_ERRORS 1000uL
+/* Errors on data symbols a point for the limit to be decidable. At 4 dB the
+   data's loss is 0.81 dB at 2.2 GHz and 0.84 at 2.8 (doppler#4141). A
+   receiver with that loss has an upper end past the limit, by the draw
+   alone, 4 times in 10 at 1,000 errors and 1 in 100 at 3,000 (2.8 GHz; 1 in
+   1,000 at 2.2). */
+#define LOSS_ERRORS 3000uL
 /* What the failing case takes from the signal, dB, and where its seeds
    start, past every point's. */
 #define LOSS_CONTROL_DB 1.0
@@ -210,9 +230,12 @@ burst_rate (uint32_t s)
 
 /* --check: the band's harder end, 2.8 GHz, at 7 dB, where every
    cross-check of dp_ber_report() holds with margin, at the library's
-   error target: about five bursts, the sweep's own seeds. And the Es/N0
-   floor at both carriers, at the errors the limit needs: about four bursts
-   each. The order is the sweep's. */
+   error target: about ten bursts, the sweep's own seeds. To show the limit
+   there takes five times as many, so this point refuses only a loss clearly
+   above 1 dB, its whole interval past it; the committed sweep is what shows
+   the limit at 7 dB. And the Es/N0
+   floor at both carriers, at the errors the limit needs: about fourteen
+   bursts each. The order is the sweep's. */
 static const struct
 {
   size_t        f, e;
@@ -227,6 +250,21 @@ static double
 loss_at (double esn0_db, double ser)
 {
   return esn0_db - dp_ber_esn0_db_for_ser (2, ser);
+}
+
+/* The loss a count reads and its DP_BER_CONF interval, dB. */
+typedef struct
+{
+  double db, lo, hi;
+} loss_t;
+
+static loss_t
+loss_of (const dp_ber_t *b, double esn0_db)
+{
+  const dp_ber_ci_t ci = dp_ber_ci (b->errors, b->symbols, DP_BER_CONF);
+  const double      p  = (double)b->errors / (double)b->symbols;
+  return (loss_t){ loss_at (esn0_db, p), loss_at (esn0_db, ci.lo),
+                   loss_at (esn0_db, ci.hi) };
 }
 
 /* The Dll replica's correlation loss for `code`, dB (#3134): the replica
@@ -354,88 +392,9 @@ flag_drops_counts (void)
                   "a flag's drops and symbols down in the window");
 }
 
-/* Positions a refused alignment may move on to, half a marker apart: enough
-   to step off the code-only window (DP_CCSDS_415_CODE_ONLY_SYM symbols),
-   whose run of one symbol weakens a marker lying partly on it (#3978). Each
-   try is a detection of its own under its share of DP_BER_SYNC_PFA, so all
-   of them together false-alarm no more often than the one did. */
-#define ALIGN_TRIES 4
-#define ALIGN_PFA (DP_BER_SYNC_PFA / ALIGN_TRIES)
-
 /* Symbols from the claim's first on whose sign run_burst() makes a coin
    toss: 0 but in starts_bad_reads_bad(). */
 static size_t g_spoil = 0;
-
-/* The detected alignment over a marker of `truth` at `t0`, or at the first
-   stretch from there toward `dir` that can fix one at all
-   (dp_ber_marker_place(): a marker inside the code-only window's run of
-   zeros correlates alike at every lag). The placement reads the marker's
-   own shape; where the detection there is then refused in the noise, the
-   next position is tried. Every answer is a detection or a refusal, never
-   the best of the positions. `tries`, when not NULL, counts them. */
-static dp_ber_sync_t
-align_at (const float complex *rx, size_t n, const uint8_t *truth,
-          size_t n_truth, size_t t0, int dir, dp_ber_marker_t *mk, int *tries)
-{
-  dp_ber_sync_t sy   = { 0 };
-  const size_t  step = DP_BER_SYNC_SYMS / 2;
-  for (int t = 1; t <= ALIGN_TRIES; t++)
-    {
-      size_t at  = dp_ber_marker_place (truth, n_truth, rx, n, 2, t0,
-                                        DP_BER_SYNC_SYMS, DP_BER_LAG_SPAN,
-                                        ALIGN_PFA, dir);
-      mk->sym    = NULL;
-      mk->n      = DP_BER_SYNC_SYMS;
-      mk->t0     = at == SIZE_MAX ? n_truth : at;
-      mk->period = 0;
-      mk->reps   = 0;
-      sy         = dp_ber_sync (rx, n, truth, n_truth, mk, 2, DP_BER_LAG_SPAN,
-                                ALIGN_PFA);
-      if (tries)
-        *tries = t;
-      if (sy.ok || at == SIZE_MAX || (dir < 0 && at < step))
-        break;
-      t0 = dir < 0 ? at - step : at + step;
-    }
-  return sy;
-}
-
-/* align_at() on records it must and must not align (#3978). The first
-   marker's stretch carries other bits, at full level, so the placement takes
-   it and the detection there is refused: a later position gives the lag. A
-   record that is other bits throughout is refused at every position. */
-static void
-align_moves_on (void)
-{
-  enum
-  {
-    N    = 4000,
-    AT   = 1000,
-    LAG  = 7,
-    SEED = 3978
-  };
-  static uint8_t       truth[N];
-  static float complex rx[N], other[N];
-  uint32_t             st = trial_rng (SEED);
-  for (size_t i = 0; i < N; i++)
-    truth[i] = (uint8_t)(dp_uni (&st) < 0.5);
-  for (size_t i = 0; i < N; i++)
-    {
-      const float at_random = dp_uni (&st) < 0.5 ? -1.0f : 1.0f;
-      other[i]              = at_random;
-      rx[i]                 = i + LAG < N && truth[i + LAG] ? -1.0f : 1.0f;
-      if (i + LAG >= AT && i + LAG < AT + DP_BER_SYNC_SYMS)
-        rx[i] = at_random;
-    }
-  dp_ber_marker_t mk;
-  int             tries = 0;
-  dp_ber_sync_t   sy    = align_at (rx, N, truth, N, AT, 1, &mk, &tries);
-  DP_CHECK_MSG (sy.ok && sy.lag == LAG && tries > 1 && mk.t0 > AT,
-                "a refused marker moves on, and a later one finds the lag");
-  sy = align_at (other, N, truth, N, AT, 1, &mk, &tries);
-  DP_CHECK_MSG (!sy.ok && tries == ALIGN_TRIES,
-                "bits that are not the truth's are refused at every try");
-}
 
 /* --burst's marker trace (#3629): dp_ber_marker_place()'s candidates from
    `start`, in its own steps (half a marker, later), up to the one it takes.
@@ -450,20 +409,20 @@ marker_trace (const char *rule, const float complex *syms, size_t n,
 {
   const double s_blk = (double)PUSH / g_fs;
   const size_t step  = DP_BER_SYNC_SYMS / 2;
-  const size_t took
-      = dp_ber_marker_place (truth, n_truth, syms, n, 2, start,
-                             DP_BER_SYNC_SYMS, DP_BER_LAG_SPAN, ALIGN_PFA, 1);
+  const size_t took  = dp_ber_marker_place (truth, n_truth, syms, n, 2, start,
+                                            DP_BER_SYNC_SYMS, DP_BER_LAG_SPAN,
+                                            DP_BER_ALIGN_PFA, 1);
   printf ("# marker %s start %zu took %ld\n", rule, start,
           took == SIZE_MAX ? -1L : (long)took);
   for (size_t c = start; c <= took && c + DP_BER_SYNC_SYMS <= n_truth;
        c += step)
     {
-      const size_t here  = dp_ber_marker_place (truth, n_truth, syms, n, 2, c,
-                                                DP_BER_SYNC_SYMS,
-                                                DP_BER_LAG_SPAN, ALIGN_PFA, 1);
+      const size_t here = dp_ber_marker_place (
+          truth, n_truth, syms, n, 2, c, DP_BER_SYNC_SYMS, DP_BER_LAG_SPAN,
+          DP_BER_ALIGN_PFA, 1);
       dp_ber_marker_t mk = { NULL, DP_BER_SYNC_SYMS, c, 0, 0 };
       dp_ber_sync_t   sy = dp_ber_sync (syms, n, truth, n_truth, &mk, 2,
-                                        DP_BER_LAG_SPAN, ALIGN_PFA);
+                                        DP_BER_LAG_SPAN, DP_BER_ALIGN_PFA);
       /* What the candidate spans: its truth's zeros (a code-only symbol's
          truth is 0, dp_air_symbol_bit()) and, at the sync's lag, the
          received symbols' signs over the same stretch, in receiver
@@ -595,6 +554,45 @@ static int g_screen = 0;
 /* Set: the window does not wait for the timing flag, the last of the five. It
    is a caller who keeps symbols from the symbol lock on. */
 static int g_no_timing = 0;
+
+/* Score syms[lo, hi) into `p` by kind. Receiver symbol i is air symbol
+   base + i + lag, and its place in the frame says which kind it is. Each run
+   of one kind goes to the meter whole, under the burst's own marker and
+   alignment, so a symbol is judged here exactly as the whole count judges it.
+   Two things must hold, and it returns non-zero where one does not. The
+   opening carries the code alone, so every symbol placed there was sent as
+   0: a place read off by a few symbols takes in data, half of it 1. And the
+   two kinds add up to the whole count, `symbols` and `errors`: a symbol
+   missed or taken twice does not. */
+static int
+split_score (split_t *p, const float complex *syms, size_t lo, size_t hi,
+             long base, const uint8_t *truth, size_t n_truth,
+             const dp_ber_marker_t *mk, const dp_ber_sync_t *sy,
+             unsigned long symbols, unsigned long errors)
+{
+  const unsigned long n0 = p->data.symbols + p->opening.symbols;
+  const unsigned long e0 = p->data.errors + p->opening.errors;
+  for (size_t i = lo; i < hi;)
+    {
+      const long   at   = (base + (long)i + sy->lag) % DP_CCSDS_415_FRAME_SYM;
+      const int    open = at < DP_CCSDS_415_CODE_ONLY_SYM;
+      const size_t left = (size_t)((open ? DP_CCSDS_415_CODE_ONLY_SYM
+                                         : DP_CCSDS_415_FRAME_SYM)
+                                   - at);
+      const size_t j    = hi - i < left ? hi : i + left;
+      for (size_t k = i; open && k < j; k++)
+        DP_REQUIRE_MSG ((size_t)((long)k + sy->lag) < n_truth
+                            && truth[(long)k + sy->lag] == 0,
+                        "a symbol of the opening was sent as code alone");
+      dp_ber_score (open ? &p->opening : &p->data, syms, i, j, truth, n_truth,
+                    mk, sy);
+      i = j;
+    }
+  DP_REQUIRE_MSG (p->data.symbols + p->opening.symbols - n0 == symbols
+                      && p->data.errors + p->opening.errors - e0 == errors,
+                  "the data symbols and the opening's are the whole burst");
+  return 0;
+}
 
 /* One burst at carrier `fc` and `esn0_db`: the 415.1 scene
    (native/tests/dp_air_test.h -- the shipped synth sending the harness's
@@ -819,10 +817,11 @@ run_burst (const uint8_t *code, double fc, double esn0_db, double rate,
              (i.i.d. data bits do not run that long), in receiver symbols
              at the start's lag. */
           dp_ber_marker_t mk0;
-          const long lg = align_at (syms, n, truth, n_truth,
-                                    from_sym + DP_BER_LAG_SPAN, 1, &mk0, NULL)
-                              .lag;
-          const double s_blk = (double)PUSH / g_fs;
+          const long      lg = dp_ber_align_at (syms, n, truth, n_truth,
+                                                from_sym + DP_BER_LAG_SPAN, 0,
+                                                DP_BER_LAG_SPAN, 1, &mk0, NULL)
+                                   .lag;
+          const double    s_blk = (double)PUSH / g_fs;
           for (size_t i = 0; i < n_truth;)
             {
               size_t j = i;
@@ -845,14 +844,14 @@ run_burst (const uint8_t *code, double fc, double esn0_db, double rate,
       if (out->lock20 && from_sym + 2 * guard + 500 < hi)
         {
           /* The meter aligns once, at the window's start. */
-          dp_ber_sync_t sy
-              = align_at (syms, n, truth, n_truth, from_sym + DP_BER_LAG_SPAN,
-                          1, &mk, &out->align_tries);
+          dp_ber_sync_t sy = dp_ber_align_at (
+              syms, n, truth, n_truth, from_sym + DP_BER_LAG_SPAN, 0,
+              DP_BER_LAG_SPAN, 1, &mk, &out->align_tries);
           if (sy.ok)
             {
-              dp_ber_sync_t end
-                  = align_at (syms, n, truth, n_truth, hi - guard, -1, &mk_end,
-                              &out->end_tries);
+              dp_ber_sync_t end = dp_ber_align_at (
+                  syms, n, truth, n_truth, hi - guard, 0, DP_BER_LAG_SPAN, -1,
+                  &mk_end, &out->end_tries);
               out->settled        = 1;
               out->unaligned_lock = 0;
               out->undeclared     = ref_on && !out->scored_from_decl;
@@ -861,9 +860,9 @@ run_burst (const uint8_t *code, double fc, double esn0_db, double rate,
                  phase near 0 (a 1 - 2b map). Near pi it declared wrong. */
               out->inverted = out->scored_from_decl && cos (sy.phase) < 0.0;
               dp_ber_marker_t     mkl;
-              const dp_ber_sync_t syl
-                  = align_at (syms, n, truth, n_truth,
-                              out->lock_at + DP_BER_LAG_SPAN, 1, &mkl, NULL);
+              const dp_ber_sync_t syl = dp_ber_align_at (
+                  syms, n, truth, n_truth, out->lock_at + DP_BER_LAG_SPAN, 0,
+                  DP_BER_LAG_SPAN, 1, &mkl, NULL);
               out->lock_inverted = syl.ok && cos (syl.phase) < 0.0;
               out->lag           = sy.lag;
               out->slip_kind     = !end.ok                            ? 3
@@ -896,6 +895,11 @@ run_burst (const uint8_t *code, double fc, double esn0_db, double rate,
                             &sy);
               out->errors = into->errors - e0;
               out->scored = into->symbols - s0;
+              if (g_split && !out->slipped)
+                DP_REQUIRE (split_score (g_split, syms, out->lo, out->hi, base,
+                                         truth, n_truth, &mk, &sy, out->scored,
+                                         out->errors)
+                            == 0);
               dp_ber_free (&one);
               size_t upn = 0;
               for (size_t i = out->lo; i < out->hi; i++)
@@ -1082,7 +1086,8 @@ spec_draw (const uint8_t *code, double fc, double esn0, uint32_t seed,
       for (int i = 0; i < SPEC_NRX; i++)
         {
           const size_t got = dp_async_dsss_pool_symbols (p, i, tmp, ocap);
-          if (dp_async_dsss_pool_status (p, i).state != ASYNC_DSSS_RX_TRACKING)
+          if (dp_async_dsss_pool_status (p, i).state
+              != DP_ASYNC_DSSS_RX_TRACKING)
             { /* only the CURRENT track's symbols */
               ns[i]       = 0;
               first_in[i] = SIZE_MAX;
@@ -1127,8 +1132,9 @@ spec_draw (const uint8_t *code, double fc, double esn0, uint32_t seed,
   int taken[SPEC_K] = { 0 };
   for (int i = 0; i < SPEC_NRX; i++)
     {
-      const async_dsss_receiver_status_t s = dp_async_dsss_pool_status (p, i);
-      if (s.state != ASYNC_DSSS_RX_TRACKING || ns[i] < 2000)
+      const dp_async_dsss_receiver_status_t s
+          = dp_async_dsss_pool_status (p, i);
+      if (s.state != DP_ASYNC_DSSS_RX_TRACKING || ns[i] < 2000)
         continue;
       int k = -1;
       for (int j = 0; j < SPEC_K && k < 0; j++)
@@ -1173,16 +1179,18 @@ spec_draw (const uint8_t *code, double fc, double esn0, uint32_t seed,
           out->unaligned++;
           continue;
         }
-      dp_ber_sync_t sy = align_at (syms[i], ns[i], truth, n_truth,
-                                   settle + DP_BER_LAG_SPAN, 1, &mk, NULL);
+      dp_ber_sync_t sy = dp_ber_align_at (syms[i], ns[i], truth, n_truth,
+                                          settle + DP_BER_LAG_SPAN, 0,
+                                          DP_BER_LAG_SPAN, 1, &mk, NULL);
       if (!sy.ok)
         {
           out->unaligned++;
           continue;
         }
-      dp_ber_sync_t end = align_at (syms[i], ns[i], truth, n_truth, hi - guard,
-                                    -1, &mk_end, NULL);
-      const int     slip
+      dp_ber_sync_t end
+          = dp_ber_align_at (syms[i], ns[i], truth, n_truth, hi - guard, 0,
+                             DP_BER_LAG_SPAN, -1, &mk_end, NULL);
+      const int slip
           = !end.ok || end.lag != sy.lag || cos (end.phase - sy.phase) < 0.0;
       out->slipped += (size_t)slip;
       out->scored++;
@@ -1574,7 +1582,6 @@ main (int argc, char **argv)
   if (check)
     {
       DP_REQUIRE (declares_after_lock (code) == 0);
-      align_moves_on ();
       flag_drops_counts ();
       DP_REQUIRE (starts_bad_reads_bad (code) == 0);
       DP_REQUIRE (never_tracks_wrong (code) == 0);
@@ -1588,8 +1595,9 @@ main (int argc, char **argv)
         "end_tries," DROP_COLS "\n");
   else
     printf ("AsyncDsssReceiver BER vs the BPSK bound at 415.1-B-1: "
-            "Gold-%u, %.0f sym/s, %g MSa/s, %.1f s bursts, %lu errors a "
-            "point%s; the Dll replica's loss %.2f dB (rho^2/kappa)\n",
+            "Gold-%u, %.0f sym/s, %g MSa/s, %.1f s bursts, %lu errors on "
+            "data symbols a point%s; the Dll replica's loss %.2f dB "
+            "(rho^2/kappa)\n",
             DP_CCSDS_415_SF, DP_CCSDS_415_SYM, g_fs / 1e6, BURST_S, target,
             check ? " (the 7 dB point 200)" : "", replica_db);
 
@@ -1603,6 +1611,7 @@ main (int argc, char **argv)
   size_t          n_bursts[N_PTS], n_unsettled[N_PTS], n_slipped[N_PTS];
   size_t          n_inside[N_PTS], n_handed[N_PTS], pt_f[N_PTS], pt_e[N_PTS];
   size_t          n_pts = 0;
+  split_t         parts[N_PTS];
   for (size_t i = 0; i < (check ? N_CHECK : N_PTS); i++)
     {
       const size_t f  = check ? check_pts[i].f : i / N_ESN0;
@@ -1622,7 +1631,11 @@ main (int argc, char **argv)
       n_handed[q]                                               = 0;
       size_t n_undeclared = 0, n_inverted = 0;
       int    n_unaligned = 0;
-      for (uint32_t k = 1; !dp_ber_enough (&acc) && k <= MAX_BURSTS; k++)
+      dp_ber_init (&parts[q].data, 2, check ? check_pts[i].errors : target);
+      dp_ber_init (&parts[q].opening, 2, ULONG_MAX);
+      g_split = &parts[q];
+      for (uint32_t k = 1; !dp_ber_enough (&parts[q].data) && k <= MAX_BURSTS;
+           k++)
         {
           const uint32_t s = SEEDS_PER_POINT * (uint32_t)(f * N_ESN0 + e) + k;
           burst_t        bu;
@@ -1668,18 +1681,22 @@ main (int argc, char **argv)
       reps[q] = dp_ber_report (&acc, es, any ? &last : NULL, lo, hi, any,
                                DP_BER_CONF);
       dp_ber_free (&acc);
+      g_split                  = NULL;
       const dp_ber_report_t *r = &reps[q];
+      const loss_t           d = loss_of (&parts[q].data, es);
+      const loss_t           o = loss_of (&parts[q].opening, es);
       if (!emit)
         {
           char label[48];
           snprintf (label, sizeof label, "BPSK %.1f GHz @%.1f dB", fc / 1e9,
                     es);
           dp_ber_print (label, r);
-          printf ("    loss %.2f dB (%.2f to %.2f): the capture's %.2f, "
-                  "the receiver's %.2f (the replica's %.2f); "
-                  "%zu of %zu bursts unsettled, %zu slipped\n",
-                  r->loss_db, loss_at (es, r->ser.lo), loss_at (es, r->ser.hi),
-                  capture_db[f], r->loss_db - capture_db[f], replica_db,
+          printf ("    loss on data symbols %.2f dB (%.2f to %.2f; %lu "
+                  "errors): the capture's %.2f, the receiver's %.2f (the "
+                  "replica's %.2f); on the code-only opening's %.2f (%.2f to "
+                  "%.2f); %zu of %zu bursts unsettled, %zu slipped\n",
+                  d.db, d.lo, d.hi, parts[q].data.errors, capture_db[f],
+                  d.db - capture_db[f], replica_db, o.db, o.lo, o.hi,
                   n_unsettled[q], n_bursts[q], n_slipped[q]);
         }
       /* The same assertions in --check and the sweep, at every point:
@@ -1688,13 +1705,21 @@ main (int argc, char **argv)
         fprintf (stderr, "  %.1f GHz %.1f dB: %s\n", fc / 1e9, es, r->why);
       DP_CHECK_MSG (r->ok, "the error rate is a result: settled, aligned, "
                            "enough errors, and its cross-checks agree");
-      DP_CHECK_MSG (r->ber.hi >= r->theory_ber,
-                    "the error rate is not below the BPSK bound (its "
-                    "interval's upper limit reaches the bound)");
-      DP_CHECK_MSG (loss_at (es, r->ser.hi) <= LOSS_LIMIT_DB,
-                    "the receiver is within 1 dB of the BPSK bound: the "
-                    "upper end of the loss's 99% interval (or --errors is "
-                    "too few to show it)");
+      DP_CHECK_MSG (dp_ber_enough (&parts[q].data),
+                    "the data symbols hold the error target");
+      DP_CHECK_MSG (r->ber.hi >= r->theory_ber && d.hi >= 0.0,
+                    "the error rate is not below the BPSK bound, on every "
+                    "symbol or on the data (its interval's upper limit "
+                    "reaches the bound)");
+      if (!check || check_pts[i].errors >= LOSS_ERRORS)
+        DP_CHECK_MSG (d.hi <= LOSS_LIMIT_DB,
+                      "on data symbols the receiver is within 1 dB of the "
+                      "BPSK bound: the upper end of the loss's 99% interval "
+                      "(or --errors is too few to show it)");
+      else
+        DP_CHECK_MSG (d.lo <= LOSS_LIMIT_DB,
+                      "on data symbols the loss is not shown to pass 1 dB: "
+                      "the lower end of its 99% interval");
       DP_CHECK_MSG (n_unaligned == 0,
                     "every burst that locked is aligned (else its symbols "
                     "do not match the truth, the window was too short, or "
@@ -1734,14 +1759,18 @@ main (int argc, char **argv)
      point's own loss, within the two intervals. */
   if (check)
     {
-      const dp_ber_report_t *at = &reps[1];
-      const double           es = ber_esn0[0];
-      dp_ber_t               acc;
-      dp_ber_sync_t          last;
-      int                    sound = 1;
+      const double  es = ber_esn0[0];
+      const loss_t  at = loss_of (&parts[1].data, es);
+      split_t       ctl;
+      dp_ber_t      acc;
+      dp_ber_sync_t last;
+      int           sound = 1;
       DP_REQUIRE (pt_f[1] == 1 && pt_e[1] == 0);
-      dp_ber_init (&acc, 2, DP_BER_TARGET_ERRORS);
-      for (uint32_t s = 1; !dp_ber_enough (&acc) && s <= MAX_BURSTS; s++)
+      dp_ber_init (&acc, 2, ULONG_MAX);
+      dp_ber_init (&ctl.data, 2, DP_BER_TARGET_ERRORS);
+      dp_ber_init (&ctl.opening, 2, ULONG_MAX);
+      g_split = &ctl;
+      for (uint32_t s = 1; !dp_ber_enough (&ctl.data) && s <= MAX_BURSTS; s++)
         {
           burst_t bu;
           DP_REQUIRE (run_burst (code, DP_CCSDS_415_FC_HI,
@@ -1750,21 +1779,22 @@ main (int argc, char **argv)
                       == 0);
           sound &= bu.settled && !bu.slipped && !bu.inverted;
         }
-      const dp_ber_report_t r
-          = dp_ber_report (&acc, es, NULL, 0, 0, 0, DP_BER_CONF);
+      g_split        = NULL;
+      const loss_t r = loss_of (&ctl.data, es);
       dp_ber_free (&acc);
-      const double lo = loss_at (es, r.ser.lo), hi = loss_at (es, r.ser.hi);
+      dp_ber_free (&ctl.data);
+      dp_ber_free (&ctl.opening);
       if (!emit)
-        printf ("  the limit's failing case, %.1f dB less signal: loss %.2f "
-                "dB (%.2f to %.2f)\n",
-                LOSS_CONTROL_DB, r.loss_db, lo, hi);
+        printf ("  the limit's failing case, %.1f dB less signal: loss on "
+                "data symbols %.2f dB (%.2f to %.2f)\n",
+                LOSS_CONTROL_DB, r.db, r.lo, r.hi);
       DP_CHECK_MSG (sound, "the failing case's bursts settle, unslipped and "
                            "in the transmitted sense");
-      DP_CHECK_MSG (lo > LOSS_LIMIT_DB,
+      DP_CHECK_MSG (r.lo > LOSS_LIMIT_DB,
                     "with 1 dB less signal the loss's whole interval is "
                     "above the limit: the limit can be missed");
-      DP_CHECK_MSG (lo - loss_at (es, at->ser.hi) <= LOSS_CONTROL_DB
-                        && hi - loss_at (es, at->ser.lo) >= LOSS_CONTROL_DB,
+      DP_CHECK_MSG (r.lo - at.hi <= LOSS_CONTROL_DB
+                        && r.hi - at.lo >= LOSS_CONTROL_DB,
                     "and it reads 1 dB above the same point with the signal "
                     "whole, within the two intervals");
     }
@@ -1813,6 +1843,29 @@ main (int argc, char **argv)
                   DP_BER_M2M4_AGREE_DB, r->ok, g_fs / 1e6,
                   capture_db[pt_f[q]]);
         }
+    }
+  if (emit)
+    {
+      /* The same symbols by kind. The losses are at dp_ber_ci()'s interval,
+         at DP_BER_CONF; `data` is the one the limit is held on. */
+      printf ("# split\nfc_ghz,esn0_db,fs_msps,kind,symbols,errors,ser,"
+              "loss_db,loss_lo_db,loss_hi_db\n");
+      for (size_t q = 0; q < n_pts; q++)
+        for (int w = 0; w < 2; w++)
+          {
+            const dp_ber_t *b  = w ? &parts[q].opening : &parts[q].data;
+            const double    es = ber_esn0[pt_e[q]];
+            const loss_t    l  = loss_of (b, es);
+            printf ("%.1f,%.1f,%g,%s,%lu,%lu,%.4e,%.3f,%.3f,%.3f\n",
+                    ber_fc[pt_f[q]] / 1e9, es, g_fs / 1e6,
+                    w ? "opening" : "data", b->symbols, b->errors,
+                    (double)b->errors / (double)b->symbols, l.db, l.lo, l.hi);
+          }
+    }
+  for (size_t q = 0; q < n_pts; q++)
+    {
+      dp_ber_free (&parts[q].data);
+      dp_ber_free (&parts[q].opening);
     }
   if (!one && !other_fs)
     DP_REQUIRE (spec_rows (code, check, emit) == 0);

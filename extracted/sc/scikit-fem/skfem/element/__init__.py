@@ -8,6 +8,7 @@ elements.
 
 """
 from typing import Type, Dict
+from skfem.generic_utils import deprecated_alias
 from .discrete_field import DiscreteField
 from .element import Element
 from .element_h1 import ElementH1
@@ -23,20 +24,28 @@ from .element_tri import (ElementTriP1, ElementTriP2, ElementTriP0,
                           ElementTri15ParamPlate, ElementTriBDM1,
                           ElementTriP1G, ElementTriP2G, ElementTriP2B,
                           ElementTriRT2, ElementTriN1, ElementTriN2,
-                          ElementTriN3, ElementTriHHJ0, ElementTriHHJ1)  # noqa
+                          ElementTriN3, ElementTriHHJ0, ElementTriHHJ1,
+                          ElementTriBubble, ElementTriP,
+                          ElementTriRT, ElementTriBDM)  # noqa
 from .element_quad import (ElementQuad0, ElementQuad1, ElementQuad2,  # noqa
                            ElementQuadS2, ElementQuadP,
                            ElementQuadBFS, ElementQuadRT1, ElementQuad1DG,
-                           ElementQuadN1, ElementQuad2G)
+                           ElementQuadN1, ElementQuad2G, ElementQuadDPC)
 from .element_tet import (ElementTetP0, ElementTetP1, ElementTetP2,  # noqa
                           ElementTetRT1, ElementTetN1, ElementTetMini,
-                          ElementTetCR, ElementTetCCR, ElementTetSkeletonP0)
+                          ElementTetCR, ElementTetCCR, ElementTetSkeletonP0,
+                          ElementTetBubble, ElementTetMorley,
+                          ElementTetMWX3,
+                          ElementTetN2, ElementTetP, ElementTetRT2,
+                          ElementTetBDM1)
 from .element_hex import (ElementHex0, ElementHex1, ElementHex2,  # noqa
                           ElementHexS2, ElementHex1DG, ElementHexRT1,
-                          ElementHexSkeleton0, ElementHexC1)
+                          ElementHexSkeleton0, ElementHexC1, ElementHexDPC,
+                          ElementHexN1, ElementHexN2)
 from .element_line import (ElementLineP0, ElementLineP1, ElementLineP2,  # noqa
                            ElementLinePp, ElementLineHermite,
-                           ElementLineMini, ElementLineP1DG)
+                           ElementLineMini, ElementLineP1DG,
+                           ElementLineBubble)
 from .element_wedge_1 import ElementWedge1
 from .element_composite import ElementComposite  # noqa
 from .element_dg import ElementDG
@@ -58,18 +67,29 @@ BOUNDARY_ELEMENT_MAP: Dict[Type[Element], Type[Element]] = {
     ElementHex1DG: ElementQuad1,
 }
 
-# for backwards compatibility
-ElementVectorH1 = ElementVector
-ElementTriDG = ElementDG
-ElementQuadDG = ElementDG
-ElementHexDG = ElementDG
-ElementTetDG = ElementDG
+# aliases
 ElementTriMini = ElementTriP1B
 ElementTriCCR = ElementTriP2B
-ElementTriRT0 = ElementTriRT1
-ElementTetRT0 = ElementTetRT1
-ElementQuadRT0 = ElementQuadRT1
-ElementTetN0 = ElementTetN1
+
+# deprecated aliases, warn on instantiation
+ElementTetN0 = deprecated_alias(ElementTetN1, "ElementTetN0",
+                                "ElementTetN1", "14.0.0")
+ElementTriRT0 = deprecated_alias(ElementTriRT1, "ElementTriRT0",
+                                 "ElementTriRT1", "14.0.0")
+ElementQuadRT0 = deprecated_alias(ElementQuadRT1, "ElementQuadRT0",
+                                  "ElementQuadRT1", "14.0.0")
+ElementTetRT0 = deprecated_alias(ElementTetRT1, "ElementTetRT0",
+                                 "ElementTetRT1", "14.0.0")
+ElementVectorH1 = deprecated_alias(ElementVector, "ElementVectorH1",
+                                   "ElementVector", "14.0.0")
+ElementTriDG = deprecated_alias(ElementDG, "ElementTriDG",
+                                "ElementDG", "14.0.0")
+ElementQuadDG = deprecated_alias(ElementDG, "ElementQuadDG",
+                                 "ElementDG", "14.0.0")
+ElementTetDG = deprecated_alias(ElementDG, "ElementTetDG",
+                                "ElementDG", "14.0.0")
+ElementHexDG = deprecated_alias(ElementDG, "ElementHexDG",
+                                "ElementDG", "14.0.0")
 
 
 __all__ = [
@@ -77,7 +97,6 @@ __all__ = [
     "Element",
     "ElementH1",
     "ElementVector",
-    "ElementVectorH1",
     "ElementHdiv",
     "ElementHcurl",
     "ElementGlobal",
@@ -87,17 +106,13 @@ __all__ = [
     "ElementTriP2",
     "ElementTriP3",
     "ElementTriP4",
-    "ElementTriDG",
     "ElementTriP0",
     "ElementTriCR",
-    "ElementTriCCR",
-    "ElementTriRT0",
     "ElementTriRT1",
     "ElementTriRT2",
     "ElementTriMorley",
     "ElementTri15ParamPlate",
     "ElementTriArgyris",
-    "ElementTriMini",
     "ElementTriHermite",
     "ElementTriP1DG",
     "ElementTriSkeletonP0",
@@ -107,43 +122,58 @@ __all__ = [
     "ElementTriP2G",
     "ElementTriP1B",
     "ElementTriP2B",
+    "ElementTriMini",
+    "ElementTriCCR",
+    "ElementTriRT0",
+    "ElementQuadRT0",
+    "ElementTetRT0",
+    "ElementTetN0",
     "ElementTriN1",
     "ElementTriN2",
     "ElementTriN3",
     "ElementTriHHJ0",
     "ElementTriHHJ1",
+    "ElementTriBubble",
+    "ElementTriP",
+    "ElementTriRT",
+    "ElementTriBDM",
     "ElementQuad0",
     "ElementQuad1",
     "ElementQuad2",
     "ElementQuadS2",
-    "ElementQuadDG",
     "ElementQuadP",
     "ElementQuadBFS",
-    "ElementQuadRT0",
     "ElementQuadRT1",
     "ElementQuad1DG",
     "ElementQuadN1",
     "ElementQuad2G",
+    "ElementQuadDPC",
     "ElementTetP0",
     "ElementTetP1",
     "ElementTetP2",
-    "ElementTetRT0",
     "ElementTetRT1",
-    "ElementTetN0",
+    "ElementTetRT2",
+    "ElementTetBDM1",
     "ElementTetN1",
+    "ElementTetN2",
+    "ElementTetP",
     "ElementTetMini",
     "ElementTetCR",
     "ElementTetCCR",
-    "ElementTetDG",
     "ElementTetSkeletonP0",
+    "ElementTetBubble",
+    "ElementTetMorley",
+    "ElementTetMWX3",
     "ElementHex0",
     "ElementHex1",
     "ElementHex2",
     "ElementHexS2",
     "ElementHex1DG",
-    "ElementHexDG",
     "ElementHexRT1",
+    "ElementHexN1",
+    "ElementHexN2",
     "ElementHexSkeleton0",
+    "ElementHexDPC",
     "ElementLineP0",
     "ElementLineP1",
     "ElementLineP1DG",
@@ -151,6 +181,12 @@ __all__ = [
     "ElementLinePp",
     "ElementLineHermite",
     "ElementLineMini",
+    "ElementLineBubble",
     "ElementWedge1",
     "ElementHexC1",
+    "ElementVectorH1",
+    "ElementTriDG",
+    "ElementQuadDG",
+    "ElementTetDG",
+    "ElementHexDG",
 ]

@@ -1,5 +1,7 @@
 # -*- coding: utf-8 -*-
 
+from contextlib import closing
+
 import PIL.Image
 import dlib
 import importlib.util
@@ -102,6 +104,15 @@ def _css_to_rect(css):
     return dlib.rectangle(css[3], css[0], css[1], css[2])
 
 
+def _as_contiguous(img):
+    """
+    dlib requires C-contiguous image arrays. Views such as frame[:, :, ::-1] (a common way to
+    convert OpenCV's BGR frames to RGB) are not contiguous and make dlib raise a TypeError or crash.
+    This makes a contiguous copy only when needed.
+    """
+    return np.ascontiguousarray(img)
+
+
 def _trim_css_to_bounds(css, image_shape):
     """
     Make sure a tuple in (top, right, bottom, left) order is within the bounds of the image.
@@ -136,10 +147,10 @@ def load_image_file(file, mode='RGB'):
     :param mode: format to convert the image to. Only 'RGB' (8-bit RGB, 3 channels) and 'L' (black and white) are supported.
     :return: image contents as numpy array
     """
-    im = PIL.Image.open(file)
-    if mode:
-        im = im.convert(mode)
-    return np.array(im)
+    with closing(PIL.Image.open(file)) as im:
+        if mode:
+            im = im.convert(mode)
+        return np.array(im)
 
 
 def _raw_face_locations(img, number_of_times_to_upsample=1, model="hog"):
@@ -153,9 +164,9 @@ def _raw_face_locations(img, number_of_times_to_upsample=1, model="hog"):
     :return: A list of dlib 'rect' objects of found face locations
     """
     if model == "cnn":
-        return cnn_face_detector(img, number_of_times_to_upsample)
+        return cnn_face_detector(_as_contiguous(img), number_of_times_to_upsample)
     else:
-        return _get_face_detector()(img, number_of_times_to_upsample)
+        return _get_face_detector()(_as_contiguous(img), number_of_times_to_upsample)
 
 
 def face_locations(img, number_of_times_to_upsample=1, model="hog"):
@@ -182,7 +193,7 @@ def _raw_face_locations_batched(images, number_of_times_to_upsample=1, batch_siz
     :param number_of_times_to_upsample: How many times to upsample the image looking for faces. Higher numbers find smaller faces.
     :return: A list of dlib 'rect' objects of found face locations
     """
-    return cnn_face_detector(images, number_of_times_to_upsample, batch_size=batch_size)
+    return cnn_face_detector([_as_contiguous(image) for image in images], number_of_times_to_upsample, batch_size=batch_size)
 
 
 def batch_face_locations(images, number_of_times_to_upsample=1, batch_size=128):
@@ -204,9 +215,24 @@ def batch_face_locations(images, number_of_times_to_upsample=1, batch_size=128):
     return list(map(convert_cnn_detections_to_css, raw_detections_batched))
 
 
-def _raw_face_landmarks(face_image, face_locations=None, model="large"):
+def _raw_face_landmarks(face_image, face_locations=None, model="large", detector="hog"):
+    """
+    Given an image, returns a dict of face feature locations (eyes, nose, etc) for each face in the image
+
+    :param face_image: image to search
+    :param face_locations: Optionally provide a list of face locations to check.
+    :param model: Optional - which model to use. "large" (default) or "small" which only returns 5 points but is faster.
+    :param detector: Optional - Which face detection model to use. "hog" is less accurate but faster on CPUs. "cnn" is a more accurate
+                  deep-learning model which is GPU/CUDA accelerated (if available). The default is "hog".
+    :return: A list of dicts of face feature locations (eyes, nose, etc)
+    """
+    face_image = _as_contiguous(face_image)
+
     if face_locations is None:
-        face_locations = _raw_face_locations(face_image)
+        face_locations = _raw_face_locations(face_image, model=detector)
+        if detector == "cnn":
+            # The CNN detector returns mmod_rectangles; the pose predictor needs plain rects
+            face_locations = [face_location.rect for face_location in face_locations]
     else:
         face_locations = [_css_to_rect(face_location) for face_location in face_locations]
 
@@ -253,7 +279,7 @@ def face_landmarks(face_image, face_locations=None, model="large"):
         raise ValueError("Invalid landmarks model type. Supported models are ['small', 'large'].")
 
 
-def face_encodings(face_image, known_face_locations=None, num_jitters=1, model="small"):
+def face_encodings(face_image, known_face_locations=None, num_jitters=1, model="small", detector="hog"):
     """
     Given an image, return the 128-dimension face encoding for each face in the image.
 
@@ -261,9 +287,12 @@ def face_encodings(face_image, known_face_locations=None, num_jitters=1, model="
     :param known_face_locations: Optional - the bounding boxes of each face if you already know them.
     :param num_jitters: How many times to re-sample the face when calculating encoding. Higher is more accurate, but slower (i.e. 100 is 100x slower)
     :param model: Optional - which model to use. "large" or "small" (default) which only returns 5 points but is faster.
+    :param detector: Optional - Which face detection model to use. "hog" is less accurate but faster on CPUs. "cnn" is a more accurate
+                  deep-learning model which is GPU/CUDA accelerated (if available). The default is "hog".
     :return: A list of 128-dimensional face encodings (one for each face in the image)
     """
-    raw_landmarks = _raw_face_landmarks(face_image, known_face_locations, model)
+    face_image = _as_contiguous(face_image)
+    raw_landmarks = _raw_face_landmarks(face_image, known_face_locations, model, detector)
     return [np.array(face_encoder.compute_face_descriptor(face_image, raw_landmark_set, num_jitters)) for raw_landmark_set in raw_landmarks]
 
 

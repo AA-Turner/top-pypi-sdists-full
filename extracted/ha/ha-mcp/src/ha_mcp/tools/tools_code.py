@@ -13,8 +13,8 @@ saved custom tool. ``api_get``/``api_post`` reject absolute URLs so the HA
 bearer token cannot be redirected off-instance.
 
 Saved tools persist to disk when ``CODE_MODE_SAVED_TOOLS_PATH`` is set (the
-addon sets this by default), letting users build their own "MCP within an
-MCP" — a personal library of one-off tools that survives restarts.
+app and the in-process server set it by default): a personal library of
+one-off tools, an "MCP within an MCP", that survives restarts.
 
 **Requires** ``ENABLE_CODE_MODE=true`` (disabled by default).
 
@@ -41,13 +41,14 @@ from ..client.rest_client import (
 )
 from ..config import get_global_settings
 from ..errors import ErrorCode, create_error_response
+from ..instance_identifier import canonical_tool_name
 from .backup_access import snapshot_route_refusal
 from .helpers import log_tool_usage, raise_tool_error, redacting_replies
+from .sandbox_ws import sandbox_ws_reply
 from .tool_hints import write_hints
 from .util_helpers import component_service_refusal, normalized_path, raw_ws_refusal
 
 logger = logging.getLogger(__name__)
-
 # In-memory cache for saved custom tools, optionally persisted to disk.
 #
 # Lives at module level deliberately: ``ha_manage_custom_tool`` is a
@@ -829,9 +830,8 @@ class _SandboxBridge:
         ``message`` must be a dict with at least a ``type`` field, e.g.
         ``{"type": "config/area_registry/list"}``.  The MCP server's shared
         WebSocket client adds the message ``id`` and handles auth, so the
-        sandbox should not include either. Typed as ``Any`` because sandbox
-        code is dynamic and may pass non-dict values; the runtime guard
-        below converts that into an error dict.
+        sandbox should not include either. Sandbox code may pass a non-dict
+        value, which the guard below answers with an error dict.
 
         Commands that ``raw_ws_refusal`` refuses are rejected: writes that skip their
         wrapping tool or have no sandbox use case, the ha_mcp_tools server-install,
@@ -854,7 +854,7 @@ class _SandboxBridge:
             return {"error": refusal}
         logger.debug("sandbox.ws_send type=%r", msg_type)
         try:
-            return await self.client.send_websocket_message(message)
+            return await sandbox_ws_reply(self.client, message)
         except Exception as exc:
             logger.warning("ws_send(type=%r) failed", msg_type, exc_info=True)
             return {"error": str(exc)[:200]}
@@ -871,7 +871,7 @@ class _SandboxBridge:
                 f"calls per execution)",
             )
 
-        if tool_name in _BLOCKED_TOOLS:
+        if (tool_name := canonical_tool_name(tool_name)) in _BLOCKED_TOOLS:
             return _sandbox_error(
                 ErrorCode.AUTH_INSUFFICIENT_PERMISSIONS,
                 f"Tool '{tool_name}' cannot be called from sandbox code",
@@ -1218,7 +1218,7 @@ def _apply_custom_tool_save_as(
                 "saving a new one.",
                 suggestions=[
                     "Use list_saved=True to see existing saved tools",
-                    "Use code='delete_saved_tool(\"<name>\")' to remove one",
+                    "Remove with code='delete_saved_tool(\"<name>\")' + justification",
                 ],
             )
         )
@@ -1352,8 +1352,8 @@ def register_code_tools(mcp: Any, client: Any, **kwargs: Any) -> None:
           Returns ``{"deleted": True, "name": name}`` or ``{"error": ...}``.
 
         Saved tools persist across server restarts when
-        ``CODE_MODE_SAVED_TOOLS_PATH`` is set (the app sets this by default to
-        ``/data/saved_tools.json``).
+        ``CODE_MODE_SAVED_TOOLS_PATH`` is set. The app and the in-process
+        server of the integration set it by default.
 
         Example — list areas via WebSocket:
         ```python
@@ -1364,10 +1364,10 @@ def register_code_tools(mcp: Any, client: Any, **kwargs: Any) -> None:
         Example — chain existing tools:
         ```python
         result = await call_tool("ha_search", {"query": "light", "limit": 5})
-        lights = result.get("entities", [])
-        for e in lights:
-            await call_tool("ha_call_service", {"domain": "light", "service": "turn_off", "entity_id": e["entity_id"]})
-        {"turned_off": len(lights)}
+        ids = [e["entity_id"] for e in result.get("entities", [])]
+        # A refused or failed call returns {"error": ...} instead of raising.
+        states = await call_tool("ha_get_state", {"entity_id": ids})
+        states.get("error") or states["data"]["states"]
         ```
         """
         _validate_custom_tool_modes(code, run_saved, list_saved)

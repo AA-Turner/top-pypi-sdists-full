@@ -5,13 +5,11 @@ from typing import Any
 
 from ha_mcp._vendor.fastmcp.exceptions import ToolError
 
+from ..client.exceptions import HomeAssistantCommandError
 from ..utils.config_hash import compute_config_hash
 from .core_contract import core_contract, energy_suggestions
-from .helpers import (
-    exception_to_structured_error,
-    extract_tool_error_message,
-    raise_core_refusal,
-)
+from .core_refusals import raise_core_refusal
+from .helpers import exception_to_structured_error
 from .statistics_helpers import fetch_statistics_metadata, statistics_unit
 
 logger = logging.getLogger(__name__)
@@ -54,6 +52,8 @@ async def include_energy_statistics(
         for row in result["statistics_metadata"]
         if row["unit_source"] == "unknown"
     ]
+    if failure is not None:
+        warnings.insert(0, failure)
     if warnings:
         result.setdefault("warnings", []).extend(warnings)
     return result
@@ -62,16 +62,10 @@ async def include_energy_statistics(
 async def include_energy_suggestions(
     client: Any, result: dict[str, Any]
 ) -> dict[str, Any]:
-    """Attach the meters Settings > Energy suggests. A failed read keeps the
-    result and gives the error's own text as the reason."""
-    try:
-        suggestions = dict(await energy_suggestions(client))
-    except ToolError as err:
-        logger.warning("Energy meter suggestions failed", exc_info=True)
-        suggestions = {
-            "status": "unavailable",
-            "reason": extract_tool_error_message(err),
-        }
+    """Attach the meters Settings > Energy suggests. Without a component, or with
+    a frontend that lacks the rule, the reason says so; a component that fails is
+    the tool's error."""
+    suggestions = await energy_suggestions(client)
     if suggestions["status"] == "unavailable":
         result.setdefault("warnings", []).append(suggestions["reason"])
     result["energy_suggestions"] = suggestions
@@ -86,25 +80,20 @@ def compute_per_key_hashes(prefs: dict[str, Any]) -> dict[str, str]:
 async def get_energy_prefs(client: Any) -> dict[str, Any]:
     """Read preferences, mapping Core's never-configured response to empty prefs."""
     try:
-        result = await client.send_websocket_message({"type": "energy/get_prefs"})
-        note = None
-        if not result.get("success"):
+        note = unread = None
+        try:
+            prefs = await client.run_ws_command({"type": "energy/get_prefs"})
+        except HomeAssistantCommandError as refusal:
             # energy/get_prefs answers not_found only while nothing was ever saved.
-            if result.get("error_code") != "not_found":
+            if refusal.code != "not_found":
                 raise_core_refusal(
-                    "Failed to get energy prefs", result, context={"mode": "get"}
+                    "Failed to get energy prefs", refusal, context={"mode": "get"}
                 )
-            try:
-                contract = await core_contract(client, "energy/save_prefs")
-            except ToolError:
-                logger.warning("Energy defaults discovery failed", exc_info=True)
-                contract = {}
+            contract = await core_contract(client, "energy/save_prefs")
             prefs = contract.get("default_preferences", {})
             note = "Energy Dashboard has never been configured."
-            if "default_preferences" not in contract:
-                note += " Core defaults are unavailable; config is empty. Use the full config_hash for the initial save."
-        else:
-            prefs = result.get("result") or {}
+            if contract["status"] == "unavailable":
+                unread = contract["reason"]
         response = {
             "success": True,
             "mode": "get",
@@ -114,6 +103,8 @@ async def get_energy_prefs(client: Any) -> dict[str, Any]:
         }
         if note:
             response["note"] = note
+        if unread:
+            response["warnings"] = [unread]
         return response
     except ToolError:
         raise
@@ -123,7 +114,6 @@ async def get_energy_prefs(client: Any) -> dict[str, Any]:
             context={"mode": "get"},
             suggestions=[
                 "Check Home Assistant connection",
-                "Verify WebSocket connection is active",
             ],
         )
         return None  # unreachable: exception_to_structured_error always raises

@@ -42,6 +42,14 @@ _HOST_LOCAL_LOCK_FSTYPES = frozenset({
     "beegfs",  # tuneUseGlobalFileLocks defaults to false, and the mount does not say
 })
 
+#: A disk only one machine can have mounted: whoever sees the same file here asks the same kernel for its locks.
+#: Named one by one, so a type nobody checked counts as not known. Not `overlay`: a file under one is another inode to
+#: whoever opens it on the disk below, whose lock then reads as free.
+ONE_MACHINE_FSTYPES = frozenset({
+    "ext2", "ext3", "ext4", "xfs", "btrfs", "zfs", "f2fs", "bcachefs", "jfs", "tmpfs",  # Linux
+    "apfs", "hfs",  # macOS
+})
+
 MOUNTINFO = Path("/proc/self/mountinfo")
 
 
@@ -50,6 +58,13 @@ class LockKind(enum.Enum):
 
     FLOCK = "flock"
     FCNTL = "fcntl"
+
+
+class LockReach(str, enum.Enum):
+    """Which processes a flock(2) lock in a folder keeps out, as the folder's own disk says it."""
+
+    MACHINE = "machine"  # all there can be: only one machine has the disk
+    SHARED = "shared"  # those of other machines too, by way of the file server
 
 
 class Mount(NamedTuple):
@@ -195,6 +210,27 @@ def are_locks_host_local(path: str | Path, kind: LockKind = LockKind.FLOCK) -> b
         return False
     mount = get_mount(path)
     return mount is not None and mount.has_host_local_locks(kind)
+
+
+def get_lock_reach(path: str | Path) -> LockReach | None:
+    """How far file locks beside ``path`` reach; None when nobody can say (a VM's share of its host's folders, a type
+    not known here, Windows). An NFS server's own disk is `MACHINE` there and `SHARED` on its clients, whose locks it
+    does not show: only two processes with one answer see each other's locks."""
+    if os.name == "nt":
+        return None
+    try:
+        if sys.platform == "darwin":
+            mount = Mount("", _get_darwin_fstype(_find_existing_parent(Path(path).expanduser())) or "")
+        else:
+            mount = get_mount(path)
+    except Exception:  # noqa: BLE001 -- a hint, never a failure
+        return None
+    if mount is None:
+        return None
+    if mount.fstype in ONE_MACHINE_FSTYPES:
+        return LockReach.MACHINE
+    is_shared = mount.is_network and mount.fstype not in VM_SHARE_FSTYPES and sys.platform == "linux"
+    return LockReach.SHARED if is_shared and not mount.has_host_local_locks() else None
 
 
 def get_mount_without_touching(path: str | Path) -> tuple[str, str] | None:

@@ -1,7 +1,8 @@
 """I/O engine for :class:`~pyramids.netcdf.ugrid.dataset.MeshDataset` (``mesh.io``).
 
 Owns the serialisation / hand-off-to-disk family -- writing the mesh out (``to_file`` /
-``to_bytes`` / ``to_zarr``) and the bridges that turn it into a different data model
+``to_bytes`` / ``to_zarr``), indexing a file on disk
+(``to_kerchunk`` / ``combine_kerchunk``) and the bridges that turn it into a different data model
 (``to_dataset`` to a regular raster, ``rasterize_like`` onto an existing raster's grid, ``burn``
 of vector geometry onto the faces). It mirrors the raster ``Dataset`` / ``NetCDFBase`` write surface;
 the flat ``mesh.<name>`` methods remain as deprecating facades that delegate here.
@@ -21,11 +22,15 @@ engine so it does not re-emit the variables family's deprecation warning.
 
 from __future__ import annotations
 
+import os
+from collections.abc import Sequence
 from typing import TYPE_CHECKING, Any
 
 import numpy as np
 from pandas import DataFrame
 
+from pyramids.base._compute_backend import require_compute_backend
+from pyramids.dataset._stac import mesh_to_stac_item
 from pyramids.netcdf.ugrid import interop_xarray as _interop
 from pyramids.netcdf.ugrid import regrid as _regrid
 from pyramids.netcdf.ugrid import vector_ops as _vector_ops
@@ -35,7 +40,32 @@ if TYPE_CHECKING:
     from pathlib import Path
 
     from pyramids.dataset import Dataset
+    from pyramids.dataset.stac_options import Footprint
     from pyramids.netcdf.ugrid.branches import Network
+
+
+def _refuse_classic_netcdf(path: str | Path) -> None:
+    """Raise for a local file in the classic NetCDF format, which kerchunk cannot index.
+
+    The backend reads the file with h5py, whose error for one is `file signature not found`. UGRID
+    files are often classic, so the reason and the remedy are given instead. A URL is not probed.
+
+    Args:
+        path: The file about to be indexed.
+
+    Raises:
+        ValueError: The file starts with the classic signature, `CDF`.
+    """
+    # `os.path.isfile`, not `Path.is_file`: a long signed URL makes the latter raise on Linux.
+    if os.path.isfile(path):
+        with open(path, "rb") as stream:
+            signature = stream.read(3)
+        if signature == b"CDF":
+            raise ValueError(
+                f"kerchunk indexes NetCDF-4 (HDF5) files, and this is a classic NetCDF file: "
+                f"{str(path)!r}. Read it with MeshDataset.read_file and write it with "
+                f"mesh.io.to_file, which writes NetCDF-4, then index that."
+            )
 
 
 class _MeshIO(_MeshEngine):
@@ -259,6 +289,84 @@ class _MeshIO(_MeshEngine):
         """
         return self._ds._to_bytes_impl()
 
+    def to_stac_item(
+        self,
+        item_id: str,
+        *,
+        asset_href: str,
+        datetime: Any = None,
+        start_datetime: Any = None,
+        end_datetime: Any = None,
+        asset_key: str = "data",
+        asset_media_type: str | None = None,
+        asset_roles: Sequence[str] = ("data",),
+        footprint: Footprint | None = None,
+        variable_name: str | None = None,
+    ) -> dict[str, Any]:
+        """Describe this mesh as a STAC Item: a GeoJSON feature a catalogue can hold.
+
+        The mesh form of the raster `to_stac_item`. A mesh has no pixel grid, so the Item
+        carries the `proj` CRS and box without a shape or transform, and no `raster:bands`.
+
+        Args:
+            item_id: The Item's id.
+            asset_href: Where the mesh file can be read from.
+            datetime: The Item's moment, as a `datetime` or an RFC 3339 string. When neither it
+                nor a range is given, the mesh's own steps are used if they are dates, and the
+                current time otherwise.
+            start_datetime: Start of the range the Item covers.
+            end_datetime: End of the range the Item covers.
+            asset_key: Key of the data asset. Defaults to `"data"`.
+            asset_media_type: Media type of the asset, e.g. `"application/x-netcdf"`.
+            asset_roles: Roles of the asset. Defaults to `("data",)`.
+            footprint: How the geometry is derived and rounded. `None` (the default) is the
+                bounding rectangle; `Footprint(mode="data")` is the outline of the faces
+                `variable_name` holds data on, at any of its steps, or the rectangle again,
+                with a `RuntimeWarning`, when there are none or the mesh has no EPSG code. Its
+                `band` and `max_samples` do not apply.
+            variable_name: The variable `Footprint(mode="data")` outlines (default: the only
+                one).
+
+        Returns:
+            dict: The STAC Item.
+
+        Raises:
+            KeyError: `Footprint(mode="data")` is asked for a variable the mesh does not have.
+            ValueError: It is asked for a variable that is not on the faces, or for none by name
+                when the mesh has several.
+
+        Examples:
+            - A mesh with no dates, given one:
+                ```python
+                >>> import numpy as np
+                >>> from pyramids.netcdf.ugrid import MeshDataset
+                >>> mesh = MeshDataset.from_arrays(
+                ...     node_x=np.array([5.0, 6.0, 6.0, 5.0]),
+                ...     node_y=np.array([52.0, 52.0, 53.0, 53.0]),
+                ...     face_node_connectivity=np.array([[0, 1, 2, 3]]),
+                ... )
+                >>> item = mesh.io.to_stac_item(
+                ...     "run-1", asset_href="run.nc", datetime="2020-01-01T00:00:00Z"
+                ... )
+                >>> item["bbox"], item["properties"]["proj:code"]
+                ([5.0, 52.0, 6.0, 53.0], 'EPSG:4326')
+
+                ```
+        """
+        return mesh_to_stac_item(
+            self._ds,
+            item_id,
+            asset_href=asset_href,
+            datetime=datetime,
+            start_datetime=start_datetime,
+            end_datetime=end_datetime,
+            asset_key=asset_key,
+            asset_media_type=asset_media_type,
+            asset_roles=asset_roles,
+            footprint=footprint,
+            variable_name=variable_name,
+        )
+
     def to_dataset(
         self,
         variable_name: str,
@@ -323,6 +431,121 @@ class _MeshIO(_MeshEngine):
             **kwargs,
         )
 
+    def to_kerchunk(
+        self,
+        output_path: str | Path,
+        *,
+        inline_threshold: int = 500,
+        vlen_encode: str = "embed",
+    ) -> dict:
+        """Write a kerchunk JSON manifest for the file this mesh was read from.
+
+        The manifest holds the byte range of every chunk, so a Zarr reader can open the file in
+        pieces, from cloud storage for example, without converting it. It indexes the file on
+        disk: a selection or an edit made in memory is not in it. Requires the `pyramids-lazy`
+        backend.
+
+        For a run opened from many files, use :meth:`combine_kerchunk`. A mesh computed from a lazy
+        `open_mfdataset(chunks=...)` still names its first file, so only that one would be indexed.
+
+        Args:
+            output_path: Path where the manifest is written.
+            inline_threshold: Chunks smaller than this many bytes are embedded in the manifest
+                rather than referenced. Defaults to 500.
+            vlen_encode: How variable-length strings are handled. Defaults to `"embed"`.
+
+        Returns:
+            dict: The manifest that was written.
+
+        Raises:
+            ValueError: The mesh was built in memory or joined from several files, so there is no
+                one file to index; or its file is classic NetCDF, which has no HDF5 chunks.
+            OptionalPackageDoesNotExist: `pyramids-lazy` is not installed.
+
+        Examples:
+            - Index one model result:
+
+                ```python
+                >>> from pyramids.netcdf.ugrid import MeshDataset
+                >>> mesh = MeshDataset.read_file("run_map.nc")  # doctest: +SKIP
+                >>> manifest = mesh.io.to_kerchunk("run_map.json")  # doctest: +SKIP
+
+                ```
+
+        See Also:
+            combine_kerchunk: One manifest over many files.
+            to_zarr: A converted copy, holding what is in memory.
+        """
+        source = self._ds.file_name
+        if source is None:
+            raise ValueError(
+                "to_kerchunk indexes the file a mesh was read from, and this mesh has no single "
+                "one (`_file_name` is None). If it was joined from several files, index those with "
+                "mesh.io.combine_kerchunk; otherwise write it with mesh.io.to_file and read that."
+            )
+        _refuse_classic_netcdf(source)
+        return require_compute_backend().to_kerchunk(
+            source,
+            output_path,
+            inline_threshold=inline_threshold,
+            vlen_encode=vlen_encode,
+        )
+
+    @staticmethod
+    def combine_kerchunk(
+        paths: Sequence[str | Path],
+        output_path: str | Path,
+        *,
+        concat_dims: Sequence[str] = ("time",),
+        identical_dims: Sequence[str] = (),
+        inline_threshold: int = 500,
+    ) -> dict:
+        """Write one kerchunk JSON manifest spanning many mesh files.
+
+        The files must share one topology: variables along `concat_dims` are joined, and the
+        rest, the mesh included, are taken from the first file. Only `paths` is read; the mesh
+        this is called on plays no part. Requires the `pyramids-lazy` backend.
+
+        Args:
+            paths: The files, in the order to join them.
+            output_path: Path where the manifest is written.
+            concat_dims: The dimension to join along. Defaults to `("time",)`.
+            identical_dims: Dimensions expected to match across the files. Defaults to none,
+                since a mesh has no `lat` and `lon` axes.
+            inline_threshold: Chunks smaller than this many bytes are embedded in the manifest
+                rather than referenced. Defaults to 500.
+
+        Returns:
+            dict: The manifest that was written.
+
+        Raises:
+            ValueError: One of the files is classic NetCDF, which has no HDF5 chunks.
+            OptionalPackageDoesNotExist: `pyramids-lazy` is not installed.
+
+        Examples:
+            - Join a month of daily results:
+
+                ```python
+                >>> from pyramids.netcdf.ugrid import MeshDataset
+                >>> days = [f"day_{day:02d}.nc" for day in range(1, 31)]
+                >>> mesh = MeshDataset.read_file(days[0])  # doctest: +SKIP
+                >>> manifest = mesh.io.combine_kerchunk(days, "month.json")  # doctest: +SKIP
+
+                ```
+
+        See Also:
+            to_kerchunk: The manifest of one file.
+        """
+        for path in paths:
+            _refuse_classic_netcdf(path)
+        return require_compute_backend().combine_kerchunk(
+            paths,
+            output_path,
+            concat_dims=concat_dims,
+            identical_dims=identical_dims,
+            inline_threshold=inline_threshold,
+        )
+
     def rasterize_like(
         self,
         reference: Any,
@@ -360,7 +583,7 @@ class _MeshIO(_MeshEngine):
         var = self._ds._facade_variable("rasterize_like", variable_name)
         return _regrid.rasterize_like(
             mesh,
-            np.asarray(var.data),
+            self._ds._gap_free(var),
             reference,
             location=var.location,
             method=method,
@@ -385,6 +608,8 @@ class _MeshIO(_MeshEngine):
 
         Args:
             geometry: A shapely geometry, GeoDataFrame, FeatureCollection, or iterable of them.
+                A frame that declares a CRS is reprojected to the mesh's; the items of an
+                iterable are taken to be in the mesh CRS.
             value: The value burned into the covered faces.
             name: The new variable's name. Defaults to ``"burned"``.
             fill: The value for the faces the geometry misses. Defaults to NaN.
@@ -398,7 +623,7 @@ class _MeshIO(_MeshEngine):
         mesh = self._ds._require_mesh2d("burning geometry onto faces (burn)")
         values = _vector_ops.burn(
             mesh,
-            geometry,
+            _vector_ops.in_mesh_crs(geometry, self._ds.crs),
             value,
             fill=fill,
             all_touched=all_touched,

@@ -61,7 +61,7 @@ UNIT_JOB = "wrapper-unit-on-this-core"
 CALLED = {"wrapper-on-this-core": ROOT / ".github" / "workflows" / "wrapper-on-this-core.yml",
           "wrapper-unit-on-this-core": ROOT / ".github" / "workflows" / "wrapper-unit-on-this-core.yml"}
 JOB_FILES = (".github/workflows/ci.yml", ".github/workflows/wrapper-on-this-core.yml",
-             ".github/workflows/wrapper-unit-on-this-core.yml", ".github/workflows/wrapper-proof.yml",
+             ".github/workflows/wrapper-unit-on-this-core.yml",
              "scripts/wrapper_on_this_core.py",
              "scripts/wrapper_test_seconds.json", "scripts/wrapper_job_needed.py",
              "tests/test_the_wrapper_job_runs_on_the_core.py", "tests/test_wrapper_job_needed.py")
@@ -1200,3 +1200,14 @@ def test_the_wrappers_unit_suite_gets_the_regression_checker_of_the_cores_main()
     run = steps[checker[0]]["run"]
     assert "git show origin/main:scripts/ci_regressions.py" in run and "git show origin/main:scripts/ci_skips.py" in run, run
     assert '>> "$GITHUB_ENV"' in run and "core-main/ci_regressions.py" in run, run
+
+
+@pytest.mark.unit
+def test_the_wrapper_job_has_the_retail_firefox_before_the_wrappers_tests():
+    """`wrapper.e2e.stock_twin` compares with the official retail Firefox, and a missing reference is red. A step that runs
+    the wrapper's tests on a Windows runner without it fails three tests of `test_every_road_reads_one_value_e2e`."""
+    called = yaml.safe_load(CALLED[JOB].read_text(encoding="utf-8"))["jobs"][JOB]
+    runs = [step.get("run", "") for step in called["steps"]]
+    fetch = [i for i, run in enumerate(runs) if "firefox_build.py fetch" in run and "retail-env" in run and "GITHUB_ENV" in run]
+    tests = [i for i, step in enumerate(called["steps"]) if step.get("name", "").startswith("the wrapper's tests")]
+    assert fetch and tests and fetch[0] < tests[0]

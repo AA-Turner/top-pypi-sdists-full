@@ -1680,7 +1680,7 @@ class OpenAIProvider(ModelProvider, TextEmbeddingProvider):
                         response_body=None,
                     ),
                     safe.rejection_diagnostic,
-                )
+                )._with_transport_fields(safe.error_payload_fields())
         except OpenAIProtocolError as exc:
             credential_values = credential_sanitization_values(
                 self.api_key,
@@ -2053,6 +2053,15 @@ def build_openai_payload(
     if stream:
         payload["stream"] = True
     payload.update(options)
+    # Only the agent's own hosted search uses this limit, which covers all of OpenAI's
+    # built-in tools.
+    for tool in request.hosted_tools:
+        if type(tool) is OpenAIWebSearch and tool.max_uses is not None:
+            if "max_tool_calls" in options:
+                raise HostedToolCapabilityError(
+                    "Set OpenAIWebSearch max_uses or the max_tool_calls option, not both."
+                )
+            payload["max_tool_calls"] = tool.max_uses
     # The runtime's per-lineage cache affinity becomes prompt_cache_key; an
     # explicit caller prompt_cache_key option always wins.
     if request.cache_affinity_key is not None and "prompt_cache_key" not in payload:
@@ -2250,6 +2259,7 @@ def openai_response_events(
     if error is not None:
         failure = _openai_error_value_exception(
             error,
+            classification_origin=None,
             safe_message=f"OpenAI response error: {OMITTED_PROVIDER_ERROR_BODY}",
             request_id=optional_error_string(response.get("request_id")),
         )
@@ -4051,6 +4061,7 @@ async def _openai_stream_events_impl(
                     "OpenAI streaming response completed with unfinished tool search calls.",
                     reason_code="streaming_response_completed_with_unfinished_tool_search_calls",
                 )
+            unfinished_web_searches = len(pending_web_search_calls)
             if event_type == "response.incomplete":
                 for call_id, _status in pending_web_search_calls.values():
                     yield _web_search_outcome_unknown_event(call_id)
@@ -4077,6 +4088,12 @@ async def _openai_stream_events_impl(
             )
             completion = terminal_events[-1].completion
             assert completion is not None
+            if unfinished_web_searches:
+                # Billed or not, so the attempt can't be priced from its usage alone.
+                usage = terminal_events[-1].payload.setdefault(
+                    "hosted_tool_usage", {"web_search_calls": 0, "web_search_outcome_unknown": 0}
+                )
+                usage["web_search_outcome_unknown"] += unfinished_web_searches
             lifecycle.accept(
                 StreamTransition(
                     StreamTransitionKind.TERMINAL,
@@ -5841,6 +5858,7 @@ def _openai_error_value_exception(
     *,
     safe_message: str,
     request_id: str | None,
+    classification_origin: str | None = "stream",
     retry_after_s: float | None = None,
     transport_status_code: int | None = None,
     status_conflict: bool = False,
@@ -5875,7 +5893,7 @@ def _openai_error_value_exception(
         retryable = False
     failure = OpenAIAPIError(
         safe_message,
-        classification_origin="stream",
+        classification_origin=classification_origin,
         classification_reason=_openai_classification_reason(
             transport_status_code, error_type, error_code, status_conflict=status_conflict
         ),
@@ -7751,6 +7769,10 @@ def _preflight_openai_hosted_tools(
             f"OpenAI hosted web search support is not established for model {model!r}."
         )
     effective = _effective_openai_request_options(options, model=model)
+    if "max_tool_calls" in effective and any(tool.max_uses is not None for tool in searches):
+        raise HostedToolCapabilityError(
+            "Set OpenAIWebSearch max_uses or the max_tool_calls option, not both."
+        )
     reasoning = effective.get("reasoning")
     if isinstance(reasoning, Mapping) and reasoning.get("effort") == "minimal":
         raise HostedToolCapabilityError(

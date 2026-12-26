@@ -11,27 +11,43 @@ import sqlite3
 import subprocess
 from collections.abc import Callable, Iterable, Iterator
 from contextlib import contextmanager
+from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
 import pytest
 
-from shipmill import item_cache, item_list, merge_gate, model, verdict_row
+from shipmill import item_list, model, verdict_row
 from shipmill.commands import window as window_command
 from shipmill.commands.items_show import verdict_inputs
+from shipmill.commands.script_pr__gate import Asked, Place, PrGate, listing_verdicts, stored
+from shipmill.commands.script_pr__gate import read as pr_gate_read
 from shipmill.config import Table, loads
-from shipmill.domain.gate.verdict_inputs import cut_off
+from shipmill.domain.gate.listing import Verdicts
+from shipmill.domain.gate.merge_verdict import VERDICT_NAMES, Check
+from shipmill.domain.gate.verdict_inputs import INPUTS, Inputs, cut_off
+from shipmill.domain.items.window import queued
 from shipmill.errors import ReleaseError
 from shipmill.forge.gate_base import docs_since
+from shipmill.forge.gate_gh import EXECUTE, Execute
+from shipmill.forge.gate_incidents import Incidents, open_holds
+from shipmill.forge.gate_shipmill import parse_window
 from shipmill.forge.maintainers import Maintainers
-from shipmill.item_cache import Cache
+from shipmill.host.installed import source_checkout
 from shipmill.model import BaseHead, GateRecord, ItemRef, Rollup, StoredRefusal, StoredVerdict, VerdictKey
 from shipmill.ops import item_answer
+from shipmill.ops.refusal import HOLD_CODES
+from shipmill.ops.verdict_key import BaseTip, Rules, verdict_key
 from shipmill.policy.land_window import read as read_window
 from shipmill.policy.merge_base import BaseSettings
 from shipmill.present import json_of
+from shipmill.store.answers import ANSWER_AGE
+from shipmill.store.cache import Cache, NoReads, verdict_store
+from shipmill.store.codec import SCHEMA, TABLES
+from shipmill.store.files import NAME, state_folder
 
+from . import gate_command as gate
 from . import item_commands, source_tree
 from . import test_pr_gate as pg
 from .conftest import Repo, at_origin_head
@@ -41,7 +57,6 @@ from .test_land_window import pr as merged_pull
 from .test_s158_item_cache import GIT_ENV, LOCAL, T0, Clock, Forge, pull
 from .test_s158_items_show import NOW, S149_3, Store
 
-gate = pg.gate
 SRC = Path(model.__file__).parent
 ROOT = SRC.parent.parent
 REPO = "demo/app"
@@ -122,9 +137,11 @@ def run(
     issues: dict[int, dict[str, Any]] | None = None,
     base_runs: list[dict[str, Any]] | None = None,
     opened: tuple[dict[str, Any], ...] = (),
+    read: Callable[[Execute, dict[str, str], Path], None] | None = None,
 ) -> subprocess.CompletedProcess[str]:
     """pr_gate.py in process, as test_pr_gate's run_gate runs it, with store as its verdict store
-    (None: its own, which a source checkout, as the tests run from, never opens)"""
+    (None: its own, which a source checkout, as the tests run from, never opens); read, given what it runs
+    commands through, its environment and its folder, judges in place of the command"""
     tmp_path.mkdir(parents=True, exist_ok=True)
     fake: dict[str, Any] = {
         **{str(n): {"updatedAt": UPDATED, **p} for n, p in prs.items()},  # gh pr view's, as the thread's (F-1)
@@ -158,6 +175,9 @@ def run(
     argv = [*map(str, prs), *where, *args]
     out, err = io.StringIO(), io.StringIO()
     execute = pg.in_process(fake, tmp_path / "gh-calls", env, cwd)
+    if read is not None:
+        read(execute, env, cwd)
+        return subprocess.CompletedProcess(argv, 0, "", "")
     with pg.environ(env):
         code = gate.main(argv, execute=execute, cwd=str(cwd), out=out, err=err, store=store)
     return subprocess.CompletedProcess(argv, code, out.getvalue(), err.getvalue())
@@ -178,10 +198,7 @@ def test_3260_a_fork_judged_beside_another_keeps_the_inputs_it_keeps_alone(tmp_p
 
 
 # what a judgment read of the head's and the base's checks, agreeing with keyed()'s rollups
-GREEN_READS: dict[str, Any] = {
-    "head_checks": [gate.Check("test", True, "SUCCESS")],
-    "base_checks": [gate.Check("test", True, "SUCCESS")],
-}
+GREEN = (Check("test", True, "SUCCESS"),)
 
 
 def person() -> dict[str, Any]:
@@ -288,26 +305,26 @@ class Answers:
 @contextmanager
 def judging(answers: dict[str, str]) -> Iterator[Any]:
     """One judgment in progress, its gh answered by answers: what it reads goes to its inputs"""
-    inputs = gate.Inputs()
-    executed = gate.EXECUTE.set(Answers(answers))
-    reading = gate.INPUTS.set(inputs)
+    inputs = Inputs()
+    executed = EXECUTE.set(Answers(answers))
+    reading = INPUTS.set(inputs)
     try:
         yield inputs
     finally:
-        gate.INPUTS.reset(reading)
-        gate.EXECUTE.reset(executed)
+        INPUTS.reset(reading)
+        EXECUTE.reset(executed)
 
 
 S159_3_READS: dict[str, tuple[dict[str, str], Callable[[], object]]] = {
     "a deployment": (
         {"deployments": "[]"},
-        lambda: gate.Incidents(REPO).holds(gate.Base(settings=BaseSettings(environments=("production",))), 7),
+        lambda: Incidents(REPO).holds(BaseSettings(environments=("production",)), 7),
     ),
     "a collaborator's permission": (
         {"permission": json.dumps({"permission": "admin"})},
         lambda: Maintainers(frozenset(), REPO).admin_or_unread("roman"),
     ),
-    "the open shipmill-hold issues": ({"shipmill-hold": "[]"}, lambda: gate.revert_hold("act", 7, REPO)),
+    "the open shipmill-hold issues": ({"shipmill-hold": "[]"}, lambda: open_holds(7, REPO)),
     "a thread cut off at 100 comments": ({}, lambda: cut_off(7, keyed(whole=False))),
     "a compare of 300 files": (
         {"compare": json.dumps([[f"docs/{i}.md", None, None] for i in range(300)])},
@@ -322,9 +339,9 @@ def test_s159_3_a_judgment_that_read_an_input_no_key_names_has_no_key(read: str)
     with judging(answers) as inputs:
         reads()
     assert inputs.unkeyed, read
-    found = gate.verdict_key(7, person(), keyed(), BASE40, inputs, POLICY40, RULES, (), **GREEN_READS)
-    assert found is None
-    assert gate.verdict_key(7, person(), keyed(), BASE40, gate.Inputs(), POLICY40, RULES, (), **GREEN_READS) is not None
+    rest = (POLICY40, Rules(RULES, ()), BaseTip(BASE40, GREEN), GREEN)
+    assert verdict_key(7, person(), keyed(), inputs, *rest) is None
+    assert verdict_key(7, person(), keyed(), Inputs(), *rest) is not None
 
 
 def test_s159_3_a_run_that_read_a_cut_off_thread_records_nothing(tmp_path: Path) -> None:
@@ -362,7 +379,7 @@ def test_s159_1_no_key_part_is_read_later_than_the_input_it_stands_for(tmp_path:
     assert [(k.checks, k.base.rollup if k.base else None) for _, k, _ in store.puts] == [
         (Rollup.SUCCESS, Rollup.FAILURE)
     ]
-    assert store.puts[0][2].word == gate.VERDICT_NAMES[proc.returncode]
+    assert store.puts[0][2].word == VERDICT_NAMES[proc.returncode]
 
 
 @pytest.mark.parametrize(
@@ -378,14 +395,14 @@ def test_s159_1_no_key_part_is_read_later_than_the_input_it_stands_for(tmp_path:
 def test_s159_3_a_source_checkout_is_an_editable_install_or_a_dev_or_local_version(
     version: str, direct: str | None, source: bool
 ) -> None:
-    assert item_cache.source_checkout(version, direct) is source
+    assert source_checkout(version, direct) is source
 
 
 def test_s159_3_a_run_from_a_source_checkout_records_nothing(tmp_path: Path) -> None:
-    assert item_cache.source_checkout()  # the tests run from the editable install
+    assert source_checkout()  # the tests run from the editable install
     clone = pg.checkout(tmp_path, {})
-    gate.stored(str(clone), [(key(), verdict())])
-    folder = item_cache.state_folder(clone)
+    stored(str(clone), [(key(), verdict())])
+    folder = state_folder(clone)
     assert folder is not None
     assert not folder.exists() or not list(folder.glob("items-v*.db"))
 
@@ -422,10 +439,10 @@ def test_s159_4_a_run_records_each_prs_verdict_and_prints_as_with_no_store(tmp_p
 
 
 def test_s159_4_one_verdicts_row_per_pull_request_in_the_cache(tmp_path: Path) -> None:
-    store = Cache(tmp_path / "shipmill", item_cache.NoReads(), Clock(NOW), listed_mounts=LOCAL)
+    store = Cache(tmp_path / "shipmill", NoReads(), Clock(NOW), listed_mounts=LOCAL)
     try:
         run(tmp_path / "run", None, {7: person(), 8: conflicting()}, store=store)
-        db = sqlite3.connect(tmp_path / "shipmill" / item_cache.NAME)
+        db = sqlite3.connect(tmp_path / "shipmill" / NAME)
         rows = db.execute("SELECT pull, word FROM verdicts ORDER BY pull").fetchall()
         items = db.execute("SELECT COUNT(*) FROM items").fetchone()[0]
         db.close()
@@ -435,19 +452,34 @@ def test_s159_4_one_verdicts_row_per_pull_request_in_the_cache(tmp_path: Path) -
 
 
 def test_s159_5_the_listings_run_records_every_verdict_and_writes_no_items_row(tmp_path: Path) -> None:
-    listing = merge_gate.gates_command([7, 8], REPO, tmp_path, pg.BOT, cache=False)
-    assert "--no-cache" in listing and "--park" not in listing and "--wait" not in listing
-    store = Cache(tmp_path / "shipmill", item_cache.NoReads(), Clock(NOW), listed_mounts=LOCAL)
+    """S-173-20: with the listing's own arguments, in this process, and no command but gh and uvx"""
+    store = Cache(tmp_path / "shipmill", NoReads(), Clock(NOW), listed_mounts=LOCAL)
+    ran: list[str] = []
+    found: list[Verdicts] = []
+
+    def listing(execute: Execute, env: dict[str, str], cwd: Path) -> None:
+        def told(cmd: list[str], given: dict[str, str] | None) -> subprocess.CompletedProcess[str]:
+            ran.append(Path(cmd[0]).name)
+            return execute(cmd, given)
+
+        def judge(asked: Asked, place: Place) -> PrGate:
+            assert not asked.park and not asked.wait
+            outside = replace(asked, checkout=None)  # the fake base has no checkout, as in every run here
+            return pr_gate_read(outside, replace(place, execute=told, cwd=str(cwd), store=store))
+
+        found.append(listing_verdicts(REPO, lambda: env, judge)([7, 8], cwd, pg.BOT))
+
     try:
-        args = listing[listing.index("--no-cache") :]
-        run(tmp_path / "run", None, {7: person(), 8: conflicting()}, *args, store=store)
-        db = sqlite3.connect(tmp_path / "shipmill" / item_cache.NAME)
+        run(tmp_path / "run", None, {7: person(), 8: conflicting()}, store=None, read=listing)
+        db = sqlite3.connect(tmp_path / "shipmill" / NAME)
         verdicts = db.execute("SELECT COUNT(*) FROM verdicts").fetchone()[0]
         items = db.execute("SELECT COUNT(*) FROM items").fetchone()[0]
         db.close()
     finally:
         store.close()
     assert (verdicts, items) == (2, 0)
+    assert {n: v.word for n, v in found[0].read.items()} == {7: "READY", 8: "BLOCKED"} and found[0].error is None
+    assert "gh" in ran and set(ran) <= {"gh", "uvx"}
 
 
 def test_s159_5_a_run_with_park_records_nothing(tmp_path: Path) -> None:
@@ -465,7 +497,7 @@ def test_s159_5_a_store_that_cant_be_written_prints_and_exits_as_before(tmp_path
     folder.mkdir(parents=True)
     folder.chmod(0o500)
     try:
-        with item_cache.verdict_store(folder) as opened:
+        with verdict_store(folder) as opened:
             assert opened is None
     finally:
         folder.chmod(0o700)
@@ -490,15 +522,15 @@ def test_s159_6_wait_records_its_last_judgment_only(tmp_path: Path) -> None:
 
 def test_s159_7_no_items_row_holds_a_verdict_and_the_schema_was_raised(cache: Cache, tmp_path: Path) -> None:
     # 22 before the verdicts table
-    assert item_cache.SCHEMA >= 23
-    assert f"items-v{item_cache.SCHEMA}.db" == item_cache.NAME
+    assert SCHEMA >= 23
+    assert f"items-v{SCHEMA}.db" == NAME
     forge = Forge()
     forge.put(pull(9))
     reading = Cache(tmp_path / "other", forge, Clock(NOW), listed_mounts=LOCAL)
     try:
         reading.read([ItemRef("acme/widget", 9)], max_age=dt.timedelta(days=1))
         reading.put(ItemRef("acme/widget", 9), key(pull=ItemRef("acme/widget", 9)), verdict())
-        db = sqlite3.connect(tmp_path / "other" / item_cache.NAME)
+        db = sqlite3.connect(tmp_path / "other" / NAME)
         db.row_factory = sqlite3.Row
         row = db.execute("SELECT * FROM items").fetchone()
         db.close()
@@ -507,7 +539,7 @@ def test_s159_7_no_items_row_holds_a_verdict_and_the_schema_was_raised(cache: Ca
     held = set(row.keys()) | set(json.loads(row["facts"]))
     assert not held & {"verdict", "word", "lines", "refusals", "judged_at", "held", "last_held_merge", "policy"}
     assert not any("#9 READY" in str(value) or '"schema":1' in str(value) for value in tuple(row))
-    assert verdict_row.TABLE in item_cache.TABLES
+    assert verdict_row.TABLE in TABLES
 
 
 # -- the clock --------------------------------------------------------------------------------------
@@ -555,12 +587,12 @@ def test_s159_8_a_reader_applies_the_window_with_its_own_clock(now: dt.datetime,
     # what pr_gate.py prints at now, from `shipmill window --json` at now
     settings: Any = SimpleNamespace(land_window=window, refused=())
     merges = FakeGraphql({"rollout:high": [merged_pull(last.isoformat())]})
-    printed = gate.parse_window(json.dumps(json_of(window_command.read(settings, merges, now))), "origin/main")
+    printed = parse_window(json.dumps(json_of(window_command.read(settings, merges, now))), "origin/main")
     assert printed is not None
-    expected = [f"  queued: {line}" for line in printed.queued(stored.held, now)]
+    expected = [f"  queued: {line.text}" for line in queued(printed.now, stored.held, now)]
     assert list(shown.lines[1:]) == expected
     assert shown.lines[0].startswith(f"#7 {word} ")
-    codes = [getattr(line, "code", None) for line in printed.queued(stored.held, now)]
+    codes = [HOLD_CODES[line.hold] for line in queued(printed.now, stored.held, now)]
     assert [r["code"] for r in shown.refusals] == codes
 
 
@@ -706,9 +738,9 @@ def test_s159_9_items_show_answer_carries_the_stored_verdict_whose_key_matches(t
             S149_3,
             NOW,
             dt.timedelta(days=1),
-            start_of=lambda facts, known, now: None,
+            start_of=lambda derivation: lambda facts: None,
             listed=cache.refresh,
-            later=item_cache.ANSWER_AGE,
+            later=ANSWER_AGE,
             open_age=dt.timedelta(days=1),
             verdicts=inputs(store),
         ).detail
@@ -742,9 +774,9 @@ def clone(tmp_path: Path) -> Path:
 def test_s159_11_items_show_starts_no_pr_gate_and_writes_no_verdict(
     clone: Path, fresh: bool, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    folder = item_cache.state_folder(clone)
+    folder = state_folder(clone)
     assert folder is not None
-    cache = Cache(folder, item_cache.NoReads(), Clock(NOW), listed_mounts=LOCAL)
+    cache = Cache(folder, NoReads(), Clock(NOW), listed_mounts=LOCAL)
     other = ItemRef("acme/widget", 8)
     cache.put(other, pull_key(pull=other), stored_ready())
     cache.close()
@@ -769,7 +801,7 @@ def test_s159_11_items_show_starts_no_pr_gate_and_writes_no_verdict(
     found = json.loads(capsys.readouterr().out)["detail"]  # spec 162: the root's detail
     assert code == 0 and found["verdict"] is None  # why none is in verdict_error
     assert found["verdict_error"].startswith("not judged at ")
-    db = sqlite3.connect(folder / item_cache.NAME)
+    db = sqlite3.connect(folder / NAME)
     rows = db.execute("SELECT pull FROM verdicts").fetchall()
     db.close()
     assert rows == [("acme/widget#8",)]  # the one put above, no other written
@@ -806,16 +838,16 @@ def test_s159_12_the_merge_runs_pr_gate_fresh_with_a_stored_ready_present(repo: 
     from .test_app_gh_merge import verdict as gate_line
     from .test_merge_gate import run as merge
 
-    folder = item_cache.state_folder(repo.root)
+    folder = state_folder(repo.root)
     assert folder is not None
-    cache = Cache(folder, item_cache.NoReads(), Clock(NOW), listed_mounts=LOCAL)
+    cache = Cache(folder, NoReads(), Clock(NOW), listed_mounts=LOCAL)
     seven = ItemRef(APP_REPO, 7)
     cache.put(seven, key(pull=seven), verdict())
     cache.close()
     blocked = FakeGate(stdout=gate_line("BLOCKED") + "\n", returncode=4)
     _, refused = merge(repo, tmp_path, ["pr", "merge", "7", "--squash"], blocked)
     assert refused is not None and "BLOCKED" in refused and len(blocked.calls) == 1
-    for name in ("merge_gate.py", "app_gh.py"):
+    for name in ("ops/merge.py", "forge/gh_merge.py", "commands/gh.py"):
         imported = imports(SRC / name)
         assert not imported & {"shipmill.verdict_row", "verdict_row"}, name
 
@@ -851,17 +883,11 @@ def test_s159_14_landing_reads_a_stored_verdict_through_items_show_json() -> Non
 # -- the layers -------------------------------------------------------------------------------------
 
 
-def imports(path: Path, skip: frozenset[str] = frozenset()) -> set[str]:
-    """The modules path imports, outside the functions named in skip"""
+def imports(path: Path) -> set[str]:
+    """The modules path imports"""
     tree = ast.parse(path.read_text(encoding="utf-8"))
-    hidden: set[int] = set()
-    for node in ast.walk(tree):
-        if isinstance(node, ast.FunctionDef) and node.name in skip:
-            hidden |= {id(n) for n in ast.walk(node)}
     found: set[str] = set()
     for n in ast.walk(tree):
-        if id(n) in hidden:
-            continue
         if isinstance(n, ast.ImportFrom) and n.module is not None:
             found.add(n.module)
             found |= {f"{n.module}.{a.name}" for a in n.names}
@@ -872,14 +898,21 @@ def imports(path: Path, skip: frozenset[str] = frozenset()) -> set[str]:
 
 def test_s159_15_the_store_is_a_protocol_and_the_logic_imports_no_cache() -> None:
     assert getattr(model.VerdictStore, "_is_protocol", False)
-    banned = {"sqlite3", "shipmill.item_cache"}
+    banned = {"sqlite3", "shipmill.store.cache"}
     for path in (SRC / "model.py", SRC / "verdict_row.py", SRC / "ops" / "item_answer.py"):
         assert not imports(path) & banned, path.name
-    # pr_gate.py's judgment: everything but its entry point's adapter (`stored`) and spec 158's
-    # facts write (`record_pull`)
-    pr_gate = SRC / "scripts" / "pr_gate.py"
-    assert not imports(pr_gate, frozenset({"stored", "record_pull"})) & banned
-    assert "shipmill.item_cache" in imports(pr_gate)  # and those two alone build it
+    # the gate's judgment: everything but its adapter for the store, `stored`, and spec 158's writer
+    pr_gate = SRC / "commands" / "script_pr__gate.py"
+    writers = {"stored", "record_pull"}
+    assert not imports(pr_gate) & {"sqlite3"}
+    uses = {
+        f.name
+        for f in ast.walk(ast.parse(pr_gate.read_text(encoding="utf-8")))
+        if isinstance(f, ast.FunctionDef)
+        and any(isinstance(n, ast.Name) and n.id == "cache" for n in ast.walk(f))
+        and "cache" not in {a.arg for a in f.args.args + f.args.kwonlyargs}
+    }
+    assert uses == writers
     fake: model.VerdictStore = Kept()  # the tests above run on this fake, a VerdictStore for mypy too
     assert fake.get(ItemRef(REPO, 7), key()) is None
 
@@ -890,7 +923,7 @@ def test_s159_16_every_column_is_verdict_rows_and_a_verdict_round_trips(cache: C
     row = verdict_row.encode(ItemRef(REPO, 7), key(), found)
     assert verdict_row.decode(row) == (key(), found)
     cache.put(ItemRef(REPO, 7), key(), found)
-    db = sqlite3.connect(tmp_path / "shipmill" / item_cache.NAME)
+    db = sqlite3.connect(tmp_path / "shipmill" / NAME)
     columns = tuple(r[1] for r in db.execute("PRAGMA table_info(verdicts)"))
     db.close()
     assert columns == tuple(row)
@@ -899,19 +932,13 @@ def test_s159_16_every_column_is_verdict_rows_and_a_verdict_round_trips(cache: C
     with pytest.raises(ReleaseError):
         verdict_row.decode({**row, "judged_at": "yesterday"})
     for path in source_tree.files():
-        if path.name in ("verdict_row.py", "item_cache.py") or path == SRC / "store" / "cache.py":  # spec 166
+        if path.name == "verdict_row.py" or path == SRC / "store" / "cache.py":  # spec 166
             continue
         assert "INTO verdicts" not in source_tree.source(path), path.name
 
 
 def test_s159_17_model_queued_is_the_one_window_rule() -> None:
-    method = next(
-        n
-        for n in ast.walk(ast.parse((SRC / "scripts" / "pr_gate.py").read_text(encoding="utf-8")))
-        if isinstance(n, ast.FunctionDef) and n.name == "queued"
-    )
-    calls = {ast.unparse(c.func) for c in ast.walk(method) if isinstance(c, ast.Call)}
-    assert "model.queued" in calls
+    assert "shipmill.domain.items.window.queued" in imports(SRC / "commands" / "script_pr__gate.py")
     for path in source_tree.files():  # the queued: line is built in domain/items/window.py alone (spec 166)
         built = [
             n

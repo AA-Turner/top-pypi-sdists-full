@@ -1,5 +1,5 @@
 """FilingMixin, Client's methods: the one read a run's project is picked from, by an agent
-(`probe project pick`) or the terminal picker, agent-prompt install D22 (twin: app/projects/filing)."""
+(`probe project suggest`) or the terminal picker, agent-prompt install D22 (twin: app/projects/filing)."""
 
 from __future__ import annotations
 

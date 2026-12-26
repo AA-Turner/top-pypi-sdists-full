@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: autoware-carla-scenario
-Version: 36.7.5
+Version: 36.8.0
 Summary: CARLA scenario testing framework for Autoware
 Author: Masaya Kataoka
 Author-email: Masaya Kataoka <ms.kataoka@gmail.com>
@@ -45,12 +45,12 @@ Requires-Dist: orjson>=3.13.0 ; sys_platform != 'emscripten'
 Requires-Dist: orjson>=3.11 ; sys_platform == 'emscripten'
 Requires-Dist: scipy>=1.10
 Requires-Dist: sentry-sdk>=2.20,<4
-Requires-Dist: hilspy>=0.19,<0.20 ; sys_platform != 'emscripten'
+Requires-Dist: hilspy>=0.19.5,<0.20 ; sys_platform != 'emscripten'
 Requires-Dist: agent-skill-installer>=0.5.0,<0.6 ; extra == 'agent'
 Requires-Dist: websockets>=14 ; extra == 'agent'
-Requires-Dist: hilspy>=0.19,<0.20 ; sys_platform != 'emscripten' and extra == 'hils'
+Requires-Dist: hilspy>=0.19.5,<0.20 ; sys_platform != 'emscripten' and extra == 'hils'
 Requires-Dist: autoware-carla-scenario[hils] ; extra == 'hils-setup'
-Requires-Dist: hilspy>=0.19,<0.20 ; extra == 'hils-setup'
+Requires-Dist: hilspy>=0.19.5,<0.20 ; extra == 'hils-setup'
 Requires-Dist: ansible-runner>=2.4 ; extra == 'hils-setup'
 Requires-Dist: ansible-core>=2.15 ; extra == 'hils-setup'
 Requires-Dist: roadgen>=0.48.0 ; (platform_machine == 'aarch64' or platform_machine == 'x86_64') and sys_platform == 'linux' and extra == 'map'

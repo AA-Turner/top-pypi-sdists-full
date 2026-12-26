@@ -80,6 +80,10 @@ def record(
     client_pre_ms: float,
     client_post_ms: float,
     calibration: bool = False,
+    video_codec: str | None = None,
+    video_encoder: str | None = None,
+    video_fallback: str | None = None,
+    video_pli_count: int | None = None,
 ) -> dict[str, Any]:
     """One request's record, from its ``ActionChunkResult``."""
     timing = result.timing
@@ -105,6 +109,20 @@ def record(
         "engine_reason": getattr(result, "engine_reason", None) or engine_reason,
         "calibration": calibration or None,
         "server_phases": phases or None,
+        "video_codec": video_codec if isinstance(video_codec, str) and video_codec else None,
+        "video_encoder": (
+            video_encoder if isinstance(video_encoder, str) and video_encoder else None
+        ),
+        "video_fallback": (
+            video_fallback if isinstance(video_fallback, str) and video_fallback else None
+        ),
+        "video_pli_count": (
+            int(video_pli_count)
+            if video_pli_count is not None
+            and not isinstance(video_pli_count, bool)
+            and video_pli_count >= 0
+            else None
+        ),
     }
     return {key: value for key, value in fields.items() if value is not None}
 
@@ -154,6 +172,15 @@ class LatencyReporter:
         call replaces an entry not yet sent (the facade adds its calibration)."""
         if self.enabled and not self._connect_sent:
             self._connect = entry
+
+    def update_connect(self, updates: Mapping[str, Any]) -> None:
+        """Merge additional fields into a pending connect record before it flushes."""
+        if self.enabled and not self._connect_sent and self._connect is not None:
+            merged = dict(self._connect)
+            for key, value in updates.items():
+                if value is not None:
+                    merged[key] = value
+            self._connect = merged
 
     async def flush(self) -> None:
         """Send what is buffered; failures are dropped, and a control plane without the

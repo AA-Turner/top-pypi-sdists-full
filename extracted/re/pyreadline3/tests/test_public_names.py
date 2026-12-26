@@ -6,17 +6,8 @@ which does not start with ``_`` and where its object comes from: the defining
 module and qualified name of a class or function of this package, the value
 of a number, or the type of text and of any other object of this package.
 
-A name which moved to another module stays importable from its old place with
-a ``DeprecationWarning`` until 4.0, served by the module ``__getattr__`` which
-``pyreadline3._moved`` builds from the module's ``_MOVED`` mapping. It is
-recorded under its old place too, with where it comes from as for any other
-name and then where to import it from now::
-
-    "ReadlineError": "pyreadline3.error.ReadlineError (deprecated, now in
-    pyreadline3.errors)"
-
 A change of the file shows in the review of a pull request. A refactoring may
-add names, or mark one as deprecated, never remove or change one otherwise.
+add names, never remove or change one otherwise.
 After a deliberate change, write the file again with
 ``uv run python -m tests.test_public_names``.
 """
@@ -30,7 +21,8 @@ import pkgutil
 import subprocess
 import sys
 from pathlib import Path
-from typing import Dict, Optional
+
+import pytest
 
 import pyreadline3
 
@@ -49,7 +41,7 @@ def from_ctypes(name: str, value: object) -> bool:
     )
 
 
-def describe(value: object) -> Optional[str]:
+def describe(value: object) -> str | None:
     """Return where a value of this package comes from, or what it is.
 
     Return None for objects of the standard library, which are not recorded:
@@ -78,12 +70,11 @@ def module_names() -> "list[str]":
     """
     names = ["pyreadline3"]
     for info in pkgutil.walk_packages(pyreadline3.__path__, "pyreadline3."):
-        if "ironpython" not in info.name:
-            names.append(info.name)
+        names.append(info.name)
     return ["readline", *sorted(names)]
 
 
-def public_names() -> Dict[str, Dict[str, str]]:
+def public_names() -> dict[str, dict[str, str]]:
     """Return the public names of every module and where they come from."""
     found = {}
     for name in module_names():
@@ -98,16 +89,11 @@ def public_names() -> Dict[str, Dict[str, str]]:
                 origin = describe(value)
                 if origin is not None:
                     attributes[attribute] = origin
-        moved: Dict[str, str] = getattr(module, "_MOVED", {})
-        for attribute, new_module in moved.items():
-            value = getattr(importlib.import_module(new_module), attribute)
-            origin = describe(value)
-            attributes[attribute] = f"{origin} (deprecated, now in {new_module})"
         found[name] = dict(sorted(attributes.items()))
     return found
 
 
-def render(names: Dict[str, Dict[str, str]]) -> str:
+def render(names: dict[str, dict[str, str]]) -> str:
     """Return the snapshot with one line per name, so that diffs are short."""
     lines = ["{"]
     for index, (module, attributes) in enumerate(sorted(names.items())):
@@ -148,3 +134,17 @@ if __name__ == "__main__":
         sys.stdout.write(json.dumps(public_names()))
     else:
         SNAPSHOT.write_text(render(public_names()), encoding="utf-8")
+
+
+@pytest.mark.parametrize(
+    "module, name",
+    [
+        ("pyreadline3", "os"),
+        ("pyreadline3", "glob"),
+        ("pyreadline3.console", "sys"),
+        ("pyreadline3.console", "byref"),
+        ("pyreadline3.console", "DWORD"),
+    ],
+)
+def test_the_packages_give_no_names_of_other_libraries(module: str, name: str) -> None:
+    assert not hasattr(importlib.import_module(module), name)

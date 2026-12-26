@@ -166,6 +166,14 @@ class Handover:
             return json.load(fh)
 
 
+def _is_left_to_outbox(entry: str) -> bool:
+    """Is the close over, and the rest the outbox's (`outputs/liveness/left_windows.py`)? Then an end is no death."""
+    with contextlib.suppress(OSError, ValueError), open(entry, encoding="utf-8") as fh:
+        record = json.load(fh)
+        return bool(record.get("is_swept") and record.get("is_close_over"))
+    return False
+
+
 class ClosingRecords:
     """The records of runs that gave this helper back and still send their outputs. A record's file goes once that is
     over; when the run's process dies first, the record is handed over as if the job had died while it trained. Read on
@@ -211,7 +219,7 @@ class ClosingRecords:
     def _has_open(self) -> bool:
         is_orphaned = self._parent.is_gone()  # read first: a process that ended well has removed its file by then
         for entry, should_report in list(self._should_report.items()):
-            if os.path.exists(entry):
+            if os.path.exists(entry) and not _is_left_to_outbox(entry):
                 if not is_orphaned:
                     continue
                 Handover(entry, should_report=should_report).finish()

@@ -73,8 +73,9 @@ using CombineVariant = Single<TkvCombineMeta>;
 // fused indexer score-select (TkvTopkRole).
 struct TopkVariant : Kernels<kTopkRoleCount> {
     TkvTopkMeta m{};
-    // The ring kernel's carveout is set to max shared once, on first use.
+    // The ring and verify kernels' carveout is set to max shared once, on first use.
     mutable std::atomic<bool> ring_carved{false};
+    mutable std::atomic<bool> verify_carved{false};
 };
 using MlaGatherVariant = Single<TkvMlaGatherMeta>;
 using PooledVariant = Single<TkvPooledMeta>;
@@ -710,6 +711,76 @@ inline void sparse_index_score(const TopkVariant& v,
         ((a.vec8 && a.key_fmt == 2) || (a.key_fmt == 3 && D == 128 && key_group == 128))
         && a.ids_in == nullptr;
     const bool one_tok_ring = (group == 1 && groups == 1 && ring_quant);
+    // Non-cooperative 2-kernel verify path for multi-token small-batch steps
+    // (e.g. DFlash2/MTP verify with M=2..16, ring_quant):
+    // Kernel 1 (tq_sparse_index_score_verify_kernel) scores all tiles across S
+    // non-cooperative CTAs per group with zero grid barriers and leaves >= 64
+    // resident CTA slots free so side-stream kernels (fused_compress_store)
+    // overlap without cudaLaunchCooperativeKernel's cross-stream serialization.
+    // Kernel 2 (tq_sparse_index_select_verify_kernel) runs one CTA per token
+    // (grid = T) with vectorized SMEM-cached radix top-k (<= 9,216 cols in
+    // SMEM, L2-resident above that) and zero global barriers.
+    const bool verify_2kern =
+        ring_quant && unit == 1 && cm == nullptr && !one_tok_ring
+        && T >= 2 && T <= 16 && W > k && col_tiles >= 2;
+    if (verify_2kern) {
+      const void* kern = v.k[kTopkIndexScoreVerify];
+      if (!v.verify_carved.exchange(true)) {
+        cudaFuncSetAttribute(kern, cudaFuncAttributePreferredSharedMemoryCarveout,
+                             (int)cudaSharedmemCarveoutMaxShared);
+      }
+      const size_t slot =
+          (size_t)v.m.score_cols * (a.key_fmt == 2 ? kIndexS8Slot : kIndexFp8SmemStride);
+      const size_t qhead =
+          a.key_fmt == 2 ? (size_t)rows_pad * kIndexS8Slot + 256u : qbytes + 512u;
+      const size_t acc_ring = (H == 4) ? 0u : acc;
+      int best_n = 0;
+      size_t best_smem = 0;
+      for (int n = 4; n >= 2 && best_n == 0; --n) {
+        const size_t bytes = qhead + (size_t)n * slot + acc_ring;
+        if (fits(kern, bytes)) {
+          best_n = n;
+          best_smem = bytes;
+        }
+      }
+      if (best_n > 0) {
+        a.ring = (int)slot;
+        a.ring_n = best_n;
+        const int64_t avail = (resident >= 96) ? (resident - 64) : resident;
+        const int64_t s_ctas = std::max<int64_t>(
+            1, std::min<int64_t>(std::min<int64_t>(avail / groups, (int64_t)col_tiles), 128));
+        v.launch(kTopkIndexScoreVerify, dim3((int)groups, (int)s_ctas), dim3(v.m.threads),
+                 best_smem, stream, a);
+        a.persist = 1;
+        constexpr size_t kSelectVerifySmem = 44u * 1024u;
+        constexpr int64_t kSmemKeyCap = (44 * 1024 - 2048 * 4) / 4;  // 9,216 cols
+        // For wide contexts (W > 9,216, e.g. 128k = 32,768 cols), split each
+        // token's selection across C = 6 (or 4) non-cooperative CTAs so every
+        // chunk fits 100% in SMEM, then merge C * k survivors in 1 SMEM pass
+        // with 16-byte aligned uint4 loads (skew-proof: never overflows even
+        // when 100% of top-k are in sink/recency chunks).
+        int64_t sel_chunks = 1;
+        if (W > kSmemKeyCap && k <= 2048) {
+          const int64_t slot_w = 2 * k + 4;
+          const int64_t tail_words = words - T * ucols;
+          for (int64_t c : {6, 4, 2}) {
+            if (c * k <= kSmemKeyCap / 2 && tail_words >= T * c * slot_w) {
+              sel_chunks = c;
+              break;
+            }
+          }
+        }
+        v.launch(kTopkIndexSelectVerify, dim3((int)T, (int)sel_chunks), dim3(v.m.threads),
+                 kSelectVerifySmem, stream, a);
+        if (sel_chunks > 1) {
+          a.n_chunks = (int)sel_chunks;
+          v.launch(kTopkIndexMergeVerify, dim3((int)T, 1), dim3(v.m.threads),
+                   kSelectVerifySmem, stream, a);
+        }
+        C10_CUDA_KERNEL_LAUNCH_CHECK();
+        return;
+      }
+    }
     const int64_t tile_cap = one_tok_ring ? col_tiles : (col_tiles / 2);
     // For single-token decode (one_tok_ring), leave >= 64 resident CTA slots
     // (32 SMs on sm_120) free so a non-cooperative launch is guaranteed
@@ -980,6 +1051,67 @@ inline void sparse_index_key_store(const TopkVariant& v,
   cudaStream_t stream = c10::cuda::getCurrentCUDAStream();
   v.launch(kTopkIndexKeyStore, dim3((int)((n + warps - 1) / warps)), dim3(v.m.threads), 0, stream,
            a);
+  C10_CUDA_KERNEL_LAUNCH_CHECK();
+}
+
+// Build the sorted union page list + per-page 16-bit token mask for a single
+// speculative verify sequence (M <= 16 rows).
+inline void build_union_pages(const TopkVariant& v, const torch::Tensor& selected_ids,
+                              const torch::Tensor& block_table, const torch::Tensor& seq_len,
+                              const torch::Tensor& union_pages,
+                              const torch::Tensor& page_token_mask, const torch::Tensor& indptr,
+                              const torch::Tensor& last_page_len, const torch::Tensor& num_union,
+                              int64_t page_size)
+{
+  TORCH_CHECK(selected_ids.is_cuda() && selected_ids.scalar_type() == at::kLong
+                  && selected_ids.dim() == 2 && selected_ids.stride(1) == 1,
+              "build_union_pages: selected_ids must be CUDA int64 (M, K), contiguous along K");
+  const int64_t m = selected_ids.size(0);
+  const int64_t k = selected_ids.size(1);
+  TORCH_CHECK(m >= 1 && m <= 16, "build_union_pages: M must be in [1, 16], got ", m);
+  TORCH_CHECK(k >= 0 && m * k <= 8192, "build_union_pages: M * K must be <= 8192, got ", m * k);
+  TORCH_CHECK(page_size >= 1, "build_union_pages: page_size must be positive");
+  TORCH_CHECK(block_table.is_cuda() && block_table.scalar_type() == at::kInt
+                  && block_table.dim() == 2 && block_table.size(0) >= 1
+                  && block_table.stride(1) == 1,
+              "build_union_pages: block_table must be CUDA int32 (1+, W), contiguous along W");
+  check_i32_vec(seq_len, 1, "seq_len");
+  check_i32_vec(union_pages, 1, "union_pages");
+  TORCH_CHECK(page_token_mask.is_cuda() && page_token_mask.is_contiguous()
+                  && page_token_mask.dim() == 1
+                  && (page_token_mask.scalar_type() == at::kShort
+                      || page_token_mask.scalar_type() == at::kUInt16)
+                  && page_token_mask.size(0) >= union_pages.size(0),
+              "build_union_pages: page_token_mask must be contiguous CUDA int16/uint16 of at "
+              "least union_pages length");
+  check_i32_vec(indptr, 2, "indptr");
+  check_i32_vec(last_page_len, 1, "last_page_len");
+  check_i32_vec(num_union, 1, "num_union");
+
+  TqBuildUnionPagesArgs a{};
+  a.selected_ids = selected_ids.data_ptr<int64_t>();
+  a.sel_s0 = selected_ids.stride(0);
+  a.block_table = block_table.data_ptr<int>();
+  a.seq_len = seq_len.data_ptr<int>();
+  a.union_pages = union_pages.data_ptr<int>();
+  a.page_token_mask = reinterpret_cast<uint16_t*>(page_token_mask.data_ptr());
+  a.indptr = indptr.data_ptr<int>();
+  a.last_page_len = last_page_len.data_ptr<int>();
+  a.num_union = num_union.data_ptr<int>();
+  a.m = (int)m;
+  a.k = (int)k;
+  a.width = (int)block_table.size(1);
+  a.page_size = (int)page_size;
+  a.max_union = (int)union_pages.size(0);
+
+  const size_t cap = std::max<size_t>(1, (size_t)m * (size_t)k);
+  const size_t smem = std::max<size_t>(64u * 1024u, 2 * cap * sizeof(unsigned int));
+  if (smem > 44u * 1024u) {
+    cudaFuncSetAttribute(v.k[kTopkBuildUnionPages], cudaFuncAttributeMaxDynamicSharedMemorySize,
+                         (int)smem);
+  }
+  cudaStream_t stream = c10::cuda::getCurrentCUDAStream();
+  v.launch(kTopkBuildUnionPages, dim3(1), dim3(v.m.threads), smem, stream, a);
   C10_CUDA_KERNEL_LAUNCH_CHECK();
 }
 

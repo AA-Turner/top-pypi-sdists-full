@@ -1,12 +1,12 @@
 [project]
 name = "kokoro-onnx"
-version = "0.6.1"
+version = "0.7.0"
 description = "TTS with kokoro and onnx runtime"
 readme = "README.md"
 authors = [
     { name = "thewh1teagle", email = "61390950+thewh1teagle@users.noreply.github.com" },
 ]
-requires-python = ">=3.10,<3.14"
+requires-python = ">=3.10,<3.15"
 dependencies = [
     "onnxruntime>=1.20.1",
     "espeakng-loader>=0.2.4",
@@ -33,7 +33,19 @@ requires = ["hatchling"]
 build-backend = "hatchling.build"
 
 [dependency-groups]
-dev = ["ruff>=0.16.3", "sounddevice>=0.5.1", "soundfile>=0.13.0"]
+dev = [
+    "pytest>=9.0.2",
+    "ruff>=0.16.3",
+    "sounddevice>=0.5.1",
+    "soundfile>=0.13.0",
+]
+
+[tool.uv]
+# Later releases have no wheels for Python 3.10 or Intel Macs
+constraint-dependencies = [
+    "onnxruntime<1.24; python_version < '3.11' or (sys_platform == 'darwin' and platform_machine == 'x86_64')",
+    "onnxruntime-gpu<1.24; python_version < '3.11'",
+]
 
 [tool.ruff]
 required-version = ">=0.16.0"

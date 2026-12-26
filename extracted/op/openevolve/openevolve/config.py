@@ -2,9 +2,11 @@
 Configuration handling for OpenEvolve
 """
 
+import logging
+import math
 import os
 import re
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, fields
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Callable, Dict, List, Optional, Union
 
@@ -14,6 +16,7 @@ import yaml
 if TYPE_CHECKING:
     from openevolve.llm.base import LLMInterface
 
+logger = logging.getLogger(__name__)
 
 _ENV_VAR_PATTERN = re.compile(r"^\$\{([^}]+)\}$")  # ${VAR}
 
@@ -54,6 +57,7 @@ class LLMModelConfig:
     # API configuration
     api_base: str = None
     api_key: Optional[str] = None
+    api_type: Optional[str] = None
     name: str = None
 
     # LLM provider: "openai" (default), "claude_code" (Claude Code CLI)
@@ -71,6 +75,10 @@ class LLMModelConfig:
     temperature: float | None = None
     top_p: float | None = None
     max_tokens: int = None
+
+    # Set when the model's own temperature is null in the config: it is not sent,
+    # and the shared temperature does not replace it
+    _omit_temperature: Optional[bool] = None
 
     # Request parameters
     timeout: int = None
@@ -98,6 +106,8 @@ class LLMModelConfig:
 
     def __post_init__(self):
         """Post-initialization to resolve ${VAR} env var references in api_key"""
+        if self.api_type is not None and self.api_type not in {"chat_completions", "responses"}:
+            raise ValueError("llm.api_type must be 'chat_completions' or 'responses'")
         self.api_key = _resolve_env_var(self.api_key)
 
 
@@ -107,6 +117,7 @@ class LLMConfig(LLMModelConfig):
 
     # API configuration
     api_base: str = "https://api.openai.com/v1"
+    api_type: Optional[str] = "chat_completions"
 
     # Generation parameters
     system_message: Optional[str] = "system_message"
@@ -192,6 +203,7 @@ class LLMConfig(LLMModelConfig):
             "provider": self.provider,
             "api_base": self.api_base,
             "api_key": self.api_key,
+            "api_type": self.api_type,
             "temperature": self.temperature,
             "top_p": self.top_p,
             "max_tokens": self.max_tokens,
@@ -208,6 +220,8 @@ class LLMConfig(LLMModelConfig):
         """Update model parameters for all models"""
         for model in self.models + self.evaluator_models:
             for key, value in args.items():
+                if key == "temperature" and model._omit_temperature and not overwrite:
+                    continue
                 if overwrite or getattr(model, key, None) is None:
                     setattr(model, key, value)
 
@@ -252,6 +266,7 @@ class LLMConfig(LLMModelConfig):
             "provider": self.provider,
             "api_base": self.api_base,
             "api_key": self.api_key,
+            "api_type": self.api_type,
             "temperature": self.temperature,
             "top_p": self.top_p,
             "max_tokens": self.max_tokens,
@@ -318,6 +333,93 @@ class PromptConfig:
     code_length_threshold: Optional[int] = (
         None  # Deprecated: use suggest_simplification_after_chars
     )
+
+    num_previous_attempts: Optional[int] = None
+    num_inspirations: Optional[int] = None
+
+    def __post_init__(self):
+        for name in ("num_previous_attempts", "num_inspirations"):
+            count = getattr(self, name)
+            if count is not None and count < 0:
+                raise ValueError(f"prompt.{name} must be non-negative")
+
+
+@dataclass
+class LexicaseCase:
+    """One training-case metric considered by epsilon-lexicase parent selection.
+
+    ``direction`` is required: "min" for error-like metrics, "max" for
+    reward-like metrics. Only explicitly listed metrics are ever read.
+    """
+
+    metric: str
+    direction: str
+
+    def __post_init__(self):
+        if not isinstance(self.metric, str) or not self.metric.strip():
+            raise ValueError(
+                "database.lexicase_selection.cases[].metric must be a non-empty, "
+                "non-whitespace string"
+            )
+        if self.direction not in ("min", "max"):
+            raise ValueError(
+                "database.lexicase_selection.cases[].direction must be 'min' or 'max', "
+                f"got {self.direction!r} for metric {self.metric!r}"
+            )
+
+
+@dataclass
+class LexicaseSelectionConfig:
+    """Opt-in epsilon-lexicase parent selection (arXiv:1905.13266).
+
+    ``epsilon_mode``: "mad" recomputes epsilon per case as the median absolute
+    deviation of the surviving candidates' errors (the paper's dynamic
+    variant); "fixed" uses ``epsilon`` in raw metric units on every case.
+    ``seed`` seeds an isolated RNG; when null it falls back to
+    ``database.random_seed``.
+    """
+
+    cases: List[LexicaseCase] = field(default_factory=list)
+    epsilon_mode: str = "mad"
+    epsilon: float = 0.0
+    seed: Optional[int] = None
+
+    def __post_init__(self):
+        if not self.cases:
+            raise ValueError("database.lexicase_selection.cases must list at least one metric")
+        seen = set()
+        for case in self.cases:
+            if not isinstance(case, LexicaseCase):
+                raise ValueError("database.lexicase_selection.cases entries must be mappings")
+            if case.metric in seen:
+                raise ValueError(
+                    f"database.lexicase_selection.cases lists metric {case.metric!r} twice"
+                )
+            seen.add(case.metric)
+        if self.epsilon_mode not in ("fixed", "mad"):
+            raise ValueError(
+                f"database.lexicase_selection.epsilon_mode must be 'fixed' or 'mad', "
+                f"got {self.epsilon_mode!r}"
+            )
+        if isinstance(self.epsilon, bool) or not isinstance(self.epsilon, (int, float)):
+            raise ValueError(
+                "database.lexicase_selection.epsilon must be a finite non-negative number"
+            )
+        try:
+            epsilon_float = float(self.epsilon)
+        except OverflowError:
+            raise ValueError(
+                "database.lexicase_selection.epsilon must be a finite non-negative number "
+                "representable as a float"
+            ) from None
+        if not math.isfinite(epsilon_float) or epsilon_float < 0:
+            raise ValueError(
+                "database.lexicase_selection.epsilon must be a finite non-negative number"
+            )
+        if self.seed is not None and (
+            isinstance(self.seed, bool) or not isinstance(self.seed, int)
+        ):
+            raise ValueError("database.lexicase_selection.seed must be an integer or null")
 
 
 @dataclass
@@ -387,6 +489,11 @@ class DatabaseConfig:
     embedding_api_base: Optional[str] = None
     similarity_threshold: float = 0.99
 
+    # Opt-in epsilon-lexicase parent selection; null keeps the default sampler
+    # and its random sequence unchanged. Deliberately the LAST field so every
+    # existing positional DatabaseConfig(...) call keeps its original meaning.
+    lexicase_selection: Optional[LexicaseSelectionConfig] = None
+
     def validate_island_initial_programs(self) -> None:
         """Check island_initial_programs against num_islands and the island 0 rule"""
         if len(self.island_initial_programs) > self.num_islands:
@@ -426,6 +533,11 @@ class EvaluatorConfig:
     # LLM-based feedback
     use_llm_feedback: bool = False
     llm_feedback_weight: float = 0.1
+    # [low, high]: judge scores outside this range are discarded. None uses [0.0, 1.0]
+    # with the built-in evaluation template and no bounds with a custom one.
+    llm_score_bounds: Optional[List[float]] = None
+    # Remove comments and docstrings from Python candidates before judging them.
+    llm_feedback_strip_comments: bool = False
 
     # Artifact handling
     enable_artifacts: bool = True
@@ -435,6 +547,47 @@ class EvaluatorConfig:
     # (only applied when its signature accepts them; see openevolve.evaluator).
     # Settable via YAML ('evaluator.evaluator_args') or the --evaluator-args CLI flag.
     evaluator_args: Optional[Dict[str, Any]] = None
+
+    # Optional override for the ProcessParallelController's submission-to-result
+    # deadline (seconds, positive and finite). Replaces the derived watchdog
+    # estimate entirely, including its queue allowance and buffer (issue #676).
+    # Appended last so existing positional EvaluatorConfig(...) calls keep
+    # their meaning.
+    result_timeout: Optional[float] = None
+
+    def __post_init__(self):
+        if self.result_timeout is not None:
+            validate_result_timeout(self.result_timeout)
+
+        bounds = self.llm_score_bounds
+        if bounds is not None:
+            if (
+                not isinstance(bounds, (list, tuple))
+                or len(bounds) != 2
+                or any(isinstance(b, bool) or not isinstance(b, (int, float)) for b in bounds)
+                or any(math.isnan(b) for b in bounds)
+                or bounds[0] > bounds[1]
+            ):
+                raise ValueError(
+                    "evaluator.llm_score_bounds must be null or [low, high] with low <= high, "
+                    f"got {bounds!r}"
+                )
+            self.llm_score_bounds = [float(b) for b in bounds]
+
+
+def validate_result_timeout(value) -> float:
+    """Validate an evaluator.result_timeout override (issue #676).
+
+    Rejects booleans, non-numbers, and non-finite or non-positive values.
+    Used both at EvaluatorConfig construction and when the controller freezes
+    the run budget, since the config is mutable after construction.
+    """
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise ValueError("evaluator.result_timeout must be a positive finite number of seconds")
+    value = float(value)
+    if not math.isfinite(value) or value <= 0:
+        raise ValueError("evaluator.result_timeout must be a positive finite number of seconds")
+    return value
 
 
 @dataclass
@@ -494,12 +647,21 @@ class Config:
 
     # Parallel controller settings
     max_tasks_per_child: Optional[int] = None
+    max_total_tokens: Optional[int] = None
+
+    def __post_init__(self):
+        self.validate_token_budget()
+
+    def validate_token_budget(self) -> None:
+        limit = self.max_total_tokens
+        if limit is not None and (type(limit) is not int or limit <= 0):
+            raise ValueError("max_total_tokens must be a positive integer or null")
 
     @classmethod
     def from_yaml(cls, path: Union[str, Path]) -> "Config":
         """Load configuration from a YAML file"""
         config_path = Path(path).resolve()
-        with open(config_path, "r") as f:
+        with open(config_path, "r", encoding="utf-8") as f:
             config_dict = yaml.safe_load(f)
         config = cls.from_dict(config_dict)
 
@@ -529,13 +691,7 @@ class Config:
             except re.error as e:
                 raise ValueError(f"Invalid regex pattern in diff_pattern: {e}")
 
-        # Remove None values for temperature and top_p to avoid dacite type errors;
-        # alternatively, pass check_types=False to dacite.from_dict, but that can hide other issues
         if "llm" in config_dict:
-            if "temperature" in config_dict["llm"] and config_dict["llm"]["temperature"] is None:
-                del config_dict["llm"]["temperature"]
-            if "top_p" in config_dict["llm"] and config_dict["llm"]["top_p"] is None:
-                del config_dict["llm"]["top_p"]
             # 'model' is not a config field (models are 'llm.models' or
             # 'llm.primary_model'), and dacite silently drops unknown keys. Left
             # unchecked, such configs pass validation with an empty model ensemble
@@ -546,6 +702,34 @@ class Config:
                     "Invalid config key 'llm.model'. Use 'llm.primary_model' or the "
                     "'llm.models' array instead (see README configuration section)."
                 )
+
+            for key in ("models", "evaluator_models"):
+                for entry in config_dict["llm"].get(key) or []:
+                    if isinstance(entry, dict) and entry.get("temperature", 0) is None:
+                        entry["_omit_temperature"] = True
+
+        # dacite silently drops unknown keys; a typo inside the lexicase block
+        # would otherwise disable the intended behavior without any warning.
+        db_dict = config_dict.get("database")
+        if isinstance(db_dict, dict) and isinstance(db_dict.get("lexicase_selection"), dict):
+            lex_dict = db_dict["lexicase_selection"]
+            allowed = {f.name for f in fields(LexicaseSelectionConfig)}
+            unknown = set(lex_dict) - allowed
+            if unknown:
+                raise ValueError(
+                    "Unknown database.lexicase_selection keys: " + ", ".join(sorted(unknown))
+                )
+            case_allowed = {f.name for f in fields(LexicaseCase)}
+            cases = lex_dict.get("cases")
+            if isinstance(cases, list):
+                for entry in cases:
+                    if isinstance(entry, dict):
+                        unknown = set(entry) - case_allowed
+                        if unknown:
+                            raise ValueError(
+                                "Unknown database.lexicase_selection.cases keys: "
+                                + ", ".join(sorted(unknown))
+                            )
 
         config: Config = dacite.from_dict(
             data_class=cls,
@@ -568,7 +752,31 @@ class Config:
 
         config.validate_evolution_mode()
 
+        config.resolve_system_message()
+
         return config
+
+    def resolve_system_message(self) -> None:
+        """Make a system message set under llm reach the prompt.
+
+        The prompt sampler only reads prompt.system_message, so a message set as
+        llm.system_message used to be replaced by the default template without a warning.
+        Afterwards both fields hold the message in use, so a second call does nothing.
+        """
+        llm_message = self.llm.system_message
+        if llm_message is None or llm_message == LLMConfig.system_message:
+            return
+        if self.prompt.system_message == PromptConfig.system_message:
+            logger.warning(
+                "llm.system_message is not read by the prompt sampler; using it as "
+                "prompt.system_message. Set prompt.system_message instead."
+            )
+            self.prompt.system_message = llm_message
+        elif self.prompt.system_message != llm_message:
+            logger.warning(
+                "Both llm.system_message and prompt.system_message are set; ignoring llm.system_message."
+            )
+            self.llm.system_message = self.prompt.system_message
 
     def validate_evolution_mode(self) -> None:
         """Check that diff_based_evolution, full_rewrite_probability and
@@ -598,8 +806,15 @@ class Config:
 
 
 def load_config(config_path: Optional[Union[str, Path]] = None) -> Config:
-    """Load configuration from a YAML file or use defaults"""
-    if config_path and os.path.exists(config_path):
+    """Load configuration from a YAML file or use defaults
+
+    Raises:
+        FileNotFoundError: If config_path is given but does not exist
+    """
+    if config_path:
+        # A mistyped path must not silently run with the default configuration
+        if not os.path.exists(config_path):
+            raise FileNotFoundError(f"Configuration file '{config_path}' not found")
         config = Config.from_yaml(config_path)
     else:
         config = Config()

@@ -214,8 +214,6 @@ bool isCaseComparisonBinaryOp(slang::ast::BinaryOperator op);
 
 bool isRelationalBinaryOp(slang::ast::BinaryOperator op);
 
-bool isKnown2StateConstantExpr(const Expression& expr);
-
 std::optional<SNLTerm::Direction> toSNLDirection(ArgumentDirection direction);
 
 const char* getPortKindLabel(SymbolKind kind);
@@ -804,6 +802,7 @@ class SNLSVConstructorImpl {
       std::unordered_map<const slang::ast::Expression*, size_t> readPortBySelectorExpr {};
       std::unordered_map<int32_t, size_t> readPortByConstantSelectorIndex {};
       std::optional<slang::SourceRange> sourceRange {};
+      bool readOnly {false};
       bool hasInitialValue {false};
       std::optional<std::string> initialDigits {};
       bool lowered {false};
@@ -931,9 +930,6 @@ class SNLSVConstructorImpl {
       slang::ast::BinaryOperator op,
       const std::optional<slang::SourceRange>& maybeRange = std::nullopt);
 
-    bool shouldSuppressCaseComparison2StateWarning(
-      const slang::ast::CaseStatement& caseStmt) const;
-
     void throwIfUnsupportedElements() const;
 
     SNLRTLInfos* getOrCreateRTLInfos(SNLDesign* design) const;
@@ -1022,6 +1018,13 @@ class SNLSVConstructorImpl {
         NLName("systemverilog"), NLName("rtl")};
       if (declaration) rtlInfos->setSourceDeclaration(reference);
       else rtlInfos->addSourceOrigin(reference);
+      // A gate shared by several statements (a cached output) keeps the first.
+      if constexpr (std::is_base_of_v<SNLDesignObject, TObject>) {
+        if (!declaration && currentStatement_ && !rtlInfos->getSourceStatement() &&
+            dynamic_cast<SNLInstance*>(object)) {
+          rtlInfos->setSourceStatement(*currentStatement_);
+        }
+      }
 #ifdef NAJA_ENABLE_SV_CONSTRUCTOR_PERF_REPORT
       svPerfReport_.rtlInfoSetCalls += 5;
       noteSVPerfProgress();
@@ -1032,6 +1035,39 @@ class SNLSVConstructorImpl {
       NLObject* object,
       const std::optional<slang::SourceRange>& maybeRange,
       bool declaration = false) const;
+
+    // A statement of `kind` spanning maybeRange, if the range is known.
+    std::optional<SNLSourceStatement> makeSourceStatement(
+      const char* kind,
+      const std::optional<slang::SourceRange>& maybeRange) const {
+      const auto sourceInfo = getSourceInfo(maybeRange);
+      if (!sourceInfo) return std::nullopt;
+      if (sourceInfo->column > std::numeric_limits<std::uint32_t>::max() ||
+          sourceInfo->endColumn > std::numeric_limits<std::uint32_t>::max()) {
+        throw NLException("SystemVerilog source column exceeds the 32-bit coordinate limit");
+      }
+      const SNLSourceLoc location {
+        NLName(sourceInfo->file),
+        static_cast<std::uint32_t>(sourceInfo->line),
+        static_cast<std::uint32_t>(sourceInfo->endLine),
+        static_cast<std::uint32_t>(sourceInfo->column),
+        static_cast<std::uint32_t>(sourceInfo->endColumn)};
+      return SNLSourceStatement {NLName(kind), SNLSourceReference {location,
+        NLName("slang"), NLName("systemverilog"), NLName("rtl")}};
+    }
+
+    // Stamps statement on the instances annotated until it goes out of scope.
+    class StatementScope {
+      public:
+        StatementScope(std::optional<SNLSourceStatement>& slot,
+                       std::optional<SNLSourceStatement> statement):
+          slot_(slot) { slot_ = std::move(statement); }
+        ~StatementScope() { slot_.reset(); }
+        StatementScope(const StatementScope&) = delete;
+        StatementScope& operator=(const StatementScope&) = delete;
+      private:
+        std::optional<SNLSourceStatement>& slot_;
+    };
 
     const Expression* stripConnectionLValueArgConversions(
       const Expression& expr,
@@ -1049,6 +1085,7 @@ class SNLSVConstructorImpl {
     void forgetInlinedCallNet(SNLNet* net);
 
     void warnUndrivenInlinedCallNets(SNLDesign* design);
+    void removeUnusedInlinedCallMuxes(SNLDesign* design);
 
     std::string makeActiveFunctionLocalSuffix(); // LCOV_EXCL_LINE
 
@@ -1173,6 +1210,7 @@ class SNLSVConstructorImpl {
         int64_t value = 0;
         if (conditional.conditions.size() != 1 || !conditional.conditions[0].expr ||
             !evaluateConfigurationConstant(*conditional.conditions[0].expr, value)) {
+          if (discardPrintOnlyInitialConditional(conditional)) return true;
           failureReason = "initialization condition is not statically decidable";
           return false;
         }
@@ -1206,7 +1244,9 @@ class SNLSVConstructorImpl {
         if (skipInferredMemories && inferredMemoryByStateSymbol_.contains(image->symbol)) return true;
         return readMemory && readMemory(*image);
       }
-      if (isNonStructuralConfigurationAssertionAction(*current)) {
+      if (isNonStructuralConfigurationAssertionAction(*current) ||
+          (current->kind == slang::ast::StatementKind::ExpressionStatement &&
+           getAbsentPlusargCall(current->as<slang::ast::ExpressionStatement>().expr))) {
         size_t evaluatedIterations = 0;
         return analyzeConfigurationInitialStatement(*current, evaluatedIterations, failureReason);
       }
@@ -1427,7 +1467,8 @@ class SNLSVConstructorImpl {
 
     void collectInitialAssignmentRoots(
       const Statement& stmt,
-      std::unordered_set<const slang::ast::ValueSymbol*>& roots) const;
+      std::unordered_set<const slang::ast::ValueSymbol*>& roots,
+      std::unordered_set<const slang::ast::ValueSymbol*>* readMemoryRoots = nullptr) const;
 
     bool getForLoopInitializerExpression(
       const slang::ast::ForLoopStatement& loop,
@@ -1471,7 +1512,7 @@ class SNLSVConstructorImpl {
 
     void prepareInferredMemories(SNLDesign* design);
 
-    SNLBitNet* getIndependentMemoryAddressValidBit(
+    SNLBitNet* getMemoryAddressFitsBit(
       SNLDesign* design, const Expression& selector, size_t addressWidth);
 
     InferredMemoryReadPort* getOrCreateInferredMemoryReadPort(
@@ -2044,8 +2085,7 @@ class SNLSVConstructorImpl {
       const Expression& leftExpr,
       const Expression& rightExpr,
       const std::optional<slang::SourceRange>& sourceRange = std::nullopt,
-      bool wildcardRhs = false,
-      bool invert = false);
+      slang::ast::BinaryOperator op = slang::ast::BinaryOperator::Equality);
 
     bool createRelationalAssign(
       SNLDesign* design,
@@ -2558,12 +2598,20 @@ class SNLSVConstructorImpl {
       const Expression& expr,
       int64_t& value) const;
 
-    bool isNonStructuralConfigurationAssertionAction(const Statement& stmt) const;
+    const slang::ast::CallExpression* getAbsentPlusargCall(const Expression& expr) const;
+
+    bool isNonStructuralConfigurationAssertionAction(const Statement& stmt, bool printOnly = false);
+
+    bool discardPrintOnlyInitialConditional(const slang::ast::ConditionalStatement& conditional);
 
     bool analyzeConfigurationInitialStatement(
       const Statement& stmt,
       size_t& evaluatedIterations,
       std::string& failureReason);
+
+    bool evaluateInitialSelfCheck(
+      const slang::ast::ProceduralBlockSymbol& block,
+      const std::unordered_set<const ValueSymbol*>& targets);
 
     struct CombinationalSubtreeSummary {
       std::unordered_set<const slang::ast::ValueSymbol*> affectedSymbols {};
@@ -2611,6 +2659,28 @@ class SNLSVConstructorImpl {
 
     const slang::ast::TimedStatement* findTimedStatement(const Statement& stmt);
 
+    const slang::ast::TimedStatement* lowerGuardedTiming(const slang::ast::TimedStatement& timed);
+
+    struct GuardedTiming {
+      slang::ast::UnbasedUnsizedIntegerLiteral foldedCondition;
+      slang::ast::ConditionalStatement::Condition condition;
+      slang::ast::SignalEventControl event;
+      slang::ast::ConditionalStatement body;
+      slang::ast::TimedStatement timed;
+
+      GuardedTiming(const slang::ast::TimedStatement& original,
+                    const slang::ast::SignalEventControl& source,
+                    const slang::ast::Type& bitType,
+                    std::optional<bool> constantTruth)
+        : foldedCondition(bitType, slang::logic_t(constantTruth.value_or(false)),
+                          source.iffCondition->sourceRange),
+          condition{constantTruth.has_value() ? &foldedCondition : source.iffCondition},
+          event(source.edge, source.expr, nullptr, source.sourceRange),
+          body(std::span(&condition, 1), slang::ast::UniquePriorityCheck::None,
+               original.stmt, nullptr, original.stmt.sourceRange),
+          timed(event, body, original.sourceRange) {}
+    };
+
     bool extractAssignment(const Statement& stmt, const Expression*& lhs, AssignAction& action) const;
 
     static constexpr size_t DefaultUninferredMemoryWarningBitThreshold = 4096;
@@ -2622,6 +2692,13 @@ class SNLSVConstructorImpl {
       size_t& bitCount) const;
 
     bool isLoweredInferredMemorySymbol(const slang::ast::ValueSymbol& symbol) const;
+
+    // True when a memory candidate that falls back to generic sequential
+    // lowering is too small to report: the fallback is faithful, so only its
+    // size cost is worth a warning, under the same bit threshold as
+    // large_uninferred_memory. Unknown shapes are never considered small.
+    bool isBelowUninferredMemoryWarningThreshold(
+      const slang::ast::ValueSymbol& symbol) const;
 
     void warnLargeUninferredMemorySymbol(
       const slang::ast::ValueSymbol& symbol,
@@ -2698,6 +2775,18 @@ class SNLSVConstructorImpl {
       bool& shouldExecuteBody,
       std::string& failureReason) const;
 
+    static constexpr int64_t kMaxForLoopUnrollIterations = 4096;
+
+    std::optional<int64_t> getRuntimeForLoopCeiling(
+      const slang::ast::ForLoopStatement& loop, bool inputFormalsOnly) const;
+
+    bool statementWritesLoopIndex(const Statement& loopBody, const ValueSymbol& index) const;
+
+    bool unrollMultiVariableForLoop(
+      const slang::ast::ForLoopStatement& loop,
+      const std::function<bool()>& bodyCallback,
+      std::string& failureReason) const;
+
     bool evaluateForLoopStepRHS(
       const Expression& rhsExpr,
       const Symbol& loopSymbol,
@@ -2723,14 +2812,22 @@ class SNLSVConstructorImpl {
       const Statement& stmt,
       const std::function<bool()>& bodyCallback,
       std::string& failureReason,
-      const std::function<void(const Symbol&, int64_t)>& normalExitCallback = {}) const;
+      const std::function<void(const Symbol&, int64_t)>& normalExitCallback = {},
+      const std::function<bool(const Expression&)>& guardedBodyCallback = {}) const;
+
+    struct ForLoopRange {
+      int64_t initial;
+      int64_t exclusiveUpperBound;
+    };
 
     bool unrollForLoopStatement(
       const slang::ast::ForLoopStatement& forStmt,
       const std::function<bool()>& bodyCallback,
       std::string& failureReason,
       const std::function<void(const Symbol&, int64_t)>& normalExitCallback = {},
-      const Expression* staticStop = nullptr) const;
+      const Expression* staticStop = nullptr,
+      std::optional<ForLoopRange> runtimeRange = std::nullopt,
+      const std::function<bool(const Expression&)>& guardedBodyCallback = {}) const;
 
     void updateProceduralReplayLoopSymbolFinalValue(
       SNLDesign* design,
@@ -2841,6 +2938,9 @@ class SNLSVConstructorImpl {
     bool hasDynamicLHSSelection(const Expression& expr) const;
 
     bool extractAlwaysFFChain(const Statement& stmt, AlwaysFFChain& chain) const;
+    bool lowerAsyncSetResetDFF(
+      SNLDesign* design, const TimingControl& timing, const Statement& stmt,
+      const std::optional<slang::SourceRange>& sourceRange, const Symbol& block);
 
     // Lower independent guarded writes, including statically unrolled array writes.
     // Keep data and write enables separate so untouched bits retain their value
@@ -2851,7 +2951,8 @@ class SNLSVConstructorImpl {
       const std::optional<slang::SourceRange>& sourceRange,
       std::string& failureReason,
       const std::unordered_set<SNLBitNet*>* retainedBits = nullptr,
-      const std::unordered_set<const slang::ast::ValueSymbol*>* ignoredSymbols = nullptr);
+      const std::unordered_set<const slang::ast::ValueSymbol*>* ignoredSymbols = nullptr,
+      const std::unordered_set<const slang::ast::ValueSymbol*>* temporarySymbols = nullptr);
 
     bool extractAlwaysLatchPattern(
       const Statement& stmt,
@@ -2998,7 +3099,8 @@ class SNLSVConstructorImpl {
       std::string* failureReason = nullptr,
       bool trackAlwaysCombDynamicLHS = false,
       bool trackSequentialFallbackLHS = false,
-      const std::unordered_set<const slang::ast::ValueSymbol*>* ignoredSymbols = nullptr) const;
+      const std::unordered_set<const slang::ast::ValueSymbol*>* ignoredSymbols = nullptr,
+      bool checkRuntimeLoopBounds = false) const;
 
     bool resolveFixedUnpackedArraySelectionBits(
       SNLDesign* design,
@@ -3232,6 +3334,9 @@ class SNLSVConstructorImpl {
       bool& handled,
       const std::unordered_set<const slang::ast::ValueSymbol*>* replaySymbols = nullptr);
 
+    bool useLastCombinationalCaseItemAsFallback(
+      const slang::ast::CaseStatement& caseStmt);
+
     bool applyCombinationalStatementForLhs(
       SNLDesign* design,
       const Statement& stmt,
@@ -3250,7 +3355,8 @@ class SNLSVConstructorImpl {
 
     std::vector<SNLBitNet*> makeCombinationalInitialBits(
       SNLDesign* design,
-      const std::vector<SNLBitNet*>& lhsBits);
+      const std::vector<SNLBitNet*>& lhsBits,
+      const std::vector<bool>& assignedBitMask);
 
     bool hasDynamicSelectionInLHS(const Expression& expr) const;
 
@@ -3266,7 +3372,8 @@ class SNLSVConstructorImpl {
       const Expression& lhsExpr,
       const std::vector<SNLBitNet*>& lhsBits,
       const std::unordered_set<const slang::ast::ValueSymbol*>* ignoredSymbols,
-      bool requireDefiniteAssignment = false);
+      bool requireDefiniteAssignment = false,
+      bool checkRuntimeLoopBounds = false);
 
     bool checkCombinationalBlockCycles(
       SNLDesign* design,
@@ -3276,6 +3383,16 @@ class SNLSVConstructorImpl {
     bool isPureProceduralValue(const Expression& expression);
 
     const std::unordered_set<const slang::ast::ValueSymbol*>& getReadValueSymbols();
+
+    bool isProceduralTemporary(
+      const Statement& stmt,
+      const slang::ast::ValueSymbol& symbol);
+
+    bool readsOnlyWrittenProceduralBits(
+      const Statement& stmt,
+      const Expression& target,
+      const slang::ast::ValueSymbol& symbol,
+      size_t width);
 
     bool lowerCombinationalProceduralBlock(
       SNLDesign* design,
@@ -3493,6 +3610,8 @@ class SNLSVConstructorImpl {
       const Expression& conditionExpr,
       const Expression& controlExpr) const;
 
+    SNLBitNet* resolveEdgeEventNet(SNLDesign* design, const Expression& expr);
+
     const Expression* getTopLevelSequentialCondition(const Statement* stmt) const;
 
     const Expression* getClockExpression(
@@ -3671,8 +3790,18 @@ class SNLSVConstructorImpl {
     struct FormalSourceVisitor {
       std::function<void(const Expression&)> reference;
       std::function<void(const Symbol&)> declaration;
-      std::function<void(const std::string&)> unsupported;
+      std::function<void(const slang::ast::CallExpression&)> call;
+      std::function<void(const Expression&)> write;
+      std::function<void(const slang::ast::ClockingBlockSymbol&)> clocking;
+      std::unordered_set<const slang::ast::ClockingBlockSymbol*> clockingBlocks;
       std::unordered_set<const slang::ast::AssertionInstanceExpression*> expanded;
+
+      void visitClocking(const slang::ast::ClockingBlockSymbol& clocking) {
+        if (!clockingBlocks.insert(&clocking).second) return;
+        declaration(clocking);
+        visit(clocking.getEvent());
+      }
+
       template<typename T> void visit(const T& node) {
         if constexpr (std::is_same_v<T, Expression> || std::is_same_v<T, Statement> ||
             std::is_same_v<T, TimingControl> || std::is_same_v<T, slang::ast::AssertionExpr>) {
@@ -3693,9 +3822,31 @@ class SNLSVConstructorImpl {
             }
           }
           if constexpr (std::is_same_v<T, slang::ast::CallExpression>) {
-            if (!node.isSystemCall()) {
-              unsupported("non-system calls require subroutine-context capture");
+            if (node.isSystemCall()) {
+              call(node);
+              node.visitExprs(*this);
               return;
+            }
+            node.visitExprs(*this);
+            call(node);
+            return;
+          }
+          if constexpr (std::is_same_v<T, slang::ast::ArbitrarySymbolExpression>) {
+            if (node.symbol->kind == SymbolKind::ClockingBlock) {
+              clocking(node.symbol->template as<slang::ast::ClockingBlockSymbol>());
+            }
+          }
+          if constexpr (std::is_same_v<T, slang::ast::VariableDeclStatement>) {
+            if (const auto* init = node.symbol.getInitializer()) visit(*init);
+          }
+          if constexpr (std::is_same_v<T, slang::ast::AssignmentExpression>) {
+            write(node.left());
+          }
+          if constexpr (std::is_same_v<T, slang::ast::UnaryExpression>) {
+            using Op = slang::ast::UnaryOperator;
+            if (node.op == Op::Preincrement || node.op == Op::Postincrement ||
+                node.op == Op::Predecrement || node.op == Op::Postdecrement) {
+              write(node.operand());
             }
           }
           if constexpr (requires { node.visitExprs(*this); }) node.visitExprs(*this);
@@ -3751,8 +3902,11 @@ class SNLSVConstructorImpl {
       inferredMemorySequentialBlocks_ {};
     std::unordered_set<const slang::ast::ValueSymbol*> warnedUninferredMemorySymbols_ {};
     std::unordered_set<const slang::ast::ProceduralBlockSymbol*> handledInitialBlocks_ {};
+    std::unordered_map<const slang::ast::TimedStatement*, GuardedTiming> guardedTimings_ {};
     std::unordered_map<const slang::ast::CallExpression*, ReadMemoryImage> readMemoryImages_ {};
     std::optional<std::unordered_set<const slang::ast::ValueSymbol*>> readValueSymbols_ {};
+    std::optional<std::unordered_map<const slang::ast::ValueSymbol*, const Statement*>>
+      proceduralReferenceOwners_ {};
     std::unordered_map<SNLBitNet*, DFFInitBit> dffInitDigitByOutputBit_ {};
     std::unordered_set<const slang::ast::NetSymbol*> loweredNetInitializers_ {};
     std::unordered_set<const slang::ast::VariableSymbol*> loweredVariableInitializers_ {};
@@ -3776,6 +3930,7 @@ class SNLSVConstructorImpl {
     std::vector<std::string> activeFunctionLocalSuffixes_ {};
     size_t activeFunctionCallSerial_ {0};
     std::unordered_map<SNLDesign*, std::unordered_map<SNLNet*, const Symbol*>> inlinedCallNets_ {};
+    std::unordered_map<SNLDesign*, std::vector<NLID::DesignObjectID>> inlinedCallMuxes_ {};
     std::unordered_map<
       const slang::ast::ValueSymbol*,
       std::unordered_map<SNLDesign*, SNLNet*>>
@@ -3789,6 +3944,9 @@ class SNLSVConstructorImpl {
                        BitVectorExpressionCacheKeyHash> bitVectorExpressionCache_ {};
     std::unordered_map<GateOutputCacheKey, SNLNet*, GateOutputCacheKeyHash>
       gateOutputCache_ {};
+    // The statement being lowered (a continuous assignment), stamped on every
+    // instance given an origin meanwhile (annotateSourceInfo()).
+    std::optional<SNLSourceStatement> currentStatement_ {};
     std::unordered_map<SNLBitNet*, EqualitySelectorInfo> equalitySelectorsByNet_ {};
     std::vector<SNLInstance*> anonymousAssignAliasCandidates_ {};
     std::unique_ptr<SNLHDLPrimitives> primitives_;

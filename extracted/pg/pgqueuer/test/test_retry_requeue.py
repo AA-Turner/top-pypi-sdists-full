@@ -10,7 +10,7 @@ from typing import Any
 import anyio
 import pytest
 
-from pgqueuer.adapters.inmemory import InMemoryQueries
+from pgqueuer.adapters.inmemory import InMemoryDriver, InMemoryQueries
 from pgqueuer.core.applications import PgQueuer
 from pgqueuer.core.executors import (
     DatabaseRetryEntrypointExecutor,
@@ -44,6 +44,40 @@ def test_retry_requested_default_delay() -> None:
 def test_retry_requested_is_retry_exception() -> None:
     exc = RetryRequested()
     assert isinstance(exc, RetryException)
+
+
+# ---------------------------------------------------------------------------
+# Values that no retry write accepts
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("delay", [timedelta.max, timedelta.min])
+async def test_extreme_retry_delay_can_be_written(
+    apgdriver: AsyncpgDriver,
+    delay: timedelta,
+) -> None:
+    """The worker repeats a failed retry write, so an unwritable delay never ends."""
+    for queries in (InMemoryQueries(driver=InMemoryDriver()), Queries(apgdriver)):
+        (job_id,) = await queries.enqueue("ep", None)
+        (job,) = await queries.dequeue(
+            1,
+            {QueueEntrypoint("ep"): EntrypointExecutionParameter(0)},
+            QueueManagerId(uuid.uuid4()),
+            None,
+            timedelta(seconds=30),
+        )
+
+        await queries.retry_job(job, RetryRequested(delay=delay).delay, None)
+
+        row = await queries.queue_job_by_id(job_id)
+        assert row is not None
+        assert (row.status, row.attempts) == ("queued", 1)
+
+
+def test_retry_reason_is_text() -> None:
+    """An exception given as the reason must not make the log record unwritable."""
+    reason: Any = ValueError("rate limited")
+    assert RetryRequested(reason=reason).reason == "rate limited"
 
 
 # ---------------------------------------------------------------------------
@@ -730,3 +764,29 @@ async def test_retry_with_delay_defers_dequeue_postgres(apgdriver: AsyncpgDriver
 
     assert await q.dequeue(10, ep_params, qm_id, None, timedelta(seconds=30)) == []
     assert [(s.status, s.count) for s in await q.queue_size()] == [("queued", 1)]
+
+
+async def test_database_retry_executor_retries_an_exception_that_cannot_print(
+    queries: InMemoryQueries,
+) -> None:
+    class UnprintableError(Exception):
+        def __str__(self) -> str:
+            raise AttributeError("no such field")
+
+    pgq = PgQueuer(queries.driver, queries=queries)
+    attempts: list[int] = []
+
+    def executor(params: EntrypointExecutorParameters) -> DatabaseRetryEntrypointExecutor:
+        return DatabaseRetryEntrypointExecutor(params, initial_delay=timedelta(0))
+
+    @pgq.entrypoint("ep", executor_factory=executor)
+    async def handler(job: Job) -> None:
+        attempts.append(job.attempts)
+        if not job.attempts:
+            raise UnprintableError
+
+    await queries.enqueue("ep", None)
+    async with asyncio.timeout(5):
+        await pgq.qm.run(mode=QueueExecutionMode.drain)
+
+    assert attempts == [0, 1]

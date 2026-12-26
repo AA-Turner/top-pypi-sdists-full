@@ -56,7 +56,7 @@ dp_msg_num_samples (dp_msg_t *msg)
 dp_sample_type_t
 dp_msg_sample_type (dp_msg_t *msg)
 {
-  return msg ? msg->format : CF64;
+  return msg ? msg->format : DP_CF64;
 }
 
 dp_frame_kind_t
@@ -157,15 +157,15 @@ dp_sample_type_str (dp_sample_type_t type)
 {
   switch (type)
     {
-    case CI8:
+    case DP_CI8:
       return "CI8";
-    case CI16:
+    case DP_CI16:
       return "CI16";
-    case CI32:
+    case DP_CI32:
       return "CI32";
-    case CF32:
+    case DP_CF32:
       return "CF32";
-    case CF64:
+    case DP_CF64:
       return "CF64";
     default:
       return "UNKNOWN";
@@ -187,7 +187,7 @@ dp_mean_power (dp_sample_type_t format, const void *data, size_t n)
 
   switch (format)
     {
-    case CF64:
+    case DP_CF64:
       {
         const double _Complex *x = (const double _Complex *)data;
         for (size_t i = 0; i < n; i++)
@@ -197,7 +197,7 @@ dp_mean_power (dp_sample_type_t format, const void *data, size_t n)
           }
         break;
       }
-    case CF32:
+    case DP_CF32:
       {
         const float _Complex *x = (const float _Complex *)data;
         for (size_t i = 0; i < n; i++)
@@ -207,7 +207,7 @@ dp_mean_power (dp_sample_type_t format, const void *data, size_t n)
           }
         break;
       }
-    case CI32:
+    case DP_CI32:
       {
         const int32_t *x = (const int32_t *)data;
         for (size_t i = 0; i < n; i++)
@@ -218,7 +218,7 @@ dp_mean_power (dp_sample_type_t format, const void *data, size_t n)
           }
         break;
       }
-    case CI16:
+    case DP_CI16:
       {
         const int16_t *x = (const int16_t *)data;
         for (size_t i = 0; i < n; i++)
@@ -229,7 +229,7 @@ dp_mean_power (dp_sample_type_t format, const void *data, size_t n)
           }
         break;
       }
-    case CI8:
+    case DP_CI8:
       {
         const int8_t *x = (const int8_t *)data;
         for (size_t i = 0; i < n; i++)
@@ -566,9 +566,37 @@ dp_sub_reasm_stats (const dp_sub_t *ctx, dp_reasm_stats_t *out)
 }
 
 int
+dp_ctx_retain (dp_pub_t *ctx)
+{
+  return ctx ? dp__nats_ctx_retain (ctx) : DP_ERR_INVALID;
+}
+
+void
+dp_ctx_release (dp_pub_t *ctx)
+{
+  if (ctx)
+    dp__nats_ctx_release (ctx);
+}
+
+/* Every call that uses the transport runs as
+ *
+ *   int rc = dp_ctx_retain (ctx);      refuses NULL and a closed context
+ *   if (rc != DP_OK) return rc;
+ *   rc = <the call>;
+ *   dp_ctx_release (ctx);
+ *
+ * so a destroy on another thread cannot free the context under it (#2063):
+ * the free is the last holder's, and that may be the call. */
+
+int
 dp_ctx_delete_stream (dp_pub_t *ctx)
 {
-  return ctx ? dp__nats_delete_stream (ctx) : DP_ERR_INVALID;
+  int rc = dp_ctx_retain (ctx);
+  if (rc != DP_OK)
+    return rc;
+  rc = dp__nats_delete_stream (ctx);
+  dp_ctx_release (ctx);
+  return rc;
 }
 
 const char *
@@ -625,17 +653,23 @@ ctx_create (dp_role_t role, const char *endpoint, dp_frame_kind_t kind,
 static void
 ctx_destroy (struct dp_ctx *ctx)
 {
-  if (!ctx)
-    return;
-  dp__nats_ctx_destroy (ctx);
-  free (ctx);
+  if (ctx)
+    dp__nats_ctx_destroy (ctx);
 }
 
 static int
 send_signal (struct dp_ctx *ctx, const void *samples, size_t num_samples,
              double sample_rate, double center_freq, dp_sample_type_t type)
 {
-  if (!ctx || !samples || num_samples == 0)
+  if (!ctx)
+    return DP_ERR_INVALID;
+
+  /* The override is this send's, sent or refused: taken before the first
+     return that could leave it for the next send. */
+  const int stamped           = ctx->timestamp_override_set;
+  ctx->timestamp_override_set = 0;
+
+  if (!samples || num_samples == 0)
     return DP_ERR_INVALID;
 
   size_t elem = dp_element_size (ctx->kind, type);
@@ -650,24 +684,28 @@ send_signal (struct dp_ctx *ctx, const void *samples, size_t num_samples,
     return DP_ERR_TOO_LARGE;
   size_t data_size = num_samples * elem;
 
+  int rc = dp_ctx_retain (ctx);
+  if (rc != DP_OK)
+    return rc;
+
   dp_header_t header = { 0 };
   header.magic       = DP_STREAM_MAGIC;
   memcpy (header.data_rep, dp_host_rep (), 4);
-  header.format               = (uint16_t)(ctx->kind == DP_KIND_IQ ? type : 0);
-  header.kind                 = (uint16_t)ctx->kind;
-  header.version              = DP_WIRE_VERSION;
-  header.flags                = 0;
-  header.payload_bytes        = (uint32_t)data_size;
-  header.sequence             = ctx->sequence++;
-  header.timestamp_ns         = ctx->timestamp_override_set
-                                    ? ctx->timestamp_override_ns
-                                    : dp_get_timestamp_ns ();
-  ctx->timestamp_override_set = 0; /* one-shot, whether used or not */
-  header.sample_rate          = sample_rate;
-  header.center_freq          = center_freq;
-  header.num_samples          = num_samples;
+  header.format        = (uint16_t)(ctx->kind == DP_KIND_IQ ? type : 0);
+  header.kind          = (uint16_t)ctx->kind;
+  header.version       = DP_WIRE_VERSION;
+  header.flags         = 0;
+  header.payload_bytes = (uint32_t)data_size;
+  header.sequence      = ctx->sequence++;
+  header.timestamp_ns
+      = stamped ? ctx->timestamp_override_ns : dp_get_timestamp_ns ();
+  header.sample_rate = sample_rate;
+  header.center_freq = center_freq;
+  header.num_samples = num_samples;
 
-  return dp__nats_send_signal (ctx, &header, samples, data_size);
+  rc = dp__nats_send_signal (ctx, &header, samples, data_size);
+  dp_ctx_release (ctx);
+  return rc;
 }
 
 void
@@ -684,7 +722,12 @@ recv_signal (struct dp_ctx *ctx, dp_msg_t **out_msg, dp_header_t *out_hdr)
 {
   if (!ctx || !out_msg)
     return DP_ERR_INVALID;
-  return dp__nats_recv_signal (ctx, out_msg, out_hdr);
+  int rc = dp_ctx_retain (ctx);
+  if (rc != DP_OK)
+    return rc;
+  rc = dp__nats_recv_signal (ctx, out_msg, out_hdr);
+  dp_ctx_release (ctx);
+  return rc;
 }
 
 static int
@@ -692,7 +735,12 @@ recv_raw (struct dp_ctx *ctx, dp_msg_t **out_msg, size_t *out_size)
 {
   if (!ctx || !out_msg || !out_size)
     return DP_ERR_INVALID;
-  return dp__nats_recv_raw (ctx, out_msg, out_size);
+  int rc = dp_ctx_retain (ctx);
+  if (rc != DP_OK)
+    return rc;
+  rc = dp__nats_recv_raw (ctx, out_msg, out_size);
+  dp_ctx_release (ctx);
+  return rc;
 }
 
 static int
@@ -700,7 +748,12 @@ send_raw (struct dp_ctx *ctx, const void *data, size_t size)
 {
   if (!ctx || !data || size == 0)
     return DP_ERR_INVALID;
-  return dp__nats_send_raw (ctx, data, size);
+  int rc = dp_ctx_retain (ctx);
+  if (rc != DP_OK)
+    return rc;
+  rc = dp__nats_send_raw (ctx, data, size);
+  dp_ctx_release (ctx);
+  return rc;
 }
 
 static void
@@ -726,7 +779,7 @@ dp_pub_send_ci32 (dp_pub_t *ctx, const int32_t *samples, size_t num_samples,
                   double sample_rate, double center_freq)
 {
   return send_signal (ctx, samples, num_samples, sample_rate, center_freq,
-                      CI32);
+                      DP_CI32);
 }
 
 int
@@ -734,7 +787,7 @@ dp_pub_send_cf64 (dp_pub_t *ctx, const double _Complex *samples,
                   size_t num_samples, double sample_rate, double center_freq)
 {
   return send_signal (ctx, samples, num_samples, sample_rate, center_freq,
-                      CF64);
+                      DP_CF64);
 }
 
 int
@@ -742,7 +795,7 @@ dp_pub_send_ci8 (dp_pub_t *ctx, const int8_t *samples, size_t num_samples,
                  double sample_rate, double center_freq)
 {
   return send_signal (ctx, samples, num_samples, sample_rate, center_freq,
-                      CI8);
+                      DP_CI8);
 }
 
 int
@@ -750,7 +803,7 @@ dp_pub_send_ci16 (dp_pub_t *ctx, const int16_t *samples, size_t num_samples,
                   double sample_rate, double center_freq)
 {
   return send_signal (ctx, samples, num_samples, sample_rate, center_freq,
-                      CI16);
+                      DP_CI16);
 }
 
 int
@@ -758,7 +811,7 @@ dp_pub_send_cf32 (dp_pub_t *ctx, const float _Complex *samples,
                   size_t num_samples, double sample_rate, double center_freq)
 {
   return send_signal (ctx, samples, num_samples, sample_rate, center_freq,
-                      CF32);
+                      DP_CF32);
 }
 
 int
@@ -772,8 +825,9 @@ dp_pub_send_tlm16 (dp_pub_t *ctx, const void *records, size_t num_records,
 int
 dp_pub_send_eos (dp_pub_t *ctx)
 {
-  if (!ctx)
-    return DP_ERR_INVALID;
+  int rc = dp_ctx_retain (ctx);
+  if (rc != DP_OK)
+    return rc;
 
   /* A statement, not data: no payload, no format, no samples. It does NOT
      go through send_signal, which rejects a zero-length send -- correctly,
@@ -795,7 +849,9 @@ dp_pub_send_eos (dp_pub_t *ctx)
   header.center_freq          = 0.0;
   header.num_samples          = 0;
 
-  return dp__nats_send_signal (ctx, &header, NULL, 0);
+  rc = dp__nats_send_signal (ctx, &header, NULL, 0);
+  dp_ctx_release (ctx);
+  return rc;
 }
 
 dp_pub_t *
@@ -807,17 +863,23 @@ dp_pub_create_tlm (const char *endpoint)
 int
 dp_stream_drain (dp_pub_t *ctx, int timeout_ms)
 {
-  if (!ctx)
-    return DP_ERR_INVALID;
-  return dp__nats_drain (ctx, timeout_ms);
+  int rc = dp_ctx_retain (ctx);
+  if (rc != DP_OK)
+    return rc;
+  rc = dp__nats_drain (ctx, timeout_ms);
+  dp_ctx_release (ctx);
+  return rc;
 }
 
 int
 dp_pub_flush (dp_pub_t *ctx, int timeout_ms)
 {
-  if (!ctx)
-    return DP_ERR_INVALID;
-  return dp__nats_flush (ctx, timeout_ms);
+  int rc = dp_ctx_retain (ctx);
+  if (rc != DP_OK)
+    return rc;
+  rc = dp__nats_flush (ctx, timeout_ms);
+  dp_ctx_release (ctx);
+  return rc;
 }
 
 void
@@ -829,7 +891,7 @@ dp_pub_destroy (dp_pub_t *ctx)
 dp_sub_t *
 dp_sub_create (const char *endpoint)
 {
-  return ctx_create (DP_ROLE_SUB, endpoint, DP_KIND_IQ, CF64);
+  return ctx_create (DP_ROLE_SUB, endpoint, DP_KIND_IQ, DP_CF64);
 }
 
 int
@@ -865,7 +927,7 @@ dp_push_send_ci32 (dp_push_t *ctx, const int32_t *samples, size_t num_samples,
                    double sample_rate, double center_freq)
 {
   return send_signal (ctx, samples, num_samples, sample_rate, center_freq,
-                      CI32);
+                      DP_CI32);
 }
 
 int
@@ -873,7 +935,7 @@ dp_push_send_cf64 (dp_push_t *ctx, const double _Complex *samples,
                    size_t num_samples, double sample_rate, double center_freq)
 {
   return send_signal (ctx, samples, num_samples, sample_rate, center_freq,
-                      CF64);
+                      DP_CF64);
 }
 
 int
@@ -881,7 +943,7 @@ dp_push_send_ci8 (dp_push_t *ctx, const int8_t *samples, size_t num_samples,
                   double sample_rate, double center_freq)
 {
   return send_signal (ctx, samples, num_samples, sample_rate, center_freq,
-                      CI8);
+                      DP_CI8);
 }
 
 int
@@ -889,7 +951,7 @@ dp_push_send_ci16 (dp_push_t *ctx, const int16_t *samples, size_t num_samples,
                    double sample_rate, double center_freq)
 {
   return send_signal (ctx, samples, num_samples, sample_rate, center_freq,
-                      CI16);
+                      DP_CI16);
 }
 
 int
@@ -897,13 +959,13 @@ dp_push_send_cf32 (dp_push_t *ctx, const float _Complex *samples,
                    size_t num_samples, double sample_rate, double center_freq)
 {
   return send_signal (ctx, samples, num_samples, sample_rate, center_freq,
-                      CF32);
+                      DP_CF32);
 }
 
 dp_pull_t *
 dp_pull_create (const char *endpoint)
 {
-  return ctx_create (DP_ROLE_PULL, endpoint, DP_KIND_IQ, CF64);
+  return ctx_create (DP_ROLE_PULL, endpoint, DP_KIND_IQ, DP_CF64);
 }
 
 int
@@ -937,13 +999,13 @@ dp_pull_destroy (dp_pull_t *ctx)
 dp_req_t *
 dp_req_create (const char *endpoint)
 {
-  return ctx_create (DP_ROLE_REQ, endpoint, DP_KIND_IQ, CF64);
+  return ctx_create (DP_ROLE_REQ, endpoint, DP_KIND_IQ, DP_CF64);
 }
 
 dp_rep_t *
 dp_rep_create (const char *endpoint)
 {
-  return ctx_create (DP_ROLE_REP, endpoint, DP_KIND_IQ, CF64);
+  return ctx_create (DP_ROLE_REP, endpoint, DP_KIND_IQ, DP_CF64);
 }
 
 /* -- Raw-bytes send/recv ------------------------------------------------ */
@@ -979,7 +1041,7 @@ dp_req_send_ci32 (dp_req_t *ctx, const int32_t *samples, size_t num_samples,
                   double sample_rate, double center_freq)
 {
   return send_signal (ctx, samples, num_samples, sample_rate, center_freq,
-                      CI32);
+                      DP_CI32);
 }
 
 int
@@ -987,7 +1049,7 @@ dp_req_send_cf64 (dp_req_t *ctx, const double _Complex *samples,
                   size_t num_samples, double sample_rate, double center_freq)
 {
   return send_signal (ctx, samples, num_samples, sample_rate, center_freq,
-                      CF64);
+                      DP_CF64);
 }
 
 int
@@ -995,7 +1057,7 @@ dp_req_send_ci8 (dp_req_t *ctx, const int8_t *samples, size_t num_samples,
                  double sample_rate, double center_freq)
 {
   return send_signal (ctx, samples, num_samples, sample_rate, center_freq,
-                      CI8);
+                      DP_CI8);
 }
 
 int
@@ -1003,7 +1065,7 @@ dp_req_send_ci16 (dp_req_t *ctx, const int16_t *samples, size_t num_samples,
                   double sample_rate, double center_freq)
 {
   return send_signal (ctx, samples, num_samples, sample_rate, center_freq,
-                      CI16);
+                      DP_CI16);
 }
 
 int
@@ -1011,7 +1073,7 @@ dp_req_send_cf32 (dp_req_t *ctx, const float _Complex *samples,
                   size_t num_samples, double sample_rate, double center_freq)
 {
   return send_signal (ctx, samples, num_samples, sample_rate, center_freq,
-                      CF32);
+                      DP_CF32);
 }
 
 int
@@ -1019,7 +1081,7 @@ dp_rep_send_ci32 (dp_rep_t *ctx, const int32_t *samples, size_t num_samples,
                   double sample_rate, double center_freq)
 {
   return send_signal (ctx, samples, num_samples, sample_rate, center_freq,
-                      CI32);
+                      DP_CI32);
 }
 
 int
@@ -1027,7 +1089,7 @@ dp_rep_send_cf64 (dp_rep_t *ctx, const double _Complex *samples,
                   size_t num_samples, double sample_rate, double center_freq)
 {
   return send_signal (ctx, samples, num_samples, sample_rate, center_freq,
-                      CF64);
+                      DP_CF64);
 }
 
 int
@@ -1035,7 +1097,7 @@ dp_rep_send_ci8 (dp_rep_t *ctx, const int8_t *samples, size_t num_samples,
                  double sample_rate, double center_freq)
 {
   return send_signal (ctx, samples, num_samples, sample_rate, center_freq,
-                      CI8);
+                      DP_CI8);
 }
 
 int
@@ -1043,7 +1105,7 @@ dp_rep_send_ci16 (dp_rep_t *ctx, const int16_t *samples, size_t num_samples,
                   double sample_rate, double center_freq)
 {
   return send_signal (ctx, samples, num_samples, sample_rate, center_freq,
-                      CI16);
+                      DP_CI16);
 }
 
 int
@@ -1051,7 +1113,7 @@ dp_rep_send_cf32 (dp_rep_t *ctx, const float _Complex *samples,
                   size_t num_samples, double sample_rate, double center_freq)
 {
   return send_signal (ctx, samples, num_samples, sample_rate, center_freq,
-                      CF32);
+                      DP_CF32);
 }
 
 int

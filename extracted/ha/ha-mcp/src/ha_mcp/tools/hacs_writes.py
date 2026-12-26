@@ -33,9 +33,11 @@ _RETRY_IS_SAFE = ["GitHub may be slow; this is safe to retry"]
 def _outcome_unknown(what: str, repository_id: str) -> list[str]:
     """A timed-out install or uninstall still finishes in Core."""
     return [
-        f"The {what} may still have completed in the Marketplace — read it back "
-        f"with ha_get_hacs_info(action='info', repository_id='{repository_id}') "
-        "before retrying"
+        (
+            f"The {what} may still have completed in the Marketplace — read it back "
+            f"with ha_get_hacs_info(action='info', repository_id='{repository_id}') "
+            "before retrying"
+        )
     ]
 
 
@@ -45,8 +47,10 @@ def _require(value: str | None, name: str, action: str) -> str:
         name,
         message=f"{name} is required for action='{action}'",
         suggestions=[
-            "Find the repository with ha_get_hacs_info(action='search'); "
-            "repository_id takes its numeric id or 'owner/repo'",
+            (
+                "For repository_id, ha_get_hacs_info(action='search') finds the "
+                "repository; repository_id takes its numeric id or 'owner/repo'"
+            ),
         ],
     )
 
@@ -91,6 +95,18 @@ async def _held(
     return reply.get("result") or {}, None
 
 
+async def _read_back(
+    ws_client: Any, actual_id: str
+) -> tuple[dict[str, Any] | None, list[str]]:
+    """``_held`` for an install, uninstall or refresh: the repository's row,
+    whose status says whether Home Assistant must restart, without its
+    README (third-party text, which ha_get_hacs_info(action='info') reads)."""
+    held, unread = await _held(ws_client, actual_id)
+    if held is not None:
+        held = {key: value for key, value in held.items() if key != "additional_info"}
+    return held, [unread] if unread else []
+
+
 def _done(
     action: str, actual_id: str, row: dict[str, Any] | None, message: str
 ) -> dict[str, Any]:
@@ -123,6 +139,18 @@ async def download(
     if confirm_replace_built_in:
         fields["confirm_replace_built_in"] = True
     full_name = row.get("full_name") if row else None
+    if version:
+        # Core installs a named version from the files it last read, and reads
+        # none at startup for a repository that is not installed. The panel
+        # reads them when it opens the repository's page; so does this.
+        await store_command(
+            ws_client,
+            "marketplace/repository/info",
+            {**context, "version": version},
+            timeout=GITHUB_COMMAND_TIMEOUT,
+            on_timeout=["GitHub may be slow; reading is safe to retry"],
+            repository_id=actual_id,
+        )
     async with install_progress(ws_client, ctx, actual_id, full_name):
         await store_command(
             ws_client,
@@ -133,6 +161,7 @@ async def download(
             refusal_records=partial(ownership_refusal_records, ws_client),
             **fields,
         )
+    held, unread = await _read_back(ws_client, actual_id)
     return {
         **_done(
             "download",
@@ -141,10 +170,8 @@ async def download(
             "Installed {name}" + (f" version {version}" if version else ""),
         ),
         "version": version or "latest",
-        "note": "Restart Home Assistant to load an integration. The Marketplace "
-        "registers a dashboard card as a resource itself (storage mode); clear "
-        "the browser cache to load it.",
-        "warnings": [reroute_note] if reroute_note else [],
+        "repository_info": held,
+        "warnings": ([reroute_note] if reroute_note else []) + unread,
     }
 
 
@@ -158,10 +185,11 @@ async def remove(ws_client: Any, repository_id: str | None) -> dict[str, Any]:
         on_timeout=_outcome_unknown("removal", actual_id),
         repository=actual_id,
     )
+    held, unread = await _read_back(ws_client, actual_id)
     return {
         **_done("remove", actual_id, row, "Uninstalled {name}"),
-        "note": "Files are deleted, but an already-loaded integration module "
-        "persists until the next Home Assistant restart.",
+        "repository_info": held,
+        **({"warnings": unread} if unread else {}),
     }
 
 
@@ -179,6 +207,7 @@ async def update_information(
         on_timeout=_RETRY_IS_SAFE,
         repository=actual_id,
     )
+    held, unread = await _read_back(ws_client, actual_id)
     return {
         **_done(
             "update_information",
@@ -186,8 +215,8 @@ async def update_information(
             row,
             "Refreshed the repository information of {name}",
         ),
-        "note": "The Marketplace re-read this repository's releases from GitHub; "
-        "a newer release now shows there and, once installed, on its update entity.",
+        "repository_info": held,
+        **({"warnings": unread} if unread else {}),
     }
 
 
@@ -220,7 +249,8 @@ async def set_version(
     )
     # A ref Core did not select is not one to send the caller to install.
     install_hint = (
-        f"ha_manage_hacs(action='download', version='{version}') installs it, and "
+        f"ha_manage_hacs(action='download', repository_id={actual_id!r}, "
+        f"version='{version}') installs it, and "
         if held is None or kept
         else ""
     )
@@ -233,8 +263,8 @@ async def set_version(
         warnings.append(
             f"The Marketplace answered without selecting {version} (selected_tag "
             f"is {selected}, ref {ref}). Check the tag or branch name: "
-            "ha_get_hacs_info(action='info', include_releases=True) lists the "
-            "releases."
+            f"ha_get_hacs_info(action='info', repository_id={actual_id!r}, "
+            "include_releases=True) lists the releases."
         )
     return {
         **_done("set_version", actual_id, row, message),
@@ -330,11 +360,7 @@ async def clear_new(
         cleared = [c for c in native if c in (store.get("categories") or [])]
         return {
             "action": "clear_new",
-            "categories": native,
-            "message": "Cleared the new flag of every repository in "
-            + ", ".join(cleared)
-            if cleared
-            else "Cleared no new flag: the Marketplace has none of these categories",
+            "categories": cleared,
             "warnings": warnings,
         }
     actual_id, row, context = await _target(ws_client, "clear_new", repository_id)
@@ -362,8 +388,10 @@ async def add_repository(
         {**context, "category": category},
         timeout=GITHUB_COMMAND_TIMEOUT,
         on_timeout=[
-            "GitHub may be slow; retrying is safe, a second add answers that "
-            "the repository is listed already"
+            (
+                "GitHub may be slow; retrying is safe, a second add answers that "
+                "the repository is listed already"
+            )
         ],
         repository=repository,
         category=category,
@@ -432,8 +460,10 @@ async def _detected_category(
             ErrorCode.VALIDATION_INVALID_PARAMETER,
             f"{repository} {found}; pass category to choose.",
             suggestions=[
-                "Ask the user which category to add it as, then retry with "
-                "category set (search's store.categories lists them)",
+                (
+                    "Ask the user which category to add it as, then retry with "
+                    "category set (search's store.categories lists them)"
+                ),
             ],
             context={**context, "parameter": "category", "detected": detected},
         )
@@ -465,8 +495,10 @@ async def acknowledge_critical(
                 f"The Marketplace holds no critical removal named '{repository}'; "
                 "nothing was acknowledged.",
                 suggestions=[
-                    "ha_get_hacs_info(action='critical') lists the critical "
-                    "removals under the exact names this action takes",
+                    (
+                        "ha_get_hacs_info(action='critical') lists the critical "
+                        "removals under the exact names this action takes"
+                    ),
                 ],
                 context=context,
             )
@@ -488,8 +520,10 @@ async def accept_warning(ws_client: Any, confirm: bool | None) -> dict[str, Any]
                 "user has said they read the Marketplace's first-run warning "
                 "and accept it.",
                 suggestions=[
-                    "Ask the user to read the warning in Settings > "
-                    "Marketplace and say whether they accept it"
+                    (
+                        "Ask the user to read the warning in Settings > "
+                        "Marketplace and say whether they accept it"
+                    )
                 ],
                 context={"action": "accept_warning"},
             )

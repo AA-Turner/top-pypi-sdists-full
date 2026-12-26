@@ -59,7 +59,8 @@ class PartnerDomainItem:
                 registration, and re-verified server-side — it proves the name was free, it never sets the price. Not used for a
                 transfer.
             auth_code (str | Unset): The authorisation (EPP) code from the registrar the domain is held at. Required for a
-                transfer. Write-only: it is kept in the secret store, never stored with the order and never returned.
+                transfer, except a `.uk` name (Nominet transfers by registrar tag, no code). Write-only: it is kept in the
+                secret store, never stored with the order and never returned.
             registry_data (RegistryData | Unset): The fields one domain's registry demands, keyed by
                 `TldRequirementField.key`; values are strings (`"1"` accepts a `check` field, dates are `YYYY-MM-DD`). Never
                 returned.

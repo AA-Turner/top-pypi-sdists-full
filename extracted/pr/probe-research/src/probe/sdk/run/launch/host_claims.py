@@ -126,9 +126,11 @@ class HostClaimsMixin:
             pass
 
     def _end_watch(self) -> None:
-        """Once this close's outputs are swept and queued, and sent where this process sends them itself
-        (`is_record_kept`): killed before that, a job whose log helper died with it has only the watcher to say so."""
-        if self._capture is not None and not getattr(self._capture, "is_record_kept", False):
+        """Once this close's outputs are swept and queued, and sent where this process sends them itself: killed before
+        that, a job whose log helper died with it has only the watcher to say so."""
+        capture = self._capture
+        is_sending = getattr(capture, "is_record_kept", False) and not getattr(capture, "is_left_to_outbox", False)
+        if capture is not None and not is_sending:
             self._deregister_with_node_agent()
 
     def _deregister_with_node_agent(self) -> None:

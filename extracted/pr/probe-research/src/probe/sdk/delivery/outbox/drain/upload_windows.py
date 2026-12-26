@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import Any
 # At module load, not in the drain: a module first imported while a script exits clears its
 # pending KeyboardInterrupt (tests/test_ctrlc_exit_code.py).
+from .....foundation.signal_safe import get_caller_setup
 from .... import routes
 from ....routes import WriteOp
 from ....values import unstorable
@@ -85,7 +86,7 @@ def _prefetch_uploads(
     else:
         away_from_lock = away({_lane_of(item[1]) for item in candidates})
     try:
-        with away_from_lock, ThreadPoolExecutor(max_workers=workers) as pool:
+        with away_from_lock, ThreadPoolExecutor(max_workers=workers, initializer=get_caller_setup()) as pool:
             _send_window(pool, alone, groups, workers, run_one, done)
     except RuntimeError:
         # "cannot schedule new futures after interpreter shutdown": the close a script's exit
@@ -121,7 +122,8 @@ def _send_window(pool, alone, groups, workers, run_one, done) -> None:
     if chunks:
         # Its own threads: each waits on its files' checks and PUTs in `pool`, so running them
         # IN `pool` could leave every worker waiting on work queued behind it.
-        with ThreadPoolExecutor(max_workers=min(len(chunks), MANY_IN_FLIGHT)) as senders:
+        seats = min(len(chunks), MANY_IN_FLIGHT)
+        with ThreadPoolExecutor(max_workers=seats, initializer=get_caller_setup()) as senders:
             sent = list(senders.map(lambda c: copy_context().run(send_chunk, c), chunks))
         for (_client, _run, members), landed in zip(chunks, sent):
             if landed is None:

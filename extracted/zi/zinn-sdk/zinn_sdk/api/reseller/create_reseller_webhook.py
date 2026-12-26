@@ -104,8 +104,11 @@ def sync_detailed(
     `X-Zinn-Event`; refuse a timestamp more than five minutes old and a delivery id you have already
     handled. Failed deliveries are retried with backoff (1, 5, 25, 125, 625 minutes). A `site.suspended`
     event says `releasable_by_reseller: false` for a hold we placed (abuse, arrears, the allowance
-    limit), which `POST /v1/reseller/services/{siteId}/unsuspend` refuses. Re-subscribing an endpoint
-    you already have re-keys and re-verifies it. Requires `reseller.provision`.
+    limit), which `POST /v1/reseller/services/{siteId}/unsuspend` refuses. A `site.region_moved` event
+    is sent when a region move (`POST /v1/sites/{siteId}/region-move`) has cut over and visitors are
+    served from the new city; its `data` carries `region` (where the site runs now) and
+    `previous_region`, and no `status`. Re-subscribing an endpoint you already have re-keys and re-
+    verifies it. Requires `reseller.provision`.
 
     Args:
         org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:
@@ -146,8 +149,11 @@ def sync(
     `X-Zinn-Event`; refuse a timestamp more than five minutes old and a delivery id you have already
     handled. Failed deliveries are retried with backoff (1, 5, 25, 125, 625 minutes). A `site.suspended`
     event says `releasable_by_reseller: false` for a hold we placed (abuse, arrears, the allowance
-    limit), which `POST /v1/reseller/services/{siteId}/unsuspend` refuses. Re-subscribing an endpoint
-    you already have re-keys and re-verifies it. Requires `reseller.provision`.
+    limit), which `POST /v1/reseller/services/{siteId}/unsuspend` refuses. A `site.region_moved` event
+    is sent when a region move (`POST /v1/sites/{siteId}/region-move`) has cut over and visitors are
+    served from the new city; its `data` carries `region` (where the site runs now) and
+    `previous_region`, and no `status`. Re-subscribing an endpoint you already have re-keys and re-
+    verifies it. Requires `reseller.provision`.
 
     Args:
         org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:
@@ -183,8 +189,11 @@ async def asyncio_detailed(
     `X-Zinn-Event`; refuse a timestamp more than five minutes old and a delivery id you have already
     handled. Failed deliveries are retried with backoff (1, 5, 25, 125, 625 minutes). A `site.suspended`
     event says `releasable_by_reseller: false` for a hold we placed (abuse, arrears, the allowance
-    limit), which `POST /v1/reseller/services/{siteId}/unsuspend` refuses. Re-subscribing an endpoint
-    you already have re-keys and re-verifies it. Requires `reseller.provision`.
+    limit), which `POST /v1/reseller/services/{siteId}/unsuspend` refuses. A `site.region_moved` event
+    is sent when a region move (`POST /v1/sites/{siteId}/region-move`) has cut over and visitors are
+    served from the new city; its `data` carries `region` (where the site runs now) and
+    `previous_region`, and no `status`. Re-subscribing an endpoint you already have re-keys and re-
+    verifies it. Requires `reseller.provision`.
 
     Args:
         org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:
@@ -223,8 +232,11 @@ async def asyncio(
     `X-Zinn-Event`; refuse a timestamp more than five minutes old and a delivery id you have already
     handled. Failed deliveries are retried with backoff (1, 5, 25, 125, 625 minutes). A `site.suspended`
     event says `releasable_by_reseller: false` for a hold we placed (abuse, arrears, the allowance
-    limit), which `POST /v1/reseller/services/{siteId}/unsuspend` refuses. Re-subscribing an endpoint
-    you already have re-keys and re-verifies it. Requires `reseller.provision`.
+    limit), which `POST /v1/reseller/services/{siteId}/unsuspend` refuses. A `site.region_moved` event
+    is sent when a region move (`POST /v1/sites/{siteId}/region-move`) has cut over and visitors are
+    served from the new city; its `data` carries `region` (where the site runs now) and
+    `previous_region`, and no `status`. Re-subscribing an endpoint you already have re-keys and re-
+    verifies it. Requires `reseller.provision`.
 
     Args:
         org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:

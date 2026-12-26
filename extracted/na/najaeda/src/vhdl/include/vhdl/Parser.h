@@ -88,12 +88,15 @@ struct PortDeclaration {
     std::unique_ptr<Expression> defaultValue;
 };
 
+enum class InterfaceClass { Constant, Variable, Signal };
+
 struct GenericDeclaration {
     std::vector<Name> names;
     TypeMark type;
     std::unique_ptr<Expression> defaultValue;
     SourceSpan span;
     PortMode mode = PortMode::In;
+    InterfaceClass objectClass = InterfaceClass::Constant;
 };
 
 struct ObjectDeclaration {
@@ -182,6 +185,11 @@ struct FunctionDeclaration {
     bool pure = true;
     bool procedure = false;
     std::vector<FileDeclaration> files;
+    std::vector<AliasDeclaration> aliases;
+    std::vector<ArrayTypeDeclaration> arrayTypes;
+    std::vector<RecordTypeDeclaration> recordTypes;
+    std::vector<EnumerationTypeDeclaration> enumerationTypes;
+    std::vector<SubtypeDeclaration> subtypes;
 };
 
 struct LibraryClause {
@@ -202,6 +210,16 @@ struct ContextClause {
 // Restricted positive-edge process syntax; names remain unresolved here.
 enum class ClockEdgeForm { EventAndLevel, RisingEdgeCall, FallingEdgeCall };
 
+struct ProcessEdge {
+    Name signal;
+    std::string level;
+};
+
+struct SensitivityEntry {
+    Name name;
+    std::vector<std::unique_ptr<Expression>> selectors;
+};
+
 struct ClockedProcess {
     Name sensitivity;
     Name eventSignal;
@@ -218,10 +236,10 @@ struct ClockedProcess {
     SourceSpan span;
     // Structured bodies retain nested control flow until static elaboration.
     std::vector<SequentialStatement> statements;
-    std::vector<Name> sensitivityList;
-    std::vector<std::vector<Name>> sensitivityFields;
+    std::vector<SensitivityEntry> sensitivityList;
     bool combinational = false;
     bool allSensitivity = false;
+    bool concurrentCall = false;
     bool asynchronousReset = false;
     std::vector<SequentialStatement> resetStatements;
     std::optional<Name> label;
@@ -232,6 +250,9 @@ struct ClockedProcess {
     std::vector<EnumerationTypeDeclaration> enumerationTypes;
     std::vector<SubtypeDeclaration> subtypes;
     std::vector<FunctionDeclaration> functions;
+    std::vector<ProcessEdge> sampledEdges;
+    std::vector<std::unique_ptr<Expression>> eventSelectors;
+    std::vector<std::unique_ptr<Expression>> levelSelectors;
 };
 
 struct EntityDeclaration {
@@ -264,6 +285,8 @@ struct EntityInstantiation {
     std::vector<bool> actualOpen;
 };
 
+struct BlockStatement;
+
 struct GenerateStatement {
     Name iterator;
     DiscreteRange range;
@@ -283,6 +306,24 @@ struct GenerateStatement {
     std::vector<EnumerationTypeDeclaration> enumerationTypes;
     std::vector<SubtypeDeclaration> subtypes;
     std::vector<FunctionDeclaration> functions;
+    std::vector<BlockStatement> blocks;
+};
+
+struct BlockStatement {
+    Name label;
+    SourceSpan span;
+    std::vector<Assignment> assignments;
+    std::vector<EntityInstantiation> instantiations;
+    std::vector<ClockedProcess> processes;
+    std::vector<SignalDeclaration> signals;
+    std::vector<ConstantDeclaration> constants;
+    std::vector<ArrayTypeDeclaration> arrayTypes;
+    std::vector<RecordTypeDeclaration> recordTypes;
+    std::vector<EnumerationTypeDeclaration> enumerationTypes;
+    std::vector<SubtypeDeclaration> subtypes;
+    std::vector<FunctionDeclaration> functions;
+    std::vector<GenerateStatement> generates;
+    std::vector<BlockStatement> blocks;
 };
 
 struct PackageDeclaration {
@@ -316,6 +357,8 @@ struct ArchitectureBody {
     std::vector<FunctionDeclaration> functions;
     std::vector<SubtypeDeclaration> subtypes;
     std::vector<AliasDeclaration> aliases;
+    std::vector<VariableDeclaration> sharedVariables;
+    std::vector<BlockStatement> blocks;
 };
 
 struct DesignFile {

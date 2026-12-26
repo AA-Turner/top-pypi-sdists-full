@@ -69,8 +69,10 @@ import numpy as np
 
 from doppler.ber import (
     BerMeter,
+    ber_esn0_db_for_ser,
     ber_evm_db,
     ber_lock_symbol,
+    ber_loss_db,
     ber_settle_syms,
     ber_theory_ser,
 )
@@ -244,14 +246,7 @@ def esn0_spec(m, ser_spec=SER_SPEC):
     SNR at Es/N0 = 8 dB, and measured there it declares lock while producing
     SER 0.847 (chance is 0.875). At its own 1e-3 point the loss is manageable.
     """
-    lo, hi = -10.0, 40.0
-    for _ in range(60):
-        mid = 0.5 * (lo + hi)
-        if ber_theory_ser(m, 10 ** (mid / 10.0)) > ser_spec:
-            lo = mid
-        else:
-            hi = mid
-    return 0.5 * (lo + hi)
+    return ber_esn0_db_for_ser(m, ser_spec)
 
 
 def settle_floor(bn_timing, bn_carrier):
@@ -351,11 +346,9 @@ def make_signal(g, nsym, real, esn0_db=None, noise_only=False):
         sigma = g["ampl"]
         if real:
             x = rng.standard_normal(nsamp) * sigma
-            return np.ascontiguousarray(x.astype(np.float32)), idx
+            return x.astype(np.float32), idx
         x = rng.standard_normal(nsamp) + 1j * rng.standard_normal(nsamp)
-        return np.ascontiguousarray(
-            (x * sigma / np.sqrt(2)).astype(np.complex64)
-        ), idx
+        return (x * sigma / np.sqrt(2)).astype(np.complex64), idx
 
     # symbol index for each sample: floor(n / sps), so a non-integer sps needs
     # no resampling -- the transitions simply land off the sample grid
@@ -365,21 +358,20 @@ def make_signal(g, nsym, real, esn0_db=None, noise_only=False):
     z = bb * np.exp(2j * np.pi * g["fc"] * n) * g["ampl"]
 
     if real:
-        x = z.real.astype(np.float64)
+        x = z.real
         if esn0_db is not None:
             es = g["ampl"] ** 2 * g["sps"] / 2.0
             var = es / (2.0 * 10 ** (esn0_db / 10.0))
             x = x + rng.standard_normal(x.size) * np.sqrt(var)
-        return np.ascontiguousarray(x.astype(np.float32)), idx
+        return x.astype(np.float32), idx
 
-    x = z.astype(np.complex128)
     if esn0_db is not None:
         es = g["ampl"] ** 2 * g["sps"]
         var = es / 10 ** (esn0_db / 10.0)
-        x = x + (
-            rng.standard_normal(x.size) + 1j * rng.standard_normal(x.size)
+        z = z + (
+            rng.standard_normal(z.size) + 1j * rng.standard_normal(z.size)
         ) * np.sqrt(var / 2)
-    return np.ascontiguousarray(x.astype(np.complex64)), idx
+    return z.astype(np.complex64), idx
 
 
 def demod(x, g, real, telemetry=True):
@@ -422,9 +414,7 @@ def lock_symbol(flag, sustain=200, min_frac=0.9):
     rejects a single lucky decision, the fraction rejects a detector that
     declares early then flaps. Returns `None` for "never locked".
     """
-    idx = ber_lock_symbol(
-        np.asarray(flag, dtype=np.float64) > 0.5, sustain, min_frac
-    )
+    idx = ber_lock_symbol(flag > 0.5, sustain, min_frac)
     return None if idx < 0 else int(idx)
 
 
@@ -449,7 +439,7 @@ def measure(y, idx, m, settle):
     2. The SER it produced was DIFFERENTIAL, scored on symbol differences to
        dodge the M-fold phase ambiguity. A differential decision fails when
        EITHER of its two symbols is wrong, so it reads about twice a
-       coherent SER. `implementation_loss_db` then bisected that against
+       coherent SER. The implementation loss was then read off
        `ber_theory_ser`, which is COHERENT -- so every trial was charged a
        factor of two in SER it had not actually lost. That inflation is what
        the 5 dB loss tolerance was absorbing, and why this example was
@@ -460,19 +450,18 @@ def measure(y, idx, m, settle):
     Returns `(evm_db, ser, errors, symbols)`, with NaN/zero when the window
     is too short or no alignment could be detected -- never a guess.
     """
-    rx = np.ascontiguousarray(y, dtype=np.complex64)
-    if rx.size - settle < 500:
+    if y.size - settle < 500:
         return float("nan"), float("nan"), 0, 0
     met = BerMeter(m=m)
     met.set_truth(idx.astype(np.uint8))
     # The marker is drawn from the SETTLED region, and the span matches the
     # old search's reach -- as a detection window now, not a minimisation.
-    if not met.align(rx, t0=settle, n_marker=256, lag_span=200):
+    if not met.align(y, t0=settle, n_marker=256, lag_span=200):
         return float("nan"), float("nan"), 0, 0
-    met.score(rx, lo=settle, hi=rx.size)
+    met.score(y, lo=settle)
     if not met.symbols:
         return float("nan"), float("nan"), 0, 0
-    evm = ber_evm_db(rx, lo=settle, hi=rx.size, m=m)
+    evm = ber_evm_db(y, lo=settle, hi=y.size, m=m)
     return evm, met.errors / met.symbols, int(met.errors), int(met.symbols)
 
 
@@ -542,29 +531,6 @@ def run_chunked(g, real, nsym, chunk_plan, seed=11):
         )
         counts[label] = [len(p) for p in pieces]
     return whole, out, counts
-
-
-def implementation_loss_db(m, esn0_db, ser):
-    """dB by which Es/N0 would have to be RAISED for theory to predict `ser`.
-
-    The right way to score a real receiver against a coherent bound. A raw
-    SER/theory RATIO is unusable across a sweep: theory underflows at high
-    Es/N0 (BPSK at 14 dB is 7e-13), so one symbol error in a finite record
-    reports a ratio in the billions while the loss in dB is a fraction of one.
-    The same 2-5x ratio also means very different things at 4 dB and at 12 dB.
-
-    Bisects theory_ser, which is monotone decreasing in Es/N0.
-    """
-    if not (ser > 0.0):
-        return 0.0
-    lo, hi = -10.0, 40.0
-    for _ in range(60):
-        mid = 0.5 * (lo + hi)
-        if ber_theory_ser(m, 10 ** (mid / 10.0)) > ser:
-            lo = mid
-        else:
-            hi = mid
-    return esn0_db - 0.5 * (lo + hi)
 
 
 def run_trial(
@@ -1198,7 +1164,7 @@ def main(
             n_meas = max(1, t["nsym"] - t["budget"])
             if t["ser"] * n_meas < 5.0:
                 continue
-            loss = implementation_loss_db(t["m"], t["esn0_db"], t["ser"])
+            loss = ber_loss_db(t["m"], t["esn0_db"], t["ser"])
             assert loss <= 5.0, (
                 f"implementation loss {loss:.1f} dB at Es/N0 "
                 f"{t['esn0_db']:.0f} dB (m={t['m']}, m_out={t['m_out']}, "

@@ -1,6 +1,8 @@
 """Explicit public exports; implementations load on first access."""
 
 EXPORTS: dict[str, tuple[str, str]] = {
+    "active_seconds": ("cayu.sessions.active_time", "active_seconds"),
+    "active_time_limit": ("cayu.sessions.active_time", "active_time_limit"),
     "BoundedTranscriptRecord": ("cayu.sessions.transcript_queries", "BoundedTranscriptRecord"),
     "BoundedTranscriptWindow": ("cayu.sessions.transcript_queries", "BoundedTranscriptWindow"),
     "ContextViewProjectionSource": ("cayu.sessions.context_views", "ContextViewProjectionSource"),
@@ -15,6 +17,10 @@ EXPORTS: dict[str, tuple[str, str]] = {
     "CONTEXT_VIEW_STORE_VERSION": (
         "cayu.sessions.context_views",
         "CONTEXT_VIEW_STORE_VERSION",
+    ),
+    "CONTEXT_VIEW_WHOLE_HISTORY": (
+        "cayu.sessions.context_views",
+        "CONTEXT_VIEW_WHOLE_HISTORY",
     ),
     "ContextViewExtensionRecord": ("cayu.sessions.context_views", "ContextViewExtensionRecord"),
     "ContextViewExtensionRegistration": (
@@ -45,6 +51,7 @@ EXPORTS: dict[str, tuple[str, str]] = {
         "cayu.sessions.context_views",
         "ContextViewSelectionRequest",
     ),
+    "ContextViewTooLarge": ("cayu.sessions.context_views", "ContextViewTooLarge"),
     "ParticipantSessionBinding": (
         "cayu.sessions.context_views",
         "ParticipantSessionBinding",
@@ -773,6 +780,7 @@ PUBLIC_NAMES = [
     "BoundedTranscriptWindow",
     "CONTEXT_VIEW_CONTRACT_VERSION",
     "CONTEXT_VIEW_STORE_VERSION",
+    "CONTEXT_VIEW_WHOLE_HISTORY",
     "CHECKPOINT_SCHEMA_VERSION_KEY",
     "CHILD_SESSION_CONTEXT_PROJECTION_VERSION",
     "CHILD_SESSION_PUBLIC_ALIAS_MAX_CHARS",
@@ -809,6 +817,9 @@ PUBLIC_NAMES = [
     "ContextViewReadback",
     "ContextViewSelectionReceipt",
     "ContextViewSelectionRequest",
+    "active_seconds",
+    "active_time_limit",
+    "ContextViewTooLarge",
     "DEFAULT_CHILD_SESSION_RESULT_MAX_CHARS",
     "DEFAULT_PENDING_ACTION_RESULT_MAX_BYTES",
     "DEFAULT_RECOVERY_CLEANUP_MAX_SUPERVISED_TASKS",

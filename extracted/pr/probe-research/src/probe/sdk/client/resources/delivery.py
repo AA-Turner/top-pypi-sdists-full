@@ -2,6 +2,7 @@
 discard/resume, queued artifact uploads (twin: app/files/artifacts)."""
 
 from __future__ import annotations
+from ....foundation.signal_safe import keep_handlers_out
 from ...routes import UNPLACED_PROJECT
 from ...delivery.journal.journal import Journal
 
@@ -38,11 +39,13 @@ class DeliveryMixin:
 
         ``on_error`` observes typed delivery errors and may raise to leave the
         current operation queued for a caller that owns its retry policy.
-        ``on_delivered(correlation)`` observes each durably completed operation.
+        ``on_delivered(correlation)`` observes each durably completed operation,
+        on this thread. A Ctrl-C ends that: `delivery_state` tells what landed.
         Observer failures cannot change delivery; legacy ops have no correlation.
         """
         from ...delivery.outbox.drain.drain import drain
 
+        @keep_handlers_out  # a drain holds the queue's locks: a signal handler that logs would wait for them
         def one_pass():
             return drain(
                 self.journal,
@@ -60,7 +63,8 @@ class DeliveryMixin:
             return report.delivered + one_pass().delivered
         return report.delivered
 
-    def _drain_for_close(self, run_ref: str, *, lock_timeout: float | None):
+    @keep_handlers_out
+    def _drain_for_close(self, run_ref: str, *, lock_timeout: float | None, should_stop=None):
         """One barrier pass over ``run_ref``'s ops for `Run.finish()`; returns
         the whole `DrainReport` (flush() keeps only the count), because the
         close loop needs the server's Retry-After, whether the pass got the
@@ -76,6 +80,7 @@ class DeliveryMixin:
             client_factory=self._outbox_client_factory(),
             lock_timeout=lock_timeout,
             promote_timeout=lock_timeout,
+            should_stop=should_stop,
         )
 
     def _delivery_journal(self) -> Journal:

@@ -20,6 +20,7 @@ class SetAffiliatePayoutMethodBody:
         rail (SetAffiliatePayoutMethodBodyRail):
         org_id (UUID | Unset):
         paypal_email (str | Unset):
+        crypto_email (str | Unset): The e-mail the crypto payout is claimed at (rail `crypto`).
         account_holder_name (str | Unset):
         bank_account (str | Unset): IBAN or account number.
         bank_code (str | Unset): Sort code, routing number or BIC.
@@ -30,6 +31,7 @@ class SetAffiliatePayoutMethodBody:
     rail: SetAffiliatePayoutMethodBodyRail
     org_id: UUID | Unset = UNSET
     paypal_email: str | Unset = UNSET
+    crypto_email: str | Unset = UNSET
     account_holder_name: str | Unset = UNSET
     bank_account: str | Unset = UNSET
     bank_code: str | Unset = UNSET
@@ -45,6 +47,8 @@ class SetAffiliatePayoutMethodBody:
             org_id = str(self.org_id)
 
         paypal_email = self.paypal_email
+
+        crypto_email = self.crypto_email
 
         account_holder_name = self.account_holder_name
 
@@ -67,6 +71,8 @@ class SetAffiliatePayoutMethodBody:
             field_dict["org_id"] = org_id
         if paypal_email is not UNSET:
             field_dict["paypal_email"] = paypal_email
+        if crypto_email is not UNSET:
+            field_dict["crypto_email"] = crypto_email
         if account_holder_name is not UNSET:
             field_dict["account_holder_name"] = account_holder_name
         if bank_account is not UNSET:
@@ -94,6 +100,8 @@ class SetAffiliatePayoutMethodBody:
 
         paypal_email = d.pop("paypal_email", UNSET)
 
+        crypto_email = d.pop("crypto_email", UNSET)
+
         account_holder_name = d.pop("account_holder_name", UNSET)
 
         bank_account = d.pop("bank_account", UNSET)
@@ -108,6 +116,7 @@ class SetAffiliatePayoutMethodBody:
             rail=rail,
             org_id=org_id,
             paypal_email=paypal_email,
+            crypto_email=crypto_email,
             account_holder_name=account_holder_name,
             bank_account=bank_account,
             bank_code=bank_code,

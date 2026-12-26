@@ -52,7 +52,8 @@ class AuthMixin:
         except DeviceLoginError as exc:
             warnings.warn(f"automatic device login failed: {exc}", stacklevel=2)
             return False
-        save_machine_sign_in(ensure_this_device_id(), token, {"base_url": self.settings.base_url})
+        save_machine_sign_in(ensure_this_device_id(), token, {"base_url": self.settings.base_url},
+                             is_minted_here=True)
         # Settings is shared with the transport; mutating it authenticates both.
         self.settings.token = token
         print("logged in — token saved for future runs", file=sys.stderr)

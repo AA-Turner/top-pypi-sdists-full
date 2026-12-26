@@ -38,6 +38,7 @@ from .test_issue_3547_providers import *
 from .test_muse_provider import *
 from .test_models_cache import *
 from .test_find_stop import *
+from .test_last_message import *
 from .test_retry_after import *
 from .test_cache_tools_opencode import *
 from .test_browser_lifetime import *
@@ -171,6 +172,19 @@ except ImportError:
 from .test_env_docs_drift import *
 try:
     from .test_native_status import *
+except ImportError:
+    pass
+
+# Security regression tests that existed but were never collected by
+# CI (#3653 secret binding, #3654 /api/logs, HAR log guard), plus the
+# guard that fails when a test_*.py file is missing from this list.
+# test_secret_user_binding skips its cryptography/fastapi tests when
+# those optional dependencies are absent (minimum-requirements job).
+from .test_ci_collection import *
+from .test_har_log_guard import *
+from .test_secret_user_binding import *
+try:
+    from .test_api_logs_security import *
 except ImportError:
     pass
 

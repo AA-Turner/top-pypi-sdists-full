@@ -32,19 +32,6 @@ class UtilTest(unittest.TestCase):
         except Exception as exc:
             log.log_internal_error(exc)
 
-    def test_quote_unix(self):
-        """Test util.shell_quote_unix()"""
-        self.assertEqual(util.shell_quote_unix("a b"), "'a b'")
-
-    def test_quote_nt(self):
-        """Test util.shell_quote_nt()"""
-        self.assertEqual(util.shell_quote_nt("a b"), '"a b"')
-        for c in '&()^!':
-            self.assertEqual(util.shell_quote_nt(f"a{c}{c} b"), f'"a{c}{c} b"')
-        for c in '"<>|?*\t\n\\':
-            self.assertRaises(ValueError, util.shell_quote_nt, f"file{c}")
-        self.assertEqual(util.shell_quote_nt("a%USER%b"), '"a%%USER%%b"')
-
     def test_strlist_with_or(self):
         """Test util.strlist()"""
         alist = []
@@ -55,3 +42,24 @@ class UtilTest(unittest.TestCase):
         self.assertEqual(util.strlist_with_or(alist), "test1 or test2")
         alist = ["test1", "test2", "test3"]
         self.assertEqual(util.strlist_with_or(alist), "test1, test2 or test3")
+        self.assertEqual(util.strlist_with_or(None), "")
+
+    def test_redact_secrets(self):
+        """Test util.redact_secrets()"""
+        self.assertEqual(
+            util.redact_secrets(["7z", "x", "-psecret", "a.7z"]),
+            ["7z", "x", "-p***", "a.7z"],
+        )
+        self.assertEqual(
+            util.redact_secrets(["unzip", "-P", "secret", "a.zip"]),
+            ["unzip", "-P", "***", "a.zip"],
+        )
+        self.assertEqual(
+            util.redact_secrets(["unalz", "-pwd", "secret", "a.alz"]),
+            ["unalz", "-pwd", "***", "a.alz"],
+        )
+        # no secret, unchanged
+        self.assertEqual(
+            util.redact_secrets(["tar", "--extract", "a.tar"]),
+            ["tar", "--extract", "a.tar"],
+        )

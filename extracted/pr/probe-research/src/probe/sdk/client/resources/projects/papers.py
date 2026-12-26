@@ -146,7 +146,7 @@ class PapersMixin:
         names it); the server checks atomically. A queued add the drain finds recorded counts as delivered.
 
         ``relevance`` is why this paper matters to THIS project, one line of at
-        most 15 words. Omitted, the server writes one shortly after.
+        most 15 words.
 
         ``tags`` are the CONCEPTS this paper is about in your own vocabulary --
         the same reader-authored list projects, experiments and runs carry, and
@@ -303,8 +303,7 @@ class PapersMixin:
     ) -> dict | None:
         """Field-replace: an omitted field is untouched, ``""`` clears it —
         except ``title`` and ``source_url``, which are required and cannot be
-        emptied (an empty replacement is a 422). A cleared ``relevance`` is
-        written again by the server.
+        emptied (an empty replacement is a 422).
 
         ``tags`` replaces the WHOLE list (``[]`` clears it), which is the tag
         contract on every entity. To add or drop one tag without knowing the

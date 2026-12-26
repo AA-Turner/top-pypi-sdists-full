@@ -60,8 +60,8 @@ class TrilinearForm(Form):
             ]),
             data.flatten(),
             (wbasis.N, vbasis.N, ubasis.N),
-            (ubasis.Nbfun, vbasis.Nbfun, wbasis.Nbfun),
+            (wbasis.Nbfun, vbasis.Nbfun, ubasis.Nbfun),
         )
 
     def _kernel(self, u, v, w, params, dx):
-        return np.sum(self.form(*u, *v, *w, params) * dx, axis=1)
+        return self._integrate(self.form(*u, *v, *w, params), dx)

@@ -24,7 +24,7 @@ from contextlib import suppress
 from dataclasses import dataclass, field
 
 from agntspace.infra.process_flags import no_window_kwargs
-from agntspace.text import extract_readable_text as _html_to_text
+from agntspace.text.html import extract_main_text
 
 log = logging.getLogger(__name__)
 
@@ -102,6 +102,13 @@ class ScrapingConfig:
     # rejected. Long pages that happen to mention a marker in body copy are
     # kept — the marker signal is only trusted on short interstitials.
     bot_wall_max_chars: int = 1200
+    # Where a page keeps its story, tried in this order on fetched HTML, and
+    # the share of the page's running text a block must hold to be used. See
+    # ``extract_main_text``. An empty list always takes the whole page.
+    content_selectors: tuple[str, ...] = (
+        "article", "main", "[role=main]", "[itemprop=articleBody]", ".entry-content",
+    )
+    content_min_share: float = 0.6
 
 
 _CONFIG = ScrapingConfig()
@@ -167,6 +174,10 @@ def set_scraping_config(cfg: dict | None) -> None:
             cfg.get("bot_wall_markers"), _CONFIG.bot_wall_markers
         ),
         bot_wall_max_chars=int(cfg.get("bot_wall_max_chars", _CONFIG.bot_wall_max_chars)),
+        content_selectors=tuple(
+            str(s) for s in (cfg.get("content_selectors", _CONFIG.content_selectors) or ())
+        ),
+        content_min_share=float(cfg.get("content_min_share", _CONFIG.content_min_share)),
     )
     log.info(
         "Scraping config: backends=%s agent_browser=%ss httpx=%ss conc=%d min_len=%d pages=%d/%d",
@@ -360,6 +371,22 @@ def _extract_html_title(raw_html: str) -> str:
     return _clean_title(m.group(1)) if m else ""
 
 
+def _page_text(raw_html: str, title: str, *, min_len: int) -> str:
+    """The page's story when its markup says where that is, else all of it.
+
+    The whole page's text opens with the document title, and many sites put
+    the headline outside the story's own block, so the title stays the first
+    line either way.
+    """
+    text, matched = extract_main_text(
+        raw_html, _CONFIG.content_selectors,
+        min_share=_CONFIG.content_min_share, min_chars=min_len,
+    )
+    if matched and title and not text.startswith(title):
+        return f"{title}\n\n{text}"
+    return text
+
+
 _UA_POOL = [  # arch:deterministic — realistic browser User-Agent strings for HTTP-fallback scraping; technical rotation pool, not user-tunable content policy
     # Chrome on Windows
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/125.0.0.0 Safari/537.36",
@@ -446,7 +473,7 @@ def _httpx_fetch_page(
                 except Exception:
                     image_urls = []
 
-            text = _html_to_text(raw_html)
+            text = _page_text(raw_html, title, min_len=min_len)
             if text and len(text) > min_len:
                 return _HttpxPage(text, None, image_urls, title, raw_html)
             return _HttpxPage(

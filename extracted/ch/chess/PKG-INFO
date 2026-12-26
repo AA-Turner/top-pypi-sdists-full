@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: chess
-Version: 2.0.0
+Version: 2.1.0
 Summary: A chess library with move generation and validation, PGN reading and writing, Polyglot opening book probing, Syzygy and ChessTB endgame tablebase probing, and UCI/XBoard engine communication.
 Author-email: Niklas Fiekas <niklas.fiekas@backscattering.de>
 License-Expression: GPL-3.0-or-later

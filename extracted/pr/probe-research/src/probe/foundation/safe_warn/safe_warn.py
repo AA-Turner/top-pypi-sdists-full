@@ -1,10 +1,11 @@
 """The SDK's one non-raising warning channel: ``warnings.warn`` that cannot kill or hang a caller.
 
-Stdlib-only, importing nothing else from the package at load (the enqueue path). DESIGN.md.
+Stdlib-only, importing only `signal_safe` (stdlib-only too) from the package at load (the enqueue path). DESIGN.md.
 """
 
 from __future__ import annotations
 
+import collections
 import contextlib
 import linecache
 import os
@@ -12,6 +13,7 @@ import sys
 import threading
 import warnings
 from probe.foundation.agent_command import AGENT_COMMAND
+from probe.foundation.signal_safe import post_to_caller
 
 #: Never swallowed: Ctrl-C and a deliberate exit. Anything else (a warnings-as-errors filter, a
 #: broken hook, a torn-down interpreter) is ours to absorb.
@@ -26,9 +28,9 @@ SOURCE_WAIT_S = 0.2
 _thread = threading.local()
 #: Code of wrappers a warning's ``stacklevel`` reaches past, as if absent: the SDK guard's (`skip_frames_of`).
 _WRAPPER_CODE: set = set()
-#: Files whose source a reader still waits on -> the stand-in listed for them meanwhile (None before it is listed).
-_reading: dict[str, tuple | None] = {}
-_source_lock = threading.Lock()
+#: Files whose source a reader still waits on -> the stand-ins listed for them meanwhile. No lock: a signal handler
+#: that logs may warn in the middle of a warning.
+_reading: dict[str, list[tuple | None]] = {}
 
 
 @contextlib.contextmanager
@@ -48,6 +50,23 @@ def streams_allowed() -> bool:
     return not getattr(_thread, "off_limits", False)
 
 
+@contextlib.contextmanager
+def print_messages_only():
+    """While inside, a warning of ours (`probe: ...`) prints as its sentence alone: in the CLI the file and line it
+    would name are the CLI's own, and mean nothing to the person who typed the command. Any other's is unchanged."""
+    before = warnings.formatwarning
+
+    def format_warning(message, category, filename, lineno, line=None) -> str:
+        text = str(message)
+        return f"{text}\n" if text.startswith("probe: ") else before(message, category, filename, lineno, line)
+
+    warnings.formatwarning = format_warning
+    try:
+        yield
+    finally:
+        warnings.formatwarning = before
+
+
 def warn(message: str, *, stacklevel: int = 2) -> None:
     """Emit a warning that cannot raise, whatever the warning filters say.
 
@@ -55,7 +74,10 @@ def warn(message: str, *, stacklevel: int = 2) -> None:
     ``except BaseException`` is the point (warnings-as-errors, a broken ``showwarning``, a
     ``__del__``-time call after teardown). Ctrl-C and ``sys.exit`` (`_STOPS`) still
     propagate: swallowing one mid-warning (a DDP worker's death signal) let training carry on.
+    From work kept out of a signal handler's way, the thread that waits for it warns, naming the user's line.
     """
+    if post_to_caller(lambda: warn(message, stacklevel=get_user_stacklevel())):
+        return
     try:
         stacklevel = _skip_wrapper_frames(stacklevel)
         if not streams_allowed():
@@ -86,24 +108,31 @@ def _hold_source_line(stacklevel: int) -> tuple[str, tuple] | None:
     entry = linecache.cache.get(filename)
     if (entry is not None and len(entry) != 1) or (filename.startswith("<") and filename.endswith(">")):
         return None  # read (a 1-item entry is lazy: it reads the file on use), or never a file
-    with _source_lock:
-        if filename in _reading:  # its reader still waits: listed empty again (a `clearcache` dropped it)
-            _reading[filename] = _list_stand_in(filename)
-            return None
-        _reading[filename] = None
+    mine: list[tuple | None] = []
+    stand_ins = _reading.setdefault(filename, mine)
+    if stand_ins is not mine:  # its reader still waits: listed empty again (a `clearcache` dropped it)
+        _list_until_read(filename, stand_ins)
+        return None
     reader = threading.Thread(target=_read_lines, args=(filename,), name="probe-warning-source", daemon=True)
     try:
         reader.start()
     except RuntimeError:
-        with _source_lock:
-            _reading.pop(filename, None)
+        _reading.pop(filename, None)
         stand_in = _list_stand_in(filename)
         return None if stand_in is None else (filename, stand_in)
     reader.join(SOURCE_WAIT_S)
-    with _source_lock:
-        if filename in _reading:  # not read yet: its reader drops the stand-in once it ends
-            _reading[filename] = _list_stand_in(filename)
+    _list_until_read(filename, mine)
     return None
+
+
+def _list_until_read(filename: str, stand_ins: list[tuple | None]) -> None:
+    """``filename`` listed empty while its reader, which drops ``stand_ins`` once it ends, still waits."""
+    if _reading.get(filename) is not stand_ins:
+        return
+    stand_in = _list_stand_in(filename)
+    stand_ins.append(stand_in)
+    if stand_in is not None and _reading.get(filename) is not stand_ins:  # it ended meanwhile
+        _drop_stand_in(filename, stand_in)
 
 
 def _read_lines(filename: str) -> None:
@@ -113,10 +142,9 @@ def _read_lines(filename: str) -> None:
     except Exception:  # noqa: BLE001 -- unread: the next warning tries again
         pass
     finally:
-        with _source_lock:
-            stand_in = _reading.pop(filename, None)
-        if stand_in is not None:
-            _drop_stand_in(filename, stand_in)
+        for stand_in in _reading.pop(filename, ()):
+            if stand_in is not None:
+                _drop_stand_in(filename, stand_in)
 
 
 def _list_stand_in(filename: str) -> tuple | None:
@@ -262,6 +290,8 @@ class DeliveryNotices:
     """
 
     INTERVAL = 300.0
+    #: How long `summary` waits for a note being printed.
+    SUMMARY_WAIT_SECONDS = 1.0
     DEAD_LETTER = "dead_letter"
     AUTH_BLOCK = "auth_block"
     DROP = "drop"
@@ -289,6 +319,9 @@ class DeliveryNotices:
         import time
 
         self._lock = threading.Lock()  # writes come from any thread (review of #2055)
+        #: What `note` was told and not counted yet. Whoever holds the lock counts it, so a signal handler that notes in
+        #: the middle of a note waits on nothing.
+        self._noted: collections.deque[tuple] = collections.deque()
         self.prefix = prefix
         #: Monotonic seconds; the client's poller keeps time by it too.
         self.clock = clock or time.monotonic
@@ -303,11 +336,20 @@ class DeliveryNotices:
         if self._off:
             return
         try:
-            with self._lock:
-                self._note(kind, what, count, detail, cause, next_step)
+            self._noted.append((kind, what, count, detail, cause, next_step))
+            self._count_noted()
         except Exception:  # noqa: BLE001 -- a notice may never be fatal
             # Not BaseException: a Ctrl-C or worker death signal mid-notice must still stop it.
             pass
+
+    def _count_noted(self) -> None:
+        """Count what `note` was told, unless another call holds the lock: that one counts it."""
+        while self._noted and self._lock.acquire(blocking=False):
+            try:
+                while self._noted:
+                    self._note(*self._noted.popleft())
+            finally:
+                self._lock.release()
 
     def _note(self, kind: str, what: str, count: int, detail: str | None, cause: str | None, next_step: str) -> None:
         now = self.clock()
@@ -327,10 +369,17 @@ class DeliveryNotices:
         if self._off:
             return
         try:
-            with self._lock:
+            if not self._lock.acquire(timeout=self.SUMMARY_WAIT_SECONDS):
+                return  # held by the note a signal handler's finish() interrupted: it goes on with it after
+            try:
+                while self._noted:  # told while another call held the lock
+                    self._note(*self._noted.popleft())
                 for kind, trouble in self._kinds.items():
                     if trouble.total > trouble.printed:
                         self._print(kind, trouble, self.clock(), closing=True)
+            finally:
+                self._lock.release()
+            self._count_noted()
         except Exception:  # noqa: BLE001 -- see `note`
             pass
 

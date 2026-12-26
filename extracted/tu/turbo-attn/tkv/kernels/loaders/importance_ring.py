@@ -415,6 +415,9 @@ class ImportanceRing:
         self.chunk_mass_sum.zero_()
         self.chunk_mass_cnt.zero_()
         self.chunk_is_win.zero_()
+        if self.base.page_lane is not None:
+            self.base.page_lane.fill_(-1)
+            self.base.page_claim.zero_()
 
     def invalidate(self, slot_mapping: torch.Tensor) -> None:
         """Invalidate ring rows and clear any matching ``chunk_slot0`` metadata entries.
@@ -487,6 +490,20 @@ class ImportanceRing:
             max_query=max_query,
         )
 
+    def own_pages(self, num_pages: int) -> None:
+        "Take each request's lane from the engine (:meth:`S8Ring.own_pages`)."
+        self.base.own_pages(num_pages)
+
+    def claim_pages(self, pages: torch.Tensor, lanes: torch.Tensor) -> None:
+        "Start a request on each lane, clear of the chunks its last holder kept."
+        for lane in lanes.tolist():
+            if lane >= 0:
+                self.reset_lane(lane)
+        self.base.claim_pages(pages, lanes)
+
+    def drop_claims(self, pages: torch.Tensor) -> None:
+        self.base.drop_claims(pages)
+
     def rollback_lane(self, lane: int, accepted_len: int) -> int:
         """Clear any speculative/unaccepted chunks with ``pos0 >= accepted_len`` on ``lane``.
 
@@ -535,14 +552,25 @@ class ImportanceRing:
         n = int(slot_mapping.shape[0])
         b = int(seq_lens.shape[0])
         if b > 0 and n == b:
-            lanes = torch.arange(b, dtype=torch.int64, device=slot_mapping.device)
-            lanes = torch.where(lanes < self.lanes, lanes, torch.full_like(lanes, -1))
+            owned = self.base.page_lane is not None and block_table is not None
+            if owned:
+                lanes = self.base.assign_lanes(
+                    cu_seqlens_q, seq_lens, block_table, page_size=page_size
+                ).to(torch.int64)
+            else:
+                lanes = torch.arange(b, dtype=torch.int64, device=slot_mapping.device)
+                lanes = torch.where(lanes < self.lanes, lanes, torch.full_like(lanes, -1))
             # Mask null page 0 (padding tokens) to -1 so they claim no row
             slots = torch.where(
                 slot_mapping.to(torch.int64) < int(page_size),
                 torch.full((n,), -1, dtype=torch.int64, device=slot_mapping.device),
                 slot_mapping.to(torch.int64),
             )
+            if owned:
+                # Padding rows sit on the null page, whose lane stays -1.
+                self.base.page_lane.index_put_(
+                    (slots.clamp(min=0) // int(page_size),), lanes.to(torch.int32)
+                )
             return self.stage_decode_step(lanes, slots, seq_lens, out=out)
         return self.base.stage_batch(
             slot_mapping,

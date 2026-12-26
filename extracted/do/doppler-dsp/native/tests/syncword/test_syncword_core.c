@@ -86,7 +86,7 @@ main (void)
 
     uint8_t bits[60] = { 0 };
     memcpy (bits + 21, keep, sizeof keep);
-    syncword_hit_t h = dp_syncword_find (f, bits, sizeof bits, 0u);
+    dp_syncword_result_t h = dp_syncword_find (f, bits, sizeof bits, 0u);
     DP_CHECK_MSG (h.found && h.offset == 21u,
                   "the searcher must still hold the ORIGINAL marker");
     DP_CHECK (dp_syncword_pfa (f, 0u) > 0.0); /* nbits survived too */
@@ -105,8 +105,8 @@ main (void)
     dp_syncword_state_t *f    = dp_syncword_create (m, sizeof m);
     DP_REQUIRE (f != NULL);
 
-    uint8_t        bits[40] = { 0 };
-    syncword_hit_t h        = dp_syncword_find (f, bits, sizeof bits, 0u);
+    uint8_t              bits[40] = { 0 };
+    dp_syncword_result_t h = dp_syncword_find (f, bits, sizeof bits, 0u);
     DP_CHECK_MSG (!h.found, "a marker that is not there must not be found");
     DP_CHECK_MSG (h.offset == 0u && h.inverted == 0 && h.errors == 0u,
                   "a miss must return the record zeroed, not partly filled");
@@ -136,7 +136,7 @@ main (void)
     for (size_t i = 0; i < sizeof m; i++)
       bits[17 + i] = (uint8_t)(m[i] ^ 1u);
 
-    syncword_hit_t h = dp_syncword_find (f, bits, sizeof bits, 0u);
+    dp_syncword_result_t h = dp_syncword_find (f, bits, sizeof bits, 0u);
     DP_REQUIRE (h.found);
     DP_CHECK_MSG (h.offset == 17u, "an inverted marker is still at 17");
     DP_CHECK_MSG (h.inverted, "...and must be REPORTED as inverted");
@@ -175,7 +175,7 @@ main (void)
     bits[FIRST + 19] ^= 1u;
     memcpy (bits + BEST, m, NM);
 
-    syncword_hit_t h = dp_syncword_find (f, bits, N, 2u);
+    dp_syncword_result_t h = dp_syncword_find (f, bits, N, 2u);
     DP_REQUIRE (h.found);
     DP_CHECK_MSG (h.offset == FIRST && h.errors == 2u,
                   "the FIRST marker within tolerance wins, and reports its "
@@ -320,6 +320,90 @@ main (void)
        would read as "exact matches only" and act on. */
     DP_CHECK_MSG (dp_syncword_max_errors_for (f, (size_t)1e12, 1e-9) == -1,
                   "an unachievable rate must be reported, not rounded to 0");
+    dp_syncword_destroy (f);
+  }
+
+  /* ── 9. a marker that repeats ─────────────────────────────────────────────
+   *
+   * An alternating run then a word: 2 bits early it disagrees only where the
+   * word is, so the first acceptable offset is not the marker's. `span`
+   * compares the ones after it. Each check has the case it rejects beside
+   * it: the same call without the span, or with one too short to reach.
+   */
+  {
+    enum
+    {
+      RUN = 32,
+      NM  = RUN + 8,
+      AT  = 50,
+      N   = 160,
+      T   = 8
+    };
+    uint8_t m[NM];
+    for (size_t i = 0; i < RUN; i++)
+      m[i] = (uint8_t)(1u ^ (i & 1u));
+    byte_bits (0xEBu, m + RUN);
+    dp_syncword_state_t *f = dp_syncword_create (m, NM);
+    DP_REQUIRE (f != NULL);
+
+    for (unsigned inv = 0u; inv <= 1u; inv++)
+      {
+        uint8_t bits[N];
+        memset (bits, (int)inv, sizeof bits);
+        for (size_t i = 0; i < NM; i++)
+          bits[AT + i] = (uint8_t)(m[i] ^ inv);
+        bits[AT + 5] ^= 1u; /* one channel error: the best is not zero */
+
+        const dp_syncword_result_t first = dp_syncword_find (f, bits, N, T);
+        DP_REQUIRE (first.found);
+        DP_CHECK_MSG (first.offset < AT,
+                      "without a span the repeat wins: the case this is for");
+        const size_t gap = AT - first.offset;
+
+        const dp_syncword_result_t best
+            = dp_syncword_find_span (f, bits, N, T, RUN);
+        DP_REQUIRE (best.found);
+        DP_CHECK_MSG (best.offset == AT && best.errors == 1u
+                          && best.inverted == (int)inv,
+                      "with one, the offset with the fewest errors wins, "
+                      "and its polarity and errors come with it");
+        DP_CHECK_MSG (dp_syncword_find_span (f, bits, N, T, gap).offset == AT,
+                      "the span counts offsets after the first: the last "
+                      "of them competes");
+        DP_CHECK_MSG (dp_syncword_find_span (f, bits, N, T, gap - 1u).offset
+                          < AT,
+                      "...and one short of it does not");
+        DP_CHECK_MSG (
+            dp_syncword_find_span (f, bits, AT + NM, T, SIZE_MAX).offset == AT,
+            "a span past the end of the bits stops at the end");
+
+        /* Two equally good markers: the earlier is the answer. */
+        uint8_t two[2 * N];
+        memcpy (two, bits, N);
+        memcpy (two + N, bits, N);
+        DP_CHECK_MSG (dp_syncword_find_span (f, two, 2 * N, T, 2 * N).offset
+                          == AT,
+                      "a tie goes to the earliest");
+      }
+
+    /* Found or not is settled at the first acceptable offset, whatever the
+       span: on random bits the two searches agree every time, and both
+       answers occur. */
+    uint32_t st     = 3978u;
+    unsigned hits   = 0u;
+    unsigned differ = 0u;
+    for (unsigned k = 0; k < 2000u; k++)
+      {
+        uint8_t w[N];
+        for (size_t i = 0; i < N; i++)
+          w[i] = (uint8_t)(dp_xs32 (&st) & 1u);
+        const int a = dp_syncword_find (f, w, N, 10u).found;
+        const int b = dp_syncword_find_span (f, w, N, 10u, RUN).found;
+        hits += (unsigned)a;
+        differ += (unsigned)(a != b);
+      }
+    DP_CHECK_MSG (hits > 100u && hits < 1900u, "both answers must occur");
+    DP_CHECK_MSG (differ == 0u, "a span must not change whether it is found");
     dp_syncword_destroy (f);
   }
 

@@ -67,7 +67,7 @@ def evaluate(engine: Engine, sheet: Worksheet, row: int, col: int, limit: int) -
     cell = sheet._cells[(row, col)]
     tree = formula_tree(engine, cell)
     array = isinstance(cell.value, ArrayFormula)
-    outer, engine.here = engine.here, Position(sheet, row, col)
+    outer, engine.here = engine.here, Position(sheet, row, col, array)
     try:
         engine.scheduler.calculate_precedents(tree, sheet)
         walk = _Walk(engine, limit)
@@ -88,7 +88,6 @@ class _Walk:
         self.skipped = 0
 
     def value(self, node: Node, array: bool) -> Value:
-        self.engine.work = 0
         return self.engine.eval(node, array)
 
     def visit(self, node: Node, written: Node, array: bool, *, final: bool = False) -> None:
@@ -135,7 +134,6 @@ class _Walk:
                 self.skipped = mark[1]
                 continue
             try:
-                self.engine.work = 0
                 if running is None:
                     running = self.engine.operand(base, array)
                 left = running if array else self.engine.intersect(running)

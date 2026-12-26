@@ -9,8 +9,8 @@ Transport order (best first), all fetching from Home Assistant's own code:
 
 1. ``ha_mcp_tools/logbook_events`` — Core's own ``EventProcessor`` run in the
    live HA process through the component (see
-   ``docs/agents/native-core-contracts.md``), when the capability is
-   advertised. Rows carry Core's names and ISO ``when``.
+   ``docs/agents/native-core-contracts.md``), when the component answers.
+   Rows carry Core's names and ISO ``when``.
    Every read is a bounded recorder page.
 2. ``/api/logbook`` — Core's REST view, the component-absent fallback for
    requests it can serve (no device filter, no action calls).
@@ -24,8 +24,6 @@ hours.
 from datetime import UTC, datetime, timedelta
 from typing import Any, Literal, NoReturn
 
-from ulid_transform import ulid_to_bytes_or_none
-
 from ha_mcp._vendor.fastmcp.exceptions import ToolError
 
 from ..client.exceptions import HomeAssistantResponseTooLarge
@@ -36,13 +34,16 @@ from ..client.rest_client import (
     HomeAssistantConnectionError,
 )
 from ..errors import ErrorCode, create_error_response
+from .component_advice import component_remedy, component_unusable_warning
 from .component_api import (
+    component_failed,
     component_supports,
-    component_unusable_warning,
     get_component_caps,
     invalidate_caps,
     is_unknown_command,
+    raise_malformed_reply,
 )
+from .core_refusals import raise_core_refusal
 from .helpers import exception_to_structured_error, raise_tool_error
 from .log_common import _coerce_limit
 from .logbook_cursor import (
@@ -51,19 +52,17 @@ from .logbook_cursor import (
 )
 from .response_helpers import add_timezone_metadata, require_ha_timezone
 
-# The component command serving Core's own logbook processor in-process, and
-# the capability that gates it.
+# The component command serving Core's own logbook processor in-process.
 LOGBOOK_EVENTS_COMMAND = "ha_mcp_tools/logbook_events"
-LOGBOOK_EVENTS_CAPABILITY = "logbook_events"
 
 
 def _wrapped_timeout(exc: BaseException) -> bool:
     """True when ``exc`` is (or wraps) a WebSocket command timeout.
 
-    ``HomeAssistantClient.send_websocket_message`` funnels every no-answer
+    ``HomeAssistantClient.run_ws_command`` funnels every no-answer
     outcome — including ``HomeAssistantCommandTimeout`` — into
     ``HomeAssistantConnectionError`` and re-raises the timeout as its cause
-    (``_NO_ANSWER_ERRORS`` in ``rest_client``), so a timeout must be detected
+    (``NO_ANSWER_ERRORS`` in ``client.exceptions``), so a timeout must be detected
     through the chain. The direct ``except HomeAssistantCommandTimeout``
     branches stay for callers/mocks that raise it untranslated.
     """
@@ -79,19 +78,6 @@ class LogbookLogSourceMixin:
     """``ha_get_logs(source='logbook')`` — component, REST and WS transports."""
 
     _client: Any
-
-    @staticmethod
-    def _validate_logbook_filters(
-        context_id: str | None,
-    ) -> None:
-        # Core uses a binary ULID to constrain a context-only recorder query.
-        if context_id and ulid_to_bytes_or_none(context_id) is None:
-            raise_tool_error(
-                create_error_response(
-                    ErrorCode.VALIDATION_INVALID_PARAMETER,
-                    "The Logbook context filter must be a valid Home Assistant context ID.",
-                )
-            )
 
     @staticmethod
     def _build_pagination_hint(
@@ -228,7 +214,7 @@ class LogbookLogSourceMixin:
                 + "logs for the traceback",
             ]
         return [
-            "Try reducing 'hours_back' parameter (e.g., from 24 to 1 hour)",
+            "Try a smaller hours_back, or a closer start_time and end_time",
             "Add a specific 'entity_id' filter to narrow down results",
         ]
 
@@ -258,9 +244,7 @@ class LogbookLogSourceMixin:
                         ErrorCode.VALIDATION_INVALID_PARAMETER,
                         f"'{label}' contains no {label.split('_')[0]} IDs",
                         context={label: raw},
-                        suggestions=[
-                            "Pass comma-separated IDs, e.g. 'light.kitchen,light.hall'"
-                        ],
+                        suggestions=["Pass comma-separated IDs"],
                     )
                 )
 
@@ -314,20 +298,14 @@ class LogbookLogSourceMixin:
     ) -> dict[str, Any] | None:
         """Read one page through the component, or ``None`` to fall back.
 
-        ``None`` means the component is absent, too old to page every read, or
-        downgraded (``unknown_command`` drops the cached capability). Core's
-        own rejections, a lost connection, a timeout and an oversized reply all
-        surface: a failed page is never repeated as a whole-window read.
+        A failed page must never be repeated as a whole-window read.
         """
         caps = await get_component_caps(self._client)
-        if not (
-            component_supports(caps, LOGBOOK_EVENTS_CAPABILITY)
-            and component_supports(caps, "logbook_scoped_pages")
-        ):
+        if not component_supports(caps):
             return None
         message = {**command, "type": LOGBOOK_EVENTS_COMMAND, "page": page}
         try:
-            response = await self._client.send_websocket_message(message)
+            result = await self._client.run_ws_command(message)
         except HomeAssistantCommandTimeout:
             self._raise_logbook_timeout(
                 command["start_time"], command.get("end_time") or ""
@@ -335,48 +313,22 @@ class LogbookLogSourceMixin:
         except HomeAssistantConnectionError as exc:
             self._raise_if_logbook_read_failed(exc, command)
             exception_to_structured_error(exc)
-        except HomeAssistantCommandError as exc:
-            if not is_unknown_command(exc):
-                raise
-            # Older component without the command: stop routing to it.
-            invalidate_caps(self._client)
+        except HomeAssistantCommandError as refusal:
+            if is_unknown_command(refusal):
+                invalidate_caps(self._client)
+                component_failed(LOGBOOK_EVENTS_COMMAND, "unknown command", refusal)
+                return None
+            self._raise_logbook_rejection(refusal, LOGBOOK_EVENTS_COMMAND)
+            component_failed(LOGBOOK_EVENTS_COMMAND, "read refused", refusal)
             return None
-
-        return self._component_reply(response)
-
-    def _component_reply(self, response: Any) -> dict[str, Any] | None:
-        if isinstance(response, dict) and response.get("success"):
-            return self._component_page(response.get("result"))
-
-        self._raise_logbook_rejection(response, LOGBOOK_EVENTS_COMMAND)
-        if not (
-            isinstance(response, dict)
-            and response.get("error_code") == "unknown_command"
-        ):
-            raise_tool_error(
-                create_error_response(
-                    ErrorCode.CONNECTION_FAILED, "No reply to the paged Logbook read."
-                )
-            )
-        # Older component without the command: stop routing to it.
-        invalidate_caps(self._client)
-        return None
-
-    @staticmethod
-    def _component_page(result: Any) -> dict[str, Any]:
         if not isinstance(result, dict) or not isinstance(result.get("entries"), list):
-            raise_tool_error(
-                create_error_response(
-                    ErrorCode.SERVICE_CALL_FAILED,
-                    "The Logbook component returned an invalid page.",
-                )
-            )
+            raise_malformed_reply(LOGBOOK_EVENTS_COMMAND, "invalid page")
         return result
 
     async def _fetch_logbook_websocket(self, command: dict[str, Any]) -> list[Any]:
         """Core's own WebSocket read, for a device filter or action calls."""
         try:
-            response = await self._client.send_websocket_message(command)
+            entries: list[Any] = await self._client.run_ws_command(command)
         except HomeAssistantCommandTimeout:
             self._raise_logbook_timeout(
                 command["start_time"], command.get("end_time") or ""
@@ -389,24 +341,13 @@ class LogbookLogSourceMixin:
                     exc, context={"device_ids": command.get("device_ids")}
                 )
             self._raise_logbook_ws_required(command, reason=str(exc))
-        except HomeAssistantCommandError as exc:
-            if not is_unknown_command(exc):
-                raise
-            self._raise_logbook_ws_required(command)
-
-        if isinstance(response, dict) and response.get("success"):
-            result = response.get("result")
-            return result if isinstance(result, list) else []
-        self._raise_logbook_rejection(response, command["type"])
-        # No REST fallback exists after this point, so a tolerated
-        # soft failure (``unknown_command`` when Core's logbook is not set up,
-        # or a code-less proxy envelope such as a post-connect 403) must
-        # surface instead of being reported as an empty logbook.
-        reason = response.get("error") if isinstance(response, dict) else None
-        return self._raise_logbook_ws_required(
-            command,
-            reason=str(reason) if reason else None,
-        )
+        except HomeAssistantCommandError as refusal:
+            self._raise_logbook_rejection(refusal, command["type"])
+            # No REST fallback exists here, so a refusal that check lets
+            # through (``unknown_command`` when Core's logbook is not set up)
+            # must surface instead of being reported as an empty logbook.
+            self._raise_logbook_ws_required(command, reason=str(refusal))
+        return entries
 
     def _raise_if_logbook_read_failed(
         self, exc: HomeAssistantConnectionError, command: dict[str, Any]
@@ -442,7 +383,7 @@ class LogbookLogSourceMixin:
                 context={"start_time": start_time, "end_time": end_time},
                 suggestions=[
                     "Retry the request",
-                    "Reduce hours_back or filter by entity_id",
+                    "Narrow the time window or filter by entity_id",
                 ],
             )
         )
@@ -473,48 +414,34 @@ class LogbookLogSourceMixin:
             )
         )
 
-    def _raise_logbook_rejection(self, response: Any, command: str) -> None:
+    def _raise_logbook_rejection(
+        self, refusal: HomeAssistantCommandError, command: str
+    ) -> None:
         """Surface Core's own rejection unless it means "unknown command".
 
-        ``send_websocket_message`` reports Home Assistant's own failures as a
-        soft envelope carrying Core's code; only an unknown command (Core's
-        logbook not set up, or an older component) or a code-less transport
-        envelope (for example a proxy 403) may fall back. Any other rejection
-        is authoritative and reaches the caller unchanged.
+        Only an unknown command (Core's logbook not set up) or a refusal
+        without a code may fall back. Any other rejection is authoritative and
+        reaches the caller unchanged.
         """
-        error_code = response.get("error_code") if isinstance(response, dict) else None
-        if error_code == "invalid_format":
+        if not refusal.code or refusal.code == "unknown_command":
+            return
+        suggestions: list[str] | None = None
+        if refusal.code == "invalid_format":
             # The bridge schema runs Core's own entity-id validator, so a
             # malformed request comes back as HA's format error instead of a
             # handler traceback.
-            raise_tool_error(
-                create_error_response(
-                    ErrorCode.VALIDATION_INVALID_PARAMETER,
-                    str(response.get("error") or "Invalid logbook request"),
-                    context={"error_code": error_code},
-                    suggestions=["Action calls take a time window and no other filter"]
-                    if command == "logbook/get_action_calls"
-                    else [
-                        "Check that 'entity_id' uses 'domain.object_id' form, "
-                        + "e.g. 'light.kitchen'"
-                    ],
-                )
-            )
-        if error_code and error_code != "unknown_command":
-            raise_tool_error(
-                create_error_response(
-                    ErrorCode.SERVICE_CALL_FAILED,
-                    str(response.get("error") or f"{command} failed"),
-                    context={"error_code": error_code},
-                    suggestions=[
-                        "Home Assistant's log has the cause: "
-                        + "ha_get_logs(source='error_log')",
-                        "Pass context_id without entity_id or device_id",
-                    ]
-                    if error_code == "unknown_error"
-                    else None,
-                )
-            )
+            suggestions = [
+                "Action calls take a time window and no other filter"
+                if command == "logbook/get_action_calls"
+                else "Check that 'entity_id' uses 'domain.object_id' form, "
+                "e.g. 'light.kitchen'"
+            ]
+        elif refusal.code == "unknown_error":
+            suggestions = [
+                "Home Assistant's log has the cause: ha_get_logs(source='error_log')",
+                "Pass context_id without entity_id or device_id",
+            ]
+        raise_core_refusal(f"{command} failed", refusal, suggestions=suggestions)
 
     @staticmethod
     def _normalize_logbook_events(events: Any, transport: str) -> Any:
@@ -563,7 +490,9 @@ class LogbookLogSourceMixin:
             raise_tool_error(
                 create_error_response(
                     ErrorCode.VALIDATION_INVALID_PARAMETER,
-                    "HA-MCP limits native Logbook reads to 24 hours. Install or update the ha_mcp_tools component for longer windows.",
+                    "HA-MCP limits native Logbook reads to 24 hours; the "
+                    "ha_mcp_tools component serves longer windows. "
+                    + component_remedy(),
                     suggestions=[
                         "Read a longer span in 24-hour steps by moving end_time back"
                     ],
@@ -772,10 +701,7 @@ class LogbookLogSourceMixin:
         end = cursor.end if cursor else datetime.now(UTC)
         if end_time:
             end = await self._logbook_time(end_time, "end_time")
-        if cursor and (
-            scope != cursor.scope
-            or (order, search, end) != (cursor.order, cursor.search, cursor.end)
-        ):
+        if cursor and not cursor.continues(scope, order, search, end):
             raise_tool_error(
                 create_error_response(
                     ErrorCode.VALIDATION_INVALID_PARAMETER,
@@ -818,7 +744,6 @@ class LogbookLogSourceMixin:
         start_dt, fixed_start = await self._logbook_start(
             cursor, start_time, hours_back, end_dt
         )
-        self._validate_logbook_filters(context_id)
         numeric_offset = offset if isinstance(offset, int) else 0
         try:
             return await self._format_logbook_page(

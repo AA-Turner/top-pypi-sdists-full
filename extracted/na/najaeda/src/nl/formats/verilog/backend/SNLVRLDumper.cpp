@@ -6,6 +6,7 @@
 
 #include <cassert>
 #include <algorithm>
+#include <bit>
 #include <chrono>
 #include <cctype>
 #include <cstdlib>
@@ -211,7 +212,8 @@ bool isZeroVerilogIntegerLiteral(const std::string& value) {
 
 bool isNajaSequentialModel(const naja::NL::SNLDesign* model) {
   using namespace naja::NL;
-  return NLDB0::isALDFF(model) || NLDB0::isDFF(model) || NLDB0::isDLatch(model) || NLDB0::isDFFN(model) ||
+  return NLDB0::isAsyncSetResetDFF(model) || NLDB0::isALDFF(model) ||
+      NLDB0::isDFF(model) || NLDB0::isDLatch(model) || NLDB0::isDFFN(model) ||
       NLDB0::isDFFRN(model) || NLDB0::isDFFR(model) || NLDB0::isDFFS(model) ||
       NLDB0::isDFFE(model) || NLDB0::isDFFRE(model) ||
       NLDB0::isDFFSE(model) ||
@@ -276,6 +278,9 @@ std::string getEmittedDefaultParameterValue(
       const auto width = instance->getModel()->getTerm(NLName("Q"))->getWidth();
       return NLDB0::getUndefinedDFFInitValue(width);
     }
+  }
+  if (NLDB0::isAsyncSetResetDFF(instance->getModel()) && parameterName == NLName("MODE")) {
+    return "0";
   }
   return parameter->getValue();
 }
@@ -1550,7 +1555,7 @@ char getUnusedMemoryInputValue(const naja::NL::SNLInstTerm* term) {
     const auto index = busBit->getBit();
     if (name == "RCLK" || name == "REN" || name == "RRST") {
       const auto& config = signature.readConfigs.at(index);
-      if (name == "RCLK" && (!config.clocked || config.sharedWriteClock)) return '0';
+      if (name == "RCLK" && (!config.clocked || config.sharedWriteClock || config.writeClockPort)) return '0';
       if (name == "REN" && (!config.clocked || !config.enabled))
         return config.enableActiveLow ? '0' : '1';
       if (name == "RRST" && (!config.clocked || config.resetMode == NLDB0::MemoryResetMode::None))
@@ -1950,6 +1955,20 @@ bool SNLVRLDumper::dumpInstance(
         " on instance " + instance->getString());
     }
   }
+  if (const auto* model = instance->getModel(); NLDB0::isTriStateBuffer(model)) {
+    const auto* output = instance->getInstTerm(NLDB0::getTriStateBufferOutput(model))->getNet();
+    if (!output) return false;
+    const auto* input = instance->getInstTerm(NLDB0::getTriStateBufferInput(model))->getNet();
+    const auto* enable = instance->getInstTerm(NLDB0::getTriStateBufferEnable(model))->getNet();
+    const auto data = getBitNetString(input, naming);
+    const bool activeHigh = NLDB0::isTriStateBufferActiveHigh(model);
+    dumpAttributes(instance, o, AttributeDumpSite::Instance);
+    o << "assign " << getBitNetString(output, naming) << " = " << getBitNetString(enable, naming);
+    if (NLDB0::isTriStateBufferKnownOne(model)) o << " === 1'b1";
+    o << " ? " << (activeHigh ? data : "1'bz")
+      << " : " << (activeHigh ? "1'bz" : data) << ";\n";
+    return true;
+  }
   if (NLDB0::isMux2(instance->getModel())) {
     emitNajaMux2Model_ = true;
     emitNajaPrimitiveModels_ = true;
@@ -1982,8 +2001,10 @@ bool SNLVRLDumper::dumpInstance(
     name << "naja_mem__w" << signature.width << "_d" << signature.depth
          << "_a" << signature.abits << "_r" << signature.readPorts << "_w" << signature.writePorts
          << "_rst" << unsigned(signature.resetMode) << "_mc" << signature.independentWriteClocks;
-    for (const auto& port : signature.readConfigs)
+    for (const auto& port : signature.readConfigs) {
       name << "_rd" << port.clocked << port.enabled << unsigned(port.resetMode) << unsigned(port.mode) << port.enableActiveLow << port.sharedWriteClock;
+      if (port.writeClockPort) name << "_wc" << *port.writeClockPort;
+    }
     memoryModels_.emplace(name.str(), signature);
     o << name.str() << " ";
     dumpInstParameters(instance, o);
@@ -2774,6 +2795,44 @@ void SNLVRLDumper::dumpNajaALDFFModel(std::ostream& o) {
   o << "endmodule //naja_aldff\n";
 }
 
+void SNLVRLDumper::dumpNajaAsyncSetResetDFFModel(std::ostream& o) {
+  o << "module naja_dff_async_sr #(\n";
+  o << "  parameter WIDTH = 1,\n";
+  o << "  parameter [4:0] MODE = 5'b0,\n";
+  o << "  parameter INIT = {WIDTH{1'bx}}\n";
+  o << ") (\n";
+  o << "  input C, S, R,\n";
+  o << "  input [WIDTH-1:0] D,\n";
+  o << "  output reg [WIDTH-1:0] Q\n";
+  o << ");\n";
+  o << "  generate if (INIT !== {WIDTH{1'bx}}) begin : g_init\n";
+  o << "    initial Q = INIT;\n";
+  o << "  end endgenerate\n";
+  o << "  task sample_state;\n";
+  o << "    begin\n";
+  o << "      if (MODE[3] && (S ^ MODE[1])) Q <= {WIDTH{1'b1}};\n";
+  o << "      else if (R ^ MODE[2]) Q <= {WIDTH{1'b0}};\n";
+  o << "      else if (S ^ MODE[1]) Q <= {WIDTH{1'b1}};\n";
+  o << "      else Q <= D;\n";
+  o << "    end\n";
+  o << "  endtask\n";
+  o << "  generate if (MODE[4]) begin : binary_edges\n";
+  o << "    reg [2:0] previous, current;\n";
+  o << "    initial previous = {R, S, C} ^ MODE[2:0];\n";
+  o << "    always @(C or S or R) begin\n";
+  o << "      current = {R, S, C} ^ MODE[2:0];\n";
+  o << "      if ((previous[0] === 1'b0 && current[0] === 1'b1) ||\n";
+  o << "          (previous[1] === 1'b0 && current[1] === 1'b1) ||\n";
+  o << "          (previous[2] === 1'b0 && current[2] === 1'b1)) sample_state;\n";
+  o << "      previous = current;\n";
+  o << "    end\n";
+  o << "  end else begin : verilog_edges\n";
+  o << "    always @(posedge (C ^ MODE[0]) or posedge (S ^ MODE[1]) or posedge (R ^ MODE[2]))\n";
+  o << "      sample_state;\n";
+  o << "  end endgenerate\n";
+  o << "endmodule //naja_dff_async_sr\n";
+}
+
 void SNLVRLDumper::dumpNajaDFFModel(std::ostream& o) {
   o << "module naja_dff #(\n";
   o << "  parameter WIDTH = 1,\n";
@@ -3121,18 +3180,24 @@ void SNLVRLDumper::dumpSpecializedMemoryModels(std::ostream& o) {
     }
     if (!s.readConfigs.empty())
       o << "  localparam [" << s.width*s.readPorts-1 << ":0] READ_INIT=RD_INIT, READ_RESET=RD_RESET_VALUE;\n";
+    const auto readIndexBits = std::min(s.abits, std::max<size_t>(1, std::bit_width(s.depth - 1)));
     for (size_t p = 0; p < s.readPorts; ++p) {
       const auto config = s.readConfigs.empty() ? NLDB0::MemoryReadConfig{} : s.readConfigs[p];
       const auto addr = slice("RADDR", p, s.abits);
       const auto data = slice("RDATA", p, s.width);
-      const auto read = "(" + inRange(addr) + ") ? mem[" + addr + "] : " +
+      // Check the full address before dropping bits that the array index cannot use.
+      const auto index = "RADDR[" + std::to_string(p * s.abits) + " +: " +
+        std::to_string(readIndexBits) + "]";
+      const auto read = "(" + inRange(addr) + ") ? mem[" + index + "] : " +
         std::to_string(s.width) + (s.writePorts ? "'b0" : "'bx");
       if (!config.clocked) { o << "  always @* " << data << " = " << read << ";\n"; continue; }
       o << "  generate if (" << slice("READ_INIT", p, s.width) << " !== {" << s.width
         << "{1'bx}}) begin : g_read_init_" << p << "\n"
         << "    initial " << data << " = " << slice("READ_INIT", p, s.width) << ";\n"
-        << "  end endgenerate\n"
-        << "  always @(posedge " << (config.sharedWriteClock ? "CLK" : "RCLK[" + std::to_string(p) + "]");
+        << "  end endgenerate\n";
+      const auto clock = config.writeClockPort ? "WCLK[" + std::to_string(*config.writeClockPort) + "]" :
+        config.sharedWriteClock ? "CLK" : "RCLK[" + std::to_string(p) + "]";
+      o << "  always @(posedge " << clock;
       if (config.resetMode == Reset::AsyncLow) o << " or negedge RRST[" << p << "]";
       if (config.resetMode == Reset::AsyncHigh) o << " or posedge RRST[" << p << "]";
       o << ") begin\n";
@@ -3143,7 +3208,15 @@ void SNLVRLDumper::dumpSpecializedMemoryModels(std::ostream& o) {
       if (config.enabled) o << "if (" << (config.enableActiveLow ? "!" : "") << "REN[" << p << "]) ";
       o << "begin\n";
       if (config.mode == Mode::ReadFirst) o << "      " << data << " <= " << read << ";\n";
-      else {
+      else if (config.writeClockPort) {
+        const auto w = *config.writeClockPort;
+        o << "      " << data << " <= " << read << ";\n";
+        for (size_t bit = 0; bit < s.width; ++bit) {
+          o << "      if (" << we(w) << " && " << inRange(wa(w)) << " && " << wa(w) << " == " << addr
+            << " && WMASK[" << w*s.width+bit << "]) RDATA[" << p*s.width+bit
+            << "] <= WDATA[" << w*s.width+bit << "];\n";
+        }
+      } else {
         std::string collision;
         for (size_t w = 0; w < s.writePorts; ++w) {
           const auto match = "(" + we(w) + " && " + wa(w) + " == " + addr + ")";
@@ -3278,6 +3351,8 @@ void SNLVRLDumper::dumpNajaPrimitiveFile(const std::filesystem::path& path) {
   dumpNajaTableSelectModel(outFile);
   outFile << '\n';
   dumpNajaALDFFModel(outFile);
+  outFile << '\n';
+  dumpNajaAsyncSetResetDFFModel(outFile);
   outFile << '\n';
   dumpNajaDFFModel(outFile);
   outFile << '\n';

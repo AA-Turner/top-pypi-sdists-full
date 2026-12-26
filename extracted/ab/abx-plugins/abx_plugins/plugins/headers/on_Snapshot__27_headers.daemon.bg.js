@@ -5,8 +5,8 @@
  * Capture original request + response headers for the main navigation.
  *
  * This hook sets up CDP listeners BEFORE chrome_navigate loads the page,
- * then waits for navigation to complete. It records the first top-level
- * request headers and the corresponding response headers (with :status).
+ * then waits for navigation to complete. It records the last top-level
+ * request and response headers together, after redirects and challenges.
  *
  * Usage: on_Snapshot__27_headers.daemon.bg.js --url=<url>
  * Output: Writes headers.json
@@ -37,7 +37,6 @@ const {
 } = require("../chrome/chrome_utils.js");
 const puppeteer = resolvePuppeteerModule();
 
-const PLUGIN_NAME = "headers";
 const PLUGIN_DIR = path.basename(__dirname);
 const hookConfig = loadConfig();
 const SNAP_DIR = path.resolve((hookConfig.SNAP_DIR || ".").trim());
@@ -49,19 +48,16 @@ process.chdir(OUTPUT_DIR);
 const OUTPUT_FILE = "headers.json";
 const OUTPUT_PATH_STR = `${PLUGIN_DIR}/${OUTPUT_FILE}`;
 const CHROME_SESSION_DIR = "../chrome";
-const CHROME_SESSION_REQUIRED_ERROR =
-  "No Chrome session found (chrome plugin must run first)";
-const POST_CAPTURE_NAVIGATION_GRACE_MS = 2000;
 
 let browser = null;
 let page = null;
-let cdpSession = null;
 let shuttingDown = false;
 let headersWritten = false;
 
 let mainFrameId = null;
 let mainDocumentRequestId = null;
 let requestUrl = null;
+let pendingRequestHeaders = null;
 let requestHeaders = null;
 let responseHeaders = null;
 let responseStatus = null;
@@ -129,7 +125,7 @@ function writeHeadersFile(navigationState = null, forceRewrite = false) {
 
   const outputPath = path.join(OUTPUT_DIR, OUTPUT_FILE);
   const responseHeadersWithStatus = {
-    ...(responseHeaders || {}),
+    ...responseHeaders,
   };
 
   if (
@@ -169,7 +165,7 @@ function writeHeadersFile(navigationState = null, forceRewrite = false) {
   }
 }
 
-async function setupListener(url) {
+async function setupListener() {
   const outputPath = path.join(OUTPUT_DIR, OUTPUT_FILE);
   const timeout = getEnvInt("HEADERS_TIMEOUT", getEnvInt("TIMEOUT", 30)) * 1000;
   try {
@@ -195,7 +191,7 @@ async function setupListener(url) {
       }
       rememberMainRequest(params.requestId);
       requestUrl = requestUrl || params.request?.url;
-      requestHeaders = params.request?.headers || {};
+      pendingRequestHeaders = params.request?.headers || {};
     } catch (e) {
       // Ignore errors
     }
@@ -213,6 +209,8 @@ async function setupListener(url) {
 
       rememberMainRequest(params.requestId);
       requestUrl = requestUrl || response.url || originalUrl;
+      // An aborted navigation must not pair a new request with the previous response.
+      requestHeaders = pendingRequestHeaders;
       responseHeaders = response.headers || {};
       responseStatus = status || null;
       responseStatusText = response.statusText || null;
@@ -304,16 +302,12 @@ async function main() {
 
   try {
     // Set up listeners BEFORE navigation
-    const connection = await setupListener(url);
+    const connection = await setupListener();
     browser = connection.browser;
     page = connection.page;
-    cdpSession = connection.cdpSession;
     console.log("headers listener attached");
     emitProgress("waiting for initial response...");
 
-    // The hook only needs the top-level request/response pair. Waiting for
-    // full navigation as a hard requirement keeps the daemon alive longer
-    // than necessary and makes CI timing more fragile.
     const timeout =
       getEnvInt("HEADERS_TIMEOUT", getEnvInt("TIMEOUT", 30)) * 1000;
     await Promise.race([
@@ -329,18 +323,18 @@ async function main() {
       ),
     ]);
 
-    // Best-effort short grace period so navigation.json can land before we
-    // serialize output, without blocking success on it.
+    // A challenge can replace the document long after the initial response.
+    // Let chrome_navigate signal when redirects and challenges have settled.
     let navigationState = null;
     try {
       navigationState = await waitForNavigationComplete(
         CHROME_SESSION_DIR,
-        POST_CAPTURE_NAVIGATION_GRACE_MS,
-        200
+        (getEnvInt("CHROME_TIMEOUT") || getEnvInt("TIMEOUT", 60)) * 1000
       );
       latestNavigationState = navigationState;
-    } catch (e) {
-      // Ignore navigation marker timeouts once headers have been captured.
+    } catch (error) {
+      // Preserve the last HTTP exchange even if navigation failed.
+      console.error(error.message);
     }
 
     writeHeadersFile(navigationState, true);

@@ -7,15 +7,12 @@ from pydantic.fields import FieldInfo
 
 from ha_mcp._vendor.fastmcp.exceptions import ToolError
 
-from ..client.exceptions import HomeAssistantCommandNotSent
+from ..client.exceptions import HomeAssistantCommandError, HomeAssistantCommandNotSent
 from ..errors import ErrorCode, create_error_response
 from .coercion import UNSET, parse_string_list_param
 from .component_registries import registry_list_rows
-from .helpers import (
-    exception_to_structured_error,
-    raise_core_refusal,
-    raise_tool_error,
-)
+from .core_refusals import raise_core_refusal
+from .helpers import exception_to_structured_error, raise_tool_error
 
 logger = logging.getLogger(__name__)
 
@@ -80,22 +77,28 @@ async def reorder_area_or_floor(
             e,
             context=context,
             suggestions=[
-                f"Nothing was reordered: the order of the {kind}s before the "
-                "call could not be read. Try again"
+                (
+                    f"Nothing was reordered: the order of the {kind}s before the "
+                    "call could not be read. Try again"
+                )
             ],
         )
     context["previous_order"] = previous
     try:
-        result = await client.send_websocket_message(
+        await client.run_ws_command(
             {"type": f"config/{kind}_registry/reorder", f"{kind}_ids": ids}
         )
+    except HomeAssistantCommandError as refusal:
+        raise_core_refusal(f"Failed to reorder {kind}s", refusal, context=context)
     except HomeAssistantCommandNotSent as e:
         exception_to_structured_error(
             e,
             context=context,
             suggestions=[
-                f"Nothing was reordered: the reorder of the {kind}s was not "
-                "sent. Try again"
+                (
+                    f"Nothing was reordered: the reorder of the {kind}s was not "
+                    "sent. Try again"
+                )
             ],
         )
     except Exception as e:  # noqa: BLE001
@@ -108,24 +111,24 @@ async def reorder_area_or_floor(
                     "ha_list_floors_areas()"
                 ),
                 (
-                    "previous_order is the order read just before the "
-                    "reorder; a reorder made between that read and this one "
-                    "is not in it. Pass it as order to go back to it"
+                    "Pass previous_order as order to go back to it; a reorder "
+                    "made between its read and this one is not in it"
                 ),
             ],
         )
-    if not result.get("success"):
-        raise_core_refusal(f"Failed to reorder {kind}s", result, context=context)
+
     reply: dict[str, Any] = {
         "success": True,
         "kind": kind,
         "previous_order": previous,
         "order": None,
         "warnings": [
-            "A reorder is not covered by the auto-backup: previous_order, read "
-            "just before the reorder, is the only record of the earlier order; "
-            "a reorder made between that read and this one is not in it. Pass "
-            "it as order to go back to it."
+            (
+                "A reorder is not covered by the auto-backup: previous_order, read "
+                "just before the reorder, is the only record of the earlier order; "
+                "a reorder made between that read and this one is not in it. Pass "
+                "it as order to go back to it."
+            )
         ],
         "message": f"Successfully reordered {kind}s",
     }

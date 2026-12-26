@@ -120,6 +120,9 @@ class View(StrEnum):
     #: What was asked of a running run (agentic W&B C.1): checkpoint, config, stop or a kind its script declared,
     #: who asked, what happened and why. MCP-only and read-only; `probe run send` asks (GET /v1/runs/{ref}/commands).
     COMMANDS = "commands"
+    #: What differs between a run and up to nine others: changed settings, final numbers, data versions, code, and what is
+    #: missing. MCP-only and read-only; `probe run compare` prints the same comparison.
+    COMPARE = "compare"
     #: A project's, experiment's or run's panes (the visuals an agent wrote on its page): slug, title, place, what
     #: each recipe reads, never the HTML. MCP-only and read-only; `probe pane push` writes (GET .../panes).
     PANES = "panes"
@@ -217,6 +220,8 @@ VIEW_MATRIX: dict[ViewKind, frozenset[View]] = {
             View.EDITS,
             # What was asked of it while it ran (GET /v1/runs/{ref}/commands).
             View.COMMANDS,
+            # What differs between it and the runs `view_options.compare_to` names.
+            View.COMPARE,
             # Decisions naming it (GET /v1/decisions?about=run:{ref}).
             View.DECISIONS,
             # The panes on its page (GET /v1/projects/{run}/panes: a run is served by its id there).
@@ -286,6 +291,10 @@ VIEW_PURPOSE: dict[View, str] = {
     View.PICKS: "the best pick's history, newest first: who picked or cleared what, and why",
     View.EDITS: "the run's data edits, newest first: who changed what, how, why, and whether it was undone",
     View.COMMANDS: "what was asked of the running script (checkpoint, config, stop...), what happened, what it accepts (first page)",
+    View.COMPARE: (
+        "what differs between runs: changed settings, final numbers, data versions, code, and what is missing;"
+        " view_options.compare_to names the others"
+    ),
     View.PANES: "the visuals an agent wrote on its page: slug, title, place, what each reads; no HTML",
     View.DECISIONS: "why the work changed: each choice, its reason, who, when, what it touched; oldest first",
     View.PLAN: "the plan's stages in order: key, title, done-when, status, and the runs and experiments behind each",
@@ -367,6 +376,8 @@ VIEW_ADMISSION: dict[View, Admits] = {
     View.EDITS: Admits.NOTHING,
     # What someone asked a live run to do: an account of an ask, never a measurement.
     View.COMMANDS: Admits.NOTHING,
+    # Many runs' settings and numbers side by side: a reading of many records, not one.
+    View.COMPARE: Admits.NOTHING,
     # Visuals an agent wrote and the data they ask for: a recipe names keys, never a reading of one.
     View.PANES: Admits.NOTHING,
     # Why someone chose what they did: an account of a choice, never a measurement.

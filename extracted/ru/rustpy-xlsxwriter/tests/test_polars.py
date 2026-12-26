@@ -4,17 +4,14 @@ from datetime import date, datetime
 import openpyxl
 import polars as pl
 import pytest
+from conftest import sheet_values
 
 from rustpy_xlsxwriter import FastExcel, write_worksheet
-
-from conftest import XLSX_MAGIC
 
 
 class TestPolarsSingleSheet:
     def test_content_roundtrip(self, tmp_path):
-        df = pl.DataFrame(
-            {"Name": ["Alice", "Bob"], "Age": [30, 25], "Score": [95.5, 88.0]}
-        )
+        df = pl.DataFrame({"Name": ["Alice", "Bob"], "Age": [30, 25], "Score": [95.5, 88.0]})
         path = str(tmp_path / "polars.xlsx")
         FastExcel(path).sheet("Sheet1", df).save()
 
@@ -43,8 +40,7 @@ class TestPolarsSingleSheet:
         buf = io.BytesIO()
         df = pl.DataFrame({"X": [10, 20]})
         FastExcel(buf).sheet("Sheet1", df).save()
-        buf.seek(0)
-        assert buf.read(4) == XLSX_MAGIC
+        assert sheet_values(buf) == [("X",), (10,), (20,)]
 
     def test_mixed_column_types(self, tmp_path):
         df = pl.DataFrame(
@@ -232,7 +228,10 @@ def test_far_year_checks_on_the_fallback_handle_regex_names_and_utc_years():
 
 def test_an_all_null_binary_column_is_refused_on_the_fallback():
     frame = pl.DataFrame(
-        {"x": pl.Series([None, None], dtype=pl.Binary), "o": pl.Series([object()] * 2, dtype=pl.Object)}
+        {
+            "x": pl.Series([None, None], dtype=pl.Binary),
+            "o": pl.Series([object()] * 2, dtype=pl.Object),
+        }
     )
     with pytest.raises(ValueError, match="dtype Binary"):
         write_worksheet(frame, io.BytesIO())

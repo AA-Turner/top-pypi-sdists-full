@@ -8,13 +8,18 @@ import datetime as dt
 
 import pytest
 
-from shipmill.findings import Finding
+from shipmill.domain.gate.change_check import Pull
+from shipmill.domain.gate.gate_records import End, Hand, Handed, Head
+from shipmill.domain.gate.gate_session import GateSession
+from shipmill.domain.gate.walk_records import Swept
+from shipmill.domain.gate.watch_row import WatchRow as Finding
 from shipmill.gate import Action, state_dir
-from shipmill.gitrepo import Git
-from shipmill.walk import HANDED, End, Hand, Handed, Head, Pull, Swept, walk
+from shipmill.host.git import Git
+from shipmill.store.gate_records import HANDED, save_handed
 
 from .test_gate import checkout
 from .test_gate_walk import NOW, REPO, Source, cfg, changed, graphql_answer, handed, pull, tick
+from .tick_cases import walk
 
 __all__ = ["checkout"]  # the fixture, imported for the tests below
 
@@ -26,7 +31,7 @@ KEY = "PRS_OPEN #4"
 
 
 def ok(at: dt.datetime) -> Hand:
-    return Hand("s0", at, Head(HEAD, "SUCCESS"), ended=End.OK)
+    return Hand(GateSession("s0"), at, Head(HEAD, "SUCCESS"), ended=End.OK)
 
 
 def read(conflicting: bool) -> dict[int, Pull]:
@@ -48,7 +53,7 @@ def test_2590_a_conflicting_pull_request_past_retry_hours_is_handed_again_not_re
 
 def test_2590_a_conflicting_pull_request_an_old_walk_marked_idle_is_handed_again() -> None:
     """A handed.json an older shipmill wrote, its hand marked idle, still reads as it was (D-63)"""
-    item, _ = walked(True, Hand("s0", PAST, Head(HEAD, "SUCCESS"), idle=True, ended=End.OK))
+    item, _ = walked(True, Hand(GateSession("s0"), PAST, Head(HEAD, "SUCCESS"), idle=True, ended=End.OK))
     assert item == OPENED
 
 
@@ -67,7 +72,7 @@ def test_2590_a_conflicting_pull_request_within_retry_hours_keeps_its_hand() -> 
 def test_2590_the_gate_hands_a_conflicting_pull_request_again_and_never_marks_it_idle(
     checkout: Git, conflicting: bool, action: Action
 ) -> None:
-    Handed({KEY: ok(PAST)}).save(state_dir(checkout) / HANDED)
+    save_handed(state_dir(checkout) / HANDED, Handed({KEY: ok(PAST)}))
     decision = tick(checkout, Source({3: [OPENED]}, pulls=read(conflicting)), NOW, cfg(sweep_hours=48))
     assert decision.action is action
     found = handed(checkout)[KEY]

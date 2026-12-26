@@ -32,6 +32,10 @@ class AgedDomain:
         uniques (int | None | Unset):
         tld (str | Unset): The public suffix, PSL private section included (`.us.com`, `.co.uk`).
         language (str | Unset):
+        language_label (str | Unset): `language` in the reader's language (`?locale=`, else the user's own); the
+            supplier's English where no translation exists yet. Filters take `language`.
+        category_labels (list[str] | Unset): `categories` in the reader's language, same order and length; the
+            supplier's English per tag where no translation exists yet. Filters take `categories`.
         possible_use (str | Unset):
         added_year (int | None | Unset): Year the domain was first registered, or null when unknown. Never a value
             outside 1985..this year: the V1 feed's legacy column held a count, which is dropped.
@@ -54,6 +58,8 @@ class AgedDomain:
     uniques: int | None | Unset = UNSET
     tld: str | Unset = UNSET
     language: str | Unset = UNSET
+    language_label: str | Unset = UNSET
+    category_labels: list[str] | Unset = UNSET
     possible_use: str | Unset = UNSET
     added_year: int | None | Unset = UNSET
     has_wiki: bool | Unset = UNSET
@@ -115,6 +121,12 @@ class AgedDomain:
 
         language = self.language
 
+        language_label = self.language_label
+
+        category_labels: list[str] | Unset = UNSET
+        if not isinstance(self.category_labels, Unset):
+            category_labels = self.category_labels
+
         possible_use = self.possible_use
 
         added_year: int | None | Unset
@@ -157,6 +169,10 @@ class AgedDomain:
             field_dict["tld"] = tld
         if language is not UNSET:
             field_dict["language"] = language
+        if language_label is not UNSET:
+            field_dict["language_label"] = language_label
+        if category_labels is not UNSET:
+            field_dict["category_labels"] = category_labels
         if possible_use is not UNSET:
             field_dict["possible_use"] = possible_use
         if added_year is not UNSET:
@@ -243,6 +259,10 @@ class AgedDomain:
 
         language = d.pop("language", UNSET)
 
+        language_label = d.pop("language_label", UNSET)
+
+        category_labels = cast(list[str], d.pop("category_labels", UNSET))
+
         possible_use = d.pop("possible_use", UNSET)
 
         def _parse_added_year(data: object) -> int | None | Unset:
@@ -274,6 +294,8 @@ class AgedDomain:
             uniques=uniques,
             tld=tld,
             language=language,
+            language_label=language_label,
+            category_labels=category_labels,
             possible_use=possible_use,
             added_year=added_year,
             has_wiki=has_wiki,

@@ -1,6 +1,6 @@
 Metadata-Version: 2.5
 Name: cadwyn
-Version: 9.2.1
+Version: 9.2.2
 Summary: Production-ready community-driven modern Stripe-like API versioning in FastAPI
 Project-URL: Source code, https://github.com/zmievsa/cadwyn
 Project-URL: Documentation, https://docs.cadwyn.dev
@@ -33,7 +33,7 @@ Classifier: Topic :: Software Development :: Libraries :: Application Frameworks
 Classifier: Topic :: Software Development :: Libraries :: Python Modules
 Classifier: Typing :: Typed
 Requires-Python: >=3.11
-Requires-Dist: cadwyn-core==9.2.1
+Requires-Dist: cadwyn-core==9.2.2
 Requires-Dist: fastapi>=0.168.0
 Requires-Dist: jinja2>=3.1.2
 Requires-Dist: pydantic>=2.12.0

@@ -446,7 +446,7 @@ def open_deferred_run(
 #: What an inline chat's waiting run waits for (D14, D22: inline is the other chat with a filer): the agent is the
 #: filer, so the line says who sets the project and how, where the agent reads it at once.
 INLINE_FILER_SETS = (
-    "this chat's project, which you set: this chat is inline, so you file its runs (`probe session home set "
+    "this chat's project, which you set: this chat is inline, so you file its runs (`probe session project set "
     "<project>`: the researcher's project, or one that fits from `probe project list`; create one only when none "
     "fits)"
 )
@@ -517,12 +517,12 @@ def describe_waiting_fix(session_id: str) -> str:
     if state == session_marker.STATE_DAEMON:
         outage = session_marker.get_daemon_outage(session_id, state)
         if outage is None:
-            return "the Probe daemon sets it when it next reads that chat (`probe session home show` prints it)"
+            return "the Probe daemon sets it when it next reads that chat (`probe session project show` prints it)"
         return (f"the Probe daemon is {session_marker.get_daemon_words(outage)}, so it can't set it. Fix: "
                 f"{session_marker.get_daemon_down_fix(outage, session_id)}. Or type `/probe inline` there and set it with "
-                "`probe session home set <project>`")
+                "`probe session project set <project>`")
     if session_marker.is_inline(session_id, state):
-        return "that chat is inline, so its agent sets it: `probe session home set <project>`"
+        return "that chat is inline, so its agent sets it: `probe session project set <project>`"
     return "type `/probe on` in that chat for the Probe daemon to set it"
 
 

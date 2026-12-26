@@ -170,7 +170,7 @@ def test_all_margins(tmp_path):
 
 
 def test_unknown_margin_raises(tmp_path):
-    with pytest.raises(ValueError, match="unknown margin 'middle'"):
+    with pytest.raises(ValueError, match=r"page_setup\['margins'\]: unknown key 'middle'"):
         _sheet(tmp_path, margins={"middle": 1.0})
 
 
@@ -243,6 +243,4 @@ def test_builder(tmp_path):
 
 def test_csv_warns_that_it_is_dropped(tmp_path):
     with pytest.warns(UserWarning, match="page_setup"):
-        FastExcel(str(tmp_path / "o.csv")).sheet(
-            "S", ROWS, page_setup={"landscape": True}
-        ).save()
+        FastExcel(str(tmp_path / "o.csv")).sheet("S", ROWS, page_setup={"landscape": True}).save()

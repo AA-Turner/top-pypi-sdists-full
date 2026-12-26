@@ -80,11 +80,12 @@ def sync_detailed(
     client: AuthenticatedClient | Client,
     body: SetAffiliatePayoutMethodBody,
 ) -> Response[AffiliatePayoutMethodEnvelope | Error]:
-    """Save a new payout destination (PayPal or bank transfer; never crypto).
+    """Save a new payout destination (crypto, PayPal or bank transfer).
 
      Gated on `affiliate.manage`. A change is a NEW row: the previous destination is retired, its contact
-    is told, and the new one waits for its one-time e-mail link (sent to the PayPal address for PayPal,
-    to your sign-in address for bank). Audited.
+    is told, and the new one waits for its one-time e-mail link (sent to the crypto payout address for
+    crypto, the PayPal address for PayPal, to your sign-in address for bank). Confirming starts a
+    72-hour hold. Audited.
 
     Args:
         body (SetAffiliatePayoutMethodBody):
@@ -113,11 +114,12 @@ def sync(
     client: AuthenticatedClient | Client,
     body: SetAffiliatePayoutMethodBody,
 ) -> AffiliatePayoutMethodEnvelope | Error | None:
-    """Save a new payout destination (PayPal or bank transfer; never crypto).
+    """Save a new payout destination (crypto, PayPal or bank transfer).
 
      Gated on `affiliate.manage`. A change is a NEW row: the previous destination is retired, its contact
-    is told, and the new one waits for its one-time e-mail link (sent to the PayPal address for PayPal,
-    to your sign-in address for bank). Audited.
+    is told, and the new one waits for its one-time e-mail link (sent to the crypto payout address for
+    crypto, the PayPal address for PayPal, to your sign-in address for bank). Confirming starts a
+    72-hour hold. Audited.
 
     Args:
         body (SetAffiliatePayoutMethodBody):
@@ -141,11 +143,12 @@ async def asyncio_detailed(
     client: AuthenticatedClient | Client,
     body: SetAffiliatePayoutMethodBody,
 ) -> Response[AffiliatePayoutMethodEnvelope | Error]:
-    """Save a new payout destination (PayPal or bank transfer; never crypto).
+    """Save a new payout destination (crypto, PayPal or bank transfer).
 
      Gated on `affiliate.manage`. A change is a NEW row: the previous destination is retired, its contact
-    is told, and the new one waits for its one-time e-mail link (sent to the PayPal address for PayPal,
-    to your sign-in address for bank). Audited.
+    is told, and the new one waits for its one-time e-mail link (sent to the crypto payout address for
+    crypto, the PayPal address for PayPal, to your sign-in address for bank). Confirming starts a
+    72-hour hold. Audited.
 
     Args:
         body (SetAffiliatePayoutMethodBody):
@@ -172,11 +175,12 @@ async def asyncio(
     client: AuthenticatedClient | Client,
     body: SetAffiliatePayoutMethodBody,
 ) -> AffiliatePayoutMethodEnvelope | Error | None:
-    """Save a new payout destination (PayPal or bank transfer; never crypto).
+    """Save a new payout destination (crypto, PayPal or bank transfer).
 
      Gated on `affiliate.manage`. A change is a NEW row: the previous destination is retired, its contact
-    is told, and the new one waits for its one-time e-mail link (sent to the PayPal address for PayPal,
-    to your sign-in address for bank). Audited.
+    is told, and the new one waits for its one-time e-mail link (sent to the crypto payout address for
+    crypto, the PayPal address for PayPal, to your sign-in address for bank). Confirming starts a
+    72-hour hold. Audited.
 
     Args:
         body (SetAffiliatePayoutMethodBody):

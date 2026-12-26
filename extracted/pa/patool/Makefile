@@ -59,7 +59,7 @@ help:	## display this help section
 
 .PHONY: init
 init: ## install python virtual env and required development packages
-	uv sync
+	@scripts/install_dev.sh
 
 
 ############ Build and release targets ############
@@ -115,7 +115,7 @@ release: distclean releasecheck ## release a new version of patool
 	$(MAKE) dist release-gh release-pypi release-homepage github-issues
 
 .PHONY: releasecheck
-releasecheck: update-webmeta checkchangelog lint test typecheck checkgit ## check that repo is ready for release
+releasecheck: update-webmeta checkchangelog lint test checkgit ## check that repo is ready for release
 
 .PHONY: checkgit
 checkgit: ## check that git changes are all committed on the main branch
@@ -180,11 +180,15 @@ checkchangelog: ## check changelog before release
 ############ Linting and syntax checks ############
 
 .PHONY: lint
-lint: lint-py lint-md lint-sh ## run various linters
+lint: lint-py lint-pytypes lint-md lint-sh ## run various linters
 
 .PHONY: lint-py
 lint-py:	## lint python files
 	ruff check $(PY_FILES_DIRS)
+
+.PHONY: lint-pytypes
+lint-pytypes:	## run the ty type checker
+	ty check
 
 .PHONY: lint-md
 lint-md:	## lint markdown files
@@ -206,39 +210,37 @@ reformat: ## format the python code
 	shfmt -w scripts/
 	tombi format pyproject.toml
 
+.PHONY: checkratelimit-gh
+checkratelimit-gh: ## check for rate limiting
+	@(
+		set +e
+		if ! hash github-check-outdated; then echo "missing github-check-outdated"; exit 1; fi
+		github-check-outdated --check astral-sh uv 0 >/dev/null
+		if [ "$$?" == 2 ]; then exit 1; fi
+	)
+
 .PHONY: checkoutdated checkoutdated-py checkoutdated-gh
 checkoutdated: checkoutdated-gh checkoutdated-py
 
 checkoutdated-py:	## Check for outdated package requirements
-	puc \
-	  --constraint constraints.txt \
-	  check pyproject.toml uv.lock
+	puc check pyproject.toml uv.lock
 
 checkoutdated-gh: checkratelimit-gh	## check for outdated github projects
 # github-check-outdated is a local tool which compares a given version with the latest available github release version
 # see https://gist.github.com/wummel/ef14989766009effa4e262b01096fc8c for an example implementation
 	@echo "Check for outdated Github tools"
 	github-check-outdated astral-sh uv "$(shell uv --version | cut -f2 -d" ")"
-	github-check-outdated python cpython v$(shell python --version | cut -f2 -d" ") '^v3\.14\.[0-9]+$$'
-
-.PHONY: checkratelimit-gh
-checkratelimit-gh: ## check for rate limiting
-	@(
-		set +e
-		github-check-outdated --check astral-sh uv 0 >/dev/null
-		if [ "$$?" == 2 ]; then exit 1; fi
-	)
-
+	github-check-outdated python cpython v$(shell python --version | cut -f2 -d" ") --version-pattern='^v3\.14\.[0-9]+$$'
 
 .PHONY: upgradeoutdated
 upgradeoutdated:	upgradeoutdated-gh upgradeoutdated-py
 
 .PHONY: upgradeoutdated-gh
 upgradeoutdated-gh:	checkratelimit-gh ## upgrade github project versions
-	sed -i -e 's/uv_version_dev = ".*"/uv_version_dev = "$(shell github-check-outdated astral-sh uv 0 | cut -f4 -d" ")"/' pyproject.toml
-	sed -i -e 's/ version: ".*"/ version: "$(shell github-check-outdated astral-sh uv 0 | cut -f4 -d" ")"/' .github/workflows/python-package.yml
-	sed -i -e 's/python_version_dev = ".*"/python_version_dev = "$(shell github-check-outdated python cpython 0 '^v3\.14\.[0-9]+$$' | cut -f4 -d" " | cut -b2-)"/' pyproject.toml
-	scripts/install_dev.sh
+	sed -i -e 's/uv_version_dev = ".*"/uv_version_dev = "$(shell github-check-outdated astral-sh uv 0 | tail -1 | cut -f6 -d" ")"/' pyproject.toml
+	sed -i -e 's/ version: ".*"/ version: "$(shell github-check-outdated astral-sh uv 0 | tail -1 | cut -f6 -d" ")"/' .github/workflows/python-package.yml
+	sed -i -e 's/python_version_dev = ".*"/python_version_dev = "$(shell github-check-outdated python cpython 0 --version-pattern='^v3\.14\.[0-9]+$$' | tail -1 | cut -f6 -d" ")"/' pyproject.toml
+	$(MAKE) init
 
 .PHONY: upgradeoutdated-py
 upgradeoutdated-py:	## upgrade dependencies in pyproject.toml and uv.lock
@@ -247,7 +249,7 @@ upgradeoutdated-py:	## upgrade dependencies in pyproject.toml and uv.lock
 	# upgrade depencencies in uv lock file
 	uv lock --upgrade
 	# install upgraded package versions in virtual environment
-	$(MAKE) init
+	uv sync
 
 ############ Testing ############
 
@@ -255,9 +257,9 @@ upgradeoutdated-py:	## upgrade dependencies in pyproject.toml and uv.lock
 test: ## run tests
 	uv run --isolated -- pytest $(PYTESTOPTS) $(TESTOPTS) $(TESTS)
 
-.PHONY: typecheck
-typecheck:	## run the ty type checker
-	ty check
+.PHONY: test-act
+test-act: ## run github workflow with act on local system
+	act push -P ubuntu-24.04=catthehacker/ubuntu:act-latest
 
 ############ Documentation ############
 

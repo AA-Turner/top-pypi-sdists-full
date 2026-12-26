@@ -164,6 +164,7 @@ except ImportError as _missing:
 import probe
 from probe.generated.records import RunType
 from probe.sdk import fluent
+from probe.sdk.fluent.exit import get_ending
 from probe.sdk.agent_session import ComposedName
 from probe.sdk.artifact import hashing
 from probe.foundation.safe_warn import safe_warn
@@ -1255,7 +1256,7 @@ class _AtExit:
                 return
             if run.id in _LAUNCHER_RUNS or run.id == _env_run_id():
                 return  # the launcher closes it from the real exit code
-            if getattr(fluent, "_exit_recorded", False):
+            if get_ending() is not None:
                 return
             fluent.note_exit(_unfinished_verdict() if run.id in _UNFINISHED else _ENDED_AS[run.id])
         except Exception:  # noqa: BLE001 -- nothing may stand between a script and its exit

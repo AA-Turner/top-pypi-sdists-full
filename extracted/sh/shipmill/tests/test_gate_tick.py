@@ -13,10 +13,12 @@ import pytest
 
 from shipmill.agents import AgentsConfig, Mode
 from shipmill.autonomy import Hold
-from shipmill.claude_auth import FIX as LOGIN_FIX
-from shipmill.claude_auth import ClaudeAuth
-from shipmill.claude_token import Kind, Token
 from shipmill.cli import _gate_exit
+from shipmill.domain.gate.credential import AUTH_FIX as LOGIN_FIX
+from shipmill.domain.gate.credential import ClaudeAuth, Token
+from shipmill.domain.gate.credential import CredentialKind as Kind
+from shipmill.domain.gate.watch_row import WatchRow as Finding
+from shipmill.domain.gate.worktrees import Judged
 from shipmill.errors import ReleaseError
 from shipmill.gate import (
     DRY_RUN_FIX,
@@ -26,22 +28,21 @@ from shipmill.gate import (
     Action,
     Decision,
     Failing,
-    Finding,
-    StateRead,
     TickRecord,
     decision_fix,
-    gate,
     load_tick,
-    require_dedicated,
     save_tick,
     state_dir,
 )
 from shipmill.github_auth import GitHubAuth
-from shipmill.gitrepo import Git
 from shipmill.hooks import HookTest
-from shipmill.worktrees import Judged
+from shipmill.host.gate_checkout import GitCheckout
+from shipmill.host.git import Git
+from shipmill.ops.checkout import require_dedicated
+from shipmill.reconcile.state_read import StateRead
 
 from .test_gate import ISSUES, NO_PRUNE, NOW, FakeClaude, cfg, checkout, host, on_hold
+from .tick_cases import gate
 
 __all__ = ["checkout"]  # the fixture, imported for the tests below
 
@@ -289,7 +290,7 @@ def test_s048_9_the_tick_paths_errors_carry_their_fix(checkout: Git) -> None:
     """The errors spec 048 names: a checkout on a branch, an --app-key without app_id"""
     checkout.run("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "one")
     with pytest.raises(ReleaseError) as raised:
-        require_dedicated(checkout, "main")
+        require_dedicated(GitCheckout(checkout), "main")
     assert raised.value.fix == f"git -C {checkout.root} switch --detach origin/main"
     with pytest.raises(ReleaseError, match="sets no app_id") as keyless:
         gate(checkout, REPO, cfg, FakeClaude(), issues, NOW, Hold, NO_PRUNE, app_key_named=True)

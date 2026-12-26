@@ -3,8 +3,8 @@ for (issue_fields, PULL_FACTS, PULL_DEPENDS) and the extraction that turns its a
 (issue_facts, pull_facts, person_facts), with the thread paging (complete_thread) and the reads
 of what an item depends on (item_depends) they need.
 
-Moved as it was from the triage read (state/triage.py), which re-exports each name, so the item
-cache and the list read take it without importing that script module (#3113). It runs no process
+Moved as it was from the triage read (state/triage.py), so the item cache and the list read take
+it without importing that script module (#3113). It runs no process
 and exits nothing: a read it can't take raises a ShipmillError, and a page of older comments is
 read through the GraphQL runner its caller passes in (complete_thread's graphql).
 
@@ -331,7 +331,7 @@ def pull_depends(
     hold (it holds issues alone): the `depends=` of the reading bound to a person's body
     (body_depends), and the item of the newest `waits-on` pair that opens a comment of shipmill's
     own (D-62, own_waits), as `shipmill wait` and `chains.py link` post it on shipmill's own pull
-    request, where that pair has no `turn`: a newer pair replaces an older one, as walk.waits_on
+    request, where that pair has no `turn`: a newer pair replaces an older one, as change_check.waits_on
     reads it, and a newer `turn` pair holds nothing. With trusted_only, that pair holds where a
     trusted author wrote its comment alone (D-16, #2478). A `Depends on #N` line counts for
     nothing, and so does a comment's prose. A plain #N is one of repo's own, each item once in

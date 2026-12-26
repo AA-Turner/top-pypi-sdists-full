@@ -1,7 +1,8 @@
-Metadata-Version: 2.4
+Metadata-Version: 2.5
 Name: epiweeks
-Version: 2.4.0
-Summary: Epidemiological weeks calculation based on CDC and ISO week numbering systems
+Version: 2.5.0
+Summary: Epidemiological weeks calculation based on CDC (MMWR) and ISO week numbering systems
+Project-URL: Homepage, https://epiweeks.com
 Project-URL: Repository, https://github.com/dralshehri/epiweeks
 Project-URL: Issues, https://github.com/dralshehri/epiweeks/issues
 Project-URL: Changelog, https://github.com/dralshehri/epiweeks/blob/main/CHANGELOG.md
@@ -16,15 +17,15 @@ Classifier: Intended Audience :: Science/Research
 Classifier: Operating System :: OS Independent
 Classifier: Programming Language :: Python
 Classifier: Programming Language :: Python :: 3
-Classifier: Programming Language :: Python :: 3.10
 Classifier: Programming Language :: Python :: 3.11
 Classifier: Programming Language :: Python :: 3.12
 Classifier: Programming Language :: Python :: 3.13
 Classifier: Programming Language :: Python :: 3.14
+Classifier: Programming Language :: Python :: 3.15
 Classifier: Topic :: Scientific/Engineering
 Classifier: Topic :: Utilities
 Classifier: Typing :: Typed
-Requires-Python: >=3.10
+Requires-Python: >=3.11
 Description-Content-Type: text/markdown
 
 # EpiWeeks
@@ -32,6 +33,8 @@ Description-Content-Type: text/markdown
 A Python package for accurate epidemiological weeks calculation using the US CDC (MMWR) and ISO week numbering systems.
 
 EpiWeeks provides reliable week calculations validated against CDC reference data, essential for disease surveillance, public health reporting, and epidemiological research.
+
+To look up epi weeks without writing code, use the companion site [epiweeks.com](https://epiweeks.com): a date calculator, a week calendar for every year, and printable PDF calendars.
 
 ## ✨ Features
 
@@ -63,7 +66,7 @@ pip install epiweeks
 To install using `conda`, run:
 
 ```shell
-conda install -c bioconda epiweeks
+conda install bioconda::epiweeks
 ```
 
 ## 🚀 Basic Usage

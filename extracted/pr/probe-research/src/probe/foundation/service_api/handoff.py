@@ -20,7 +20,7 @@ from probe.foundation.outbox_root.job_roots import (  # noqa: F401
     OWN_FALLBACK_ROOT_NAME, OWN_ROOT_NAME, RECORDED_ROOTS_DIRNAME, get_job_outbox_roots, get_recorded_outbox_roots,
     record_outbox_root,
 )
-
+from probe.foundation.signal_safe import SignalSafeEvent
 from .vocabularies import FENCED_SDK_METHODS, Cap
 
 #: What a start waits for the new service to answer (a cold start is 0.3 to 1 s).
@@ -120,7 +120,7 @@ def _explain_unavailable() -> str:
     return "none could be started here"
 
 
-_lock = threading.Lock()
+_lock = threading.RLock()
 #: The last `service.hello` answer: its `caps` and `outbox_journals`.
 _hello: dict = {}
 #: The keep-alive thread (`hold_open`), and whether it should run.
@@ -131,9 +131,9 @@ def _reset_after_fork() -> None:
     # A lock held at a fork (a DataLoader worker) stays held in the child; the holder thread is the
     # parent's and is not running here (nor is its connection this process's to close).
     global _lock, _check_lock, _holder, _drain_hello_lock
-    _lock = threading.Lock()
-    _check_lock = threading.Lock()
-    _drain_hello_lock = threading.Lock()
+    _lock = threading.RLock()
+    _check_lock = threading.RLock()
+    _drain_hello_lock = threading.RLock()
     _holder = None
     _held_connection.clear()
 
@@ -299,7 +299,7 @@ def _get_job_name() -> str:
 _is_first_checked = False
 _check_again_at = 0.0  #: undecided (no hello answer yet): no check asks again before this (monotonic)
 #: Held for the whole check: a request racing `start_soon`'s thread waits for its answer.
-_check_lock = threading.Lock()
+_check_lock = threading.RLock()
 
 
 def check_own_service_first() -> None:
@@ -334,7 +334,7 @@ def check_own_service_first() -> None:
 
 #: The machine service's answer to this process's hello saying `drains_itself` (N1): asked once, then kept.
 _drain_hello: list = []
-_drain_hello_lock = threading.Lock()
+_drain_hello_lock = threading.RLock()
 
 
 def is_fenced_sdk_served(api_url: str | None = None, *, should_keep_miss: bool = False) -> bool:
@@ -929,7 +929,7 @@ def _drop_held() -> None:
         connection.close()
 
 
-_release = threading.Event()
+_release = SignalSafeEvent()
 _held_folder = ""
 _held_connection: dict = {}
 

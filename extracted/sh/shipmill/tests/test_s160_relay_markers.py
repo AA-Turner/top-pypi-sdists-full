@@ -11,15 +11,14 @@ import pytest
 from shipmill import marker_text
 from shipmill import question_family as qf
 from shipmill.agent_marker import marked
-from shipmill.decision_label import _triage
 from shipmill.domain.items import answers, triage_text
 from shipmill.domain.measures.decision_tally import Talk, tally
 from shipmill.domain.measures.retro_weeks import weeks
+from shipmill.domain.measures.thread_answers import relay_refused
 from shipmill.model import Marker
 from shipmill.ops.decision_answer import Basis
 
 from . import questions, source_tree, threads
-from .test_pr_gate import load as load_pr_gate
 
 ROOT = Path(__file__).resolve().parents[1]
 BOT = "shipmill-demo[bot]"
@@ -63,16 +62,15 @@ def test_s160_31_a_questions_relay_names_the_question_only_when_it_was_read() ->
 def test_s160_24_pr_gates_answer_and_refusal_come_from_the_relay_marker(
     relay: dict[str, Any], answer_: str | None, refusal: str | None
 ) -> None:
-    pg = load_pr_gate()
     bots = frozenset({BOT})
     reply = {"author": {"login": BOT}, "body": marked(qf.relay_pair(REPO, by="amy", **relay) + "\n\n1. Land it")}
     said = threads.answer_to(reply, bots, {"amy"})
     assert (said or None) == answer_
-    assert pg.retro().relay_refused(reply, bots) == refusal
+    assert relay_refused(reply, bots) == refusal
     assert answers.takes(said or "") is (answer_ == "1")
     # a legacy relay is prose no reader reads: no answer, no refusal
     legacy = {"author": {"login": BOT}, "body": marked("Decision by `@amy`, relayed by Claude Code\n\n1. Land it")}
-    assert (threads.answer_to(legacy, bots, {"amy"}), pg.retro().relay_refused(legacy, bots)) == (
+    assert (threads.answer_to(legacy, bots, {"amy"}), relay_refused(legacy, bots)) == (
         None,
         None,
     )
@@ -112,7 +110,6 @@ def test_s160_32_decision_note_writes_its_marker_and_triage_reads_its_decided() 
         "until": "the%201.0%20release",
     }
     assert body.splitlines()[0] == f"Decision note by `@{questions.MAINTAINER}`: keep the flags, until the 1.0 release."
-    ts = _triage()
     node = {
         "comments": {
             "nodes": [
@@ -125,7 +122,7 @@ def test_s160_32_decision_note_writes_its_marker_and_triage_reads_its_decided() 
             ]
         }
     }
-    decided = ts.decided_note(node, questions.BOT)
+    decided = triage_text.decided_note(node, questions.BOT)
     assert decided == {
         "by": questions.MAINTAINER,
         "choice": "keep the flags",

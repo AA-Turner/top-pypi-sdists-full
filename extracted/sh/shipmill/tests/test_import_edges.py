@@ -1,5 +1,5 @@
 """#3178: `start` and `agents` read a claim, its lease bounds and the plain-repo rule from the model
-(`claim_lease`, `model`), so importing them loads neither the claims' operation nor `app`, nor the
+(`domain.gate.claim`, `domain.grammar`), so importing them loads neither the claims' operation nor `app`, nor the
 gate and the walk"""
 
 import subprocess
@@ -8,7 +8,13 @@ import sys
 from shipmill import agents, app, claim_lease, model
 from shipmill.domain.gate import claim
 
-HEAVY = ("shipmill.app", "shipmill.ops.claim", "shipmill.gate", "shipmill.walk")
+HEAVY = (
+    "shipmill.app",
+    "shipmill.ops.claim",
+    "shipmill.gate",
+    "shipmill.domain.gate.listing",
+    "shipmill.reconcile.walk",
+)
 
 
 def loaded(*modules: str) -> set[str]:
@@ -19,8 +25,8 @@ def loaded(*modules: str) -> set[str]:
 
 
 def test_start_and_agents_load_no_claims_app_gate_or_walk() -> None:
-    found = loaded("shipmill.start", "shipmill.agents")
-    assert {"shipmill.start", "shipmill.agents", "shipmill.claim_lease", "shipmill.model"} <= found
+    found = loaded("shipmill.domain.gate.start", "shipmill.agents")
+    assert {"shipmill.domain.gate.start", "shipmill.agents", "shipmill.domain.gate.claim"} <= found
     assert found.isdisjoint(HEAVY), sorted(found & set(HEAVY))
 
 

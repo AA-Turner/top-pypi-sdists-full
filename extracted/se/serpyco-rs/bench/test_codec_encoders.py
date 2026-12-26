@@ -50,10 +50,10 @@ def test_dump_optional(bench_or_check_refcount, codec):
     bench_or_check_refcount.group = 'optional (codec)'
 
     def inner():
-        repeat(lambda: serializer.dump(1))
-        repeat(lambda: serializer.dump(None))
+        serializer.dump(1)
+        serializer.dump(None)
 
-    bench_or_check_refcount(inner)
+    bench_or_check_refcount(repeat(inner))
 
 
 @parametrize_codec
@@ -66,10 +66,10 @@ def test_load_optional(bench_or_check_refcount, codec):
     raw_none = serializer.dump(None)
 
     def inner():
-        repeat(lambda: serializer.load(raw1))
-        repeat(lambda: serializer.load(raw_none))
+        serializer.load(raw1)
+        serializer.load(raw_none)
 
-    bench_or_check_refcount(inner)
+    bench_or_check_refcount(repeat(inner))
 
 
 @parametrize_codec
@@ -200,7 +200,7 @@ def test_load_list_bool(bench_or_check_refcount, codec):
 def test_dump_bytes(bench_or_check_refcount, codec):
     serializer = Serializer(bytes, codec=codec)
     bench_or_check_refcount.group = 'bytes (codec)'
-    data = bytes(range(256)) * 16
+    data = bytes(range(256)) * 3  # small enough for the malloc thread cache: larger blocks cost by heap layout
     bench_or_check_refcount(repeat(lambda: serializer.dump(data)))
 
 
@@ -208,7 +208,7 @@ def test_dump_bytes(bench_or_check_refcount, codec):
 def test_load_bytes(bench_or_check_refcount, codec):
     serializer = Serializer(bytes, codec=codec)
     bench_or_check_refcount.group = 'bytes (codec)'
-    data = bytes(range(256)) * 16
+    data = bytes(range(256)) * 3  # small enough for the malloc thread cache: larger blocks cost by heap layout
     raw = serializer.dump(data)
     bench_or_check_refcount(repeat(lambda: serializer.load(raw)))
 
@@ -395,8 +395,16 @@ def test_load_list_literal(bench_or_check_refcount, codec):
     serializer = Serializer(list[Literal['foo', 'bar', 1, 2, True]], codec=codec)
     bench_or_check_refcount.group = 'literal (codec)'
     data = ['foo', 'bar', 1, 2, True] * 200
-    raw = serializer.dump(data)
+    raw = Serializer(Any, codec=codec).dump(data)
     bench_or_check_refcount(repeat(lambda: serializer.load(raw)))
+
+
+@parametrize_codec
+def test_dump_list_literal(bench_or_check_refcount, codec):
+    serializer = Serializer(list[Literal['foo', 'bar', 1, 2, True]], codec=codec)
+    bench_or_check_refcount.group = 'literal (codec)'
+    data = ['foo', 'bar', 1, 2, True] * 200
+    bench_or_check_refcount(repeat(lambda: serializer.dump(data)))
 
 
 @dataclass
@@ -539,6 +547,29 @@ def test_dump_discriminated_union(bench_or_check_refcount, codec):
     bench_or_check_refcount(repeat(inner))
 
 
+@dataclass
+class TreeLeaf:
+    type: Literal['leaf']
+    text: str
+
+
+@dataclass
+class TreeNode:
+    type: Literal['node']
+    children: list[Annotated[Union['TreeNode', TreeLeaf], Discriminator('type')]]
+
+
+@parametrize_codec
+def test_load_discriminated_union_nested(bench_or_check_refcount, codec):
+    serializer = Serializer(TreeNode, codec=codec)
+    data = TreeNode(type='node', children=[])
+    for _ in range(20):
+        data = TreeNode(type='node', children=[TreeLeaf(type='leaf', text='hello'), data])
+    bench_or_check_refcount.group = 'union (codec)'
+    raw = serializer.dump(data)
+    bench_or_check_refcount(repeat(lambda: serializer.load(raw)))
+
+
 @parametrize_codec
 def test_load_union(bench_or_check_refcount, codec):
     @dataclass
@@ -554,12 +585,8 @@ def test_load_union(bench_or_check_refcount, codec):
 
 @parametrize_codec
 def test_load_union_miss_first(bench_or_check_refcount, codec):
-    @dataclass
-    class Foo:
-        foo: int
-
-    # First variant (Foo) always misses for an int — this measures the miss cost.
-    serializer = Serializer(Union[Foo, int], codec=codec)
+    # Both members accept a number, so the first one is tried and misses: this measures the miss cost.
+    serializer = Serializer(Union[Literal[0], int], codec=codec)
     data = 42
     bench_or_check_refcount.group = 'union (codec)'
     raw = serializer.dump(data)

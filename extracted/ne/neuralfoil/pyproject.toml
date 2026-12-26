@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "NeuralFoil"
-version = "0.4.1"
+version = "0.4.3"
 description = "NeuralFoil is an airfoil aerodynamics analysis tool using physics-informed machine learning, in pure Python/NumPy."
 readme = "README.md"
 requires-python = ">=3.11"
@@ -80,6 +80,7 @@ dev = [
     { include-group = "training" },
     "ipykernel>=7.3.0",
     "ipython>=9.15.0",
+    "jax>=0.4.36",
     "pytest>=7.0",
 ]
 

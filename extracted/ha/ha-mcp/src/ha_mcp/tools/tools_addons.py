@@ -12,9 +12,8 @@ import asyncio
 import base64
 import json
 import logging
-import re
 import ssl
-from collections.abc import Sequence
+from collections.abc import KeysView, Sequence
 from typing import Annotated, Any, ClassVar, Literal, NoReturn
 from urllib.parse import unquote, urlsplit
 
@@ -38,6 +37,7 @@ from ..errors import (
     create_validation_error,
 )
 from ..redaction import (
+    redact_refused_options,
     redaction_enabled,
     register_known_secret_values,
 )
@@ -49,6 +49,8 @@ from .addon_configuration import (
 )
 from .addon_connection_hints import (
     addon_connection_failure_suggestions,
+    errors_with_app_state,
+    refusal_names_a_repository,
     supervisor_error_parts,
 )
 from .addon_ingress_bridge import (
@@ -71,6 +73,8 @@ from .app_reads import (
     get_addon_info,
     list_addons,
     list_available_addons,
+    note_unstored_options,
+    reject_unused_filters,
 )
 from .app_supervisor_calls import (
     _raise_supervisor_write_outcome_unknown,
@@ -78,10 +82,12 @@ from .app_supervisor_calls import (
     _validate_supervisor_slug,
 )
 from .coercion import JSON_STRING_COERCION
+from .core_refusals import raise_core_refusal
 from .helpers import (
     exception_to_structured_error,
     log_tool_usage,
     raise_tool_error,
+    structured_error_body,
     tool_error_from_response,
     validate_identifier_not_empty,
 )
@@ -89,31 +95,20 @@ from .tool_hints import read_only_hints, write_hints
 
 logger = logging.getLogger(__name__)
 
-# Supervisor's StoreManager maps both official repository URLs to "core".
-_CORE_REPOSITORY_SOURCES = frozenset(
-    {
-        "core",
-        "https://github.com/home-assistant/apps",
-        "https://github.com/home-assistant/addons",
-    }
-)
-
 
 async def _create_ingress_session(client: HomeAssistantClient, slug: str) -> str:
     """Open an ingress session for this client's user. Core first checks that
     the user may open ``slug``'s panel; the session itself is the user's."""
     try:
-        response = await client.send_websocket_message(
+        payload = await client.run_ws_command(
             {"type": "supervisor/ingress/session", "slug": slug}
         )
-        if not response.get("success"):
-            raise HomeAssistantCommandError.from_reply(
-                response,
-                f"Core refused the ingress session for {slug}: {response.get('error')}",
-            )
-    except (HomeAssistantCommandError, HomeAssistantConnectionError) as exc:
+    except HomeAssistantCommandError as refusal:
+        raise_core_refusal(
+            f"Core refused the ingress session for {slug}", refusal, {"slug": slug}
+        )
+    except HomeAssistantConnectionError as exc:
         exception_to_structured_error(exc, context={"slug": slug})
-    payload = response.get("result")
     session = payload.get("session") if isinstance(payload, dict) else None
     if not isinstance(session, str) or not session:
         raise_tool_error(
@@ -160,16 +155,7 @@ async def _resolve_http_route(
     headers: dict[str, str] = {}
 
     if port:
-        addon_ip = addon.get("ip_address", "")
-        if not addon_ip:
-            raise_tool_error(
-                create_error_response(
-                    ErrorCode.INTERNAL_ERROR,
-                    f"App (add-on) '{addon_name}' is missing ip_address",
-                    context={"slug": addon.get("slug"), "ip_address": addon_ip},
-                )
-            )
-        return f"http://{addon_ip}:{port}/{normalized_path}", headers
+        return f"http://{addon['ip_address']}:{port}/{normalized_path}", headers
 
     ingress_entry = addon.get("ingress_entry")
     if not ingress_entry:
@@ -214,7 +200,19 @@ def _validate_addon_access(
     port: int | None,
     ingress_suggestions: list[str],
 ) -> None:
-    """Raise a structured error if the app (add-on) is stopped or lacks Ingress."""
+    """Raise a structured error if the app (add-on) is not installed, has no
+    address or lacks Ingress."""
+    if addon.get("installed") is False:
+        raise_tool_error(
+            create_error_response(
+                ErrorCode.SERVICE_CALL_FAILED,
+                f"App (add-on) '{addon_name}' is not installed",
+                suggestions=[
+                    f"Install the app (add-on) first with: ha_manage_app(slug='{slug}', action='install')",
+                ],
+                context={"slug": slug},
+            )
+        )
     if not port and not addon.get("ingress"):
         raise_tool_error(
             create_error_response(
@@ -224,11 +222,13 @@ def _validate_addon_access(
                 context={"slug": slug},
             )
         )
-    if addon.get("state") != "started":
+    # Supervisor's address for an app it knows no container network of. A request
+    # to it would reach the sender's own host instead of the app.
+    if addon.get("ip_address") == "0.0.0.0":
         raise_tool_error(
             create_error_response(
                 ErrorCode.SERVICE_CALL_FAILED,
-                f"App (add-on) '{addon_name}' is not running (state: {addon.get('state')})",
+                f"App (add-on) '{addon_name}' has no network address (state: {addon.get('state')})",
                 suggestions=[
                     f"Start the app (add-on) first with: ha_manage_app(slug='{slug}', action='start')",
                 ],
@@ -373,7 +373,7 @@ def _raise_ws_handshake_failure(
     """Report an app's refused WebSocket handshake, whichever route carried it."""
     suggestions = [
         "Check that the app (add-on) supports WebSocket on this path",
-        f"Use ha_get_app(slug='{slug}') to inspect available endpoints",
+        f"Use ha_get_app(slug='{slug}') to inspect its ports and options",
     ]
     # 401/403 means auth was rejected, not a path-shape problem.
     if status in (401, 403):
@@ -427,11 +427,7 @@ async def _call_addon_ws(
     normalized = _app_request_target(path)
 
     # 2. Get app info and validate access
-    addon_response = await get_addon_info(client, slug)
-    if not addon_response.get("success"):
-        raise_tool_error(addon_response)
-
-    addon = addon_response["addon"]
+    addon = (await get_addon_info(client, slug))["addon"]
     addon_name = addon.get("name", slug)
     _validate_addon_access(
         addon,
@@ -445,71 +441,73 @@ async def _call_addon_ws(
     )
 
     headers = httpx.Headers(call.headers)
-    # 3. Running as the app, only the component reaches the app's ingress.
-    if port is None and is_running_in_addon():
-        ws_url = f"{addon.get('ingress_entry', '')}/{normalized}"
-        reply = await ask_app_ingress_ws(client, addon, normalized, call)
-        if reply.get("handshake"):
-            _raise_ws_handshake_failure(
-                addon, slug, path, port, reply.get("status"), reply["error"]
-            )
-        session = ingress_ws_session(reply)
-    else:
-        ws_url, route = await _resolve_ws_route(client, addon, normalized, port)
-        _add_route_headers(headers, route)
-        # Built before the try so a CA-store failure is reported as such rather
-        # than as the app being unreachable.
-        ssl_context = _build_ws_ssl_context(ws_url, client.verify_ssl, slug)
-        try:
-            session = await run_ws_session(ws_url, headers, call, ssl_context)
-        except websockets.exceptions.InvalidHandshake as e:
-            status = (
-                e.response.status_code
-                if isinstance(e, websockets.exceptions.InvalidStatus)
-                else None
-            )
-            _raise_ws_handshake_failure(addon, slug, path, port, status, str(e))
-        except websockets.exceptions.ConnectionClosed as e:
-            raise_tool_error(
-                create_error_response(
-                    ErrorCode.SERVICE_CALL_FAILED,
-                    f"WebSocket connection to '{addon_name}' closed unexpectedly: {e!s}",
-                    suggestions=[
-                        "The app (add-on) may have rejected the connection or restarted",
-                        "Try again or check app (add-on) logs for errors",
-                    ],
-                    context={"slug": slug, "path": path},
+    with errors_with_app_state(addon):
+        # 3. Running as the app, only the component reaches the app's ingress.
+        if port is None and is_running_in_addon():
+            ws_url = f"{addon.get('ingress_entry', '')}/{normalized}"
+            reply = await ask_app_ingress_ws(client, addon, normalized, call)
+            if reply.get("handshake"):
+                _raise_ws_handshake_failure(
+                    addon, slug, path, port, reply.get("status"), reply["error"]
                 )
-            )
-        except TimeoutError:
-            raise_tool_error(
-                create_error_response(
-                    ErrorCode.TIMEOUT_OPERATION,
-                    f"Operation 'WebSocket connection to {addon_name!r}' timed out after {call.timeout}s",
-                    details=f"path={path}",
-                    context={
-                        "slug": slug,
-                        "path": path,
-                        "operation": f"WebSocket connection to '{addon_name}'",
-                        "timeout_seconds": call.timeout,
-                        "direct_port": bool(port),
-                    },
-                    suggestions=addon_connection_failure_suggestions(
-                        client, port, slug, timed_out=True
-                    ),
+            session = ingress_ws_session(reply)
+        else:
+            ws_url, route = await _resolve_ws_route(client, addon, normalized, port)
+            _add_route_headers(headers, route)
+            # Built before the try so a CA-store failure is reported as such rather
+            # than as the app being unreachable.
+            ssl_context = _build_ws_ssl_context(ws_url, client.verify_ssl, slug)
+            try:
+                session = await run_ws_session(ws_url, headers, call, ssl_context)
+            except websockets.exceptions.InvalidHandshake as e:
+                status = (
+                    e.response.status_code
+                    if isinstance(e, websockets.exceptions.InvalidStatus)
+                    else None
                 )
-            )
-        except OSError as e:
-            _raise_connect_failure(
-                client,
-                e,
-                label=f"app (add-on) '{addon_name}' WebSocket",
-                url=ws_url,
-                slug=slug,
-                port=port,
-            )
+                _raise_ws_handshake_failure(addon, slug, path, port, status, str(e))
+            except websockets.exceptions.ConnectionClosed as e:
+                raise_tool_error(
+                    create_error_response(
+                        ErrorCode.SERVICE_CALL_FAILED,
+                        f"WebSocket connection to '{addon_name}' closed unexpectedly: {e!s}",
+                        suggestions=[
+                            "The app (add-on) may have rejected the connection or restarted",
+                            "Try again or check app (add-on) logs for errors",
+                        ],
+                        context={"slug": slug, "path": path},
+                    )
+                )
+            except TimeoutError:
+                raise_tool_error(
+                    create_error_response(
+                        ErrorCode.TIMEOUT_OPERATION,
+                        f"Operation 'WebSocket connection to {addon_name!r}' timed out after {call.timeout}s",
+                        details=f"path={path}",
+                        context={
+                            "slug": slug,
+                            "path": path,
+                            "operation": f"WebSocket connection to '{addon_name}'",
+                            "timeout_seconds": call.timeout,
+                            "direct_port": bool(port),
+                        },
+                        suggestions=addon_connection_failure_suggestions(
+                            client, port, slug, timed_out=True
+                        ),
+                    )
+                )
+            except OSError as e:
+                _raise_connect_failure(
+                    client,
+                    e,
+                    label=f"app (add-on) '{addon_name}' WebSocket",
+                    url=ws_url,
+                    slug=slug,
+                    port=port,
+                )
 
-    return build_ws_result(slug, addon_name, ws_url, headers, call, session)
+        result = build_ws_result(slug, addon_name, ws_url, headers, call, session)
+        return {**result, "state": addon.get("state")}
 
 
 _ARRAY_PATCH_OPS = {"patch", "delete", "add", "delete_where"}
@@ -677,17 +675,6 @@ def _op_delete_where(
     ]
     removed = len(working) - len(new_working)
     entry: dict[str, Any] = {"field": field, "value": value, "count": removed}
-    # Distinguish "value not present" from "field name unknown to any item" —
-    # the latter is almost always a typo and would otherwise silently give
-    # count=0. Only warn when there are dict items to inspect; an empty or
-    # all-non-dict array would trivially satisfy `not any(...)` and produce
-    # a misleading typo suggestion.
-    inspectable = [it for it in new_working if isinstance(it, dict)]
-    if removed == 0 and inspectable and not any(field in it for it in inspectable):
-        entry.setdefault("warnings", []).append(
-            f"field {field!r} is not present on any item — "
-            "check for a typo in the field name"
-        )
     return new_working, entry
 
 
@@ -959,7 +946,7 @@ def _add_http_error_hints(
                     )
                 else:
                     result["suggestion"] = (
-                        "This app (add-on) is blocking direct connections (likely Nginx IP restriction). "
+                        "This app (add-on) may be restricting connections (for example an Nginx IP restriction). "
                         "Try using the 'port' parameter to connect to the app's direct access port "
                         "(see addon_config.ports above) with 'leave_front_door_open' enabled. "
                         "Example: ha_manage_app(slug='...', path='...', port=<direct_port>). "
@@ -1000,7 +987,8 @@ async def _call_addon_api(
         client: Home Assistant REST client
         slug: App slug (e.g., "<prefix>_nodered")
         path: API path relative to app root (e.g., "/flows")
-        method: HTTP method (GET, POST, PUT, DELETE, PATCH, HEAD, OPTIONS)
+        method: HTTP method, sent as given; Core's ingress view (or the app on
+            a direct port) answers one it does not take
         body: Request body (dict, list, pre-encoded text, or raw bytes)
         timeout: Request timeout in seconds (default 30)
         port: Override port to connect to (e.g., direct access port instead of ingress port)
@@ -1028,11 +1016,7 @@ async def _call_addon_api(
     normalized = _app_request_target(path)
 
     # 2. Get app info and validate access
-    addon_response = await get_addon_info(client, slug)
-    if not addon_response.get("success"):
-        raise_tool_error(addon_response)
-
-    addon = addon_response["addon"]
+    addon = (await get_addon_info(client, slug))["addon"]
     addon_name = addon.get("name", slug)
     _validate_addon_access(
         addon,
@@ -1058,36 +1042,37 @@ async def _call_addon_api(
     elif isinstance(body, bytes):
         request_headers.setdefault("Content-Type", "application/octet-stream")
 
-    # 4. Running as the app, only the component reaches the app's ingress.
-    if port is None and is_running_in_addon():
-        url = f"{addon.get('ingress_entry', '')}/{normalized}"
-        reply = await ask_app_ingress(
-            client,
+    with errors_with_app_state(addon):
+        # 4. Running as the app, only the component reaches the app's ingress.
+        if port is None and is_running_in_addon():
+            url = f"{addon.get('ingress_entry', '')}/{normalized}"
+            reply = await ask_app_ingress(
+                client,
+                addon,
+                normalized,
+                timeout,
+                method=method.upper(),
+                headers=dict(request_headers),
+                **_bridge_body(body),
+            )
+            response = ingress_http_response(reply, method.upper(), url)
+        else:
+            response = await _send_app_http(
+                client, addon, normalized, port, method, request_headers, body, timeout
+            )
+        return _app_http_result(
+            response,
             addon,
-            normalized,
-            timeout,
-            method=method.upper(),
-            headers=dict(request_headers),
-            **_bridge_body(body),
+            path,
+            port,
+            url=str(response.request.url),
+            request_headers=request_headers,
+            debug=debug,
+            offset=offset,
+            limit=limit,
+            python_transform=python_transform,
+            raw=raw,
         )
-        response = ingress_http_response(reply, method.upper(), url)
-    else:
-        response = await _send_app_http(
-            client, addon, normalized, port, method, request_headers, body, timeout
-        )
-    return _app_http_result(
-        response,
-        addon,
-        path,
-        port,
-        url=str(response.request.url),
-        request_headers=request_headers,
-        debug=debug,
-        offset=offset,
-        limit=limit,
-        python_transform=python_transform,
-        raw=raw,
-    )
 
 
 def _bridge_body(body: str | bytes | None) -> dict[str, str]:
@@ -1148,6 +1133,15 @@ async def _send_app_http(
                 suggestions=addon_connection_failure_suggestions(
                     client, port, slug, timed_out=True
                 ),
+            )
+        )
+    except httpx.TransportError as e:
+        raise_tool_error(
+            create_error_response(
+                ErrorCode.SERVICE_CALL_FAILED,
+                f"Connection to '{addon_name}' broke off before a full answer: {e!s}",
+                suggestions=["The app (add-on) may have acted on it; check first"],
+                context={"slug": slug, "path": path},
             )
         )
     return response
@@ -1215,19 +1209,11 @@ def _app_http_result(
         transformed,
         truncated,
     )
+    result["state"] = addon.get("state")
     if as_base64 and python_transform is None:
         result["response_encoding"] = "base64"
     _add_http_error_hints(result, response, addon, slug, direct_port=bool(port))
     return result
-
-
-def _tool_error_payload(exc: ToolError) -> dict[str, Any] | None:
-    """The structured error a ToolError carries, when it carries one."""
-    try:
-        payload = json.loads(str(exc))
-    except ValueError:
-        return None
-    return payload if isinstance(payload.get("error"), dict) else None
 
 
 class AddOnTools:
@@ -1253,6 +1239,7 @@ class AddOnTools:
         query: str | None,
         include: Sequence[str] | None = None,
     ) -> dict[str, Any]:
+        reject_unused_filters(source, slug, include_stats, repository, query)
         if slug:
             return await get_addon_details(self._client, slug, include or [])
         if include is not None:
@@ -1263,26 +1250,12 @@ class AddOnTools:
                 )
             )
 
-        effective_source = (source or "installed").lower()
-
-        if effective_source == "registries":
+        if source == "registries":
             reply = await _supervisor_api_call(self._client, "/docker/registries")
             return {"success": True, "registries": reply["result"]["registries"]}
-        if effective_source == "available":
-            result = await list_available_addons(self._client, repository, query)
-        elif effective_source == "installed":
-            result = await list_addons(self._client, include_stats)
-        else:
-            raise_tool_error(
-                create_validation_error(
-                    f"Invalid source: {source}. Must be 'installed', 'available' "
-                    "or 'registries'.",
-                    parameter="source",
-                    details="Valid sources: installed, available, registries",
-                )
-            )
-
-        return result
+        if source == "available":
+            return await list_available_addons(self._client, repository, query)
+        return await list_addons(self._client, include_stats)
 
     @staticmethod
     def _validate_manage_mode(path: str | None, config_data: dict[str, Any]) -> None:
@@ -1440,7 +1413,7 @@ class AddOnTools:
         except ToolError as exc:
             # Supervisor refuses an app updating itself; its update entity
             # installs the update instead.
-            payload = _tool_error_payload(exc)
+            payload = structured_error_body(exc)
             if key == "update" and is_running_in_addon() and payload:
                 payload["error"].setdefault("suggestions", []).insert(
                     0,
@@ -1460,26 +1433,30 @@ class AddOnTools:
         return result
 
     async def _add_state_after_start(
-        self, result: dict[str, Any], slug: str, key: str
-    ) -> None:
-        """Supervisor accepts the start of an app that then exits, so the
-        result carries the state Supervisor reports right after."""
+        self, result: dict[str, Any], slug: str, key: str, *, started: bool = True
+    ) -> dict[str, Any] | None:
+        """The app's info read right after Supervisor accepted ``key``, with its
+        state in the result; None, and a warning, when the read fails, since
+        the accepted write is not repeated. ``started`` warns of a state other
+        than 'started': Supervisor accepts the start of an app that then exits."""
         try:
             info = await _supervisor_api_call(self._client, f"/addons/{slug}/info")
-        except ToolError as exc:
-            payload = _tool_error_payload(exc)
+        except (ToolError, HomeAssistantConnectionError) as exc:
+            payload = structured_error_body(exc) if isinstance(exc, ToolError) else None
             cause = payload["error"].get("message") if payload else str(exc)
             result["warnings"] = [
                 f"Supervisor accepted the {key}, but reading the app's state "
                 f"failed ({cause}); check ha_get_app(slug={slug!r})."
             ]
-            return
+            return None
         result["state"] = state = info["result"].get("state")
-        if state != "started":
+        if started and state != "started":
             result["warnings"] = [
                 f"Supervisor accepted the {key}, but the app is in state "
                 f"{state!r}, not 'started'; its log says why."
             ]
+        saved: dict[str, Any] = info["result"]
+        return saved
 
     async def _write_stdin(
         self, slug: str, options: dict[str, Any] | None
@@ -1487,7 +1464,7 @@ class AddOnTools:
         """Write to the app's standard input through Core's ``hassio.app_stdin``,
         which judges the payload."""
         try:
-            reply = await self._client.send_websocket_message(
+            await self._client.run_ws_command(
                 {
                     "type": "call_service",
                     "domain": "hassio",
@@ -1495,10 +1472,6 @@ class AddOnTools:
                     "service_data": {**(options or {}), "app": slug},
                 }
             )
-            if not reply.get("success"):
-                raise HomeAssistantCommandError.from_reply(
-                    reply, str(reply.get("error"))
-                )
         except (HomeAssistantCommandError, HomeAssistantCommandNotSent) as exc:
             exception_to_structured_error(exc, context={"slug": slug})
         except HomeAssistantConnectionError as exc:
@@ -1539,14 +1512,6 @@ class AddOnTools:
                 data={hostname: login or {}},
             )
             return {"success": True, "action": key, "registry": hostname}
-        # Here the hostname becomes one segment of Supervisor's endpoint.
-        if hostname in (".", "..") or not re.fullmatch(r"[^\s/?#%]+", hostname):
-            raise_tool_error(
-                create_validation_error(
-                    "'registry' is the registry's bare hostname, without a path.",
-                    parameter="registry",
-                )
-            )
         await _supervisor_api_call(
             self._client, f"/docker/registries/{hostname}", method="DELETE"
         )
@@ -1840,15 +1805,14 @@ class AddOnTools:
             store = {}
         repos = store.get("result", {}).get("repositories")
         field = "source" if key == "add_repository" else "slug"
+        # An add is matched on each row's source and on the url Supervisor serves.
+        names = (field, "url") if key == "add_repository" else (field,)
         if isinstance(repos, list) and all(
             isinstance(row, dict) and isinstance(row.get(field), str) for row in repos
         ):
-            identities = (
-                _CORE_REPOSITORY_SOURCES
-                if field == "source" and repository in _CORE_REPOSITORY_SOURCES
-                else {repository}
-            )
-            present = any(row[field] in identities for row in repos)
+            present = any(repository in (row.get(n) for n in names) for row in repos)
+            if key == "add_repository" and not present:
+                present = refusal_names_a_repository(detail, repos)
             if present == (key == "add_repository"):
                 verb = "already registered" if present else "not registered"
                 return self._repo_noop_result(key, repository, verb)
@@ -1908,7 +1872,7 @@ class AddOnTools:
                 data={"protected": protected},
             )
         except ToolError as exc:
-            payload = _tool_error_payload(exc)
+            payload = structured_error_body(exc)
             if not saved or payload is None:
                 raise
             payload["saved_fields"] = saved
@@ -1919,12 +1883,43 @@ class AddOnTools:
             payload[key] = ["protected"]
             raise tool_error_from_response(payload) from exc
 
+    async def _info_for_restart(
+        self, slug: str, keys: KeysView[str]
+    ) -> dict[str, Any] | None:
+        """The app's info when the write changes what it reads at start."""
+        if not {"options", "network", "audio_input", "audio_output"} & keys:
+            return None
+        reply = await _supervisor_api_call(self._client, f"/addons/{slug}/info")
+        info: dict[str, Any] = reply["result"]
+        return info
+
+    async def _write_config(self, slug: str, config_data: dict[str, Any]) -> None:
+        """Save ``config_data`` through Supervisor's options endpoint; protection
+        mode is saved by its own endpoint, as the Apps page does."""
+        protected = config_data.pop("protected", None)
+        if config_data:
+            await _supervisor_api_call(
+                self._client, f"/addons/{slug}/options", method="POST", data=config_data
+            )
+        if protected is not None:
+            await self._save_protection(slug, protected, saved=list(config_data))
+            config_data["protected"] = protected
+
+    @staticmethod
+    def _start_state(info: dict[str, Any]) -> dict[str, Any]:
+        """Supervisor's state for the app. Only a started app gets
+        ``pending_restart``: the Apps page offers a restart after such a save
+        only when the app is running."""
+        state = info.get("state")
+        if state == "started":
+            return {"state": state, "status": "pending_restart"}
+        return {"state": state}
+
     async def _execute_config_mode(
         self, slug: str, config_data: dict[str, Any], *, merge: bool
     ) -> dict[str, Any]:
         if is_running_in_addon():
             await self._reject_self_change_in_addon(slug, "configure")
-        ignored_fields: list[str] = []
         # The parameter the caller named the options in.
         parameter = "options" if merge else "configuration"
         options = config_data.get("options")
@@ -1937,10 +1932,9 @@ class AddOnTools:
                     )
                 )
             reject_redacted_options(options, parameter)
-            info = await _supervisor_api_call(self._client, f"/addons/{slug}/info")
-            candidate, ignored_fields = prepare_app_options(
-                slug, info["result"], options, merge=merge
-            )
+        info = await self._info_for_restart(slug, config_data.keys())
+        if options is not None:
+            candidate = prepare_app_options(slug, info or {}, options, merge=merge)
             config_data["options"] = candidate
             if candidate:
                 # Supervisor interprets an empty validation payload as "use the
@@ -1952,6 +1946,7 @@ class AddOnTools:
                     data=candidate,
                 )
                 verdict = validation["result"]
+                verdict["message"] = redact_refused_options(verdict["message"])
                 if verdict.get("valid") is not True:
                     raise_tool_error(
                         create_validation_error(
@@ -1965,42 +1960,29 @@ class AddOnTools:
                         )
                     )
 
-        # Protection mode is saved by its own endpoint, as the Apps page does.
-        protected = config_data.pop("protected", None)
-        if config_data:
-            await _supervisor_api_call(
-                self._client,
-                f"/addons/{slug}/options",
-                method="POST",
-                data=config_data,
-            )
-        if protected is not None:
-            await self._save_protection(slug, protected, saved=list(config_data))
-            config_data["protected"] = protected
+        await self._write_config(slug, config_data)
         submitted_fields = list(config_data.keys())
-        if {"options", "network", "audio_input", "audio_output"} & config_data.keys():
-            response: dict = {
-                "status": "pending_restart",
-                "message": (
-                    f"Configuration submitted for app (add-on) '{slug}'. "
-                    "Start or restart the app for configuration changes to take effect."
-                ),
-                "submitted_fields": submitted_fields,
-            }
-        else:
-            response = {
-                "success": True,
-                "message": f"Configuration updated for app (add-on) '{slug}'.",
-                "submitted_fields": submitted_fields,
-            }
-        if ignored_fields:
-            response.setdefault("warnings", []).append(
-                f"{len(ignored_fields)} field(s) not in app (add-on) schema were ignored "
-                f"before write: {ignored_fields}. Use ha_get_app(slug) to see the "
-                "declared schema."
-            )
-            response["ignored_fields"] = ignored_fields
+        response: dict = {
+            "success": True,
+            "message": f"Configuration updated for app (add-on) '{slug}'.",
+            "submitted_fields": submitted_fields,
+        }
+        if info is not None:
+            await self._add_saved_state(response, slug, options)
         return response
+
+    async def _add_saved_state(
+        self, response: dict[str, Any], slug: str, options: dict[str, Any] | None
+    ) -> None:
+        """The state Supervisor reports after the save, and the options it
+        did not store once its schema had dropped what it does not take."""
+        saved = await self._add_state_after_start(
+            response, slug, "options", started=False
+        )
+        if saved is None:
+            return
+        response.update(self._start_state(saved))
+        note_unstored_options(response, options, saved.get("options") or {})
 
     @staticmethod
     def _validate_array_patch_input(
@@ -2395,14 +2377,6 @@ class AddOnTools:
         request_headers: dict[str, str] | None,
         timeout: int,
     ) -> dict[str, Any]:
-        valid_methods = {"GET", "POST", "PUT", "DELETE", "PATCH", "HEAD", "OPTIONS"}
-        if method.upper() not in valid_methods:
-            raise_tool_error(
-                create_validation_error(
-                    f"Invalid HTTP method: {method}. Must be one of: {', '.join(sorted(valid_methods))}",
-                    parameter="method",
-                )
-            )
         result = await _call_addon_api(
             client=self._client,
             slug=slug,
@@ -2598,9 +2572,7 @@ def register_addon_tools(mcp: Any, client: HomeAssistantClient, **kwargs: Any) -
             Field(
                 description="App (add-on) source. 'registries' lists the container "
                 "registries Supervisor holds a login for (hostname and username). "
-                "Rows are Supervisor's own: 'version' is the installed version "
-                "(null for a store app that is not installed) and "
-                "'version_latest' the one an install or update brings.",
+                "Ignored with slug.",
                 default=None,
             ),
         ] = None,
@@ -2616,21 +2588,24 @@ def register_addon_tools(mcp: Any, client: HomeAssistantClient, **kwargs: Any) -
         include_stats: Annotated[
             bool,
             Field(
-                description="Include CPU/memory usage statistics (only for source='installed')",
+                description="Include each app's CPU, memory, network and disk "
+                "statistics; warnings give Supervisor's reason for an app "
+                "without any (only for source='installed', not with slug)",
                 default=False,
             ),
         ] = False,
         repository: Annotated[
             str | None,
             Field(
-                description="Filter by repository slug, e.g., 'core', 'community' (only for source='available')",
+                description="Filter by repository slug, as the result's "
+                "'repositories' lists them (only for source='available', not with slug)",
                 default=None,
             ),
         ] = None,
         query: Annotated[
             str | None,
             Field(
-                description="App (add-on) name/description filter (only for source='available')",
+                description="App (add-on) name/description filter (only for source='available', not with slug)",
                 default=None,
             ),
         ] = None,
@@ -2640,7 +2615,8 @@ def register_addon_tools(mcp: Any, client: HomeAssistantClient, **kwargs: Any) -
             JSON_STRING_COERCION,
             Field(
                 description="Only with slug: more of Supervisor's data on the app. "
-                "'changelog' and 'documentation' are the app's own Markdown; "
+                "'changelog' and 'documentation' are the app's own Markdown, or "
+                "Supervisor's text that it found none; "
                 "'availability' says whether it can be installed on this system "
                 "and Supervisor's reason when not; 'options_check' is "
                 "Supervisor's check of the saved options. Needs the ha_mcp_tools "
@@ -2655,6 +2631,10 @@ def register_addon_tools(mcp: Any, client: HomeAssistantClient, **kwargs: Any) -
         ``ha_manage_app``. Use ``slug`` for details, ``source="installed"`` for an
         inventory, ``source="available"`` for store discovery, or
         ``source="registries"`` for the container registry logins.
+
+        Rows are Supervisor's own: ``version`` is the installed version (null for
+        a store app that is not installed), ``version_latest`` the one an install
+        or update brings.
 
         Requires Home Assistant OS or Supervised.
         """
@@ -2701,7 +2681,9 @@ def register_addon_tools(mcp: Any, client: HomeAssistantClient, **kwargs: Any) -
         method: Annotated[
             str,
             Field(
-                description="Proxy mode only. HTTP method: GET, POST, PUT, DELETE, PATCH, HEAD, OPTIONS.",
+                description="Proxy mode only. HTTP method, sent as given (GET, POST, "
+                "PUT, DELETE, PATCH, HEAD, OPTIONS, ...); Home Assistant's ingress view, "
+                "or the app on a direct port, answers one it does not take.",
                 default="GET",
             ),
         ] = "GET",

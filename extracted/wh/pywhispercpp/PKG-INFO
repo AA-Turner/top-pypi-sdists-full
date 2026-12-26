@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: pywhispercpp
-Version: 1.5.1
+Version: 1.5.3
 Summary: Python bindings for whisper.cpp
 Author: absadiki
 License: MIT

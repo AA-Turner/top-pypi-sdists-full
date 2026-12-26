@@ -67,7 +67,7 @@ class RunCreateMixin:
         # identifier and goes undeclared, so the server keeps it, and any
         # description sent beside it (agent_session.default_authorship). A name
         # Probe composed declares `composed`, unless a description rides along:
-        # those are someone's words, and `composed` would hand them to generation.
+        # those are someone's words, and `composed` would mark them a placeholder.
         if authored_by is None and isinstance(name, agent_session.ComposedName) and not description:
             authored_by = agent_session.AUTHORSHIP_COMPOSED
         _put_authorship(body, authored_by, is_new_run_name=bool(name))
@@ -108,7 +108,7 @@ class RunCreateMixin:
                     "claim. If this run CONSUMED the parent's output rather than "
                     "re-attempting it (an eval of its checkpoint, training on its "
                     "rollouts), that is a lineage edge, not parentage: use "
-                    "`probe edge add --relation consumes`."
+                    "`probe lineage add --relation consumes`."
                 )
             body["parent_run_id"] = parent_run_id
             body["parent_relation"] = parent_relation

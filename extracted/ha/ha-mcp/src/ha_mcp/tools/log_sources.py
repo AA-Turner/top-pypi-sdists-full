@@ -20,18 +20,16 @@ from ..client.error_log_journald import log_lines
 from ..client.rest_client import (
     HomeAssistantAPIError,
     HomeAssistantAuthError,
+    HomeAssistantCommandError,
     HomeAssistantConnectionError,
 )
 from ..errors import ErrorCode, create_error_response
-from .component_api import (
-    ask_component,
-    component_unusable_warning,
-    get_component_caps,
-)
+from .component_advice import component_unusable_warning, raise_component_unusable
+from .component_api import ask_component, get_component_caps
 from .core_log_reader import CoreLogWindow, core_log_window
+from .core_refusals import raise_core_refusal
 from .error_log_parsing import (
     _DEFAULT_TOP_N,
-    _EMPTY_FETCH_WARNING,
     _ERROR_LOG_HEADER_LOOKBACK_LINES,
     _attach_error_log_pagination,
     _error_log_window_lines,
@@ -56,6 +54,7 @@ from .log_common import (
     _coerce_limit,
 )
 from .no_component import no_component_only
+from .response_helpers import warn_ignored
 from .util_helpers import normalize_log_level
 
 logger = logging.getLogger(__name__)
@@ -217,6 +216,23 @@ def _cap_system_log_messages(entries: list[Any]) -> int:
     return capped
 
 
+def _source_file(entry: dict[str, Any]) -> str:
+    """The file that logged a ``system_log`` entry, which Core's own log tool
+    searches beside the logger name."""
+    source = entry.get("source")
+    return str(source[0]) if isinstance(source, (list, tuple)) and source else ""
+
+
+def _attribution_warning(reply: dict[str, Any]) -> str | None:
+    """Why the component could not apply the frontend's own attribution, if so."""
+    if not (reason := reply.get("unattributed_reason")):
+        return None
+    return (
+        "Integrations were read from logger names only, so an entry logged from an "
+        f"integration's file under another logger is not listed under it: {reason}."
+    )
+
+
 def _integration_counts(entries: list[Any]) -> dict[str, dict[str, int]]:
     counts: dict[str, dict[str, int]] = {}
     for entry in entries:
@@ -238,7 +254,8 @@ class CoreLogSourcesMixin:
 
     async def _system_entries(
         self, integration: str | None
-    ) -> tuple[list[Any], str | None]:
+    ) -> tuple[list[Any], str | None, bool]:
+        """The entries, a warning about them, and whether they are attributed."""
         params = {"integration": integration} if integration else {}
         reply = await ask_component(self._client, "system_log_entries", **params)
         if reply is not None:
@@ -246,30 +263,25 @@ class CoreLogSourcesMixin:
                 raise_tool_error(
                     create_error_response(ErrorCode.RESOURCE_NOT_FOUND, reply["error"])
                 )
-            return reply["entries"], None
-        warning = component_unusable_warning(
-            await get_component_caps(self._client),
-            "system log integration attribution is unavailable",
-        )
+            return reply["entries"], _attribution_warning(reply), True
+        caps = await get_component_caps(self._client)
+        without = "system log integration attribution is unavailable"
         if integration:
-            raise_tool_error(
-                create_error_response(ErrorCode.COMPONENT_NOT_INSTALLED, warning)
-            )
-        return await self._core_system_entries(warning), warning
+            raise_component_unusable(caps, without)
+        warning = component_unusable_warning(caps, without)
+        return await self._core_system_entries(warning), warning, False
 
     @no_component_only
     async def _core_system_entries(self, warning: str) -> list[Any]:
         """Core's ``system_log/list``, without integration attribution."""
-        result = await self._client.send_websocket_message({"type": "system_log/list"})
-        if not result.get("success"):
-            raise_tool_error(
-                create_error_response(
-                    ErrorCode.SERVICE_CALL_FAILED,
-                    result.get("error", "Failed to retrieve system log"),
-                    suggestions=[warning],
-                )
+        try:
+            entries: list[Any] = await self._client.run_ws_command(
+                {"type": "system_log/list"}
             )
-        entries: list[Any] = result["result"]
+        except HomeAssistantCommandError as refusal:
+            raise_core_refusal(
+                "Failed to retrieve system log", refusal, suggestions=[warning]
+            )
         return entries
 
     @staticmethod
@@ -304,7 +316,7 @@ class CoreLogSourcesMixin:
         effective_limit = _coerce_limit(limit)
 
         try:
-            entries, warning = await self._system_entries(integration)
+            entries, warning, attributed = await self._system_entries(integration)
 
             filters_applied: dict[str, str] = {}
             if integration:
@@ -334,6 +346,7 @@ class CoreLogSourcesMixin:
                         search_lower in str(e.get("message", "")).lower()
                         or search_lower in str(e.get("name", "")).lower()
                         or search_lower in str(e.get("exception", "")).lower()
+                        or search_lower in _source_file(e).lower()
                     )
                 ]
                 filters_applied["search"] = search
@@ -350,7 +363,7 @@ class CoreLogSourcesMixin:
             )
 
             total_entries = len(entries)
-            counts = _integration_counts(entries) if not warning else {}
+            counts = _integration_counts(entries) if attributed else {}
             entries = entries[:effective_limit]
             truncated_messages = _cap_system_log_messages(entries) if compact else 0
 
@@ -367,7 +380,7 @@ class CoreLogSourcesMixin:
                 data["filters_applied"] = filters_applied
             if warning:
                 data["warnings"] = [warning]
-            else:
+            if attributed:
                 data["integration_counts"] = counts
             if truncated_messages:
                 data["truncated_messages"] = truncated_messages
@@ -434,14 +447,7 @@ class CoreLogSourcesMixin:
             )
             if given
         ]
-        if ignored:
-            # Append: the parser may already have warned about format drift, and
-            # overwriting that would drop the "this is NOT an all-clear" notice.
-            result.setdefault("warnings", []).append(
-                f"Parameter(s) {', '.join(ignored)} do not apply when "
-                "structured=True; the summary ranks the whole fetched window "
-                "by occurrence count. Use top_n to bound the output."
-            )
+        warn_ignored(result, ignored, "structured=True ranks the whole fetched window")
         return result
 
     async def _widen_error_log_for_record_header(
@@ -597,15 +603,10 @@ class CoreLogSourcesMixin:
             "window_lines": window.fetch_lines,
             "order": order,
             "note": (
-                "Returned the most recent log records matching filters, from a "
-                "bounded window of the log. 'offset' is either an integer count "
-                "back from the newest entry (raw lines on container/pip "
-                "installs, journald entries on Supervisor-backed ones) or the "
-                "opaque 'next_offset' token a previous page returned; filters "
-                "apply within each fetched window, so 'total_lines' counts the "
-                "lines of matching records in this window only. 'order' "
-                "controls display direction; a record's lines always stay in "
-                "their original order."
+                "Most recent matching records from a bounded window of the log. "
+                "Filters apply within that window, so 'total_lines' counts only "
+                "its matches. Read further back with 'next_offset' or as "
+                "'pagination_hint' says."
             ),
         }
         warnings = _raw_error_log_warnings(
@@ -622,43 +623,6 @@ class CoreLogSourcesMixin:
         if filters_applied:
             data["filters_applied"] = filters_applied
         return data, step, cursor_skip, older_matches_remain
-
-    @staticmethod
-    def _apply_empty_window_warning(
-        data: dict[str, Any],
-        raw_text: str,
-        offset: int | str,
-        structured: bool,
-        integration: str | None = None,
-    ) -> None:
-        """Tell an empty terminal page apart from an empty fetch.
-
-        At ``offset=0`` an empty response is the alarming case: a running
-        instance always logs something, so nothing at the newest edge means the
-        fetch produced nothing — without saying so, an agent reports "no errors
-        in the log". Deeper into history an empty window is just the end of the
-        record, and ``_EMPTY_FETCH_WARNING`` would send the caller after an
-        outage that is not happening; the structured parser emits it
-        unconditionally, so it is replaced there rather than contradicted. An
-        integration that has logged nothing is no outage either.
-        """
-        if raw_text.strip():
-            return
-        if offset or integration:
-            kept = [
-                w for w in data.get("warnings", []) if _EMPTY_FETCH_WARNING not in w
-            ]
-            data["warnings"] = kept + [
-                f"No log content at offset={offset}: the recorded history ends "
-                "before this window. Lower 'offset' to reach the entries that exist."
-                if offset
-                else f"Core's log backlog holds no lines from '{integration}'."
-            ]
-        elif not structured:
-            # The structured path's parser emits its own version of this.
-            data.setdefault("warnings", []).append(
-                f"The fetch returned no log content. {_EMPTY_FETCH_WARNING}"
-            )
 
     async def _get_error_log(
         self,
@@ -704,14 +668,9 @@ class CoreLogSourcesMixin:
                 and (structured or level)
                 and not page.disabled_reason
             ):
-                raise_tool_error(
-                    create_error_response(
-                        ErrorCode.COMPONENT_NOT_INSTALLED,
-                        component_unusable_warning(
-                            await get_component_caps(self._client),
-                            "structured and level-filtered reads require Core log records",
-                        ),
-                    )
+                raise_component_unusable(
+                    await get_component_caps(self._client),
+                    "structured and level-filtered reads require Core log records",
                 )
             raw_text = page.text or ""
             refetch_failed = False
@@ -771,9 +730,6 @@ class CoreLogSourcesMixin:
                         refetch_failed=refetch_failed,
                     )
                 )
-            self._apply_empty_window_warning(
-                data, raw_text, offset, structured, integration
-            )
             if integration:
                 data.setdefault("filters_applied", {})["integration"] = integration
             if page.warning:
@@ -823,10 +779,7 @@ class CoreLogSourcesMixin:
             exception_to_structured_error(
                 e,
                 context={"source": "error_log"},
-                suggestions=[
-                    "Check Home Assistant connection",
-                    "The error log may be empty if no errors have occurred",
-                ],
+                suggestions=["Check Home Assistant connection"],
             )
             raise  # unreachable: exception_to_structured_error always raises
 
@@ -856,25 +809,18 @@ class CoreLogSourcesMixin:
         effective_limit = _coerce_limit(limit)
 
         try:
-            result = await self._client.send_websocket_message(
-                {"type": "logger/log_info"}
-            )
-
-            if not result.get("success"):
-                raise_tool_error(
-                    create_error_response(
-                        ErrorCode.SERVICE_CALL_FAILED,
-                        result.get("error", "Failed to retrieve logger info"),
-                        suggestions=[
-                            "Verify the 'logger' integration is enabled in Home Assistant",
-                            "Check Home Assistant WebSocket connection",
-                        ],
-                    )
+            try:
+                raw_entries = await self._client.run_ws_command(
+                    {"type": "logger/log_info"}
                 )
-
-            raw_entries = result.get("result", [])
-            if not isinstance(raw_entries, list):
-                raw_entries = []
+            except HomeAssistantCommandError as refusal:
+                raise_core_refusal(
+                    "Failed to retrieve logger info",
+                    refusal,
+                    suggestions=[
+                        "Verify the 'logger' integration is enabled in Home Assistant",
+                    ],
+                )
 
             loggers: list[dict[str, Any]] = []
             for entry in raw_entries:

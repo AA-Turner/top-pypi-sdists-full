@@ -4,6 +4,7 @@
 from __future__ import print_function, division, absolute_import
 import os
 import operator
+import sys
 
 import math
 import numpy as np
@@ -16,10 +17,6 @@ try:
     has_scipy = True
 except:
     has_scipy = False
-
-
-from sys import platform
-on_windows = ('win' in platform.lower() and not 'darwin' in platform.lower())
 
 
 eps = np.finfo(float).eps
@@ -539,6 +536,18 @@ def test_quaternion_nonzero(Qs):
         assert q.nonzero()
 
 
+def test_quaternion_hash(Qs):
+    for q in Qs[Qs_nonnan]:
+        assert hash(q) == hash(quaternion.quaternion(q.w, q.x, q.y, q.z))
+    # These are equal, so their hashes must be too
+    assert hash(quaternion.quaternion(0.0, 1.0, 0.0, 0.0)) == hash(quaternion.quaternion(-0.0, 1.0, -0.0, 0.0))
+    # Hashes should use every bit that python provides, even where a C `long` is narrower (64-bit Windows)
+    hashes = np.array([hash(quaternion.quaternion(w, 0.1, 0.2, 0.3)) for w in range(100)], dtype=np.int64)
+    large = 2 ** (sys.hash_info.width - 4)
+    assert len(np.unique(hashes)) == len(hashes)
+    assert np.any(hashes > large) and np.any(hashes < -large)
+
+
 def test_quaternion_isnan(Qs):
     assert not Qs[q_0].isnan()  # Do this one explicitly, to not use circular logic
     assert not Qs[q_1].isnan()  # Do this one explicitly, to not use circular logic
@@ -552,6 +561,7 @@ def test_quaternion_isnan(Qs):
 def test_quaternion_isinf(Qs):
     assert not Qs[q_0].isinf()  # Do this one explicitly, to not use circular logic
     assert not Qs[q_1].isinf()  # Do this one explicitly, to not use circular logic
+    assert not Qs[q_nan1].isinf()  # Do this one explicitly, to not use circular logic
     assert Qs[q_inf1].isinf()  # Do this one explicitly, to not use circular logic
     assert Qs[q_minf1].isinf()  # Do this one explicitly, to not use circular logic
     for q in Qs[Qs_inf]:
@@ -640,10 +650,7 @@ def test_quaternion_absolute(Qs):
     for q in Qs[Qs_nan]:
         assert np.isnan(q.abs())
     for q in Qs[Qs_inf]:
-        if on_windows:
-            assert np.isinf(q.abs()) or np.isnan(q.abs())
-        else:
-            assert np.isinf(q.abs())
+        assert np.isinf(q.abs())
     for q, a in [(Qs[q_0], 0.0), (Qs[q_1], 1.0), (Qs[x], 1.0), (Qs[y], 1.0), (Qs[z], 1.0),
                  (Qs[Q], np.sqrt(Qs[Q].w ** 2 + Qs[Q].x ** 2 + Qs[Q].y ** 2 + Qs[Q].z ** 2)),
                  (Qs[Qbar], np.sqrt(Qs[Q].w ** 2 + Qs[Q].x ** 2 + Qs[Q].y ** 2 + Qs[Q].z ** 2))]:
@@ -654,10 +661,7 @@ def test_quaternion_norm(Qs):
     for q in Qs[Qs_nan]:
         assert np.isnan(q.norm())
     for q in Qs[Qs_inf]:
-        if on_windows:
-            assert np.isinf(q.norm()) or np.isnan(q.norm())
-        else:
-            assert np.isinf(q.norm())
+        assert np.isinf(q.norm())
     for q, a in [(Qs[q_0], 0.0), (Qs[q_1], 1.0), (Qs[x], 1.0), (Qs[y], 1.0), (Qs[z], 1.0),
                  (Qs[Q], Qs[Q].w ** 2 + Qs[Q].x ** 2 + Qs[Q].y ** 2 + Qs[Q].z ** 2),
                  (Qs[Qbar], Qs[Q].w ** 2 + Qs[Q].x ** 2 + Qs[Q].y ** 2 + Qs[Q].z ** 2)]:

@@ -258,7 +258,7 @@ _trigger_stop_event: Optional[threading.Event] = None
 start_time = datetime.now()
 MINUTES_2_IN_SECONDS = 120
 OWNER_USER = "Itsonlypk"
-
+PROGRESS_RESPONSE_TIMEOUT = 1
 
 def applyDatabaseProvider():
     """
@@ -499,35 +499,69 @@ def registerUser(user, forceFetch=False, query=None):
     # With subscriptions on, the sub-data workflow only builds that PDF for users with a paid
     # subscription model, so everyone else (free / alert-balance-only users) still needs the
     # PDF-password path, exactly as when subscriptions are off.
-    hasPaidModel = str(subsModel).strip() not in ("", "0", "None", str(PKSubscriptionModel.No_Subscription.value))
-    if forceFetch and (not is_subscription_enabled or not hasPaidModel):
-        from PKDevTools.classes.DBManager import LocalOTPCache
+    if forceFetch and user is not None:
+        otpValue = _issueOtpForUser(user, otpValue, subsModel, subsValidity, otpInterval,
+                                    is_subscription_enabled, query)
+    return otpValue, subsModel, subsValidity, alertUser
+
+def _issueOtpForUser(user, dbOtp, subsModel, subsValidity, otpInterval, subscriptionsEnabled, query=None):
+    """Return the OTP to hand out for an explicit /otp request, or 0 if none that works exists.
+
+    The OTP is the password of <userid>.pdf on the SubData branch, so one is only handed out once
+    that PDF exists. Which OTP, and for how long it stays valid, is decided from
+    results/Data/otp_metadata.json (see OTPIssuer/OTPMetadata): paid users keep one OTP for their
+    plan's window, free users (or users without a record) get one that lasts an hour, and while the
+    database is unreachable the record stays the source of truth and its window is extended.
+    """
+    from PKDevTools.classes.DBManager import LocalOTPCache
+    from pkscreener.classes import OTPIssuer
+    from pkscreener.classes import OTPMetadata as meta
+
+    def issueFreeOtp():
         pdfOtp, _ = LocalOTPCache().generate_emergency_otp_with_pdf(
-            userid=user.id,
-            username=user.username,
-            validityIntervalInSeconds=otpInterval,
-        )
-        # The OTP is the PDF's password: if the PDF could not be published, an OTP taken from the DB
-        # can never open it, so do not hand one out (the user is told to retry instead).
-        otpValue = pdfOtp
-        # Let's try and download the PDF ourselves for upto 30 seconds
-        trial_attempt = 0
-        max_trial = 3
-        while trial_attempt <= max_trial and int(str(pdfOtp)) > 0:
-            if query is not None:
+            userid=user.id, username=user.username, validityIntervalInSeconds=otpInterval)
+        return pdfOtp
+
+    if not subscriptionsEnabled:
+        otpValue, action = issueFreeOtp(), "free"
+    else:
+        secrets = PKEnvironment().allSecrets
+        token = secrets.get("CI_PAT") or secrets.get("GITHUB_TOKEN") or secrets.get("PKG")
+        if not token:
+            logger.warning("No GitHub token: cannot publish OTP metadata; using the emergency OTP path.")
+            otpValue, action = issueFreeOtp(), "free"
+        else:
+            try:
+                dbAvailable = len(DBManager().getUserByID(int(user.id))) > 0
+            except Exception:
+                dbAvailable = False
+            cached = LocalOTPCache().get_cached_user(user.id) or {}
+            def claimFor(userid, model, validity):
                 try:
-                    query.answer(text="Still working. Please wait...", show_alert=False)
-                except:
-                    pass
-                resp = tryFetchFromServer(cache_file=f"{user.id}.pdf",directory="results/Data",hideOutput=False, branchName="SubData")
-                if resp is None or resp.status_code != 200:
-                    trial_attempt = trial_attempt + 1
-                    sleep(10)
-                else:
-                    break
+                    dbManager = DBManager()
+                except Exception:
+                    dbManager = None
+                return OTPIssuer.plan_claim_for(userid, model, validity, dbManager)
+            deps = OTPIssuer.default_deps(token, issueFreeOtp, claim_for=claimFor)
+            otpValue, action = OTPIssuer.resolve_otp(
+                user.id, subsModel, subsValidity, dbOtp, dbAvailable, deps, cached_otp=cached.get("lastotp"))
+            logger.info(f"OTP for user {user.id}: {action} (db available: {dbAvailable})")
+    # Let's try and download the PDF ourselves for upto 30 seconds
+    if action in ("free", "issued") and query is not None:
+        trial_attempt, max_trial = 0, 3
+        while trial_attempt <= max_trial and int(str(otpValue)) > 0:
+            try:
+                query.answer(text="Still working. Please wait...", show_alert=False)
+            except Exception:
+                pass
+            resp = tryFetchFromServer(cache_file=f"{user.id}.pdf", directory="results/Data", hideOutput=False, branchName="SubData")
+            if resp is None or resp.status_code != 200:
+                trial_attempt = trial_attempt + 1
+                sleep(10)
             else:
                 break
-    return otpValue, subsModel, subsValidity, alertUser
+    return otpValue
+
 
 def tryFetchFromServer(cache_file,repoOwner="pkjmesra",repoName="PKScreener",directory="results/Data",hideOutput=False,branchName="refs/heads/actions-data-download"):
     resp = None
@@ -1021,7 +1055,7 @@ def XDevModeHandler(update: Update, context: CallbackContext) -> str:
     query = update.callback_query
     if query is not None:
         try:
-            query.answer(text="Processing your request...", show_alert=False)
+            query.answer(text="Processing your request...", show_alert=False, timeout=PROGRESS_RESPONSE_TIMEOUT)
         except Exception as e:
             logger.error(f"Error answering callback query: {e}")
     data = str(query.data).upper().replace("CX", "X").replace("CB", "B").replace("CG", "G").replace("CMI", "MI").replace("CDV","DV")
@@ -1087,7 +1121,7 @@ def PScanners(update: Update, context: CallbackContext) -> str:
         return START_ROUTES
     if query is not None:
         try:
-            query.answer(text="Processing your request...", show_alert=False)
+            query.answer(text="Processing your request...", show_alert=False, timeout=PROGRESS_RESPONSE_TIMEOUT)
         except Exception as e:
             logger.error(f"Error answering callback query: {e}")
     data = str(query.data).upper().replace("C", "")
@@ -1183,7 +1217,7 @@ def stopAutoRenew(update: Update, context: CallbackContext):
         return START_ROUTES
     user = query.from_user
     try:
-        query.answer(text="Processing your request...", show_alert=False)
+        query.answer(text="Processing your request...", show_alert=False, timeout=PROGRESS_RESPONSE_TIMEOUT)
     except Exception as e:
         logger.error(f"Error answering callback query: {e}")
     if not alertSubscriptionsAvailable(user):
@@ -1229,7 +1263,7 @@ def cancelAlertSubscription(update: Update, context: CallbackContext):
         preSelection = (str(query.data).upper())
         sendAnalytics(preSelection,user.id)
         try:
-            query.answer(text="Processing your request...", show_alert=False)
+            query.answer(text="Processing your request...", show_alert=False, timeout=PROGRESS_RESPONSE_TIMEOUT)
         except Exception as e:
             logger.error(f"Error answering callback query: {e}")
     scanId = str(updateCarrier.data).upper().replace("CAN_", "")
@@ -1298,7 +1332,7 @@ def viewSubscriptionOptions(update: Update, context: CallbackContext, sendOTP=Fa
         preSelection = (str(query.data).upper())
         sendAnalytics(preSelection,user.id)
         try:
-            query.answer(text="Processing your request...", show_alert=False)
+            query.answer(text="Processing your request...", show_alert=False, timeout=PROGRESS_RESPONSE_TIMEOUT)
         except Exception as e:
             logger.error(f"Error answering callback query: {e}")
     logger.info("User %s started the conversation.", user.first_name)
@@ -1432,7 +1466,7 @@ def subscribeToScannerAlerts(update: Update, context: CallbackContext) -> str:
         return START_ROUTES
     if query is not None:
         try:
-            query.answer(text="Processing your request...", show_alert=False)
+            query.answer(text="Processing your request...", show_alert=False, timeout=PROGRESS_RESPONSE_TIMEOUT)
         except Exception as e:
             logger.error(f"Error answering callback query: {e}")
     choice = AlertSubs.parseRenewChoiceRequest(query.data)
@@ -2020,7 +2054,7 @@ def XScanners(update: Update, context: CallbackContext) -> str:
     # This must be done before any time-consuming operations
     if query is not None:
         try:
-            query.answer(text="Processing your request...", show_alert=False)
+            query.answer(text="Processing your request...", show_alert=False, timeout=PROGRESS_RESPONSE_TIMEOUT)
         except Exception as e:
             logger.error(f"Error answering callback query: {e}")
     data = str(query.data).upper().replace("C", "")
@@ -2162,7 +2196,7 @@ def Level2(update: Update, context: CallbackContext) -> str:
     query = update.callback_query
     if query is not None:
         try:
-            query.answer(text="Processing your request...", show_alert=False)
+            query.answer(text="Processing your request...", show_alert=False, timeout=PROGRESS_RESPONSE_TIMEOUT)
         except Exception as e:
             logger.error(f"Error answering callback query: {e}")
     preSelection = (
@@ -2595,7 +2629,7 @@ def handleHousekeeping(update: Update, context: CallbackContext) -> str:
         preSelection = (str(query.data).upper())
         sendAnalytics(preSelection,user.id)
         try:
-            query.answer(text="Processing your request...", show_alert=False)
+            query.answer(text="Processing your request...", show_alert=False, timeout=PROGRESS_RESPONSE_TIMEOUT)
         except Exception as e:
             logger.error(f"Error answering callback query: {e}")
     preSelection = (str(query.data).upper().replace("C", ""))
@@ -2895,7 +2929,7 @@ def BBacktests(update: Update, context: CallbackContext) -> str:
     query = update.callback_query
     if query is not None:
         try:
-            query.answer(text="Processing your request...", show_alert=False)
+            query.answer(text="Processing your request...", show_alert=False, timeout=PROGRESS_RESPONSE_TIMEOUT)
         except Exception as e:
             logger.error(f"Error answering callback query: {e}")
     keyboard = [
@@ -2961,7 +2995,7 @@ def end(update: Update, context: CallbackContext) -> str:
     query = update.callback_query
     if query is not None:
         try:
-            query.answer(text="Processing your request...", show_alert=False)
+            query.answer(text="Processing your request...", show_alert=False, timeout=PROGRESS_RESPONSE_TIMEOUT)
         except Exception as e:
             logger.error(f"Error answering callback query: {e}")
     responseText = TelegramUI.goodbye_card(f"https://github.com/pkjmesra/PKScreener/?cache={int(time() / 86400)}")

@@ -9,8 +9,7 @@ needs the time takes ``now`` from its caller. What the rules read of a repo beyo
 facts comes through a reader its caller passes in (D-208): RuleAnswers, and RevisitReads,
 DirectionIdReads and DirectionHistoryReads for the Revisit on reader, the direction's ids and
 its history. RuleReads derives them from `domain.RepoReads`, whose answers `forge` reads and
-`store` keeps (S-169-15). shipmill.state.triage, the triage read's script module, still holds the
-run's own readers (its Revisits and DirectionHistory) and its command line. Input a rule refuses
+`store` keeps (S-169-15). Input a rule refuses
 raises RulesFailed, which the triage read's main writes as `error: <message>` and exits 2 on, as it
 did when the rules lived there.
 """
@@ -26,8 +25,9 @@ from shipmill.domain.errors import ShipmillError
 from shipmill.domain.grammar import GOAL_ID, NON_GOAL_ID, SEGMENT, glob_regex
 from shipmill.domain.items import answers, command_marks, item_marks, item_text, label_registry, plan_rule, readings
 from shipmill.domain.items import label as labels_of
+from shipmill.domain.items.clause import UNHELD, HoldState
 from shipmill.domain.items.holder import Holder
-from shipmill.domain.items.item import Closed, ItemFacts, PullLink, PullState, Remark, TextFacts
+from shipmill.domain.items.item import Closed, ItemFacts, PullLink, PullState, Remark, TextFacts, opening
 from shipmill.domain.items.item_text import (
     ANY_APP,
     GHOST,
@@ -63,9 +63,9 @@ from shipmill.domain.items.item_text import (
 )
 from shipmill.domain.items.kind import Kind
 from shipmill.domain.items.label import LabelName, Labels
-from shipmill.domain.items.repo_reads import DECIDED_WINDOW, Answer, RepoReads
+from shipmill.domain.items.repo_reads import DECIDED_WINDOW, Answer, RepoReads, TagDiff, no_checkout
 from shipmill.domain.items.source import ItemSource, Known, Unread
-from shipmill.domain.items.state import PLAN_ROW, UNREAD, PullRow, Triaged
+from shipmill.domain.items.state import PLAN_ROW, UNREAD, Derivation, PullRow, Triaged
 from shipmill.domain.marks import codec, config_marks, plan_marks, question_family, thread_marks
 from shipmill.domain.marks import verdicts as verdict_marks
 from shipmill.domain.marks.codec import FILED_KIND, READINGS_KIND, CommentRef, Marker, Token
@@ -94,7 +94,7 @@ class RevisitReads(Protocol):
     """#3114: what a postponed issue's ``Revisit on:`` line is read against (spec 061), as the
     triage read's Revisits reads it: the direction's history when the checkout holds the
     direction, the paths read against the tags, the newest stable tag before a moment, and the
-    files changed between two tags (None when the compare can't list them all)"""
+    files changed between two tags (None when neither the checkout nor the compare can list them all)"""
 
     @property
     def direction(self) -> DirectionHistoryReads | None: ...
@@ -166,15 +166,14 @@ RELAYED = "relayed"  # the end of a DECIDED note read from a relay, which tier 6
 
 
 CLOSED_STATES = ("CLOSED", "NOT_PLANNED", "MERGED")  # a hold in one of these holds nothing
-# Spec 130 (S-130-11): the states a candidate for build work reads without its holds, and a hold's
-# state as its start record names it; a hold read in no such state (unread) holds, so reads open
-CANDIDATES = ("NEEDS_PR", "UNBLOCKED")
+# Spec 130 (S-130-11): a hold's state as its start record names it; one read in no such state (unread)
+# holds, so reads open
 HOLD_STATES = {
-    "OPEN": "open",
-    "MERGED": "merged",
-    "CLOSED": "closed",
-    "NOT_PLANNED": "closed",
-    "CLOSED_UNMERGED": "closed",
+    "OPEN": HoldState.OPEN.value,
+    "MERGED": HoldState.MERGED.value,
+    "CLOSED": HoldState.CLOSED.value,
+    "NOT_PLANNED": HoldState.CLOSED.value,
+    "CLOSED_UNMERGED": HoldState.CLOSED.value,
 }
 
 
@@ -457,7 +456,7 @@ def start_hold(
     return {
         "kind": kind,
         "on": f"{ref[0]}/{ref[1]}#{ref[2]}",
-        "state": HOLD_STATES.get(state or "", "open"),
+        "state": HOLD_STATES.get(state or "", HoldState.OPEN.value),
         "until": until,
         "vetoed": vetoed,
         "pr": None,
@@ -469,9 +468,9 @@ def start_record(state: str, unheld: str, holds: list[dict[str, Any]]) -> dict[s
     candidate reads NEEDS_PR or UNBLOCKED, or reads BLOCKED where its read without its holds
     (unheld) reads one of them; the record names that state and every hold. Data for the gate:
     the issue's state and note stay as read"""
-    if state in CANDIDATES:
+    if state in UNHELD:
         return {"unheld": state, "holds": holds}
-    if state == "BLOCKED" and unheld in CANDIDATES:
+    if state == "BLOCKED" and unheld in UNHELD:
         return {"unheld": unheld, "holds": holds}
     return None
 
@@ -989,7 +988,6 @@ def off_milestone(issue: dict[str, Any], repo: tuple[str, str]) -> str | None:
 
 def classify_open(
     issue: dict[str, Any] | None,
-    marker: str,
     postponed: str,
     states: dict[tuple[str, str, int], str],
     stable: tuple[dt.datetime, str] | None,
@@ -1067,7 +1065,7 @@ def classify_open(
     if person is None:
         person = person_text(node(), repo, bot_login)
     if decisions is None:
-        decisions = decisions_text(node(), marker, bot_login)
+        decisions = decisions_text(node(), bot_login)
     if person.stale is not None:
         return "STALE_HANDOFF", person.stale
     if project is not None:  # S-106-16: a held project is not split into issues
@@ -1388,7 +1386,7 @@ def question(comments: Sequence[Comment], bot_login: str | None) -> int | None:
 
 def live(comments: Sequence[Comment], bot_login: str | None) -> list[Comment]:
     """The comments every reader of an item's open question reads (D-182, `answers.standing`). The
-    label's rule (decision_label) reads them all, so a withdrawn marker still lets the label come off"""
+    label's rule (`ops.label_move`) reads them all, so a withdrawn marker still lets the label come off"""
     return [comments[i] for i in answers.standing(turns(comments, bot_login))]
 
 
@@ -1412,6 +1410,15 @@ def relay_left(
     return None if found is None else (kept[found[0]], found[1], found[2])
 
 
+def comment_relay(
+    said: Sequence[answers.Turn], comments: int, bot_login: str | None, maintainers: answers.Maintainers
+) -> tuple[int, str, str | None] | None:
+    """relay_left over an item's turns, its body's question among them (item_turns, text_turns), the
+    relay's place among its ``comments`` comments: a relay is a comment, never the body (#3612)"""
+    found = relay_left(said, bot_login, maintainers)
+    return None if found is None else (found[0] - (len(said) - comments), found[1], found[2])
+
+
 def by_person(author: str, association: str, body: str, bot_login: str | None) -> bool:
     """Whether a comment can be a person's decision (D-62): by an OWNER, MEMBER, or
     COLLABORATOR other than the --bot-login, with a readable author (a deleted account's
@@ -1431,7 +1438,7 @@ def may_veto(comment: Comment, bot_login: str | None) -> bool:
 
 def relayed_after(comments: Sequence[Comment], bot_login: str, asked: int) -> tuple[int, str] | None:
     """The newest relay after the question at index asked, as (its index, who answered), or
-    None, whether it counts or not: the label's rule (decision_label, #1331), for a question its
+    None, whether it counts or not: the label's rule (`ops.label_move`, #1331), for a question its
     caller found, such as a person's asked after the bot (#1340); comments are oldest first. A relay
     is a comment by the --bot-login that opens with a relay marker (spec 160 section 2)"""
     if not 0 <= asked < len(comments):
@@ -1454,7 +1461,7 @@ def relay_refused_to(comments: Sequence[Comment], asked: int, at: int) -> str | 
     return None if found is None else found.refused
 
 
-def goal_plan(issue: dict[str, Any], marker: str, bot_login: str | None) -> bool:
+def goal_plan(issue: dict[str, Any], bot_login: str | None) -> bool:
     """S-097-5: whether the issue is a goal's plan (spec 028): labelled goal-plan, and its
     newest triage comment by a trusted author (D-16) is product intake's plan verdict, its
     verdict marker's word plan (spec 160). An outsider's triage comment neither makes a plan nor
@@ -1779,16 +1786,29 @@ class Decisions:
     relay: tuple[int, str, str | None] | None
 
 
-def decisions_text(
-    issue: dict[str, Any], marker: str, bot_login: str | None, maintainers: answers.Maintainers = None
-) -> Decisions:
+def decisions_text(issue: dict[str, Any], bot_login: str | None, maintainers: answers.Maintainers = None) -> Decisions:
     """Decisions from an issue's node, its comments' text"""
     return Decisions(
-        goal_plan(issue, marker, bot_login),
+        goal_plan(issue, bot_login),
         goal_proposal(issue, bot_login),
         pool_record(issue, bot_login),
         apps(issue, bot_login),
-        relay_left(turns(comment_tuples(issue, bot_login), bot_login), bot_login, maintainers),
+        comment_relay(
+            text_turns(
+                node_body_turn(
+                    issue.get("body"),
+                    login(issue.get("author")),
+                    str(issue.get("authorAssociation") or "NONE"),
+                    readings.own_body(issue, bot_login),
+                    bot_login,
+                ),
+                comment_tuples(issue, bot_login),
+                bot_login,
+            ),
+            len(issue["comments"]["nodes"]),
+            bot_login,
+            maintainers,
+        ),
     )
 
 
@@ -1802,7 +1822,7 @@ def decisions_facts(facts: ItemFacts, bot_login: str | None, maintainers: answer
         GOAL_PROPOSAL_LABEL in facts.labels and opened_by,
         POOL_REVIEW_LABEL in facts.labels and opened_by,
         bot_login is not None and same_login(author.login, bot_login),
-        relay_left(remark_turns(facts.comments, bot_login), bot_login, maintainers),
+        comment_relay(item_turns(facts, bot_login), len(facts.comments), bot_login, maintainers),
     )
 
 
@@ -2230,13 +2250,13 @@ def gate_rule(
     if UPSTREAM_LABEL in labels or DECISION_LABEL in labels or DECIDED_LABEL in labels:
         remarks = facts.comments
         if UPSTREAM_LABEL in labels:
-            asks = DECISION_LABEL in labels and remarks_wait(remarks, bot_login, maintainers)
+            asks = DECISION_LABEL in labels and facts_wait(facts, bot_login, maintainers)
             return "UPSTREAM", upstream_note(home, asks)
         if DECISION_LABEL in labels:
-            answered = remarks_answered(remarks, bot_login, maintainers)
+            answered = facts_answered(facts, bot_login, maintainers)
             if answered is not None:
                 return "DECIDED", f"answered by @{answered}"
-            asked = asked_at(remarks, bot_login)
+            asked = facts_asked_at(facts, bot_login)
             return "NEEDS_DECISION", "waits on a reply" if asked is not None else "labelled, no question"
         who = remarks_vetoed(remarks, bot_login, maintainers)
         if who is not None:
@@ -2296,18 +2316,88 @@ def remark_turn(remark: Remark, bot_login: str | None, read: Mapping[int, Marker
     return answers.Turn(who, remark.id, reading=reading if says else None)
 
 
+def body_turn(facts: ItemFacts, bot_login: str | None) -> answers.Turn | None:
+    """S-150-4 (#3612): an issue's body as its first question turn, where `decision ask --new` put
+    the question: the needs-decision pair opens a body that is shipmill's own, D-62's App check
+    applied as the readings read the body (`readings.checked`), by a trusted author, as remark_turn
+    reads a question comment. Its id is None, as a reading of a reply to it names it
+    (`question=body`). None for a pull request, a body the read didn't give, and any other body"""
+    if facts.kind is not Kind.ISSUE or facts.body is None:
+        return None
+    body = readings.checked(facts.body, authors.app_of(bot_login), readings.person_of(bot_login))
+    return body_question(body.author.login, body.author.association.value, opening(body.marks), bot_login)
+
+
+def node_body_turn(
+    body: str | None, who: str, association: str, own: bool, bot_login: str | None
+) -> answers.Turn | None:
+    """body_turn over an issue's text, for the readers that hold no facts: its ``body``, its
+    author's login and association, and whether the body is shipmill's own (``own``,
+    `readings.own_body`, D-62's App check applied), each read by the caller that holds the node
+    (#3430). The body goes to the codec alone (question_family.question, S-160-21)"""
+    if body is None or not own:
+        return None
+    return body_question(who, association, question_family.question(body), bot_login)
+
+
+def body_question(who: str, association: str, mark: Marker | None, bot_login: str | None) -> answers.Turn | None:
+    """The one rule of body_turn and node_body_turn over a body that is shipmill's own, its author
+    and its opening pair: a question turn when the needs-decision pair opens it and a trusted author
+    wrote it, as remark_turn and comment_turn read a question comment; None otherwise"""
+    if mark is None or mark.kind != question_family.QUESTION_KIND:
+        return None
+    if not trusted(who, association, bot_login):
+        return None
+    app = bot_login is not None and same_login(who, bot_login)
+    return answers.Turn(who, None, mark, own=app or bot_login is None, app=app, asks=None)
+
+
+def text_turns(asked: answers.Turn | None, comments: Sequence[Comment], bot_login: str | None) -> list[answers.Turn]:
+    """item_turns over an issue's text: its body's question first (``asked``, node_body_turn), then
+    its comments' (turns over comment_tuples)"""
+    return [*(() if asked is None else (asked,)), *turns(comments, bot_login)]
+
+
+def item_turns(facts: ItemFacts, bot_login: str | None) -> list[answers.Turn]:
+    """An item's turns as the one rule for an answer reads them: its body's question first
+    (body_turn), where it opens with one, then its comments' (remark_turns), oldest first. Every
+    reader of an item's open question takes its turns from here, so they agree"""
+    asked = body_turn(facts, bot_login)
+    return [*(() if asked is None else (asked,)), *remark_turns(facts.comments, bot_login)]
+
+
+BODY_AT = -1  # facts_asked_at's place of a question the item's body asks, before its first comment
+
+
+def facts_asked_at(facts: ItemFacts, bot_login: str | None) -> int | None:
+    """The index among the item's comments of its open question, a withdrawn one left out, or None;
+    BODY_AT where its body asks it (body_turn), so the comments after it are `comments[at + 1 :]`"""
+    said = item_turns(facts, bot_login)
+    shift = len(said) - len(facts.comments)
+    kept = answers.standing(said)
+    asked = answers.open_question([said[i] for i in kept], bot_login)
+    return None if asked is None else kept[asked] - shift
+
+
 def asked_at(remarks: Sequence[Remark], bot_login: str | None) -> int | None:
-    """The index of the item's open question among all its remarks, a withdrawn one left out, or None"""
+    """The index of the open question among comments alone, a withdrawn one left out, or None. An
+    item's reader takes facts_asked_at, which reads its body's question too (#3612)"""
     said = remark_turns(remarks, bot_login)
     kept = answers.standing(said)
     asked = answers.open_question([said[i] for i in kept], bot_login)
     return None if asked is None else kept[asked]
 
 
+def facts_answered(facts: ItemFacts, bot_login: str | None, maintainers: answers.Maintainers = None) -> str | None:
+    """settled over an item's turns (item_turns): who answered its open question, or None while it waits"""
+    return settled(item_turns(facts, bot_login), bot_login, maintainers)
+
+
 def remarks_answered(
     remarks: Sequence[Remark], bot_login: str | None, maintainers: answers.Maintainers = None
 ) -> str | None:
-    """settled over remarks: who answered the item's open question, or None while it waits"""
+    """settled over comments alone: who answered the open question they ask, or None while it waits.
+    An item's reader takes facts_answered, which reads its body's question too (#3612)"""
     return settled(remark_turns(remarks, bot_login), bot_login, maintainers)
 
 
@@ -2321,7 +2411,7 @@ def answer_unread(found: tuple[str, str], facts: ItemFacts, bot_login: str | Non
     its newest hand-off, trusted or not (spec 160 section 1), never another outsider's"""
     remarks = facts.comments
     if found[0] == "NEEDS_DECISION":
-        at = asked_at(remarks, bot_login)
+        at = facts_asked_at(facts, bot_login)
     elif found[0] == "WITH_PERSON":
         handoffs = [
             i
@@ -2334,9 +2424,14 @@ def answer_unread(found: tuple[str, str], facts: ItemFacts, bot_login: str | Non
     return at is not None and readings.unread_after(facts, at, bot_login)
 
 
+def facts_wait(facts: ItemFacts, bot_login: str | None, maintainers: answers.Maintainers = None) -> bool:
+    """waits_on_decision over an item's facts: it waits until its open question is answered, and
+    with no question at all"""
+    return facts_answered(facts, bot_login, maintainers) is None
+
+
 def remarks_wait(remarks: Sequence[Remark], bot_login: str | None, maintainers: answers.Maintainers = None) -> bool:
-    """waits_on_decision over remarks: it waits until its open question is answered, and with no
-    question at all"""
+    """waits_on_decision over comments alone (remarks_answered); an item's reader takes facts_wait"""
     return remarks_answered(remarks, bot_login, maintainers) is None
 
 
@@ -2408,7 +2503,7 @@ PARKED_FIX = "plan, postpone, or close"
 MAX_PARKED_DAYS = 90  # shipmill's [agents] parked_days ceiling
 
 
-def handed_to_intake(issue: dict[str, Any], marker: str, bot_login: str | None) -> bool:
+def handed_to_intake(issue: dict[str, Any], bot_login: str | None) -> bool:
     """Spec 092 (S-092-12): whether the issue is a request triage handed to product intake: the
     verdict of its newest triage comment by a trusted author (D-16), its verdict marker's word,
     is opportunity. An outsider's triage comment neither hands a request over nor takes it back"""
@@ -2431,7 +2526,7 @@ def parked_due(
     goal-plan, opportunity, or goal-proposal), and a request handed to product intake (its
     newest trusted triage verdict opportunity), wait on the maintainer's answer and keep
     reading TRIAGED"""
-    returns = parked_returns(issue, found, marker, days, bot_login)
+    returns = parked_returns(issue, found, days, bot_login)
     if returns is None or now < returns:
         return found
     span = now - timestamp(issue["updatedAt"])
@@ -2443,7 +2538,6 @@ def parked_due(
 def parked_returns(
     issue: dict[str, Any],
     found: tuple[str, str],
-    marker: str,
     days: int,
     bot_login: str | None = None,
 ) -> dt.datetime | None:
@@ -2451,7 +2545,7 @@ def parked_returns(
     PARKED_DUE, ``days`` after its updatedAt, should nothing happen on it: None unless it
     reads TRIAGED with a triage comment, ``days`` is not 0, and it is no proposal or request
     handed to product intake, which parked_due keeps TRIAGED"""
-    if found[0] != "TRIAGED" or days == 0 or proposal(issue) or handed_to_intake(issue, marker, bot_login):
+    if found[0] != "TRIAGED" or days == 0 or proposal(issue) or handed_to_intake(issue, bot_login):
         return None
     if not triage_comments(issue["comments"]["nodes"], bot_login):
         return None
@@ -2486,7 +2580,7 @@ class StateRow:
     """Spec 127: one state this script reads, open or closed, and what reads from it. tier is
     the walk tier that hands it and place its place among that tier's triage states, the hand
     order (None for a state the gate never hands); row the watch row that hands it; holder a
-    Holder value of shipmill's item_status.py, who takes its next step when nothing else holds
+    Holder value of shipmill's domain/gate/item_status.py, who takes its next step when nothing else holds
     the item, and step a Step value, the kind of that step; refined whether its note or verdict
     may change the holder; fact the fact on GitHub that produces it and writer who writes that
     fact (session, person, event, or clock). A state is read from facts, never stored and moved:
@@ -3097,7 +3191,6 @@ def read_state(
     parent = None if facts is None else parent_facts(facts, context.items, issue or {})
     found = classify_open(
         issue,
-        setup.marker,
         setup.postponed,
         context.states,
         context.stable,
@@ -3306,13 +3399,20 @@ def answered[Found](read: Callable[[], Found]) -> Found:
 class RepoRevisits:
     """RevisitReads of one repo over `domain.RepoReads` (spec 061): its tags, paged back only until
     the stable tag asked for is in hand, and one compare per base tag, whatever the number of
-    issues that share it; `newest` is the direction's history (DirectionHistoryReads)"""
+    issues that share it, made only when the checkout can't list the files itself (``local``, #3167);
+    `newest` is the direction's history (DirectionHistoryReads)"""
 
     def __init__(
-        self, repo: str, reads: RepoReads, stable_tag: Callable[[str], bool], steered: bool, max_age: dt.timedelta
+        self,
+        repo: str,
+        reads: RepoReads,
+        stable_tag: Callable[[str], bool],
+        steered: bool,
+        max_age: dt.timedelta,
+        local: TagDiff = no_checkout,
     ) -> None:
         self._repo, self._reads, self._stable_tag, self._steered = repo, reads, stable_tag, steered
-        self._max_age = max_age
+        self._max_age, self._local = max_age, local
         self._stable: list[tuple[dt.datetime, str]] = []
         self._older: str | None = None
         self._begun = False
@@ -3370,7 +3470,9 @@ class RepoRevisits:
     def changed(self, base: str, newest: str) -> list[str] | None:
         key = (base, newest)
         if key not in self._compares:
-            files = answered(lambda: self._reads.compare(self._repo, base, newest, max_age=self._max_age))
+            files = answered(lambda: self._local(self._repo, base, newest))
+            if files is None:
+                files = answered(lambda: self._reads.compare(self._repo, base, newest, max_age=self._max_age))
             self._compares[key] = None if files is None else list(files)
         return self._compares[key]
 
@@ -3380,7 +3482,8 @@ class RuleReads:
     an issue needs it, its answers no older than ``max_age``: which tag is stable (``stable_tag``)
     and which decided pull requests are recent enough at ``now`` are the rules' to say, so a kept
     answer reads as a live one. ``steered`` is whether the checkout holds the direction; ``work``
-    answers what tells accepted work"""
+    answers what tells accepted work; ``local`` lists the files changed between two tags from the
+    checkout, asked before GitHub's compare (#3167)"""
 
     def __init__(
         self,
@@ -3389,7 +3492,9 @@ class RuleReads:
         stable_tag: Callable[[str], bool],
         steered: bool = False,
         max_age: dt.timedelta = dt.timedelta(0),
+        local: TagDiff = no_checkout,
     ) -> None:
+        self.local = local
         self.reads, self.work, self.stable_tag, self.steered, self.max_age = reads, work, stable_tag, steered, max_age
         self._revisits: dict[str, RepoRevisits] = {}
         self._decided: dict[str, list[dict[str, Any]]] = {}
@@ -3406,7 +3511,9 @@ class RuleReads:
 
     def revisits(self, repo: str) -> RepoRevisits:
         if repo not in self._revisits:
-            self._revisits[repo] = RepoRevisits(repo, self.reads, self.stable_tag, self.steered, self.max_age)
+            self._revisits[repo] = RepoRevisits(
+                repo, self.reads, self.stable_tag, self.steered, self.max_age, self.local
+            )
         return self._revisits[repo]
 
     def decided(self, repo: str, now: dt.datetime) -> Sequence[dict[str, Any]]:
@@ -3572,7 +3679,7 @@ def pull_row(
     if setup.trusted_only and facts.pull is not None and facts.pull.fork:
         return PullRow("UNTRUSTED")
     waiting = ("NEEDS_DECISION", "")
-    asks = DECISION_LABEL in labels and remarks_wait(facts.comments, bot, setup.answerers())
+    asks = DECISION_LABEL in labels and facts_wait(facts, bot, setup.answerers())
     if asks and not answer_unread(waiting, facts, bot):
         return PullRow("NEEDS_DECISION")
     if DECIDED_LABEL in labels and remarks_vetoed(facts.comments, bot, setup.maintainers()) is not None:
@@ -3605,20 +3712,23 @@ def maintainer_fillers(roles: Roles | None) -> tuple[str, ...]:
     return () if roles is None else (*roles[MAINTAINER][0], *roles[MAINTAINER][1])
 
 
-def same_facts(kept: Mapping[ItemRef, ItemFacts], known: Mapping[ItemRef, ItemFacts]) -> bool:
-    """Whether two readers' facts are the same records: the same mapping, or the same refs each
-    bound to the same facts object, so whatever was read over one holds for the other (#3192)"""
-    return kept is known or (len(kept) == len(known) and all(known.get(r) is f for r, f in kept.items()))
+type StateRead = Callable[[int], tuple[str, str]]
+"""The triage state rule's read of one open issue of a repo, by number: its state and note"""
+
+type Reader = Callable[[str], tuple[ReadContext, StateRead]]
+"""Each repo's context among one derivation's facts and the read of its open issues, by repo"""
 
 
 class TriageRules:
     """#2924, S-158-6, S-158-21: domain.items.state.Rules of this version: an open issue's reading by the
-    triage read's state rule (read_state) over the facts a reader holds, each issue's context
+    triage read's state rule (read_state) over the facts a reader holds, each repo's context
     from those facts (facts_context, once per derivation), its holder as the triage read's
     --json line gives it (held_by) and its state's watch row and tier (spec 127); a pull
     request's waiting row from its facts (pull_row, #2939), under the [autonomy] land level
     ``land``; and the gate's retry_hours. S-160-25: an open goal plan that waits on the
-    maintainer's answer reads its plan row instead (plan_rule.open_plan, intake's rule)"""
+    maintainer's answer reads its plan row instead (plan_rule.open_plan, intake's rule).
+    #3430: it keeps nothing between calls: a derivation's readings are its caller's
+    (`domain.items.state.Derivation`), handed back to `start`"""
 
     def __init__(self, setup: Setup, reads: RuleAnswers, retry: dt.timedelta, land: str | None = None) -> None:
         if land is not None and land not in LANDS:
@@ -3627,26 +3737,16 @@ class TriageRules:
         self.reads = reads
         self._retry = retry
         self.land = land
-        self._last: (
-            tuple[Mapping[ItemRef, ItemFacts], dt.datetime, str, ReadContext, Callable[[int], tuple[str, str]]] | None
-        ) = None
-        # #3192: each issue's reading of the last derivation, which its start record reads again
-        self._triaged: tuple[Mapping[ItemRef, ItemFacts], dt.datetime, dict[ItemRef, Triaged]]
-        self._triaged = ({}, dt.datetime.min.replace(tzinfo=dt.UTC), {})
 
     @property
     def retry(self) -> dt.timedelta:
         return self._retry
 
-    def reader(
+    def repo_reader(
         self, known: Mapping[ItemRef, ItemFacts], repo: str, now: dt.datetime
-    ) -> tuple[ReadContext, Callable[[int], tuple[str, str]]]:
+    ) -> tuple[ReadContext, StateRead]:
         """The context of ``repo``'s open issues among ``known`` and the read of each, by number,
-        kept while derive asks with the same facts and clock"""
-        last = self._last
-        if last is not None and same_facts(last[0], known) and last[1] == now and last[2] == repo.casefold():
-            self._last = (known, *last[1:])  # the next ask with these facts is one `is` away
-            return last[3], last[4]
+        each read once for as long as the caller keeps the read"""
         context, opens = facts_context(known, repo, self.setup, self.reads, now)
         source = context.items
         breakers = breaking(context.loops, {n: f.labels for n, f in opens.items()})
@@ -3658,36 +3758,41 @@ class TriageRules:
                 read_of[n] = read_state(self.setup, context, n, opens[n], None, source, now, cycle)
             return read_of[n]
 
-        self._last = (known, now, repo.casefold(), context, read)
         return context, read
 
-    def issue(self, facts: ItemFacts, known: Mapping[ItemRef, ItemFacts], now: dt.datetime) -> Triaged:
-        if facts.kind is not Kind.ISSUE or not facts.open:
-            raise ValueError(f"{facts.ref}: the triage state rule reads an open issue")
-        if known.get(facts.ref) is not facts:
-            known = {**known, facts.ref: facts}
-        found = self.triaged(known, now)
-        found[facts.ref] = self.read_issue(facts, known, now)
-        return found[facts.ref]
+    def reader(self, known: Mapping[ItemRef, ItemFacts], now: dt.datetime) -> Reader:
+        """Each repo's `repo_reader` over known, made the first time the repo is asked for and
+        kept for as long as the caller keeps this reader: one derivation reads a repo's context
+        once (#3192)"""
+        readers: dict[str, tuple[ReadContext, StateRead]] = {}
+
+        def reader(repo: str) -> tuple[ReadContext, StateRead]:
+            here = repo.casefold()
+            if here not in readers:
+                readers[here] = self.repo_reader(known, repo, now)
+            return readers[here]
+
+        return reader
 
     def triaged(self, known: Mapping[ItemRef, ItemFacts], now: dt.datetime) -> dict[ItemRef, Triaged]:
-        """#3192: the readings `issue` gave over these facts at now, by ref, kept while it is asked
-        with the same facts and clock: an issue's start record reads its derivation's reading
-        rather than reading it again"""
-        kept, at, found = self._triaged
-        if at != now or not same_facts(kept, known):
-            found = {}
-        self._triaged = (known, now, found)
-        return found
+        """Each open issue's reading among known, by ref, ascending: one derivation, which reads
+        each repo's context once, the first time one of its issues needs it"""
+        reader = self.reader(known, now)
+        return {
+            ref: self.read_issue(facts, known, now, reader)
+            for ref, facts in sorted(known.items())
+            if facts.kind is Kind.ISSUE and facts.open
+        }
 
-    def state_of(self, facts: ItemFacts, known: Mapping[ItemRef, ItemFacts], now: dt.datetime) -> str:
-        """An open issue's state over known, which holds it: its derivation's when `issue` read it
-        over the same facts at now, else `issue`'s (#3192)"""
-        reading = self.triaged(known, now).get(facts.ref)
-        return (reading if reading is not None else self.issue(facts, known, now)).state
-
-    def read_issue(self, facts: ItemFacts, known: Mapping[ItemRef, ItemFacts], now: dt.datetime) -> Triaged:
-        """An open issue's reading by the triage state rule over known, which holds it"""
+    def read_issue(
+        self,
+        facts: ItemFacts,
+        known: Mapping[ItemRef, ItemFacts],
+        now: dt.datetime,
+        reader: Reader,
+    ) -> Triaged:
+        """An open issue's reading by the triage state rule over known, which holds it, through
+        ``reader``, a repo's context and read, which an open goal plan doesn't ask for"""
         plan = plan_rule.open_plan(
             facts,
             known,
@@ -3700,7 +3805,7 @@ class TriageRules:
             # S-160-25, S-149-8: PLAN_OPEN or PLAN_OVERDUE, on the watch's PLAN_OPEN row, which no
             # tier hands and only the maintainer answers, as the walk reads a plan intake reads so
             return Triaged(plan.state, plan.note, Holder.MAINTAINER, PLAN_ROW, None, plan.day.isoformat())
-        _, read = self.reader(known, facts.ref.repo, now)
+        _, read = reader(facts.ref.repo)
         state, note = read(facts.number)
         row: dict[str, Any] = {"number": facts.number, "state": state}
         bot = self.setup.bot_login
@@ -3718,21 +3823,32 @@ class TriageRules:
     def pull(self, facts: ItemFacts, known: Mapping[ItemRef, ItemFacts], now: dt.datetime) -> PullRow:
         return pull_row(facts, known, self.setup, self.land)
 
-    def start(self, facts: ItemFacts, known: Mapping[ItemRef, ItemFacts], now: dt.datetime) -> dict[str, Any] | None:
+    def start(self, facts: ItemFacts, derivation: Derivation, reader: Reader | None = None) -> dict[str, Any] | None:
         """Spec 161 section 1, S-130-11: an open issue's start record from the facts a reader
         holds, as the triage read's own start record is built (its `start_of`): None for an issue
         that is no candidate; else the state it reads without its holds and every hold, the veto
         windows of its spec's decided pull requests among them, and a blocker of this repo that
         reads IN_PROGRESS through its one open non-draft closer named with that pull request as
-        its stack base (`stacked`)"""
+        its stack base (`stacked`). #3192, #3430: an issue's state, and its blockers', is the
+        reading of the caller's derivation, read here only for one it doesn't hold, and its
+        repo's context is ``reader``'s, the derivation's own, when given"""
         if facts.kind is not Kind.ISSUE or not facts.open:
             raise ValueError(f"{facts.ref}: a start record is an open issue's")
+        known, now = derivation.known, derivation.now
+        derived = derivation.triaged
         if known.get(facts.ref) is not facts:
-            known = {**known, facts.ref: facts}
-        state = self.state_of(facts, known, now)
-        context, _ = self.reader(known, facts.ref.repo, now)
+            # other facts than the derivation's: neither its readings nor its contexts hold
+            known, derived, reader = {**known, facts.ref: facts}, {}, None
+        repos = self.reader(known, now) if reader is None else reader
+
+        def state_of(found: ItemFacts) -> str:
+            reading = derived.get(found.ref)
+            return (reading if reading is not None else self.read_issue(found, known, now, repos)).state
+
+        state = state_of(facts)
+        context, _ = repos(facts.ref.repo)
         number = facts.number
-        if state not in (*CANDIDATES, "BLOCKED") or context.gates[number] is not None:
+        if state not in (*UNHELD, "BLOCKED") or context.gates[number] is not None:
             return None
         setup, bot = self.setup, self.setup.bot_login
         opens = {
@@ -3745,7 +3861,6 @@ class TriageRules:
         holds: list[dict[str, Any]] = []
         unheld = classify_open(
             None,
-            setup.marker,
             setup.postponed,
             context.states,
             context.stable,
@@ -3786,7 +3901,7 @@ class TriageRules:
             blocker = known.get(ItemRef(where, int(on))) if hold["kind"] == "blocker" else None
             if blocker is None or blocker.kind is not Kind.ISSUE or not blocker.open:
                 continue
-            if where.casefold() == facts.ref.repo.casefold() and self.state_of(blocker, known, now) == "IN_PROGRESS":
+            if where.casefold() == facts.ref.repo.casefold() and state_of(blocker) == "IN_PROGRESS":
                 base = stack_base(pulls_rule(blocker, bot))
                 if base is not None:
                     bases[blocker.number] = base

@@ -15,6 +15,39 @@ class Correlator:
     """Build the flavor the knobs name: the one constructor the Python class
     `Correlator` calls.
 
+    A C caller names the flavor it wants and calls that flavor's own
+    constructor; this one is the binding's entry point
+    (docs/design/correlator.md section 3). It reads the knobs, picks the
+    flavor, and calls that constructor with them:
+
+    | framing      | ref rows | doppler_rows | detect | flavor                                 |
+    | ------------ | -------- | ------------ | ------ | -------------------------------------- |
+    | `NONE`       | 1        | 0            | 0      | dp_correlator_create_1d()              |
+    | `NONE`       | 1        | 0            | 1      | dp_correlator_create_detector_1d()     |
+    | `NONE`       | > 1      | 0            | 0      | dp_correlator_create_2d()              |
+    | `NONE`       | > 1      | 0            | 1      | dp_correlator_create_detector_2d()     |
+    | `NONE`       | 1        | > 0          | 0      | dp_correlator_create_delay_doppler()   |
+    | `CONTINUOUS` | 1        | 0            | any    | dp_correlator_create_continuous()      |
+    | `BURST`      | 1        | 0            | any    | dp_correlator_create_burst()           |
+
+    A one-row reference is the 1-D flavor: dp_correlator_create_1d() is
+    dp_correlator_create_2d() at one row, and nx_out is its padded length.
+
+    **A value the flavor would not honor is refused**, never ignored: a knob
+    the flavor does not read must hold its default, which is the value named
+    with it below. A search honors detect = 1, so it may be either. The refusal
+    returns NULL and points why at a sentence that names the knob.
+
+    The continuous search's reference is NRZ chips as samples: exactly +1 (chip
+    0) or -1 (chip 1), with no imaginary part, the mapping of dp_bin_to_nrz();
+    any other sample is refused, so a shaped or noisy reference is never
+    quantized silently.
+
+    The class `Correlator` calls it with the knobs as keywords, and the flavor
+    follows from them; a refusal is a ValueError carrying the sentence why
+    points at. The C call, `why` included, is the guide's
+    (docs/guide/correlator.md, "From C").
+
     Parameters
     ----------
     ref : NDArray[np.complex64]
@@ -1514,8 +1547,8 @@ class Correlator:
         Copies the `coherent_bins * code_bins` samples the block-coherent
         engine gathered for its last whole block into out, epoch by epoch in
         stream order — the samples dp_correlator_push() consumed, untouched.
-        Kept for the tile-edge re-ask (search_resolve_tile_alias()); exposed so
-        a tracker can re-correlate them at any code phase, rate or symbol
+        Kept for the tile-edge re-ask (dp_search_resolve_tile_alias()); exposed
+        so a tracker can re-correlate them at any code phase, rate or symbol
         boundary the engine's own grid does not have — a symbol-rate despreader
         at the tracked timing runs on exactly this
         (docs/design/async-dsss-receiver-measurements.md §12.21). Valid once a

@@ -79,6 +79,10 @@ from cayu.sessions._execution_profile_checkpoint import (
     checkpoint_with_active_invocation_execution_profile,
 )
 from cayu.sessions._execution_profile_rules import SessionModelTransition
+from cayu.sessions._external_content import (
+    ExternalContentOwnerKind,
+    ExternalContentRef,
+)
 from cayu.sessions._interaction_transitions import (
     InteractionTransitionReceiptResult,
     InteractionTransitionResult,
@@ -559,6 +563,9 @@ class SessionStore(ABC):
     # Versioned proof for authenticated peer-content append/readback.  Stores
     # must implement the exact append-key CAS before advertising this value.
     peer_content_version: ClassVar[int | None] = None
+    # Versioned proof that a publication's ``operation_contents`` and long peer text
+    # commit atomically with the record that names them, and go with their session.
+    external_content_version: ClassVar[int | None] = None
 
     async def _prepare_session_creation_target(self, target, *, authority):
         raise NotImplementedError("This SessionStore does not support creation decisions.")
@@ -619,12 +626,17 @@ class SessionStore(ABC):
         raise NotImplementedError("This SessionStore does not support creation-key lookup.")
 
     async def capture_context_view_publication_source(
-        self, session_id: str
+        self, session_id: str, *, history: bool = False
     ) -> ContextViewPublicationSource:
-        """Capture a bounded completed-turn snapshot under one native read boundary."""
+        """Capture a completed-turn snapshot under one native read boundary.
+
+        With ``history``, the same read returns every transcript row up to the cut.
+        """
         raise NotImplementedError("This SessionStore cannot capture context-view publication.")
 
-    async def _capture_completed_turn_snapshot(self, session_id: str) -> CompletedTurnSnapshot:
+    async def _capture_completed_turn_snapshot(
+        self, session_id: str, *, history: bool = False
+    ) -> CompletedTurnSnapshot:
         raise NotImplementedError("This SessionStore cannot capture a current completed turn.")
 
     async def capture_recipient_continuation(
@@ -645,8 +657,9 @@ class SessionStore(ABC):
         return select_continuation(await self._capture_completed_turn_snapshot(session_id))
 
     async def publish_context_view(
-        self, manifest: _ContextViewManifest, *, publication_key: str
+        self, manifest: _ContextViewManifest, *, publication_key: str, body: str | None = None
     ) -> _ContextViewManifest:
+        """Publish one immutable view, with ``body`` when its manifest names one."""
         raise NotImplementedError("This SessionStore does not support context-view publication.")
 
     async def lookup_context_view_selection(
@@ -2196,12 +2209,22 @@ class SessionStore(ABC):
         This fence is not a persisted message freshness condition.
         """
 
+    async def load_external_content(
+        self, owner_kind: ExternalContentOwnerKind, owner_key: str, ref: ExternalContentRef
+    ) -> str:
+        """Return the exact body a record names, or raise ``ExternalContentUnavailable``.
+
+        The caller has authorized the read; a digest and length are not authority.
+        """
+        raise NotImplementedError("This SessionStore does not store content beside records.")
+
     async def append_peer_content(
         self,
         request: PeerContentAppendRequest,
         *,
         qualify_target: Callable[[Session], None] | None = None,
         pending_transcript_cursor: int | None = None,
+        text: str | None = None,
     ) -> PeerContentReceipt:
         """Atomically append or replay one authenticated peer occurrence.
 
@@ -2212,6 +2235,8 @@ class SessionStore(ABC):
         Missing qualification permits only pending/excluded decisions or replay.
         pending_transcript_cursor is a receiving-owner fence for servicing an
         already retained exact pending operation. It never changes caller intent.
+        text is the exact text that a PeerContentReference payload names. The store
+        keeps it only while the append is pending; a replay does not need it.
         """
         raise NotImplementedError("This SessionStore does not support peer content.")
 
@@ -2598,11 +2623,17 @@ class SessionStore(ABC):
             raise NotImplementedError("This store does not qualify native producer exclusion.")
         return await read_native_exclusion(self, registration, control)
 
-    async def _retain_native_producer_output(self, session_id, *, invocation, stage_id):
+    async def _retain_native_producer_output(
+        self, session_id, *, invocation, stage_id, workspace_owed=False
+    ):
         from cayu.runtime._producer_output_store import retain_native_output
 
         return await retain_native_output(
-            self, session_id, invocation=invocation, stage_id=stage_id
+            self,
+            session_id,
+            invocation=invocation,
+            stage_id=stage_id,
+            workspace_owed=workspace_owed,
         )
 
     async def _read_retained_native_producer_output(self, command):

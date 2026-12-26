@@ -17,18 +17,21 @@ a wrong answer.
 
 from __future__ import annotations
 
+import contextlib
 import gzip
 import hashlib
 import ntpath
 import os
 import re
+import secrets
 import subprocess
 import tarfile
 import tempfile
 import unicodedata
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from typing import Any
 
+from ....foundation.os_backend import os_backend
 from ...errors import RosError
 from ...capture.code.git_remote import build_fetch_env, get_fetchable_remote, is_commit_id
 from ...capture.code.verified_file import hash_file
@@ -85,15 +88,78 @@ def is_git_folder_path(path: str) -> bool:
     return any(part.lower().partition(":")[0].rstrip(". ") in (".git", "git~1") for part in parts)
 
 
-def _write(dest_root: str, entry: dict, data: bytes | None, link: str | None) -> None:
+def check_is_new_folder(folder: str) -> None:
+    """`RestoreError` when ``folder``, a real path, is there and is anything but an empty folder (or cannot be read)."""
+    if not os.path.lexists(folder):
+        return
+    try:
+        with os.scandir(folder) as found:
+            is_empty = next(found, None) is None
+    except OSError:
+        is_empty = False
+    if not is_empty:
+        raise RestoreError(
+            f"{folder} is not a new or empty folder, so nothing was written. Use another one: only the researcher, "
+            "running this by hand, can replace files"
+        )
+
+
+@contextlib.contextmanager
+def open_restore_folder(dest: str, *, can_replace: bool) -> Iterator[str]:
+    """Make the folder a restore writes into, right before its first file, and give the path to write under.
+
+    Without ``can_replace`` it must be new or empty, and is held until the restore ends, so two restores never fill
+    one folder. The real path is used throughout: `new/..` names a folder with files before `new` exists."""
+    if can_replace:
+        os.makedirs(dest, exist_ok=True)
+        yield dest
+        return
+    folder = os.path.realpath(dest)
+    check_is_new_folder(folder)  # before `makedirs`, which could add a folder to one with files in it
+    os.makedirs(os.path.dirname(folder), exist_ok=True)
+    try:
+        os.mkdir(folder)
+        is_ours = True
+    except FileExistsError:
+        is_ours = False
+    with _hold_folder(folder, is_ours=is_ours):
+        check_is_new_folder(folder)
+        yield folder
+
+
+@contextlib.contextmanager
+def _hold_folder(folder: str, *, is_ours: bool) -> Iterator[None]:
+    """Lock ``folder`` against another restore. Where a folder has no lock (Windows, some network disks), only the
+    restore that made it (``is_ours``) may write into it."""
+    with contextlib.ExitStack() as opened:
+        try:
+            held = os.open(folder, os.O_RDONLY)
+            opened.callback(os.close, held)
+            os_backend.flock(held, os_backend.LOCK_EX | os_backend.LOCK_NB)
+        except BlockingIOError:
+            raise RestoreError(f"another restore is writing into {folder}, so nothing was written") from None
+        except OSError:
+            if not is_ours:
+                raise RestoreError(
+                    f"{folder} cannot be locked on this disk, so nothing was written. Name a folder that is not there yet"
+                ) from None
+        yield
+
+
+def _write(dest_root: str, entry: dict, data: bytes | None, link: str | None, *, can_replace: bool) -> None:
     """Write one restored entry under ``dest_root`` -- and only under it.
+
+    Without ``can_replace`` a file that is already there is never touched, even one that came after
+    `open_restore_folder` looked: the open (and `symlink`) fails instead.
 
     The manifest is server data. A symlink entry ``a -> /anywhere`` followed by a
     file entry ``a/victim.txt`` would otherwise make ``makedirs`` follow the link
     and ``unlink`` + ``open`` land OUTSIDE the destination (found by review).
     So no parent component of the target may be a symlink, and the parent's
     real path must sit inside the destination's real path, checked right before
-    the write. A symlink AT the target is unlinked, never followed.
+    the write. A symlink AT the target is replaced, never followed.
+
+    A write that fails (a full disk) leaves the file that was there, or none, never part of one.
     """
     if has_drive(entry["path"]):
         raise RestoreError(f"refusing to write {entry['path']!r}: it names a drive")
@@ -112,18 +178,32 @@ def _write(dest_root: str, entry: dict, data: bytes | None, link: str | None) ->
     real_parent = os.path.realpath(parent)
     if real_parent != root and not real_parent.startswith(root + os.sep):
         raise RestoreError(f"refusing to write {entry['path']!r} outside the destination")
-    if os.path.lexists(target):
+    if can_replace and os.path.lexists(target):
         if os.path.isdir(target) and not os.path.islink(target):
             raise RestoreError(f"refusing to replace directory {entry['path']!r} with a file")
-        os.unlink(target)
-    if link is not None:
-        os.symlink(link, target)
-        return
-    with open(target, "wb") as fh:
-        fh.write(data or b"")
-    # A restored tree whose entrypoint lost +x does not run.
-    if entry.get("mode") == "100755":
-        os.chmod(target, 0o755)
+    # Swapped in with a rename, never a hard link: some disks have none.
+    made = os.path.join(parent, f".probe-restore-{secrets.token_hex(8)}") if can_replace else target
+    is_made = False  # an open that failed made nothing: a file at `made` is somebody else's
+    try:
+        if link is not None:
+            os.symlink(link, made)
+            is_made = True
+        else:
+            with open(made, "xb") as fh:
+                is_made = True
+                fh.write(data or b"")
+            # A restored tree whose entrypoint lost +x does not run.
+            if entry.get("mode") == "100755":
+                os.chmod(made, 0o755)
+        if made != target:
+            if os.name == "nt" and os.path.islink(target):
+                os.unlink(target)  # Windows renames nothing over a link to a folder, even one that is gone
+            os_backend.replace(made, target)
+    except BaseException:
+        if is_made:
+            with contextlib.suppress(OSError):
+                os.unlink(made)
+        raise
 
 
 def _is_valid_manifest_entry(entry: Any) -> bool:
@@ -156,8 +236,9 @@ def restore_snapshot(
     archive_path: str | None = None,
     blob_fetch: Callable[[list[dict[str, Any]]], dict[str, bytes | None]] | None = None,
     verify_only: bool = False,
+    can_replace: bool = False,
 ) -> dict[str, Any]:
-    """Rebuild the tree described by ``manifest`` into ``dest``.
+    """Rebuild the tree described by ``manifest`` into ``dest``: a new or empty folder, unless ``can_replace``.
 
     ``archive_path`` is the downloaded ``code-bytes`` tarball, or None when the
     snapshot had nothing pending (or when the caller could not fetch it -- in
@@ -223,20 +304,20 @@ def restore_snapshot(
             # instead of the restore dying with a traceback. A name hold may
             # have no row at all, so it is left out as before.
             fetched = _Unavailable(f"download refused: {exc}", [e["path"] for e in wanted])
-    tmp_repo: str | None = None
+    tmp_repo: tempfile.TemporaryDirectory[str] | None = None
     have_git = False
     needs_git = any(e.get("source") == "git" for e in entries)
     remote = manifest.get("remote")
     base = manifest.get("base_commit")
     if needs_git and remote and base:
-        tmp_repo = tempfile.mkdtemp(prefix="probe-restore-")
-        have_git = _fetch_base(str(remote), str(base), tmp_repo)
+        tmp_repo = tempfile.TemporaryDirectory(prefix="probe-restore-", ignore_cleanup_errors=True)
+        have_git = _fetch_base(str(remote), str(base), tmp_repo.name)
 
     results: list[dict[str, Any]] = []
-    if not verify_only:
-        os.makedirs(dest, exist_ok=True)
-
+    held_folder = contextlib.ExitStack()
     try:
+        if not verify_only:
+            dest = held_folder.enter_context(open_restore_folder(dest, can_replace=can_replace))
         for entry in sorted([*entries, *name_holds], key=lambda e: str(e.get("path"))):
             path, source = entry.get("path"), entry.get("source")
             if not isinstance(path, str) or not is_inside_tree(path) or is_git_folder_path(path):
@@ -273,7 +354,7 @@ def restore_snapshot(
                 else:
                     proc = subprocess.run(
                         ["git", "cat-file", "blob", blob],
-                        cwd=tmp_repo,
+                        cwd=tmp_repo.name,
                         capture_output=True,
                     )
                     if proc.returncode == 0:
@@ -368,7 +449,7 @@ def restore_snapshot(
 
             if not verify_only:
                 try:
-                    _write(dest, entry, data, link)
+                    _write(dest, entry, data, link, can_replace=can_replace)
                 except (RestoreError, OSError) as exc:
                     results.append(
                         {"path": path, "source": source, "status": "unavailable", "reason": str(exc)}
@@ -382,12 +463,13 @@ def restore_snapshot(
                 }
             )
     finally:
+        held_folder.close()
         if tar is not None:
             tar.close()
         if gz is not None:
             gz.close()
         if tmp_repo:
-            subprocess.run(["rm", "-rf", tmp_repo], capture_output=True)
+            tmp_repo.cleanup()
 
     unavailable = [r for r in results if r["status"] == "unavailable"]
     referenced = [r for r in results if r["status"] == "referenced"]

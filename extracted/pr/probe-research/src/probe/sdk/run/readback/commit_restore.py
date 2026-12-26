@@ -5,6 +5,7 @@ the very git tree the run recorded before one file is written to ``dest``."""
 
 from __future__ import annotations
 
+import contextlib
 import os
 import subprocess
 import tempfile
@@ -16,7 +17,7 @@ from typing import Any
 from ....generated.code_state import is_safe_repo_path
 from ...capture.code.diff.patch import MAX_PATCH_BYTES
 from ...capture.code.git_remote import build_fetch_env, get_fetchable_remote, is_commit_id, repair_remote
-from .restore import FETCH_TIMEOUT, RestoreError, _write, has_drive
+from .restore import FETCH_TIMEOUT, RestoreError, _write, has_drive, open_restore_folder
 
 _LFS_HEAD = b"version https://git-lfs.github.com/spec/"
 #: What git may never do here: run a hook or a filter of this machine's, or change line ends.
@@ -78,13 +79,13 @@ class _Report:
 
 
 def restore_commit(
-    code: dict[str, Any], dest: str, diffs: Iterable[DownloadedDiff], *, is_dry: bool = False
+    code: dict[str, Any], dest: str, diffs: Iterable[DownloadedDiff], *, is_dry: bool = False, can_replace: bool = False
 ) -> dict[str, Any]:
-    """Rebuild the code a record's ``code`` section names into ``dest`` (files there that are not the run's are left
-    alone). A diff the record names and ``diffs`` lacks, a commit nobody can fetch, or a tree that is not the recorded
-    one raises `RestoreError` before anything is written: half of the code is not the code. A repository inside
-    the run's, or one whose changes are large, may not have been saved: it is left out and named `unavailable`, and the
-    others are written."""
+    """Rebuild the code a record's ``code`` section names into ``dest``: a new or empty folder, unless ``can_replace``
+    (then files there that are not the run's are left alone). A diff the record names and ``diffs`` lacks, a commit
+    nobody can fetch, or a tree that is not the recorded one raises `RestoreError` before anything is written: half of
+    the code is not the code. A repository inside the run's, or one whose changes are large, may not have been saved: it
+    is left out and named `unavailable`, and the others are written."""
     diffs = list(diffs)
     report = _Report()
     with tempfile.TemporaryDirectory(prefix="probe-restore-") as work:
@@ -110,11 +111,11 @@ def restore_commit(
             for file in code.get("changed_files") or []
             if isinstance(file, dict) and (file.get("status") == "deleted" or (file.get("old_path") and file.get("not_saved")))
         }
-        if not is_dry:
-            os.makedirs(dest, exist_ok=True)
         written = set()
-        for folder, part in parts:
-            written |= _write_part(part, folder, dest, report, not_saved, released, deleted, is_dry=is_dry)
+        with contextlib.nullcontext(dest) if is_dry else open_restore_folder(dest, can_replace=can_replace) as target:
+            for folder, part in parts:
+                written |= _write_part(part, folder, target, report, not_saved, released, deleted, is_dry=is_dry,
+                                       can_replace=can_replace)  # fmt: skip
         for path, exc in missing.items():
             why = not_saved.pop(path, {}).get("not_saved")
             report.add(path, "unavailable", f"{exc}{f': {why}' if why else ''}")
@@ -190,7 +191,7 @@ def _fetch(git: _Git, remote: str, commit: str) -> None:
 
 def _write_part(
     part: str, folder: str, dest: str, report: _Report, not_saved: dict[str, dict], released: set[str | None],
-    deleted: set[str], *, is_dry: bool,
+    deleted: set[str], *, is_dry: bool, can_replace: bool,
 ) -> set[str]:  # fmt: skip
     """Copy one repository's files into ``dest``; the paths it wrote, from the outer repository's root."""
     root = os.path.join(part, "files")
@@ -205,7 +206,7 @@ def _write_part(
         mode = "100755" if link is None and os.access(full, os.X_OK) else "100644"
         if not is_dry:
             try:
-                _write(dest, {"path": path, "mode": mode}, data, link)
+                _write(dest, {"path": path, "mode": mode}, data, link, can_replace=can_replace)
             except (RestoreError, OSError) as exc:
                 report.add(path, "unavailable", str(exc))
                 continue

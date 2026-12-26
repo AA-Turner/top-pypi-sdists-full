@@ -287,12 +287,16 @@ class FileViewsMixin:
         self, lines: list[str], request: _Req, payload: dict[str, Any], *, noun: str
     ) -> _ViewData:
         """One text document as bounded line sections: a plain read pages from
-        `start_line`, `grep` returns one section per matching line with
+        `start_line` (or over the `last_lines`), `grep` returns one section per matching line with
         `context_lines` around it. Shared by session transcripts and artifact
         content, so both read and page the same way."""
         total = len(lines)
         window = request.offset + _PAGE_FETCH
         grep = request.filters.get("grep")
+        if "last_lines" in request.filters and (grep is not None or "start_line" in request.filters):
+            raise errors.ValidationError(
+                "last_lines reads the end on its own; leave out grep and start_line", status=422
+            )
         if grep is None:
             if "context_lines" in request.filters:
                 # Accepted-but-inert is the lie the filter table guards against,
@@ -301,6 +305,11 @@ class FileViewsMixin:
                     "context_lines only applies together with grep", status=422
                 )
             start = self._transcript_int(request.filters, "start_line", default=1, floor=1)
+            if "last_lines" in request.filters:
+                count = self._transcript_int(request.filters, "last_lines", default=1, floor=1)
+                # A text ending in a newline has one more, empty line: it is read but not counted here.
+                end = total - 1 if total > 1 and not lines[-1] else total
+                start = max(1, end - count + 1)
             starts = range(start, total + 1, _TRANSCRIPT_SECTION_LINES)
             rows = [
                 {

@@ -4,7 +4,10 @@ import asyncio
 import logging
 from typing import Any
 
-from ..client.rest_client import HomeAssistantAPIError, HomeAssistantConnectionError
+from ..client.rest_client import (
+    HomeAssistantCommandError,
+    HomeAssistantConnectionError,
+)
 from .component_config_reads import fetch_entity_lookup_via_component
 
 logger = logging.getLogger(__name__)
@@ -60,9 +63,8 @@ class SceneEntityResolutionMixin:
 
         Returns the resolved ``entity_id`` (or the naive ``scene.{scene_id}``
         guess when the component authoritatively reports the scene still absent
-        after a settle). Returns ``None`` when the component is unavailable or
-        non-authoritative (capability miss, or the recheck went
-        unavailable/errored mid-retry), so the caller falls through to the
+        after a settle). Returns ``None`` when no component answers (or it
+        fails with ``legacy_component_fallback`` on), so the caller takes the
         legacy registry list+retry path. ``scene_id`` must already have its
         ``scene.`` prefix stripped.
         """
@@ -84,10 +86,8 @@ class SceneEntityResolutionMixin:
             self._client, scene_id, domain="scene"
         )
         if recheck is None:
-            # recheck is None: the component went unavailable/errored/downgraded
-            # mid-retry, so the first empty read is NOT authoritative. Fall
-            # through to the legacy list+retry path (its own retry absorbs the
-            # same registration lag) instead of guessing.
+            # No component answered the recheck, so the first empty read is NOT
+            # authoritative: the legacy list+retry path absorbs the same lag.
             return None
         # Authoritative recheck: a hit is returned; a genuine empty
         # (still absent after the settle) falls to the naive guess.
@@ -107,17 +107,16 @@ class SceneEntityResolutionMixin:
         retried = False
         for attempt in range(2):
             try:
-                result = await self._client.send_websocket_message(
+                entries = await self._client.run_ws_command(
                     {"type": "config/entity_registry/list"}
                 )
-                if result.get("success") is not False:
-                    for entry in result.get("result") or []:
-                        entity_id = entry.get("entity_id") or ""
-                        if entry.get("unique_id") == scene_id and entity_id.startswith(
-                            "scene."
-                        ):
-                            return entity_id
-            except TimeoutError, HomeAssistantAPIError, HomeAssistantConnectionError:
+                for entry in entries:
+                    entity_id: str = entry["entity_id"]
+                    if entry["unique_id"] == scene_id and entity_id.startswith(
+                        "scene."
+                    ):
+                        return entity_id
+            except HomeAssistantCommandError, HomeAssistantConnectionError:
                 # Programming bugs (AttributeError, KeyError, …) propagate; only
                 # genuine HA-API failures fall through to the naive form so the
                 # caller still gets a best-effort entity_id rather than a 500.

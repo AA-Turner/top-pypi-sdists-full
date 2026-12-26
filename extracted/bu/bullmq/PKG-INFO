@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: bullmq
-Version: 3.8.0
+Version: 3.8.4
 Summary: BullMQ for Python
 Author-email: "Taskforce.sh Inc." <manast@taskforce.sh>
 Project-URL: Homepage, https://bullmq.io
@@ -13,22 +13,22 @@ Classifier: Operating System :: POSIX :: Linux
 Classifier: Programming Language :: Python :: 3.10
 Requires-Python: >=3.10.0
 Description-Content-Type: text/markdown
-Requires-Dist: redis==8.1.0
+Requires-Dist: redis==8.2.1
 Requires-Dist: msgpack==1.2.4
-Requires-Dist: semver==3.1.3
-Requires-Dist: croniter==2.0.7
+Requires-Dist: semver==3.2.2
+Requires-Dist: croniter==8.0.1
 Provides-Extra: dev
 Requires-Dist: pre-commit==4.7.0; extra == "dev"
 Requires-Dist: build==1.6.1; extra == "dev"
 Requires-Dist: types-redis==4.6.0.20241004; extra == "dev"
-Requires-Dist: pipenv==2026.10.6; extra == "dev"
-Requires-Dist: virtualenv==21.15.6; extra == "dev"
+Requires-Dist: pipenv==2026.11.0; extra == "dev"
+Requires-Dist: virtualenv==21.15.7; extra == "dev"
 Requires-Dist: virtualenv-clone==0.5.7; extra == "dev"
 Provides-Extra: test
 Requires-Dist: pytest==9.2.0; extra == "test"
 Requires-Dist: pytest-timeout==2.4.0; extra == "test"
 Provides-Extra: postgres
-Requires-Dist: psycopg[binary]==3.3.8; extra == "postgres"
+Requires-Dist: psycopg[binary]==3.3.9; extra == "postgres"
 
 # BullMQ For Python
 

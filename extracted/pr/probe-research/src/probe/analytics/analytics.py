@@ -102,6 +102,7 @@ class TelemetryContext:
         identity_mode: str | None = None,
         on_sent: Callable[[], None] | None = None,
         event_uuid: str | None = None,
+        timestamp: str | None = None,
         **props,
     ) -> None:
         """Stamp emit-time truth and enqueue; returns in microseconds.
@@ -110,7 +111,8 @@ class TelemetryContext:
         forgotten kwarg never mislabels an authenticated event. Pass it only to pin
         a mode the caller knows better than the config. `on_sent` runs on the
         sender's thread once the batch holding it was taken (`sender.ON_SENT`);
-        `event_uuid` is the entry's own `uuid` (a resend counts once).
+        `event_uuid` is the entry's own `uuid` (a resend counts once; PostHog also
+        compares the day of its `timestamp`, so a record about a past day passes its own).
         """
         if not self.enabled:
             return
@@ -143,7 +145,7 @@ class TelemetryContext:
             record = {
                 "event": event,
                 "identity_mode": mode,
-                "timestamp": _now_iso(),
+                "timestamp": timestamp or _now_iso(),
                 "properties": properties,
             }
             if self.pinned_identity is not None:
@@ -175,6 +177,17 @@ class TelemetryContext:
                 self.pinned_identity = {**identity, envelope.TEST_TEAM_KEY: envelope.is_test_team_login(config)}
         except Exception:
             pass  # observability must never become observable
+
+    def pin_machine(self) -> None:
+        """This context's events are the computer's, not a person's or a team's: a record kept for days would
+        else be credited to whoever is signed in when it goes. Pass `identity_mode=ANONYMOUS` with it. Only the
+        yes/no marks `internal` and `test_team` follow the sign-in, so Probe's own computers stay out of the numbers."""
+        machine = core.machine_id()
+        who = core.resolve_identity(core.read_cli_config(), machine=machine, context=ssl_context())
+        self.pinned_identity = {
+            "distinct_id": f"machine:{machine}", "customer_id": None, "workspace_id": None, "authenticated": False,
+            envelope.INTERNAL_KEY: envelope.is_internal_email(who.get("email")),
+        }
 
 
 def _is_known_surface(surface: str | None) -> bool:

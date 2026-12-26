@@ -51,7 +51,8 @@ User story guide, py-example,   ``gaps()`` of ``check_user_docs.py`` and
            gallery              its ratchet, ``docs/.user-docs-exempt``
 User story c-example            added here (doppler#3137): a
                                 ``native/examples/*.c`` includes the
-                                object's header
+                                object's header, or the umbrella header and
+                                calls the object
 User story c-bench, py-bench    ``owner()`` over ``native/benchmarks``;
                                 ``names_used()`` of ``check_user_docs.py``
                                 over the module's ``bench_*.py``
@@ -212,7 +213,7 @@ report's files, so it passes here, and it certifies nothing.
 
 A core that is no object (``resamp``) counts as the object that wraps it:
 the one whose state type is a typedef of the core's (``typedef
-resamp_state_t dp_Resampler_state_t;``). An object that holds a core in a
+dp_resamp_state_t dp_Resampler_state_t;``). An object that holds a core in a
 struct of its own (``doppler_channel``) does not wrap it. The core's
 evidence is the object's too: ``validation/resamp/results.md`` is
 ``Resampler``'s report, so a ``scripts/.spine-gaps`` line that says it has
@@ -396,6 +397,9 @@ DECLARES_RE = r"^\[[A-Za-z0-9_]+\]"
 INTERNAL = ("_private.h", "_impl.h")
 INCLUDE_RE = re.compile(
     rf'^\s*#\s*include\s*[<"]{re.escape(PKG)}/([^/">]+)/', re.M
+)
+UMBRELLA_RE = re.compile(
+    rf'^\s*#\s*include\s*[<"]{re.escape(PKG)}/{re.escape(PKG)}\.h[">]', re.M
 )
 
 PRESENT, MISSING, SKIPPED, NA = "present", "missing", "skipped", "n/a"
@@ -675,6 +679,24 @@ def _classes(
     }
 
 
+def _example_objects(text: str, names: set[str]) -> set[str]:
+    """The objects one C example shows.
+
+    Those whose header it includes. An example that includes the umbrella
+    header names no object there, so it shows the ones it calls: the owner,
+    by longest name, of each ``dp_<obj>_...(``.
+    """
+    shown = set(INCLUDE_RE.findall(text))
+    if UMBRELLA_RE.search(text):
+        prefix = f"{C_PREFIX}_" if C_PREFIX else ""
+        for call in re.findall(rf"\b({prefix}\w+)\s*\(", text):
+            # dp_tlm_create: `dp_tlm` is an object whose name has the prefix.
+            who = owner(call, names) or owner(call[len(prefix) :], names)
+            if who:
+                shown.add(who)
+    return shown
+
+
 def _by_owner(
     paths: Iterable[tuple[str, str]],
     names: set[str],
@@ -703,7 +725,7 @@ def wrappers(root: Path, objects: list[str]) -> dict[str, str]:
     """``{core: object}`` for each core that is no object but is wrapped.
 
     An object wraps a core when its state type IS the core's, by a typedef
-    in its public header: ``typedef resamp_state_t dp_Resampler_state_t;``.
+    in its public header: ``typedef dp_resamp_state_t dp_Resampler_state_t;``.
     ``depends_on`` cannot say this: ``doppler_channel`` lists ``resamp``
     and nothing else, and holds one inside a struct of its own.
     """
@@ -1111,7 +1133,7 @@ def survey(
         if "archive" not in p.parts
     }
     c_examples = {
-        rel(p): set(INCLUDE_RE.findall(_read(p)))
+        rel(p): _example_objects(_read(p), names)
         for p in sorted((root / "native" / "examples").glob("*.c"))
     }
     c_tests = _by_owner(
@@ -1408,7 +1430,8 @@ def check_user_story(t: Tree, obj: str) -> list[Item]:
         _first(
             "c-example",
             sorted(p for p, inc in t.c_examples.items() if obj in inc),
-            f"`native/examples/*.c` includes `{PKG}/{obj}/`",
+            f"`native/examples/*.c` includes `{PKG}/{obj}/` or, under the "
+            f"umbrella header, calls it",
         )
     )
     items.append(_first("c-bench", t.c_benches.get(obj, []), "C benchmark"))

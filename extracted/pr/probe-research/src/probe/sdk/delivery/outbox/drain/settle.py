@@ -10,6 +10,7 @@ import time
 from typing import Any, Callable
 
 from probe.foundation.durable.durable import fsync_directory, write_text_atomic
+from probe.foundation.signal_safe import post_to_caller
 from probe.sdk import errors, session_marker
 from probe.sdk.delivery.journal.artifact_names.artifact_names import get_artifact_name, get_name_refusal
 from probe.sdk.delivery.ops.ops import CATALOG_HOST, DIAGNOSTIC_BUNDLE, NOTE_CHANGE, TAG_CHANGE
@@ -285,12 +286,19 @@ class DrainSettleMixin:
             pass
 
     def notify_delivered(self, op: dict) -> None:
+        """Tell the observer, on the thread that asked for the pass: what it writes to may be that thread's alone."""
         on_delivered = self.options.on_delivered
-        if on_delivered is not None:
+        if on_delivered is None:
+            return
+
+        def notify() -> None:
             try:
                 on_delivered(op.get("correlation"))
             except Exception:  # noqa: BLE001 -- observers cannot fail a committed delivery
                 pass
+
+        if not post_to_caller(notify):
+            notify()
 
     def hold(self, lane: Any, ops: list, held: OpHeldHere) -> None:
         """Where every `OpHeldHere` lands, for a lone op or a batch: each op stays queued as
@@ -334,7 +342,7 @@ class DrainSettleMixin:
         """A run's create waits for its chat's project (daemon-files-runs B4), or an op of another lane waits for that
         run (a child's create, its upload): it stays queued as it is, no attempt charged, and its lane's later ops
         wait the pass behind it (counted in `chat_held`). Not a transient stop: a worker left with nothing else exits
-        as an idle one does, and `probe session home set` wakes it (D20)."""
+        as an idle one does, and `probe session project set` wakes it (D20)."""
         report = self.report
         report.chat_held += 1
         report.chat_lanes[lane] = session_id

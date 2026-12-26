@@ -35,7 +35,7 @@
 #endif
 namespace {
   // Canonical snapshot identities. Advance NLDB0::LibraryIDVersion when
-  // changing an existing family ID. Keep the variable gate range last.
+  // changing an existing family ID.
   enum : naja::NL::NLID::LibraryID {
     // Root and connectivity.
     RootLibraryID = 0,
@@ -85,8 +85,10 @@ namespace {
     LessSignedLibraryID,
 
     // One ID per GateType; designID carries fan-in or fan-out.
-    // Add fixed families above this final enumerator.
-    ScalarGateLibraryIDBase
+    ScalarGateLibraryIDBase,
+    AsyncSetResetDFFLibraryID = ScalarGateLibraryIDBase +
+        naja::NL::NLDB0::GateType::Unknown,
+    TriStateBufferLibraryID
   };
 
   constexpr naja::NL::NLID::DesignID ScalarPrimitiveDesignID = 1;
@@ -113,6 +115,8 @@ namespace {
   constexpr const char* Mux2Prefix = "naja_mux2__w";
   constexpr const char* ALDFFName = "naja_aldff";
   constexpr const char* ALDFFPrefix = "naja_aldff__w";
+  constexpr const char* AsyncSetResetDFFName = "naja_dff_async_sr";
+  constexpr auto AsyncSetResetBinaryEdgeID = naja::NL::NLID::DesignID{1} << 31;
   constexpr const char* DFFName = "naja_dff";
   constexpr const char* DFFPrefix = "naja_dff__w";
   constexpr const char* DLatchName = "naja_dlatch";
@@ -432,8 +436,10 @@ namespace {
     std::string result;
     for (const auto& port : signature.readConfigs) {
       if (!result.empty()) result += "_";
+      const auto writeClock = port.writeClockPort ? *port.writeClockPort + 1 : 0;
       result += std::to_string(unsigned(port.clocked) | (unsigned(port.enabled) << 1) |
-        (unsigned(port.resetMode) << 2) | (unsigned(port.mode) << 5) | (unsigned(port.enableActiveLow) << 7) | (unsigned(port.sharedWriteClock) << 8));
+        (unsigned(port.resetMode) << 2) | (unsigned(port.mode) << 5) | (unsigned(port.enableActiveLow) << 7) |
+        (unsigned(port.sharedWriteClock) << 8) | (writeClock << 9));
     }
     return result;
   }
@@ -444,14 +450,15 @@ namespace {
     std::istringstream stream(value);
     std::string token;
     while (std::getline(stream, token, '_')) {
-      unsigned config = 0;
+      size_t config = 0;
       const auto end = std::from_chars(token.data(), token.data()+token.size(), config);
-      if (end.ec != std::errc() || end.ptr != token.data()+token.size() || config > 479 || ((config >> 2) & 7) > 4 ||
+      if (end.ec != std::errc() || end.ptr != token.data()+token.size() || ((config >> 2) & 7) > 4 ||
           ((config >> 5) & 3) > 2)
         throw naja::NL::NLException("Invalid memory read configuration");
       signature.readConfigs.push_back({bool(config & 1), bool(config & 2),
         naja::NL::NLDB0::MemoryResetMode((config >> 2) & 7),
-        naja::NL::NLDB0::MemoryReadMode((config >> 5) & 3), bool(config & 128), bool(config & 256)});
+        naja::NL::NLDB0::MemoryReadMode((config >> 5) & 3), bool(config & 128), bool(config & 256),
+        config >> 9 ? std::optional<size_t>{(config >> 9) - 1} : std::nullopt});
     }
     if (signature.readConfigs.size() != signature.readPorts || memoryReadConfigValue(signature) != value)
       throw naja::NL::NLException("Invalid or noncanonical memory read configuration");
@@ -611,8 +618,9 @@ namespace {
       }
       if (!signature.readConfigs.empty() && signature.readConfigs[readPort].clocked) {
         const auto& config = signature.readConfigs[readPort];
-        SNLBitTerm* clock = config.sharedWriteClock ? static_cast<SNLBitTerm*>(clk) :
-          memory->getBusTerm(NLName("RCLK"))->getBit(readPort);
+        SNLBitTerm* clock = clk;
+        if (config.writeClockPort) clock = memory->getBusTerm(NLName("WCLK"))->getBit(*config.writeClockPort);
+        else if (!config.sharedWriteClock) clock = memory->getBusTerm(NLName("RCLK"))->getBit(readPort);
         SNLDesignModeling::setTermRole(clock, SNLDesignModeling::SNLTermRole::Clock);
         if (config.enabled) {
           auto* enable = memory->getBusTerm(NLName("REN"))->getBit(readPort);
@@ -2684,6 +2692,9 @@ SNLTruthTable NLDB0::getWordTruthTable(
 }
 
 SNLTruthTable NLDB0::getPrimitiveTruthTable(const SNLDesign* design) {
+  if (isTriStateBuffer(design)) {
+    return SNLTruthTable();
+  }
   if (isWordBitwiseGate(design)) {
     if (getWordBitwiseGateSignature(design).width != 1)
       throw NLException("Bitwise gate requires an output-bit truth table");
@@ -2817,8 +2828,11 @@ SNLDesign* NLDB0::getOrCreateMemory(const MemorySignature& signature) {
       throw NLException("NLDB0::getOrCreateMemory: invalid read configuration count");
     for (const auto& port : signature.readConfigs) {
       if ((port.sharedWriteClock && (!port.clocked || signature.independentWriteClocks || !signature.writePorts)) ||
+          (port.writeClockPort && (!port.clocked || !signature.independentWriteClocks ||
+            *port.writeClockPort >= signature.writePorts || *port.writeClockPort >= (SIZE_MAX >> 9))) ||
           (port.mode != MemoryReadMode::ReadFirst &&
-           (signature.independentWriteClocks || signature.resetMode != MemoryResetMode::None || !port.sharedWriteClock)) ||
+           (signature.resetMode != MemoryResetMode::None ||
+            (!port.sharedWriteClock && !(port.writeClockPort && port.mode == MemoryReadMode::WriteFirst)))) ||
           unsigned(port.resetMode) > 4 || unsigned(port.mode) > 2 ||
           (!port.enabled && port.enableActiveLow) ||
           (!port.clocked && (port.enabled || port.resetMode != MemoryResetMode::None ||
@@ -3287,6 +3301,46 @@ SNLScalarTerm* NLDB0::getAssignOutput() {
   return nullptr;
 }
 
+SNLDesign* NLDB0::getOrCreateTriStateBuffer(bool activeHigh, bool knownOne) {
+  auto* library = getOrCreatePrimitiveLibrary(TriStateBufferLibraryID, "naja_tristate");
+  const NLID::DesignID id = (activeHigh ? 1 : 2) + (knownOne ? 2 : 0);
+  if (auto* existing = library->getSNLDesign(id)) {
+    return existing;
+  }
+  const std::string name = activeHigh ? "naja_tristate_high" : "naja_tristate_low";
+  auto* design = SNLDesign::create(library, id, SNLDesign::Type::Primitive,
+      NLName(knownOne ? name + "__known_one" : name));
+  auto* input = SNLScalarTerm::create(design, Term0ID, SNLTerm::Direction::Input, NLName("A"));
+  auto* enable = SNLScalarTerm::create(design, Term1ID, SNLTerm::Direction::Input, NLName("E"));
+  auto* output = SNLScalarTerm::create(design, Term2ID, SNLTerm::Direction::Output, NLName("Y"));
+  SNLDesignModeling::addCombinatorialArcs({input, enable}, {output});
+  return design;
+}
+
+bool NLDB0::isTriStateBuffer(const SNLDesign* design) {
+  return design && design->getLibrary() == getPrimitiveLibrary(TriStateBufferLibraryID);
+}
+
+bool NLDB0::isTriStateBufferActiveHigh(const SNLDesign* design) {
+  return isTriStateBuffer(design) && design->getID() % 2 == 1;
+}
+
+bool NLDB0::isTriStateBufferKnownOne(const SNLDesign* design) {
+  return isTriStateBuffer(design) && design->getID() > 2;
+}
+
+SNLScalarTerm* NLDB0::getTriStateBufferInput(const SNLDesign* design) {
+  return design->getScalarTerm(Term0ID);
+}
+
+SNLScalarTerm* NLDB0::getTriStateBufferEnable(const SNLDesign* design) {
+  return design->getScalarTerm(Term1ID);
+}
+
+SNLScalarTerm* NLDB0::getTriStateBufferOutput(const SNLDesign* design) {
+  return design->getScalarTerm(Term2ID);
+}
+
 SNLDesign* NLDB0::getFA() {
   auto primitives = getDB0RootLibrary();
   if (primitives) {
@@ -3475,6 +3529,63 @@ SNLDesign* NLDB0::getOrCreateALDFF(size_t width) {
 
 bool NLDB0::isALDFF(const SNLDesign* design) {
   return isWidthPrimitive(design, ALDFFLibraryID, ALDFFName, ALDFFPrefix);
+}
+
+SNLDesign* NLDB0::getOrCreateAsyncSetResetDFF(size_t width, AsyncSetResetDFF mode) {
+  constexpr auto modeCount = 16u;
+  if (!width || width >= AsyncSetResetBinaryEdgeID / modeCount) {
+    throw NLException("NLDB0::getOrCreateAsyncSetResetDFF: invalid width");
+  }
+  const unsigned flags = (mode.fallingClock ? 1u : 0u) |
+      (mode.activeLowSet ? 2u : 0u) | (mode.activeLowReset ? 4u : 0u) |
+      (mode.setDominates ? 8u : 0u);
+  const auto id = NLID::DesignID(width * modeCount + flags) |
+      (mode.binaryEdges ? AsyncSetResetBinaryEdgeID : 0);
+  const unsigned verilogMode = flags | (mode.binaryEdges ? 16u : 0u);
+  auto* library = getOrCreatePrimitiveLibrary(AsyncSetResetDFFLibraryID, AsyncSetResetDFFName);
+  if (!library) return nullptr;
+  if (auto* model = library->getSNLDesign(id)) return model;
+  const auto name = getWidthInternalName("naja_dff_async_sr__w", width) +
+      "__m" + std::to_string(verilogMode);
+  auto* model = SNLDesign::create(library, id, SNLDesign::Type::Primitive, NLName(name));
+  SNLParameter::create(model, NLName("WIDTH"), SNLParameter::Type::Decimal, std::to_string(width));
+  SNLParameter::create(model, NLName("MODE"), SNLParameter::Type::Decimal, std::to_string(verilogMode));
+  addDFFInitParameter(model, width);
+  auto* clock = SNLScalarTerm::create(model, Term0ID, SNLTerm::Direction::Input, NLName("C"));
+  auto* data = SNLBusTerm::create(model, Term1ID, SNLTerm::Direction::Input, width - 1, 0, NLName("D"));
+  auto* set = SNLScalarTerm::create(model, Term2ID, SNLTerm::Direction::Input, NLName("S"));
+  auto* reset = SNLScalarTerm::create(model, Term3ID, SNLTerm::Direction::Input, NLName("R"));
+  auto* output = SNLBusTerm::create(model, Term4ID, SNLTerm::Direction::Output, width - 1, 0, NLName("Q"));
+  using Modeling = SNLDesignModeling;
+  using Level = Modeling::SNLActiveLevel;
+  using Role = Modeling::SNLTermRole;
+  Modeling::setTermRole(clock, Role::Clock, mode.fallingClock ? Level::Low : Level::High);
+  Modeling::setTermRole(set, Role::AsyncSet, mode.activeLowSet ? Level::Low : Level::High);
+  Modeling::setTermRole(reset, Role::AsyncReset, mode.activeLowReset ? Level::Low : Level::High);
+  auto dataBits = collectBitTerms(*data);
+  auto outputBits = collectBitTerms(*output);
+  for (auto* bit : dataBits) Modeling::setTermRole(bit, Role::DataInput);
+  for (auto* bit : outputBits) Modeling::setTermRole(bit, Role::DataOutput);
+  dataBits.insert(dataBits.end(), {set, reset});
+  Modeling::addInputsToClockArcs(dataBits, clock);
+  Modeling::addClockToOutputsArcs(clock, outputBits);
+  Modeling::addClockToOutputsArcs(set, outputBits);
+  Modeling::addClockToOutputsArcs(reset, outputBits);
+  auto sequence = makeDB0SequentialModel(model, clock, Modeling::SequentialModel::Kind::FlipFlop,
+      mode.fallingClock);
+  sequence.binaryEdges = mode.binaryEdges;
+  for (auto& state : sequence.states) {
+    using Priority = Modeling::SequentialState::ClearPresetValue;
+    state.clearPresetValue = mode.setDominates ? Priority::One : Priority::Zero;
+    state.sampleClearPresetOnAssertion = true;
+  }
+  Modeling::setSequentialModel(model, sequence);
+  return model;
+}
+
+bool NLDB0::isAsyncSetResetDFF(const SNLDesign* design) {
+  return isWidthPrimitive(design, AsyncSetResetDFFLibraryID, AsyncSetResetDFFName,
+      "naja_dff_async_sr__w");
 }
 
 SNLDesign* NLDB0::getDFF() {
@@ -4371,6 +4482,10 @@ SNLDesign* NLDB0::getOrCreatePrimitive(
     const PrimitiveParameters& parameters) {
   // Width-based families use designID; compound signatures use parameters.
   switch (libraryID) {
+    case AsyncSetResetDFFLibraryID:
+      return getOrCreateAsyncSetResetDFF((designID & ~AsyncSetResetBinaryEdgeID) >> 4,
+          {bool(designID & 1), bool(designID & 2), bool(designID & 4), bool(designID & 8),
+           bool(designID & AsyncSetResetBinaryEdgeID)});
     case ALDFFLibraryID:
       return getOrCreateALDFF(designID);
     case FormalPropertyLibraryID:
@@ -4379,6 +4494,9 @@ SNLDesign* NLDB0::getOrCreatePrimitive(
       return (designID == FADesignID) ? getFA() : nullptr;
     case AssignLibraryID:
       return getAssign();
+    case TriStateBufferLibraryID:
+      return designID >= 1 && designID <= 4 ?
+          getOrCreateTriStateBuffer(designID % 2 == 1, designID > 2) : nullptr;
     case Mux2LibraryID:
       return getOrCreateMux2(designID);
     case VectorUpdateLibraryID:

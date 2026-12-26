@@ -22,7 +22,7 @@ from shipmill.domain.items.label import Labels
 from shipmill.domain.reference import ItemRef
 from shipmill.forge.item_hub import ItemHub
 from shipmill.forge.writer import AppReach, Gh, OneCall, Writer
-from shipmill.gitrepo import Git
+from shipmill.host.git import Git
 from shipmill.ops.project_moves import Heads
 from shipmill.store.cache import Cache, NoReads
 from shipmill.store.files import state_folder
@@ -103,6 +103,34 @@ def landed(root: Path, config: str | None) -> None:
     git.run("commit", "-q", "--allow-empty", "-m", "config")
     git.run("update-ref", "refs/remotes/origin/main", "HEAD")
     git.run("symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main")
+
+
+def with_origin(root: Path, repo: str = REPO) -> Path:
+    """The checkout's origin a bare repo on this machine, at a path that reads as repo's, holding its main
+    branch, so a command can fetch and push; its path"""
+    git, origin = Git(root), root.parent / "github.com" / f"{repo}.git"
+    origin.mkdir(parents=True)
+    Git(origin).run("init", "-q", "--bare", "-b", "main")
+    for key, value in (("user.name", "t"), ("user.email", "t@example.com"), ("commit.gpgsign", "false")):
+        git.run("config", key, value)
+    git.run("remote", "set-url", "origin", str(origin))
+    git.run("push", "-q", "origin", "main")
+    return origin
+
+
+def pull_head(root: Path, number: int, files: Mapping[str, str]) -> str:
+    """One commit on main that holds files, which origin serves as the pull request's head alone; its SHA"""
+    git = Git(root)
+    git.run("switch", "-q", "--detach", "main")
+    for name, text in files.items():
+        (root / name).parent.mkdir(parents=True, exist_ok=True)  # git drops a folder with its last file
+        (root / name).write_text(text, encoding="utf-8")
+    git.run("add", "-A")
+    git.run("commit", "-q", "-m", "Spec 001")
+    head = git.sha()
+    git.run("push", "-q", "origin", f"+{head}:refs/pull/{number}/head")
+    git.run("switch", "-q", "main")
+    return head
 
 
 def app_env(root: Path, home: Path, app_id: int, repo: str = REPO) -> dict[str, str]:
@@ -250,7 +278,7 @@ class World:
         run = functools.partial(
             module.run, **{key: value for key, value in ours.items() if key in asked}, **self.given.get(name, {})
         )
-        return _Placed(module.HELP, run, getattr(module, "OWN_TEXT", False))
+        return _Placed(module.HELP, run, getattr(module, "OWN_TEXT", False), getattr(module, "PASSES_THROUGH", False))
 
     def cache(self) -> Cache:
         folder = state_folder(self.root)
@@ -286,3 +314,4 @@ class _Placed:
     HELP: str
     run: Any
     OWN_TEXT: bool
+    PASSES_THROUGH: bool

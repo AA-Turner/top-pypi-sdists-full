@@ -10,14 +10,14 @@ from collections.abc import Callable, Sequence
 from pathlib import Path
 
 from shipmill.app import Identity, default_key
-from shipmill.claude_token import HOST, TokenFs
 from shipmill.domain.errors import ShipmillError
 from shipmill.launchd import label
 from shipmill.plugin import GateCli
 from shipmill.policy.agents import AgentsConfig
 from shipmill.policy.gate_job import CHECK_FAILURES, Gate, Job, JobFiles, first_line
 from shipmill.store.gate_records import TICK, load_tick
-from shipmill.store.gates import for_mode, job_credential, job_key
+from shipmill.store.gates import ReadCredential, for_mode, job_credential, job_key
+from shipmill.store.walk_records import SWEEP, load_swept
 
 type Runner = Callable[[list[str]], subprocess.CompletedProcess[str]]
 """A command's run: a test's stand-in, else `host_run`"""
@@ -114,7 +114,7 @@ def gate_of(
     run: Runner,
     app: Callable[[int, Path], Identity] | None,
     uid: int,
-    fs: TokenFs = HOST,
+    read: ReadCredential,
 ) -> Gate:
     """The gate of [agents] (None: the config has none), mode_set whether it names mode (D-20); on a
     Mac, the gate's launchd job, its log, and the last wake; with an app_id, the App check, with the
@@ -122,8 +122,8 @@ def gate_of(
     this host; app None runs no App check, as `shipmill factory --only gate` reads nothing of GitHub
     (#2592). With [agents], the credential file the gate would read: the job's --anthropic-api-key
     (spec 100), refused as the tick refuses it on an interactive gate or, unopened, on a job without
-    --sandbox (S-100-23), else its --claude-token, else the default token file (spec 035), read with
-    fs as the gate's user, uid"""
+    --sandbox (S-100-23), else its --claude-token, else the default token file (spec 035), read
+    with read"""
     launchd = platform == "darwin"
     job, key, woke = None, None, None
     job_args: list[str] | None = None
@@ -157,7 +157,7 @@ def gate_of(
                 identity = app(agents.app_id, path)
             except ShipmillError as exc:  # the check's failure is the report's finding (S-009-4)
                 error = str(exc)
-    credential = None if agents is None else for_mode(job_credential(job_args, home, repo, fs, uid), agents.mode)
+    credential = None if agents is None else for_mode(job_credential(job_args, home, repo, read), agents.mode)
     return Gate(
         agents,
         mode_set,
@@ -179,14 +179,12 @@ def with_tick(gate: Gate, state: Path | None) -> Gate:
     that check's error, never the report's end (D-55). A folder outside git keeps neither"""
     if state is None:
         return gate
-    from shipmill.walk import SWEEP, Swept  # sweep.json's reader, the walk's; removed by 4.3, the gate
-
     try:
         gate = dataclasses.replace(gate, tick=load_tick(state / TICK))
     except CHECK_FAILURES as exc:
         gate = dataclasses.replace(gate, tick_error=first_line(exc))
     try:
-        swept = Swept.load(state / SWEEP)
+        swept = load_swept(state / SWEEP)
     except CHECK_FAILURES as exc:
         return dataclasses.replace(gate, sweep_error=first_line(exc))
     return dataclasses.replace(gate, upgrades=None if swept is None else swept.upgrades)

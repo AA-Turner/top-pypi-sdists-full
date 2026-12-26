@@ -17,6 +17,7 @@ def _get_kwargs(
     tld: str | Unset = UNSET,
     language: str | Unset = UNSET,
     category: str | Unset = UNSET,
+    locale: str | Unset = UNSET,
     min_dr: int | Unset = UNSET,
     max_dr: int | Unset = UNSET,
     min_price: str | Unset = UNSET,
@@ -35,6 +36,8 @@ def _get_kwargs(
     params["language"] = language
 
     params["category"] = category
+
+    params["locale"] = locale
 
     params["min_dr"] = min_dr
 
@@ -100,6 +103,7 @@ def sync_detailed(
     tld: str | Unset = UNSET,
     language: str | Unset = UNSET,
     category: str | Unset = UNSET,
+    locale: str | Unset = UNSET,
     min_dr: int | Unset = UNSET,
     max_dr: int | Unset = UNSET,
     min_price: str | Unset = UNSET,
@@ -123,6 +127,7 @@ def sync_detailed(
         tld (str | Unset):
         language (str | Unset):
         category (str | Unset):
+        locale (str | Unset):
         min_dr (int | Unset):
         max_dr (int | Unset):
         min_price (str | Unset):
@@ -144,6 +149,7 @@ def sync_detailed(
         tld=tld,
         language=language,
         category=category,
+        locale=locale,
         min_dr=min_dr,
         max_dr=max_dr,
         min_price=min_price,
@@ -167,6 +173,7 @@ def sync(
     tld: str | Unset = UNSET,
     language: str | Unset = UNSET,
     category: str | Unset = UNSET,
+    locale: str | Unset = UNSET,
     min_dr: int | Unset = UNSET,
     max_dr: int | Unset = UNSET,
     min_price: str | Unset = UNSET,
@@ -190,6 +197,7 @@ def sync(
         tld (str | Unset):
         language (str | Unset):
         category (str | Unset):
+        locale (str | Unset):
         min_dr (int | Unset):
         max_dr (int | Unset):
         min_price (str | Unset):
@@ -212,6 +220,7 @@ def sync(
         tld=tld,
         language=language,
         category=category,
+        locale=locale,
         min_dr=min_dr,
         max_dr=max_dr,
         min_price=min_price,
@@ -229,6 +238,7 @@ async def asyncio_detailed(
     tld: str | Unset = UNSET,
     language: str | Unset = UNSET,
     category: str | Unset = UNSET,
+    locale: str | Unset = UNSET,
     min_dr: int | Unset = UNSET,
     max_dr: int | Unset = UNSET,
     min_price: str | Unset = UNSET,
@@ -252,6 +262,7 @@ async def asyncio_detailed(
         tld (str | Unset):
         language (str | Unset):
         category (str | Unset):
+        locale (str | Unset):
         min_dr (int | Unset):
         max_dr (int | Unset):
         min_price (str | Unset):
@@ -273,6 +284,7 @@ async def asyncio_detailed(
         tld=tld,
         language=language,
         category=category,
+        locale=locale,
         min_dr=min_dr,
         max_dr=max_dr,
         min_price=min_price,
@@ -294,6 +306,7 @@ async def asyncio(
     tld: str | Unset = UNSET,
     language: str | Unset = UNSET,
     category: str | Unset = UNSET,
+    locale: str | Unset = UNSET,
     min_dr: int | Unset = UNSET,
     max_dr: int | Unset = UNSET,
     min_price: str | Unset = UNSET,
@@ -317,6 +330,7 @@ async def asyncio(
         tld (str | Unset):
         language (str | Unset):
         category (str | Unset):
+        locale (str | Unset):
         min_dr (int | Unset):
         max_dr (int | Unset):
         min_price (str | Unset):
@@ -340,6 +354,7 @@ async def asyncio(
             tld=tld,
             language=language,
             category=category,
+            locale=locale,
             min_dr=min_dr,
             max_dr=max_dr,
             min_price=min_price,

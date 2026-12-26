@@ -45,11 +45,12 @@ from pathlib import Path
 from types import ModuleType
 from typing import Protocol
 
+from shipmill.domain.gate.sandbox_refusal import detail_fix, refused_detail
 from shipmill.errors import ReleaseError
 from shipmill.hooks import SETTINGS, HookRunner, pre_command, run_hook
+from shipmill.host.sandbox import Sandbox
 from shipmill.plugin import PLUGIN, effective, listed_installs, session_project
-from shipmill.sandbox import Sandbox, detail_fix, refused_detail
-from shipmill.walk import malformed, write
+from shipmill.store.gate_records import malformed, write
 
 TIMEOUT = 30 * 60.0  # seconds a command may run before the check stops it
 POLL = 0.05  # seconds between looks at whether a command exited
@@ -384,13 +385,9 @@ class Headless:
         --claude-arg flags, and headless_env with GATE_SESSION set and SESSION_ENV naming a
         session, a fresh id as each started session gets (S-119-3), as its --settings env sets
         them for the session's tools"""
-        from shipmill.gate import (  # the gate's tick runs the check
-            GATE_SESSION,
-            HEADLESS_DENIED,
-            HEADLESS_TOOLS,
-            SESSION_ENV,
-            headless_env,
-        )
+        from shipmill.domain.gate.session_launch import HEADLESS_DENIED, HEADLESS_TOOLS, headless_env
+        from shipmill.domain.items.origin import GATE_ENV as GATE_SESSION
+        from shipmill.domain.items.origin import SESSION_ENV
 
         allow, deny = flag_rules(claude_args)
         env = {**headless_env(environ), GATE_SESSION: "1", SESSION_ENV: str(uuid.uuid4())}

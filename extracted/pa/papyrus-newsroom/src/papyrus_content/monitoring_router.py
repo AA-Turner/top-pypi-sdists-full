@@ -81,6 +81,11 @@ from .email_submission_authorization import (
     publication_ids_for_editor,
 )
 from .policy_location import policy_location
+from .cyclotron_machine_answers import CriteriaPending, OperationNotAvailable, answer_says_criteria_are_pending, answer_says_operation_is_unknown
+from .cyclotron_rubric import (FAILED, doctrine_from_context, prime_rubric_for_publication, priming_is_switched_on, rubric_from_sources,
+                               rubric_row_sort_key)
+from .cyclotron_item_text import (DEFAULT_SENDS_PER_RUN, FAILED as TEXT_FAILED, ITEM_NOT_RECEIVED_DETAIL, ITEM_NOT_RECEIVED_STATUS, TEXT_FIELDS_DIFFER_DETAIL, ItemNotReceived, LabRefused, TextFieldsDiffer, item_text_row_sort_key,
+                                  send_item_text, sending_is_switched_on as text_sending_is_switched_on)
 from . import agent_wakes, request_meter, wake_keys
 from .reference_vote import WORKER_ACTOR, is_person_vote, person_of_vote, tally_votes
 from .auto_accept import SinceRow, StatusRow, accept_by_rule, run_auto_accept, validate_auto_accept
@@ -121,6 +126,8 @@ def in_decision_contract(body):
     return result
 ROUTER_CONFIG_SK = "CONFIG#router"
 ROUTER_LOCK_SK = "LOCK#router"
+FEEDBACK_SKIPS_THAT_LEAVE_VOTES_UNSENT = ("votes_unreadable", "no_item_revision")
+FEEDBACK_LOCK_SK = "LOCK#feedback"   # the feedback pass has its own lock: the route pass never holds it, and two passes of one monitor never send a vote together
 MONITOR_STORIES_LOCK_PREFIX = "LOCK#monitor-stories#"   # one lock per publication for a monitor-stories run that names one
 CYCLOTRON_STATUS_LOCK_SK = "LOCK#cyclotron-status"   # its own lock: reading status never waits for, or holds up, a routing sweep
 CYCLOTRON_STATUS_ROW_PREFIX = "CYCLOTRONSTATUS#"
@@ -143,6 +150,9 @@ RECEIPT_TTL_SECONDS = 30 * 86400
 STALE_FINAL_REASON = "job pending longer than the allowed time; reconcile manually"   # an old limit's finals, reopened by hand
 AWAITING = "awaiting"
 NEW_REFERENCE = AUTOMATION_NEW_REFERENCE   # what a monitor wake is about, in its wake key (one definition, in automation_gate)
+FINAL_FEEDBACK_OUTCOMES = ("sent", "stale", "refused", "invalid", "conflict")
+FEEDBACK_RECEIPT_COUNTS = {"sent": "alreadySent", "stale": "stale", "refused": "invalid", "invalid": "invalid", "conflict": "conflict"}
+FEEDBACK_VOTE_FIELDS = "id versionState corpusId curationStatus curationStatusUpdatedAt curationStatusUpdatedBy curationStatusReason curationActorKind curationDelegation updatedAt"
 MIN_REMAINING_SECONDS = 120            # do not start another item with less time than this
 AUTOMATION_READ_ATTEMPTS = 3           # tries at reading the site's Automation records before an item waits for them
 AUTOMATION_READ_RETRY_SECONDS = 1.0    # the pause before the second try; the third waits twice as long
@@ -186,6 +196,7 @@ NOT_READY_CODE = "criteria_pending"   # typed form of the 409 below, accepted if
 NOT_READY_DETAIL = "publication criteria are pending"
 REQUEST_CONFLICT_CODE = "request_conflict"   # 409: the requestId was already used for a job with different content
 RECONCILIATION_CODE = "reconciliation_required"   # 409 on a job poll: the lab ended the job failed (operator reconcile), no refusal code
+FEEDBACK_CONFLICT_DETAIL = "feedback identity has different content"   # 409 from a feedback POST: the reviewer already voted on this item with other content
 BINDING_CHANGED_DETAIL = "publication binding changed"   # 409 from POST /machine/decisions: a key is no longer a standing binding
 LOG = logging.getLogger(__name__)
 PARK_PREFIX = "PARK#"
@@ -277,6 +288,10 @@ class NotPosting(Exception):
     """The collector never posts. The story needs a new POST, so it is left for the route run."""
 
 
+class NewerTextHeld(NotPosting):
+    """The lab holds fuller text for this item than a decide would send now (see `cyclotron_item_text`); posting would make the older, shorter text the newest."""
+
+
 class BindingNotReady(Exception):
     """One binding's output has no classifier yet: skip that binding for the item, never the sweep."""
 
@@ -330,6 +345,41 @@ class ItemRetryLater(ItemInvalid):
     4xx the contract does not name). Nothing ran at the lab, so the story backs off and is asked again on a later run."""
 
 
+
+def legacy_receipt_still_decides(receipt: dict | None) -> bool:
+    """Votes recorded before the request id named the monitor's item keep the id they were sent under, so their receipts keep stopping a second send. The
+    one receipt that does not decide is a refusal for "feedback identity has different content": the id was already held by another monitor's item
+    (the id left the item out), so that vote goes once under the id that names its own item."""
+    if not receipt or receipt.get("outcome") not in FINAL_FEEDBACK_OUTCOMES:
+        return False
+    refused_for_other_monitors_item = receipt.get("outcome") in ("invalid", "conflict") and FEEDBACK_CONFLICT_DETAIL in str(receipt.get("code") or "")
+    return not refused_for_other_monitors_item
+
+
+def comment_digest(explanation: str) -> str | None:
+    return sha256(explanation.encode()).hexdigest() if explanation else None
+
+
+def correction_request_id(original_request_id: str, label: str, digest: str | None) -> str:
+    return sha256("\n".join([original_request_id, "correction", label, digest or ""]).encode()).hexdigest()
+
+
+def changed_vote_fields(before: dict, now: dict) -> dict:
+    """Which parts of the vote differ from the one this row last sent. A part the earlier receipt did not record is not counted as changed."""
+    if not before:
+        return {"label": False, "comment": False, "itemRevision": False, "bindingRevision": False}
+    comment_changed = (before["commentDigest"] != now["commentDigest"]) if "commentDigest" in before else (
+        "explained" in before and bool(before["explained"]) != bool(now["explained"]))
+    return {"label": "label" in before and before["label"] != now["label"], "comment": comment_changed,
+            "itemRevision": "itemRevision" in before and before["itemRevision"] != now["itemRevision"],
+            "bindingRevision": "bindingRevision" in before and before["bindingRevision"] != now["bindingRevision"]}
+
+
+class FeedbackConflict(ItemInvalid):
+    """409 "feedback identity has different content": the lab already holds a vote of this reviewer on this item with other content. It will not change by asking
+    again, so the vote is recorded once as a conflict and left."""
+
+
 class RequestConflict(ItemRetryLater):
     """409 request_conflict: the lab holds this requestId for a job with different content. Nothing ran; the request
     is re-posted once under a new id."""
@@ -346,6 +396,26 @@ def feedback_partition(monitor_id: str) -> str:
 
 
 RETIRED_ROUTER_FIELDS = ("ceilings", "maxItemsPerRun", "feedback")   # limits and the feedback switch the router no longer has; stored copies are ignored
+
+
+def rubric_priming_state(publication_id: str, entry: dict) -> dict:
+    """The site's own `primeCyclotronRubric` switch on its routing entry: true primes this site's classifier with a rubric written from its editorial texts, false stops."""
+    value = entry.get("primeCyclotronRubric")
+    if value is None:
+        return {}
+    if not isinstance(value, bool):
+        raise ValueError(f"router publication {publication_id} primeCyclotronRubric must be true or false")
+    return {"primeCyclotronRubric": value}
+
+
+def text_sending_state(publication_id: str, entry: dict) -> dict:
+    """The site's own `sendTextToCyclotron` switch on its routing entry: true sends fuller captured text of delivered References to the lab, false stops."""
+    value = entry.get("sendTextToCyclotron")
+    if value is None:
+        return {}
+    if not isinstance(value, bool):
+        raise ValueError(f"router publication {publication_id} sendTextToCyclotron must be true or false")
+    return {"sendTextToCyclotron": value}
 
 
 def site_routing_state(publication_id: str, entry: dict) -> dict:
@@ -544,7 +614,9 @@ def validate_router_publications(raw: dict) -> list[dict]:
             "monitorStories": validate_monitor_stories(publication_id, entry.get("monitorStories")),
             "researchAssignments": validate_research_assignments(publication_id, entry.get("researchAssignments")),
             "openaiKeyParameter": entry.get("openaiKeyParameter"),
-            **site_routing_state(publication_id, entry)})
+            **site_routing_state(publication_id, entry),
+            **rubric_priming_state(publication_id, entry),
+            **text_sending_state(publication_id, entry)})
     if not publications:
         raise ValueError("router needs at least one publication")
     return publications
@@ -933,6 +1005,8 @@ class CyclotronClient:
             return ItemRefused(code)
         if status == 409 and code == REQUEST_CONFLICT_CODE:
             return RequestConflict(body_excerpt(status, payload))
+        if status == 409 and FEEDBACK_CONFLICT_DETAIL in str(payload.get("detail") or ""):
+            return FeedbackConflict(body_excerpt(status, payload))
         if status == 409 and payload.get("detail") == BINDING_CHANGED_DETAIL:
             return StopSweep("binding_changed", "http 409")
         if status == 409 and (code == NOT_READY_CODE or payload.get("detail") == NOT_READY_DETAIL):
@@ -2276,6 +2350,9 @@ class Router:
             if not disc or not route.get("decision"):
                 result["notFound"].append(source_id)
                 continue
+            if self.store.get_any(self.monitor_id, item_text_row_sort_key(item_id_for(self.monitor_id, source_id))):
+                result["newerTextHeld"] = result.get("newerTextHeld", 0) + 1   # the lab holds fuller text for it: a decide would make the older text the newest
+                continue
             held = (route.get("jobs") or {}).get(publication_id) or {}
             if held.get("checked") and held.get("runId") == run["runId"] and str(held.get("bindingRevision")) == str(run["bindingRevision"]):
                 result["alreadyHeld"] += 1   # the story's own decision was made under this run and binding already
@@ -2543,6 +2620,9 @@ class Router:
                 if reposted:
                     self.save(route)
                     raise
+                if self.store.get_any(self.monitor_id, item_text_row_sort_key(item_id)):
+                    self.save(route)
+                    raise NewerTextHeld()   # re-posting under a new id would send the older text again
                 route["attempt"] = int(route.get("attempt", 0)) + 1
                 self.save(route)
                 return self.decide_binding(publication, disc, route, item_id, True)
@@ -3246,49 +3326,125 @@ class Router:
         so the pass starts from the votes (a few dozen to a few hundred a publication) and never walks the deliveries (thousands)."""
         client = self.client(publication)
         rows = [row for status in ("accepted", "rejected")
-                for row in client.list_by_index("referencesByCurationStatusKey", f"{publication['corpusId']}#{status}")]
+                for row in client.list_by_index("referencesByCurationStatusKey", f"{publication['corpusId']}#{status}", fields=FEEDBACK_VOTE_FIELDS)]
         people, unclassified = tally_votes(row for row in rows if row and row.get("versionState", "current") == "current")
         return list(people), unclassified
 
     def feedback(self) -> dict:
         """Send every editor's vote on a Reference this monitor delivered to the Cyclotron, with the editor's explanation. A vote that changed
         (another status, a new time or a new explanation) is a new request, so a changed mind reaches the Cyclotron as a correction; a vote
-        already sent, or finally refused, is recognised by its receipt and costs one read. Bounded only by the run's remaining time."""
-        result = {"status": "complete", "sent": 0, "pending": 0, "skipped": 0, "failed": 0, "unchanged": 0, "unclassified": 0, "stoppedBy": None}
+        already sent, or finally refused, is recognised by its receipt and costs one read. A vote the lab holds with other content (409) is
+        recorded once as a conflict, with what was sent before, and left.
+
+        Sites are taken in turn, the one whose votes were looked at longest ago first, and each gets an equal share of what time is left (a site that
+        finishes early leaves its share to the next), so a site with many votes cannot starve the others. Each site's counts are logged and kept as its
+        waiting snapshot (``FBWAITING#<publication>``), which ``monitors feedback-waiting`` reads."""
+        result = {"status": "complete", "sent": 0, "pending": 0, "skipped": 0, "failed": 0, "unchanged": 0, "invalid": 0, "conflict": 0, "unclassified": 0, "stoppedBy": None,
+                  "skippedByReason": {}, "sites": {}}
         if self.config["mode"] != "live" or not self.config["feedback"]:
             return {**result, "status": "off"}
         if self.lab_paused():
             return {**result, "status": "stopped", "stoppedBy": "lab_backoff"}
-        for publication in self.publications.values():
+        for position, publication in enumerate(self.feedback_site_order()):
             if self.time_left() < MIN_REMAINING_SECONDS:
                 result.update(status="stopped", stoppedBy="time_budget")
                 break
+            sites_left = len(self.publications) - position
+            slice_ends_at = self.time_left() - max(self.time_left() - MIN_REMAINING_SECONDS, 0) / sites_left
+            site = self.new_feedback_site()
+            result["sites"][publication["publicationId"]] = site
             try:
                 votes, unclassified = self.human_votes(publication)
                 result["unclassified"] += unclassified
             except Exception as error:  # noqa: BLE001 - one publication's unreadable votes must not stop the others
                 result["failed"] += 1
+                self.count_feedback_skip(result, "votes_unreadable")
+                site["unreadable"] = True
                 print(json.dumps({"feedback": "votes_unreadable", "publicationId": publication["publicationId"], "reason": short(error)}))
+                self.log_feedback_site(publication, site)
                 continue
             request_meter.add_units(len(votes))
+            site["votes"] = len(votes)
+            stopped = None
             for reference in votes:
                 if self.time_left() < MIN_REMAINING_SECONDS:
                     result.update(status="stopped", stoppedBy="time_budget")
-                    return result
+                    stopped = "time_budget"
+                    break
+                if self.time_left() < slice_ends_at and sites_left > 1:
+                    stopped = "site_share"
+                    break
+                site["examined"] += 1
                 row = self.store.get_any(self.monitor_id, f"DELIV#{publication['publicationId']}#{reference['id']}")
                 if row is None:
-                    continue   # another monitor delivered it; that monitor's router sends the vote
+                    self.count_feedback_skip(result, "no_delivery_row")   # another monitor delivered it, or nobody did; counted so a pile of them is visible
+                    self.count_feedback_skip_into(site, "no_delivery_row")
+                    continue
                 try:
-                    outcome = self.feedback_one(publication, row, reference)
+                    outcome = self.feedback_one(publication, row, reference, site)
                 except StopSweep as stop:
                     result.update(status="stopped", stoppedBy=stop.code)
-                    return result
+                    stopped = stop.code
+                    break
                 except Exception as error:  # noqa: BLE001
                     result["failed"] += 1
+                    site["failed"] += 1
                     print(json.dumps({"feedback": "failed", "publicationId": publication["publicationId"], "referenceId": row["referenceId"], "reason": short(error)}))
                     continue
                 result[outcome] += 1
+                if outcome in ("sent", "pending", "invalid", "conflict"):
+                    site[outcome] += 1
+            site["leftOver"] = len(votes) - site["examined"]
+            site["stoppedBy"] = stopped
+            for reason, count in site["skippedByReason"].items():
+                if reason != "no_delivery_row":
+                    self.count_feedback_skip(result, reason)
+            self.log_feedback_site(publication, site)
+            self.keep_feedback_waiting(publication, site)
+            if result["stoppedBy"]:
+                break
+        if result["status"] == "complete" and any(result["skippedByReason"].get(reason) for reason in FEEDBACK_SKIPS_THAT_LEAVE_VOTES_UNSENT):
+            result["status"] = "partial"
+        if result["status"] == "complete" and (result["failed"] or any(site["leftOver"] for site in result["sites"].values())):
+            result["status"] = "partial"
         return result
+
+    def feedback_site_order(self) -> list[dict]:
+        """The publications with the one whose votes were looked at longest ago first (never looked at counts as longest ago)."""
+        def looked_at(publication: dict) -> str:
+            return str((self.store.get_any(self.monitor_id, f"FBWAITING#{publication['publicationId']}") or {}).get("asOf") or "")
+
+        return sorted(self.publications.values(), key=looked_at)
+
+    @staticmethod
+    def new_feedback_site() -> dict:
+        return {"votes": 0, "examined": 0, "sent": 0, "alreadySent": 0, "invalid": 0, "conflict": 0, "corrected": 0, "stale": 0, "pending": 0, "failed": 0, "leftOver": 0,
+                "skippedByReason": {}, "stoppedBy": None, "unreadable": False}
+
+    @staticmethod
+    def feedback_waiting_of(site: dict) -> int:
+        """The votes of this site that still have no final receipt: its votes less the ones with a final receipt and the ones this monitor never delivered. When
+        the site was not looked at to the end this counts the unexamined ones too, so it is the most that can be waiting."""
+        done = site["alreadySent"] + site["sent"] + site["invalid"] + site["conflict"] + site["stale"] + site["skippedByReason"].get("criteria_changed", 0)
+        return max(site["votes"] - done - site["skippedByReason"].get("no_delivery_row", 0), 0)
+
+    def log_feedback_site(self, publication: dict, site: dict) -> None:
+        print(json.dumps({"feedback": "site", "publicationId": publication["publicationId"], "votes": site["votes"], "examined": site["examined"], "sent": site["sent"],
+                          "alreadySent": site["alreadySent"], "invalid": site["invalid"], "conflict": site["conflict"], "corrected": site["corrected"], "stale": site["stale"], "pending": site["pending"],
+                          "failed": site["failed"], "leftOver": site["leftOver"], "waiting": self.feedback_waiting_of(site), "skipped": site["skippedByReason"],
+                          "stoppedBy": site["stoppedBy"]}, sort_keys=True))
+
+    def keep_feedback_waiting(self, publication: dict, site: dict) -> None:
+        self.store.put_any(self.monitor_id, {
+            "pk": pk(self.monitor_id), "sk": f"FBWAITING#{publication['publicationId']}", "publicationId": publication["publicationId"], "asOf": _iso(self.now),
+            "votes": site["votes"], "waiting": self.feedback_waiting_of(site), "complete": site["leftOver"] == 0, "examined": site["examined"],
+            "alreadySent": site["alreadySent"], "sent": site["sent"], "invalid": site["invalid"], "conflict": site["conflict"], "stale": site["stale"],
+            "noDeliveryRow": site["skippedByReason"].get("no_delivery_row", 0), "noItemRevision": site["skippedByReason"].get("no_item_revision", 0),
+            "runId": self.run_id})
+
+    @staticmethod
+    def count_feedback_skip(result: dict, reason: str) -> None:
+        result["skippedByReason"][reason] = result["skippedByReason"].get(reason, 0) + 1
 
     def auto_accept(self, publication_id: str | None = None) -> dict:
         """Per publication: accept confident pending References nobody voted on (src/papyrus_content/auto_accept.py). On unless the
@@ -3568,7 +3724,7 @@ class Router:
                "gsi1sk": f"{_iso(self.now)}#{row['publicationId']}#{row['referenceId']}"}
         self.store.put_any(self.monitor_id, row)
 
-    def feedback_one(self, publication: dict, row: dict, reference: dict) -> str:
+    def feedback_one(self, publication: dict, row: dict, reference: dict, site: dict | None = None) -> str:
         """Send one editor's vote on one delivered Reference. Returns the pass's outcome word: sent, unchanged (this vote already has a final
         receipt), skipped (it cannot be sent), failed or pending (try again next run: the request id stays the same).
 
@@ -3578,6 +3734,7 @@ class Router:
         and a vote without an explanation keeps the id it has always had."""
         status = reference.get("curationStatus")
         if status not in ("accepted", "rejected") or not is_person_vote(reference):
+            self.count_feedback_skip_into(site, "not_a_counted_vote")
             return "skipped"
         actor = person_of_vote(reference)
         updated_at = str(reference.get("curationStatusUpdatedAt") or reference.get("updatedAt") or "")
@@ -3585,18 +3742,24 @@ class Router:
         label = publication["positiveLabel"] if status == "accepted" else publication["negativeLabel"]
         identity = [row["referenceId"], status, updated_at] + ([explanation] if explanation else []) \
             + ([f"redecided:{row['redecidedRunId']}"] if row.get("redecidedRunId") else [])   # a decision sent again under a newer run: the vote goes again, against it
+        legacy_request_id = sha256("\n".join(identity).encode()).hexdigest()
+        item_request_id = sha256("\n".join(identity + [f"item:{self.monitor_id}:{row['itemId']}"]).encode()).hexdigest()
+        legacy_receipt = self.store.get_any(self.monitor_id, f"FB#{legacy_request_id}")
+        request_id = legacy_request_id if legacy_receipt_still_decides(legacy_receipt) else item_request_id
         body = {"contractVersion": CONTRACT_VERSION, "operation": "feedback",
-                "requestId": sha256("\n".join(identity).encode()).hexdigest(),
+                "requestId": request_id,
                 "payload": {"bindingRevision": self.config["cyclotron"]["bindingRevision"], "itemId": row["itemId"],
                             "itemRevision": (row.get("source") or {}).get("revision"), "output": row["output"],
                             "label": label, "caller": publication["site"],
                             "reviewer": editor_subject(publication["publicationId"], actor),
                             **({"comment": explanation} if explanation else {})}}
         done = self.store.get_any(self.monitor_id, f"FB#{body['requestId']}")
-        if done and done.get("outcome") in ("sent", "stale", "refused", "invalid"):
+        if done and done.get("outcome") in FINAL_FEEDBACK_OUTCOMES:
+            self.count_feedback_receipt_into(site, done["outcome"])
             return "unchanged"   # this exact vote has its final receipt
         if body["payload"]["itemRevision"] is None:
             print(json.dumps({"feedback": "no_item_revision", "publicationId": publication["publicationId"], "referenceId": row["referenceId"]}))
+            self.count_feedback_skip_into(site, "no_item_revision")
             return "skipped"
         validate_request(body)
         current = str(self.config["cyclotron"]["bindingRevision"])
@@ -3614,21 +3777,25 @@ class Router:
                 "outcome": "stale", "code": "criteria changed since this vote", "votedUnder": str(row.get("bindingRevision")),
                 **basis, "sentAt": _iso(self.now), "runId": self.run_id})
             self.store.put_any(self.monitor_id, self.settled(row, "stale"))
+            self.count_feedback_skip_into(site, "criteria_changed")
             return "skipped"
         receipt = {"pk": pk(self.monitor_id), "sk": f"FB#{body['requestId']}", "requestId": body["requestId"],
                    "publicationId": publication["publicationId"], "referenceId": row["referenceId"],
                    "curationStatus": status, "label": label, "output": row["output"], "itemId": row["itemId"],
-                   "explained": bool(explanation), "sentAt": _iso(self.now), "runId": self.run_id}
+                   "explained": bool(explanation), "itemRevision": body["payload"]["itemRevision"], "sentAt": _iso(self.now), "runId": self.run_id,
+                   "commentDigest": comment_digest(explanation), "bindingRevision": str(body["payload"]["bindingRevision"])}
         try:
             response = self.cyclotron.feedback(publication["publicationId"], body)
         except ItemRefused as error:
             self.store.put_any(self.monitor_id, {**receipt, "outcome": "refused", "code": str(error)})
             self.store.put_any(self.monitor_id, self.settled(row, "refused"))
-            return "failed"
+            return "invalid"
+        except FeedbackConflict as error:
+            return self.feedback_after_conflict(publication, row, body, receipt, error, site)
         except ItemInvalid as error:
             self.store.put_any(self.monitor_id, {**receipt, "outcome": "invalid", "code": str(error)})
             self.store.put_any(self.monitor_id, self.settled(row, "invalid"))
-            return "failed"
+            return "invalid"
         except ItemUncertain as error:   # safe to retry later: same requestId
             print(json.dumps({"feedback": "uncertain", "publicationId": publication["publicationId"], "referenceId": row["referenceId"], "reason": short(error)}))
             return "pending"
@@ -3644,6 +3811,53 @@ class Router:
                                                           and isinstance(response[k], (str, bool, int))}})
         self.store.put_any(self.monitor_id, self.settled(row, "sent") | {"feedbackRequestId": body["requestId"], "feedbackAt": _iso(self.now)})
         return "sent"
+
+    def feedback_after_conflict(self, publication: dict, row: dict, body: dict, receipt: dict, error: Exception, site: dict | None) -> str:
+        """The lab holds a vote under this request id with other content. When the label or the comment really differs from the vote this row last
+        sent, the editor changed their mind and the new vote goes as a correction under its own request id (derived from the corrected content, so a
+        retry of the same correction is the same request). When only a revision differs the lab keeps the vote it has: one conflict receipt, nothing more."""
+        earlier = self.store.get_any(self.monitor_id, f"FB#{row['feedbackRequestId']}") if row.get("feedbackRequestId") else None
+        before = {key: earlier[key] for key in ("requestId", "curationStatus", "label", "explained", "commentDigest", "itemRevision", "bindingRevision", "sentAt") if earlier and key in earlier}
+        now = {"label": body["payload"]["label"], "explained": "comment" in body["payload"], "commentDigest": receipt["commentDigest"],
+               "itemRevision": body["payload"]["itemRevision"], "bindingRevision": str(body["payload"]["bindingRevision"])}
+        differs = changed_vote_fields(before, now)
+        print(json.dumps({"feedback": "conflict", "publicationId": publication["publicationId"], "referenceId": row["referenceId"], "reason": short(error),
+                          "now": now, "before": before, "changed": differs}))
+        if differs["label"] or differs["comment"]:
+            correction = {**body, "requestId": correction_request_id(body["requestId"], now["label"], now["commentDigest"])}
+            validate_request(correction)
+            corrected_receipt = {**receipt, "sk": f"FB#{correction['requestId']}", "requestId": correction["requestId"], "correctionOf": body["requestId"]}
+            try:
+                response = self.cyclotron.feedback(publication["publicationId"], correction)
+            except ItemUncertain as uncertain:
+                print(json.dumps({"feedback": "uncertain", "publicationId": publication["publicationId"], "referenceId": row["referenceId"], "reason": short(uncertain)}))
+                return "pending"
+            except ItemInvalid as refusal:
+                self.store.put_any(self.monitor_id, {**receipt, "outcome": "conflict", "code": str(error), "correctionRefused": str(refusal)[:300], "earlier": before, "changed": differs})
+                self.store.put_any(self.monitor_id, self.settled(row, "conflict"))
+                return "conflict"
+            self.store.put_any(self.monitor_id, {**corrected_receipt, "outcome": "sent",
+                                                 "response": {k: response[k] for k in ("status", "feedbackId", "accepted") if k in response and isinstance(response[k], (str, bool, int))}})
+            self.store.put_any(self.monitor_id, {**receipt, "outcome": "conflict", "code": str(error), "correctedBy": correction["requestId"], "earlier": before, "changed": differs})
+            self.store.put_any(self.monitor_id, self.settled(row, "sent") | {"feedbackRequestId": correction["requestId"], "feedbackAt": _iso(self.now)})
+            if site is not None:
+                site["corrected"] += 1
+            print(json.dumps({"feedback": "corrected", "publicationId": publication["publicationId"], "referenceId": row["referenceId"], "changed": differs}))
+            return "sent"
+        self.store.put_any(self.monitor_id, {**receipt, "outcome": "conflict", "code": str(error), "earlier": before, "changed": differs})
+        self.store.put_any(self.monitor_id, self.settled(row, "conflict"))
+        return "conflict"
+
+    @staticmethod
+    def count_feedback_skip_into(site: dict | None, reason: str) -> None:
+        if site is not None:
+            site["skippedByReason"][reason] = site["skippedByReason"].get(reason, 0) + 1
+
+    @staticmethod
+    def count_feedback_receipt_into(site: dict | None, receipt_outcome: str) -> None:
+        if site is not None:
+            counted = FEEDBACK_RECEIPT_COUNTS[receipt_outcome]
+            site[counted] += 1
 
     @staticmethod
     def settled(row: dict, state: str) -> dict:
@@ -3734,6 +3948,185 @@ def read_lab(cyclotron: CyclotronClient, pid: str, operation: str) -> tuple[int 
         return None, {"reason": type(error).__name__}
 
 
+def prime_rubric_through(cyclotron: CyclotronClient, publication_id: str):
+    def send(body: dict) -> dict:
+        status, payload = cyclotron._call("POST", f"/machine/bindings/{quote(publication_id)}/operations", body)
+        if answer_says_operation_is_unknown(status, payload):
+            raise OperationNotAvailable()
+        if answer_says_criteria_are_pending(status, payload):
+            raise CriteriaPending()
+        if not 200 <= status < 300:
+            raise RuntimeError(body_excerpt(status, payload))
+        return payload
+    return send
+
+
+def write_rubric_from_site(publication: dict) -> str:
+    from .editorial_context import resolve_editorial_context
+    endpoint = publication["appsyncEndpoint"]
+    pack = resolve_editorial_context(make_appsync_client(endpoint, None), endpoint=endpoint,
+                                     publication_key=publication["corpusKey"], optional_publication_doctrine=True)
+    rows = make_appsync_client(endpoint, publication.get("tenantId")).list_by_index("newsroomSectionsByEnabledStatus", "enabled")
+    sections = sorted((row for row in rows if row.get("enabled") is not False), key=lambda row: (int(row.get("sortOrder") or 0), str(row["id"])))
+    return rubric_from_sources(doctrine=doctrine_from_context(pack), sections=sections)
+
+
+def read_live_rubric(cyclotron: CyclotronClient, publication: dict) -> str | None:
+    code, payload = read_lab(cyclotron, publication["publicationId"], "report")
+    report = report_of_output(payload, publication["output"]) if code == 200 else None
+    if report is None:
+        return None
+    return str((report.get("classifier") or {}).get("rubric") or "")
+
+
+def run_rubric_priming(store, config: dict, cyclotron: CyclotronClient, *, monitor_id: str, now: float,
+                       write_rubric: Callable[[dict], str] = write_rubric_from_site,
+                       read_rubric_in_use: Callable[[CyclotronClient, dict], str | None] = read_live_rubric,
+                       switched_on: Callable[[], bool] | None = None,
+                       time_left: Callable[[], float] = lambda: 1e9) -> dict:
+    """The `cyclotron-status` task's second job: prime each publication's classifier with a rubric written from its own editorial texts.
+    Off unless a switch is on, quiet while the lab lacks the operation, and never replacing a rubric votes have improved. A failure here never touches
+    the status reads: the row keeps the failure and the next run tries again."""
+    shared_switch_on = switched_on() if switched_on is not None else priming_is_switched_on()
+    if not shared_switch_on and not any(publication.get("primeCyclotronRubric") is True for publication in config["publications"]):
+        return {"status": "disabled"}
+    if config["mode"] != "live" or config["decisions"] != "cyclotron":
+        return {"status": "skipped", "reason": "not a live Cyclotron monitor"}
+    outcomes: dict = {}
+    for publication in config["publications"]:
+        publication_id = publication["publicationId"]
+        if not shared_switch_on and publication.get("primeCyclotronRubric") is not True:
+            outcomes[publication_id] = {"state": "disabled"}
+            continue
+        if time_left() < MIN_REMAINING_SECONDS:
+            outcomes[publication_id] = {"state": "skipped", "reason": "time budget"}
+            continue
+        try:
+            rubric = write_rubric(publication)
+        except Exception as error:
+            outcomes[publication_id] = {"state": FAILED, "reason": f"rubric could not be written: {type(error).__name__}"}
+            continue
+        rubric_in_use = read_rubric_in_use(cyclotron, publication)
+        if rubric_in_use is None:
+            outcomes[publication_id] = {"state": FAILED, "reason": "the live rubric could not be read, so nothing was sent"}
+            continue
+        row_key = rubric_row_sort_key(publication_id)
+        outcome, new_row = prime_rubric_for_publication(
+            publication=publication, rubric=rubric, live_rubric=rubric_in_use, stored_row=store.get_any(monitor_id, row_key),
+            send=prime_rubric_through(cyclotron, publication_id), contract_version=CONTRACT_VERSION, sent_at=_iso(now))
+        outcomes[publication_id] = outcome
+        if new_row is not None:
+            store.put_any(monitor_id, {**new_row, "pk": pk(monitor_id), "sk": row_key})
+    return {"status": "complete", "publications": outcomes}
+
+
+def send_item_text_through(cyclotron: CyclotronClient, publication_id: str):
+    def send(body: dict) -> dict:
+        status, payload = cyclotron._call("POST", f"/machine/bindings/{quote(publication_id)}/operations", body)
+        if answer_says_operation_is_unknown(status, payload):
+            raise OperationNotAvailable()
+        if answer_says_criteria_are_pending(status, payload):
+            raise CriteriaPending()
+        if status == ITEM_NOT_RECEIVED_STATUS:   # a 409 is only an item the lab never received when it says so
+            detail = str(payload.get("detail") or "")
+            if detail == ITEM_NOT_RECEIVED_DETAIL:
+                raise ItemNotReceived()
+            if detail == TEXT_FIELDS_DIFFER_DETAIL:
+                raise TextFieldsDiffer()
+            raise LabRefused(body_excerpt(status, payload))
+        if not 200 <= status < 300:
+            raise RuntimeError(body_excerpt(status, payload))
+        return payload
+    return send
+
+
+def read_item_text_from_site(publication: dict, reference_id: str) -> str:
+    """The item text the router would build for this Reference now: title and address, its summary, then its captured body."""
+    from .reference_curation_store import METADATA_SORT_KEY, AttachmentStore, current_text, read_card
+    from .story_reporting import current_reference
+    client = make_appsync_client(publication["appsyncEndpoint"], publication.get("tenantId"))
+    reference = current_reference(client, reference_id)
+    card = read_card(client, reference) if reference else None
+    store = AttachmentStore(client)
+    body = (current_text(card, reference, store) if card else None) or ""
+    if not body:
+        return ""
+    summary = str((store.read_json(reference, METADATA_SORT_KEY) or {}).get("summary") or "").strip()
+    return compose_text(str(reference.get("title") or ""), str(reference.get("sourceUri") or ""), summary, body)
+
+
+def run_item_text_send(store, config: dict, cyclotron: CyclotronClient, *, monitor_id: str, now: float, dry_run: bool = False,
+                       limit: int = DEFAULT_SENDS_PER_RUN, publication_id: str | None = None,
+                       read_item_text: Callable[[dict, str], str] = read_item_text_from_site,
+                       switched_on: Callable[[], bool] | None = None, time_left: Callable[[], float] = lambda: 1e9,
+                       only_item_ids: frozenset[str] = frozenset(), only_reference_ids: frozenset[str] = frozenset()) -> dict:
+    """Hand the lab the fuller text of delivered References, once per change of text, through its text-only `setItemText` (no model decision).
+    Off unless the shared switch or the site's `sendTextToCyclotron` is on. At most `limit` deliveries are read in one run. The place reached is kept
+    (`ITEMTEXTCURSOR#<publication>`), so the next run carries on after it and wraps to the start at the end, whatever the earlier outcomes were.
+    A dry run reads and counts and sends and stores nothing, cursor included. A run that names item ids or Reference ids looks only at the deliveries
+    of those and neither reads nor moves the cursor, so a list sent by hand never disturbs the hourly pass."""
+    named_only = bool(only_item_ids or only_reference_ids)
+    shared_switch_on = switched_on() if switched_on is not None else text_sending_is_switched_on()
+    if config["mode"] != "live" or config["decisions"] != "cyclotron":
+        return {"status": "skipped", "reason": "not a live Cyclotron monitor"}
+    counts: dict = {"looked_at": 0}
+    publications_done: dict = {}
+    for publication in config["publications"]:
+        pid = publication["publicationId"]
+        if publication_id is not None and pid != publication_id:
+            continue
+        if not shared_switch_on and publication.get("sendTextToCyclotron") is not True:
+            publications_done[pid] = {"state": "disabled"}
+            continue
+        send = send_item_text_through(cyclotron, pid)
+        cursor_key = f"ITEMTEXTCURSOR#{pid}"
+        cursor = "" if named_only else str((store.get_any(monitor_id, cursor_key) or {}).get("after") or "")
+        deliveries = sorted(store.query_prefix(monitor_id, f"DELIV#{pid}#"), key=lambda row: row["sk"])
+        waiting = [row for row in deliveries if row["sk"] > cursor
+                   and (not named_only or row.get("itemId") in only_item_ids or row.get("referenceId") in only_reference_ids)]
+        reached_end = True
+        last_done = cursor
+        for delivery in waiting:
+            if counts["looked_at"] >= limit:
+                reached_end = False
+                break
+            if time_left() < MIN_REMAINING_SECONDS:
+                publications_done[pid] = {"state": "skipped", "reason": "time budget"}
+                reached_end = False
+                break
+            last_done = delivery["sk"]
+            item_id, reference_id = delivery.get("itemId"), delivery.get("referenceId")
+            if not item_id or not reference_id:
+                continue
+            counts["looked_at"] += 1
+            row_key = item_text_row_sort_key(item_id)
+            stored_row = store.get_any(monitor_id, row_key)
+            try:
+                text = read_item_text(publication, reference_id)
+            except Exception:
+                counts["text_unreadable"] = counts.get("text_unreadable", 0) + 1
+                continue
+            outcome, new_row = send_item_text(item_id=item_id, text=text, stored_row=stored_row, send=send,
+                                              contract_version=CONTRACT_VERSION, sent_at=_iso(now), dry_run=dry_run)
+            counts[outcome["state"]] = counts.get(outcome["state"], 0) + 1
+            if new_row is not None:
+                store.put_any(monitor_id, {**new_row, "pk": pk(monitor_id), "sk": row_key, "publicationId": pid})
+            if outcome["state"] in ("criteria_pending", "text_fields_differ"):   # true of the whole publication: stop, keep the place, try next run
+                publications_done[pid] = {"state": outcome["state"]}
+                last_done = cursor
+                reached_end = False
+                break
+            if outcome["state"] == "not_available":
+                publications_done[pid] = {"state": "not_available"}
+                last_done = cursor
+                reached_end = False
+                break
+        if not dry_run and not named_only and publications_done.get(pid, {}).get("state") not in ("not_available", "criteria_pending", "text_fields_differ"):
+            store.put_any(monitor_id, {"pk": pk(monitor_id), "sk": cursor_key, "after": "" if reached_end else last_done, "updatedAt": _iso(now)})
+        publications_done.setdefault(pid, {"state": "complete"})
+    return {"status": "complete", "dryRun": dry_run, "counts": counts, "publications": publications_done}
+
+
 def run_cyclotron_status(store, config: dict, cyclotron: CyclotronClient, *, monitor_id: str, now: float,
                          time_left: Callable[[], float] = lambda: 1e9) -> dict:
     """The `cyclotron-status` task: read the Cyclotron's `status` snapshot and its `report` for each configured publication and keep them, one row per
@@ -3809,6 +4202,30 @@ def run_cyclotron_status(store, config: dict, cyclotron: CyclotronClient, *, mon
     return {"status": "complete", "publications": results, "reports": reports}
 
 
+def feedback_dispatch(start_feedback: Callable[[], None], config: dict) -> bool:
+    """Start this monitor's feedback pass in an invocation of its own, before the route pass uses the run's time, so a route pass that takes all of it (or
+    fails or times out) cannot starve the votes. False when nothing needs starting (not live, or feedback is off) or the start failed: the run then does the
+    pass itself after routing."""
+    if config["mode"] != "live" or not config["feedback"]:
+        return False
+    try:
+        start_feedback()
+    except Exception as error:  # noqa: BLE001 - never fail the run; the pass then runs inline
+        print(json.dumps({"feedback": "dispatch_failed", "reason": short(error)}))
+        return False
+    return True
+
+
+def run_feedback_pass(store, router, *, monitor_id: str, owner: str, now: float) -> dict:
+    """The feedback pass inside a run that did not start it elsewhere, under the feedback lock so it cannot overlap one in an invocation of its own."""
+    if not store.acquire_router_lock(monitor_id, owner, now, sk=FEEDBACK_LOCK_SK):
+        return {"status": "locked"}
+    try:
+        return router.feedback()
+    finally:
+        store.release_router_lock(monitor_id, owner, sk=FEEDBACK_LOCK_SK)
+
+
 def run_router(store, monitor_id: str = "hn", *, now: float | None = None, owner: str | None = None,
                run_id: str | None = None, task: str | None = None, cyclotron: CyclotronClient | None = None,
                appsync: Callable[[str], Any] = make_appsync_client, deliver=deliver_reference,
@@ -3821,7 +4238,10 @@ def run_router(store, monitor_id: str = "hn", *, now: float | None = None, owner
                publication_id: str | None = None, fan_out: Callable[[str], None] | None = None,
                suggest_queue: tuple[Any, str] | None = None, write: bool = False, predict=None, story_queue: tuple[Any, str] | None = None,
                story_planner: Callable[..., dict] = plan_publication_stories, monitor_stories_spend: Any = None,
-               job_id: str | None = None, plan_id: str | None = None, start_story_leads: Callable[[str], None] | None = None) -> dict:
+               job_id: str | None = None, plan_id: str | None = None, start_story_leads: Callable[[str], None] | None = None,
+               dry_run: bool = False, limit: int | None = None,
+               item_ids: list[str] | None = None, reference_ids: list[str] | None = None,
+               start_feedback: Callable[[], None] | None = None) -> dict:
     now = time.time() if now is None else now
     owner, run_id = owner or uuid.uuid4().hex, run_id or uuid.uuid4().hex
     raw = store.get_router_config(monitor_id)
@@ -3845,7 +4265,7 @@ def run_router(store, monitor_id: str = "hn", *, now: float | None = None, owner
             fan_out(pid)
         print(json.dumps({{"monitor-stories": "monitorStories", "research-assignments": "researchAssignments", "story-leads": "storyLeads"}.get(task, "autoAccept"): "fanned-out", "monitorId": monitor_id, "publications": started}))
         return {"monitorId": monitor_id, "runId": run_id, "status": "fanned-out", "publications": started}
-    lock_sk = CYCLOTRON_STATUS_LOCK_SK if task == "cyclotron-status" else ROUTER_LOCK_SK
+    lock_sk = CYCLOTRON_STATUS_LOCK_SK if task == "cyclotron-status" else FEEDBACK_LOCK_SK if task == "feedback" else ROUTER_LOCK_SK
     if task == "doorbell":
         # A Decision Ready bell delivers its one job. It takes no pass-wide lock, which a route pass or collector holds for minutes:
         # the route's own claim (Router.route_claim) is what keeps it from a pass working on the same route.
@@ -3865,6 +4285,13 @@ def run_router(store, monitor_id: str = "hn", *, now: float | None = None, owner
                 or any(not isinstance(i, str) or not SOURCE_ID.match(i) for i in ids):
             return {"monitorId": monitor_id, "runId": run_id, "status": "error", "reason": "redecide needs a publicationId of this monitor and 1 to 100 sourceIds"}
         lock_sk = f"LOCK#redecide#{publication_id}"
+    elif task == "send-item-text":
+        if publication_id is not None and publication_id not in {p["publicationId"] for p in config["publications"]}:
+            return {"monitorId": monitor_id, "runId": run_id, "status": "error", "reason": f"unknown publicationId {publication_id!r} for monitor {monitor_id}"}
+        named = [*(item_ids or []), *(reference_ids or [])]
+        if any(not isinstance(name, str) or not name for name in named) or len(named) > 1000:
+            return {"monitorId": monitor_id, "runId": run_id, "status": "error", "reason": "itemIds and referenceIds are lists of at most 1000 ids in all"}
+        lock_sk = "LOCK#send-item-text"
     elif publication_id is not None:
         # One publication of a per-publication task (the daily monitor-stories, the hourly auto-accept): validated against the monitor's config, and
         # locked per publication so the runs of one monitor's publications (each up to the Lambda's 10 minutes) neither wait for each other nor hold up
@@ -3887,6 +4314,15 @@ def run_router(store, monitor_id: str = "hn", *, now: float | None = None, owner
             done = router.redecide(publication_id, source_ids)
             router.settle_lab_backoff()
             return {"monitorId": monitor_id, "runId": run_id, **done}
+        if task == "send-item-text":
+            if cyclotron is None and config["mode"] == "live" and config.get("cyclotron") is not None:
+                cyclotron = (cyclotron_factory or (lambda c: CyclotronClient(c, sign=sigv4_signer(c, assume_invoker(c)))))(config)
+            if cyclotron is None:
+                return {"monitorId": monitor_id, "runId": run_id, "status": "skipped", "reason": "not a live Cyclotron monitor"}
+            done = run_item_text_send(store, config, cyclotron, monitor_id=monitor_id, now=now, dry_run=dry_run, limit=limit or DEFAULT_SENDS_PER_RUN,
+                                      publication_id=publication_id, switched_on=lambda: True, time_left=time_left,
+                                      only_item_ids=frozenset(item_ids or ()), only_reference_ids=frozenset(reference_ids or ()))
+            return {"monitorId": monitor_id, "runId": run_id, **done}
         if task == "backfill-job-pointers":
             return {"monitorId": monitor_id, "runId": run_id, "status": "complete", **backfill_job_pointers(store, monitor_id, now)}
         if cyclotron is None and config["mode"] == "live" and config.get("cyclotron") is not None:
@@ -3895,16 +4331,24 @@ def run_router(store, monitor_id: str = "hn", *, now: float | None = None, owner
             # Its own task: no Router, no sweep, no feedback, no receipt, no lab-wide pause; the newsroom home page reads what it writes.
             done = (run_cyclotron_status(store, config, cyclotron, monitor_id=monitor_id, now=now, time_left=time_left) if cyclotron
                     else {"status": "skipped", "reason": "not a live Cyclotron monitor", "publications": {}, "reports": {}})
-            return {"monitorId": monitor_id, "runId": run_id, **done}
+            rubric = run_rubric_priming(store, config, cyclotron, monitor_id=monitor_id, now=now, time_left=time_left) if cyclotron else {"status": "disabled"}
+            item_text = run_item_text_send(store, config, cyclotron, monitor_id=monitor_id, now=now, time_left=time_left) if cyclotron else {"status": "skipped"}
+            ongoing = {"rubric": rubric} if rubric["status"] != "disabled" else {}
+            if any(name not in ("looked_at", "unchanged", "no_text") for name in item_text.get("counts", {})) or any(p.get("state") not in ("disabled", "complete") for p in item_text.get("publications", {}).values()):
+                ongoing["itemText"] = item_text
+            return {"monitorId": monitor_id, "runId": run_id, **done, **ongoing}
         router = Router(store, config, monitor_id=monitor_id, now=now, run_id=run_id, cyclotron=cyclotron,
                         appsync=appsync, deliver=deliver, context_receipt=context_receipt, time_left=time_left,
                         start_procedure=start_procedure, cognito=cognito, rung_job_ids=rung_job_ids, enricher=enricher,
                         max_decisions=max_decisions, hold_override=hold_override, previewer=previewer,
                         story_transport=story_transport, story_drafter=story_drafter, embedding_key=embedding_key, suggest_queue=suggest_queue, predict=predict, story_queue=story_queue, story_planner=story_planner,
                         monitor_stories_spend=monitor_stories_spend, start_story_leads=start_story_leads)
+        feedback_dispatched = task is None and start_feedback is not None and feedback_dispatch(start_feedback, config)
         outcome = (router.selected_references(source_ids) if task == "email-references" else
                    {"status": "skipped"} if task in ("feedback", "auto-accept", "monitor-stories", "story-leads", "research-assignments", "suggest-unchecked") else router.collect() if task == "collect" else router.sweep())
-        feedback = {"status": "skipped"} if task in ("route", "collect", "email-references", "auto-accept", "monitor-stories", "story-leads", "research-assignments", "suggest-unchecked") else router.feedback()
+        feedback = ({"status": "skipped"} if task in ("route", "collect", "email-references", "auto-accept", "monitor-stories", "story-leads", "research-assignments", "suggest-unchecked")
+                    else {"status": "dispatched"} if feedback_dispatched
+                    else run_feedback_pass(store, router, monitor_id=monitor_id, owner=owner, now=now) if task is None else router.feedback())
         auto_accepted = router.auto_accept(publication_id) if task == "auto-accept" else {}   # its own task: the hourly schedule fans it out, one invocation per publication
         monitor_stories = router.monitor_stories(publication_id, plan_id) if task == "monitor-stories" else {}
         story_leads = router.story_leads(publication_id) if task == "story-leads" else {}
@@ -4195,12 +4639,15 @@ def handler(event, context):
                         hold_override=event.get("holdOverride") is False,
                         publication_id=event.get("publicationId"), plan_id=event.get("planId"),
                         suggest_queue=suggest_queue_from_environment(), story_queue=story_queue_from_environment() if event.get("task") == "monitor-stories" else None,
-                        write=event.get("write") is True, monitor_stories_spend=monitor_stories_spend_for(store, event),
+                        write=event.get("write") is True, dry_run=event.get("dryRun") is True,
+                        item_ids=event.get("itemIds"), reference_ids=event.get("referenceIds"),
+                        limit=event.get("limit") if isinstance(event.get("limit"), int) and event.get("limit") > 0 else None, monitor_stories_spend=monitor_stories_spend_for(store, event),
                         start_story_leads=lambda pid: invoke_self(context, {"task": "story-leads", "monitorId": str(event.get("monitorId") or "hn"), "publicationId": pid}),
+                        start_feedback=lambda: invoke_self(context, {"task": "feedback", "monitorId": str(event.get("monitorId") or "hn")}),
                         fan_out=lambda pid: invoke_self(context, {**event, "publicationId": pid}))   # only false lifts the hold, and only for this invocation
     print(json.dumps({k: v for k, v in result.items() if k != "errors"} | {"errors": result.get("errors", [])[:3]}))
     follow_ups = plan_follow_ups(result, str(event.get("monitorId") or "hn"))
     for payload in follow_ups:
         invoke_self(context, payload)
         print(json.dumps({"monitorStories": "continuing", "monitorId": payload["monitorId"], "publicationId": payload["publicationId"], "planId": payload["planId"]}))
-    return {k: result.get(k) for k in ("runId", "status", "reopened", "mode", "stoppedBy", "counts", "feedback", "autoAccept", "monitorStories", "storyLeads", "suggestUnchecked", "researchAssignments", "waitingForClassifier", "posted", "reason", "publications")}
+    return {k: result.get(k) for k in ("runId", "status", "reopened", "mode", "stoppedBy", "counts", "dryRun", "feedback", "autoAccept", "monitorStories", "storyLeads", "suggestUnchecked", "researchAssignments", "waitingForClassifier", "posted", "reason", "publications")}

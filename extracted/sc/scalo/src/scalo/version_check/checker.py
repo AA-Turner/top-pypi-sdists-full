@@ -18,6 +18,9 @@ from datetime import UTC
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from scalo._bools import FALSE_WORDS, TRUE_WORDS
+from scalo._ignored import warn_ignored
+
 if TYPE_CHECKING:
     from scalo.crypto import TlsException
 
@@ -77,10 +80,6 @@ def _setting(key: str, default):
         return default
 
 
-_TRUE = frozenset({"true", "1", "yes", "on"})
-_FALSE = frozenset({"false", "0", "no", "off"})
-
-
 def _bool_setting(key: str, default: bool) -> bool:
     """Read ``version_check.<key>`` as a bool, spelt as YAML, the env and the flat env spell one.
 
@@ -93,12 +92,12 @@ def _bool_setting(key: str, default: bool) -> bool:
         return bool(value)
     if isinstance(value, str):
         word = value.strip().lower()
-        if word in _TRUE:
+        if word in TRUE_WORDS:
             return True
-        if word in _FALSE:
+        if word in FALSE_WORDS:
             return False
     if value is not None:
-        logger.warning("version_check.%s: %r is not a boolean, using %s", key, value, default)
+        warn_ignored(f"version_check.{key}", value, "a boolean", default)
     return default
 
 
@@ -112,7 +111,7 @@ def _seconds_setting(key: str, default: float) -> float:
         return float(value.strip().removesuffix("s") if isinstance(value, str) else value)
     except TypeError, ValueError:
         if value is not None:
-            logger.warning("version_check.%s: %r is not a number of seconds, using %s", key, value, default)
+            warn_ignored(f"version_check.{key}", value, "a number of seconds", default)
         return default
 
 

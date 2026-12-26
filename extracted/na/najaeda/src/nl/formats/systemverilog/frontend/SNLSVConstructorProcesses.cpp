@@ -4,6 +4,8 @@
 
 #include "SNLSVConstructorImpl.h"
 
+#include <numeric>
+
 namespace naja::NL::svconstructor {
 
 void SNLSVConstructorImpl::createFormalProperties(SNLDesign* design, const InstanceBodySymbol& body) {
@@ -124,9 +126,68 @@ void SNLSVConstructorImpl::createFormalProperties(SNLDesign* design, const Insta
       }
       FormalSourceVisitor visitor;
       visitor.declaration = declaration;
-      visitor.unsupported = fail;
+      visitor.clocking = [&](const slang::ast::ClockingBlockSymbol& clocking) {
+        const auto* scope = clocking.getParentScope();
+        if (!scope || scope->getContainingInstance() != &body) {
+          fail("clocking event cannot be bound within this module");
+          return;
+        }
+        visitor.visitClocking(clocking);
+      };
+      const slang::ast::SubroutineSymbol* activeFunction = nullptr;
+      std::unordered_set<const slang::ast::SubroutineSymbol*> activeFunctions;
+      visitor.call = [&](const slang::ast::CallExpression& call) {
+        using namespace slang::ast;
+        if (call.isSystemCall()) {
+          const auto name = call.getSubroutineName();
+          if (name == "$global_clock" || name.ends_with("_gclk")) {
+            const auto& info = std::get<CallExpression::SystemCallInfo>(call.subroutine);
+            const auto* clock = compilation_->getGlobalClockingAndNoteUse(*info.scope);
+            if (!clock || clock->kind != SymbolKind::ClockingBlock) {
+              fail("missing global clocking declaration");
+            } else {
+              visitor.clocking(clock->as<ClockingBlockSymbol>());
+            }
+          }
+          if (activeFunction && (call.hasOutputArgs() || call.getSubroutineKind() != SubroutineKind::Function)) {
+            fail("function context contains a system task or an output argument");
+          }
+          return;
+        }
+        const auto* function = std::get<0>(call.subroutine);
+        if (!function || function->getParentScope() != &body || !function->getSyntax() ||
+            function->subroutineKind != SubroutineKind::Function ||
+            function->defaultLifetime != VariableLifetime::Automatic ||
+            std::ranges::any_of(function->getArguments(), [](const auto* argument) {
+              return argument->direction != ArgumentDirection::In;
+            })) {
+          fail("call requires a module-local automatic function with input arguments");
+          return;
+        }
+        if (declarations.contains(function)) return;
+        if (!activeFunctions.insert(function).second) {
+          fail("recursive function context: " + std::string(function->name));
+          return;
+        }
+        const auto* previous = activeFunction;
+        activeFunction = function;
+        visitor.visit(function->getBody());
+        activeFunction = previous;
+        activeFunctions.erase(function);
+        declaration(*function);
+      };
+      visitor.write = [&](const Expression& lhs) {
+        if (!activeFunction) return;
+        const ValueSymbol* target = nullptr;
+        if (!tryGetRootValueSymbolReference(lhs, target) || !target ||
+            !isSymbolInSubroutineScope(*target, *activeFunction)) {
+          fail("function context writes a non-local value");
+        }
+      };
       visitor.reference = [&](const Expression& expr) {
         const auto& value = expr.as<slang::ast::ValueExpressionBase>().symbol;
+        if (activeFunction && expr.kind == slang::ast::ExpressionKind::NamedValue &&
+            isSymbolInSubroutineScope(value, *activeFunction)) return;
         if (value.kind == SymbolKind::Parameter || value.kind == SymbolKind::EnumValue) {
           declaration(value); return;
         }
@@ -172,9 +233,10 @@ void SNLSVConstructorImpl::createFormalProperties(SNLDesign* design, const Insta
       } else {
       // Preserve inherited contexts as text and connect their signal references.
       if (const auto* clocking = compilation_->getDefaultClocking(*block.getParentScope())) {
-        declaration(*clocking);
         if (clocking->kind == SymbolKind::ClockingBlock)
-          visitor.visit(clocking->as<slang::ast::ClockingBlockSymbol>().getEvent());
+          visitor.clocking(clocking->as<slang::ast::ClockingBlockSymbol>());
+        else
+          declaration(*clocking);
       }
       if (const auto* disable = compilation_->getDefaultDisable(*block.getParentScope())) {
         if (disable->syntax)
@@ -812,14 +874,21 @@ void SNLSVConstructorImpl::createSequentialLogic(SNLDesign* design, const Instan
         handledInitialBlocks_.insert(&block); // LCOV_EXCL_LINE - successful init blocks are handled in the prepass
         continue; // LCOV_EXCL_LINE
       }
+      std::unordered_set<const slang::ast::ValueSymbol*> assignmentRoots;
+      collectInitialAssignmentRoots(block.getBody(), assignmentRoots);
+      if (evaluateInitialSelfCheck(block, assignmentRoots)) {
+        reportUnsupportedWarning(
+          "evaluated_initial_check",
+          "evaluated a constant initial self-check with no externally visible assignments",
+          blockSourceRange);
+        continue;
+      }
       size_t evaluatedIterations = 0;
       std::string initialFailureReason;
       if (!analyzeConfigurationInitialStatement(
             block.getBody(), evaluatedIterations, initialFailureReason)) {
         std::ostringstream reason;
         reason << "Unsupported initial block in module '" << moduleName << "'";
-        std::unordered_set<const slang::ast::ValueSymbol*> assignmentRoots;
-        collectInitialAssignmentRoots(block.getBody(), assignmentRoots);
         if (!assignmentRoots.empty() && !dffInitFailureReason.empty()) {
           reason << ": " << dffInitFailureReason;
         } else if (!initialFailureReason.empty()) {
@@ -931,38 +1000,6 @@ void SNLSVConstructorImpl::createSequentialLogic(SNLDesign* design, const Instan
         uninferredMemoryWarningThreshold);
     }
 
-    SNLBitNet* clkNet = nullptr;
-    auto clockEdge = slang::ast::EdgeKind::PosEdge;
-    const Expression* asyncResetEventExpr = nullptr;
-    std::optional<slang::ast::EdgeKind> asyncResetEventEdge;
-    if (timing) {
-      auto clockEvent = getSequentialClockEventInfo(*timing, stmt);
-      if (clockEvent) {
-        clockEdge = clockEvent->edge;
-        clkNet = getSingleBitNet(resolveExpressionNet(design, *clockEvent->expr));
-        auto asyncEvent = getSingleAsyncEventExpression(*timing, *clockEvent->expr, clockEvent->edge);
-        if (asyncEvent.multiple) {
-          std::ostringstream reason;
-          reason << "Unsupported sequential block in module '" << moduleName
-                 << "': unsupported event list with multiple async events";
-          reportUnsupportedError(reason.str(), blockSourceRange);
-          continue;
-        }
-        asyncResetEventExpr = asyncEvent.expr;
-        asyncResetEventEdge = asyncEvent.edge;
-      }
-    }
-    if (!clkNet) {
-      clkNet = getSingleBitNet(design->getNet(NLName("clk")));
-    }
-    if (!clkNet) {
-      std::ostringstream reason;
-      reason << "Unsupported sequential block in module '" << moduleName
-             << "': unable to resolve a single-bit clock net";
-      reportUnsupportedError(reason.str(), blockSourceRange);
-      continue;
-    }
-
     auto markSequentialBlockLowered = [&]() {
 #ifdef NAJA_ENABLE_SV_CONSTRUCTOR_PERF_REPORT
       ++svPerfReport_.sequentialBlocksLowered;
@@ -1005,6 +1042,60 @@ void SNLSVConstructorImpl::createSequentialLogic(SNLDesign* design, const Instan
     };
     const Statement* topSequentialStmt =
       stmt ? getTopSequentialStatement(*stmt) : nullptr;
+
+    if (timing && timing->kind == slang::ast::TimingControlKind::EventList &&
+        timing->as<slang::ast::EventListControl>().events.size() == 3) {
+      if (topSequentialStmt && lowerAsyncSetResetDFF(
+            design, *timing, *topSequentialStmt, statementSourceRange, block)) {
+        markSequentialBlockLowered();
+        continue;
+      }
+    }
+
+    SNLBitNet* clkNet = nullptr;
+    auto clockEdge = slang::ast::EdgeKind::PosEdge;
+    const Expression* asyncResetEventExpr = nullptr;
+    std::optional<slang::ast::EdgeKind> asyncResetEventEdge;
+    if (timing) {
+      auto clockEvent = getSequentialClockEventInfo(*timing, stmt);
+      if (clockEvent) {
+        clockEdge = clockEvent->edge;
+        clkNet = resolveEdgeEventNet(design, *clockEvent->expr);
+        const auto* clockExpr = stripConversions(*clockEvent->expr);
+        if (!clkNet && clockExpr &&
+            clockExpr->kind == slang::ast::ExpressionKind::MemberAccess &&
+            getIntegralExpressionBitWidth(*clockExpr) == 1) {
+          const auto& member = clockExpr->as<slang::ast::MemberAccessExpression>();
+          if (member.value().type->getCanonicalType().kind == SymbolKind::PackedStructType) {
+            std::vector<SNLBitNet*> clockBits;
+            if (resolveExpressionBits(design, *clockExpr, 1, clockBits) &&
+                clockBits.size() == 1) {
+              clkNet = clockBits.front();
+            }
+          }
+        }
+        auto asyncEvent = getSingleAsyncEventExpression(*timing, *clockEvent->expr, clockEvent->edge);
+        if (asyncEvent.multiple) {
+          std::ostringstream reason;
+          reason << "Unsupported sequential block in module '" << moduleName
+                 << "': unsupported event list with multiple async events";
+          reportUnsupportedError(reason.str(), blockSourceRange);
+          continue;
+        }
+        asyncResetEventExpr = asyncEvent.expr;
+        asyncResetEventEdge = asyncEvent.edge;
+      }
+    }
+    if (!timing) {
+      clkNet = getSingleBitNet(design->getNet(NLName("clk")));
+    }
+    if (!clkNet) {
+      std::ostringstream reason;
+      reason << "Unsupported sequential block in module '" << moduleName
+             << "': unable to resolve a single-bit clock net";
+      reportUnsupportedError(reason.str(), blockSourceRange);
+      continue;
+    }
 
     if (topSequentialStmt) {
       std::string schedulingFailureReason;
@@ -1337,7 +1428,7 @@ void SNLSVConstructorImpl::createSequentialLogic(SNLDesign* design, const Instan
     }
     if (chain.resetCond && asyncResetEventExpr && asyncResetEventEdge && !resetBits.empty()) {
       auto* candidateResetNet =
-        getSingleBitNet(resolveExpressionNet(design, *asyncResetEventExpr));
+        resolveEdgeEventNet(design, *asyncResetEventExpr);
       if (candidateResetNet) {
         if (*asyncResetEventEdge == slang::ast::EdgeKind::NegEdge &&
             resetToZero &&
@@ -1812,7 +1903,7 @@ void SNLSVConstructorImpl::createSequentialLogic(SNLDesign* design, const Instan
     std::unordered_set<const slang::ast::ValueSymbol*> roots;
     collectInitialAssignmentRoots(block->getBody(), roots);
     for (const auto* root : symbolsInDeclarationOrder(roots)) {
-      if (!root->getType().isUnpackedArray() ||
+      if (!root->getType().isUnpackedArray() || isLoweredInferredMemorySymbol(*root) ||
           std::find(initialArrays.begin(), initialArrays.end(), root) != initialArrays.end()) continue;
       initialArrays.push_back(root);
     }
@@ -1858,6 +1949,48 @@ void SNLSVConstructorImpl::createSequentialLogic(SNLDesign* design, const Instan
 
 void SNLSVConstructorImpl::createContinuousAssigns(SNLDesign* design, const InstanceBodySymbol& body) {
   const auto moduleName = design->getName().getString();
+  const auto resolveStaticTargets = [&](const auto& resolve, const Expression& lhs,
+                                        std::vector<SNLBitNet*>& bits) -> bool {
+    const auto* target = stripConversions(lhs);
+    if (target->kind == slang::ast::ExpressionKind::Concatenation) {
+      const auto operands = target->as<slang::ast::ConcatenationExpression>().operands();
+      return std::all_of(operands.rbegin(), operands.rend(), [&](const auto* operand) {
+        return resolve(resolve, *operand, bits);
+      });
+    }
+
+    // Apply each selection to offsets in the physical destination net.
+    const auto* base = getSelectionBaseExpression(*target);
+    auto* net = base ? resolveExpressionNet(design, *base) : nullptr;
+    if (!net) {
+      return false;
+    }
+    const auto baseBits = collectBits(net);
+    if (base == target) {
+      bits.insert(bits.end(), baseBits.begin(), baseBits.end());
+      return !baseBits.empty();
+    }
+    std::vector<CombinationalSelectionStep> steps;
+    if (!collectCombinationalSelectionStepsFromTrackedLhs(*target, *base, steps)) {
+      return false;
+    }
+    std::vector<size_t> offsets(baseBits.size());
+    std::iota(offsets.begin(), offsets.end(), size_t{0});
+    for (const auto& step : steps) {
+      std::vector<size_t> selected;
+      if (!applyStaticCombinationalSelectionStepOffsets(step, offsets, selected, true)) {
+        return false;
+      }
+      offsets = std::move(selected);
+    }
+    for (const auto offset : offsets) {
+      if (offset >= baseBits.size()) {
+        return false;
+      }
+      bits.push_back(baseBits[offset]);
+    }
+    return !offsets.empty();
+  };
   std::function<void(const slang::ast::Scope&)> visitScope;
   visitScope = [&](const slang::ast::Scope& scope) {
     for (const auto& sym : scope.members()) {
@@ -1914,6 +2047,13 @@ void SNLSVConstructorImpl::createContinuousAssigns(SNLDesign* design, const Inst
       } else {
         continue;
       }
+      // The whole statement: `lhs = rhs`, or a net declaration's `name = rhs`.
+      std::optional<slang::SourceRange> statementRange = assignSourceRange;
+      if (sym.kind == SymbolKind::Net) {
+        if (const auto* syntax = sym.getSyntax()) statementRange = syntax->sourceRange();
+      }
+      const StatementScope statementScope(currentStatement_,
+        makeSourceStatement("continuous_assignment", statementRange));
 #ifdef NAJA_ENABLE_SV_CONSTRUCTOR_PERF_REPORT
       ++svPerfReport_.continuousAssignsVisited;
       noteSVPerfProgress();
@@ -1943,9 +2083,8 @@ void SNLSVConstructorImpl::createContinuousAssigns(SNLDesign* design, const Inst
         auto lhsWidth = getRepresentableExpressionBitWidth(*lhsExpression);
         if (lhsWidth && *lhsWidth) {
           const auto lhsWidthBits = static_cast<size_t>(*lhsWidth);
-          if (resolveExpressionBits(design, *lhsExpression, lhsWidthBits, lhsBits) &&
-              lhsBits.size() == lhsWidthBits &&
-              !lhsBits.empty()) {
+          if (resolveStaticTargets(resolveStaticTargets, *lhsExpr, lhsBits) &&
+              lhsBits.size() == lhsWidthBits) {
             lhsResolvedAsBitSlice = true;
             lhsResolvedAsPackedMemberSlice =
               lhsExpr->kind == slang::ast::ExpressionKind::MemberAccess;
@@ -1973,15 +2112,13 @@ void SNLSVConstructorImpl::createContinuousAssigns(SNLDesign* design, const Inst
         }
       }
       if (!lhsResolvedAsBitSlice) {
-        // LCOV_EXCL_START
-        // Legal continuous-assign LHS forms are handled above as named nets, selections, or
-        // concatenations. Remaining unresolved cases correspond to unsupported/non-
-        // representable lvalues that are diagnosed earlier during type/lhs resolution.
         std::ostringstream reason;
-        reason << "Unsupported LHS in continuous assign in module '" << moduleName << "'";
+        reason << "Unsupported LHS in continuous assign in module '" << moduleName
+               << "': unable to resolve static destination bits for "
+               << describeExpression(*lhsExpression);
         reportUnsupportedError(reason.str(), assignSourceRange);
         continue;
-      } // LCOV_EXCL_STOP
+      }
     }
 
     const auto* rhs = stripConversions(*rhsExpression);
@@ -2469,6 +2606,51 @@ void SNLSVConstructorImpl::createContinuousAssigns(SNLDesign* design, const Inst
         lhsAssignBits = lhsBits;
       } else if (lhsNet) {
         lhsAssignBits = collectBits(lhsNet);
+      }
+
+      const auto isInOut = [](const SNLBitNet* bit) {
+        const auto terms = bit->getBitTerms();
+        return std::any_of(terms.begin(), terms.end(), [](const auto* term) {
+          return term->getDirection() == SNLTerm::Direction::InOut;
+        });
+      };
+      const auto& conditional = rhs->as<slang::ast::ConditionalExpression>();
+      if (!lhsAssignBits.empty() && std::all_of(lhsAssignBits.begin(), lhsAssignBits.end(), isInOut) &&
+          !conditional.knownSide() && conditional.conditions.size() == 1 && !conditional.conditions.front().pattern) {
+        const auto width = lhsAssignBits.size();
+        const auto allZBits = [&](const slang::SVInt& value) {
+          if (value.getBitWidth() != width || !value.hasUnknown()) return false;
+          for (size_t i = 0; i < width; ++i) {
+            if (!exactlyEqual(value[static_cast<int32_t>(i)], slang::logic_t::z)) return false;
+          }
+          return true;
+        };
+        const auto allZ = [&](const Expression& expression) {
+          if (!expression.type->isFourState()) return false;
+          const auto* operand = stripConversions(expression);
+          if (operand->kind == slang::ast::ExpressionKind::UnbasedUnsizedIntegerLiteral) {
+            return exactlyEqual(operand->as<slang::ast::UnbasedUnsizedIntegerLiteral>().getLiteralValue(),
+                slang::logic_t::z);
+          }
+          if (operand->kind == slang::ast::ExpressionKind::IntegerLiteral)
+            return allZBits(operand->as<slang::ast::IntegerLiteral>().getValue());
+          const auto* constant = operand->getConstant();
+          return constant && constant->isInteger() && allZBits(constant->integer());
+        };
+        const bool yesIsZ = allZ(conditional.left());
+        const bool noIsZ = allZ(conditional.right());
+        if (yesIsZ != noIsZ) {
+          auto* select = resolveCombinationalConditionNet(design, *conditional.conditions.front().expr);
+          std::vector<SNLBitNet*> data;
+          const auto& value = noIsZ ? conditional.left() : conditional.right();
+          if (select && resolveExpressionBits(design, value, width, data) && data.size() == width) {
+            for (size_t i = 0; i < width; ++i) {
+              annotateSourceInfo(SNLRTLPrimitives::createTriStateBuffer(
+                  design, data[i], select, noIsZ, lhsAssignBits[i]), assignSourceRange);
+            }
+            continue;
+          }
+        }
       }
 
       std::vector<SNLBitNet*> rhsBits;

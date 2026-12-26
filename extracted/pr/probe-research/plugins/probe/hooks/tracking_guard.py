@@ -277,7 +277,7 @@ _OPERATOR_CHARS = "();<>|&\n"
 _SEPARATOR_CHARS = frozenset(";|&()\n")
 #: Redirection operators: never a separator. The ones containing `&` or `|` were
 #: cut as separators before, which hid the command words after them
-#: (`probe project code &>/dev/null attach`). They stay in the segment as words,
+#: (`probe code &>/dev/null attach`). They stay in the segment as words,
 #: so a redirection BETWEEN command words fails closed as an unknown verb; only a
 #: LEADING one is skipped with its file (`>/dev/null probe project create x`), and
 #: a TRAILING run with their files (`probe --version 2>&1`,
@@ -730,12 +730,20 @@ def _without_trailing_redirections(args: "list[str]") -> "list[str]":
     return args[:end]
 
 
+def _use_new_name(args: "list[str]") -> "list[str]":
+    """`args` with an old command name swapped for its new one, before anything judges them. A warm service can
+    still hold a marker from before the table: it knows the old names itself."""
+    resolve = getattr(_session_marker, "resolve_old_name", None)
+    return resolve(args).args if resolve else args
+
+
 def _probe_invocations(command: str, _depth: int = 0):
     """The args after `probe`, for every `probe` invocation in a shell line --
     behind env assignments, a shell keyword (`then`, `do`, `{`, `!`), a leading
     redirection (`>out`, `2>&1`), a wrapper (`command`, `env`, `nohup`,
     `timeout 30`, ...), as `python -m probe.cli`, or inside `bash -c "..."`;
-    without the redirections that end it (`_without_trailing_redirections`)."""
+    without the redirections that end it (`_without_trailing_redirections`), an
+    old command name as its new one (`_use_new_name`)."""
     quoted = _quotes_a_redirection(_strip_heredocs(command).replace("\\\n", ""))
     for tokens in _segments(command):
         index = 0
@@ -761,11 +769,11 @@ def _probe_invocations(command: str, _depth: int = 0):
         head = os.path.basename(tokens[index])
         if head == "probe":
             args = tokens[index + 1 :]
-            yield args if quoted else _without_trailing_redirections(args)
+            yield _use_new_name(args if quoted else _without_trailing_redirections(args))
         elif (_PYTHONS.match(head) and tokens[index + 1 : index + 2] == ["-m"]
               and tokens[index + 2 : index + 3] and tokens[index + 2] in _PROBE_MODULES):
             args = tokens[index + 3 :]
-            yield args if quoted else _without_trailing_redirections(args)
+            yield _use_new_name(args if quoted else _without_trailing_redirections(args))
         elif head in _SHELLS and _depth < 2 and "-c" in tokens[index + 1 :]:
             at = tokens.index("-c", index + 1)
             if at + 1 < len(tokens):
@@ -1425,18 +1433,19 @@ def _gate_refused(payload: dict, matched: str) -> bool:
 
     Keyed on the refusal naming the matched command, and read from stderr only:
     a compound line where one write was refused and another landed must still
-    warn about the one that landed. An older CLI names fewer words (`probe
-    project code` for `probe project code attach`), so a refusal naming a
-    shorter prefix of it counts too.
+    warn about the one that landed. An older CLI names the command it had then
+    (`probe edge add` for `probe lineage add`), and one older still fewer words
+    (`probe project code` for `probe project code attach`): both count.
     """
     response = payload.get("tool_response")
     stderr = response.get("stderr") if isinstance(response, dict) else response
     if not isinstance(stderr, str):
         return False
-    words = matched.split()
+    old_names = getattr(_session_marker, "_OLD_NAMES", {})  # a warm host may hold a `_session_marker` without it
+    names = [matched.split(), *(["probe", *old.split()] for old, new in old_names.items() if matched == f"probe {new}")]
     return any(
         f"`{' '.join(words[:n])}` {GATE_REFUSED_PHRASE}" in stderr
-        for n in range(len(words), 1, -1)
+        for words in names for n in range(len(words), 1, -1)
     )
 
 
@@ -1452,6 +1461,12 @@ def _notified_path(session_id: str):
     return _session_marker.sessions_dir() / (session_id + _session_marker.NOTIFIED_SUFFIX)
 
 
+def _is_start_told(session_id: str, daemon: tuple, state: str) -> bool:
+    """`session_marker.is_start_told`; a warm host may hold an older `_session_marker` without it: no."""
+    told = getattr(_session_marker, "is_start_told", None)
+    return told is not None and told(session_id, daemon, state)
+
+
 def _daemon_notice(session_id: str, cwd: "str | None") -> "str | None":
     """The notice for a CHANGE in who is recording, once per change, or None.
 
@@ -1461,6 +1476,8 @@ def _daemon_notice(session_id: str, cwd: "str | None") -> "str | None":
     live-to-degraded lapse says "recording is back with you", and a recovery says
     so too. A first prompt may beat the worker's first lease (it is spawned at
     session start), so `not-started` is announced only from the second prompt on.
+    While the Probe service's `starting` stamp stands, it says the daemon is
+    starting, never that recording is back (`session_marker.is_start_told`).
     """
     path = _notified_path(session_id)
     try:
@@ -1504,6 +1521,12 @@ def _daemon_notice(session_id: str, cwd: "str | None") -> "str | None":
         if previous not in (_session_marker.DAEMON_DEGRADED, reason):
             notice = _session_marker.daemon_degraded_notice(reason)
         current = previous if previous == _session_marker.DAEMON_DEGRADED else reason
+    elif _is_start_told(session_id, (kind, reason), state):
+        # Said once, as a hand-over is, and its return to live says nothing.
+        starting = _session_marker.WORKER_STARTING
+        if previous not in (_session_marker.DAEMON_DEGRADED, starting):
+            notice = _session_marker.DAEMON_STARTING_NOTICE
+        current = previous if previous == _session_marker.DAEMON_DEGRADED else starting
     else:
         if previous != _session_marker.DAEMON_DEGRADED:
             notice = _session_marker.daemon_degraded_notice(reason)
@@ -2635,7 +2658,7 @@ def _deny(payload: dict, session_id: str, *, is_agent_checked: bool = False) -> 
     if _is_auto_launch(matched, session_id):
         matched = None
     if matched:
-        _refuse(deny.format(matched=matched))
+        _refuse_command(deny, matched, command, session_id)
         return
     if off:
         # READS ARE DENIED ONLY HERE. Under `read-only` they are the point of
@@ -2645,7 +2668,20 @@ def _deny(payload: dict, session_id: str, *, is_agent_checked: bool = False) -> 
         # added to stop.
         matched = probe_read(command)
         if matched:
-            _refuse(deny.format(matched=matched))
+            _refuse_command(deny, matched, command, session_id)
+
+
+def _refuse_command(deny: str, matched: str, command: str, session_id: str) -> None:
+    """Refuse `matched`, a command of `command`'s line, with `deny`; one that does not exist gets the closest one that
+    does instead. A warm host may hold an older `_session_marker` without that."""
+    get_unknown_command_text = getattr(_session_marker, "get_unknown_command_text", None)
+    if get_unknown_command_text is not None:
+        for args in _probe_invocations(command):
+            text = get_unknown_command_text(args, session_id)
+            if text is not None and text.startswith("There is no " + matched):
+                _refuse(text)
+                return
+    _refuse(deny.format(matched=matched))
 
 
 #: Set by the lean `probe-research-daemon` plugin's routes.json: this machine's
@@ -2737,7 +2773,7 @@ def _deny_daemon_profile(payload: dict, session_id: str) -> None:
         # `probe exec` still runs, unrecorded (`write_gate.exec_child`).
         matched = probe_write(command)
         if matched and matched != _EXEC and not _is_auto_launch(matched, session_id):
-            _refuse(_session_marker.get_deny_reason(state, session_id).format(matched=matched))
+            _refuse_command(_session_marker.get_deny_reason(state, session_id), matched, command, session_id)
 
 
 def _refuse_off_profile(payload: dict, session_id: str) -> bool:

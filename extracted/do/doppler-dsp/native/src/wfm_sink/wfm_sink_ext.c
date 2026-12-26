@@ -1,8 +1,8 @@
 /*
- * wfm_sink_ext.c — handle extension: typed `StreamSink` over `wfm_stream_sink`
- * (jm; gh-306).
+ * wfm_sink_ext.c — handle extension: typed `StreamSink` over
+ * `dp_wfm_stream_sink` (jm; gh-306).
  *
- * `StreamSink` wraps an opaque wfm_stream_sink_t *; the resource logic
+ * `StreamSink` wraps an opaque dp_wfm_stream_sink_t *; the resource logic
  * lives hand-written in the backing _core.c. This file is pure generated glue
  * — lifecycle, arg coercion, numpy marshaling, decoded-getter properties,
  * RAII.
@@ -212,9 +212,9 @@ static const char *const _enum_stype[] = {
 
 typedef struct
 {
-  PyObject_HEAD wfm_stream_sink_t *h;
-  int                              closed;
-  int                              sample_type;
+  PyObject_HEAD dp_wfm_stream_sink_t *h;
+  int                                 closed;
+  int                                 sample_type;
   jm_inflight_t _jm_inflight; /* gh-2272: GIL-free calls running */
 } StreamSinkObject;
 
@@ -568,7 +568,11 @@ static PyTypeObject StreamSinkType = {
       "    The wire type. The integer types use full-scale +/-1.0.\n"
       "    One of ``\"cf32\"``, ``\"cf64\"``, ``\"ci32\"``, ``\"ci16\"``, "
       "``\"ci8\"``,\n"
-      "    ``\"f32\"``, ``\"f64\"``, ``\"i32\"``, ``\"i16\"``, ``\"i8\"``.\n"),
+      "    ``\"f32\"``, ``\"f64\"``, ``\"i32\"``, ``\"i16\"``, ``\"i8\"``.\n"
+      "\n"
+      "Notes\n"
+      "-----\n"
+      "Caller must dp_wfm_stream_sink_close() when done.\n"),
 };
 
 static struct PyModuleDef _moduledef = {

@@ -170,6 +170,9 @@ class ErrorCode:
     EMAIL_FAILED: Final = "email_failed"
     """No se pudo mandar el correo; lo demás sí se hizo: el comprobante está timbrado o la cotización quedó enviada (su url funciona). Repita el envío con su ruta /send."""
 
+    EMPLOYEE_EXISTS: Final = "employee_exists"
+    """Ya hay un empleado con ese RFC o ese número en el emisor. employee es su id (emp_…): úselo, o cámbielo con POST /v1/employees/{id}."""
+
     ENDPOINT_DISABLED: Final = "endpoint_disabled"
     """Ese webhook está apagado, así que no se le puede reenviar un evento. Enciéndalo con disabled: false y reenvíe."""
 
@@ -208,6 +211,12 @@ class ErrorCode:
 
     FINDING_RESOLVED: Final = "finding_resolved"
     """El hallazgo ya no aplica: lo que lo causó cambió (status resolved). No hay nada que revisar."""
+
+    GLOBAL_INVOICE_FAILED: Final = "global_invoice_failed"
+    """La factura global no se timbró: el mensaje dice por qué. Sus tickets siguen pendientes; corrija y genérela de nuevo."""
+
+    GLOBAL_INVOICE_INVALID: Final = "global_invoice_invalid"
+    """La factura global no se puede generar: el periodo no ha terminado, no tiene tickets sin facturar, o la que quiere reintentar no está pendiente. El mensaje dice cuál."""
 
     IDEMPOTENCY_KEY_INVALID: Final = "idempotency_key_invalid"
     """Idempotency-Key es de 1 a 255 caracteres ASCII, sin acentos ni ñ: el id de su pedido o un UUID. Lo que timbra o prepara un pago pide 8 o más: el mensaje dice cuántos llegaron."""
@@ -300,7 +309,7 @@ class ErrorCode:
     """La llave solo funciona desde algunas IP (Solo desde estas IP, en Desarrolladores › Llaves) y la solicitud llegó desde otra. El mensaje dice desde cuál."""
 
     ISSUER_ARCHIVED: Final = "issuer_archived"
-    """El emisor está archivado: ya no timbra. Sus comprobantes se pueden consultar y cancelar."""
+    """El emisor está archivado: ya no timbra. Sus comprobantes se pueden consultar y cancelar, y todavía puede borrar su CSD y su e.firma."""
 
     ISSUER_CREATION_LIMIT: Final = "issuer_creation_limit"
     """Se crearon 500 emisores en 24 horas. Mañana puede crear más."""
@@ -536,6 +545,9 @@ class ErrorCode:
     SETTING_CHANGE_NOT_UNDOABLE: Final = "setting_change_not_undoable"
     """Ese cambio ya no se puede deshacer: ya se deshizo, el ajuste cambió otra vez después (deshaga primero el más reciente) o ya no tiene el valor que dejó ese cambio."""
 
+    SETTLEMENT_INVALID: Final = "settlement_invalid"
+    """La liquidación no se puede ligar, registrar o eliminar así (el depósito es de otro importe, la factura es de otro RFC, no cuadra, ya tiene póliza…). El mensaje dice por qué."""
+
     STAMP_RATE_LIMIT: Final = "stamp_rate_limit"
     """Demasiados timbres seguidos del mismo emisor. Espere lo que dice Retry-After; para muchas facturas use POST /v1/invoice_batches, y para una nómina POST /v1/payroll_batches."""
 
@@ -600,13 +612,13 @@ class ErrorCode:
     """Esto solo existe en pruebas (como reiniciar los datos de prueba): use su llave fk_test_."""
 
     TICKET_FOLIO_TAKEN: Final = "ticket_folio_taken"
-    """Ese folio ya está registrado para el emisor con otro total o con otra propina (409). Con el mismo total se contesta el ticket que ya existe."""
+    """Ese folio ya está registrado para el emisor con otra venta (otro total, propina, forma de pago, fecha, sucursal o conceptos), o su ticket se canceló (409). La misma venta otra vez contesta el ticket que ya existe. El mensaje dice qué cambió: corrija el ticket con POST /v1/tickets/{id} o use otro folio."""
 
     TICKET_INVALID: Final = "ticket_invalid"
     """El ticket no se pudo registrar: el folio trae caracteres no válidos, la fecha de venta está en el futuro o es de hace más de un año, el producto ya no está en el catálogo… El mensaje dice cuál."""
 
     TICKET_NOT_PENDING: Final = "ticket_not_pending"
-    """El ticket ya se facturó o entró en una factura global: no se puede cancelar."""
+    """El ticket ya se facturó o entró en una factura global: no se puede cancelar ni corregir. Cancele primero ese CFDI."""
 
     TIMEOUT: Final = "timeout"
     """La API no contestó a tiempo (connection_error). Con lo que timbra, repita con la misma Idempotency-Key para saber si se timbró."""
@@ -672,6 +684,7 @@ ErrorCodeValue = Literal[
     "efirma_invalid",
     "efirma_required",
     "email_failed",
+    "employee_exists",
     "endpoint_disabled",
     "endpoint_exists",
     "endpoint_limit",
@@ -685,6 +698,8 @@ ErrorCodeValue = Literal[
     "export_not_ready",
     "feature_not_in_plan",
     "finding_resolved",
+    "global_invoice_failed",
+    "global_invoice_invalid",
     "idempotency_key_invalid",
     "idempotency_key_missing",
     "idempotency_key_reused",
@@ -794,6 +809,7 @@ ErrorCodeValue = Literal[
     "sat_unavailable",
     "search_query_invalid",
     "setting_change_not_undoable",
+    "settlement_invalid",
     "stamp_rate_limit",
     "store_already_connected",
     "store_connection_failed",

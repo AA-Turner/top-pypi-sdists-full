@@ -1,7 +1,7 @@
 #: `<sid>.waiting`: the runs of this chat that wait on this machine for its project (daemon-files-runs B4):
 #: `{"runs": [{"ref", "name", "queue", "op", "offline"?}]}`, `op` the name of the run's queued create in
 #: `<queue>/ops/`; `offline: true` for a `PROBE_MODE=offline` run's (only `probe sync` sends it, P25: no drain is
-#: asked for it, and `probe session home set` fixes the project into its create and drops it). The SDK adds one once
+#: asked for it, and `probe session project set` fixes the project into its create and drops it). The SDK adds one once
 #: the create is queued and the drain drops it when the run lands; an entry lives exactly as long as that op file:
 #: one whose op is gone (landed, dead-lettered, discarded) reads as gone, and the session prune keeps the list while
 #: one is queued. Its mtime is the hooks' fast path (D25).

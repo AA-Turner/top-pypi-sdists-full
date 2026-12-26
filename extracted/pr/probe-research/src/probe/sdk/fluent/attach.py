@@ -232,7 +232,7 @@ def _join_from_env(client: Client, kw: dict) -> "tuple[Run, Callable[[], None]] 
     name = kw.get("name")
     if name is not None and data is None:
         data = _read_run_quietly(client, run_id)  # whether the launcher's name is kept decides the next line
-    # A name equal to the run's is not news. One the launcher left unkept (a minted or generated name) is
+    # A name equal to the run's is not news. One the launcher left unkept (a slug or a placeholder) is
     # applied below, from global rank 0; a kept one is reported as ignored.
     same_name = data is not None and name == data.get("name")
     names_run = name is not None and not same_name and data is not None and not data.get("name_customized")
@@ -440,7 +440,7 @@ def _refuse_join_without_token(client: Client, run_id: str) -> None:
     if getattr(settings, "credential_conflict", None):
         return
     raise errors.AuthError(
-        f"this job has PROBE_RUN_ID={run_id} but no token: launch it with `probe exec --job-token -- <launcher>` "
+        f"this job has PROBE_RUN_ID={run_id} but no token: launch it with `probe exec --name \"<title>\" --job-token -- <launcher>` "
         "and forward PROBE_TOKEN (with PROBE_RUN_ID and PROBE_RUN_EPOCH) into the job's environment (kubectl exec, "
         "ssh and Modal pass on none of the launcher's environment). For a job already running, "
         f"`probe run token {run_id}` prints the run's token."

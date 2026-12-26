@@ -196,7 +196,7 @@ class Guard:
         self.failures = 0
         self.losses = HeldLosses()
         self._warned: set[str] = set()
-        self._warned_lock = threading.Lock()
+        self._warned_lock = threading.RLock()
 
     def bind(self, run: Any) -> None:
         """Count this guard's failures, earlier ones included, on ``run``'s losses (its close reads them)."""

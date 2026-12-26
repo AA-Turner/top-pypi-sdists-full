@@ -16,13 +16,13 @@ from __future__ import annotations
 import asyncio
 from typing import Any, NoReturn
 
+from ..client.exceptions import NO_ANSWER_ERRORS
 from ..client.rest_client import (
-    _NO_ANSWER_ERRORS,
     _RETRYABLE_GATEWAY_STATUS,
     HomeAssistantAPIError,
 )
 from ..errors import ErrorCode
-from .component_api import COMPONENT_INSTALL_HINT
+from .component_advice import COMPONENT_INSTALL_HINT
 from .config_entry_flow import (
     _created_subentry_id,
     _subentry_ids,
@@ -35,8 +35,9 @@ from .config_entry_flow_errors import (
     raise_no_answer,
     raise_not_opened,
 )
+from .config_entry_flow_introspect import _FlowType
 from .config_flows_in_progress import read_flows_in_progress
-from .flow_target import FlowOutcome, FlowTarget, flow_ended, record_matches
+from .flow_target import FlowOutcome, FlowTarget, record_matches
 from .no_component import no_component_only
 
 NO_COMPONENT_FLOW_WARNING = (
@@ -95,10 +96,10 @@ async def progress_record(client: Any, flow_id: str) -> dict[str, Any] | None:
         return None
     context = flow.get("context")
     context = context if isinstance(context, dict) else {}
+    source = context.get("source")
     return {
-        "manager": "config",
+        "kind": source if source in _CONFIG_KINDS else "config",
         "handler": flow.get("handler"),
-        "source": context.get("source"),
         "entry_id": context.get("entry_id"),
     }
 
@@ -126,9 +127,12 @@ def _outcome(step: Any) -> FlowOutcome:
     flow_id = step.get("flow_id")
     result = step.get("result")
     created = result.get("entry_id") if isinstance(result, dict) else None
+    aborted = step.get("type") == _FlowType.ABORT
+    ended = aborted or step.get("type") == _FlowType.CREATE_ENTRY
     return FlowOutcome(
-        flow_id=None if flow_ended(step) or not isinstance(flow_id, str) else flow_id,
+        flow_id=None if ended or not isinstance(flow_id, str) else flow_id,
         step=step,
+        aborted=aborted,
         entry_id=created if step.get("type") == "create_entry" else None,
     )
 
@@ -157,7 +161,7 @@ class RestFlowRoute:
             if err.status_code in (400, 404, 422):
                 _raise_refusal(err, flow_id)
             raise
-        except (TimeoutError, *_NO_ANSWER_ERRORS) as lost:
+        except (TimeoutError, *NO_ANSWER_ERRORS) as lost:
             if auth_caused(lost):
                 raise
             raise_no_answer(lost, flow_id=flow_id, submitted=submitted)

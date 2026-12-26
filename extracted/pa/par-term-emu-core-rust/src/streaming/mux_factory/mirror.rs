@@ -12,7 +12,10 @@ use crate::mux::{connect_local_stream, LocalStream};
 use crate::streaming::apply_inline_image;
 use crate::streaming::protocol::{ServerMessage, MAX_INLINE_IMAGE_BYTES};
 use crate::streaming::server::StreamingServer;
-use crate::streaming::session::{default_tab_stops, OutputChunk, StreamSessionState, RESIZE_UNIT};
+use crate::streaming::session::{
+    default_tab_stops, screen_frame_budget, trim_history, OutputChunk, StreamSessionState,
+    RESIZE_UNIT,
+};
 use crate::terminal::Terminal;
 use interprocess::TryClone as _;
 use parking_lot::{Mutex, RwLock};
@@ -94,6 +97,11 @@ impl CwdPolls {
             self.0.remove(&pane);
         }
         fresh
+    }
+
+    /// Whether no query for `pane` is waiting for its reply.
+    pub(super) fn is_answered(&self, pane: u32) -> bool {
+        !self.0.contains_key(&pane)
     }
 
     #[cfg(test)]
@@ -380,23 +388,38 @@ pub(super) fn cwd_changed_message(update: &CwdUpdate) -> ServerMessage {
     )
 }
 
-/// Apply one `pane-info` row from the mirror connection's status poll, and
-/// return the directory change to broadcast.
-pub(super) fn apply_polled_row(
-    link: &MirrorLink,
-    line: &str,
-    pane_prefix: &str,
-) -> Option<CwdUpdate> {
+/// What one `pane-info` row from the status poll asks of the mirror.
+#[derive(Default)]
+pub(super) struct PolledRow {
+    /// The directory change to broadcast.
+    pub(super) cwd: Option<CwdUpdate>,
+    /// The pane's grid, when the row is current and of the pane served now.
+    /// The caller checks that the row was the whole reply: a screen replay
+    /// can show a line that reads like one.
+    pub(super) size: Option<(usize, usize)>,
+}
+
+/// Apply one `pane-info` row from the mirror connection's status poll.
+pub(super) fn apply_polled_row(link: &MirrorLink, line: &str, pane_prefix: &str) -> PolledRow {
+    let info = parse_pane_info(line);
     // Counted before the pane filter: a row read after the link moved on is
     // still that query's reply.
-    let fresh = parse_pane_info(line).is_some() && link.cwd_polls.lock().answered_by(line);
+    let fresh = info.is_some() && link.cwd_polls.lock().answered_by(line);
     if !line.starts_with(pane_prefix) {
-        return None;
+        return PolledRow::default();
     }
     apply_viewer_status(link, line);
-    // Every `cd` reaches a mirror's viewers through this row, within one poll
-    // (card 01a1ce6a criterion 2).
-    fresh.then(|| apply_pane_cwd(link, line)).flatten()
+    if !fresh {
+        return PolledRow::default();
+    }
+    let live = line.strip_prefix('%').and_then(|r| r.split(' ').next());
+    let live = live.and_then(|id| id.parse::<u32>().ok()) == Some(link.pane());
+    PolledRow {
+        // Every `cd` reaches a mirror's viewers through this row, within one
+        // poll (card 01a1ce6a criterion 2).
+        cwd: apply_pane_cwd(link, line),
+        size: info.filter(|_| live).map(|(_, cols, rows)| (cols, rows)),
+    }
 }
 
 /// Parse the cwd tokens off a `pane-info` reply row and, when they name a
@@ -414,7 +437,7 @@ impl MirrorLink {
     /// a closed link then ends the loop at once instead of at the next
     /// once-a-second poll (ST-001: a reconnecting viewer otherwise stacks
     /// one dead mirror, with its whole terminal, per poll interval). Never
-    /// blocks: a writer held by an input write or the drain itself means the
+    /// blocks: a writer held by a resize or the drain itself means the
     /// drain is already awake.
     pub(super) fn wake_drain(&self) {
         let Some(mut writer) = self.writer.try_lock() else {
@@ -741,6 +764,8 @@ fn apply_workspace_target(
         term.set_title(target.title.clone());
         retitled = old_title != target.title;
         ingested = ingest_graphics_seed(&mut term, &target.graphics);
+        // What the replay raised is not news to anyone.
+        term.poll_events();
         // The re-seed's export generation re-arms the fence: chunks the
         // daemon stamped at or before this replay are on the screen just
         // applied, and their late fan-out dispatch must not double-feed
@@ -808,6 +833,16 @@ fn apply_workspace_target(
             None => (None, None),
         }
     };
+    if new_cwd.is_none() {
+        if let Some(session) = link
+            .session
+            .read()
+            .as_ref()
+            .and_then(std::sync::Weak::upgrade)
+        {
+            session.clear_mux_cwd();
+        }
+    }
     link.cwd_polls.lock().superseded(target.pane);
     link.set_target(MirrorTarget {
         pane: target.pane,
@@ -849,7 +884,21 @@ fn apply_workspace_target(
             server.send_to_session(session_id, cwd_changed_message(&update));
         }
     }
-    let restore = link.terminal.read().export_screen_restore_sequence();
+    // The reset drops the viewers' images, so the new pane's follow it, as
+    // in the lag resync.
+    let session = link
+        .session
+        .read()
+        .as_ref()
+        .and_then(std::sync::Weak::upgrade);
+    let (restore, images) = {
+        let term = link.terminal.read();
+        let images = session.map_or_else(Vec::new, |session| {
+            session.graphics_replay(&term, usize::MAX)
+        });
+        let restore = term.export_screen_restore_sequence();
+        (trim_history(restore, screen_frame_budget()), images)
+    };
     if resized {
         // Queued behind any output and resize still on its way out.
         send_chunk(
@@ -857,10 +906,10 @@ fn apply_workspace_target(
             OutputChunk::resize(target.cols as u16, target.rows as u16),
         );
     }
+    // Queued, so an old pane's title or badge still on its way cannot land
+    // after these.
     if retitled {
-        if let Some(server) = server.as_ref().and_then(std::sync::Weak::upgrade) {
-            server.send_to_session(session_id, ServerMessage::title(target.title));
-        }
+        send_chunk(link, OutputChunk::event(ServerMessage::title(target.title)));
     }
     // The old pane's partial UTF-8 and parser state cannot carry over.
     link.pending_utf8.lock().clear();
@@ -869,15 +918,16 @@ fn apply_workspace_target(
     let mut badge = "";
     if had_badge {
         badge = "\x1b]1337;SetBadgeFormat=\x07";
-        if let Some(server) = server.as_ref().and_then(std::sync::Weak::upgrade) {
-            server.send_to_session(session_id, ServerMessage::badge_changed(None));
-        }
+        send_chunk(link, OutputChunk::event(ServerMessage::badge_changed(None)));
     }
     forward(
         link,
         format!("\x1bc{tabs}{RESET_COLORS}{badge}{restore}").as_bytes(),
         None,
     );
+    for image in images.into_iter().rev() {
+        send_chunk(link, OutputChunk::event(ServerMessage::from(image)));
+    }
 }
 
 /// A screen replay's history lines, oldest first, and everything after them.
@@ -980,10 +1030,11 @@ pub(super) fn apply_resize_seed(link: &Arc<MirrorLink>, reply: &[String], genera
         batches.push(term.process_deferred(seeded.as_bytes()));
         term.drain_responses();
         let ingested = ingest_graphics_seed(&mut term, &graphics);
+        term.poll_events();
         // Cut and counted under the lock, for a joiner's snapshot.
         link.pending_utf8.lock().clear();
         let tabs = default_tab_stops(cols);
-        let restore = term.export_screen_restore_sequence();
+        let restore = trim_history(term.export_screen_restore_sequence(), screen_frame_budget());
         let push = format!("\x1bc{tabs}{restore}{kept}");
         (ingested, chunk_for(link, push.as_bytes(), None))
     };
@@ -1384,7 +1435,9 @@ mod retarget_tests {
                 title: String::new(),
             },
         );
-        assert!(apply_polled_row(&link, "%1 @0 80x24 cwd=L29sZA==", "%1 ").is_none());
+        assert!(apply_polled_row(&link, "%1 @0 80x24 cwd=L29sZA==", "%1 ")
+            .cwd
+            .is_none());
 
         let ServerMessage::Connected { cwd, .. } = session.join_output("v", false, false).0 else {
             panic!("connect message");
@@ -1392,7 +1445,7 @@ mod retarget_tests {
         assert_eq!(cwd.as_deref(), Some("/new"));
         // A `cd` only the next poll can see.
         link.cwd_polls.lock().sent(1);
-        let update = apply_polled_row(&link, "%1 @0 80x24 cwd=L21vdmVk", "%1 ");
+        let update = apply_polled_row(&link, "%1 @0 80x24 cwd=L21vdmVk", "%1 ").cwd;
         assert_eq!(update.map(|u| u.new).as_deref(), Some("/moved"));
     }
 
@@ -1402,7 +1455,9 @@ mod retarget_tests {
     fn a_reply_read_after_the_link_moved_on_is_still_counted() {
         let link = buffering_link();
         link.cwd_polls.lock().sent(1);
-        assert!(apply_polled_row(&link, "%1 @0 80x24 cwd=L29sZA==", "%2 ").is_none());
+        assert!(apply_polled_row(&link, "%1 @0 80x24 cwd=L29sZA==", "%2 ")
+            .cwd
+            .is_none());
         assert_eq!(link.cwd_polls.lock().unanswered(1), 0);
     }
 
@@ -1433,9 +1488,13 @@ mod retarget_tests {
         visit(1, "L25ldw==");
         link.cwd_polls.lock().sent(1);
 
-        assert!(apply_polled_row(&link, "%1 @0 80x24 cwd=L29sZA==", "%1 ").is_none());
-        assert!(apply_polled_row(&link, "%2 @0 80x24 cwd=L290aGVy", "%1 ").is_none());
-        let update = apply_polled_row(&link, "%1 @0 80x24 cwd=L21vdmVk", "%1 ");
+        assert!(apply_polled_row(&link, "%1 @0 80x24 cwd=L29sZA==", "%1 ")
+            .cwd
+            .is_none());
+        assert!(apply_polled_row(&link, "%2 @0 80x24 cwd=L290aGVy", "%1 ")
+            .cwd
+            .is_none());
+        let update = apply_polled_row(&link, "%1 @0 80x24 cwd=L21vdmVk", "%1 ").cwd;
         assert_eq!(update.map(|u| u.new).as_deref(), Some("/moved"));
     }
 
@@ -1531,12 +1590,6 @@ mod retarget_tests {
             },
         );
 
-        let mut told = false;
-        while let Ok(msg) = messages.rx.try_recv() {
-            told |= matches!(msg, ServerMessage::BadgeChanged { badge: None });
-        }
-        assert!(told, "a message viewer is told the badge is gone");
-
         let runtime = tokio::runtime::Runtime::new().expect("runtime");
         runtime.block_on(async {
             let broadcaster = {
@@ -1548,6 +1601,11 @@ mod retarget_tests {
             session.shutdown("done".into());
             broadcaster.await.expect("broadcaster");
         });
+        let mut told = false;
+        while let Ok(msg) = messages.rx.try_recv() {
+            told |= matches!(msg, ServerMessage::BadgeChanged { badge: None });
+        }
+        assert!(told, "a message viewer is told the badge is gone");
 
         let built_in = Color::Rgb(0xE5, 0xE5, 0xE5);
         let plain = (built_in, Color::Rgb(0x14, 0x19, 0x1E), built_in);
@@ -1609,5 +1667,37 @@ mod retarget_tests {
         full.process(text.as_bytes());
         let full = full.export_screen_restore_sequence();
         assert!(!same_screen(&other.export_screen_restore_sequence(), &full));
+    }
+
+    /// STREAMSTATE-10: a new pane with no known directory leaves none behind.
+    #[test]
+    fn a_retarget_to_a_pane_without_a_directory_clears_it() {
+        let link = buffering_link();
+        let server = Arc::new(StreamingServer::new(
+            Arc::clone(&link.terminal),
+            "127.0.0.1:0".to_string(),
+        ));
+        let session = server.get_session("default").expect("session");
+        *link.session.write() = Some(Arc::downgrade(&session));
+        link.target.lock().cwd = Some(("/old".to_string(), None));
+        session.update_mux_cwd("/old".to_string(), None);
+        apply_workspace_target(
+            &link,
+            "default",
+            &Some(Arc::downgrade(&server)),
+            WorkspaceTarget {
+                session: String::new(),
+                pane: 2,
+                window: "@1".to_string(),
+                cols: 80,
+                rows: 24,
+                status_line: "%2 @1 80x24".to_string(),
+                screen: String::new(),
+                graphics: Vec::new(),
+                generation: None,
+                title: String::new(),
+            },
+        );
+        assert_eq!(*session.mux_cwd.lock(), None);
     }
 }

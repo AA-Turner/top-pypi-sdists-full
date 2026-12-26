@@ -31,7 +31,7 @@ import json
 import os
 import re
 from pathlib import Path
-from urllib.parse import quote
+from urllib.parse import quote, urlsplit
 
 from hyperi_ci.commit_range import last_version_tag
 from hyperi_ci.common import (
@@ -43,11 +43,12 @@ from hyperi_ci.common import (
     success,
     warn,
 )
-from hyperi_ci.config import CIConfig
+from hyperi_ci.config import CIConfig, load_org_config, shipped_default
 from hyperi_ci.curl_config import config_line
 from hyperi_ci.fork_version import check_fork
 from hyperi_ci.gh import gh_api
 from hyperi_ci.labels import expected_labels
+from hyperi_ci.owner import other_owner
 from hyperi_ci.release_candidate import hotfix_reason, wants_candidates
 
 # `#123`, but not a colour literal (`#abc`) or a trailing digit of a word.
@@ -94,6 +95,16 @@ _BYPASS_MISSING = (
 )
 
 
+_REFUSED_OUTSIDE = (
+    "The branch has a ruleset or classic branch protection the release push "
+    "cannot bypass. GitHub never exempts `github-actions`, so create a GitHub "
+    "App with contents, issues and pull requests write. Add it to the rule's "
+    "bypass list, set the `GH_APP_CLIENT_ID` variable and the "
+    "`GH_APP_PRIVATE_KEY` secret, and pass the secret in the caller workflow's "
+    "`secrets:` list. Or drop the rule."
+)
+
+
 def refusal_advice(identity: str | None = None) -> str:
     """Say why GitHub refused a release push to a branch, and what fixes it.
 
@@ -105,6 +116,8 @@ def refusal_advice(identity: str | None = None) -> str:
         The cause and the fix as one paragraph.
 
     """
+    if other_owner():
+        return _REFUSED_OUTSIDE
     if identity is None:
         identity = os.environ.get(IDENTITY_ENV, "")
     if identity == "app":
@@ -184,7 +197,7 @@ def _previous_tag(version: str, *, cwd: str | None = None) -> str | None:
     return candidates[0] if candidates else None
 
 
-def _remote_tag_commit(repo: str, tag: str) -> tuple[str | None, str]:
+def remote_tag_commit(repo: str, tag: str) -> tuple[str | None, str]:
     """Resolve ``tag`` to its commit through the GitHub API.
 
     ``tag-head`` creates its tag there, so the job's clone never holds it. An
@@ -235,7 +248,7 @@ def _release_ref(
         return tag
     repo = repo or os.environ.get("GITHUB_REPOSITORY", "")
     if repo:
-        sha, why = _remote_tag_commit(repo, tag)
+        sha, why = remote_tag_commit(repo, tag)
     else:
         sha, why = None, "GITHUB_REPOSITORY is not set"
     if sha:
@@ -661,10 +674,29 @@ def _prepend_release_notes(repo: str, tag: str, reason: str) -> None:
         warn(f"release-notify: could not add the hotfix reason to {tag}'s notes")
 
 
+def _alert_problem(url: str, variable: str) -> str:
+    """Say why the alert token must not go to ``url``, or return an empty string."""
+    allowed = str(shipped_default("notify.alerts.token_env"))
+    if variable and variable != allowed:
+        return f"notify.alerts.token_env must be {allowed}, not {variable}"
+    owner = os.environ.get("GITHUB_REPOSITORY_OWNER", "")
+    ours = urlsplit(str(shipped_default("notify.alerts.url"))).hostname or ""
+    # A whole match, because curl and urlsplit disagree on where a host ends.
+    plain = rf"https://{re.escape(ours)}(?:/[\w./~-]*)?"
+    in_org = owner == load_org_config().github_org
+    if url and in_org and not re.fullmatch(plain, url, re.ASCII):
+        return f"notify.alerts.url must be a plain address on {ours}"
+    return ""
+
+
 def _post_alert(config: CIConfig, payload: dict[str, str]) -> None:
     """POST ``payload`` to the alert bridge, warning on any refusal."""
     url = str(config.setting("notify.alerts.url") or "")
     variable = str(config.setting("notify.alerts.token_env") or "")
+    # The job holds other tokens, and the repo's config names the address.
+    if problem := _alert_problem(url, variable):
+        warn(f"release-notify: {problem} -- no alert")
+        return
     token = os.environ.get(variable, "") if variable else ""
     if not url or not token:
         warn(
@@ -676,6 +708,8 @@ def _post_alert(config: CIConfig, payload: dict[str, str]) -> None:
         [
             "curl",
             "-sS",
+            # Without it curl sends one address holding {a,b} to several hosts.
+            "--globoff",
             "--proto",
             _CURL_PROTOCOLS,
             "--max-time",

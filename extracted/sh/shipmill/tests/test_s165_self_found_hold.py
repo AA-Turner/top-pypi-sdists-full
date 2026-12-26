@@ -17,9 +17,11 @@ from typing import Any
 
 import pytest
 
-from shipmill import item_facts, item_marks, model, plan_marks, start
-from shipmill.app_gh import marked_args
+from shipmill import item_facts, item_marks, model, plan_marks
+from shipmill.domain.gate import start
+from shipmill.domain.gate.start_record import Hold, Start, parse_start
 from shipmill.domain.items import item_rules, triage_context
+from shipmill.domain.items.clause import Clause, HoldState, Kind
 from shipmill.domain.items.origin import GATE_ENV
 from shipmill.forge import triage_queries
 
@@ -30,6 +32,7 @@ from .test_s158_triage_facts import BOT, REPO, T0, author, issue, round_trip, sa
 from .test_start import blocked_row, held_clauses, walked
 from .test_triage_patch import gh_answer
 from .test_triage_state import forward
+from .text_rules import checked
 
 pytestmark = pytest.mark.usefixtures("tmp_checkout")  # the command reads its checkout's settings (#3489)
 
@@ -47,14 +50,14 @@ def no_read(flag: str, path: str) -> str:
 
 
 def sent_body(args: list[str]) -> str:
-    """The --body marked_args handed gh: the last one"""
+    """The --body gh got: the last one"""
     return [value for name, value in zip(args, args[1:], strict=False) if name == "--body"][-1]
 
 
 def filed(text: str = "Found a fault in the walk.", gate: bool = True) -> str:
     """A body as `shipmill gh issue create` sends it (S-165-2): its `filed` pair, `origin=gate`
     with SHIPMILL_GATE=1 and `origin=steered` without, under any pair text opens with, signed"""
-    return sent_body(marked_args(["issue", "create", "-t", "t", "-b", text], no_read, {GATE_ENV: "1"} if gate else {}))
+    return sent_body(checked(["issue", "create", "-t", "t", "-b", text], environ={GATE_ENV: "1"} if gate else {}))
 
 
 def node(
@@ -105,12 +108,12 @@ def read(
     """The first node's state and note as derive reads it over the facts of every node"""
     known = facts_of(*nodes)
     first = next(iter(known.values()))
-    found = rules(since, reads).issue(first, known, NOW)
+    found = rules(since, reads).triaged(known, NOW)[first.ref]
     return found.state, found.note or ""
 
 
 IMPLEMENT = said(verdicts.verdict("implement", "."))  # the App's triage verdict: NEEDS_PR
-NOTED = sent_body(marked_args(["issue", "comment", "7", "-b", "Noted."], no_read, {}))  # the App's comment
+NOTED = sent_body(checked(["issue", "comment", "7", "-b", "Noted."]))  # the App's comment
 
 
 # -- S-165-3: the hold ---------------------------------------------------------------------------
@@ -127,7 +130,7 @@ def test_s165_3_a_triaged_self_found_issue_reads_blocked_where_it_would_read_nee
 
 
 def test_s165_3_an_issue_with_no_filed_pair_is_held_too() -> None:
-    signed = sent_body(marked_args(["issue", "comment", "7", "-b", "Found it."], no_read, {}))
+    signed = sent_body(checked(["issue", "comment", "7", "-b", "Found it."]))
     assert "shipmill:filed" not in signed
     assert read(node(signed)) == ("BLOCKED", NOTE)
 
@@ -290,7 +293,7 @@ def test_s165_5_the_cache_keeps_the_logins_and_reads_the_same_state(tmp_path: Pa
 def start_of(*nodes: dict[str, Any]) -> dict[str, Any] | None:
     known = facts_of(*nodes)
     first = next(iter(known.values()))
-    return rules().start(first, known, NOW)
+    return rules().start(first, model.Derivation(known, NOW, {}))
 
 
 def test_s165_6_a_self_found_candidate_carries_a_found_hold_and_start_holds_returns_found_last() -> None:
@@ -304,11 +307,11 @@ def test_s165_6_a_self_found_candidate_carries_a_found_hold_and_start_holds_retu
         "vetoed": None,
         "pr": None,
     }
-    ((number, parsed),) = start.parse_start({"7": record})
+    ((number, parsed),) = parse_start({"7": record})
     found = start.holds(start.Candidate(number, parsed), start.Facts("o/r", held=(90,)), NOW)
-    assert start.clauses(found) == (start.Clause.HOLD, start.Clause.FOUND)
+    assert start.clauses(found) == (Clause.HOLD, Clause.FOUND)
     last = found[-1]
-    assert (last.clause, last.holder, last.clears) == (start.Clause.FOUND, "maintainer", "the maintainer's +1 on #7")
+    assert (last.clause, last.holder, last.clears) == (Clause.FOUND, "maintainer", "the maintainer's +1 on #7")
     assert last.reason == NOTE == start.SELF_FOUND
 
 
@@ -318,15 +321,15 @@ def test_s165_6_an_accepted_candidate_carries_no_found_hold() -> None:
 
 
 def test_s165_6_the_walk_hands_no_row_for_it() -> None:
-    record = start.Start("NEEDS_PR", (start.Hold(start.Kind.FOUND, "o/r#7", start.HoldState.OPEN),))
+    record = Start("NEEDS_PR", (Hold(Kind.FOUND, "o/r#7", HoldState.OPEN),))
     found = walked(blocked_row((7, record)))
     assert found.item is None and found.taken is None
-    assert held_clauses(found) == {7: (start.Clause.FOUND,)}
+    assert held_clauses(found) == {7: (Clause.FOUND,)}
     assert not any(key.endswith("#7") for key in found.handed.hands)
 
 
 def test_s165_6_items_show_names_the_clause_and_its_holder() -> None:
-    record = start.Start("NEEDS_PR", (start.Hold(start.Kind.FOUND, "o/r#7", start.HoldState.OPEN),))
+    record = Start("NEEDS_PR", (Hold(Kind.FOUND, "o/r#7", HoldState.OPEN),))
     subject = start.IssueTake(
         model.ItemRef("o/r", 7), True, "BLOCKED", candidate=start.Candidate(7, record), facts=start.Facts("o/r")
     )

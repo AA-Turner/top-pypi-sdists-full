@@ -1,5 +1,3 @@
-from __future__ import annotations
-
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
@@ -8,10 +6,13 @@ multiple output formats (Markdown, HTML, LaTeX, CSV, RST, wikitable, Pandas).
 
 Original author: Peter Corke
 """
+from __future__ import annotations
+
 import builtins
 import os
+from collections.abc import Callable
 from pathlib import Path
-from typing import Any, Callable, Literal, TextIO, TYPE_CHECKING, cast, get_args
+from typing import Any, Literal, Self, TextIO, TYPE_CHECKING, cast, get_args
 
 if TYPE_CHECKING:
     from numpy.typing import NDArray
@@ -38,6 +39,15 @@ _unicode = True
 Align = Literal["<", "^", ">"]
 Style = Literal["bold", "dim", "underlined", "blink", "reverse"]
 Border = Literal["ascii", "thin", "round", "thick", "double"]
+# alignment character -> name, as used by HTML, wikitable and (first letter) LaTeX
+_ALIGN_NAMES: dict[str, str] = {"<": "left", "^": "center", ">": "right"}
+# alignment character -> colons at each end of a markdown separator cell
+_MARKDOWN_COLONS: dict[str, tuple[str, str]] = {
+    "<": (":", ""),
+    "^": (":", ":"),
+    ">": ("", ":"),
+}
+
 ExportFormat = Literal["text", "markdown", "rest", "csv", "html", "latex", "wikitable"]
 _EXPORT_FORMATS = get_args(ExportFormat)
 
@@ -370,6 +380,17 @@ class Column:
         self.width = width
         self.maxwidth = len(name)
 
+    def _cell(self, i: int) -> str:
+        """Formatted text of row ``i``, which must be a data row, not a rule"""
+        s = self.formatted[i]
+        assert s is not None, "rule rows have no cell text"
+        return s
+
+    def _fitwidth(self) -> int:
+        """Column width, valid once :meth:`ANSITable._findwidths` has run"""
+        assert self.width is not None, "column width has not been resolved"
+        return self.width
+
     def _setstyle(self, header: bool) -> str:
         if header:
             color = self.headcolor
@@ -393,8 +414,9 @@ class Column:
         return text
 
     def __repr__(self) -> str:
-        s = "Column[{}({})], fmt={}({}), width={}".format(
-            self.name, self.headalign, self.fmt, self.colalign, self.width
+        s = (
+            f"Column[{self.name}({self.headalign})], "
+            f"fmt={self.fmt}({self.colalign}), width={self.width}"
         )
         return s
 
@@ -440,6 +462,7 @@ class Column:
         if plain:
             fgcolor = None
             bgcolor = None
+            style = None
 
         # normalise text to string
         if text is None:
@@ -450,20 +473,10 @@ class Column:
         gap = (self.width or 0) - len(text)  # amount of padding required
         table = self.table
         colsep_val = table.colsep if table is not None else 0
-        if align == "<":
-            # left justified, spaces after text
-            gap1 = _spaces(colsep_val)
-            gap2 = _spaces(gap + colsep_val)
-        elif align == ">":
-            # right justified, spaces before text
-            gap1 = _spaces(gap + colsep_val)
-            gap2 = _spaces(colsep_val)
-        elif align == "^":
-            # centred, split the gap
-            g1 = gap // 2  # left side gap
-            g2 = gap - g1  # right side gap
-            gap1 = _spaces(g1 + colsep_val)
-            gap2 = _spaces(g2 + colsep_val)
+        # share of the padding that goes to the left of the text
+        left = {"<": 0, "^": gap // 2, ">": gap}[align]
+        gap1 = _spaces(left + colsep_val)
+        gap2 = _spaces(gap - left + colsep_val)
 
         table = self.table
         if table is None:
@@ -770,6 +783,8 @@ class ANSIMatrix:
 
 
 class ANSITable:
+    borderdict: int | None
+
     def __init__(
         self,
         *pos: str | Column,
@@ -945,9 +960,8 @@ class ANSITable:
         """
         if len(values) != len(self.columns):
             raise ValueError(
-                "wrong number of data items added: expected {}, got {}".format(
-                    len(self.columns), len(values)
-                )
+                f"wrong number of data items added: expected {len(self.columns)}, "
+                f"got {len(values)}"
             )
 
         _check_color(fgcolor)
@@ -1031,7 +1045,7 @@ class ANSITable:
         column: str | int,
         key: Callable[[str], Any] | None = None,
         reverse: bool = False,
-    ) -> ANSITable:
+    ) -> Self:
         """
         Sort the table rows by a column, in place
 
@@ -1071,9 +1085,9 @@ class ANSITable:
         data_indices = [i for i in range(self.nrows) if self.columns[0].formatted[i] is not None]
 
         if key is not None:
-            sort_key = lambda i: key(col.formatted[i])  # noqa: E731
+            sort_key = lambda i: key(col._cell(i))  # noqa: E731
         else:
-            sort_key = lambda i: col.formatted[i]  # noqa: E731
+            sort_key = lambda i: col._cell(i)  # noqa: E731
 
         sorted_indices = sorted(data_indices, key=sort_key, reverse=reverse)
 
@@ -1421,7 +1435,7 @@ class ANSITable:
         widths = [c.width for c in self.columns]
         self.colsep = 0
         for c in self.columns:
-            c.width = max(c.width, 3)
+            c.width = max(c._fitwidth(), 3)
 
         try:
             # markdown table setup
@@ -1433,12 +1447,9 @@ class ANSITable:
             s += "|\n"
 
             for c in self.columns:
-                if c.headalign == "<":
-                    bar = ":" + "-" * (c.width - 1)
-                elif c.headalign == "^":
-                    bar = ":" + "-" * (c.width - 2) + ":"
-                else:
-                    bar = "-" * (c.width - 1) + ":"
+                w = c._fitwidth()
+                left, right = _MARKDOWN_COLONS.get(c.headalign, ("", ":"))
+                bar = left + "-" * (w - len(left) - len(right)) + right
                 s += "| " + bar + " "
             s += "|\n"
 
@@ -1456,8 +1467,8 @@ class ANSITable:
                 s += "|\n"
         finally:
             self.colsep = colsep
-            for c, w in zip(self.columns, widths):
-                c.width = w
+            for c, old_width in zip(self.columns, widths):
+                c.width = old_width
 
         return s
 
@@ -1493,7 +1504,7 @@ class ANSITable:
         # column headers
         divider = ""
         for c in self.columns:
-            divider += "=" * c.width + "  "
+            divider += "=" * c._fitwidth() + "  "
 
         s += divider + "\n"
 
@@ -1545,12 +1556,8 @@ class ANSITable:
         s = '{| class="wikitable"'
 
         for i, c in enumerate(self.columns):
-            if c.headalign == "<":
-                s += " col%dleft" % (i + 1)
-            elif c.headalign == "^":
-                s += " col%dcenter" % (i + 1)
-            elif c.headalign == ">":
-                s += " col%dright" % (i + 1)
+            if name := _ALIGN_NAMES.get(c.headalign):
+                s += f" col{i + 1}{name}"
         s += "\n"
 
         # column headers
@@ -1684,12 +1691,10 @@ class ANSITable:
         
         s = f"<table{table_attrs}>\n"
 
-        align = {"<": "left;", "^": "center;", ">": "right;"}
-
         # column headers
         s += "  <tr style='" + trh + "'>\n"
         for c in self.columns:
-            cell_css = "text-align:" + align[c.headalign]
+            cell_css = f"text-align:{_ALIGN_NAMES[c.headalign]};"
             cell_css += _cell_style_css(c.headcolor, c.headbgcolor, c.headstyle)
             s += "    <th style='" + cell_css + th + "'>" + c.name + "</th>\n"
         s += "  </tr>\n"
@@ -1704,7 +1709,7 @@ class ANSITable:
                 continue
             s += "  <tr style='" + trd + "'>\n"
             for c in self.columns:
-                cell_css = "text-align:" + align[c.colalign]
+                cell_css = f"text-align:{_ALIGN_NAMES[c.colalign]};"
                 fgcolor = c.fgcolor[i] or c.colcolor
                 bgcolor = c.bgcolor[i] or c.colbgcolor
                 cellstyle = c.style[i] or c.colstyle
@@ -1714,7 +1719,7 @@ class ANSITable:
                     + cell_css
                     + td
                     + "'>"
-                    + c.formatted[i].replace(
+                    + c._cell(i).replace(
                         "\u2026", "&hellip;"
                     )  # replace unicode ellipsis with HTML entity
                     + "</td>\n"
@@ -1750,12 +1755,8 @@ class ANSITable:
         # LaTeX tabular setup
         s = "\\begin{tabular}{ |"
         for c in self.columns:
-            if c.colalign == "<":
-                s += "l|"
-            elif c.colalign == "^":
-                s += "c|"
-            elif c.colalign == ">":
-                s += "r|"
+            if name := _ALIGN_NAMES.get(c.colalign):
+                s += f"{name[0]}|"
         s += " }\\hline\n"
 
         # column headers
@@ -1767,12 +1768,8 @@ class ANSITable:
                 s += " & "
 
             s += "\\multicolumn{1}{"
-            if c.headalign == "<":
-                s += "|l|"
-            elif c.headalign == "^":
-                s += "|c|"
-            elif c.headalign == ">":
-                s += "|r|"
+            if name := _ALIGN_NAMES.get(c.headalign):
+                s += f"|{name[0]}|"
             s += "}{" + c.name + "}"
 
         s += "\\\\\\hline\\hline\n"
@@ -1788,7 +1785,7 @@ class ANSITable:
                     first = False
                 else:
                     s += " & "
-                s += c.formatted[i]
+                s += c._cell(i)
             s += " \\\\\n"
         s += "\\hline\n"
         s += "\\end{tabular}\n"
@@ -1842,7 +1839,7 @@ class ANSITable:
                     first = False
                 else:
                     s += delimiter
-                s += c.formatted[i]
+                s += c._cell(i)
             s += "\n"
 
         return s

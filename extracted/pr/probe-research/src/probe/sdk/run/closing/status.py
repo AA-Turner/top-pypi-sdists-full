@@ -159,6 +159,9 @@ class StatusMixin:
             from probe.sdk.run.metrics.values import _now
 
             ended_at = (self._data or {}).get("ended_at") or _now()
+        if status in _TERMINAL_STATUSES:
+            self._sent_close = (ended_at, summary, is_end_named)
+        dropped_before = int(getattr(self._client, "dropped_writes", 0) or 0)
         body: dict[str, Any] = {"status": status}
         # 1.10: name this generation, so a superseded attempt's close is refused (known epochs only).
         if self.write_epoch is not None:
@@ -183,6 +186,8 @@ class StatusMixin:
             self._data = data
         if status in _TERMINAL_STATUSES:
             self._closed_status = self._sent_verdict = status
+            dropped = int(getattr(self._client, "dropped_writes", 0) or 0)
+            self._was_verdict_dropped = data is None and dropped > dropped_before
             # This process ended the run (written, or journaled to land): tell
             # the session's daemon. Fire-and-forget, never raises.
             _daemon_channel.run_ended(self.id, status)

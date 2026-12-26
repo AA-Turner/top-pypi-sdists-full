@@ -6,7 +6,7 @@ import asyncio
 import os
 import tempfile
 import unittest
-from unittest.mock import Mock, patch
+from unittest.mock import AsyncMock, Mock, patch
 
 from openevolve.config import DatabaseConfig, EvaluatorConfig, PromptConfig
 from openevolve.database import Program, ProgramDatabase
@@ -89,6 +89,15 @@ class TestDatabaseArtifacts(unittest.TestCase):
         # Check that program has artifacts_json set
         program = self.database.get(self.program.id)
         self.assertIsNotNone(program.artifacts_json)
+
+    def test_store_small_bytes_artifacts(self):
+        """Test that small bytes artifacts round-trip as bytes"""
+        artifacts = {"blob": b"\x00\x01binary"}
+
+        self.database.store_artifacts(self.program.id, artifacts)
+
+        retrieved = self.database.get_artifacts(self.program.id)
+        self.assertEqual(retrieved, artifacts)
 
     def test_store_large_artifacts(self):
         """Test storing large artifacts to disk"""
@@ -210,6 +219,44 @@ def evaluate(program_path):
         second_retrieval = self.evaluator.get_pending_artifacts(program_id)
         self.assertIsNone(second_retrieval)
 
+    def test_successful_retry_drops_failed_attempt_artifacts(self):
+        """A retry that succeeds must not report the failed attempt's traceback"""
+        returns = {
+            "dict": "{'combined_score': 0.75}",
+            "EvaluationResult": (
+                "EvaluationResult(metrics={'combined_score': 0.75}, "
+                "artifacts={'stdout': 'all tests passed'})"
+            ),
+        }
+        expected_artifacts = {"dict": None, "EvaluationResult": {"stdout": "all tests passed"}}
+
+        for kind, returned in returns.items():
+            with self.subTest(returns=kind):
+                with tempfile.NamedTemporaryFile(mode="w", suffix=".py", delete=False) as f:
+                    f.write(
+                        "from openevolve.evaluation_result import EvaluationResult\n"
+                        "calls = 0\n"
+                        "def evaluate(program_path):\n"
+                        "    global calls\n"
+                        "    calls += 1\n"
+                        "    if calls == 1:\n"
+                        "        raise RuntimeError('transient failure')\n"
+                        f"    return {returned}\n"
+                    )
+                self.addCleanup(os.unlink, f.name)
+                evaluator = Evaluator(
+                    EvaluatorConfig(cascade_evaluation=False, max_retries=1), f.name
+                )
+
+                # Skip the 1s back-off between attempts
+                with patch("openevolve.evaluator.asyncio.sleep", new=AsyncMock()):
+                    metrics = asyncio.run(evaluator.evaluate_program("x = 1", "retried"))
+
+                self.assertEqual(metrics, {"combined_score": 0.75})
+                self.assertEqual(
+                    evaluator.get_pending_artifacts("retried"), expected_artifacts[kind]
+                )
+
 
 class TestPromptArtifacts(unittest.TestCase):
     """Test artifact rendering in prompts"""
@@ -260,14 +307,54 @@ class TestPromptArtifacts(unittest.TestCase):
 
     def test_render_artifacts_security_filter(self):
         """Test that security filter redacts potential tokens"""
-        # Create content that looks like a token
-        token_like_content = "x" * 40  # 40 character string that looks like a token
+        # Mixed letters and digits distinguish a token from a long code identifier.
+        token_like_content = "A1b2C3d4Z9x8Y7w6" * 3
         artifacts = {"suspicious_log": token_like_content}
 
         rendered = self.sampler._render_artifacts(artifacts)
 
         # Should be redacted by security filter
         self.assertIn("<REDACTED_TOKEN>", rendered)
+
+    def test_security_filter_preserves_compiler_identifiers(self):
+        text = (
+            "Metal error: kIOGPUCommandBufferCallbackErrorInvalidResource\n"
+            "Java error: UnsupportedOperationExceptionInStageTwo\n"
+            "Commit: 01cb16ad23d40de836f58ecaf9283318bd4d52c6"
+        )
+
+        filtered = self.sampler._apply_security_filter(text)
+
+        self.assertEqual(filtered, text)
+
+    def test_security_filter_preserves_parser_token_diagnostics(self):
+        text = (
+            "SyntaxError: unexpected token: '}' at line 14\n"
+            "Parser: expected token: ';' at line 7\n"
+            "Parser: expected token: IDENTIFIER at line 9"
+        )
+
+        filtered = self.sampler._apply_security_filter(text)
+
+        self.assertEqual(filtered, text)
+
+    def test_security_filter_redacts_secret_assignments(self):
+        text = "\n".join(
+            [
+                "API_TOKEN=example-access-token",
+                "password: example-password",
+                "key=sk-" + "A" * 48,
+            ]
+        )
+
+        filtered = self.sampler._apply_security_filter(text)
+
+        self.assertNotIn("example-access-token", filtered)
+        self.assertNotIn("example-password", filtered)
+        self.assertIn("API_TOKEN=<REDACTED>", filtered)
+        self.assertIn("password=<REDACTED>", filtered)
+        self.assertIn("key=<REDACTED_API_KEY>", filtered)
+        self.assertNotIn("<REDACTED_TOKEN>", filtered)
 
     def test_safe_decode_artifact_string(self):
         """Test safe decoding of string artifacts"""

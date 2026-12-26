@@ -14,7 +14,7 @@ from shipmill.app import LAND_PERMISSIONS
 from shipmill.cli import main
 from shipmill.config import CONFIG_PATH
 from shipmill.errors import ReleaseError
-from shipmill.gitrepo import Git
+from shipmill.host.git import Git
 from shipmill.land import AppPush, cleanup, land, mint_land, prepare
 from shipmill.planner import Decision, Event, Hotfix
 from shipmill.policy import Lane
@@ -232,7 +232,9 @@ def test_s054_4_an_app_key_without_app_id_exits_2_naming_the_key(tmp_path: Path,
     argv = _prepared(repo, decision)
     before = _origin(repo)
     api = MintApi()
-    with pytest.raises(ReleaseError, match=r"--app-key names an App's key, but \[agents\] in .* sets no app_id"):
+    with pytest.raises(
+        ReleaseError, match=r"--app-key names an App's key, but .* sets no \[release\] app_id and no \[agents\] app_id"
+    ):
         main([*argv, "--app-key", str(key_file(tmp_path))], repo.github, api=api, signer=FakeSigner(), environ=ENV)
     assert _origin(repo) == before
     assert api.calls == [] and api.posts == []

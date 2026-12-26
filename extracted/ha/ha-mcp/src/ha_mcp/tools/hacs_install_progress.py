@@ -37,7 +37,7 @@ async def _subscribe(ws_client: Any) -> tuple[int, asyncio.Queue[Any]] | None:
         ] = await ws_client.subscribe_command(
             "marketplace/subscribe",
             signal=_SIGNAL,
-            wait_timeout=_SUBSCRIBE_TIMEOUT,
+            _wait_timeout=_SUBSCRIBE_TIMEOUT,
         )
     except Exception as err:  # noqa: BLE001
         logger.warning("No install progress, the subscription failed: %r", err)
@@ -102,8 +102,11 @@ async def install_progress(
     finally:
         try:
             # Core sends an install's last progress before its answer, so
-            # what is queued now is all of it; releasing drops the queue.
-            queue.put_nowait(_END)
+            # what is queued now is all of it; releasing drops the queue. A
+            # closed socket has shut it down already, and the install's own
+            # error is what the caller is told.
+            with contextlib.suppress(asyncio.QueueShutDown):
+                queue.put_nowait(_END)
             await asyncio.wait({forwarder}, timeout=_DRAIN_TIMEOUT)
             forwarder.cancel()
             [ended] = await asyncio.gather(forwarder, return_exceptions=True)

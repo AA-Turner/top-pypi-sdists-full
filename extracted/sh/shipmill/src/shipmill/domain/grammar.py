@@ -2,7 +2,7 @@
 whole: an item's reference, an owner/name, a goal's and a non-goal's id, a login, a commit's SHA,
 GitHub's time stamp, a marker key's whole number, time and date, a config upgrade's id, and the
 label registry's color, config section and key, spec number and placeholder, the texts the gate's
-records key by, the eval suite's source, commit and case-file lines, and a goal plan's lines. The few other `domain`
+records key by, and a goal plan's lines. The few other `domain`
 modules that import `re` each read one kind of text (`tests/test_v2_imports.py`, RE_ALLOWED);
 `model.py` imports each of the older ones back, but the label registry's, which `domain.items.label_registry` reads.
 """
@@ -14,6 +14,7 @@ from dataclasses import dataclass
 from shipmill.domain.errors import ShipmillError
 
 type Pattern = re.Pattern[str]
+type Match = re.Match[str]
 
 # A number of a person's text, 18 digits at most, so it reads as an int (Python refuses one past
 # 4,300 digits) and fits SQLite's 64-bit INTEGER; a longer one is off the grammar
@@ -38,6 +39,7 @@ def is_plain_repo(repo: str) -> bool:
 
 
 HOME_REF = re.compile(rf"#(?P<number>{NUMBER})")
+HOME_REFS = re.compile(rf"(?:#{NUMBER}(?: #{NUMBER})*)?")  # a row that lists `#N` alone, or nothing
 # S-161-27: a goal of a repo's direction as an item, `owner/name G-n`, or with a home `G-n`
 GOAL_REF = re.compile(rf"(?P<repo>[\w.-]+/[\w.-]+) (?P<goal>G-{NUMBER})")
 HOME_GOAL = re.compile(rf"G-{NUMBER}")
@@ -59,7 +61,7 @@ CODE_SPAN = re.compile(r"(?<!`)(`+)(?!`).+?(?<!`)\1(?!`)", re.DOTALL)
 HTML_COMMENT = re.compile(r"<!--.*?-->", re.DOTALL)
 
 # The legacy relay's first line (needs-decision.md before spec 160), the login bare or in a code
-# span (D-61), its groups named `bare` and `span`: app_gh's write guard refuses a comment opening
+# span (D-61), its groups named `bare` and `span`: `ops.text_write`'s guard refuses a comment opening
 # with it, never a reader
 DECISION_BY_NAMED = re.compile(
     r"Decision by (?:@(?P<bare>" + MENTIONED + r")(?=$|\s|[,;:)]|[.!?](?:\s|$))"
@@ -94,6 +96,12 @@ LABEL_PLACEHOLDER = re.compile(r"\{[^}]*\}")
 SUBJECT_KEY = re.compile(r"[A-Z][A-Z_]*(?: [A-Z][A-Z_]*)? #\d+")
 WAITED_REPO = r"[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?/[A-Za-z0-9._-]+"
 WAITED = re.compile(rf"({WAITED_REPO})#([1-9]\d*)")
+WAITED_NAME = re.compile(WAITED_REPO)
+# #914: a pull request's author as GraphQL prints it, an Enterprise Managed User's login with its
+# _shortcode too (octocat_acme); never a "/", so only a Bot's reads as app/<slug>
+AUTHOR = re.compile(r"[A-Za-z0-9](?:[A-Za-z0-9_-]*[A-Za-z0-9])?")
+# The line a tier 6 read prints for an issue its reconciliation found patched wrong (S-103-21)
+PATCH_DRIFT = re.compile(r"^tier 6 patch drift: #(\d+) ")
 FULL_OID = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")
 REFUSAL_KEY = re.compile(r"(\[[^\]\s]+\]) (\S+)")
 # A GitHub budget's bucket (spec 114, `domain.gate.bucket`), and the reads of the gate's journals (specs 113
@@ -113,8 +121,9 @@ TRIAGE_STATE = re.compile(r"[A-Z][A-Z_]*")
 # a held project's head
 SPEC_FILE = re.compile(r"(?<![\w.-])docs/specs/\d{3,}-[a-z0-9]+(?:-[a-z0-9]+)*\.md(?![\w-]|\.\w)")
 # A line typed in a pull request's body that counts for nothing since spec 160: `Spec for #N`, whose pair
-# `spec open` writes, and `Part of #N`, whose pair `pr open --part-of` writes
-TYPED_SPEC_FOR = re.compile(r"^\s*(?:[-*]\s+)?Spec for\s+(?:[\w.-]+/[\w.-]+)?#[0-9]+\b")
+# `spec open` writes, its repo and number read by `spec adopt`, and `Part of #N`, whose pair `pr open --part-of`
+# writes
+TYPED_SPEC_FOR = re.compile(r"^\s*(?:[-*]\s+)?Spec for\s+([\w.-]+/[\w.-]+)?#([0-9]+)\b")
 TYPED_PART_OF = re.compile(r"^\s*(?:[-*]\s+)?Part of:?\s+(?:[\w.-]+/[\w.-]+)?#[0-9]+\b", re.IGNORECASE)
 SPEC_TITLE = re.compile(r"^# S-\d{3,}: \S")
 SPEC_STATUS = re.compile(r"^status: (\S+)$")
@@ -127,12 +136,30 @@ HELD_HEAD = re.compile(r"\Aproject #(\d+) held\Z")
 HOLD_ITEM = re.compile(r"(?P<repo>[\w.-]+/[\w.-]+)#(?P<number>[1-9]\d*)")
 HOLD_PULL = re.compile(r"#(?P<number>[1-9]\d*)")
 START_NUMBER = re.compile(r"[1-9]\d*")
+# The start predicate (`domain.gate.start`): a head branch a `Stack on:` line may name, a ref-safe token with
+# no `..`, `//`, `@{`, leading `-` or `/`; a state note that lists the item's linked pull requests and nothing
+# else (`#P:open #Q:merged(part)`, #3119), and its first open one
+STACK_BRANCH = re.compile(r"(?!-)(?!/)(?!.*\.\.)(?!.*//)[A-Za-z0-9._/-]+")
+PULL_LIST = re.compile(r"#[1-9]\d*:[a-z_]+(?:\(part\))?(?: #[1-9]\d*:[a-z_]+(?:\(part\))?)*")
+OPEN_LISTED = re.compile(r"#(?P<number>[1-9]\d*):open\b")
+# A state note's waits (`domain.gate.triage_line.note_waits`): an open or draft pull request of an issue in
+# progress, and an item a blocked one waits on with its state
+NOTE_PULL = re.compile(r"(?<![\w/])#(\d+):(?:open|draft)\b")
+NOTE_WAIT = re.compile(r"(?P<ref>[\w.-]+/[\w.-]+#\d+):(?P<state>\w+)")
 # The merge gate's checks (`domain.gate.check_entries`): the run and the job an Actions URL names, `page` the
 # run's own URL, and the check run another app's URL names, as a `repairs=` URL names a base's failed run
 WORKFLOW_RUN_URL = re.compile(
     r"(?P<page>https://[^/]+/[^/]+/[^/]+/actions/runs/(?P<run>[0-9]+))(?:/job/(?P<job>[0-9]+)|/attempts/[0-9]+)?/?"
 )
 CHECK_RUN_URL = re.compile(r"https://[^/]+/[^/]+/[^/]+/runs/([0-9]+)/?")
+# github-pr-triage's local branches for pull request #N, which have no upstream (#1207, `domain.gate.worktrees`);
+# at most 9 digits, as GitHub refuses the whole read for a number GraphQL's Int can't hold. Since #2875 a branch
+# carries the first 8 characters of its session's id, `land-<N>-<session8>`, so no two sessions fetch into one;
+# the old names still read, for worktrees left before it
+_PULL = "[1-9][0-9]{0,8}"
+PULL_BRANCH = re.compile(
+    rf"review-(?P<review>{_PULL})(?:-.+)?|push-(?P<push>{_PULL})|land-(?P<land>{_PULL})(?:-[0-9a-f]{{8}})?"
+)
 # The watch's tiers 1 to 3 (spec 169, `domain.gate.watch_tiers`): the run a workflow run's URL names, a version
 # tag (never a moving major one such as v0), a release's work branch, land.WORK_PREFIX and a version tag, a
 # commit as base_red.py prints it, and a pull request or an issue as a row lists it
@@ -154,7 +181,7 @@ POSTMORTEM_NAMES = re.compile(
 )
 # The gate's log on this host: a decision's line (QUIET, LAUNCH, SESSION_DEAD, ..., or an error; PYPI_WAIT
 # too, from a release before D-164) and the UTC time it starts with since spec 113; the fixes the gate
-# writes for a refused token or key file (claude_token.rejected_fix and key_rejected_fix, specs 035 and
+# writes for a refused token or key file (gate.credential's fixes, specs 035 and
 # 100) and for a session's own log, and a log's path
 GATE_DECISION = re.compile(r"^(?:[A-Z][A-Z_]*|error): ")
 GATE_STAMP = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\+00:00 ")
@@ -164,6 +191,15 @@ TOKEN_REJECTED = re.compile(
 KEY_REJECTED = re.compile(
     r"the key in (?P<path>.+) was not accepted; create a Console API key and save it to (?P=path)"
 )
+# Every CLAUDE_AUTH fix a token file brings, TOKEN_REJECTED's among them
+TOKEN_FIX = re.compile(
+    rf"(?:{TOKEN_REJECTED.pattern}|run claude setup-token and save the token to .+|chmod 600 .+"
+    r"|chown \d+ .+, or save a new token there with claude setup-token|create .+, or drop --claude-token)"
+)
+# A credential as its pause's file is named (spec 089): the login, or 16 hex digits of its file's SHA-256
+CREDENTIAL_NAME = re.compile(r"login|[0-9a-f]{16}")
+# A usage window's line of `claude -p "/usage"` (spec 089)
+USAGE_WINDOW = re.compile(r"^\s*Current ([^:\n]+): (\d+(?:\.\d+)?)% used\b", re.MULTILINE)
 SESSION_LOG_FIX = re.compile(r"tail -n 20 \S+\.log|claude logs [\w-]+")
 LOG_PATH = re.compile(r"\S+\.log")
 # launchd's: `launchctl print`'s state and last exit code of a job, the characters a gate job's label
@@ -186,6 +222,77 @@ NAMED_REF = re.compile(r"(?<![\w.-])[\w.-]+/[\w.-]+#[1-9]\d*\b")
 # The alias of a subject in the watch's GraphQL read of the handed subjects (#2085)
 SUBJECT_ALIAS = re.compile(r"h\d+")
 
+# A headless session's log (specs 048, 089, 095, 100 and 138; `domain.gate.session_log`, `session_command` and
+# `session_end`): the commands its Bash calls run, and what Claude Code, its API, git and gh print
+# S-095-9: what a Bash command runs, read without a shell: a heredoc's body, and quoted text,
+# are no command (`git commit -m "fix; gh ..."`); each part between ; & | ( ` { and new lines
+# is one, and a part runs gh or shipmill gh when, after VAR=value assignments, `env` with its
+# options and assignments, and `timeout` with its options and duration, it starts with gh by its
+# name or path, shipmill gh, or uvx [its options, --from with its package] shipmill[==pin] gh
+HEREDOC = re.compile(r"(?<!<)<<-?(?!<)\s*(['\"]?)([A-Za-z_][\w.-]*)\1")
+QUOTED = re.compile(r""""(?:[^"\\]|\\.)*"|'[^']*'""", re.DOTALL)
+COMMAND_PARTS = re.compile(r"&&|\|\||[;&|\n(`{]")
+ASSIGNED = r"[A-Za-z_]\w*=\S*\s+"
+GITHUB_CALL = re.compile(
+    rf"\s*(?:(?:then|do|else|!)\s+)?(?:{ASSIGNED})*"
+    rf"(?:env(?:\s+-\S+)*\s+(?:{ASSIGNED})*|timeout(?:\s+(?:-[sk]\s+\S+|-\S+))*\s+\d\S*\s+(?:{ASSIGNED})*)*"
+    r"(?:(?:\S*/)?uvx\s+(?:--from\s+\S+\s+|-\S+\s+)*)?(?:(?:\S*/)?shipmill(?:[=@]\S*)?\s+)?(?:\S*/)?gh(?:\s|$)"
+)
+# Spec 138 (S-138-3): a part that runs shipmill gh, plain or through uvx, as GITHUB_CALL reads one
+SHIPMILL_GH = re.compile(
+    rf"\s*(?:(?:then|do|else|!)\s+)?(?:{ASSIGNED})*"
+    rf"(?:env(?:\s+-\S+)*\s+(?:{ASSIGNED})*|timeout(?:\s+(?:-[sk]\s+\S+|-\S+))*\s+\d\S*\s+(?:{ASSIGNED})*)*"
+    r"(?:(?:\S*/)?uvx\s+(?:--from\s+\S+\s+|-\S+\s+)*)?(?:\S*/)?shipmill(?:[=@]\S*)?\s+gh(?:\s|$)"
+)
+HELD_QUOTE = re.compile(r"\x00(\d+)\x00")  # a quoted word set aside while a command is split
+ITEM_URL = re.compile(r"https?://github\.com/([^/\s]+/[^/\s]+)/(?:issues|pull)/([1-9]\d*)", re.IGNORECASE)
+REPO_NAMED = re.compile(r"(?:https?://)?(?:github\.com/)?([^/\s]+/[^/\s]+?)(?:\.git)?/?")
+NETWORK = re.compile(
+    r"Could not resolve host|Temporary failure in name resolution|Connection refused|Connection reset by peer"
+    r"|Network is unreachable|error connecting to|connection timed out|TLS handshake timeout",
+    re.IGNORECASE,
+)
+# #2493 (D-183): a part that runs git, gh, or shipmill (plain or through uvx), read as GITHUB_CALL
+# reads one: the calls whose network failure is the host's, never a project's own command's output;
+# a git part counts only when its subcommand talks to a remote (git_remote)
+NETWORK_CALL = re.compile(
+    rf"\s*(?:(?:then|do|else|!)\s+)?(?:{ASSIGNED})*"
+    rf"(?:env(?:\s+-\S+)*\s+(?:{ASSIGNED})*|timeout(?:\s+(?:-[sk]\s+\S+|-\S+))*\s+\d\S*\s+(?:{ASSIGNED})*)*"
+    r"(?:(?:\S*/)?uvx\s+(?:--from\s+\S+\s+|-\S+\s+)*)?(?:\S*/)?(?P<program>git|gh|shipmill(?:[=@]\S*)?)(?:\s|$)"
+)
+# #2668: git's own remote failure, a line git or ssh prints itself (fatal:, error:, ssh:) that names
+# a network failure; a hook's output inside a push or pull prints its lines otherwise, so a refused
+# connection in its test run is the project's; the prefix is git's and ssh's own lowercase, so a
+# hook's ERROR:root: log line isn't one
+GIT_NETWORK = re.compile(
+    rf"^(?-i:fatal|error|ssh):.*(?:{NETWORK.pattern}|Failed to connect to|Couldn't connect to server)",
+    re.IGNORECASE | re.MULTILINE,
+)
+PART_RESIDUE = re.compile(r"[\s\d<>&)}]*")  # what a redirection like 2>&1, or a closing ) or }, leaves of a part
+# what Claude Code prints when it can't authenticate; a session whose log holds one ended dead (#500)
+AUTH_FAILURE = re.compile(
+    r"Failed to authenticate|OAuth (?:session|token) (?:has )?expired|Invalid API key|authentication_error"
+    r"|Please run /login",
+    re.IGNORECASE,
+)
+# spec 100 (S-100-13): what the API answers a Console API key whose credit ran out; a session
+# whose log holds it ended limit, as on a usage limit
+CREDIT_EXHAUSTED = re.compile(r"credit balance is too low", re.IGNORECASE)
+# #2493: what Claude's API answers an account it refuses, such as an organization that disabled
+# Claude Code's access, on stderr or in a failed result; the session ended auth and pauses the host
+CLAUDE_REFUSED = re.compile(r"API Error: 403\b|organization has disabled Claude", re.IGNORECASE)
+# Spec 095 (S-095-1): what a failed tool result reads when an outside cause stopped the session
+GITHUB_LIMITED = re.compile(
+    # spec 114 (S-114-5): the budget's refusal, github_budget.Refusal.line, is GitHub's limit too
+    r"API rate limit (?:already )?exceeded|secondary rate limit|budget of \S+ is at its \w+ reserve",
+    re.IGNORECASE,
+)
+DISK_FULL = re.compile(r"No space left on device")
+# A tool call Claude Code refused, as its result reads, and a character no printed line holds
+CONTROL = re.compile(r"[\x00-\x1f\x7f]")
+UNSHOWN = re.compile(r"[\x00-\x1f\x7f-\x9f]")  # C0, DEL and C1: a comment's escape sequence never reaches the terminal
+DENIED = re.compile(r"Permission for this tool use was denied|Permission to use \S+ has been denied")
+
 # What the watch reads of an intake row's note (D-114, spec 106): the plan's items with
 # another parent, the plan that replaced one, and the issue a note names
 ANOTHER_PARENT = re.compile(r"(?:^|; )another parent: (#[1-9]\d*(?:, #[1-9]\d*)*)(?:; |$)")
@@ -204,16 +311,6 @@ PROJECT_TABLE = re.compile(r"^\[project\]\s*$(.*?)(?=^\[|\Z)", re.MULTILINE | re
 PROJECT_NAME = re.compile(r'^name\s*=\s*"([^"]+)"', re.MULTILINE)
 # owner/name, as github-ship-watch's fleet.py checks it: a name isn't only dots (R-7)
 OWNER_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9-]*/(?!\.+$)[A-Za-z0-9._-]+$")
-# The eval suite's (spec 025, `domain.eval_suite`): a case's source issue, `owner/repo#N`, and its
-# commit, 7 to 40 digits, as cases.toml writes them; and the lines of the block YAML subset its case
-# files use: a `key: value` line, a block scalar's indicator, a comment after a plain scalar, and a
-# limit's whole number from 1
-EVAL_SOURCE = re.compile(r"[A-Za-z0-9][A-Za-z0-9-]*/[A-Za-z0-9._-]+#[1-9][0-9]*")
-EVAL_COMMIT = re.compile(r"[0-9a-f]{7,40}")
-YAML_KEY = re.compile(r"([A-Za-z_][A-Za-z0-9_-]*):(?:[ \t]+(.*))?")
-YAML_BLOCK_SCALAR = re.compile(r"[|>][-+]?")
-YAML_COMMENT = re.compile(r"\s#")
-YAML_LIMIT = re.compile(r"[1-9][0-9]*")
 # The weekly measures' texts (specs 078, 109 and 119): a stable release's tag, `shipmill operate`'s
 # comment on a restored incident, the marks of a pull request Claude Code made (its body's footer, a
 # commit's trailers), a co-author's email, one git trailer, and the blank lines between paragraphs
@@ -396,6 +493,16 @@ def names_number(branch: str, number: int) -> bool:
     return re.search(rf"(?:^|[#/_.\-]){number}(?:$|[/_.\-])", branch) is not None
 
 
+def zoned(value: object, what: str) -> dt.datetime:
+    """A timestamp of GitHub's or of a state file, which names its time zone; ValueError for anything else"""
+    if not isinstance(value, str):
+        raise ValueError(f"{what} must be a timestamp string")
+    found = dt.datetime.fromisoformat(value)
+    if found.tzinfo is None:
+        raise ValueError(f"{what} has no time zone")
+    return found
+
+
 def moment(value: object, what: str) -> None:
     """Refuse a value that is no time in UTC, naming what it is"""
     if not isinstance(value, dt.datetime) or value.utcoffset() != dt.timedelta(0):
@@ -457,3 +564,48 @@ RUN_URL = re.compile(
     r"(?:/attempts/(?P<attempt>\d+)|/job/\d+)?/?(?![\w/])"
 )
 SPEC_NAME = re.compile(r"[0-9]{3,}-[a-z0-9]+(?:-[a-z0-9]+)*\.md")
+
+# the merge gate's (spec 171, slice 8): the base branches a hotfix lands in, `hotfix/<name>` and, with
+# [lanes.hotfix], `release/X.Y`; the release a plugin.json names; a workflow's pull-request event named
+# anywhere in it; and a requirement and a version as `uvx --from` reads one (F-7, #3076)
+HOTFIX_BASE = re.compile(r"hotfix/.+")
+RELEASE_BASE = re.compile(r"release/[0-9]+\.[0-9]+")
+PLUGIN_VERSION = re.compile(r"(\d+)\.(\d+)\.(\d+)")
+PULL_REQUEST_EVENT = re.compile(r"\b(?:pull_request(?:_target)?|merge_group)\b")
+TOOL_REQUIREMENT = re.compile(
+    r"(?P<name>[A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?)\s*(?P<extras>\[[^\]]*\])?\s*(?P<spec>(?:[=<>!~]|@).*)?"
+)
+TOOL_VERSION = re.compile(r"[0-9]+(?:\.[0-9]+)*(?:(?:a|b|rc)[0-9]+)?(?:\.post[0-9]+)?(?:\.dev[0-9]+)?")
+DEV_VERSION = re.compile(r"\.dev\d*|\+")  # a version's dev or local segment (PEP 440)
+TOOL_SEPARATORS = re.compile(r"[-_.]+")  # one `-` in a normalised package name (PEP 503)
+NAMED_COMMIT = re.compile(r"(?<![\w])[0-9a-f]{7,40}(?![\w])")  # a commit an incident's text names
+# spec 087: the block Claude Code's sandbox leaves in a refused command's output, and one line of it
+SANDBOX_BLOCK = re.compile(r"<sandbox_violations>[ \t]*\r?\n((?:[ \t]*deny [^\n]*(?:\n|$))+)")
+SANDBOX_DENY = re.compile(r"[ \t]*deny (?P<operation>[\w*-]+) (?P<target>\S+)(?: \([^)]*\))?[ \t]*\r?")
+ATTACH_HINT = re.compile(r"claude attach (\S+)")  # the hint `claude --bg` prints, with its session's id
+# #2877: a command's leading skill, `/plugin:skill` or `/skill`, followed by a space or its end
+SKILL_TOKEN = re.compile(r"/(?:[\w.-]+:)?([\w.-]+)(?=\s|$)")
+
+
+def whole_tag(tag: str) -> re.Pattern[str]:
+    """tag as a whole word of an incident's text: v1.2 isn't named by v1.2.3 or by a path (#1481)"""
+    return re.compile(rf"(?<![\w.\-/]){re.escape(tag)}(?![\w\-/]|\.\w)")
+
+
+# What the gate's listing and a tick's items read (spec 173, slice 15): a report row's `#N` or `#N (...)`
+# part, a `#N` of this repo in a row and never one of owner/repo#N, a team as a WITH_PERSON line names it,
+# the triage read's notes on a started project (S-106-29), and the watch's PLAN_STATE and OPPORTUNITY_STATE parts
+ROW_PART = re.compile(r"#(\d+)(?: \(([^)]*)\))?")
+OWN_NUMBER = re.compile(r"(?<![\w/#])#(\d+)\b")
+TEAM = re.compile(rf"@{_LOGIN}/[A-Za-z0-9][A-Za-z0-9_-]{{0,99}}")
+PROJECT_WORK = re.compile(r"project #(?P<head>[1-9]\d*): check waits on its work\b")
+PROJECT_DUE = re.compile(r"project #[1-9]\d*: check #(?P<check>[1-9]\d*) due\b")
+PLAN_PART = re.compile(
+    r"#(?P<number>[1-9]\d*) (?:(?P<state>PLAN_OPEN|PLAN_OVERDUE) answer_by=(?P<date>\d{4}-\d{2}-\d{2})"
+    r"(?P<edited> edited)?"  # #2100: its body edited after its accept, which reads unread
+    r"|PLAN_REPLACED replaced_by=#(?P<by>[1-9]\d*)|PLAN_ANSWERED answer=(?P<answer>edit))"
+)
+OPPORTUNITY_PART = re.compile(
+    r"#(?P<number>[1-9]\d*) (?:ACCEPTED_INTO goal=(?P<goal>G-[1-9]\d*)"
+    r"|GOAL_PROPOSED proposal=#(?P<proposal>[1-9]\d*)|(?P<state>GOAL_PROPOSAL_DUE|NEEDS_GOAL))"
+)

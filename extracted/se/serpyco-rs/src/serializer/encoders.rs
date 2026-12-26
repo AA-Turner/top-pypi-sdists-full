@@ -8,7 +8,6 @@ use std::sync::atomic::{AtomicU32, Ordering as AtomicOrdering};
 use std::sync::{Arc, OnceLock};
 
 use dyn_clone::{clone_trait_object, DynClone};
-use nohash_hasher::IntMap;
 use num_bigint::BigInt;
 use pyo3::exceptions::{PyAttributeError, PyRuntimeError};
 use pyo3::types::{
@@ -20,13 +19,14 @@ use pyo3::{prelude::*, IntoPyObjectExt};
 use uuid::Uuid;
 
 use super::child::{with_child, Child};
+use crate::error_path::ErrorPath;
 use crate::errors::{ToPyErr, ValidationError};
 use crate::format::bridge::{
     invalid_number_err, parse_any, parse_map_key_any, write_any, write_non_str_map_key,
     write_py_float, write_py_int, wrong_enum_at_cursor, wrong_type_at_cursor, wrong_type_err,
     wrong_type_shared_err,
 };
-use crate::format::{EncodedKey, Kind, Len, ParsedInt, ParsedNumber, Parser, Writer};
+use crate::format::{Encoded, Kind, Len, ParsedInt, ParsedNumber, Parser, Writer, FORMAT_JSON};
 use crate::python::slots::{
     read_slot, resolve as slots_resolve, store_slot, version_of as type_version,
 };
@@ -35,8 +35,10 @@ use crate::python::{
     dump_date, dump_datetime, dump_time, generic_set_attr, parse_date, parse_datetime, parse_time,
     py_dict_set_item, py_list_get_item, py_list_set_item, py_tuple_set_item, set_attr_unchecked,
 };
-use crate::python::{get_load_member, DecimalTypeInfo, FloatTypeInfo, IntegerTypeInfo, StrLoadMap};
-use crate::serde_error::{Message, SchemaError, SerdeError, SerdeResult};
+use crate::python::{
+    DecimalTypeInfo, DumpMap, DumpMember, FloatTypeInfo, IntegerTypeInfo, LoadMap, StrLoadMap,
+};
+use crate::serde_error::{AtPath, Message, SchemaError, SerdeError, SerdeResult};
 use crate::validator::validators::{
     check_bounds, check_int_bounds, check_sequence_size, invalid_enum_item, invalid_type,
     invalid_type_dump, invalid_type_dump_err, invalid_type_dump_err_with_cause, invalid_type_err,
@@ -852,13 +854,13 @@ impl Encoder for BytesEncoder {
 #[inline(always)]
 fn dump_field_unless_null(
     writer: &mut Writer,
-    key: &EncodedKey,
+    key: &Encoded,
     encoder: &Child,
     value: &Bound<'_, PyAny>,
     ctx: &Context,
 ) -> SerdeResult<()> {
     let cp = writer.checkpoint();
-    writer.map_key_encoded(key);
+    writer.write_encoded(key);
     let value_start = writer.position();
     encoder.dump_format(value, writer, ctx)?;
     if writer.tail_is_null(value_start) {
@@ -867,6 +869,22 @@ fn dump_field_unless_null(
         writer.item_end();
     }
     Ok(())
+}
+
+#[inline(always)]
+fn write_member(
+    member: &DumpMember,
+    py: Python<'_>,
+    writer: &mut Writer,
+    ctx: &Context,
+) -> SerdeResult<()> {
+    match &member.encoded {
+        Some(encoded) => {
+            writer.write_encoded(encoded);
+            Ok(())
+        }
+        None => write_scalar_item(member.value.bind(py), writer, ctx),
+    }
 }
 
 /// Stream an enum/literal value directly by its concrete Python type; anything
@@ -977,6 +995,37 @@ fn ambiguous_json_key_err() -> SerdeError {
     .into()
 }
 
+impl DictionaryEncoder {
+    #[inline(always)]
+    fn dump_format_entry(
+        &self,
+        k: &Bound<'_, PyAny>,
+        v: &Bound<'_, PyAny>,
+        writer: &mut Writer,
+        ctx: &Context,
+    ) -> SerdeResult<()> {
+        let key = self.key_encoder.dump(k, ctx)?;
+        if self.omit_none {
+            // Key is always dumped (validated) even when the None value is
+            // omitted; write key+value, then roll back if it encoded null.
+            let cp = writer.checkpoint();
+            write_typed_map_key(&key, writer)?;
+            let value_start = writer.position();
+            self.value_encoder.dump_format(v, writer, ctx)?;
+            if writer.tail_is_null(value_start) {
+                writer.rollback(cp);
+            } else {
+                writer.item_end();
+            }
+        } else {
+            write_typed_map_key(&key, writer)?;
+            self.value_encoder.dump_format(v, writer, ctx)?;
+            writer.item_end();
+        }
+        Ok(())
+    }
+}
+
 impl Encoder for DictionaryEncoder {
     #[inline]
     fn dump<'a>(&self, value: &Bound<'a, PyAny>, ctx: &Context) -> SerdeResult<Bound<'a, PyAny>> {
@@ -984,8 +1033,8 @@ impl Encoder for DictionaryEncoder {
         if let Ok(dict) = value.cast::<PyDict>() {
             let result_dict = create_py_dict_known_size(dict.py(), dict.len())?;
             for (k, v) in dict.iter() {
-                let key = self.key_encoder.dump(&k, ctx)?;
-                let value = self.value_encoder.dump(&v, ctx)?;
+                let key = self.key_encoder.dump(&k, ctx).at_key(&k)?;
+                let value = self.value_encoder.dump(&v, ctx).at_key(&k)?;
                 if !self.omit_none || !value.is_none() {
                     py_dict_set_item(&result_dict, key.as_ptr(), value)?;
                 }
@@ -1003,14 +1052,8 @@ impl Encoder for DictionaryEncoder {
             let result_dict = create_py_dict_known_size(val.py(), val.len())?;
             for (k, v) in val.iter() {
                 // Both errors sit under the input key, not the validated one.
-                let key = self.key_encoder.load(&k, ctx).map_err(|mut e| {
-                    e.push_key(&k);
-                    e
-                })?;
-                let value = self.value_encoder.load(&v, ctx).map_err(|mut e| {
-                    e.push_key(&k);
-                    e
-                })?;
+                let key = self.key_encoder.load(&k, ctx).at_key(&k)?;
+                let value = self.value_encoder.load(&v, ctx).at_key(&k)?;
                 py_dict_set_item(&result_dict, key.as_ptr(), value)?;
             }
             Ok(result_dict.into_any())
@@ -1044,25 +1087,7 @@ impl Encoder for DictionaryEncoder {
                 Len::Exact(entries.len())
             });
             for (k, v) in entries {
-                if self.omit_none {
-                    // Key is always dumped (validated) even when the None value is
-                    // omitted; write key+value, then roll back if it encoded null.
-                    let key = self.key_encoder.dump(&k, ctx)?;
-                    let cp = writer.checkpoint();
-                    write_typed_map_key(&key, writer)?;
-                    let value_start = writer.position();
-                    self.value_encoder.dump_format(&v, writer, ctx)?;
-                    if writer.tail_is_null(value_start) {
-                        writer.rollback(cp);
-                    } else {
-                        writer.item_end();
-                    }
-                } else {
-                    let key = self.key_encoder.dump(&k, ctx)?;
-                    write_typed_map_key(&key, writer)?;
-                    self.value_encoder.dump_format(&v, writer, ctx)?;
-                    writer.item_end();
-                }
+                self.dump_format_entry(&k, &v, writer, ctx).at_key(&k)?;
             }
             writer.end_map();
             Ok(())
@@ -1138,19 +1163,10 @@ fn dict_load_format_entries<'py, E: Encoder + ?Sized>(
         let key_ptr = if plain {
             key_any.as_ptr()
         } else {
-            validated_key =
-                load_map_key(key_encoder, key_form, k, key_any, ctx).map_err(|mut e| {
-                    e.push_key(key_any);
-                    e
-                })?;
+            validated_key = load_map_key(key_encoder, key_form, k, key_any, ctx).at_key(key_any)?;
             validated_key.as_ptr()
         };
-        let py_value = value_encoder
-            .load_format(py, parser, ctx)
-            .map_err(|mut e| {
-                e.push_key(key_any);
-                e
-            })?;
+        let py_value = value_encoder.load_format(py, parser, ctx).at_key(key_any)?;
         py_dict_set_item(&result_dict, key_ptr, py_value)?;
         key_opt = parser.next_key()?;
     }
@@ -1170,16 +1186,10 @@ fn dict_load_format_value_keys<'py, E: Encoder + ?Sized>(
     let result_dict = create_py_dict_known_size(py, len)?;
     while has_entry {
         let raw_key = parse_map_key_any(py, parser, ctx)?;
-        let key = key_encoder.load(&raw_key, ctx).map_err(|mut e| {
-            e.push_key(&raw_key);
-            e
-        })?;
+        let key = key_encoder.load(&raw_key, ctx).at_key(&raw_key)?;
         let value = value_encoder
             .load_format(py, parser, ctx)
-            .map_err(|mut e| {
-                e.push_key(&raw_key);
-                e
-            })?;
+            .at_key(&raw_key)?;
         py_dict_set_item(&result_dict, key.as_ptr(), value)?;
         has_entry = parser.next_map_value_key()?;
     }
@@ -1271,7 +1281,7 @@ fn array_dump_items<'a, E: Encoder + ?Sized>(
 ) -> SerdeResult<()> {
     for index in 0..size {
         let item = py_list_get_item(list, index)?;
-        let val = e.dump(&item, ctx)?;
+        let val = e.dump(&item, ctx).at_index(index)?;
         py_list_set_item(result, index, val);
     }
     Ok(())
@@ -1287,10 +1297,7 @@ fn array_load_items<'a, E: Encoder + ?Sized>(
 ) -> SerdeResult<()> {
     for index in 0..size {
         let item = py_list_get_item(list, index)?;
-        let val = e.load(&item, ctx).map_err(|mut err| {
-            err.push_index(index);
-            err
-        })?;
+        let val = e.load(&item, ctx).at_index(index)?;
         py_list_set_item(result, index, val);
     }
     Ok(())
@@ -1306,7 +1313,7 @@ fn array_dump_format_items<E: Encoder + ?Sized>(
 ) -> SerdeResult<()> {
     for index in 0..size {
         let item = py_list_get_item(list, index)?;
-        e.dump_format(&item, writer, ctx)?;
+        e.dump_format(&item, writer, ctx).at_index(index)?;
         writer.item_end();
     }
     Ok(())
@@ -1326,10 +1333,7 @@ fn array_load_format_items<'py, E: Encoder + ?Sized>(
     items.reserve(parser.container_len_hint().unwrap_or(8));
     loop {
         let index = items.len();
-        items.push(e.load_format(py, parser, ctx).map_err(|mut err| {
-            err.push_index(index);
-            err
-        })?);
+        items.push(e.load_format(py, parser, ctx).at_index(index)?);
         if !parser.next_array_item()? {
             break;
         }
@@ -1441,7 +1445,8 @@ fn tuple_dump_items<'a, E: Encoder + ?Sized>(
     ctx: &Context,
 ) -> SerdeResult<()> {
     for (index, item) in tuple.iter_borrowed().enumerate() {
-        py_list_set_item(result, index, e.dump(&item, ctx)?);
+        let val = e.dump(&item, ctx).at_index(index)?;
+        py_list_set_item(result, index, val);
     }
     Ok(())
 }
@@ -1453,8 +1458,8 @@ fn tuple_dump_format_items<E: Encoder + ?Sized>(
     writer: &mut Writer,
     ctx: &Context,
 ) -> SerdeResult<()> {
-    for item in tuple.iter_borrowed() {
-        e.dump_format(&item, writer, ctx)?;
+    for (index, item) in tuple.iter_borrowed().enumerate() {
+        e.dump_format(&item, writer, ctx).at_index(index)?;
         writer.item_end();
     }
     Ok(())
@@ -1776,10 +1781,7 @@ fn load_object_streaming<'py, S: StreamingObject + 'py>(
                     let val = field
                         .encoder
                         .load_format(py, parser, ctx)
-                        .map_err(|mut e| {
-                            e.push_key(field.dict_key.bind(py).as_any());
-                            e
-                        })?;
+                        .at_key(field.dict_key.bind(py).as_any())?;
                     enc.set(&target, field, val)?;
                     seen.mark(idx);
                 }
@@ -1818,10 +1820,7 @@ fn load_object_streaming<'py, S: StreamingObject + 'py>(
                     let val = field
                         .encoder
                         .load_format(py, parser, ctx)
-                        .map_err(|mut e| {
-                            e.push_key(field.dict_key.bind(py).as_any());
-                            e
-                        })?;
+                        .at_key(field.dict_key.bind(py).as_any())?;
                     enc.set(&target, field, val)?;
                     seen.mark(idx);
                     expect = idx + 1;
@@ -1861,11 +1860,16 @@ fn dump_object_streaming<S: StreamingObject>(
         };
         // Mirror the dict-path write condition: only optional fields under
         // omit_none need the dumped value first.
+        let name = field.name.bind(value.py()).as_any();
         if !field.required && enc.omit_none() {
-            dump_field_unless_null(writer, &field.dump_key, &field.encoder, &field_val, ctx)?;
+            dump_field_unless_null(writer, &field.dump_key, &field.encoder, &field_val, ctx)
+                .at_key(name)?;
         } else {
-            writer.map_key_encoded(&field.dump_key);
-            field.encoder.dump_format(&field_val, writer, ctx)?;
+            writer.write_encoded(&field.dump_key);
+            field
+                .encoder
+                .dump_format(&field_val, writer, ctx)
+                .at_key(name)?;
             writer.item_end();
         }
     }
@@ -1920,7 +1924,7 @@ pub struct Field {
     pub(crate) dict_key: Py<PyString>,
     pub(crate) dict_key_rs: String,
     /// `dict_key_rs` pre-rendered for the streaming dump path (escaped once).
-    pub(crate) dump_key: EncodedKey,
+    pub(crate) dump_key: Encoded,
     pub(crate) encoder: Child,
     pub(crate) required: bool,
     pub(crate) default: Option<Py<PyAny>>,
@@ -1959,10 +1963,10 @@ impl Field {
             }
         } else {
             match val.get_item(&self.dict_key)? {
-                Some(field_val) => self.encoder.load(&field_val, ctx).map_err(|mut e| {
-                    e.push_key(self.dict_key.bind(val.py()).as_any());
-                    e
-                }),
+                Some(field_val) => self
+                    .encoder
+                    .load(&field_val, ctx)
+                    .at_key(self.dict_key.bind(val.py()).as_any()),
                 None => self.get_default(val.py()),
             }
         }
@@ -2094,7 +2098,10 @@ impl Encoder for EntityEncoder {
         let dict = create_py_dict_known_size(value.py(), self.fields.len())?;
         for field in &self.fields {
             let field_val = self.read_field(value, field)?;
-            let dump_result = field.encoder.dump(&field_val, ctx)?;
+            let dump_result = field
+                .encoder
+                .dump(&field_val, ctx)
+                .at_key(field.name.bind(value.py()).as_any())?;
             if field.required || !self.omit_none || !dump_result.is_none() {
                 if field.is_flattened {
                     let mapping = dump_result
@@ -2278,9 +2285,14 @@ pub struct TypedDictEncoder {
 /// aborting the dump. Shared by the dict path (`dump`) and the streaming one (`fetch`).
 #[cold]
 fn missing_dict_key_err(py: Python<'_>, field: &Field) -> SerdeError {
-    SchemaError::deferred(Message::MissingDictKey {
-        name: field.name.clone_ref(py),
-    })
+    // At the key itself, as a missing property on load.
+    SchemaError {
+        message: Message::MissingDictKey {
+            name: field.name.clone_ref(py),
+        },
+        path: ErrorPath::Key(field.name.clone_ref(py).into_any()),
+        cause: None,
+    }
     .into()
 }
 
@@ -2303,7 +2315,10 @@ impl Encoder for TypedDictEncoder {
                     continue;
                 }
             };
-            let dump_result = field.encoder.dump(&field_val, ctx)?;
+            let dump_result = field
+                .encoder
+                .dump(&field_val, ctx)
+                .at_key(field.name.bind(value.py()).as_any())?;
             if field.required || !self.omit_none || !dump_result.is_none() {
                 if field.is_flattened {
                     let mapping = dump_result
@@ -2513,27 +2528,31 @@ impl Encoder for UUIDEncoder {
 #[derive(Debug, Clone)]
 pub struct EnumEncoder {
     pub(crate) enum_items: Arc<str>,
-    pub(crate) load_map: Py<PyDict>,
-    pub(crate) dump_map: IntMap<usize, Py<PyAny>>,
+    pub(crate) load_map: LoadMap,
+    pub(crate) dump_map: DumpMap,
     pub(crate) str_load_map: StrLoadMap,
 }
 
 impl Encoder for EnumEncoder {
     #[inline]
     fn dump<'a>(&self, value: &Bound<'a, PyAny>, _ctx: &Context) -> SerdeResult<Bound<'a, PyAny>> {
-        let id = value.as_ptr() as *const _ as usize;
-        if let Some(py_item) = self.dump_map.get(&id) {
-            return Ok(py_item.bind(value.py()).clone());
+        if let Some(member) = self.dump_map.get(value) {
+            return Ok(member.value.bind(value.py()).clone());
         }
         invalid_enum_item!(&self.enum_items, value)
     }
 
     #[inline]
     fn load<'a>(&self, value: &Bound<'a, PyAny>, ctx: &Context) -> SerdeResult<Bound<'a, PyAny>> {
-        match get_load_member(self.load_map.bind(value.py()), value) {
+        match self.load_map.get(value) {
             Some(val) => Ok(val),
             None if ctx.try_cast_from_string => {
-                if let Ok(Some(val)) = self.load_map.bind(value.py()).get_item((&value, false)) {
+                if let Ok(Some(val)) = self
+                    .load_map
+                    .values
+                    .bind(value.py())
+                    .get_item((&value, false))
+                {
                     return Ok(val);
                 }
                 invalid_enum_item!(&self.enum_items, value)
@@ -2549,9 +2568,8 @@ impl Encoder for EnumEncoder {
         writer: &mut Writer,
         ctx: &Context,
     ) -> SerdeResult<()> {
-        let id = value.as_ptr() as *const _ as usize;
-        if let Some(py_item) = self.dump_map.get(&id) {
-            return write_scalar_item(py_item.bind(value.py()), writer, ctx);
+        if let Some(member) = self.dump_map.get(value) {
+            return write_member(member, value.py(), writer, ctx);
         }
         invalid_enum_item!(&self.enum_items, value)
     }
@@ -2581,15 +2599,19 @@ impl Encoder for EnumEncoder {
 #[derive(Debug, Clone)]
 pub struct LiteralEncoder {
     pub(crate) enum_items: Arc<str>,
-    pub(crate) load_map: Py<PyDict>,
-    pub(crate) dump_map: Py<PyDict>,
+    pub(crate) load_map: LoadMap,
+    pub(crate) dump_map: DumpMap,
+    pub(crate) equal_map: Py<PyDict>,
     pub(crate) str_load_map: StrLoadMap,
 }
 
 impl Encoder for LiteralEncoder {
     #[inline]
     fn dump<'a>(&self, value: &Bound<'a, PyAny>, _ctx: &Context) -> SerdeResult<Bound<'a, PyAny>> {
-        if let Ok(Some(py_item)) = self.dump_map.bind(value.py()).get_item(value) {
+        if let Some(member) = self.dump_map.get(value) {
+            return Ok(member.value.bind(value.py()).clone());
+        }
+        if let Ok(Some(py_item)) = self.equal_map.bind(value.py()).get_item(value) {
             return Ok(py_item);
         }
         invalid_enum_item!(&self.enum_items, value)
@@ -2597,10 +2619,15 @@ impl Encoder for LiteralEncoder {
 
     #[inline]
     fn load<'a>(&self, value: &Bound<'a, PyAny>, ctx: &Context) -> SerdeResult<Bound<'a, PyAny>> {
-        match get_load_member(self.load_map.bind(value.py()), value) {
+        match self.load_map.get(value) {
             Some(val) => Ok(val),
             None if ctx.try_cast_from_string => {
-                if let Ok(Some(val)) = self.load_map.bind(value.py()).get_item((&value, false)) {
+                if let Ok(Some(val)) = self
+                    .load_map
+                    .values
+                    .bind(value.py())
+                    .get_item((&value, false))
+                {
                     return Ok(val);
                 }
                 invalid_enum_item!(&self.enum_items, value)
@@ -2616,7 +2643,10 @@ impl Encoder for LiteralEncoder {
         writer: &mut Writer,
         ctx: &Context,
     ) -> SerdeResult<()> {
-        if let Ok(Some(py_item)) = self.dump_map.bind(value.py()).get_item(value) {
+        if let Some(member) = self.dump_map.get(value) {
+            return write_member(member, value.py(), writer, ctx);
+        }
+        if let Ok(Some(py_item)) = self.equal_map.bind(value.py()).get_item(value) {
             return write_scalar_item(&py_item, writer, ctx);
         }
         invalid_enum_item!(&self.enum_items, value)
@@ -2721,13 +2751,14 @@ pub struct TupleEncoder {
 impl Encoder for TupleEncoder {
     #[inline]
     fn dump<'a>(&self, value: &Bound<'a, PyAny>, ctx: &Context) -> SerdeResult<Bound<'a, PyAny>> {
+        let _guard = ctx.enter_depth()?;
         if let Ok(seq) = value.cast::<PySequence>() {
             let seq_len = seq.len()?;
             check_sequence_size(seq, seq_len, self.encoders.len())?;
             let result = create_py_list(value.py(), seq_len)?;
             for (index, encoder) in self.encoders.iter().enumerate() {
                 let item = seq.get_item(index)?;
-                let val = encoder.dump(&item, ctx)?;
+                let val = encoder.dump(&item, ctx).at_index(index)?;
                 py_list_set_item(&result, index, val);
             }
 
@@ -2739,6 +2770,7 @@ impl Encoder for TupleEncoder {
 
     #[inline]
     fn load<'a>(&self, value: &Bound<'a, PyAny>, ctx: &Context) -> SerdeResult<Bound<'a, PyAny>> {
+        let _guard = ctx.enter_depth()?;
         // Check sequence is not str
         if let Ok(seq) = value.cast::<PySequence>() {
             if value.is_instance_of::<PyString>() {
@@ -2749,10 +2781,7 @@ impl Encoder for TupleEncoder {
             let result = create_py_tuple(value.py(), seq_len)?;
             for (index, encoder) in self.encoders.iter().enumerate() {
                 let item = seq.get_item(index)?;
-                let val = encoder.load(&item, ctx).map_err(|mut e| {
-                    e.push_index(index);
-                    e
-                })?;
+                let val = encoder.load(&item, ctx).at_index(index)?;
                 py_tuple_set_item(&result, index, val);
             }
             Ok(result.into_any())
@@ -2775,7 +2804,7 @@ impl Encoder for TupleEncoder {
             writer.begin_array(Len::Exact(seq_len));
             for (index, encoder) in self.encoders.iter().enumerate() {
                 let item = seq.get_item(index)?;
-                encoder.dump_format(&item, writer, ctx)?;
+                encoder.dump_format(&item, writer, ctx).at_index(index)?;
                 writer.item_end();
             }
             writer.end_array();
@@ -2801,12 +2830,11 @@ impl Encoder for TupleEncoder {
             loop {
                 let idx = items.len();
                 if idx < self.encoders.len() {
-                    items.push(self.encoders[idx].load_format(py, parser, ctx).map_err(
-                        |mut e| {
-                            e.push_index(idx);
-                            e
-                        },
-                    )?);
+                    items.push(
+                        self.encoders[idx]
+                            .load_format(py, parser, ctx)
+                            .at_index(idx)?,
+                    );
                 } else {
                     // Extra items: consume generically so the final count triggers
                     // the same "has more than N items" error as check_sequence_size.
@@ -2930,10 +2958,61 @@ impl Encoder for VarTupleEncoder {
     }
 }
 
+/// Whether `encoder.dump_format` takes `value`, as the codec path would pick it. The output is
+/// dropped: callbacks run again in the `dump` that follows.
+#[inline(never)]
+fn dump_format_takes(
+    encoder: &Child,
+    value: &Bound<'_, PyAny>,
+    ctx: &Context,
+) -> SerdeResult<bool> {
+    let mut scratch = Writer::with_capacity(FORMAT_JSON, 0)?;
+    match encoder.dump_format(value, &mut scratch, ctx) {
+        Ok(()) => Ok(true),
+        Err(SerdeError::Schema(_)) => Ok(false),
+        Err(e) => Err(e),
+    }
+}
+
+/// The failed member errors of an untagged union, reduced to the one that came closest to
+/// matching (#309). It is reported only if it is a real fault inside the value and no other
+/// member came as close; otherwise the union's own "not of type" says more.
+#[derive(Default)]
+struct ClosestMember {
+    error: Option<SchemaError>,
+    tied: bool,
+}
+
+impl ClosestMember {
+    #[inline(always)]
+    fn offer(&mut self, e: SchemaError) {
+        let closeness @ (real, depth) = e.closeness();
+        // Only a fault inside the value: a real one, or a "not this member" below the member's
+        // own fields.
+        if depth < if real { 1 } else { 2 } {
+            return;
+        }
+        match self.error.as_ref().map(SchemaError::closeness) {
+            Some(best) if best > closeness => {}
+            Some(best) if best == closeness => self.tied = true,
+            _ => {
+                self.error = Some(e);
+                self.tied = false;
+            }
+        }
+    }
+
+    fn into_error(self) -> Option<SerdeError> {
+        self.error.filter(|_| !self.tied).map(SerdeError::Schema)
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct UnionEncoder {
     pub(crate) encoders: Vec<Child>,
     pub(crate) repr: Arc<str>,
+    /// Whether two members may take one value; else a member's guard decides alone (#332).
+    pub(crate) may_overlap: bool,
 }
 
 impl Encoder for UnionEncoder {
@@ -2941,8 +3020,16 @@ impl Encoder for UnionEncoder {
     // without it `str | Entity` would return the entity unconverted (#321).
     #[inline]
     fn dump<'a>(&self, value: &Bound<'a, PyAny>, ctx: &Context) -> SerdeResult<Bound<'a, PyAny>> {
-        for encoder in &self.encoders {
+        for (i, encoder) in self.encoders.iter().enumerate() {
             if !encoder.dump_accepts(value) {
+                continue;
+            }
+            // `dump` passes inner values through unchecked, so when a later member takes this
+            // outer type too, only the validating `dump_format` tells them apart (#332).
+            if self.may_overlap
+                && self.encoders[i + 1..].iter().any(|e| e.dump_accepts(value))
+                && !dump_format_takes(encoder, value, ctx)?
+            {
                 continue;
             }
             match encoder.dump(value, ctx) {
@@ -2956,14 +3043,17 @@ impl Encoder for UnionEncoder {
 
     #[inline]
     fn load<'a>(&self, value: &Bound<'a, PyAny>, ctx: &Context) -> SerdeResult<Bound<'a, PyAny>> {
+        let mut closest = ClosestMember::default();
         for encoder in &self.encoders {
             match encoder.load(value, ctx) {
                 Ok(v) => return Ok(v),
-                Err(SerdeError::Schema(_)) => continue,
+                Err(SerdeError::Schema(e)) => closest.offer(e),
                 Err(e @ SerdeError::Py(_)) => return Err(e),
             }
         }
-        Err(invalid_type_err(Arc::clone(&self.repr), value))
+        Err(closest
+            .into_error()
+            .unwrap_or_else(|| invalid_type_err(Arc::clone(&self.repr), value)))
     }
 
     // Probe each member's *validating* dump_format; the first that succeeds is
@@ -3022,6 +3112,7 @@ impl Encoder for UnionEncoder {
         // `take_raw_value` already advanced the main cursor, so a member that
         // consumes its sub-parser only partially cannot corrupt it.
         let span = parser.take_raw_value()?;
+        let mut closest = ClosestMember::default();
         for encoder in &self.encoders {
             if !encoder.accepts_kind(kind) {
                 continue;
@@ -3029,9 +3120,12 @@ impl Encoder for UnionEncoder {
             let mut sub = parser.sub_parser(span);
             match encoder.load_format(py, &mut sub, ctx) {
                 Ok(v) => return Ok(v),
-                Err(SerdeError::Schema(_)) => continue,
+                Err(SerdeError::Schema(e)) => closest.offer(e),
                 Err(e @ SerdeError::Py(_)) => return Err(e),
             }
+        }
+        if let Some(e) = closest.into_error() {
+            return Err(e);
         }
         let raw = parser.value_repr(span)?;
         Err(wrong_type_shared_err(&self.repr, raw))
@@ -3081,7 +3175,7 @@ impl fmt::Display for DiscriminatorKey {
 
 #[derive(Debug, Clone)]
 pub struct DiscriminatedUnionEncoder {
-    pub(crate) encoders: FxHashMap<DiscriminatorKey, Child>,
+    pub(crate) encoders: FxHashMap<DiscriminatorKey, Box<TEncoder>>,
     pub(crate) dump_discriminator: Py<PyString>,
     pub(crate) load_discriminator: Py<PyString>,
     pub(crate) load_discriminator_rs: String,
@@ -3104,9 +3198,68 @@ fn str_is_own_text(value: &Bound<'_, PyString>) -> bool {
 }
 
 impl DiscriminatedUnionEncoder {
+    /// The variant named by the tag of the map at the cursor, wherever its key stands; `None` if
+    /// there is no string tag. The cursor stays put, so the variant loads in place: cutting the
+    /// whole object out first would rescan every nested union once per nesting level.
+    // Out of line: the look-ahead parser must not stay on the stack of a recursive load.
+    #[inline(never)]
+    fn variant_ahead(
+        &self,
+        py: Python<'_>,
+        parser: &mut Parser<'_>,
+    ) -> SerdeResult<Option<&TEncoder>> {
+        if parser.peek()? != Kind::Map {
+            return Err(wrong_type_at_cursor(parser, "dict"));
+        }
+        let mut scan = parser.sub_parser(parser.rest());
+        let variant = match self.scan_tag(&mut scan) {
+            Ok(None) => return Ok(None),
+            Ok(Some(tag)) => match self.encoders.get(tag) {
+                Some(encoder) => return Ok(Some(&**encoder)),
+                None => Err(no_encoder_for_discriminator(tag, &self.keys))
+                    .at_key(self.load_discriminator_seg.bind(py).as_any()),
+            },
+            // Fails again at the same place, now with its position in the whole input.
+            Err(_) => return self.scan_tag(parser).map(|_| None),
+        };
+        // A syntax error further on in the object wins.
+        parser.skip_value()?;
+        variant
+    }
+
+    /// Missing or non-string tag: the object path gives the exact error.
+    #[inline(never)]
+    fn load_without_tag<'py>(
+        &self,
+        py: Python<'py>,
+        parser: &mut Parser<'_>,
+        ctx: &Context,
+    ) -> SerdeResult<Bound<'py, PyAny>> {
+        let value = parse_any(py, parser, ctx)?;
+        self.load(&value, ctx)
+    }
+
+    /// The tag of the map at the cursor; `None` if absent or not a string.
+    #[inline]
+    fn scan_tag<'s>(&self, scan: &'s mut Parser<'_>) -> SerdeResult<Option<&'s str>> {
+        // Keys stay borrowed: the borrow ends at the comparison, before the next `&mut scan`.
+        let mut key = scan.enter_map()?;
+        while let Some(k) = key {
+            if k == self.load_discriminator_rs {
+                return Ok(match scan.peek()? {
+                    Kind::Str => Some(scan.take_str_known()?),
+                    _ => None,
+                });
+            }
+            scan.skip_value()?;
+            key = scan.next_key()?;
+        }
+        Ok(None)
+    }
+
     /// The variant named by `value`'s discriminator attribute; shared by both dump paths.
     #[inline(always)]
-    fn dump_variant(&self, value: &Bound<'_, PyAny>) -> SerdeResult<&Child> {
+    fn dump_variant(&self, value: &Bound<'_, PyAny>) -> SerdeResult<&TEncoder> {
         let Ok(tag) = value.getattr(&self.dump_discriminator) else {
             return Err(missing_required_property(
                 self.dump_discriminator.bind(value.py()),
@@ -3116,7 +3269,7 @@ impl DiscriminatedUnionEncoder {
     }
 
     #[inline(always)]
-    fn variant_for_tag(&self, tag: &Bound<'_, PyAny>) -> SerdeResult<&Child> {
+    fn variant_for_tag(&self, tag: &Bound<'_, PyAny>) -> SerdeResult<&TEncoder> {
         match tag.cast::<PyString>() {
             Ok(text) if str_is_own_text(text) => self.variant_by_str(text),
             // `DiscriminatorKey` keys other str subclasses by `str()` (`SE.A` for a `(str, Enum)`).
@@ -3133,19 +3286,19 @@ impl DiscriminatedUnionEncoder {
     }
 
     #[inline(always)]
-    fn variant_by_str(&self, tag: &Bound<'_, PyString>) -> SerdeResult<&Child> {
+    fn variant_by_str(&self, tag: &Bound<'_, PyString>) -> SerdeResult<&TEncoder> {
         let tag = tag.to_string_lossy();
         match self.encoders.get(&*tag) {
-            Some(encoder) => Ok(encoder),
+            Some(encoder) => Ok(&**encoder),
             None => Err(no_encoder_for_discriminator(tag, &self.keys)),
         }
     }
 
-    fn dump_variant_slow(&self, tag: &Bound<'_, PyAny>) -> SerdeResult<&Child> {
+    fn dump_variant_slow(&self, tag: &Bound<'_, PyAny>) -> SerdeResult<&TEncoder> {
         let key = DiscriminatorKey::try_from(tag)
             .map_err(|_| no_encoder_for_discriminator_obj(tag, &self.keys))?;
         match self.encoders.get(&key) {
-            Some(encoder) => Ok(encoder),
+            Some(encoder) => Ok(&**encoder),
             None => Err(no_encoder_for_discriminator(key.0, &self.keys)),
         }
     }
@@ -3174,11 +3327,8 @@ impl Encoder for DiscriminatedUnionEncoder {
 
             match self.encoders.get(&key) {
                 Some(encoder) => encoder.load(value, ctx),
-                None => {
-                    let mut e = no_encoder_for_discriminator(key.0, &self.keys);
-                    e.push_key(self.load_discriminator_seg.bind(val.py()).as_any());
-                    Err(e)
-                }
+                None => Err(no_encoder_for_discriminator(key.0, &self.keys))
+                    .at_key(self.load_discriminator_seg.bind(val.py()).as_any()),
             }
         } else {
             invalid_type!("dict", value)
@@ -3201,46 +3351,9 @@ impl Encoder for DiscriminatedUnionEncoder {
         parser: &mut Parser<'_>,
         ctx: &Context,
     ) -> SerdeResult<Bound<'py, PyAny>> {
-        if parser.peek()? != Kind::Map {
-            return Err(wrong_type_at_cursor(parser, "dict"));
-        }
-        let span = parser.take_raw_value()?;
-        // Scan a throwaway sub-parser for the discriminator, regardless of key order.
-        let mut tag: Option<String> = None;
-        {
-            let mut scan = parser.sub_parser(span);
-            // Keys stay borrowed: the borrow ends at the comparison, before the
-            // next `&mut scan`.
-            let mut key = scan.enter_map()?;
-            while let Some(k) = key {
-                if k == self.load_discriminator_rs {
-                    if scan.peek()? == Kind::Str {
-                        // `to_owned`: the tag outlives this scan sub-parser.
-                        tag = Some(scan.take_str_known()?.to_owned());
-                    }
-                    break;
-                }
-                scan.skip_value()?;
-                key = scan.next_key()?;
-            }
-        }
-        let Some(tag) = tag else {
-            // Missing/non-string discriminator: re-run the object path for the exact error.
-            let mut sub = parser.sub_parser(span);
-            let value = parse_any(py, &mut sub, ctx)?;
-            return self.load(&value, ctx);
-        };
-        // Select by tag; unknown tag -> same Schema error as the object path.
-        match self.encoders.get(tag.as_str()) {
-            Some(encoder) => {
-                let mut sub = parser.sub_parser(span);
-                encoder.load_format(py, &mut sub, ctx)
-            }
-            None => {
-                let mut e = no_encoder_for_discriminator(tag, &self.keys);
-                e.push_key(self.load_discriminator_seg.bind(py).as_any());
-                Err(e)
-            }
+        match self.variant_ahead(py, parser)? {
+            Some(encoder) => encoder.load_format(py, parser, ctx),
+            None => self.load_without_tag(py, parser, ctx),
         }
     }
 
@@ -3274,7 +3387,7 @@ impl Encoder for TimeEncoder {
             .cast::<PyTime>()
             .map_err(|_| invalid_type_dump_err("time", value))?;
         let result = dump_time(py_time)?;
-        Ok(result.into_bound_py_any(value.py())?)
+        Ok(create_py_string(value.py(), &result)?.into_any())
     }
 
     #[inline]
@@ -3298,7 +3411,7 @@ impl Encoder for TimeEncoder {
             .cast::<PyTime>()
             .map_err(|_| invalid_type_dump_err("time", value))?;
         let result = dump_time(py_time)?;
-        writer.write_str(&result);
+        writer.write_plain_str(&result);
         Ok(())
     }
 
@@ -3336,7 +3449,7 @@ impl Encoder for DateTimeEncoder {
             .cast::<PyDateTime>()
             .map_err(|_| invalid_type_dump_err("datetime", value))?;
         let result = dump_datetime(py_datetime, self.naive_datetime_to_utc)?;
-        Ok(result.into_bound_py_any(value.py())?)
+        Ok(create_py_string(value.py(), &result)?.into_any())
     }
 
     #[inline]
@@ -3360,7 +3473,7 @@ impl Encoder for DateTimeEncoder {
             .cast::<PyDateTime>()
             .map_err(|_| invalid_type_dump_err("datetime", value))?;
         let result = dump_datetime(py_datetime, self.naive_datetime_to_utc)?;
-        writer.write_str(&result);
+        writer.write_plain_str(&result);
         Ok(())
     }
 
@@ -3396,7 +3509,7 @@ impl Encoder for DateEncoder {
             .cast::<PyDate>()
             .map_err(|_| invalid_type_dump_err("date", value))?;
         let result = dump_date(py_date);
-        Ok(result.into_bound_py_any(value.py())?)
+        Ok(create_py_string(value.py(), &result)?.into_any())
     }
 
     #[inline]
@@ -3420,7 +3533,7 @@ impl Encoder for DateEncoder {
             .cast::<PyDate>()
             .map_err(|_| invalid_type_dump_err("date", value))?;
         let result = dump_date(py_date);
-        writer.write_str(&result);
+        writer.write_plain_str(&result);
         Ok(())
     }
 
@@ -3448,18 +3561,26 @@ impl Encoder for DateEncoder {
 
 /// Placeholder for a recursive encoder: for a self-referential type we hand out
 /// a `LazyEncoder` and back-fill the inner `Arc` once the outer encoder is built.
+#[derive(Debug, Default)]
+pub(crate) struct LazySlot {
+    pub(crate) encoder: OnceLock<Arc<TEncoder>>,
+    /// Filled with `encoder`, for `load_query_params` (#346): a reference still being built answers
+    /// `false`, so a recursive alias of wrappers only (`type X = X | None`) does not loop.
+    pub(crate) is_sequence: OnceLock<bool>,
+}
+
 /// `OnceLock` makes the back-fill thread-safe under free-threaded Python (written
 /// once during `Serializer::new`, read concurrently after).
 #[derive(Debug, Clone)]
 pub struct LazyEncoder {
-    pub(crate) inner: Arc<OnceLock<Arc<TEncoder>>>,
+    pub(crate) inner: Arc<LazySlot>,
 }
 
 impl Encoder for LazyEncoder {
     #[inline]
     fn dump<'a>(&self, value: &Bound<'a, PyAny>, ctx: &Context) -> SerdeResult<Bound<'a, PyAny>> {
         let _guard = ctx.enter_depth()?;
-        match self.inner.get() {
+        match self.inner.encoder.get() {
             Some(encoder) => encoder.dump(value, ctx),
             None => Err(SerdeError::Py(PyRuntimeError::new_err(
                 "[RUST] Invalid recursive encoder".to_string(),
@@ -3470,7 +3591,7 @@ impl Encoder for LazyEncoder {
     #[inline]
     fn load<'a>(&self, value: &Bound<'a, PyAny>, ctx: &Context) -> SerdeResult<Bound<'a, PyAny>> {
         let _guard = ctx.enter_depth()?;
-        match self.inner.get() {
+        match self.inner.encoder.get() {
             Some(encoder) => encoder.load(value, ctx),
             None => Err(SerdeError::Py(PyRuntimeError::new_err(
                 "[RUST] Invalid recursive encoder".to_string(),
@@ -3486,7 +3607,7 @@ impl Encoder for LazyEncoder {
         ctx: &Context,
     ) -> SerdeResult<()> {
         let _guard = ctx.enter_depth()?;
-        match self.inner.get() {
+        match self.inner.encoder.get() {
             Some(encoder) => encoder.dump_format(value, writer, ctx),
             None => Err(SerdeError::Py(PyRuntimeError::new_err(
                 "[RUST] Invalid recursive encoder".to_string(),
@@ -3502,7 +3623,7 @@ impl Encoder for LazyEncoder {
         ctx: &Context,
     ) -> SerdeResult<Bound<'py, PyAny>> {
         let _guard = ctx.enter_depth()?;
-        match self.inner.get() {
+        match self.inner.encoder.get() {
             Some(encoder) => encoder.load_format(py, parser, ctx),
             None => Err(SerdeError::Py(PyRuntimeError::new_err(
                 "[RUST] Invalid recursive encoder".to_string(),
@@ -3515,6 +3636,10 @@ impl Encoder for LazyEncoder {
     #[inline(always)]
     fn dump_accepts(&self, _value: &Bound<'_, PyAny>) -> bool {
         true
+    }
+
+    fn is_sequence(&self) -> bool {
+        self.inner.is_sequence.get().copied().unwrap_or(false)
     }
 }
 

@@ -117,7 +117,7 @@ class RunPinView(PinnedView):
     run_id: str
 
     def __post_init__(self) -> None:
-        object.__setattr__(self, "run_id", _to_item_id(self.run_id, "--run needs a run UUID (id:<uuid> also works)"))
+        object.__setattr__(self, "run_id", _to_item_id(self.run_id, "a run pin takes the run's id: a UUID, or id:<uuid>"))
 
     def build_ref(self, client: Any, scope: PinScope) -> dict[str, Any]:
         _refuse_other_item(client, scope, self)
@@ -142,7 +142,7 @@ class ExperimentPinView(PinnedView):
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "experiment_id", _to_item_id(
-            self.experiment_id, "--experiment needs an experiment UUID (id:<uuid> also works)"))
+            self.experiment_id, "an experiment pin takes the experiment's id: a UUID, or id:<uuid>"))
 
     def build_ref(self, client: Any, scope: PinScope) -> dict[str, Any]:
         _refuse_other_item(client, scope, self)

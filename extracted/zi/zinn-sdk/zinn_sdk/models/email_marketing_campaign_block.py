@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
-from typing import Any, TypeVar
+from typing import TYPE_CHECKING, Any, TypeVar
 
 from attrs import define as _attrs_define
 from attrs import field as _attrs_field
@@ -12,6 +12,11 @@ from ..models.email_marketing_campaign_block_size import EmailMarketingCampaignB
 from ..models.email_marketing_campaign_block_type import EmailMarketingCampaignBlockType
 from ..types import UNSET, Unset
 
+if TYPE_CHECKING:
+    from ..models.email_marketing_campaign_block_columns_item import EmailMarketingCampaignBlockColumnsItem
+    from ..models.email_marketing_campaign_block_links_item import EmailMarketingCampaignBlockLinksItem
+
+
 T = TypeVar("T", bound="EmailMarketingCampaignBlock")
 
 
@@ -19,7 +24,11 @@ T = TypeVar("T", bound="EmailMarketingCampaignBlock")
 class EmailMarketingCampaignBlock:
     """One F32 designer block. `heading` (text, level 1-3), `text` (text; a blank line starts a paragraph), `button`
     (label, url https or mailto, color #rrggbb or blank for the brand colour), `image` (src https, alt, url, width
-    40-552), `divider`, `spacer` (size). `align` is `start` (follows the language direction) or `center`.
+    40-552), `divider`, `spacer` (size).: `video` (src = an https thumbnail, url = the https video page; sent as a
+    linked image, no mail client plays video), `social` (links: up to 8, one per network, https), `footer` (small
+    centred text), `html` (the customer's own markup, cleaned on save: inline styles and simple tags only, no script,
+    form, embed or non-https address), `columns` (2 or 3 columns, each up to 12 blocks of any kind but `columns`; a
+    column's blocks count towards the 60). `align` is `start` (follows the language direction) or `center`.
 
         Attributes:
             type_ (EmailMarketingCampaignBlockType):
@@ -33,6 +42,9 @@ class EmailMarketingCampaignBlock:
             width (int | Unset):
             size (EmailMarketingCampaignBlockSize | Unset):
             align (EmailMarketingCampaignBlockAlign | Unset):
+            html (str | Unset):
+            links (list[EmailMarketingCampaignBlockLinksItem] | Unset):
+            columns (list[EmailMarketingCampaignBlockColumnsItem] | Unset):
     """
 
     type_: EmailMarketingCampaignBlockType
@@ -46,6 +58,9 @@ class EmailMarketingCampaignBlock:
     width: int | Unset = UNSET
     size: EmailMarketingCampaignBlockSize | Unset = UNSET
     align: EmailMarketingCampaignBlockAlign | Unset = UNSET
+    html: str | Unset = UNSET
+    links: list[EmailMarketingCampaignBlockLinksItem] | Unset = UNSET
+    columns: list[EmailMarketingCampaignBlockColumnsItem] | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -77,6 +92,22 @@ class EmailMarketingCampaignBlock:
         if not isinstance(self.align, Unset):
             align = self.align.value
 
+        html = self.html
+
+        links: list[dict[str, Any]] | Unset = UNSET
+        if not isinstance(self.links, Unset):
+            links = []
+            for links_item_data in self.links:
+                links_item = links_item_data.to_dict()
+                links.append(links_item)
+
+        columns: list[dict[str, Any]] | Unset = UNSET
+        if not isinstance(self.columns, Unset):
+            columns = []
+            for columns_item_data in self.columns:
+                columns_item = columns_item_data.to_dict()
+                columns.append(columns_item)
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
@@ -104,11 +135,20 @@ class EmailMarketingCampaignBlock:
             field_dict["size"] = size
         if align is not UNSET:
             field_dict["align"] = align
+        if html is not UNSET:
+            field_dict["html"] = html
+        if links is not UNSET:
+            field_dict["links"] = links
+        if columns is not UNSET:
+            field_dict["columns"] = columns
 
         return field_dict
 
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
+        from ..models.email_marketing_campaign_block_columns_item import EmailMarketingCampaignBlockColumnsItem  # noqa: PLC0415
+        from ..models.email_marketing_campaign_block_links_item import EmailMarketingCampaignBlockLinksItem  # noqa: PLC0415
+
         d = dict(src_dict)
         type_ = EmailMarketingCampaignBlockType(d.pop("type"))
 
@@ -147,6 +187,26 @@ class EmailMarketingCampaignBlock:
         else:
             align = EmailMarketingCampaignBlockAlign(_align)
 
+        html = d.pop("html", UNSET)
+
+        _links = d.pop("links", UNSET)
+        links: list[EmailMarketingCampaignBlockLinksItem] | Unset = UNSET
+        if _links is not UNSET:
+            links = []
+            for links_item_data in _links:
+                links_item = EmailMarketingCampaignBlockLinksItem.from_dict(links_item_data)
+
+                links.append(links_item)
+
+        _columns = d.pop("columns", UNSET)
+        columns: list[EmailMarketingCampaignBlockColumnsItem] | Unset = UNSET
+        if _columns is not UNSET:
+            columns = []
+            for columns_item_data in _columns:
+                columns_item = EmailMarketingCampaignBlockColumnsItem.from_dict(columns_item_data)
+
+                columns.append(columns_item)
+
         email_marketing_campaign_block = cls(
             type_=type_,
             text=text,
@@ -159,6 +219,9 @@ class EmailMarketingCampaignBlock:
             width=width,
             size=size,
             align=align,
+            html=html,
+            links=links,
+            columns=columns,
         )
 
         email_marketing_campaign_block.additional_properties = d

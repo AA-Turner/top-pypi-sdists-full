@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: AlexaPy
-Version: 1.40.3
+Version: 1.41.0
 Summary: Python API to control Amazon Echo Devices Programmatically.
 License-Expression: Apache-2.0
 License-File: LICENSE
@@ -43,6 +43,21 @@ Python Package for controlling Alexa devices (echo dot, etc) programmatically. T
 
 **NOTE:** Alexa has no official API; therefore, this library may stop
 working at any time without warning.
+
+# Empty routine responses
+
+For affected `amazon.de` accounts, `AlexaAPI.get_automations()` independently
+confirms an empty HTTP 200 REST response using a read-only GraphQL query. It
+returns `[]` only when that query explicitly reports an empty, unpaginated
+routine list without errors. Valid REST lists are preserved. Malformed,
+nonempty or incomplete confirmations remain failed reads (`None`); authentication
+and transport exceptions retain the existing API exception handling. The
+fallback does not discover or execute routines through GraphQL and is not used
+for other Amazon regions. Callers remain responsible for timeouts and retry
+scheduling; a successful empty result is not cached by this method.
+
+This handling originated in
+[Alexa Media Player PR #3839](https://github.com/alandtse/alexa_media_player/pull/3839).
 
 # Credits
 

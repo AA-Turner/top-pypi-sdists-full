@@ -59,7 +59,7 @@ _EXPERIMENT_DESCRIPTION_RETIRED = (
 #: 404) is told: the SDK and the server ship on separate trains.
 _PREDATES_FORKS = (
     "this Probe server predates experiment forks (POST .../experiments/{E}/fork, GET "
-    ".../inherited); upgrade the server, or use `experiment create` + `edge add` with "
+    ".../inherited); upgrade the server, or use `experiment create` + `lineage add` with "
     "derived_from"
 )
 

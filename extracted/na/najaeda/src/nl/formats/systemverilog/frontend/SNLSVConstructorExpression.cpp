@@ -1011,14 +1011,23 @@ std::optional<bool> SNLSVConstructorImpl::resolveUnbasedOrStructuredPatternBits(
     return true;
   }
 
-  if (stripped.kind == slang::ast::ExpressionKind::SimpleAssignmentPattern ||
-      stripped.kind == slang::ast::ExpressionKind::ReplicatedAssignmentPattern) {
-    const auto& pattern = stripped.kind == slang::ast::ExpressionKind::SimpleAssignmentPattern
-      ? static_cast<const slang::ast::AssignmentPatternExpressionBase&>(
-          stripped.as<slang::ast::SimpleAssignmentPatternExpression>())
-      : static_cast<const slang::ast::AssignmentPatternExpressionBase&>(
-          stripped.as<slang::ast::ReplicatedAssignmentPatternExpression>());
-    auto elements = pattern.elements();
+  const auto& canonical = stripped.type->getCanonicalType();
+  const slang::ast::AssignmentPatternExpressionBase* pattern = nullptr;
+  if (stripped.kind == slang::ast::ExpressionKind::SimpleAssignmentPattern) {
+    pattern = &stripped.as<slang::ast::SimpleAssignmentPatternExpression>();
+  } else if (stripped.kind == slang::ast::ExpressionKind::ReplicatedAssignmentPattern) {
+    pattern = &stripped.as<slang::ast::ReplicatedAssignmentPatternExpression>();
+  } else if (stripped.kind == slang::ast::ExpressionKind::StructuredAssignmentPattern &&
+             canonical.isUnpackedArray()) {
+    if (!allowUnpackedArrayPatterns || !canonical.hasFixedRange()) {
+      return std::nullopt;
+    }
+    // Slang resolves keyed and default setters to one expression per
+    // element in declaration order, with the element's assignment type.
+    pattern = &stripped.as<slang::ast::StructuredAssignmentPatternExpression>();
+  }
+  if (pattern) {
+    auto elements = pattern->elements();
     std::vector<const Expression*> replicatedElements;
     if (stripped.kind == slang::ast::ExpressionKind::ReplicatedAssignmentPattern) {
       const auto& replicated =
@@ -1035,7 +1044,6 @@ std::optional<bool> SNLSVConstructorImpl::resolveUnbasedOrStructuredPatternBits(
       }
       elements = replicatedElements;
     }
-    const auto& canonical = pattern.type->getCanonicalType();
     if (allowUnpackedArrayPatterns &&
         canonical.isUnpackedArray() && canonical.hasFixedRange()) {
       if (elements.empty()) {
@@ -1045,30 +1053,16 @@ std::optional<bool> SNLSVConstructorImpl::resolveUnbasedOrStructuredPatternBits(
       if (!elementType) {
         return std::nullopt; // LCOV_EXCL_LINE
       }
-      std::optional<size_t> elementWidthBits;
-      if (auto elementRange = getRangeFromType(*elementType)) {
-        elementWidthBits = static_cast<size_t>(elementRange->width());
+      const auto elementWidth = getRepresentableTypeBitWidth(*elementType);
+      if (!elementWidth || !*elementWidth) {
+        return std::nullopt; // LCOV_EXCL_LINE
       }
-      // LCOV_EXCL_START
-      // Legal fixed-size unpacked array element types seen by slang have a
-      // range here; keep the integral fallback for robustness if that changes.
-      if (!elementWidthBits) {
-        const auto& elementCanonical = elementType->getCanonicalType();
-        if (!elementCanonical.isIntegral()) {
-          return std::nullopt;
-        }
-        const auto rawElementWidth = elementCanonical.getBitWidth();
-        if (rawElementWidth <= 0) {
-          return std::nullopt; // LCOV_EXCL_LINE
-        }
-        elementWidthBits = static_cast<size_t>(rawElementWidth);
-      }
-      // LCOV_EXCL_STOP
+      const auto elementWidthBits = static_cast<size_t>(*elementWidth);
 
       const auto arrayRange = canonical.getFixedRange();
       const auto arrayWidth = static_cast<size_t>(arrayRange.width());
       if (arrayWidth != elements.size() ||
-          arrayWidth * *elementWidthBits != targetWidth) {
+          arrayWidth * elementWidthBits != targetWidth) {
         return std::nullopt; // LCOV_EXCL_LINE: slang type checking rejects this shape.
       }
 
@@ -1082,9 +1076,9 @@ std::optional<bool> SNLSVConstructorImpl::resolveUnbasedOrStructuredPatternBits(
         if (!resolveExpressionBits(
               design,
               *elements[patternIndex],
-              *elementWidthBits,
+              elementWidthBits,
               elementBits) ||
-            elementBits.size() != *elementWidthBits) {
+            elementBits.size() != elementWidthBits) {
           return std::nullopt; // LCOV_EXCL_LINE: element type width was checked above.
         }
 
@@ -1093,7 +1087,7 @@ std::optional<bool> SNLSVConstructorImpl::resolveUnbasedOrStructuredPatternBits(
             translated >= static_cast<int32_t>(arrayWidth)) {
           return std::nullopt; // LCOV_EXCL_LINE
         }
-        const auto offset = static_cast<size_t>(translated) * *elementWidthBits;
+        const auto offset = static_cast<size_t>(translated) * elementWidthBits;
         std::copy(elementBits.begin(), elementBits.end(), bits.begin() + offset);
         index += step;
         ++patternIndex;
@@ -3093,6 +3087,64 @@ static bool isLoopConjunction(const Expression* expr) {
     expr->as<slang::ast::BinaryExpression>().op == slang::ast::BinaryOperator::LogicalAnd;
 }
 
+std::optional<int64_t> SNLSVConstructorImpl::getRuntimeForLoopCeiling(
+  const slang::ast::ForLoopStatement& loop, bool inputFormalsOnly) const {
+  using namespace slang::ast;
+  if (loop.loopVars.size() != 1 || !loop.stopExpr || loop.steps.size() != 1) {
+    return std::nullopt;
+  }
+  const auto& index = *loop.loopVars.front();
+  const auto& indexType = index.getType();
+  const auto* stop = stripConversions(*loop.stopExpr);
+  const auto* step = stripConversions(*loop.steps.front());
+  if (!indexType.isIntegral() || stop->kind != ExpressionKind::BinaryOp ||
+      step->kind != ExpressionKind::UnaryOp) return std::nullopt;
+  const auto& increment = step->as<UnaryExpression>();
+  if ((increment.op != UnaryOperator::Preincrement && increment.op != UnaryOperator::Postincrement) ||
+      !isForLoopControlSymbolRef(increment.operand(), index)) return std::nullopt;
+
+  const auto& comparison = stop->as<BinaryExpression>();
+  const bool reversed = comparison.op == BinaryOperator::GreaterThan ||
+    comparison.op == BinaryOperator::GreaterThanEqual;
+  const bool inclusive = comparison.op == BinaryOperator::LessThanEqual ||
+    comparison.op == BinaryOperator::GreaterThanEqual;
+  if (!reversed && !inclusive && comparison.op != BinaryOperator::LessThan) return std::nullopt;
+
+  const auto unpromotedOperand = [](const Expression& operand, bool requireUnsigned) {
+    const auto* expr = &operand;
+    while (expr->kind == ExpressionKind::Conversion) {
+      const auto& conversion = expr->as<ConversionExpression>();
+      const auto& inner = conversion.operand();
+      if (!conversion.isImplicit() || !expr->type->isIntegral() || !inner.type->isIntegral() ||
+          expr->type->getBitWidth() < inner.type->getBitWidth() ||
+          (requireUnsigned && expr->type->isSigned())) return static_cast<const Expression*>(nullptr);
+      expr = &inner;
+    }
+    return expr;
+  };
+  const auto* control = unpromotedOperand(reversed ? comparison.right() : comparison.left(), false);
+  const auto* bound = unpromotedOperand(reversed ? comparison.left() : comparison.right(), true);
+  if (!control || !isForLoopControlSymbolRef(*control, index) ||
+      !bound || !ValueExpressionBase::isKind(bound->kind) ||
+      !bound->type->isIntegral() || bound->type->isSigned()) return std::nullopt;
+  if (inputFormalsOnly) {
+    const auto& symbol = bound->as<ValueExpressionBase>().symbol;
+    if (symbol.kind != SymbolKind::FormalArgument ||
+        symbol.as<FormalArgumentSymbol>().direction != ArgumentDirection::In) return std::nullopt;
+  }
+
+  // Use the bound's width before Slang widens the operands for comparison.
+  const auto width = bound->type->getBitWidth();
+  if (width > std::bit_width(static_cast<uint64_t>(kMaxForLoopUnrollIterations)) - 1) {
+    return std::nullopt;
+  }
+  const auto ceiling = (int64_t{1} << width) - (inclusive ? 0 : 1);
+  // The index must be able to reach the first failing value without wrapping.
+  if (std::bit_width(static_cast<uint64_t>(ceiling)) + indexType.isSigned() >
+      indexType.getBitWidth()) return std::nullopt;
+  return ceiling;
+}
+
 bool SNLSVConstructorImpl::replayFunctionLoopTransfers(
   SNLDesign* design,
   const Statement& body,
@@ -3221,8 +3273,11 @@ bool SNLSVConstructorImpl::replayFunctionLoopTransfers(
         const auto* loop = current->kind == Kind::ForLoop ?
           &current->as<slang::ast::ForLoopStatement>() : nullptr;
         const Expression* bound = nullptr;
+        std::optional<ForLoopRange> runtimeRange;
+        const auto ceiling = loop ? getRuntimeForLoopCeiling(*loop, true) : std::nullopt;
         std::vector<const Expression*> guards;
-        if (loop && loop->stopExpr && isLoopConjunction(stripConversions(*loop->stopExpr))) {
+        if (loop && loop->loopVars.size() <= 1 && loop->stopExpr &&
+            isLoopConjunction(stripConversions(*loop->stopExpr))) {
           // A conjunct can bound the entire loop. Keep every other operand
           // as an ordered test of the current iteration's blocking values.
           const Symbol* index = nullptr;
@@ -3249,6 +3304,40 @@ bool SNLSVConstructorImpl::replayFunctionLoopTransfers(
             reason = "unsupported non-constant for-loop bound in conjunction";
             return false;
           }
+        } else if (ceiling) {
+          const auto* index = loop->loopVars.front();
+          const auto* initializer = index->getInitializer();
+          const auto indexWidth = getValueSymbolBitWidth(*index);
+          std::vector<SNLBitNet*> initialBits;
+          if (!initializer || !indexWidth || !*indexWidth || !isPureProceduralValue(*initializer) ||
+              !resolveExpressionBits(design, *initializer, *indexWidth, initialBits) ||
+              initialBits.size() != *indexWidth) {
+            reason = "unsupported initializer for a runtime-bounded for-loop";
+            return false;
+          }
+          // Read the stored index value after the initializer's conversions.
+          // Values at or above the ceiling all take the zero-iteration path.
+          const auto ceilingWidth = std::bit_width(static_cast<uint64_t>(*ceiling));
+          int64_t initial = 0;
+          for (size_t bit = 0; bit < initialBits.size(); ++bit) {
+            const auto* value = initialBits[bit];
+            if (value && value->isConstant1()) {
+              initial = bit < ceilingWidth ? initial | (int64_t{1} << bit) : *ceiling;
+            } else if (!value || !value->isConstant0()) {
+              reason = "unsupported non-constant initializer for a runtime-bounded for-loop";
+              return false;
+            }
+          }
+          if (index->getType().isSigned() && initialBits.back()->isConstant1()) {
+            reason = "unsupported negative initializer for a runtime-bounded for-loop";
+            return false;
+          }
+          runtimeRange = ForLoopRange{initial, *ceiling};
+          if (statementWritesLoopIndex(loopBody, *index)) {
+            reason = "unsupported write to the control variable of a runtime-bounded for-loop";
+            return false;
+          }
+          guards.push_back(loop->stopExpr);
         }
         const auto iteration = [&]() {
           if (externalIndex) {
@@ -3269,7 +3358,7 @@ bool SNLSVConstructorImpl::replayFunctionLoopTransfers(
           if (state.broken == one || state.returned == one) requestCurrentForLoopBreak();
           return true;
         };
-        if (loop ? !unrollForLoopStatement(*loop, iteration, reason, updateIndex, bound) :
+        if (loop ? !unrollForLoopStatement(*loop, iteration, reason, updateIndex, bound, runtimeRange) :
                    !unrollStaticLoopStatement(*current, iteration, reason, updateIndex)) return false;
         state.broken = state.continued = zero;
         return true;
@@ -3456,7 +3545,8 @@ bool SNLSVConstructorImpl::resolveSimpleProceduralReturnFunctionCallBits(
   const Statement* unsupportedLoop = nullptr;
   auto transfers = slang::ast::makeVisitor(
     [&](auto& visitor, const slang::ast::ForLoopStatement& loop) {
-      if (loop.stopExpr && isLoopConjunction(stripConversions(*loop.stopExpr))) loopTransfer = true;
+      if (loop.stopExpr && (isLoopConjunction(stripConversions(*loop.stopExpr)) ||
+                           getRuntimeForLoopCeiling(loop, true))) loopTransfer = true;
       visitLoop(visitor, loop);
     },
     [&](auto& visitor, const slang::ast::ForeachLoopStatement& loop) { visitLoop(visitor, loop); },
@@ -4247,6 +4337,7 @@ bool SNLSVConstructorImpl::resolveProceduralReplayEnvSelectionBits(
   // LCOV_EXCL_STOP
 
   std::optional<slang::ConstantRange> selectedRange;
+  bool selectedRangeUsesBitOffsets = false;
   const auto* symbolRef = expr.getSymbolReference();
   // LCOV_EXCL_START
   // Well-formed selections generally carry the symbol reference on the
@@ -4257,8 +4348,12 @@ bool SNLSVConstructorImpl::resolveProceduralReplayEnvSelectionBits(
   // LCOV_EXCL_STOP
   if (symbolRef) {
     slang::ast::EvalContext evalContext(*symbolRef);
-    if (auto evaluatedRange = expr.evalSelector(evalContext, true)) {
+    const bool packedSelection = baseType.isIntegral();
+    if (auto evaluatedRange = expr.evalSelector(evalContext, !packedSelection)) {
       selectedRange = *evaluatedRange;
+      // Slang returns packed offsets. Leave them unclipped so out-of-bounds
+      // selections fall through to the general selection lowering.
+      selectedRangeUsesBitOffsets = packedSelection;
     }
   }
 
@@ -4314,7 +4409,7 @@ bool SNLSVConstructorImpl::resolveProceduralReplayEnvSelectionBits(
   const int32_t end = selectedRange->left;
   const int32_t step = index <= end ? 1 : -1;
   while (index != end + step) {
-    const auto translated = baseRange.translateIndex(index);
+    const auto translated = selectedRangeUsesBitOffsets ? index : baseRange.translateIndex(index);
     if (translated < 0 ||
         translated >= static_cast<int32_t>(baseBits.size())) {
       return false;

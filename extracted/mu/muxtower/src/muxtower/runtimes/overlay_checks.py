@@ -12,13 +12,15 @@ from muxtower.runtimes.concierge_config import ConciergeConfig
 from muxtower.runtimes.kinds import shipped_only
 from muxtower.runtimes.merging import Merging, Report, at, put
 from muxtower.runtimes.spec import (
+    GHOST_TABLES,
     Runtime,
     RuntimeConfig,
     ServerConfig,
     StopConfig,
-    _checked_choice_lines,
     _checked_launch,
     check_submit,
+    checked_box,
+    checked_since,
     without_bad_ghost,
 )
 from muxtower.sources.linked import LINKED_PROTOCOLS, pins_loopback
@@ -85,11 +87,11 @@ def check_tables(merged: dict[str, Any], shipped: dict[str, Any], user: dict[str
         else:
             merged.pop(key, None)
 
+    for table in GHOST_TABLES:
+        if isinstance(said := user.get(table), dict) and "ghost" in said:
+            fallback = shipped_table.get("ghost") if isinstance(shipped_table := shipped.get(table), dict) else None
+            without_bad_ghost(merged, table, m.file, fallback)
     if isinstance(merged.get("submit"), dict) and "submit" in user:
-        if isinstance(user["submit"], dict) and "ghost" in user["submit"]:
-            shipped_submit = shipped.get("submit")
-            fallback = shipped_submit.get("ghost") if isinstance(shipped_submit, dict) else None
-            without_bad_ghost(merged["submit"], m.file, fallback)
         try:
             check_submit(merged["submit"])
         except ValueError:
@@ -163,7 +165,8 @@ def compiled(
     """The merged runtime with its patterns compiled; a pattern of the owner's that does not compile is dropped,
     the shipped value kept (D10: it failed the whole file before)."""
     for _ in range(100):
-        config = _checked_launch(_checked_choice_lines(validated(merged, shipped_data, user, m), m.file), m.file)
+        config = checked_box(validated(merged, shipped_data, user, m), m.file)
+        config = _checked_launch(checked_since(config), m.file)
         try:
             runtime = Runtime(config, f"{shipped.source}+user:{m.file}", icon, origins(config, m.report))
             runtime.shipped = shipped.config

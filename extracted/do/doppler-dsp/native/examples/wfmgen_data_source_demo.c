@@ -24,10 +24,8 @@
  *
  *     ./build/native/examples/wfmgen_data_source_demo
  */
-#include "doppler/dp_complex.h"
 #include "doppler/dp_crc16.h"
-#include <doppler/cvt/cvt_core.h>
-#include <doppler/wfm/wfm_compose.h>
+#include <doppler/doppler.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -59,27 +57,29 @@ main (void)
                          DP_BITORDER_BIG);
   static const uint8_t f01[2] = { 0, 1 };
 
-  wfm_source_t src = { 0 }; /* named members, never positional */
-  src.type         = WFM_SYNTH_BPSK;
-  src.sps          = SPS;
-  src.snr          = 100.0;
-  src.seed         = 1;
-  src.pn_length    = 7;
-  src.data
-      = (wfm_seq_t){ .kind = WFM_SEQ_LITERAL, .bits = bits, .len = 8u * nmsg };
-  src.data_len = LEN;
-  src.fill     = (wfm_seq_t){ .kind = WFM_SEQ_LITERAL, .bits = f01, .len = 2 };
+  dp_wfm_source_t src = { 0 }; /* named members, never positional */
+  src.type            = DP_WFM_SYNTH_BPSK;
+  src.sps             = SPS;
+  src.snr             = 100.0;
+  src.seed            = 1;
+  src.pn_length       = 7;
+  src.data            = (dp_wfm_seq_t){ .kind = DP_WFM_SEQ_LITERAL,
+                                        .bits = bits,
+                                        .len  = 8u * nmsg };
+  src.data_len        = LEN;
+  src.fill
+      = (dp_wfm_seq_t){ .kind = DP_WFM_SEQ_LITERAL, .bits = f01, .len = 2 };
   /* Each frame ends in a CRC-16 over its own chunk: a frame DESCRIPTION,
      [data:LEN | crc16], since a source carries no CRC of its own. It is
      borrowed, so it lives as long as `src` is used. */
-  wfm_frame_desc_t frame;
+  dp_wfm_frame_desc_t frame;
   if (dp_wfm_source_common_frame (&src, NULL, 1, &frame) != 0)
     {
       fprintf (stderr, "the frame does not lay out\n");
       return 1;
     }
-  src.frame         = &frame;
-  wfm_segment_t seg = { .sources = &src, .n_sources = 1, .fs = 1e6 };
+  src.frame            = &frame;
+  dp_wfm_segment_t seg = { .sources = &src, .n_sources = 1, .fs = 1e6 };
 
   const char *why = dp_wfm_scene_error (&seg, 1, 0, 0);
   if (why)

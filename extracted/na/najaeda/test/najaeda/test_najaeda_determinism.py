@@ -358,6 +358,13 @@ def dump_state(output, timing=False, resets=False, graphs=False, cones=False, pa
     top.getDB().dumpNajaIF(str(output / "snapshot"))
 
 
+def load_external_cells(db, kind, path):
+    db.loadLibertyPrimitives([str(path)])
+    if kind == "vhd_primitive_generics":
+        from test_najaeda_hdl_primitives import add_cell_parameters
+        add_cell_parameters(db.getLibrary("CELL_LIB").getSNLDesign("CELL_A"))
+
+
 def worker(kind, source, output, run):
     # Keep differently sized allocations alive across native elaboration, in
     # addition to fresh-process ASLR and different Python hash seeds.
@@ -382,14 +389,19 @@ def worker(kind, source, output, run):
                         port.setNet(net)
                         for bit in range(width):
                             cell.getInstTerm(term.getBusTermBit(bit)).setNet(net.getBit(bit))
-    elif kind in ("sv_liberty", "vhd_liberty"):
-        db.loadLibertyPrimitives([str(Path(source).with_name("cells.lib"))])
+    elif kind in ("sv_liberty", "vhd_liberty", "vhd_primitive_generics"):
+        load_external_cells(db, kind, Path(source).with_name("cells.lib"))
         if kind == "sv_liberty":
             db.loadSystemVerilog([source], diagnostics_report_path=None)
         else:
             db.loadVHDL(source, top="top", diagnostics_report_path=None)
         top = universe.getTopDesign()
-        assert top.getInstance("u").getModel() == db.getLibrary("CELL_LIB").getSNLDesign("CELL_A")
+        model = top.getInstance("u").getModel()
+        if kind == "vhd_primitive_generics":
+            cell = model.getInstance("edited")
+            assert cell.getInstParameter("PATTERN").getValue() == "4'b1001"
+            model = cell.getModel()
+        assert model == db.getLibrary("CELL_LIB").getSNLDesign("CELL_A")
     elif kind == "liberty_cp":
         db.loadLibertyPrimitives([source])
         top = naja.SNLDesign.create(naja.NLLibrary.create(db, "designs"), "top")
@@ -475,7 +487,7 @@ def worker(kind, source, output, run):
             naja.SNLInstance.create(top, cell, cell.getName())
         gate = db.getLibrary("gate_polarity").getSNLDesign("cell6").getInvertedInputGate()
         assert gate[0] == "nand" and [t.getName() for t in gate[1]] == ["P", "Q"]
-    elif kind in ("sv", "sv_timing", "sv_resets", "sv_top", "sv_recursive_top", "sv_formal"):
+    elif kind in ("sv", "sv_timing", "sv_resets", "sv_top", "sv_recursive_top", "sv_formal", "sv_tristate"):
         options = None
         if kind == "sv_top":
             options = {"slang": ["-GWIDTH=5"]}
@@ -483,6 +495,15 @@ def worker(kind, source, output, run):
             options = {"slang": ["--top=top", "-GN=2"]}
         db.loadSystemVerilog([source], diagnostics_report_path=None, frontend_options=options,
                              preserve_assertions=kind == "sv_formal")
+        if kind == "sv_tristate":
+            top = universe.getTopDesign()
+            pad = top.getNet("shared_bus")
+            drivers = [instance for instance in top.getInstances()
+                       if instance.getModel().getName() == "naja_tristate_low"]
+            assert len(drivers) == pad.getWidth()
+            for index, driver in enumerate(drivers):
+                model = driver.getModel()
+                assert driver.getInstTerm(model.getTerm("Y")).getNet() == pad.getBit(index)
     elif kind == "v_graph":
         db.loadGateLevelVerilog([source])
     elif kind == "v":
@@ -523,10 +544,10 @@ def worker(kind, source, output, run):
                     assert not instance.getModel().isScalarGate()
     dump_state(output / "original", timing=kind in ("sv_timing", "sv_resets", "liberty_timing"), resets=kind == "sv_resets", graphs=kind == "v_graph", cones=kind == "liberty_cones", partial=kind == "liberty_timing")
     universe.destroy()
-    if kind in ("sv_liberty", "vhd_liberty"):
+    if kind in ("sv_liberty", "vhd_liberty", "vhd_primitive_generics"):
         universe = naja.NLUniverse.create()
         db = naja.NLDB.create(universe)
-        db.loadLibertyPrimitives([str(Path(source).with_name("cells.lib"))])
+        load_external_cells(db, kind, Path(source).with_name("cells.lib"))
     elif kind in ("liberty_cones", "liberty_timing", "liberty_cp"):
         db = naja.NLDB.create(naja.NLUniverse.create())
         db.loadLibertyPrimitives([source])
@@ -575,7 +596,7 @@ class NajaEDADeterminismTest(unittest.TestCase):
         self.assertGreaterEqual(runs, 5, "determinism requires at least five fresh processes")
         with tempfile.TemporaryDirectory(dir=os.environ.get("NAJAEDA_TEST_PATH")) as directory:
             directory = Path(directory)
-            source_path = directory / ("source." + ("sv" if kind in ("sv_timing", "sv_resets", "sv_top", "sv_recursive_top", "sv_formal") else "v" if kind == "v_graph" else kind))
+            source_path = directory / ("source." + ("sv" if kind in ("sv_timing", "sv_resets", "sv_top", "sv_recursive_top", "sv_formal", "sv_tristate") else "v" if kind == "v_graph" else kind))
             for name, contents in (files or {}).items():
                 (directory / name).write_text(contents, encoding="utf-8")
             source_path.write_text(source.replace("__DATA_DIRECTORY__", str(directory)), encoding="utf-8")
@@ -743,6 +764,10 @@ library (timing_cells) {
         from test_najaeda_hdl_primitives import LIBERTY, VHDL_COMPONENT
         self.check_determinism("vhd_liberty", VHDL_COMPONENT, {"cells.lib": LIBERTY})
 
+    def test_vhdl_primitive_generics(self):
+        from test_najaeda_hdl_primitives import LIBERTY, VHDL_PRIMITIVE_GENERICS
+        self.check_determinism("vhd_primitive_generics", VHDL_PRIMITIVE_GENERICS, {"cells.lib": LIBERTY})
+
     def test_canonical_db0_families(self):
         binary = os.environ.get("NAJA_DB0_AUDIT_BINARY")
         self.assertTrue(binary, "Set NAJA_DB0_AUDIT_BINARY to the snlCapnPTests executable")
@@ -787,6 +812,7 @@ module top(input logic a, valid, input logic [1:0] select,
            output logic y, output logic [5:3] bits);
   typedef enum logic {LOW, HIGH} kind_t;
   kind_t decoded;
+  logic temporary;
   always_comb begin
     if (valid) begin
       case (select)
@@ -798,7 +824,82 @@ module top(input logic a, valid, input logic [1:0] select,
     bits[3] = a;
     if (valid) bits[5:4] = {a, ~a};
     y = decoded;
+    if (!valid) begin
+      temporary = ~a;
+      y = temporary ^ decoded;
+    end
   end
+endmodule
+""")
+
+    def test_systemverilog_disjoint_combinational_writes(self):
+        self.check_determinism("sv", """
+module top(
+  input logic a, b,
+  input logic [1:0] index,
+  input logic [1:0][0:2] seed,
+  output logic y,
+  output logic [1:0][0:2] result
+);
+  logic [0:3] v;
+  assign v[3] = a;
+  for (genvar i = 0; i < 3; ++i) begin : stage
+    always_comb v[i] = v[i+1] ^ b;
+  end
+  assign y = v[0];
+  for (genvar j = 0; j < 2; ++j) begin : element
+    always_comb begin
+      result[j] = seed[j];
+      result[j][index] = y;
+    end
+  end
+endmodule
+""")
+
+    def test_systemverilog_formal_function_bindings(self):
+        self.check_determinism("sv_formal", """
+module top(input bit clk, sample_clk, data, mask, enable);
+  global clocking system_event @(posedge clk); endclocking
+  clocking sample_event @(negedge sample_clk); endclocking
+  function automatic bit gate(bit x);
+    return x & enable;
+  endfunction
+  function automatic bit predicate(bit x);
+    bit masked = x ^ mask;
+    return gate(masked);
+  endfunction
+  check: assert property (@(sample_event) predicate(data) && $past_gclk(data));
+endmodule
+""")
+
+    def test_systemverilog_static_loop_with_two_controls(self):
+        self.check_determinism("sv", """
+module top(input logic [3:0] data, output logic [1:0] result);
+  always_comb
+    for (int i = 0, j = 3; i < 2; ++i, j -= 2)
+      result[i] = data[j] ^ data[j - 1];
+endmodule
+""")
+
+    def test_systemverilog_guarded_clock_events(self):
+        self.check_determinism("sv", """
+module top(input logic clk, enable, input logic [1:0] data,
+           output logic [1:0] rising, falling);
+  always_ff @(posedge clk iff enable) rising <= data;
+  always_ff @(negedge clk iff !enable) falling <= data;
+endmodule
+""")
+
+    def test_systemverilog_exhaustive_case_empty_default(self):
+        self.check_determinism("sv", """
+module top(input bit [1:0] select, input logic [2:0] data, output logic [2:0] y);
+  always_comb
+    case (select)
+      2'b00, 2'b10: y = data;
+      2'b01: y = ~data;
+      2'b11: y = {data[1:0], data[2]};
+      default: ;
+    endcase
 endmodule
 """)
 
@@ -873,6 +974,29 @@ module top(input logic clk, en, input logic [1:0] index, data,
   end
   assign words_out = {words[1], words[0]};
   assign matrix_out = matrix;
+endmodule
+""")
+
+    def test_systemverilog_vector_bit_clocks(self):
+        self.check_determinism("sv", """
+module top(input logic [3:1] clocks, input logic d, reset,
+           output logic rising, falling);
+  always @(posedge clocks[2]) rising <= d;
+  always_ff @(negedge clocks[3] or posedge reset)
+    if (reset) falling <= 1'b0;
+    else falling <= d;
+endmodule
+""")
+
+    def test_systemverilog_packed_member_clock(self):
+        self.check_determinism("sv", """
+module top(input logic tick, data_in, reset_n, output logic data_out);
+  struct packed { logic data; logic sample; } signals;
+  assign signals = {data_in, tick};
+  always_ff @(posedge signals.sample or negedge reset_n) begin
+    if (!reset_n) data_out <= 1'b0;
+    else data_out <= signals.data;
+  end
 endmodule
 """)
 
@@ -987,6 +1111,30 @@ architecture rtl of top is signal gated : std_logic; begin
 end;
 """)
 
+    def test_vhdl_subprogram_declarations(self):
+        self.check_determinism("vhd", """
+package helpers is
+  function transform(value : bit_vector(2 downto 0)) return bit_vector;
+end;
+package body helpers is
+  type table_t is array (4 to 5) of bit_vector(2 downto 0);
+  function transform(value : bit_vector(2 downto 0)) return bit_vector is
+    constant masks : table_t := ("101", "010");
+    type result_t is record
+      bits : bit_vector(2 downto 0);
+    end record;
+    variable result : result_t;
+    alias bits is result.bits;
+  begin
+    bits := value xor masks(4);
+    return bits and masks(5);
+  end;
+end;
+use work.helpers.all;
+entity top is port(a : in bit_vector(2 downto 0); y : out bit_vector(2 downto 0)); end;
+architecture rtl of top is begin y <= transform(a); end;
+""")
+
     def test_systemverilog(self):
         self.check_determinism("sv", SYSTEMVERILOG)
 
@@ -1005,6 +1153,32 @@ module top(input logic [4:0] x, output logic [2:0] y);
     return n + 2;
   endfunction
   assign y = choose(x);
+endmodule
+""")
+
+    def test_systemverilog_function_runtime_loop_bound(self):
+        self.check_determinism("sv", """
+module top(input logic [3:0] a, input logic [1:0] count, output logic [3:0] y);
+  function automatic logic [3:0] adjust(input logic [3:0] data, input logic [1:0] limit);
+    logic [3:0] value;
+    value = data;
+    for (int unsigned i = 0; i < limit; ++i)
+      value = value ^ (4'b0001 << i);
+    return value;
+  endfunction
+  always_comb y = adjust(a, count);
+endmodule
+""")
+
+    def test_systemverilog_always_comb_runtime_loop_bound(self):
+        self.check_determinism("sv", """
+module top(input logic [6:0] data, input logic [1:0] count, offset,
+           output logic [3:0] y);
+  always_comb begin
+    y = 4'b0101;
+    for (int i = 0; i <= count; ++i)
+      y[i] = data[offset + i];
+  end
 endmodule
 """)
 
@@ -1123,6 +1297,19 @@ module top(input [2:0] a, output logic [3:0] y, z,
   end
 endmodule
 """)
+
+    def test_systemverilog_read_only_memories(self):
+        self.check_determinism("sv", """
+module top(input logic clk, enable, input logic signed [4:0] address,
+           output logic [5:0] loaded, uninitialized);
+  logic [5:0] image [4:0];
+  logic [5:0] empty [5];
+  localparam string IMAGE = "__DATA_DIRECTORY__/image.mem";
+  initial if (IMAGE != "") $readmemh(IMAGE, image);
+  always_ff @(posedge clk) if (enable) loaded <= image[address];
+  assign uninitialized = empty[address];
+endmodule
+""", {"image.mem": "@0 26 @2 x4 @4 1z\n"})
 
     def test_systemverilog_initialized_reset_arrays(self):
         self.check_determinism("sv", """
@@ -1595,6 +1782,30 @@ module top(input logic [2:0] a, b, output logic [11:0] y);
 endmodule
 """)
 
+    def test_systemverilog_continuous_indexed_packed_writes(self):
+        self.check_determinism("sv", """
+module top(input logic [15:0] a, output wire [2:5][3:0] y);
+  assign {y[3 -: 2], y[4 +: 2]} = a;
+endmodule
+""")
+
+    def test_systemverilog_combinational_unpacked_rows(self):
+        self.check_determinism("sv", """
+module top(input logic [2:0] data, input logic row, input logic [1:0] col,
+           output logic [2:0] y);
+  typedef struct packed { logic flag; logic [1:0] value; } item_t;
+  localparam item_t Default = '{flag: 1'b0, value: 2'b01};
+  item_t items [0:1][3:1];
+  always_comb begin
+    items[0] = '{default: Default};
+    items[1] = '{item_t'(data), item_t'(3'b010), item_t'(3'b100)};
+    for (int c = 1; c < 3; c++) items[0][c].flag = data[c];
+    items[1][2].value = data[1:0];
+  end
+  assign y = items[row][col];
+endmodule
+""")
+
     def test_systemverilog_indexed_vector_updates(self):
         self.check_determinism("sv", """
 module top(input logic [3:0] index, input logic [3:0] data,
@@ -1605,6 +1816,20 @@ module top(input logic [3:0] index, input logic [3:0] data,
     y[index +: 4] = data;
     y[index +: 2] = y[index +: 2] ^ data[1:0];
   end
+endmodule
+""")
+
+    def test_systemverilog_inlined_constant_index_writes(self):
+        self.check_determinism("sv", """
+module top(input logic [3:0] data, output logic [3:0] result);
+  localparam logic [3:0][1:0] POSITIONS = {2'd2, 2'd0, 2'd3, 2'd1};
+  function automatic logic [3:0] scatter(
+      logic [3:0] value, logic [3:0][1:0] positions);
+    logic [3:0] updated;
+    for (int j = 0; j < 4; j++) updated[positions[j]] = value[j];
+    return updated;
+  endfunction
+  assign result = scatter(data, POSITIONS);
 endmodule
 """)
 
@@ -1708,6 +1933,33 @@ module top(input logic clk, rst, rst_n, enable, input logic [4:0] data,
     else if (enable) partial[5:3] <= data[2:0];
   always_ff @(negedge clk or negedge rst_n)
     if (!rst_n) held[3:1] <= 3'b101; else if (enable) held <= data;
+endmodule
+""")
+
+    def test_systemverilog_packed_member_async_reset(self):
+        self.check_determinism("sv", """
+typedef struct packed {
+  logic clear_n;
+  logic set;
+} controls_t;
+module top(input logic clk, clear_n, set, d, output logic [1:0] q,
+           output controls_t controls);
+  assign controls = {clear_n, set};
+  always_ff @(negedge controls.clear_n or negedge clk)
+    if (!controls.clear_n) q[0] <= 1'b0; else q[0] <= d;
+  always_ff @(posedge clk or posedge controls.set)
+    if (controls.set == 1'b1) q[1] <= 1'b1; else q[1] <= d;
+endmodule
+""")
+
+    def test_systemverilog_async_set_reset(self):
+        self.check_determinism("sv", """
+module top(input logic c, r_n, s, input logic [2:0] d,
+           output logic q, output logic [0:2] p);
+  always_ff @(posedge s or negedge r_n or posedge c)
+    if (!r_n) q <= '0; else if (s) q <= '1; else q <= d[0];
+  always_ff @(negedge c or posedge s or negedge r_n)
+    if (r_n == 1'b0) p <= '1; else if (s) p <= '0; else p <= d ^ 3'b101;
 endmodule
 """)
 
@@ -1952,6 +2204,28 @@ architecture rtl of top is begin
 end;
 """)
 
+    def test_vhdl_sampled_set_reset(self):
+        self.check_determinism("vhd", """
+entity top is
+  port(c, r_n, s : in bit; d : in bit_vector(2 downto 0);
+       q : out bit; p : out bit_vector(0 to 2));
+end;
+architecture rtl of top is begin
+  process(s, c, r_n) begin
+    if (s'event and s = '1') or (r_n'event and r_n = '0') or (c'event and c = '1') then
+      if r_n = '0' then q <= '0'; elsif s = '1' then q <= '1'; else q <= d(0); end if;
+    end if;
+  end process;
+  process(c, r_n, s) begin
+    if (c'event and c = '0') or (s'event and s = '1') or (r_n'event and r_n = '0') then
+      if '0' = r_n then p <= (others => '1');
+      elsif s = '1' then p <= (others => '0');
+      else p <= d xor "101"; end if;
+    end if;
+  end process;
+end;
+""")
+
     def test_vhdl_repeated_mux_selections(self):
         self.check_determinism("vhd", """
 entity leaf is port(a,b : in bit_vector(2 downto 0); s,t,u : in bit;
@@ -2043,6 +2317,34 @@ architecture rtl of top is begin
   x: entity work.leaf port map(a,b,s,y0,z0);
   y: entity work.leaf port map(a,b,s,y1,z1);
 end;
+""")
+
+    def test_vhdl_bidirectional_bus(self):
+        self.check_determinism("vhd", """
+library ieee; use ieee.std_logic_1164.all;
+entity lane is port(bits_in : in std_logic_vector(1 to 3); enable : in std_logic;
+                    shared_bus : inout std_logic_vector(1 to 3);
+                    bits_out : out std_logic_vector(1 to 3)); end;
+architecture rtl of lane is begin
+  shared_bus <= bits_in when enable = '1' else (others => 'Z');
+  bits_out <= shared_bus;
+end;
+library ieee; use ieee.std_logic_1164.all;
+entity top is port(bits_in : in std_logic_vector(7 downto 5); enable : in std_logic;
+                   shared_bus : inout std_logic_vector(7 downto 5);
+                   bits_out : out std_logic_vector(7 downto 5)); end;
+architecture rtl of top is begin
+  u: entity work.lane port map(bits_in, enable, shared_bus, bits_out);
+end;
+""")
+
+    def test_systemverilog_bidirectional_bus(self):
+        self.check_determinism("sv_tristate", """
+module top(input [1:0] data, input enable, inout wire [1:0] shared_bus,
+           output wire [1:0] readback);
+  assign shared_bus = enable ? 2'bzz : data;
+  assign readback = shared_bus;
+endmodule
 """)
 
     def test_vhdl_constant_ports(self):
@@ -2146,6 +2448,63 @@ begin
 end;
 """)
 
+    def test_vhdl_shared_variable_ram(self):
+        self.check_vhdl_shared_variable_ram(
+            "if e(0) = '1' then storage(to_integer(a)) := d; end if;\n"
+            "      q <= storage(to_integer(a));",
+            "r <= storage(to_integer(b));\n"
+            "      if store = '1' then storage(to_integer(b)) := f; end if;",
+        )
+
+    def test_vhdl_shared_variable_ram_no_change(self):
+        self.check_vhdl_shared_variable_ram(
+            "if e(0) = '1' then storage(to_integer(a)) := d;\n"
+            "      else q <= storage(to_integer(b)); end if;",
+            "if store = '1' then storage(to_integer(b)) := f;\n"
+            "      else r <= storage(to_integer(b)); end if;",
+            address_width=17, initial=" := (others => (others => '0'))",
+        )
+
+    def test_vhdl_large_single_port_shared_variable_ram(self):
+        self.check_vhdl_shared_variable_ram(
+            "if e(0) = '1' then storage(to_integer(a)) := d; end if;\n"
+            "      q <= storage(to_integer(a));",
+            None, address_width=17, initial="",
+        )
+
+    def check_vhdl_shared_variable_ram(self, first_port, second_port, *, address_width=2,
+                                       initial=' := (0 => "101", others => "010")'):
+        second_process = f"""
+  process(c1) begin
+    if rising_edge(c1) then
+      {second_port}
+    end if;
+  end process;
+""" if second_port else "  r <= f;"
+        self.check_determinism("vhd", f"""
+library ieee;
+use ieee.std_logic_1164.all;
+use ieee.numeric_std.all;
+entity top is port (
+  c0, c1, store : in std_logic;
+  e : in std_logic_vector(1 downto 0);
+  a, b : in unsigned({address_width - 1} downto 0);
+  d, f : in std_logic_vector(2 downto 0);
+  q, r : out std_logic_vector(2 downto 0));
+end;
+architecture rtl of top is
+  type words is array ({(1 << address_width) - 1} downto 0) of std_logic_vector(2 downto 0);
+  shared variable storage : words{initial};
+begin
+  process(c0) begin
+    if rising_edge(c0) then
+      {first_port}
+    end if;
+  end process;
+{second_process}
+end;
+""")
+
     def test_vhdl_indexed_vector_update(self):
         self.check_determinism("vhd", """
 library ieee; use ieee.std_logic_1164.all; use ieee.numeric_std.all;
@@ -2153,6 +2512,53 @@ entity top is port(index : in unsigned(2 downto 0); data : in bit;
                    base : in bit_vector(7 downto 0); y : out bit_vector(7 downto 0)); end;
 architecture rtl of top is begin
   process(all) begin y <= base; y(to_integer(index)) <= data; end process;
+end;
+""")
+
+    def test_vhdl_vector_array_concatenation(self):
+        self.check_determinism("vhd", """
+entity top is port(clk : in bit; data : in bit_vector(2 downto 0);
+                   y : out bit_vector(2 downto 0)); end;
+architecture rtl of top is
+  type stages_t is array(4 to 6) of bit_vector(2 downto 0);
+  signal stages : stages_t;
+begin
+  process(clk) begin
+    if rising_edge(clk) then stages <= data & stages(4 to 5); end if;
+  end process;
+  y <= stages(6);
+end;
+""")
+
+    def test_vhdl_record_field_assignment_indices(self):
+        self.check_determinism("vhd", """
+library ieee; use ieee.numeric_std.all;
+entity top is port(address : in unsigned(1 downto 0); data, enable : in bit;
+                   y, z : out bit_vector(3 downto 0)); end;
+architecture rtl of top is
+  type cursor_t is record position : integer range 0 to 3; end record;
+  type word_t is record bits : bit_vector(3 downto 0); end record;
+  type lane_t is record flag : bit; end record;
+  type lanes_t is array(0 to 3) of lane_t;
+  signal cursor : cursor_t;
+  signal lanes : lanes_t;
+begin
+  cursor.position <= to_integer(address);
+  process(all)
+    variable local_cursor : cursor_t;
+    variable word_value : word_t;
+  begin
+    local_cursor := cursor;
+    word_value.bits := "1001";
+    if enable = '1' then
+      local_cursor.position := 3 - to_integer(address);
+      word_value.bits(local_cursor.position) := data;
+    end if;
+    y <= word_value.bits;
+    lanes <= (others => (flag => '0'));
+    lanes(cursor.position).flag <= data;
+  end process;
+  z <= lanes(0).flag & lanes(1).flag & lanes(2).flag & lanes(3).flag;
 end;
 """)
 
@@ -2176,6 +2582,25 @@ begin
   y <= to_stdulogicvector(b => to_bitvector(a) xor mask);
   z <= to_bitvector(s => "0XZ10", xmap => fallback);
   valid <= normalized(to_bitvector(a)) when empty_words'length = 0 else '0';
+end;
+""")
+
+    def test_vhdl_unconstrained_constants(self):
+        self.check_determinism("vhd", """
+entity top is port(a : in bit_vector(4 downto 2); select_input : in bit;
+  y : out bit_vector(4 downto 2)); end;
+architecture rtl of top is
+  constant pattern : bit_vector := "10110";
+  function choose_word(flag : bit; data : bit_vector) return bit_vector is
+  begin
+    if flag = '1' then return data; else return pattern(1 to 3); end if;
+  end;
+begin
+  process(all)
+    constant mask : bit_vector := pattern(1 to 3);
+  begin
+    y <= choose_word(select_input, a) xor mask;
+  end process;
 end;
 """)
 
@@ -2251,6 +2676,72 @@ begin
 end;
 """, files={"words.hex": "0d\n12\n01\n"})
 
+    def test_vhdl_signal_procedure_calls(self):
+        self.check_determinism("vhd", """
+entity top is port(a, b : in bit_vector(2 downto 0); y : out bit_vector(5 downto 0)); end;
+architecture rtl of top is
+  procedure combine(signal left, right : in bit_vector; signal result : out bit_vector) is
+    constant mask : bit_vector := left xor right;
+  begin
+    result <= mask and left;
+  end procedure;
+begin
+  combine(a, b, y(5 downto 3));
+  process(all) begin
+    combine(b, a, y(2 downto 0));
+  end process;
+end;
+""")
+
+    def test_vhdl_integer_signal_parameter_subtypes(self):
+        self.check_determinism("vhd", """
+entity top is port(a : in integer range -4 to 7; y : out natural range 0 to 4); end;
+architecture rtl of top is
+  procedure copy_value(signal source : in integer; signal destination : out natural) is
+  begin
+    destination <= source;
+  end procedure;
+begin
+  copy_value(a, y);
+end;
+""")
+
+    def test_vhdl_integer_variable_parameter_subtypes(self):
+        self.check_determinism("vhd", """
+entity top is port(a : in integer range -4 to 7; y : out natural range 0 to 4); end;
+architecture rtl of top is
+  procedure copy_value(variable destination : out natural; source : in integer) is
+  begin
+    destination := source;
+  end procedure;
+begin
+  process(all)
+    variable result : natural range 0 to 4;
+  begin
+    copy_value(result, a);
+    y <= result;
+  end process;
+end;
+""")
+
+    def test_vhdl_block_scopes(self):
+        self.check_determinism("vhd", """
+entity top is port(a : in bit_vector(2 downto 0); y : out bit_vector(2 downto 0)); end;
+architecture rtl of top is signal value : bit;
+begin
+  value <= a(2);
+  y(2) <= value;
+  lanes: for i in 0 to 1 generate
+    region: block is
+      signal value : bit;
+    begin
+      value <= not a(i);
+      process(all) begin y(i) <= value; end process;
+    end block region;
+  end generate;
+end;
+""")
+
     def test_vhdl_soc_language_features(self):
         self.check_determinism("vhd", """
 entity leaf is generic(filename : string); port(clk, en : in bit;
@@ -2285,6 +2776,36 @@ begin
 end;
 """)
 
+    def test_vhdl_composite_generic_specializations(self):
+        self.check_determinism("vhd_intent", """
+package settings is
+  type item_t is record
+    invert : boolean;
+    mask : bit_vector(2 downto 0);
+  end record;
+  type items_t is array (positive range <>) of item_t;
+  constant base : items_t(1 to 2) := ((true, "001"), (false, "110"));
+  constant shifted : items_t(9 downto 8) := ((true, "001"), (false, "110"));
+end;
+use work.settings.all;
+entity leaf is generic(items : items_t := base);
+  port(a : in bit_vector(2 downto 0); y : out bit_vector(items'range)); end;
+architecture rtl of leaf is begin
+  g: for i in items'range generate
+    y(i) <= '1' when (a = items(i).mask) xor items(i).invert else '0';
+  end generate;
+end;
+use work.settings.all;
+entity top is
+  port(a : in bit_vector(2 downto 0); y, z : out bit_vector(1 downto 0); w : out bit_vector(4 to 4));
+end;
+architecture rtl of top is begin
+  u: entity work.leaf port map(a, y);
+  v: entity work.leaf generic map(shifted) port map(a, z);
+  w_i: entity work.leaf generic map(items => (4 => base(2))) port map(a, w);
+end;
+""")
+
     def test_vhdl_component_generic_defaults(self):
         self.check_determinism("vhd", """
 package settings is constant base : natural := 5; end;
@@ -2307,12 +2828,114 @@ begin
 end;
 """)
 
+    def test_vhdl_static_string_generate(self):
+        self.check_determinism("vhd", """
+package settings is constant prefix : string := "r"; end;
+use work.settings.all;
+entity top is port(a, b : in bit; y : out bit); end;
+architecture rtl of top is
+  constant label_text : string := prefix & "s";
+begin
+  branch_g: if label_text = "rs" generate
+    y <= a xor b;
+  else generate
+    y <= a and b;
+  end generate;
+end;
+""")
+
     def test_vhdl_retained_intent(self):
         from test_najaeda_vhdl_intent import PACKAGE, SOURCE
         self.check_determinism("vhd_intent", PACKAGE + SOURCE)
 
+    def test_vhdl_retained_integer_default(self):
+        self.check_determinism("vhd", """
+library ieee;
+use ieee.std_logic_1164.all;
+entity top is port(clk : in bit; y : out bit); end;
+architecture rtl of top is
+begin
+  process(clk)
+    variable count : integer range 11 to 14;
+  begin
+    if rising_edge(clk) then
+      if count = 14 then count := 11;
+      else count := count + 1; end if;
+      if count = 12 then y <= '1'; else y <= '0'; end if;
+    end if;
+  end process;
+end;
+""")
+
+    def test_vhdl_selected_package_declarations(self):
+        source = """
+package defaults is
+  constant base : positive := 2;
+  constant width : positive := base + 2;
+  constant pattern, spare : bit_vector(width - 1 downto 0) := "1001";
+end;
+library ieee;
+use ieee.std_logic_1164.std_logic_vector;
+use ieee.std_logic_arith.conv_std_logic_vector;
+use ieee.std_logic_arith.conv_integer;
+use ieee.std_logic_arith.unsigned;
+use work.defaults.width, work.defaults.pattern;
+entity top is
+  port (value : in integer range -4 to 7;
+        index_in : in natural range 0 to width - 1;
+        vector_index : in unsigned(0 to 1);
+        mask : out bit_vector(width - 1 downto 0);
+        selected_bit, vector_bit : out bit;
+        result : out std_logic_vector(width - 1 downto 0));
+end;
+architecture rtl of top is
+begin
+  mask <= pattern;
+  selected_bit <= pattern(conv_integer(index_in));
+  vector_bit <= pattern(conv_integer(vector_index));
+  result <= conv_std_logic_vector(conv_integer(value), width);
+end;
+"""
+        self.check_determinism("vhd", source)
+
     def test_vhdl(self):
         self.check_determinism("vhd", VHDL)
+
+    def test_vhdl_std_logic_arith(self):
+        source = """
+library ieee; use ieee.std_logic_1164.all; use ieee.std_logic_arith.all;
+entity top is
+  port (word_in : in std_logic_vector(3 to 5); delta : in signed(1 downto 0);
+        offset_value : in integer range -2 to 2;
+        mixed : out std_logic_vector(3 downto 0); sum : out unsigned(2 downto 0));
+end;
+architecture rtl of top is begin
+  mixed <= delta - unsigned(word_in);
+  sum <= (unsigned(word_in) + offset_value) - 1;
+end;
+"""
+        self.check_determinism("vhd", source)
+
+    def test_vhdl_runtime_numeric_conversions(self):
+        source = """
+library ieee; use ieee.std_logic_1164.all; use ieee.numeric_std.all;
+entity top is
+  port(code : in unsigned(2 downto 0); offset_value : in integer range -6 to 5;
+       index_bits : out unsigned(3 downto 0); offset_bits : out signed(33 downto 0));
+end;
+architecture rtl of top is begin
+  index_bits <= to_unsigned(to_integer(code) - 2, index_bits'length);
+  offset_bits <= to_signed(offset_value, offset_bits'length);
+end;
+"""
+        self.check_determinism("vhd", source)
+
+
+def load_tests(loader, tests, pattern):
+    # CI runs this file directly when it also runs broad unittest discovery.
+    if __name__ != "__main__" and os.environ.get("NAJA_DETERMINISM_RUN_SEPARATELY") == "1":
+        return unittest.TestSuite()
+    return tests
 
 
 if __name__ == "__main__":
@@ -2320,9 +2943,9 @@ if __name__ == "__main__":
         worker(*sys.argv[2:])
     elif len(sys.argv) > 1 and sys.argv[1] == "--load-worker":
         from najaeda import naja
-        if len(sys.argv) > 4 and sys.argv[4] in ("sv_liberty", "vhd_liberty"):
+        if len(sys.argv) > 4 and sys.argv[4] in ("sv_liberty", "vhd_liberty", "vhd_primitive_generics"):
             db = naja.NLDB.create(naja.NLUniverse.create())
-            db.loadLibertyPrimitives([str(Path(sys.argv[2]).parents[2] / "cells.lib")])
+            load_external_cells(db, sys.argv[4], Path(sys.argv[2]).parents[2] / "cells.lib")
         elif len(sys.argv) > 4 and sys.argv[4] in ("liberty_cones", "liberty_timing", "liberty_cp"):
             db = naja.NLDB.create(naja.NLUniverse.create())
             db.loadLibertyPrimitives([str(Path(sys.argv[2]).parents[2] / ("source." + sys.argv[4]))])

@@ -23,11 +23,11 @@ static uint8_t code[DP_CCSDS_415_SF];
 static const double grid_esn0[] = { 4.0, 5.0, 6.0, 7.0, 8.0, 10.0 };
 #define N_GRID (sizeof grid_esn0 / sizeof *grid_esn0)
 
-/* 1. dp_s415_pass_f_at() is the range law's rate: at every second of a
+/* 1. dp_pass_f_at() is the range law's rate: at every second of a
    pass, at both carriers and the first, middle and last passes of each,
    it equals -fc / c times the central difference of
-   dp_s415_pass_range_at(), the law the pass table's ranges and levels come
-   from. dp_s415_pass_curve() samples f_at itself, so the curve and the
+   dp_pass_range_at(), the law the pass table's ranges and levels come
+   from. dp_pass_curve() samples f_at itself, so the curve and the
    draw's residual share this one formula, and this is the test that holds
    the formula to the geometry. Rejects: a wrong constant or sign in f_at
    (the residual test, which reads f_at back, stays green under it). */
@@ -48,20 +48,21 @@ test_f_at_is_the_range_rate (void)
       for (int j = 0; j < 3; j++)
         {
           const dp_s415_pass_row_t *r = &rows[pick[j]];
-          dp_s415_pass_geo_t        g;
-          DP_REQUIRE (dp_s415_pass_geometry (r->alt_km, r->el_deg, &g));
+          dp_pass_geo_t             g;
+          DP_REQUIRE (dp_pass_geometry (r->alt_km, r->el_deg,
+                                        DP_S415_PASS_MASK_DEG, 0.0, &g));
           const double h     = 1e-3;
           double       worst = 0.0;
           /* from the earliest prediction a draw evaluates, an age of
              2 tmax before the rise, to the set */
           for (double t = -3.0 * g.tmax; t < g.tmax - 1.0; t += 1.0)
             {
-              const double law = -r->fc_hz / DP_S415_PASS_C_KMS
-                                 * (dp_s415_pass_range_at (&g, t + h)
-                                    - dp_s415_pass_range_at (&g, t - h))
+              const double law = -r->fc_hz / DP_PASS_C_KMS
+                                 * (dp_pass_range_at (&g, t + h)
+                                    - dp_pass_range_at (&g, t - h))
                                  / (2.0 * h);
-              worst = fmax (worst,
-                            fabs (dp_s415_pass_f_at (&g, r->fc_hz, t) - law));
+              worst
+                  = fmax (worst, fabs (dp_pass_f_at (&g, r->fc_hz, t) - law));
             }
           /* the central difference's own error at h = 1 ms is under a
              millihertz on a 60 kHz curve; a wrong constant moves f by
@@ -174,29 +175,30 @@ test_track_is_the_residual_within_the_span (void)
       dp_s415_draw_t d;
       const int      k = (int)(s & 1u);
       DP_REQUIRE (dp_s415_draw (&d, code, k, 4.0, RUN_S, s, NULL) == 0);
-      dp_s415_pass_geo_t g;
-      DP_REQUIRE (dp_s415_pass_geometry (d.row.alt_km, d.row.el_deg, &g));
+      dp_pass_geo_t g;
+      DP_REQUIRE (dp_pass_geometry (d.row.alt_km, d.row.el_deg,
+                                    DP_S415_PASS_MASK_DEG, 0.0, &g));
       DP_CHECK (d.em.track == &d.track && d.track.t == d.kt
                 && d.track.f_hz == d.kf && d.track.n >= 2);
       DP_CHECK (d.tau_s >= 0.0 && d.tau_s <= d.tau_max_s);
       for (size_t i = 0; i < d.track.n; i++)
         {
           const double want
-              = dp_s415_pass_f_at (&g, d.fc, d.t0_s + d.kt[i])
-                - dp_s415_pass_f_at (&g, d.fc, d.t0_s + d.kt[i] - d.tau_s);
+              = dp_pass_f_at (&g, d.fc, d.t0_s + d.kt[i])
+                - dp_pass_f_at (&g, d.fc, d.t0_s + d.kt[i] - d.tau_s);
           /* to rounding: the draw and this line may contract the same
              expression into different fused multiply-adds */
           DP_CHECK (fabs (d.kf[i] - want) <= 1e-6);
           DP_CHECK (fabs (d.kf[i]) <= DP_CCSDS_415_SPAN_HZ);
         }
       DP_CHECK (d.kt[d.track.n - 1] >= RUN_S);
-      DP_CHECK (
-          dp_s415_draw_res_max (&g, d.fc, d.t0_s, d.kt, d.track.n, d.tau_max_s)
-          <= DP_CCSDS_415_SPAN_HZ);
+      DP_CHECK (dp_pass_res_max (dp_pass_law_geo, &g, d.fc, d.t0_s, d.kt,
+                                 d.track.n, d.tau_max_s)
+                <= DP_CCSDS_415_SPAN_HZ);
       /* tight, unless the cap bound it: an age past the pass's length */
       if (d.tau_max_s < 2.0 * g.tmax)
-        DP_CHECK (dp_s415_draw_res_max (&g, d.fc, d.t0_s, d.kt, d.track.n,
-                                        d.tau_max_s + 1e-3)
+        DP_CHECK (dp_pass_res_max (dp_pass_law_geo, &g, d.fc, d.t0_s, d.kt,
+                                   d.track.n, d.tau_max_s + 1e-3)
                   > DP_CCSDS_415_SPAN_HZ);
       /* the run ends before the set */
       DP_CHECK (d.t0_s >= -g.tmax && d.t0_s + d.kt[d.track.n - 1] <= g.tmax);
@@ -218,22 +220,25 @@ test_tau_max_holds_at_every_rise (void)
   dp_s415_pass_row_t rows[64];
   const size_t       n = dp_s415_pass_table (rows, 64);
   DP_REQUIRE (n > 0 && n <= 64);
-  const size_t nk = (size_t)ceil (RUN_S / DP_S415_PASS_DT) + 1;
+  const size_t nk = (size_t)ceil (RUN_S / DP_PASS_DT) + 1;
   double      *kt = malloc (nk * sizeof *kt);
   DP_REQUIRE (kt);
   for (size_t i = 0; i < nk; i++)
-    kt[i] = (double)i * DP_S415_PASS_DT;
+    kt[i] = (double)i * DP_PASS_DT;
   for (size_t r = 0; r < n; r++)
     {
-      dp_s415_pass_geo_t g;
-      DP_REQUIRE (dp_s415_pass_geometry (rows[r].alt_km, rows[r].el_deg, &g));
+      dp_pass_geo_t g;
+      DP_REQUIRE (dp_pass_geometry (rows[r].alt_km, rows[r].el_deg,
+                                    DP_S415_PASS_MASK_DEG, 0.0, &g));
       const double t0 = -g.tmax;
-      const double tm = dp_s415_draw_tau_max (&g, rows[r].fc_hz, t0, kt, nk);
-      double       worst = 0.0;
+      const double tm
+          = dp_pass_tau_max (dp_pass_law_geo, &g, rows[r].fc_hz, t0, kt, nk,
+                             DP_CCSDS_415_SPAN_HZ, 2.0 * g.tmax);
+      double worst = 0.0;
       for (int i = 0; i <= 1000; i++)
-        worst
-            = fmax (worst, dp_s415_draw_res_max (&g, rows[r].fc_hz, t0, kt, nk,
-                                                 tm * (double)i / 1000.0));
+        worst = fmax (worst,
+                      dp_pass_res_max (dp_pass_law_geo, &g, rows[r].fc_hz, t0,
+                                       kt, nk, tm * (double)i / 1000.0));
       DP_CHECK_MSG (worst <= DP_CCSDS_415_SPAN_HZ,
                     "every age up to tau_max stays within the span");
     }
@@ -257,7 +262,7 @@ test_arrival_record (void)
       DP_REQUIRE (dp_s415_draw (&d, code, k, 4.0, RUN_S, s, NULL) == 0);
       const double t = d.lead_s;
       DP_CHECK (fabs (d.res_hz - dp_air_track_f (&d.track, t)) < 0.05);
-      const size_t j     = (size_t)floor (t / DP_S415_PASS_DT);
+      const size_t j     = (size_t)floor (t / DP_PASS_DT);
       const double slope = (d.kf[j + 1] - d.kf[j]) / (d.kt[j + 1] - d.kt[j]);
       DP_CHECK (fabs (d.res_rate_hz_s - slope) < 0.01 + 1e-3 * fabs (slope));
       DP_CHECK (fabs (d.code_doppler_hz
@@ -304,8 +309,9 @@ parts_of (const dp_s415_draw_t *d)
 {
   /* every drawn pass is in scope (the draw refuses one that is not), so
      the geometry is whole; zeroed so an out-of-scope row reads as no span */
-  dp_s415_pass_geo_t g = { 0 };
-  if (!dp_s415_pass_geometry (d->row.alt_km, d->row.el_deg, &g))
+  dp_pass_geo_t g = { 0 };
+  if (!dp_pass_geometry (d->row.alt_km, d->row.el_deg, DP_S415_PASS_MASK_DEG,
+                         0.0, &g))
     return (parts_t){ 0 };
   const double span = 2.0 * g.tmax - d->kt[d->track.n - 1];
   return (parts_t){
@@ -618,6 +624,110 @@ test_a_start_is_named_or_a_lag (void)
   return 0;
 }
 
+/* 14. A frame is found from its own bits: at its opening's first bit, in
+   either polarity, with the length it carries and its check. A failed check
+   leaves the place alone, a length no frame has and a stream that ends early
+   are said so, and nothing is found in a gap. Rejects: a search with no span,
+   which stops in the acquisition sequence; a place chosen by the check. */
+static int
+test_a_frame_is_found_from_its_own_bits (void)
+{
+  enum
+  {
+    OCTETS = 9
+  };
+  static uint8_t s[2048], t[2048];
+  uint8_t        data[8 * OCTETS];
+  uint32_t       rng = 3978u;
+  for (size_t i = 0; i < sizeof data; i++)
+    data[i] = dp_uni (&rng) < 0.5;
+  size_t       data_at = 0;
+  const size_t n
+      = dp_ccsds_415_period (NULL, data, OCTETS, s, sizeof s, &data_at, NULL);
+  DP_CHECK (n > 0);
+  const size_t         open    = DP_CCSDS_415_CODE_ONLY_SYM;
+  dp_syncword_state_t *opening = dp_s415_opening ();
+  DP_REQUIRE (opening != NULL);
+  const int tol = dp_syncword_max_errors_for (opening, sizeof s, 1e-6);
+  DP_REQUIRE (tol > 0);
+  dp_s415_frame_hit_t h;
+#define FIND(bits, len)                                                       \
+  dp_s415_find_frame (opening, bits, len, (uint32_t)tol, &h)
+  for (int inv = 0; inv < 2; inv++)
+    {
+      for (size_t i = 0; i < n; i++)
+        t[i] = (uint8_t)(s[i] ^ inv);
+      DP_CHECK (FIND (t, n) && h.at == open && h.inverted == inv);
+      DP_CHECK (h.octets == OCTETS + 7u && h.fecf == 1);
+      t[data_at + 3] ^= 1;
+      DP_CHECK (FIND (t, n) && h.at == open && h.fecf == 0);
+    }
+  /* a wrong first bit in the opening: the repeats two later fit it less */
+  memcpy (t, s, n);
+  t[open] ^= 1;
+  DP_CHECK (FIND (t, n) && h.at == open && h.fecf == 1);
+  /* the stream ends inside the frame, and inside its length field */
+  DP_CHECK (FIND (s, n - 1) && h.octets == OCTETS + 7u && h.fecf == -1);
+  DP_CHECK (FIND (s, open + DP_S415_KNOWN_BITS + 4) && h.octets == 0
+            && h.fecf == -1);
+  /* a length field of zeros is one octet: shorter than a header */
+  memcpy (t, s, n);
+  memset (t + open + DP_S415_KNOWN_BITS, 0, 10);
+  DP_CHECK (FIND (t, n) && h.at == open && h.octets == 0 && h.fecf == 0);
+  DP_CHECK (!FIND (s, open));
+#undef FIND
+  dp_syncword_destroy (opening);
+  return 0;
+}
+
+static int
+cmp_rate (const void *a, const void *b)
+{
+  const double x = *(const double *)a, y = *(const double *)b;
+  return (x > y) - (x < y);
+}
+
+/* How fast a drawn run moves, against R_env: a draw bounds its prediction's
+   age over the run, so its rate can pass what R_env allows a prediction that
+   stays in the span from rise to set. The design page (section 1.8) and
+   dp_s415_test.h quote what this prints. Seeds 1 to N, the carriers by
+   turns; no largest value, which is the seeds' and not the draw's. */
+static int
+test_how_fast_a_drawn_run_moves (void)
+{
+  enum
+  {
+    N = 300
+  };
+  static double r[N];
+  const double  env = dp_s415_r_env ();
+  for (int secs = 10; secs <= 60; secs += 50)
+    {
+      size_t over = 0;
+      for (uint32_t s = 1; s <= N; s++)
+        {
+          dp_s415_draw_t d;
+          DP_REQUIRE (dp_s415_draw (&d, code, s & 1u, 4.0, secs, s, NULL)
+                      == 0);
+          double m = 0.0;
+          for (size_t i = 1; i < d.track.n; i++)
+            m = fmax (m, fabs (d.kf[i] - d.kf[i - 1]) / DP_PASS_DT);
+          r[s - 1] = m;
+          over += m > env;
+          dp_s415_draw_free (&d);
+        }
+      qsort (r, N, sizeof *r, cmp_rate);
+      printf ("  a drawn run's largest rate, %d draws of %d s, seeds 1 to %d: "
+              "median %.1f Hz/s, 90%% %.1f, 99%% %.1f; %.0f%% pass R_env "
+              "(%.0f)\n",
+              N, secs, N, r[N / 2], r[N * 9 / 10], r[N * 99 / 100],
+              100.0 * (double)over / N, env);
+      DP_CHECK_MSG (r[N / 2] < env && r[N * 99 / 100] > env,
+                    "R_env is past most draws and not all of them");
+    }
+  return 0;
+}
+
 int
 main (void)
 {
@@ -635,5 +745,7 @@ main (void)
   DP_CHECK (test_zero_bits_render_as_the_code_only_window () == 0);
   DP_CHECK (test_the_start_covers_a_symbol () == 0);
   DP_CHECK (test_a_start_is_named_or_a_lag () == 0);
+  DP_CHECK (test_a_frame_is_found_from_its_own_bits () == 0);
+  DP_CHECK (test_how_fast_a_drawn_run_moves () == 0);
   DP_TEST_END ("test_dp_s415_draw");
 }

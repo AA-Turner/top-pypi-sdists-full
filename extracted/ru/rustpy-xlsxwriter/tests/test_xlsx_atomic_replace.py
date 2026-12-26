@@ -6,8 +6,9 @@ the file, so a mistake in the data never touches the target; this covers what
 that check cannot, an I/O error part-way through the write, such as a full
 disk, which used to leave the target truncated.
 
-Targets a temporary cannot stand in for, a symlink or a FIFO, are written
-through directly, as before.
+A symlink to a regular file has the temporary renamed onto the file it
+points to, so the link stays. Targets a temporary cannot stand in for, a
+FIFO or a dangling symlink, are written through directly, as before.
 """
 
 import os
@@ -67,9 +68,7 @@ def test_an_io_error_part_way_leaves_the_old_file(tmp_path, name):
     # Under coverage instrumentation the child's profile would be cut off at
     # the same limit, and a cut-off profile fails the whole coverage merge.
     env = {**os.environ, "LLVM_PROFILE_FILE": os.devnull}
-    done = subprocess.run(
-        [sys.executable, "-c", script], capture_output=True, text=True, env=env
-    )
+    done = subprocess.run([sys.executable, "-c", script], capture_output=True, text=True, env=env)
     assert done.returncode == 0, done.stderr
     assert done.stdout.startswith("OSError"), done.stdout + done.stderr
     assert path.read_bytes() == old
@@ -80,9 +79,7 @@ def test_a_failed_check_leaves_the_old_file(tmp_path):
     path = tmp_path / "out.xlsx"
     old = _old_workbook(path)
     with pytest.raises(ValueError):
-        write_worksheets(
-            [("A", ROWS), ("B", ROWS)], str(path), table={"general": {"name": "Same"}}
-        )
+        write_worksheets([("A", ROWS), ("B", ROWS)], str(path), table={"general": {"name": "Same"}})
     assert path.read_bytes() == old
     assert [p.name for p in tmp_path.iterdir()] == ["out.xlsx"]
 
@@ -170,7 +167,6 @@ def test_a_read_only_target_is_not_replaced(tmp_path):
     assert target.read_bytes() == b"old"
 
 
-@pytest.mark.skipif(os.name != "posix", reason="needs hard links")
 def test_a_hard_linked_target_is_written_through(tmp_path):
     target = tmp_path / "out.xlsx"
     target.write_bytes(b"old")

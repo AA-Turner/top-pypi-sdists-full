@@ -165,6 +165,8 @@ from cayu.sessions._session_continuation import ContinuationPreparation as Conti
 from cayu.sessions._session_continuation import ContinuationRetirement as ContinuationRetirement
 from cayu.sessions._session_continuation import ContinuationTicket as ContinuationTicket
 from cayu.sessions._session_continuation import ContinuationWait as ContinuationWait
+from cayu.sessions.active_time import active_seconds as active_seconds
+from cayu.sessions.active_time import active_time_limit as active_time_limit
 from cayu.sessions.authority import CheckpointRootFieldGuard as CheckpointRootFieldGuard
 from cayu.sessions.authority import CheckpointRootFieldProjection as CheckpointRootFieldProjection
 from cayu.sessions.authority import SessionRunFenced as SessionRunFenced
@@ -259,6 +261,7 @@ from cayu.sessions.context_views import (
     CONTEXT_VIEW_CONTRACT_VERSION as CONTEXT_VIEW_CONTRACT_VERSION,
 )
 from cayu.sessions.context_views import CONTEXT_VIEW_STORE_VERSION as CONTEXT_VIEW_STORE_VERSION
+from cayu.sessions.context_views import CONTEXT_VIEW_WHOLE_HISTORY as CONTEXT_VIEW_WHOLE_HISTORY
 from cayu.sessions.context_views import (
     ContextViewExtensionProjection as ContextViewExtensionProjection,
 )
@@ -277,6 +280,7 @@ from cayu.sessions.context_views import (
 from cayu.sessions.context_views import ContextViewReadback as ContextViewReadback
 from cayu.sessions.context_views import ContextViewSelectionReceipt as ContextViewSelectionReceipt
 from cayu.sessions.context_views import ContextViewSelectionRequest as ContextViewSelectionRequest
+from cayu.sessions.context_views import ContextViewTooLarge as ContextViewTooLarge
 from cayu.sessions.context_views import ParticipantSessionBinding as ParticipantSessionBinding
 from cayu.sessions.context_views import (
     ParticipantSessionCreationReceipt as ParticipantSessionCreationReceipt,
@@ -631,6 +635,7 @@ __all__ = [
     "CHILD_SESSION_RESULT_REFERENCE_VERSION",
     "CONTEXT_VIEW_CONTRACT_VERSION",
     "CONTEXT_VIEW_STORE_VERSION",
+    "CONTEXT_VIEW_WHOLE_HISTORY",
     "CURRENT_CHECKPOINT_SCHEMA_VERSION",
     "DEFAULT_CHILD_SESSION_RESULT_MAX_CHARS",
     "DEFAULT_PENDING_ACTION_RESULT_MAX_BYTES",
@@ -701,6 +706,7 @@ __all__ = [
     "ContextViewReadback",
     "ContextViewSelectionReceipt",
     "ContextViewSelectionRequest",
+    "ContextViewTooLarge",
     "ContinuationRecoveryExpectation",
     "CreateInvocationCommand",
     "DeferredInteractionInput",
@@ -958,6 +964,8 @@ __all__ = [
     "TranscriptSnapshot",
     "TurnRequest",
     "UsageRollupQuery",
+    "active_seconds",
+    "active_time_limit",
     "checkpoint_root_field_projection_from_storage",
     "compare_session_forks",
     "copy_invocation_lifecycle_command",

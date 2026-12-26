@@ -4,9 +4,10 @@
 
 from __future__ import annotations
 
+import importlib.metadata
 import logging
 import weakref
-from collections.abc import Callable
+from collections.abc import Callable, Collection
 from dataclasses import dataclass
 from typing import Any
 
@@ -550,6 +551,29 @@ _HOOK_SPECS: tuple[tuple[str, Callable[..., Any], str], ...] = (
 )
 
 
+def _require_hooks_applied(patched: Collection[str]) -> None:
+    """Refuse an SGLang on which any hook of ``_HOOK_SPECS`` did not apply.
+
+    ``HookRegistry.apply_hooks`` logs a target it cannot resolve and goes on, so
+    the engine would serve with SGLang's own function in that place. Every hook
+    is required: each target exists in the supported release for every model, so
+    an absent one means another release and never a model it does not carry.
+    """
+    missing = sorted({target for target, _, _ in _HOOK_SPECS} - set(patched))
+    if not missing:
+        return
+    from tkv.integrations.sglang._resolution import _SGLANG_BASE, StaleSglangForkError
+
+    try:
+        found = importlib.metadata.version("sglang")
+    except importlib.metadata.PackageNotFoundError:
+        found = "of unknown version"
+    raise StaleSglangForkError(
+        f"The installed SGLang ({found}) does not take these TKV hooks: {', '.join(missing)}. "
+        f"TKV supports SGLang {_SGLANG_BASE}; use an image built from docker/Dockerfile.sglang."
+    )
+
+
 def install_sglang_hooks() -> None:
     "Register TKV's runtime hooks via upstream SGLang's HookRegistry and apply them. Idempotent."
     global _HOOKS_INSTALLED
@@ -560,4 +584,5 @@ def install_sglang_hooks() -> None:
     for target, fn, hook_kind in _HOOK_SPECS:
         HookRegistry.register(target, fn, getattr(HookType, hook_kind))
     HookRegistry.apply_hooks()
+    _require_hooks_applied(HookRegistry._patched)
     _HOOKS_INSTALLED = True

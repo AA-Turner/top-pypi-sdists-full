@@ -8,23 +8,26 @@
 //! so a cell meant for below it cannot be told from one beside it.
 
 use pyo3::prelude::*;
-use pyo3::types::{PyAnyMethods, PyDate, PyDateTime, PyDict, PyInt, PyString};
+use pyo3::types::{PyAnyMethods, PyDate, PyDateTime, PyDict, PyInt, PyString, PyTime};
 use rust_xlsxwriter::{ExcelDateTime, Format, Formula, Note, Worksheet};
 
-use crate::helpers::{
-    py_date_to_excel, py_datetime_to_excel, warn_py, write_num, NumReps, MAX_EXACT_INT,
-};
+use crate::datetime::{py_date_to_excel, py_datetime_to_excel, py_time_to_excel};
+use crate::errors::{warn_py, xlsx_err, LAST_COL, LAST_ROW};
+use crate::excel_write::{write_num, write_opt, NumReps, MAX_EXACT_INT};
 use crate::options::{extract_as, value_err};
-use crate::worksheet::xlsx_err;
 
 const KEYS: [&str; 4] = ["value", "formula", "format", "note"];
+
+const DATE_FORMAT: &str = "yyyy-mm-dd";
+const DATETIME_FORMAT: &str = "yyyy-mm-dd hh:mm:ss";
 
 pub enum Value {
     Text(String),
     Number(f64),
     Bool(bool),
-    /// With `true` for a date without a time of day.
-    DateTime(ExcelDateTime, bool),
+    /// With the number format it shows in unless the cell has its own:
+    /// a date, a datetime or a time of day.
+    DateTime(ExcelDateTime, &'static str),
     Formula(String),
     Rich(Py<crate::rich_text::RichText>),
     Blank,
@@ -53,47 +56,62 @@ fn parse_ref(reference: &str) -> Option<(u32, u16)> {
         .fold(0u32, |n, b| n * 26 + u32::from(b - b'A' + 1))
         - 1;
     let row: u32 = digits.parse().ok()?;
-    ((1..=1_048_576).contains(&row) && col < 16_384).then(|| (row - 1, col as u16))
+    ((1..=LAST_ROW + 1).contains(&row) && col as usize <= LAST_COL).then(|| (row - 1, col as u16))
 }
 
 /// The value, or `None` for a type no cell takes as itself.
 fn known(v: &Bound<'_, PyAny>, at: &str) -> PyResult<Option<Value>> {
     // `pd.NaT` is a datetime whose fields are NaN, so it is caught here.
-    if v.is_none() || crate::helpers::is_pandas_missing(v)? {
+    if v.is_none() || crate::value_cascade::is_pandas_missing(v)? {
         return Ok(Some(Value::Blank));
     }
     if let Ok(s) = v.cast::<PyString>() {
-        return Ok(Some(Value::Text(s.to_str()?.to_owned())));
+        let s = s.to_str()?;
+        crate::errors::check_text(s, at)?;
+        return Ok(Some(Value::Text(s.to_owned())));
     }
     // numpy's bool too, which would otherwise pass as a number.
     if let Ok(b) = v.extract::<bool>() {
         return Ok(Some(Value::Bool(b)));
     }
-    let out_of_range = || value_err(format!("{at} is outside Excel's date range"));
+    let out_of_range = || {
+        let text = match v.cast::<PyDate>() {
+            Ok(_) => crate::datetime::iso_text(v),
+            Err(_) => v.to_string(),
+        };
+        crate::datetime::calendar_err_at(at, &text)
+    };
     if let Ok(dt) = v.cast::<PyDateTime>() {
         let dt = py_datetime_to_excel(dt)?.ok_or_else(out_of_range)?;
-        return Ok(Some(Value::DateTime(dt, false)));
+        return Ok(Some(Value::DateTime(dt, DATETIME_FORMAT)));
     }
     if let Ok(d) = v.cast::<PyDate>() {
         let d = py_date_to_excel(d)?.ok_or_else(out_of_range)?;
-        return Ok(Some(Value::DateTime(d, true)));
+        return Ok(Some(Value::DateTime(d, DATE_FORMAT)));
+    }
+    if let Ok(t) = v.cast::<PyTime>() {
+        return Ok(Some(Value::DateTime(
+            py_time_to_excel(t)?,
+            crate::format::TIME_FORMAT,
+        )));
     }
     // As the data writes it: microseconds is all a `datetime` holds.
     if v.get_type().name()?.to_cow()? == "datetime64" {
-        let item = crate::cell::datetime64_item(v)?.ok_or_else(out_of_range)?;
+        let item = crate::value_cascade::datetime64_item(v)?.ok_or_else(out_of_range)?;
         if item.is_none() {
             return Ok(Some(Value::Blank));
         }
         let dt = item.cast::<PyDateTime>().map_err(|_| out_of_range())?;
         let dt = py_datetime_to_excel(dt)?.ok_or_else(out_of_range)?;
-        return Ok(Some(Value::DateTime(dt, false)));
+        return Ok(Some(Value::DateTime(dt, DATETIME_FORMAT)));
     }
     if let Ok(r) = v.cast::<crate::rich_text::RichText>() {
+        crate::errors::check_text(&r.get().plain(), at)?;
         return Ok(Some(Value::Rich(r.clone().unbind())));
     }
     // A numpy duration passes `__index__` and a complex `float()`, which
     // would write a count or drop the imaginary part; the data refuses both.
-    if matches!(crate::cell::numpy_kind(v), Some('c' | 'm')) {
+    if matches!(crate::value_cascade::numpy_kind(v), Some('c' | 'm')) {
         return Ok(None);
     }
     // Past 2^53 a float would change the digits, so it goes in as text, as
@@ -121,6 +139,8 @@ fn known(v: &Bound<'_, PyAny>, at: &str) -> PyResult<Option<Value>> {
         return Ok(Some(Value::Text(i.str()?.to_str()?.to_owned())));
     }
     if let Ok(n) = v.extract::<f64>() {
+        // A numpy float32/float16 keeps its short decimal, as in the data.
+        let n = crate::csv_text::shortest(n, crate::csv_text::numpy_float_width(v));
         return Ok(Some(Value::Number(n)));
     }
     Ok(None)
@@ -134,7 +154,7 @@ pub fn value(v: &Bound<'_, PyAny>, at: &str) -> PyResult<Value> {
             .map(|n| n.to_string())
             .unwrap_or_default();
         value_err(format!(
-            "{at} takes text, RichText, a number, a bool, a date or None, not {name}"
+            "{at} takes text, RichText, a number, a bool, a date, a time or None, not {name}"
         ))
     })
 }
@@ -144,7 +164,11 @@ pub fn value(v: &Bound<'_, PyAny>, at: &str) -> PyResult<Value> {
 pub fn value_or_text(v: &Bound<'_, PyAny>, at: &str) -> PyResult<Value> {
     match known(v, at)? {
         Some(value) => Ok(value),
-        None => Ok(Value::Text(v.str()?.to_str()?.to_owned())),
+        None => {
+            let text = v.str()?.to_str()?.to_owned();
+            crate::errors::check_text(&text, at)?;
+            Ok(Value::Text(text))
+        }
     }
 }
 
@@ -192,7 +216,12 @@ impl Cells {
                         "cells: '{at}' takes 'value' or 'formula', not both"
                     )))
                 }
-                (_, Some(f)) => Value::Formula(extract_as(&f, "formula", &what)?),
+                (_, Some(f)) => {
+                    let f: String = extract_as(&f, "formula", &what)?;
+                    crate::formula::check_formula(&f, &what)?;
+                    crate::formula::check_no_placeholders(&f, &what)?;
+                    Value::Formula(f)
+                }
                 (Some(v), None) => value(&v, &what)?,
                 (None, None) => Value::Blank,
             };
@@ -201,7 +230,11 @@ impl Cells {
                 None => None,
             };
             let note = match opts.get_item("note")? {
-                Some(n) => Some(extract_as(&n, "note", &what)?),
+                Some(n) => {
+                    let note: String = extract_as(&n, "note", &what)?;
+                    crate::notes::has_text(&note, &format!("{what}: note"))?;
+                    Some(note)
+                }
                 None => None,
             };
             out.push(Cell {
@@ -275,6 +308,23 @@ impl Cells {
         Ok(())
     }
 
+    /// Rewrite each cell with no format with `guard`'s format for its
+    /// column, under its row's format; see [`crate::worksheet::DateGuard`].
+    pub fn keep_general<'f>(
+        &self,
+        worksheet: &mut Worksheet,
+        guard: impl Fn(usize) -> Option<&'f Format>,
+        layout: &crate::layout::SheetLayout,
+    ) -> PyResult<()> {
+        for c in self.0.iter().filter(|c| c.format.is_none()) {
+            if let Some(g) = guard(usize::from(c.col)) {
+                let row_fmt = layout.row_format(c.row);
+                keep_general(worksheet, c.row, c.col, &c.value, g, row_fmt, layout.reps())?;
+            }
+        }
+        Ok(())
+    }
+
     /// Refuse a cell inside a merged range, the top-left one included: the
     /// merge covers it, so it would be written where nobody can see it.
     pub fn check_merges(&self, merges: &[(u32, u16, u32, u16)]) -> PyResult<()> {
@@ -293,6 +343,34 @@ impl Cells {
         }
         Ok(())
     }
+}
+
+/// Write `value` again with `general`, unless it carries a format anyway (a
+/// datetime) or is no cell at all (a blank). On a `row_formats` row the
+/// row's format goes on top: a cell without one would combine it with the
+/// column's datetime format. A number format of the row's wins over General.
+pub fn keep_general(
+    worksheet: &mut Worksheet,
+    row: u32,
+    col: u16,
+    value: &Value,
+    general: &Format,
+    row_fmt: Option<&Format>,
+    reps: NumReps<'_>,
+) -> PyResult<()> {
+    if matches!(value, Value::DateTime(..) | Value::Blank) {
+        return Ok(());
+    }
+    let merged = row_fmt.map(|r| r.merge(general));
+    write(
+        worksheet,
+        row,
+        col,
+        value,
+        Some(merged.as_ref().unwrap_or(general)),
+        None,
+        reps,
+    )
 }
 
 /// Write one value, as a cell in `cells` or the value of a merged range.
@@ -316,26 +394,13 @@ pub fn write(
         _ => fmt,
     };
     match value {
-        Value::Text(s) => match fmt {
-            Some(f) => worksheet.write_string_with_format(row, col, s, f),
-            None => worksheet.write_string(row, col, s),
-        },
+        Value::Text(s) => write_opt(worksheet, row, col, s, fmt),
         // NaN and infinity as in the data: blank, or `na_rep` and
         // `inf_value`.
-        Value::Number(n) => {
-            write_num(worksheet, row, col, *n, fmt, reps)?;
-            Ok(&mut *worksheet)
-        }
-        Value::Bool(b) => match fmt {
-            Some(f) => worksheet.write_boolean_with_format(row, col, *b, f),
-            None => worksheet.write_boolean(row, col, *b),
-        },
-        Value::DateTime(dt, is_date) => {
-            let default = Format::new().set_num_format(if *is_date {
-                "yyyy-mm-dd"
-            } else {
-                "yyyy-mm-dd hh:mm:ss"
-            });
+        Value::Number(n) => write_num(worksheet, row, col, *n, fmt, reps),
+        Value::Bool(b) => write_opt(worksheet, row, col, *b, fmt),
+        Value::DateTime(dt, num_format) => {
+            let default = Format::new().set_num_format(*num_format);
             // A given format without a number format, say only alignment,
             // keeps the date one rather than showing the serial number.
             let fmt = match (fmt, row_fmt) {
@@ -343,23 +408,18 @@ pub fn write(
                 (None, Some(r)) => default.merge(r),
                 (None, None) => default,
             };
-            worksheet.write_datetime_with_format(row, col, dt, &fmt)
+            write_opt(worksheet, row, col, dt, Some(&fmt))
         }
-        Value::Formula(f) => match fmt {
-            Some(fm) => worksheet.write_formula_with_format(row, col, Formula::new(f), fm),
-            None => worksheet.write_formula(row, col, Formula::new(f)),
-        },
-        Value::Rich(r) => {
-            r.get().write(worksheet, row, col, fmt)?;
-            Ok(&mut *worksheet)
-        }
+        Value::Formula(f) => write_opt(worksheet, row, col, Formula::new(f), fmt),
+        Value::Rich(r) => r.get().write(worksheet, row, col, fmt),
         Value::Blank => match fmt {
-            Some(f) => worksheet.write_blank(row, col, f),
-            None => Ok(&mut *worksheet),
+            Some(f) => worksheet
+                .write_blank(row, col, f)
+                .map(|_| ())
+                .map_err(xlsx_err),
+            None => Ok(()),
         },
     }
-    .map_err(xlsx_err)?;
-    Ok(())
 }
 
 #[cfg(test)]

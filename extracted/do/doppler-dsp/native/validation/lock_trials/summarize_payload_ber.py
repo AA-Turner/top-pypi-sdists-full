@@ -37,6 +37,11 @@ frame that had no output mapped to it. So a trial that never syncs
 contributes all of its post-T0 payload bits as errors. A lost frame is the
 worst payload outcome and the headline must show it, not drop it.
 
+A frame whose alignment was refused (``unaligned``, #3978) is lost, and it
+fails the verdict as any lost frame after sync does. Nothing says where its
+bits are, so it is in no error rate: the ``unaligned`` column is what shows
+it. A record written before the reason existed has none.
+
 Pre-T0 frames are acquisition, not tracking: they stay out of the headline.
 
 The polarity
@@ -68,9 +73,15 @@ opens the scoring for every trial alike; it does not bound sync on the
 split by the trial's own ``t_sync_s``:
 
 * ``lost``: scored frames not delivered, the rule as coded (T0).
+* ``unaligned``: of those, frames whose alignment was refused. "-" when a
+  per-trial file was written before the column existed.
 * ``lost before sync``: of those, frames that start before the trial's
   ``t_sync_s``, with their seeds.
-* ``lost after sync``: the difference.
+  A frame that opens before the lock is one of them, even when its bits read
+  right: a receiver finds a frame by its opening, so it could not deliver it.
+* ``lost to the finder``: of those, frames lost only because the receiver's
+  own search did not place them ("The finder"), whenever they start.
+* ``lost after sync``: the rest.
 * ``t_sync p50 / p95 / max``: over the synced trials, percentiles by linear
   interpolation; ``synced after T0`` counts the trials whose sync is later
   than the record's T0.
@@ -95,6 +106,12 @@ are not:
   window at all, so it scores no frame; it fails here rather than passing
   on zero frames.
 * ``undeclared`` and ``inv after decl``, as above.
+* ``finder misses``: frames the receiver's own search did not place ("The
+  finder"), when there are more than its predicted miss rate allows for that
+  many frames at 95 % (``allowed``). They are in ``lost``; those lost for
+  nothing else are judged here and not under ``lost after sync``.
+* ``false frames``: places the search declared that hold no frame. Its
+  false-alarm rate makes one in a run a fault, so any fails.
 
 A record set without the delivered or declaration columns cannot be judged
 and fails. The last line, ``verdict: PASS`` or ``verdict: FAIL``, is over
@@ -135,8 +152,7 @@ Diagnostics beside the headline, all read as delivered:
   with no transitions. "-" for records written before the column existed.
 * ``frames``, ``delivered``, ``ber_deliv``: the owner's "sync word found,
   payload extracted" (plan §3). Each scored frame is read at its own lag,
-  tracked from the last placed frame's (a flywheel on the truth, the
-  meter's one declared deviation); it is delivered when its payload, read
+  detected or refused by the trial; it is delivered when its payload, read
   as above with undelivered bits as errors, holds at most its own bound
   k(n), the record's ``loss_bound`` (the trial's
   PBT_FALSE_LOSS says how it is set). ``ber_deliv`` is over delivered
@@ -188,6 +204,32 @@ scored frames that start after the trial's sync (the record's ``tau_n``,
 
 Records written before the columns existed print "-".
 
+The finder
+----------
+A fifth table asks whether a receiver finds its own frames. From the lock
+on, dp_s415_find_frame() (native/tests/dp_s415_test.h) reads the decisions
+alone; the truth only judges the place it gives.
+
+* ``frames``: scored frames whose opening comes after the lock.
+* ``in place``: found where the truth has them.
+* ``missed``, ``misplaced``: not found, and found elsewhere. Both are lost
+  frames. ``allowed``: the most of the two that the predicted miss rate (the
+  record's ``find_p_miss``) gives with a chance of 5 % or more over these
+  frames; the verdict fails on one more. ``false``: a frame found where none
+  was sent.
+* ``FECF failed``: found in place, with a bit error the check caught.
+* ``frame error rate``: missed, misplaced and FECF failed, over ``frames``.
+* ``neighbors' lag``: of the frames too short for their lag to be detected,
+  read at the lag their neighbors share, how many the finder put at that
+  same lag.
+
+A line under the table counts the frames ``read where the finder put them``:
+neither their own symbols nor their neighbors gave a lag, and the finder
+placed them by the known bits alone. They are in the error rates, at that
+place. A frame the finder did not place either stays ``unaligned``.
+
+Records written before the columns existed print "-".
+
 The interval
 ------------
 Errors cluster inside a trial (a lost frame is a block of errors, a slip
@@ -209,9 +251,10 @@ import os
 import re
 import sys
 from collections import defaultdict
-from statistics import NormalDist
 
 import numpy as np
+
+from doppler.ber import ber_loss_db
 
 NAME = re.compile(r"s(\d+)_e(\d+)\.csv$")
 B = 10000
@@ -249,10 +292,25 @@ def read_trial(path: str) -> tuple[dict[str, str], dict[str, float]] | None:
     t["t0"] = float(meta.get("t0_s", "nan"))
     t["has_genie"] = "genie_errors" in (reader.fieldnames or [])
     t["has_tau"] = "tau_n" in (reader.fieldnames or [])
+    t["has_find"] = "findable" in (reader.fieldnames or [])
+    t["w_false"] = int(meta.get("find_false", "0"))
+    p_miss = float(meta.get("find_p_miss", "0"))
     for r in rows:
         nb, ne = int(r["n_payload_bits"]), int(r["n_errors"])
         nm, nc = int(r["n_mapped"]), int(r["n_err_complement"])
         reason = r["reason"]
+        if t["has_find"] and r["findable"] == "1":
+            found, right = r["found"] == "1", r["found_right"] == "1"
+            t["w_n"] += 1
+            t["w_exp"] += p_miss
+            t["w_right"] += right
+            t["w_miss"] += not found
+            t["w_off"] += found and not right
+            t["w_fecf"] += right and r["fecf"] != "1"
+            if r["aligned"] == "2":
+                t["w_btw"] += 1
+                t["w_btw_same"] += found and r["found_lag"] == r["lag_frame"]
+            t["w_read"] += r["aligned"] == "3"
         # The first N payload symbols after the gap (plan amendment D);
         # absent from records written before the column existed.
         fb = int(r.get("n_first_bits") or 0)
@@ -279,6 +337,10 @@ def read_trial(path: str) -> tuple[dict[str, str], dict[str, float]] | None:
             t["a_bits"] += ab
             t["a_undelivered"] += ab - am
             t["a_err"] += ae
+        if reason == "unaligned":
+            t["sent"] += 1
+            t["unaligned"] += 1
+            t["lost_pre_sync"] += float(r["t_start_s"]) < t["t_sync"]
         if reason == "scored" and t["has_deliv"]:
             t["sent"] += 1
             se = int(r["start_errors"])
@@ -291,7 +353,20 @@ def read_trial(path: str) -> tuple[dict[str, str], dict[str, float]] | None:
                 t["inv_after"] += r["inverted"] == "1"
             # Same NaN rule: a never-synced trial's lost frames are all
             # after sync.
-            if r["delivered"] != "1" and float(r["t_start_s"]) < t["t_sync"]:
+            # A frame lost only because the finder did not place it is judged
+            # as a miss, whenever it starts.
+            unplaced = (
+                t["has_find"]
+                and r["findable"] == "1"
+                and r["found_right"] != "1"
+                and int(r["payload_errors"]) <= int(r["loss_bound"])
+            )
+            t["w_lost"] += unplaced
+            if (
+                r["delivered"] != "1"
+                and not unplaced
+                and float(r["t_start_s"]) < t["t_sync"]
+            ):
                 t["lost_pre_sync"] += 1
             if r["delivered"] == "1":
                 t["deliv"] += 1
@@ -346,10 +421,7 @@ def ratio_ci(err: list[float], bits: list[float], seed: int) -> tuple:
 
 def loss_db(esn0_db: float, ber: float) -> float:
     """Es/N0 (dB) lost against uncoded BPSK theory at this BER."""
-    if not 0.0 < ber < 0.5:
-        return math.nan
-    q = NormalDist().inv_cdf(1.0 - ber)
-    return esn0_db - 10.0 * math.log10(q * q / 2.0)
+    return ber_loss_db(2, esn0_db, float(ber))
 
 
 def loss_gap_ci(
@@ -433,6 +505,75 @@ def timing_fields(ts: list[dict[str, float]]) -> dict[str, object]:
         "tau_bias_lo": min(bias) if bias else math.nan,
         "tau_bias_hi": max(bias) if bias else math.nan,
     }
+
+
+FIND = (
+    "w_n", "w_right", "w_miss", "w_off", "w_false", "w_fecf", "w_btw",
+    "w_btw_same", "w_lost", "w_exp", "w_read",
+)  # fmt: skip
+#: Their columns in the per-trial file, in the same order.
+FIND_COLS = (
+    "find_frames", "find_in_place", "find_missed", "find_misplaced",
+    "find_false", "find_fecf_failed", "find_neighbors", "find_neighbors_same",
+    "find_lost", "find_expected_misses", "find_read",
+)  # fmt: skip
+# zip(strict=True) is 3.10+; the floor is 3.9, so check by hand.
+assert len(FIND) == len(FIND_COLS)
+MISS_CONF = 0.95
+
+
+def misses_allowed(expected: float) -> int:
+    """The most misses a predicted count gives with a chance of 5 % or more.
+
+    The frames are many and each one's chance is small, so their number is
+    Poisson: the largest ``k`` with ``P(X >= k) >= 1 - MISS_CONF``."""
+    if expected <= 0:
+        return 0
+    k, tail = 0, 1.0
+    while True:
+        # In logs: exp(-expected) alone is 0 past about 745.
+        log_p = k * math.log(expected) - expected - math.lgamma(k + 1)
+        tail -= math.exp(log_p)
+        if tail < 1 - MISS_CONF:
+            return k
+        k += 1
+
+
+def find_fields(ts: list[dict[str, float]]) -> dict[str, object]:
+    """The fifth table's fields over one level's trials."""
+    if not all(t["has_find"] for t in ts):
+        return {"find_ok": False}
+    r = {k: sum(t[k] for t in ts) for k in FIND}
+    return r | {"find_ok": True, "w_allowed": misses_allowed(r["w_exp"])}
+
+
+def print_find_table(rows: dict[int, dict]) -> None:
+    """Print the finder's table (module docstring, "The finder")."""
+    print(
+        "| Es/N0 dB | frames | in place | missed | misplaced | allowed "
+        "| false | FECF failed | frame error rate | neighbors' lag |"
+    )
+    print("|" + "---|" * 10)
+    for db, r in rows.items():
+        if not r["find_ok"]:
+            print(f"| {db} " + "| - " * 9 + "|")
+            continue
+        bad = r["w_miss"] + r["w_off"] + r["w_fecf"]
+        fer = f"{bad / r['w_n']:.3g}" if r["w_n"] else "-"
+        print(
+            f"| {db} | "
+            + " | ".join(str(int(r[k])) for k in FIND[:4])
+            + f" | {r['w_allowed']} | {int(r['w_false'])} | {int(r['w_fecf'])}"
+            + f" | {fer} | {int(r['w_btw_same'])} of {int(r['w_btw'])} |"
+        )
+    read = [
+        f"{int(r['w_read'])} at {db} dB"
+        for db, r in rows.items()
+        if r["find_ok"]
+    ]
+    if read:
+        print("\nRead where the finder put them: " + ", ".join(read))
+    print()
 
 
 def print_timing_table(rows: dict[int, dict]) -> None:
@@ -603,6 +744,7 @@ def summarize(
             | sync_fields(ts)
             | genie_fields(db, ts)
             | timing_fields(ts)
+            | find_fields(ts)
         )
     for r in out.values():
         r["fails"] = verdict(r)
@@ -616,14 +758,24 @@ def verdict(r: dict) -> list[str]:
     does not count; a trial that never synced always does."""
     if not (r["deliv_ok"] and r["decl_ok"]):
         return ["record cannot be judged"]
+    lost = r["sent"] - r["deliv"] - r["lost_pre_sync"]
+    misses, allowed = 0.0, 0
+    if r["find_ok"]:
+        lost -= r["w_lost"]
+        misses, allowed = r["w_miss"] + r["w_off"], r["w_allowed"]
     counts = {
-        "lost after sync": r["sent"] - r["deliv"] - r["lost_pre_sync"],
+        "lost after sync": lost,
         "no output after sync": r["no_out_after_sync"],
         "never synced": r["never"],
         "undeclared": r["undeclared"],
         "inv after decl": r["inv_after"],
     }
-    return [f"{k} {int(v)}" for k, v in counts.items() if v]
+    fails = [f"{k} {int(v)}" for k, v in counts.items() if v]
+    if r["find_ok"] and r["w_false"]:
+        fails.append(f"false frames {int(r['w_false'])}")
+    if misses > allowed:
+        fails.append(f"finder misses {int(misses)}, allowed {allowed}")
+    return fails
 
 
 def write_per_trial(
@@ -637,7 +789,7 @@ def write_per_trial(
         "slips", "gap_drift_rms", "pre_decl", "inverted_after_decl",
         "t0_s", "lost_before_sync", "no_output", "no_output_after_sync",
         "has_lag", "genie_bits", "genie_errors", "genie_delivered_errors",
-        "tau_n", "tau_sum", "tau_ss",
+        "tau_n", "tau_sum", "tau_ss", "unaligned", *FIND_COLS,
     ]  # fmt: skip
     with open(path, "w", newline="") as f:
         w = csv.writer(f)
@@ -691,6 +843,11 @@ def write_per_trial(
                             if t["has_tau"]
                             else ["", "", ""]
                         ),
+                        int(t["unaligned"]),
+                        *(
+                            f"{t[k]:.6g}" if t["has_find"] else ""
+                            for k in FIND
+                        ),
                     ]
                 )
 
@@ -700,12 +857,14 @@ def sync_fields(ts: list[dict[str, float]]) -> dict[str, object]:
 
     Each trial is a dict with ``seed``, ``t_sync``, ``t_decl``, ``t0``,
     ``has_lag``, ``sent``, ``deliv``, ``lost_pre_sync``,
-    ``no_out_after_sync`` and ``inv_after``: read_trial's form, or one
-    per-trial row read back by judge."""
+    ``no_out_after_sync``, ``inv_after`` and ``unaligned`` (NaN when the
+    record does not say): read_trial's form, or one per-trial row read back
+    by judge."""
     ok = [t["t_sync"] for t in ts if not math.isnan(t["t_sync"])]
     return {
         "sent": sum(t["sent"] for t in ts),
         "deliv": sum(t["deliv"] for t in ts),
+        "unaligned": sum(t["unaligned"] for t in ts),
         "never": sum(not t["has_lag"] or math.isnan(t["t_sync"]) for t in ts),
         "undeclared": sum(math.isnan(t["t_decl"]) for t in ts),
         "inv_after": sum(t["inv_after"] for t in ts),
@@ -750,11 +909,18 @@ def judge(path: str) -> tuple[dict[int, dict], set[float]]:
                     "lost_pre_sync": int(c["lost_before_sync"]),
                     "no_out_after_sync": int(c["no_output_after_sync"]),
                     "inv_after": int(c["inverted_after_decl"]),
+                    "unaligned": float(c.get("unaligned") or "nan"),
+                    "has_find": bool(c.get("find_frames")),
+                }
+                | {
+                    k: float(c.get(name) or 0)
+                    for k, name in zip(FIND, FIND_COLS)
                 }
             )
     out = {}
     for db, ts in sorted(by_db.items()):
-        r = sync_fields(ts) | {"deliv_ok": True, "decl_ok": True}
+        r = sync_fields(ts) | find_fields(ts)
+        r |= {"deliv_ok": True, "decl_ok": True}
         r["fails"] = verdict(r)
         out[db] = r
     if not out:
@@ -765,17 +931,22 @@ def judge(path: str) -> tuple[dict[int, dict], set[float]]:
 def print_sync_table(rows: dict[int, dict]) -> int:
     """Print the second table and the verdict; return the exit status."""
     print(
-        "| Es/N0 dB | lost | lost before sync | seeds | lost after sync "
-        "| t_sync p50 / p95 / max s | synced after T0 | declared after T0 "
+        "| Es/N0 dB | lost | unaligned | lost before sync | seeds "
+        "| lost after sync | lost to the finder "
+        "| t_sync p50 / p95 / max s | synced after T0 "
+        "| declared after T0 "
         "| no output after sync | never synced | verdict |"
     )
-    print("|" + "---|" * 11)
+    print("|" + "---|" * 13)
     for db, r in rows.items():
         lost = int(r["sent"] - r["deliv"])
         pre = int(r["lost_pre_sync"])
+        by_find = int(r["w_lost"]) if r["find_ok"] else 0
+        un = "-" if math.isnan(r["unaligned"]) else int(r["unaligned"])
         seeds = ", ".join(str(s) for s in r["pre_sync_seeds"]) or "-"
         print(
-            f"| {db} | {lost} | {pre} | {seeds} | {lost - pre} "
+            f"| {db} | {lost} | {un} | {pre} | {seeds} "
+            f"| {lost - pre - by_find} | {by_find} "
             f"| {r['t_sync_med']:.3f} / {r['t_sync_p95']:.3f} / "
             f"{r['t_sync_max']:.3f} "
             f"| {int(r['sync_after_t0'])} | {int(r['decl_after_t0'])} "
@@ -870,6 +1041,7 @@ def main(args: list[str]) -> int:
     print()
     print_genie_table(rows)
     print_timing_table(rows)
+    print_find_table(rows)
     return print_sync_table(rows)
 
 

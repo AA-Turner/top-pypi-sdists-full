@@ -561,7 +561,10 @@ __device__ __forceinline__ void warp_compress_regs_sc(
             const float LUT_SC = (float)LUT_G / (2.0f * LUT_T);
 
             uint32_t miss_pi_mask = 0u;
+            uint32_t c4_arr[EPT / 2];
 
+            // Issue all EPT/2 LUT probes in flight simultaneously to hide L2 latency
+            // across the 256 KiB table before consuming any result.
             #pragma unroll
             for (int pi = 0; pi < EPT / 2; pi++) {
                 float p0 = y[2 * pi], p1 = y[2 * pi + 1];
@@ -569,12 +572,14 @@ __device__ __forceinline__ void warp_compress_regs_sc(
                 float fy = (p1 + LUT_T) * LUT_SC;
                 bool inb = (fx >= 0.0f) & (fx < (float)LUT_G) &
                            (fy >= 0.0f) & (fy < (float)LUT_G);
-                // One fallback, two ways in: a point off the grid has no cell,
-                // and a cell the builder could not bound to four carries the
-                // marker. Both mean "the 4-wide probe cannot be trusted here",
-                // and both take the exact scan below.
-                uint32_t c4 = inb ? __ldg(&vq_lut[(int)fx * LUT_G + (int)fy])
-                                  : VQ2_LUT_EXACT_SCAN;
+                c4_arr[pi] = inb ? __ldg(&vq_lut[(int)fx * LUT_G + (int)fy])
+                                 : VQ2_LUT_EXACT_SCAN;
+            }
+
+            #pragma unroll
+            for (int pi = 0; pi < EPT / 2; pi++) {
+                float p0 = y[2 * pi], p1 = y[2 * pi + 1];
+                uint32_t c4 = c4_arr[pi];
                 if (c4 == VQ2_LUT_EXACT_SCAN) {
                     miss_pi_mask |= (1u << pi);
                     pair_idx[pi] = 0u;
@@ -1060,10 +1065,62 @@ __device__ __forceinline__ void tkv_pre_store(
     }
 }
 
+__device__ __forceinline__ void tkv_pre_load_bf16_or_f32(
+    const void* base, int is_f32, int lane, float (&dst)[EPT]
+) {
+    if (is_f32) {
+        const float* p = reinterpret_cast<const float*>(base) + lane * EPT;
+        if constexpr (EPT == 8) {
+            if ((reinterpret_cast<uintptr_t>(p) & 15u) == 0u) {
+                const float4 v0 = reinterpret_cast<const float4*>(p)[0];
+                const float4 v1 = reinterpret_cast<const float4*>(p)[1];
+                dst[0] = v0.x; dst[1] = v0.y; dst[2] = v0.z; dst[3] = v0.w;
+                dst[4] = v1.x; dst[5] = v1.y; dst[6] = v1.z; dst[7] = v1.w;
+                return;
+            }
+        } else if constexpr (EPT == 4) {
+            if ((reinterpret_cast<uintptr_t>(p) & 15u) == 0u) {
+                const float4 v0 = reinterpret_cast<const float4*>(p)[0];
+                dst[0] = v0.x; dst[1] = v0.y; dst[2] = v0.z; dst[3] = v0.w;
+                return;
+            }
+        }
+        #pragma unroll
+        for (int e = 0; e < EPT; e++) dst[e] = p[e];
+    } else {
+        const unsigned short* u = reinterpret_cast<const unsigned short*>(base) + lane * EPT;
+        unsigned short h[EPT];
+        if constexpr (EPT == 8) {
+            if ((reinterpret_cast<uintptr_t>(u) & 15u) == 0u) {
+                uint4 v = *reinterpret_cast<const uint4*>(u);
+                memcpy(h, &v, sizeof(h));
+            } else {
+                #pragma unroll
+                for (int e = 0; e < EPT; e++) h[e] = u[e];
+            }
+        } else if constexpr (EPT == 4) {
+            if ((reinterpret_cast<uintptr_t>(u) & 7u) == 0u) {
+                uint2 v = *reinterpret_cast<const uint2*>(u);
+                memcpy(h, &v, sizeof(h));
+            } else {
+                #pragma unroll
+                for (int e = 0; e < EPT; e++) h[e] = u[e];
+            }
+        } else {
+            #pragma unroll
+            for (int e = 0; e < EPT; e++) h[e] = u[e];
+        }
+        #pragma unroll
+        for (int e = 0; e < EPT; e++) dst[e] = __bfloat162float(__ushort_as_bfloat16(h[e]));
+    }
+}
+
 __device__ __forceinline__ void tkv_pre_transform(
     const TkvPreArgs& a, const void* norm_w, int n, int lane, float (&x)[EPT]
 ) {
     if (norm_w != nullptr) {
+        float wv[EPT];
+        tkv_pre_load_bf16_or_f32(norm_w, a.norm_w_f32, lane, wv);
         float ss = 0.0f;
         #pragma unroll
         for (int e = 0; e < EPT; e++) ss += x[e] * x[e];
@@ -1072,12 +1129,8 @@ __device__ __forceinline__ void tkv_pre_transform(
         const float r = rsqrtf(ss * (1.0f / HEAD_DIM) + a.eps);
         #pragma unroll
         for (int e = 0; e < EPT; e++) {
-            const int d = lane * EPT + e;
-            const float w = a.norm_w_f32
-                ? reinterpret_cast<const float*>(norm_w)[d]
-                : __bfloat162float(reinterpret_cast<const __nv_bfloat16*>(norm_w)[d]);
-            x[e] = (a.norm_mode == 1) ? tkv_bf16_round(tkv_bf16_round(x[e] * r) * w)
-                                      : tkv_bf16_round(x[e] * r * w);
+            x[e] = (a.norm_mode == 1) ? tkv_bf16_round(tkv_bf16_round(x[e] * r) * wv[e])
+                                      : tkv_bf16_round(x[e] * r * wv[e]);
         }
     }
     if (a.rot_dim > 0) {
@@ -1093,19 +1146,35 @@ __device__ __forceinline__ void tkv_pre_transform(
         #pragma unroll
         for (int e = 0; e < EPT; e++) px[e] = __shfl_sync(0xffffffff, x[e], src);
         const long long row = pos * a.cs_stride;
-        #pragma unroll
-        for (int e = 0; e < EPT; e++) {
-            const int d = lane * EPT + e;
-            if (d < a.rot_dim) {
-                float c, sn;
-                if (a.cs_f32) {
-                    c = reinterpret_cast<const float*>(a.cos_t)[row + d];
-                    sn = reinterpret_cast<const float*>(a.sin_t)[row + d];
-                } else {
-                    c = __bfloat162float(reinterpret_cast<const __nv_bfloat16*>(a.cos_t)[row + d]);
-                    sn = __bfloat162float(reinterpret_cast<const __nv_bfloat16*>(a.sin_t)[row + d]);
+        if (lane * EPT + EPT <= a.rot_dim) {
+            float cv[EPT], sv[EPT];
+            const void* cbase = a.cs_f32
+                ? static_cast<const void*>(reinterpret_cast<const float*>(a.cos_t) + row)
+                : static_cast<const void*>(reinterpret_cast<const __nv_bfloat16*>(a.cos_t) + row);
+            const void* sbase = a.cs_f32
+                ? static_cast<const void*>(reinterpret_cast<const float*>(a.sin_t) + row)
+                : static_cast<const void*>(reinterpret_cast<const __nv_bfloat16*>(a.sin_t) + row);
+            tkv_pre_load_bf16_or_f32(cbase, a.cs_f32, lane, cv);
+            tkv_pre_load_bf16_or_f32(sbase, a.cs_f32, lane, sv);
+            #pragma unroll
+            for (int e = 0; e < EPT; e++) {
+                x[e] = tkv_bf16_round(x[e] * cv[e] + (lo ? -px[e] : px[e]) * sv[e]);
+            }
+        } else {
+            #pragma unroll
+            for (int e = 0; e < EPT; e++) {
+                const int d = lane * EPT + e;
+                if (d < a.rot_dim) {
+                    float c, sn;
+                    if (a.cs_f32) {
+                        c = reinterpret_cast<const float*>(a.cos_t)[row + d];
+                        sn = reinterpret_cast<const float*>(a.sin_t)[row + d];
+                    } else {
+                        c = __bfloat162float(reinterpret_cast<const __nv_bfloat16*>(a.cos_t)[row + d]);
+                        sn = __bfloat162float(reinterpret_cast<const __nv_bfloat16*>(a.sin_t)[row + d]);
+                    }
+                    x[e] = tkv_bf16_round(x[e] * c + (lo ? -px[e] : px[e]) * sn);
                 }
-                x[e] = tkv_bf16_round(x[e] * c + (lo ? -px[e] : px[e]) * sn);
             }
         }
     }
@@ -1285,11 +1354,8 @@ __global__ void fused_compress_store_kernel(
     int global_warp_id = blockIdx.x;
     int n = global_warp_id / NUM_KV_HEADS;
     int h = global_warp_id % NUM_KV_HEADS;
-    if (split_sides) {
-        n = global_warp_id / (2 * NUM_KV_HEADS);
-        side = (global_warp_id / NUM_KV_HEADS) & 1;
-    }
-    tkv_pdl_wait();
+    bool is_q_warp = false;
+    int q_head = 0;
     if (pre_on) {
         const int kv_slots = split_sides ? (2 * NUM_KV_HEADS) : NUM_KV_HEADS;
         const int hs = kv_slots + pre.num_q_heads;
@@ -1297,16 +1363,80 @@ __global__ void fused_compress_store_kernel(
         const int slot_in_tok = global_warp_id % hs;
         if (n >= pre.rows) return;
         if (slot_in_tok >= kv_slots) {
-            tkv_pre_q_head(pre, n, slot_in_tok - kv_slots, lane);
-            return;
-        }
-        if (split_sides) {
+            is_q_warp = true;
+            q_head = slot_in_tok - kv_slots;
+        } else if (split_sides) {
             side = slot_in_tok >= NUM_KV_HEADS ? 1 : 0;
             h = slot_in_tok - side * NUM_KV_HEADS;
         } else {
             side = -1;
             h = slot_in_tok;
         }
+    } else if (split_sides) {
+        n = global_warp_id / (2 * NUM_KV_HEADS);
+        side = (global_warp_id / NUM_KV_HEADS) & 1;
+    }
+
+    const float* k_bounds_p = k_boundaries;
+    const float* v_bounds_p = v_boundaries;
+    const float* k_scale_inv_p = k_scale_inv;
+    const float* v_scale_inv_p = v_scale_inv;
+    const float* k_centroids_p = k_centroids;
+    const float* v_centroids_p = v_centroids;
+
+    // Pre-PDL staging: load input-independent metadata, per-channel scales,
+    // and VQ2 codebooks into registers/SMEM BEFORE tkv_pdl_wait() so they
+    // overlap completely with the preceding qkv_proj GEMV!
+    int64_t slot = -1;
+    int64_t rrow = -1;
+    float sk[EPT], sv[EPT];
+#if (VQ_MODE_K || VQ_MODE_V)
+    constexpr int kVqEffK = VQ_MODE_K ? VQ_NCENT_K : 0;
+    constexpr int kVqEffV = VQ_MODE_V ? VQ_NCENT_V : 0;
+    constexpr int kVqSmemN = (kVqEffK > kVqEffV) ? kVqEffK : kVqEffV;
+    __shared__ float4 s_vq_shared[kVqSmemN];
+    const float4* s_vq_k = VQ_MODE_K ? s_vq_shared : nullptr;
+    const float4* s_vq_v = VQ_MODE_V ? s_vq_shared : nullptr;
+#else
+    const float4* s_vq_k = nullptr;
+    const float4* s_vq_v = nullptr;
+#endif
+    if (!is_q_warp && n < N) {
+        slot = slot_mapping[n];
+        rrow = (ring_q != nullptr) ? ring_dst[n] : (int64_t)-1;
+        if (side != 1) tkv_load_scale(k_scale_inv_p, lane, sk);
+        if (side != 0) tkv_load_scale(v_scale_inv_p, lane, sv);
+#if (VQ_MODE_K || VQ_MODE_V)
+        if constexpr (VQ_MODE_K != 0) {
+            if (side != 1) {
+                const float2* vq_k2 = reinterpret_cast<const float2*>(vq_k_centroids);
+                #pragma unroll
+                for (int i = lane; i < VQ_NCENT_K; i += 32) {
+                    float2 c = __ldg(vq_k2 + i);
+                    s_vq_shared[i] = make_float4(c.x, c.y, c.x * c.x + c.y * c.y, 0.0f);
+                }
+            }
+        }
+        if constexpr (VQ_MODE_V != 0) {
+            if (side == 1) {
+                const float2* vq_v2 = reinterpret_cast<const float2*>(vq_v_centroids);
+                #pragma unroll
+                for (int i = lane; i < VQ_NCENT_V; i += 32) {
+                    float2 c = __ldg(vq_v2 + i);
+                    s_vq_shared[i] = make_float4(c.x, c.y, c.x * c.x + c.y * c.y, 0.0f);
+                }
+            }
+        }
+        __syncwarp();
+#endif
+    }
+
+    tkv_pdl_wait();
+    if (is_q_warp) {
+        tkv_pre_q_head(pre, n, q_head, lane);
+        return;
+    }
+    if (pre_on) {
         const long long o = ((long long) n * NUM_KV_HEADS + h) * HEAD_DIM;
         if (side != 1) {
             tkv_pre_load(reinterpret_cast<const unsigned short*>(pre.k_raw)
@@ -1324,16 +1454,8 @@ __global__ void fused_compress_store_kernel(
     }
 
     if (n >= N) return;
-    const int64_t slot = slot_mapping[n];
 
     int kv_offset = n * NUM_KV_HEADS * HEAD_DIM + h * HEAD_DIM;
-
-    const float* k_bounds_p = k_boundaries;
-    const float* v_bounds_p = v_boundaries;
-    const float* k_scale_inv_p = k_scale_inv;
-    const float* v_scale_inv_p = v_scale_inv;
-    const float* k_centroids_p = k_centroids;
-    const float* v_centroids_p = v_centroids;
 #endif
 
     // Every read the compress below depends on is issued here, before the
@@ -1341,6 +1463,7 @@ __global__ void fused_compress_store_kernel(
     // ring row, the K/V rows, the per-channel scales and the codebook each
     // cost a memory round trip, and at a decode step's handful of warps those
     // round trips taken one after another were the kernel's duration.
+#if WARPS_PER_BLOCK > 1
     const int64_t rrow = (ring_q != nullptr) ? ring_dst[n] : (int64_t)-1;
     float xk[EPT], xv[EPT], sk[EPT], sv[EPT];
     if (!pre_on) {
@@ -1353,29 +1476,39 @@ __global__ void fused_compress_store_kernel(
 #if (VQ_MODE_K || VQ_MODE_V)
     // Codebook staged as (cx, cy, |c|^2) so the search is 2 FFMA per
     // candidate and the norm-correction ssq needs no second read.
-    __shared__ float4 s_vq_k[VQ_NCENT_K];
-    __shared__ float4 s_vq_v[VQ_NCENT_V];
-    // A one-side warp stages only its own codebook (vq builds run one warp
-    // per block, so no other warp reads the table it skips).
-    if (VQ_MODE_K && (side != 1 || WARPS_PER_BLOCK > 1)) {
+    // Size inactive sides to 1 (never 4**BW) so mixed scalar+VQ2 configs
+    // (e.g. k6_v4_vqv1 with VQ_MODE_K=0, VQ_NCENT_K=4096) do not overflow
+    // static SMEM.
+    __shared__ float4 s_vq_k_buf[VQ_MODE_K ? VQ_NCENT_K : 1];
+    __shared__ float4 s_vq_v_buf[VQ_MODE_V ? VQ_NCENT_V : 1];
+    const float4* s_vq_k = VQ_MODE_K ? s_vq_k_buf : nullptr;
+    const float4* s_vq_v = VQ_MODE_V ? s_vq_v_buf : nullptr;
+    if constexpr (VQ_MODE_K != 0) {
         const float2* vq_k2 = reinterpret_cast<const float2*>(vq_k_centroids);
         #pragma unroll
         for (int i = lane; i < VQ_NCENT_K; i += 32) {
             float2 c = __ldg(vq_k2 + i);
-            s_vq_k[i] = make_float4(c.x, c.y, c.x * c.x + c.y * c.y, 0.0f);
+            s_vq_k_buf[i] = make_float4(c.x, c.y, c.x * c.x + c.y * c.y, 0.0f);
         }
     }
-    if (VQ_MODE_V && (side != 0 || WARPS_PER_BLOCK > 1)) {
+    if constexpr (VQ_MODE_V != 0) {
         const float2* vq_v2 = reinterpret_cast<const float2*>(vq_v_centroids);
         #pragma unroll
         for (int i = lane; i < VQ_NCENT_V; i += 32) {
             float2 c = __ldg(vq_v2 + i);
-            s_vq_v[i] = make_float4(c.x, c.y, c.x * c.x + c.y * c.y, 0.0f);
+            s_vq_v_buf[i] = make_float4(c.x, c.y, c.x * c.x + c.y * c.y, 0.0f);
         }
     }
     __syncwarp();
 #else
     const float4* s_vq_k = nullptr; const float4* s_vq_v = nullptr;
+#endif
+#else
+    float xk[EPT], xv[EPT];
+    if (!pre_on) {
+        if (side != 1) tkv_load_row(key + kv_offset, lane, xk);
+        if (side != 0) tkv_load_row(value + kv_offset, lane, xv);
+    }
 #endif
 
     if (slot < 0) return;
@@ -1427,6 +1560,19 @@ __global__ void fused_compress_store_kernel(
     }
 
     // Compress V at the layout's V_packed / V_norm offsets.
+#if (WARPS_PER_BLOCK == 1) && VQ_MODE_V
+    // In the unsplit single-warp path (side == -1), K and V share s_vq_shared
+    // to keep SMEM at 4 KiB instead of 8 KiB; stage V's codebook now.
+    if (side == -1) {
+        const float2* vq_v2 = reinterpret_cast<const float2*>(vq_v_centroids);
+        #pragma unroll
+        for (int i = lane; i < VQ_NCENT_V; i += 32) {
+            float2 c = __ldg(vq_v2 + i);
+            s_vq_shared[i] = make_float4(c.x, c.y, c.x * c.x + c.y * c.y, 0.0f);
+        }
+        __syncwarp();
+    }
+#endif
     int v_packed_offset = V_PACKED_OFF + h * V_PACKED_DIM;
     int v_meta_base = V_NORM_OFF;
 

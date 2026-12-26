@@ -147,6 +147,7 @@ from ...run.launch import open_runs as _open_runs
 from ...recording_rules import recording_rules as _ignore
 from .. import owndirs as _owndirs
 from ....foundation.safe_warn import safe_warn as _diagnostics
+from ....foundation.signal_safe import HighMark
 
 
 # -- spawned workers (F5) ------------------------------------------------------
@@ -287,9 +288,8 @@ _hash_results: dict[tuple, tuple[str | None, str | None]] = {}
 #: read takes a hash begun at or after it was read (`_hash_key`), so a file
 #: opened 100 times in its racy window is not hashed 100 times.
 _racy_hashes: dict[tuple, tuple[int, tuple]] = {}
-#: The last racy read's instant (`_read_instant`), and its lock.
-_last_read_ns = 0
-_read_lock = threading.Lock()
+#: The last racy read's instant (`_read_instant`). No lock: a signal handler that opens a file reads it too.
+_last_read: HighMark[int] = HighMark(0)
 #: How far back the wall clock may read and still be one tick (`_read_instant`).
 _CLOCK_TICK_NS = 1_000_000
 _hasher: threading.Thread | None = None
@@ -303,7 +303,7 @@ _reference_budgets: dict[str, list[int]] = {}
 _OWN_PREFIXES: tuple[str, ...] = ()
 #: Cache folders named by the environment (`_CACHE_ENVS`), as prefixes.
 _WRITE_SKIP_PREFIXES: tuple[str, ...] = ()
-_budget_lock = threading.Lock()
+_budget_lock = threading.RLock()
 
 
 def enabled(capture_reads: bool | None) -> bool:
@@ -511,7 +511,7 @@ class _RunReads:
         #: folder is never created again (a sweep that was under way when
         #: the run closed would otherwise re-create what the close removed).
         self.closed = False
-        self._io = threading.Lock()
+        self._io = threading.RLock()
         self._fh = None
         self._fh_pid: int | None = None
 
@@ -913,11 +913,9 @@ def _after_fork_in_child() -> None:
     # thread had taken would never be released here, and the hasher does not
     # exist -- the closing process hashes every spool at the end.
     global _hasher, _hasher_pid, _hasher_queue, _hash_queue, _budget_lock, _bound, _follow, _owner_guard
-    global _read_lock
     _owner_guard = threading.Lock()  # the fork took it: this copy is the child's, and free
     _reset_rebinds_in_child()  # also run by its own at-fork hook; here for a direct call (tests)
-    _budget_lock = threading.Lock()
-    _read_lock = threading.Lock()  # a parent thread mid-`_read_instant` would hang the child's first read
+    _budget_lock = threading.RLock()
     _hash_queue = queue.Queue()
     _hasher = None
     _hasher_pid = None
@@ -939,7 +937,7 @@ def _after_fork_in_child() -> None:
         _follow.update(next=0.0, sig=None, dead=False, alive_next=0.0)
     followed = _follow["run"] if _follow is not None else None
     for reads in _active.values():
-        reads._io = threading.Lock()
+        reads._io = threading.RLock()
         # Its parent binds the workers, never a forked child of it.
         reads.children = False
         reads.follows = reads.run_id == followed
@@ -1368,16 +1366,14 @@ def _read_instant() -> int:
     """Now (``time.time_ns()``), moved on to be never the same twice in this
     process: a racy read's key (`_RunReads.record`) must tell two reads in one
     clock tick apart, on any thread."""
-    global _last_read_ns
-    with _read_lock:
-        now = time.time_ns()
-        # Moved on only within a tick: after the wall clock steps back (NTP,
-        # a VM resumed), now is the clock's again -- held ahead, every file
-        # changed meanwhile would read as settled (`_is_racy`).
-        if _last_read_ns - _CLOCK_TICK_NS < now <= _last_read_ns:
-            now = _last_read_ns + 1
-        _last_read_ns = now
-    return now
+    global _last_read
+    now = time.time_ns()
+    # Moved on only within a tick: after the wall clock steps back (NTP,
+    # a VM resumed), now is the clock's again -- held ahead, every file
+    # changed meanwhile would read as settled (`_is_racy`).
+    if now <= _last_read.get() - _CLOCK_TICK_NS:
+        _last_read = HighMark(now - 1)
+    return _last_read.take_next(lambda last: max(now, last + 1))
 
 
 def _hash_key(

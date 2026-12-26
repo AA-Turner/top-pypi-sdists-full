@@ -23,7 +23,7 @@ import pycodestyle  # type: ignore
 from attrs import define, field
 from flake8.exceptions import PluginExecutionFailed
 
-__version__ = "26.12.23"
+__version__ = "26.12.25"
 
 LOG = logging.getLogger("flake8.bugbear")
 CONTEXTFUL_NODES = (
@@ -39,6 +39,41 @@ CONTEXTFUL_NODES = (
 )
 FUNCTION_NODES = (ast.AsyncFunctionDef, ast.FunctionDef, ast.Lambda)
 EAGER_COMPREHENSION_NODES = (ast.ListComp, ast.SetComp, ast.DictComp)
+B023_ITERATOR_CONSUMERS = {
+    "all",
+    "any",
+    "dict",
+    "frozenset",
+    "list",
+    "max",
+    "min",
+    "next",
+    "set",
+    "sorted",
+    "sum",
+    "tuple",
+}
+B023_ITERTOOLS_FUNCTIONS = {
+    "accumulate",
+    "dropwhile",
+    "filterfalse",
+    "groupby",
+    "starmap",
+    "takewhile",
+}
+ABC_ABSTRACT_DECORATORS = {
+    "abstractclassmethod",
+    "abstractmethod",
+    "abstractproperty",
+    "abstractstaticmethod",
+}
+# Position of the function that each method calls
+B023_UNITTEST_METHODS = {
+    "assertRaises": 1,
+    "assertRaisesRegex": 2,
+    "assertWarns": 1,
+    "assertWarnsRegex": 2,
+}
 FUNCTIONS_WITHOUT_SIDE_EFFECTS = (
     "all",
     "any",
@@ -55,6 +90,7 @@ FUNCTIONS_WITHOUT_SIDE_EFFECTS = (
     "str",
     "tuple",
 )
+B019_ENUM_BASES = {"Enum", "IntEnum", "StrEnum", "ReprEnum", "Flag", "IntFlag"}
 B042_EXCEPTION_SUFFIXES = ("Exception", "Error", "Warning", "ExceptionGroup")
 B042_NON_EXCEPTION_BASES = frozenset({
     "object",
@@ -94,6 +130,7 @@ B018_ARITHMETIC_OPERATORS = (
 # never calls `print`. `iter` is left out: `iter(x)` calls `x.__iter__()` right
 # away, which is what a bare `iter(x)` is usually for.
 B018_LAZY_FUNCTIONS = ("enumerate", "filter", "map", "reversed", "zip")
+B015_RAISING_OPERATORS = (ast.Lt, ast.LtE, ast.Gt, ast.GtE, ast.In, ast.NotIn)
 B018_RAISING_BLOCKS = (
     ast.Try,
     ast.With,
@@ -257,7 +294,7 @@ class BugBearChecker:
             if max_doc_length is not None and lineno in doc_lines:
                 max_length = max_doc_length
             # The last line of a file may not end with a newline.
-            length = len(no_comment_line.rstrip("\r\n"))
+            length = len(no_comment_line.rstrip())
             if length > 1.1 * max_length and no_comment_line.strip():
                 # Special case long URLS and paths to follow pycodestyle.
                 # Would use the `pycodestyle.maximum_line_length` directly but
@@ -502,6 +539,12 @@ def _to_name_str(node: ast.expr | None) -> str | None:
         return None
 
 
+def _is_string(node: ast.expr) -> bool:
+    return isinstance(node, ast.JoinedStr) or (
+        isinstance(node, ast.Constant) and isinstance(node.value, str)
+    )
+
+
 def _truthy_constant_kind(node: ast.expr) -> str | None:
     """Describe a constant that is always truthy, like `"x"` or `-1`."""
     if (
@@ -691,9 +734,15 @@ class ExceptBaseExceptionVisitor(ast.NodeVisitor):
         """If we find a corresponding `raise` or `raise e` where e was from
         `except BaseException as e:` then we mark re_raised as True and can
         stop scanning."""
-        if node.exc is None or (
-            isinstance(node.exc, ast.Name) and node.exc.id == self.root.name
+        exc = node.exc
+        if (
+            isinstance(exc, ast.Call)
+            and isinstance(exc.func, ast.Attribute)
+            and exc.func.attr == "with_traceback"
         ):
+            # `e.with_traceback(tb)` returns `e` itself
+            exc = exc.func.value
+        if node.exc is None or (isinstance(exc, ast.Name) and exc.id == self.root.name):
             self._re_raised = True
             return
         super().generic_visit(node)
@@ -1331,6 +1380,8 @@ class BugBearVisitor(ast.NodeVisitor):
     _b008_imports: dict[str, str | None] = field(factory=dict, init=False)
     _b008_class_imports: list[dict[str, str | None]] = field(factory=list, init=False)
     _b008_class_globals: list[set[str]] = field(factory=list, init=False)
+    # Most usages of a groupby() group on a path that left the code being checked.
+    _b031_left_usages: int = field(default=0, init=False)
     # Bare names (groupby, batched, map) already resolved for this module, keyed
     # by the module they are expected to come from.
     _bare_names: dict[tuple[str, str, bool, bool, str], bool] = field(
@@ -2230,11 +2281,33 @@ class BugBearVisitor(ast.NodeVisitor):
             for ancestor in self.node_stack
         ):
             return
+        # An ordering or membership test raises a TypeError for types that don't
+        # support it, so directly in a `try` it may be run only to see it raise.
+        # `==` rarely raises there, and may well be a mistyped `=`.
+        statement, parent = self.node_stack[-2], self.node_stack[-3]
+        if (
+            isinstance(parent, (ast.Try, ast.TryStar))
+            and parent.handlers
+            and statement in parent.body
+            and any(isinstance(op, B015_RAISING_OPERATORS) for op in node.ops)
+        ):
+            return
         self.add_error("B015", node)
 
     def check_for_b016(self, node: ast.Raise) -> None:
+        exc = node.exc
+        # A formatted string is still a string: `raise "bad %s" % x` and
+        # `raise "bad {}".format(x)`.
+        if isinstance(exc, ast.BinOp) and isinstance(exc.op, ast.Mod):
+            exc = exc.left if _is_string(exc.left) else None
+        elif (
+            isinstance(exc, ast.Call)
+            and isinstance(exc.func, ast.Attribute)
+            and exc.func.attr == "format"
+        ):
+            exc = exc.func.value if _is_string(exc.func.value) else None
         if isinstance(
-            node.exc,
+            exc,
             (ast.JoinedStr, ast.Constant, ast.Tuple, ast.List, ast.Set, ast.Dict),
         ):
             self.add_error("B016", node)
@@ -2251,16 +2324,20 @@ class BugBearVisitor(ast.NodeVisitor):
         """
         for item in node.items:
             item_context = item.context_expr
+            if not isinstance(item_context, ast.Call) or item.optional_vars:
+                continue
 
-            if not (
-                isinstance(item_context, ast.Call)
-                and len(item_context.args) == 1
-                and any(
-                    isinstance(exc, ast.Name)
-                    and exc.id in {"Exception", "BaseException"}
-                    for exc in _flatten_excepthandler(item_context.args[0])
-                )
-                and not item.optional_vars
+            expected = [
+                *item_context.args,
+                *(
+                    kw.value
+                    for kw in item_context.keywords
+                    if kw.arg == "expected_exception"
+                ),
+            ]
+            if len(expected) != 1 or not any(
+                isinstance(exc, ast.Name) and exc.id in {"Exception", "BaseException"}
+                for exc in _flatten_excepthandler(expected[0])
             ):
                 continue
 
@@ -2284,6 +2361,13 @@ class BugBearVisitor(ast.NodeVisitor):
 
         # `__new__` takes the class, not an instance, just like a classmethod.
         if node.name == "__new__":
+            return
+
+        # The class of an enum keeps its members alive, with or without a cache.
+        if any(
+            self._call_from_module(base, "enum", B019_ENUM_BASES, unbound=True)
+            for base in self.contexts[-1].node.bases
+        ):
             return
 
         for decorator in node.decorator_list:
@@ -2410,6 +2494,52 @@ class BugBearVisitor(ast.NodeVisitor):
                     for child in ast.walk(node.func.body)
                 ):
                     safe_functions.append(node.func)
+
+                # re.sub() and re.subn() call the replacement before they return
+                if self._call_from_module(node.func, "re", {"sub", "subn"}):
+                    for arg in (
+                        *node.args[1:2],
+                        *(kw.value for kw in node.keywords if kw.arg == "repl"),
+                    ):
+                        if isinstance(arg, FUNCTION_NODES):
+                            safe_functions.append(arg)
+
+                # assertRaises() and the like call the function before they
+                # return, and don't return its result
+                function_argument = None
+                if isinstance(node.func, ast.Attribute):
+                    function_argument = B023_UNITTEST_METHODS.get(node.func.attr)
+                if self._call_from_module(node.func, "pytest", {"raises"}):
+                    function_argument = 1
+                if function_argument is not None:
+                    for arg in node.args[function_argument : function_argument + 1]:
+                        if isinstance(arg, FUNCTION_NODES):
+                            safe_functions.append(arg)
+
+                # list(takewhile(lambda ...)) and the like exhaust or drop the
+                # iterator before they return
+                if (
+                    node.args
+                    and isinstance(iterator := node.args[0], ast.Call)
+                    and (
+                        consumer := self._call_from_module(
+                            node.func, "builtins", B023_ITERATOR_CONSUMERS, unbound=True
+                        )
+                    )
+                    and (
+                        function := self._call_from_module(
+                            iterator.func, "itertools", B023_ITERTOOLS_FUNCTIONS
+                        )
+                    )
+                    # the group that next() returns still calls the key function
+                    and (consumer, function) != ("next", "groupby")
+                ):
+                    for arg in (
+                        *iterator.args,
+                        *(keyword.value for keyword in iterator.keywords),
+                    ):
+                        if isinstance(arg, FUNCTION_NODES):
+                            safe_functions.append(arg)
 
                 # check for key=
                 for keyword in node.keywords:
@@ -2643,16 +2773,18 @@ class BugBearVisitor(ast.NodeVisitor):
                 return value.arg == "metaclass" and is_abc_class(value.value, "ABCMeta")
             # class foo(ABC)
             # class foo(abc.ABC)
+            # and the same through an import alias
             return (isinstance(value, ast.Name) and value.id == name) or (
-                isinstance(value, ast.Attribute)
-                and value.attr == name
-                and isinstance(value.value, ast.Name)
-                and value.value.id == "abc"
+                isinstance(value, ast.expr)
+                and self._call_from_module(value, "abc", {name}) is not None
             )
 
         def is_abstract_decorator(expr: ast.expr) -> bool:
-            return (isinstance(expr, ast.Name) and expr.id[:8] == "abstract") or (
-                isinstance(expr, ast.Attribute) and expr.attr[:8] == "abstract"
+            return (
+                (isinstance(expr, ast.Name) and expr.id[:8] == "abstract")
+                or (isinstance(expr, ast.Attribute) and expr.attr[:8] == "abstract")
+                or self._call_from_module(expr, "abc", ABC_ABSTRACT_DECORATORS)
+                is not None
             )
 
         def is_overload(expr: ast.expr) -> bool:
@@ -2783,7 +2915,26 @@ class BugBearVisitor(ast.NodeVisitor):
         num_usages: int = 0,
         repeated: bool = False,
     ) -> int:
-        for node in nodes:
+        for index, node in enumerate(nodes):
+            if isinstance(node, ast.If):
+                leaves = [_always_leaves(branch) for branch in (node.body, node.orelse)]
+                if any(leaves) and not all(leaves):
+                    # The rest only runs after the branch that doesn't leave, as if
+                    # it were part of that branch.
+                    rest = nodes[index + 1 :]
+                    num_usages = self._check_b031_group_usage(
+                        node.test, group_name, num_usages, repeated
+                    )
+                    leaving, staying = node.body, node.orelse
+                    if leaves[1]:
+                        leaving, staying = staying, leaving
+                    left_usages = self._check_b031_group_usages(
+                        leaving, group_name, num_usages, repeated
+                    )
+                    self._b031_left_usages = max(self._b031_left_usages, left_usages)
+                    return self._check_b031_group_usages(
+                        [*staying, *rest], group_name, num_usages, repeated
+                    )
             num_usages = self._check_b031_group_usage(
                 node, group_name, num_usages, repeated
             )
@@ -2791,6 +2942,35 @@ class BugBearVisitor(ast.NodeVisitor):
                 # The RHS still consumes the generator. After the assignment,
                 # a negative count marks a path where the name is reusable.
                 return -1
+        return num_usages
+
+    def _check_b031_optional_usages(
+        self,
+        code: ast.AST | list[ast.stmt],
+        group_name: str,
+        num_usages: int,
+        repeated: bool,
+    ) -> int:
+        """Check code that may not run to its end, such as the body of a nested loop.
+
+        What follows it can also run after a path that left it early, for example
+        with `break`, so the usages on those paths count too.
+        """
+        outer_left_usages, self._b031_left_usages = self._b031_left_usages, 0
+        if isinstance(code, list):
+            usages = self._check_b031_group_usages(
+                code, group_name, num_usages, repeated
+            )
+        else:
+            usages = self._check_b031_group_usage(
+                code, group_name, num_usages, repeated
+            )
+        num_usages = max(num_usages, usages, self._b031_left_usages)
+        if isinstance(code, list):
+            # `break` and `continue` only leave the nested loop itself.
+            self._b031_left_usages = outer_left_usages
+        else:
+            self._b031_left_usages = max(outer_left_usages, self._b031_left_usages)
         return num_usages
 
     def _check_b031_match_usages(
@@ -2871,9 +3051,8 @@ class BugBearVisitor(ast.NodeVisitor):
                 )
             # Any body reference may run once per nested loop iteration.
             # A nested loop may never run, so its assignments are not definite.
-            num_usages = max(
-                num_usages,
-                self._check_b031_group_usages(node.body, group_name, num_usages, True),
+            num_usages = self._check_b031_optional_usages(
+                node.body, group_name, num_usages, True
             )
             return self._check_b031_group_usages(
                 node.orelse, group_name, num_usages, repeated
@@ -2884,9 +3063,8 @@ class BugBearVisitor(ast.NodeVisitor):
                 node.test, group_name, num_usages, repeated
             )
             # A while body can also consume the group on every iteration.
-            num_usages = max(
-                num_usages,
-                self._check_b031_group_usages(node.body, group_name, num_usages, True),
+            num_usages = self._check_b031_optional_usages(
+                node.body, group_name, num_usages, True
             )
             return self._check_b031_group_usages(
                 node.orelse, group_name, num_usages, repeated
@@ -2911,9 +3089,8 @@ class BugBearVisitor(ast.NodeVisitor):
         for child in children:
             # Other constructs may contain optional or deferred execution.
             # Keep usage counts, but do not assume their assignments ran.
-            num_usages = max(
-                num_usages,
-                self._check_b031_group_usage(child, group_name, num_usages, repeated),
+            num_usages = self._check_b031_optional_usages(
+                child, group_name, num_usages, repeated
             )
         return num_usages
 
@@ -3091,6 +3268,7 @@ class BugBearVisitor(ast.NodeVisitor):
                     # Ignore any `groupby()` invocation that isn't a 2-target unpacking
                     return
 
+                self._b031_left_usages = 0
                 self._check_b031_group_usages(loop_node.body, group_name)
 
     def check_for_b048(self, node: ast.Call) -> None:
@@ -3261,11 +3439,22 @@ class BugBearVisitor(ast.NodeVisitor):
         earlier error, or suppress it with `raise ... from None`.  See
         https://docs.python.org/3/tutorial/errors.html#exception-chaining
         """
+        handlers = [n for n in self.node_stack if isinstance(n, ast.ExceptHandler)]
+        exc = node.exc
+        if (
+            isinstance(exc, ast.Call)
+            and isinstance(exc.func, ast.Attribute)
+            and exc.func.attr == "with_traceback"
+            and isinstance(exc.func.value, ast.Name)
+            and any(handler.name == exc.func.value.id for handler in handlers)
+        ):
+            # `err.with_traceback(tb)` returns the caught `err` itself
+            return
         if (
             node.cause is None
-            and node.exc is not None
-            and not (isinstance(node.exc, ast.Name) and node.exc.id.islower())
-            and any(isinstance(n, ast.ExceptHandler) for n in self.node_stack)
+            and exc is not None
+            and not (isinstance(exc, ast.Name) and exc.id.islower())
+            and handlers
         ):
             self.add_error("B904", node, self.in_trystar)
 
@@ -3288,18 +3477,33 @@ class BugBearVisitor(ast.NodeVisitor):
 
         # If the user explicitly wrote the 3-argument version of Generator as the
         # return annotation, they probably know what they were doing.
+        returns = node.returns
+        if isinstance(returns, ast.Constant) and isinstance(returns.value, str):
+            try:
+                returns = ast.parse(returns.value.strip(), mode="eval").body
+            except (SyntaxError, ValueError):  # ValueError: null bytes on 3.11
+                pass
         if (
-            node.returns is not None
-            and isinstance(node.returns, ast.Subscript)
+            isinstance(returns, ast.Subscript)
+            and isinstance(returns.slice, ast.Tuple)
+            and len(returns.slice.elts) == 3
             and (
-                is_name(node.returns.value, "Generator")
-                or is_name(node.returns.value, "typing.Generator")
-                or is_name(node.returns.value, "collections.abc.Generator")
+                is_name(returns.value, "Generator")
+                # "collections.abc.Generator", or "abc.Generator" if imported so
+                or (
+                    isinstance(returns.value, ast.Attribute)
+                    and returns.value.attr == "Generator"
+                    and self._call_from_module(
+                        returns.value.value, "collections", {"abc"}
+                    )
+                )
+                or self._call_from_module(returns.value, "typing", {"Generator"})
+                or self._call_from_module(
+                    returns.value, "collections.abc", {"Generator"}
+                )
             )
         ):
-            slice = node.returns.slice
-            if isinstance(slice, ast.Tuple) and len(slice.elts) == 3:
-                return
+            return
 
         has_yield = False
         return_node = None
@@ -3383,6 +3587,17 @@ class BugBearVisitor(ast.NodeVisitor):
                 expected_first_args = B902_SELF
                 kind = "instance"
 
+        if node.name == "__init_subclass__":
+            expected_first_args = expected_first_args + ["subcls", "submetacls"]
+        elif node.name == "__new__" and kind == "class":
+            # Metaclasses inherited through an indirect base aren't listed in
+            # `bases`, yet their `__new__` often names the class `metacls`.
+            expected_first_args = expected_first_args + ["metacls"]
+
+        allowed_first_args = set(expected_first_args) | {
+            "_" + arg for arg in expected_first_args
+        }
+
         args = getattr(node.args, "posonlyargs", []) + node.args.args
         vararg = node.args.vararg
         kwarg = node.args.kwarg
@@ -3404,7 +3619,7 @@ class BugBearVisitor(ast.NodeVisitor):
             actual_first_arg = "(none)"
             err_node = node
 
-        if actual_first_arg not in expected_first_args:
+        if actual_first_arg not in allowed_first_args:
             if not actual_first_arg.startswith(("(", "*")):
                 actual_first_arg = repr(actual_first_arg)
             self.add_error(
@@ -3705,6 +3920,8 @@ class BugBearVisitor(ast.NodeVisitor):
             and len(node.args) > 2
             and self._call_from_module(node.func, "builtins", {"map"}, unbound=True)
         ):
+            return
+        if any(map(self._is_infinite_iterator, node.args[1:])):
             return
         if not _has_explicit_strict(node):
             self.add_error("B912", node)
@@ -4008,6 +4225,17 @@ class BugBearVisitor(ast.NodeVisitor):
             ):
                 value = elt.operand.value
                 return -value if isinstance(elt.op, ast.USub) else +value
+            if (
+                isinstance(elt, ast.BinOp)
+                and isinstance(elt.op, (ast.Add, ast.Sub))
+                and isinstance(elt.right, ast.Constant)
+                and isinstance(elt.right.value, complex)
+            ):
+                # literal_eval only accepts a signed real part before +/- Nj.
+                try:
+                    return ast.literal_eval(elt)
+                except (ValueError, OverflowError):
+                    return unknown
             if isinstance(elt, ast.Tuple):
                 items = tuple(literal_value(item) for item in elt.elts)
                 if unknown not in items:
@@ -4367,6 +4595,18 @@ class BugBearVisitor(ast.NodeVisitor):
         iterable = node.iter
         # the loop variable holding a key of the iterable, if there is one
         target: ast.expr | None = node.target
+        # `enumerate(x)` reads `x` lazily, it does not copy it
+        enumerated = False
+        if (
+            isinstance(iterable, ast.Call)
+            and iterable.args
+            and self._call_from_module(
+                iterable.func, "builtins", {"enumerate"}, unbound=True
+            )
+        ):
+            enumerated = True
+            iterable = iterable.args[0]
+            target = None
         # `d.keys()`, `d.values()` and `d.items()` are views of `d`, not copies
         if (
             isinstance(iterable, ast.Call)
@@ -4394,7 +4634,10 @@ class BugBearVisitor(ast.NodeVisitor):
             return
 
         key = _to_name_str(target)
-        check_subscript_assignments = target is None or key is not None
+        # `x[index] = ...` with the index of `enumerate(x)` replaces an item
+        check_subscript_assignments = not enumerated and (
+            target is None or key is not None
+        )
 
         # Any part of the original loop target can replace the iterable or its
         # receiver, including the value in "for key, mapping in mapping.items()".
@@ -4535,6 +4778,8 @@ class B909Checker(ast.NodeVisitor):
         self._next_block_id = 0
         # depth of active try bodies with except/except* handlers
         self._in_try_body = 0
+        # depth of loops inside the checked one, which a `break` can belong to
+        self._inner_loops = 0
         # whether the name now refers to another object than the loop's iterable
         self._iterable_rebound = False
 
@@ -4666,6 +4911,58 @@ class B909Checker(ast.NodeVisitor):
             # Check the body of a directly invoked lambda.
             self.visit(node.func.body)
 
+    def visit_For(self, node: ast.For | ast.AsyncFor | ast.While) -> None:
+        if isinstance(node, ast.While):
+            self.visit(node.test)
+        else:
+            self.visit(node.target)
+            self.visit(node.iter)
+        self._inner_loops += 1
+        self._visit_optional_block(node.body)
+        self._inner_loops -= 1
+        # a `break` in the else clause belongs to the outer loop
+        self._visit_optional_block(node.orelse)
+
+    visit_AsyncFor = visit_For
+    visit_While = visit_For
+
+    def visit_With(self, node: ast.With | ast.AsyncWith) -> None:
+        iterable_rebound = self._iterable_rebound
+        for item in node.items:
+            self.visit(item)
+        # these context managers swallow an exception, so a `raise` may not exit
+        swallows = any(
+            isinstance(item.context_expr, ast.Call)
+            and (_to_name_str(item.context_expr.func) or "").rpartition(".")[2]
+            in {"suppress", "raises", "assertRaises", "assertRaisesRegex"}
+            for item in node.items
+        )
+        self._in_try_body += swallows
+        self.visit(node.body)
+        self._in_try_body -= swallows
+        self._iterable_rebound = iterable_rebound
+
+    visit_AsyncWith = visit_With
+
+    def visit_Match(self, node: ast.Match) -> None:
+        self.visit(node.subject)
+        for case in node.cases:
+            if case.guard is not None:
+                self.visit(case.guard)
+            self._visit_optional_block(case.body)
+
+    def _visit_optional_block(self, body: list[ast.stmt]) -> None:
+        """Visit a block that may not run, so leaving it only clears its mutations."""
+        iterable_rebound = self._iterable_rebound
+        outer_block = self._conditional_block
+        self._conditional_block = first_block = self._new_block()
+        self.visit(body)
+        # Execution continues after the loop from any branch that didn't exit.
+        for block in [b for b in self.mutations if b >= first_block]:
+            self.mutations[outer_block].extend(self.mutations.pop(block))
+        self._conditional_block = outer_block
+        self._iterable_rebound = iterable_rebound
+
     def visit_If(self, node: ast.If) -> None:
         iterable_rebound = self._iterable_rebound
         self.visit(node.test)
@@ -4718,8 +5015,10 @@ class B909Checker(ast.NodeVisitor):
 
         for elem in node:
             self.visit(elem)
-            if isinstance(elem, (ast.Break, ast.Return)) or (
-                isinstance(elem, ast.Raise) and self._in_try_body == 0
+            if (
+                isinstance(elem, ast.Return)
+                or (isinstance(elem, ast.Break) and self._inner_loops == 0)
+                or (isinstance(elem, ast.Raise) and self._in_try_body == 0)
             ):
                 self.mutations[self._conditional_block].clear()
         return node
@@ -4941,6 +5240,16 @@ def _dotted_name(node: ast.AST) -> str | None:
         return None
     parts.append(node.id)
     return ".".join(reversed(parts))
+
+
+def _always_leaves(body: list[ast.stmt]) -> bool:
+    """Whether `body` ends in a statement that skips whatever follows it."""
+    if not body:
+        return False
+    last = body[-1]
+    if isinstance(last, ast.If):
+        return _always_leaves(last.body) and _always_leaves(last.orelse)
+    return isinstance(last, (ast.Return, ast.Raise, ast.Continue, ast.Break))
 
 
 def _sets_own_args(fun: ast.FunctionDef) -> bool:

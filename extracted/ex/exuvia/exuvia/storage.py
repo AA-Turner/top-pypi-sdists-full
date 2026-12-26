@@ -2,7 +2,7 @@
 
 One report for the workbench's Storage page: the size of the project's
 state folder (``.exuvia/``) by what is in it, every stored output by node
-(current and kept from earlier runs, since exuvia never deletes outputs),
+(current and kept from earlier runs, until a retention policy expires them),
 the Parquet files' compression from their footers, each partitioned
 output's files against its compaction limit, and the records database.
 
@@ -201,6 +201,12 @@ def can_show_uris(ident: auth.Identity | None = None) -> bool:
     return True
 
 
+def _newest(f: dict[str, Any]) -> tuple[float, str]:
+    """Sorts a node's files: by when their run finished, and a partitioned
+    output's chunks (which have no one run) by their last partition."""
+    return f.get("finished_at") or 0, max(map(str, f["partitions"] or []), default="")
+
+
 def _sum_optional(values: list[int | None]) -> tuple[int | None, bool, int]:
     """Sum known byte sizes without treating missing sizes as zero.
     Returns ``(total_or_none, all_known, unknown_count)``."""
@@ -330,6 +336,7 @@ def report(
                 "status": st_label,
                 "uri": s3.s3_uri(ckey) if (uris_ok and s3 is not None and ckey is not None) else None,
             })
+        live_files.sort(key=_newest, reverse=True)
         superseded = {c["file"] for c in mine} - {c["file"] for c in live}
         outputs_partitioned.append({
             "node": node,
@@ -549,14 +556,18 @@ def report(
                 up_unaccounted += 1
                 n["unaccounted_files"] += 1
 
-        n["durable_files"] += 1
-        node_dur_all.setdefault(name, []).append(dur_sz)
+        # Durable is what S3 has, as in the project's totals (#846); with no S3, every recorded output.
+        durable = is_uploaded or not s3_on
+        if durable:
+            n["durable_files"] += 1
+            node_dur_all.setdefault(name, []).append(dur_sz)
         if is_current:
-            n["durable_current_files"] += 1
-            node_dur_cur.setdefault(name, []).append(dur_sz)
+            if durable:
+                n["durable_current_files"] += 1
+                node_dur_cur.setdefault(name, []).append(dur_sz)
             if not on_disk and rec.get("rows") and n["rows"] == 0:
                 n["rows"] += int(rec["rows"])
-        else:
+        elif durable:
             n["durable_earlier_files"] += 1
             node_dur_old.setdefault(name, []).append(dur_sz)
 
@@ -595,6 +606,7 @@ def report(
             "uri": uri,
             "parts": part_uris,
             "partitions": rec.get("partitions"),
+            "finished_at": rec.get("finished_at"),
             "error": fail["error"] if fail else None,
             "attempted_at": fail["attempted_at"] if fail else None,
         })
@@ -618,12 +630,12 @@ def report(
         n["durable_current_complete"] = c_ok
         n["durable_earlier_bytes"] = o_bytes
         n["durable_earlier_complete"] = o_ok
-        objs = node_objects.get(name, [])
+        objs = sorted(node_objects.get(name, []), key=_newest, reverse=True)
         n["objects_total"] = len(objs)
-        # Keep every current + non-uploaded object, plus up to MAX_HISTORY_OBJECTS_PER_NODE historical ones.
-        important = [o for o in objs if o["current"] or o["status"] != "uploaded"]
+        # Keep every current + non-uploaded object, plus the latest MAX_HISTORY_OBJECTS_PER_NODE historical ones.
+        important = [o for o in objs if o["current"]] + [o for o in objs if not o["current"] and o["status"] != "uploaded"]
         earlier = [o for o in objs if not o["current"] and o["status"] == "uploaded"]
-        n["objects"] = important + earlier[-MAX_HISTORY_OBJECTS_PER_NODE:]
+        n["objects"] = important + earlier[:MAX_HISTORY_OBJECTS_PER_NODE]
         if s3_on and (n["failed_files"] or n["pending_files"] or n["unaccounted_files"]):
             attention.append({
                 "node": name,

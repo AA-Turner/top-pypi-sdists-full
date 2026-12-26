@@ -1,10 +1,26 @@
+"""Linearization of nonlinear forms using JAX (deprecated).
+
+This module is superseded by :mod:`skfem.ad`, which does not depend on JAX,
+and will be removed in 14.0.0.
+
+"""
+import warnings
+
 from skfem.assembly.form.form import Form, FormExtraParams
 from skfem.assembly.form.coo_data import COOData
 from numpy import ndarray
 import numpy as np
-from jax import jvp, linearize, config
-from jax.tree_util import register_pytree_node
-import jax.numpy as jnp
+
+# warn before importing JAX: without it, the import fails and the user should
+# still be pointed to skfem.ad
+warnings.warn("skfem.autodiff is deprecated and will be removed in "
+              "scikit-fem 14.0.0. Use skfem.ad and skfem.helpers instead "
+              "and replace jax.numpy by numpy inside the forms.",
+              DeprecationWarning, stacklevel=2)
+
+from jax import jvp, linearize, config  # noqa: E402
+from jax.tree_util import register_pytree_node  # noqa: E402
+import jax.numpy as jnp  # noqa: E402
 
 
 config.update("jax_enable_x64", True)
@@ -102,6 +118,12 @@ register_pytree_node(
 )
 
 
+def _to_jax(field):
+    """Convert a discrete field, stored possibly as sparse blocks."""
+    return JaxDiscreteField(*(None if x is None else jnp.asarray(np.asarray(x))
+                              for x in field.astuple))
+
+
 class NonlinearForm(Form):
 
     def assemble(self, basis, x=None, **kwargs):
@@ -129,9 +151,9 @@ class NonlinearForm(Form):
         if isinstance(x, ndarray):
             x = basis.interpolate(x)
             if isinstance(x, tuple):
-                x = tuple(JaxDiscreteField(*c.astuple) for c in x)
+                x = tuple(_to_jax(c) for c in x)
             else:
-                x = (JaxDiscreteField(*x.astuple),)
+                x = (_to_jax(x),)
 
         nt = basis.nelems
         dx = basis.dx
@@ -141,11 +163,7 @@ class NonlinearForm(Form):
         # to jnp.ndarray promotion issues
         w = FormExtraParams({
             **{
-                k: JaxDiscreteField(*tuple(
-                    jnp.asarray(x)
-                    if x is not None else None
-                    for x in defaults[k].astuple
-                ))
+                k: _to_jax(defaults[k])
                 for k in defaults
             },
             **self._normalize_asm_kwargs(kwargs, basis),
@@ -179,11 +197,9 @@ class NonlinearForm(Form):
 
         # loop over the indices of local stiffness matrix
         for i in range(basis.Nbfun):
-            y, DF = _make_jacobian(tuple(JaxDiscreteField(*c.astuple)
-                                         for c in basis.basis[i]))
+            y, DF = _make_jacobian(tuple(_to_jax(c) for c in basis.basis[i]))
             for j in range(basis.Nbfun):
-                DFU = DF(tuple(JaxDiscreteField(*c.astuple)
-                               for c in basis.basis[j]))
+                DFU = DF(tuple(_to_jax(c) for c in basis.basis[j]))
                 # Jacobian
                 ixs = slice(nt * (basis.Nbfun * j + i),
                             nt * (basis.Nbfun * j + i + 1))

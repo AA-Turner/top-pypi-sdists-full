@@ -104,12 +104,12 @@ def sync_detailed(
     """Spend a single-use panel line and issue this server's own login (machine-to-engine).
 
      Called once by the panel script. The private key and the pinned host key are stored in Vault and
-    never returned; only the public key is. The address signed in to later is the address of this
-    request, never a stated one. Every refusal leaves the line unspent. Refusal codes: `unknown_token`
-    401, `wrong_org` 403, `token_used`, `panel_already_installed`, `panel_login_exists` 409,
-    `token_expired` 410, `panel_not_connected`, `panel_os_unsupported`, `panel_host_key_invalid`,
-    `panel_address_unusable`, `not_in_good_standing` 422, `panel_access_unavailable` 503. Throttled
-    `connect-agent` 60/min.
+    never returned; only the public key is. On a cPanel/Plesk machine no panel build is started
+    (`panel_state` `move_access`). The address signed in to later is the address of this request, never
+    a stated one. Every refusal leaves the line unspent. Refusal codes: `unknown_token` 401, `wrong_org`
+    403, `token_used`, `panel_already_installed`, `panel_login_exists` 409, `token_expired` 410,
+    `panel_not_connected`, `panel_os_unsupported`, `panel_host_key_invalid`, `panel_address_unusable`,
+    `not_in_good_standing` 422, `panel_access_unavailable` 503. Throttled `connect-agent` 60/min.
 
     Args:
         body (RedeemConnectPanelLineBody):
@@ -141,12 +141,12 @@ def sync(
     """Spend a single-use panel line and issue this server's own login (machine-to-engine).
 
      Called once by the panel script. The private key and the pinned host key are stored in Vault and
-    never returned; only the public key is. The address signed in to later is the address of this
-    request, never a stated one. Every refusal leaves the line unspent. Refusal codes: `unknown_token`
-    401, `wrong_org` 403, `token_used`, `panel_already_installed`, `panel_login_exists` 409,
-    `token_expired` 410, `panel_not_connected`, `panel_os_unsupported`, `panel_host_key_invalid`,
-    `panel_address_unusable`, `not_in_good_standing` 422, `panel_access_unavailable` 503. Throttled
-    `connect-agent` 60/min.
+    never returned; only the public key is. On a cPanel/Plesk machine no panel build is started
+    (`panel_state` `move_access`). The address signed in to later is the address of this request, never
+    a stated one. Every refusal leaves the line unspent. Refusal codes: `unknown_token` 401, `wrong_org`
+    403, `token_used`, `panel_already_installed`, `panel_login_exists` 409, `token_expired` 410,
+    `panel_not_connected`, `panel_os_unsupported`, `panel_host_key_invalid`, `panel_address_unusable`,
+    `not_in_good_standing` 422, `panel_access_unavailable` 503. Throttled `connect-agent` 60/min.
 
     Args:
         body (RedeemConnectPanelLineBody):
@@ -173,12 +173,12 @@ async def asyncio_detailed(
     """Spend a single-use panel line and issue this server's own login (machine-to-engine).
 
      Called once by the panel script. The private key and the pinned host key are stored in Vault and
-    never returned; only the public key is. The address signed in to later is the address of this
-    request, never a stated one. Every refusal leaves the line unspent. Refusal codes: `unknown_token`
-    401, `wrong_org` 403, `token_used`, `panel_already_installed`, `panel_login_exists` 409,
-    `token_expired` 410, `panel_not_connected`, `panel_os_unsupported`, `panel_host_key_invalid`,
-    `panel_address_unusable`, `not_in_good_standing` 422, `panel_access_unavailable` 503. Throttled
-    `connect-agent` 60/min.
+    never returned; only the public key is. On a cPanel/Plesk machine no panel build is started
+    (`panel_state` `move_access`). The address signed in to later is the address of this request, never
+    a stated one. Every refusal leaves the line unspent. Refusal codes: `unknown_token` 401, `wrong_org`
+    403, `token_used`, `panel_already_installed`, `panel_login_exists` 409, `token_expired` 410,
+    `panel_not_connected`, `panel_os_unsupported`, `panel_host_key_invalid`, `panel_address_unusable`,
+    `not_in_good_standing` 422, `panel_access_unavailable` 503. Throttled `connect-agent` 60/min.
 
     Args:
         body (RedeemConnectPanelLineBody):
@@ -208,12 +208,12 @@ async def asyncio(
     """Spend a single-use panel line and issue this server's own login (machine-to-engine).
 
      Called once by the panel script. The private key and the pinned host key are stored in Vault and
-    never returned; only the public key is. The address signed in to later is the address of this
-    request, never a stated one. Every refusal leaves the line unspent. Refusal codes: `unknown_token`
-    401, `wrong_org` 403, `token_used`, `panel_already_installed`, `panel_login_exists` 409,
-    `token_expired` 410, `panel_not_connected`, `panel_os_unsupported`, `panel_host_key_invalid`,
-    `panel_address_unusable`, `not_in_good_standing` 422, `panel_access_unavailable` 503. Throttled
-    `connect-agent` 60/min.
+    never returned; only the public key is. On a cPanel/Plesk machine no panel build is started
+    (`panel_state` `move_access`). The address signed in to later is the address of this request, never
+    a stated one. Every refusal leaves the line unspent. Refusal codes: `unknown_token` 401, `wrong_org`
+    403, `token_used`, `panel_already_installed`, `panel_login_exists` 409, `token_expired` 410,
+    `panel_not_connected`, `panel_os_unsupported`, `panel_host_key_invalid`, `panel_address_unusable`,
+    `not_in_good_standing` 422, `panel_access_unavailable` 503. Throttled `connect-agent` 60/min.
 
     Args:
         body (RedeemConnectPanelLineBody):

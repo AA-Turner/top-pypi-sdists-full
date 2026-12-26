@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: execnb
-Version: 0.4.4
+Version: 0.4.5
 Summary: Execute notebook cells and capture their outputs without a Jupyter server
 Author-email: Jeremy Howard <j@fast.ai>
 License-Expression: Apache-2.0
@@ -17,7 +17,7 @@ Description-Content-Type: text/markdown
 License-File: LICENSE
 License-File: LICENSE-IPython
 Requires-Dist: fastcore>=2.3.27
-Requires-Dist: ipycore>=0.1.1
+Requires-Dist: ipycore>=0.1.10
 Provides-Extra: dev
 Requires-Dist: matplotlib; extra == "dev"
 Requires-Dist: Pillow; extra == "dev"

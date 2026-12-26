@@ -1,7 +1,7 @@
-Metadata-Version: 2.4
+Metadata-Version: 2.5
 Name: hijridate
-Version: 2.6.0
-Summary: Accurate Hijri-Gregorian dates converter based on Umm al-Qura calendar
+Version: 2.7.0
+Summary: Accurate Hijri-Gregorian date conversion based on Umm al-Qura calendar
 Project-URL: Repository, https://github.com/dralshehri/hijridate
 Project-URL: Issues, https://github.com/dralshehri/hijridate/issues
 Project-URL: Changelog, https://github.com/dralshehri/hijridate/blob/main/CHANGELOG.md
@@ -21,17 +21,17 @@ Classifier: Natural Language :: Turkish
 Classifier: Operating System :: OS Independent
 Classifier: Programming Language :: Python
 Classifier: Programming Language :: Python :: 3
-Classifier: Programming Language :: Python :: 3.10
 Classifier: Programming Language :: Python :: 3.11
 Classifier: Programming Language :: Python :: 3.12
 Classifier: Programming Language :: Python :: 3.13
 Classifier: Programming Language :: Python :: 3.14
+Classifier: Programming Language :: Python :: 3.15
 Classifier: Topic :: Scientific/Engineering
 Classifier: Topic :: Software Development :: Internationalization
 Classifier: Topic :: Software Development :: Localization
 Classifier: Topic :: Utilities
 Classifier: Typing :: Typed
-Requires-Python: >=3.10
+Requires-Python: >=3.11
 Description-Content-Type: text/markdown
 
 # HijriDate
@@ -76,7 +76,7 @@ pip install hijridate
 To install using `conda`, run:
 
 ```shell
-conda install -c conda-forge hijridate
+conda install conda-forge::hijridate
 ```
 
 ## 🚀 Basic Usage

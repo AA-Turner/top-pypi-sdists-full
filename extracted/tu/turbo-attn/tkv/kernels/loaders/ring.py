@@ -26,6 +26,10 @@ MAP = 1 << 16
 #: build for any batch below ``2 ** _SEARCH`` sequences.
 _SEARCH = 16
 
+#: A page claim holds ``lane + CLAIM_BIAS``: 0 is no claim, and lane -1 (the
+#: request was given none) is a claim like any other.
+CLAIM_BIAS = 2
+
 
 def chunks_per_lane(w: int, drafts: int = 0) -> int:
     "Return the number of chunks required per lane."
@@ -274,6 +278,47 @@ if triton is not None:
         tl.store(key_ptr + rl, tl.full([L_PAD], -1, tl.int64), mask=okl)
 
     @stage_jit
+    def _lanes_owned(
+        cu_ptr,
+        lens_ptr,
+        bt_ptr,
+        bt_stride,
+        page_lane_ptr,
+        page_claim_ptr,
+        lane_ptr,
+        b,
+        page_size,
+        BLOCK: tl.constexpr,
+        BIAS: tl.constexpr,
+    ):
+        """Each batch row's lane, from the pages the engine's requests own.
+
+        A claim on the page a row's first token lands on starts a request on
+        the lane the engine gave it, once. Any other row continues a request
+        this ring has staged, so the page of the token before it carries the
+        lane that request wrote it with. No row is ever handed a lane here."""
+        rb = tl.program_id(0) * BLOCK + tl.arange(0, BLOCK)
+        okb = rb < b
+        end = tl.load(lens_ptr + rb, mask=okb, other=0).to(tl.int64)
+        q = (
+            tl.load(cu_ptr + 1 + rb, mask=okb, other=0) - tl.load(cu_ptr + rb, mask=okb, other=0)
+        ).to(tl.int64)
+        start = end - q
+        active = okb & (q > 0)
+        line = rb.to(tl.int64) * bt_stride
+        first = tl.load(bt_ptr + line + start // page_size, mask=active, other=0).to(tl.int64)
+        claim = tl.load(page_claim_ptr + first, mask=active, other=0)
+        cont = active & (start > 0)
+        before = tl.load(
+            bt_ptr + line + tl.maximum(start - 1, 0) // page_size, mask=cont, other=0
+        ).to(tl.int64)
+        kept = tl.load(page_lane_ptr + before, mask=cont, other=-1)
+        claimed = active & (claim != 0)
+        lane = tl.where(claimed, claim - BIAS, kept)
+        tl.store(page_claim_ptr + first, tl.zeros_like(claim), mask=claimed)
+        tl.store(lane_ptr + rb, tl.where(active, lane, -1).to(tl.int32), mask=okb)
+
+    @stage_jit
     def _stage_batch_claim(
         slot_ptr,
         cu_ptr,
@@ -289,7 +334,9 @@ if triton is not None:
         w,
         k_chunks,
         lanes,
+        page_lane_ptr,
         HAS_BT: tl.constexpr,
+        OWNED: tl.constexpr,
         BLOCK: tl.constexpr,
         SEARCH: tl.constexpr,
         C: tl.constexpr,
@@ -304,6 +351,12 @@ if triton is not None:
         else:
             lane = tl.where(r < lanes, r, -1).to(tl.int64)
         slot = tl.load(slot_ptr + i, mask=ok, other=-1).to(tl.int64)
+        if OWNED:
+            tl.store(
+                page_lane_ptr + slot // page_size,
+                lane.to(tl.int32),
+                mask=ok & (slot >= page_size),
+            )
         row = _clear_and_claim(
             slot,
             pos,
@@ -421,6 +474,11 @@ class S8Ring:
     #: lanes launch and read by the claim (one per batch row a stage serves).
     lane_of: torch.Tensor | None = None
     drafts: int = 0
+    #: Per KV page, set by :meth:`own_pages`: the lane its last writer held, and
+    #: the lane a starting request was given (:data:`CLAIM_BIAS`; consumed by
+    #: the stage that writes the page first).
+    page_lane: torch.Tensor | None = None
+    page_claim: torch.Tensor | None = None
 
     def __post_init__(self):
         dev = self.tag.device
@@ -514,7 +572,67 @@ class S8Ring:
             self.lane_inh,
             self.lane_key,
             self.lane_used,
+            *(t for t in (self.page_lane, self.page_claim) if t is not None),
         ]
+
+    def own_pages(self, num_pages: int) -> None:
+        """Take each request's lane from the engine instead of guessing it.
+
+        A stage sees one call's rows. It cannot tell a finished request's lane
+        from that of a live request the call leaves out (the other half of a
+        split step, a prompt step beside waiting decodes), nor a request from
+        another that shares its prefix. An engine that owns the lanes says which
+        request holds which, through :meth:`claim_pages`, and a lane changes
+        hands only there. Call before any graph captures a stage.
+        """
+        if self.page_lane is not None and self.page_lane.numel() == int(num_pages):
+            # A graph may hold these addresses already.
+            self.page_lane.fill_(-1)
+            self.page_claim.zero_()
+            return
+        dev = self.tag.device
+        self.page_lane = torch.full((int(num_pages),), -1, dtype=torch.int32, device=dev)
+        self.page_claim = torch.zeros((int(num_pages),), dtype=torch.int32, device=dev)
+
+    def claim_pages(self, pages: torch.Tensor, lanes: torch.Tensor) -> None:
+        """Start a request on each lane at the page its next token lands on.
+
+        ``lanes`` -1 starts it without one: it reads the codes and takes no
+        other request's rows. Order it before the stage of that token."""
+        if self.page_claim is None:
+            raise RuntimeError("ring: claim_pages needs own_pages first")
+        self.page_claim[pages.long()] = lanes.to(torch.int32) + CLAIM_BIAS
+
+    def drop_claims(self, pages: torch.Tensor) -> None:
+        """Withdraw claims whose request ended before a stage consumed them."""
+        if self.page_claim is not None:
+            self.page_claim[pages.long()] = 0
+
+    def assign_lanes(
+        self,
+        cu_seqlens_q: torch.Tensor,
+        seq_lens: torch.Tensor,
+        block_table: torch.Tensor,
+        *,
+        page_size: int,
+    ) -> torch.Tensor:
+        """Write and return each batch row's lane under :meth:`own_pages`."""
+        b = int(seq_lens.shape[0])
+        block = 64
+        _lanes_owned[(triton.cdiv(b, block),)](
+            cu_seqlens_q,
+            seq_lens,
+            block_table,
+            int(block_table.stride(0)),
+            self.page_lane,
+            self.page_claim,
+            self.lane_of,
+            b,
+            int(page_size),
+            BLOCK=block,
+            BIAS=CLAIM_BIAS,
+        )
+        return self.lane_of[:b]
 
     def reset(self) -> None:
         "Clear all ring rows, mappings, and lane records."
@@ -523,6 +641,9 @@ class S8Ring:
         self.lane_rec.fill_(-1)
         self.lane_key.fill_(-1)
         self.lane_used.zero_()
+        if self.page_lane is not None:
+            self.page_lane.fill_(-1)
+            self.page_claim.zero_()
 
     def held_rows(self, slots: torch.Tensor) -> torch.Tensor:
         "Return the ring row holding each slot, or -1 if absent."
@@ -597,7 +718,12 @@ class S8Ring:
         block = 256
         grid = (triton.cdiv(n, block),)
         has_bt = block_table is not None
-        if has_bt:
+        owned = self.page_lane is not None
+        if owned:
+            if not has_bt:
+                raise ValueError("ring: a stage under own_pages needs the step's block_table")
+            self.assign_lanes(cu_seqlens_q, seq_lens, block_table, page_size=page_size)
+        elif has_bt:
             lp = _pow2(self.lanes)
             rb = 16
             _lanes_inherit[(triton.cdiv(b, rb),)](
@@ -647,7 +773,9 @@ class S8Ring:
             self.w,
             self.k_chunks,
             self.lanes,
+            self.page_lane if owned else self.lane_of,
             HAS_BT=has_bt,
+            OWNED=owned,
             BLOCK=block,
             SEARCH=_SEARCH,
             C=CHUNK,

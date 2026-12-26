@@ -62,8 +62,8 @@ class NaverNewsInput(TypedDict, total=False):
     """Optional; omit it and routing is unchanged, with the cheapest source serving. Choose `best_value` to prefer the source with the lowest price per quality-weighted benchmark score, or `best_quality` to prefer the source with the highest published benchmark score, which may choose a dearer source even for a small score difference. This can raise your price: when a dearer source scores better, you are quoted and charged its price. Sources without a current benchmark are tried last, and the request is never refused for lacking one. Cannot be combined with `preferLatencyUnderMs`. Has no effect on an API without a benchmark, and on a paginated walk applies to the first page only: later pages stay with the source that page chose, at the price it was quoted."""
     query: Required[str]
     """The Naver News search query, usually in Korean, e.g. 삼성전자."""
-    sort: NotRequired[Literal["relevance", "recent"]]
-    """Order of the articles: relevance (the default, Naver's ranking) or recent (newest first). Default: relevance."""
+    sort: NotRequired[Literal["relevance"]]
+    """Order of the articles: relevance, Naver's own ranking, the only one a source offers. Default: relevance."""
     source: NotRequired[list[str]]
     """Optional and experimental: its behavior may change. We recommend leaving it out and letting automatic routing choose: routing serves the cheapest source, uses cheaper sources as they are added, and fails over to another source when one fails, so your requests are not tied to the uptime of one source. To control cost, set a price ceiling instead: on requests paid from your AnyAPI wallet, the `max_cost_usd` REST query parameter or MCP `run_api` argument skips any source that would charge more, and refuses the request with no charge if none is left. Avoid pinning a single source, especially with `allowFallbacks` false: when that source has an outage your requests fail while others are served. If you send it, list source ids from this endpoint's `lanes[].source.id` in /catalog or /apis; they are tried first in the order given, then the others, unless `allowFallbacks` is false. You are charged for the source that serves, plus any source tried before it that charged for its attempt, and never more than the most this endpoint can cost with the sources that may serve. An id that does not serve this endpoint is rejected as invalid input with no charge; a listed source that is not serving right now is skipped and another source serves, or, with `allowFallbacks` false, the request is refused with no charge. On a paginated walk, later pages must include the source that served page one, or omit `source`, unless no listed source is serving right now."""
 
@@ -265,7 +265,7 @@ class NaverNamespace:
         through deeper results with page.
 
         Example:
-            res = client.naver.news(page=1, query="삼성전자", sort="recent")
+            res = client.naver.news(page=1, query="삼성전자")
         """
         raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
             "naver.news", dict(input), options
@@ -354,7 +354,7 @@ class AsyncNaverNamespace:
         through deeper results with page.
 
         Example:
-            res = client.naver.news(page=1, query="삼성전자", sort="recent")
+            res = client.naver.news(page=1, query="삼성전자")
         """
         raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
             "naver.news", dict(input), options

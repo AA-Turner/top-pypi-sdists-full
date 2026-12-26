@@ -196,7 +196,7 @@ def _window(settings: _Settings) -> float:
 
 
 @contextmanager
-def open_reads(vault_root: Path) -> Iterator[runtime.SharedSnapshot | None]:
+def open_reads(vault_root: Path, purpose: str | None = None) -> Iterator[runtime.SharedSnapshot | None]:
     """The request's shared store snapshot for its optional blocks, or None when none should read this request.
 
     It carries the block's wall-clock bound and leaves one reader slot free for the agent's own query, and it opens
@@ -205,12 +205,27 @@ def open_reads(vault_root: Path) -> Iterator[runtime.SharedSnapshot | None]:
     """
     root = Path(vault_root)
     settings = settings_for(root)
-    with _reads_within(root, _window(settings) if settings is not None else 0.0) as reads:
+    by_view = None
+    if settings is not None and _window(settings) > 0 and connection.store_path(root).exists():
+        from .governance import egress
+        from .governance.principal import declared_purpose_scope
+
+        # A restricted caller's reader indexes the vault's links. The window is measured after that, so that a cold
+        # index costs the request some of its own time and never costs the caller the block.
+        try:
+            with declared_purpose_scope(purpose):  # The blocks are decided under it.
+                by_view = egress.stored_values_by_view(root, rows=True)
+                if by_view is not None:
+                    by_view.ready()
+        except Exception:  # noqa: BLE001 - an optional block never fails recall; its read then makes its own reader
+            log.debug("records digest: the caller's reader could not be made ready", exc_info=True)
+            by_view = None
+    with _reads_within(root, _window(settings) if settings is not None else 0.0, by_view) as reads:
         yield reads
 
 
 @contextmanager
-def _reads_within(root: Path, seconds: float) -> Iterator[runtime.SharedSnapshot | None]:
+def _reads_within(root: Path, seconds: float, by_view: Any = None) -> Iterator[runtime.SharedSnapshot | None]:
     """`open_reads` for a window of `seconds` that the caller has measured."""
     store = connection.store_path(root)
     if seconds <= 0 or not store.exists():
@@ -218,7 +233,7 @@ def _reads_within(root: Path, seconds: float) -> Iterator[runtime.SharedSnapshot
         return
     limits = runtime.QueryLimits(profile="records")
     with runtime.SharedSnapshot(store, limits=limits, deadline=runtime.WallDeadline(seconds, limits.timeout_ms),
-                                leave_free=1) as reads:
+                                leave_free=1, by_view=by_view) as reads:
         yield reads
 
 
@@ -633,14 +648,21 @@ def _note_lookup(root: Path, packet: dict[str, Any], found: record_word_recall.F
     _machinery(packet)["record_words"] = state
 
 
-def _list_titles(session, found: record_word_recall.Found) -> dict[str, str]:
+def _list_titles(session, found: record_word_recall.Found, reads: Iterable[Read | None]) -> dict[str, str]:
     """The titles of lists whose rows hold words of the turn, by id: enough of them for each word that may be named.
+
+    ``reads`` holds what was read of the lists: one whose rows may all be shown is not named (`_lists_of`), so a
+    further list is looked up in its place, at most one for each list with rows.
 
     Each list passes the admission that also decides whether its rows are read, so a list that this caller may not see
     gets no title.
     """
     titles: dict[str, str] = {}
     refused: set[str] = set()
+    read = Counter()
+    for each in reads:
+        if each is not None and each.rows:
+            read[each.title] += len(each.rows)
 
     def admitted(collection_id: str) -> bool:
         if collection_id not in titles and collection_id not in refused:
@@ -657,8 +679,10 @@ def _list_titles(session, found: record_word_recall.Found) -> dict[str, str]:
         for collection_id in list(found.matches)[:MAX_LISTED]:
             admitted(collection_id)
         for word in _nameable(found.left_out):
-            for _each in islice(filter(admitted, found.left_in.get(word, ())), NAMED_LISTS):
-                pass
+            rows_in = found.left_in.get(word, {})
+            for _each in islice(filter(admitted, rows_in), NAMED_LISTS + len(read)):
+                if len(_lists_of(rows_in, read, titles)) == NAMED_LISTS:
+                    break
     except Exception:  # noqa: BLE001 - the time is spent or a list cannot be read; the words stand without further lists
         log.debug("records digest: not every list of a word could be named", exc_info=True)
     return titles
@@ -766,7 +790,7 @@ def _read_all(root: Path, jobs: Sequence[Reach], reads: runtime.SharedSnapshot |
                         except QueryError as error:
                             out[job] = _refused(error, job)
                 # After the rows, which need the time more.
-                titles |= _list_titles(session, found)
+                titles |= _list_titles(session, found, out.values())
         except QueryError as error:
             log.debug("records digest: the store could not be read: %s", error)
             for job in jobs:

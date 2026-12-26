@@ -148,6 +148,7 @@ from cayu.runtime._environment_lifecycle import (
 from cayu.runtime._event_writer import RuntimeEventWriter
 from cayu.runtime._foreground_gate_continuation import ForegroundGatePolicyOwner
 from cayu.runtime._foreground_subagent_recovery import ForegroundSubagentRecoveryRequired
+from cayu.runtime._interaction_transcript_range import interaction_transcript_range
 from cayu.runtime._interruption_coordinator import (
     _PENDING_INTERRUPTION_CASCADE_CHECKPOINT_KEY,
     _PENDING_SESSION_INTERRUPT_CHECKPOINT_KEY,
@@ -198,6 +199,7 @@ from cayu.runtime._run_limits import (
     RunLimitController,
     SessionUsageTracker,
     budget_limit_reached_payload,
+    recovered_call_settlement,
 )
 from cayu.runtime._session_control import (
     ActiveSessionRun,
@@ -345,8 +347,9 @@ from cayu.sessions.records import (
 )
 from cayu.sessions.recovery import _incomplete_recovery_claim_from_checkpoint
 from cayu.sessions.store import SessionStore
-from cayu.sessions.transcript_queries import (
-    TranscriptQuery,
+from cayu.sessions.transcript_input import (
+    SESSION_STARTED_INPUT_CONTRACT_PAYLOAD_KEY,
+    parse_session_input_contract_evidence,
 )
 from cayu.tasks._terminalization import _terminalize_claimed_task_or_requested_cancellation
 from cayu.tasks.handler_cancellation import _enclosing_task_cancelled
@@ -1317,6 +1320,15 @@ def _abandonable_statuses(run_publishes_stop: bool) -> set[SessionStatus]:
     return statuses if run_publishes_stop else {*statuses, SessionStatus.INTERRUPTING}
 
 
+def _first_input_end(session_started: Event) -> int:
+    """The transcript index just after a session's first input, or 0 if not recorded."""
+    contract = session_started.payload.get(SESSION_STARTED_INPUT_CONTRACT_PAYLOAD_KEY)
+    if contract is None:
+        return 0
+    evidence = parse_session_input_contract_evidence(contract)
+    return evidence.message_start_index + evidence.message_count
+
+
 class SessionFinalization:
     """Own session terminal transitions, interruption settlement and run-limit closure."""
 
@@ -1543,58 +1555,56 @@ class SessionFinalization:
             # Recovery may retain the same round while changing FAILED to
             # INTERRUPTED; publish new exact evidence before releasing it.
         usage_pages: list[SessionUsageSummary] = []
+        session_started: Event | None = None
+        model_started = False
         after_sequence: int | None = None
         while True:
             usage_records = await self.session_store.query_events(
                 EventQuery(
                     session_id=session.id,
                     interaction_id=interaction_id,
-                    event_types=INTERACTION_SUMMARY_EVENT_TYPES,
+                    event_types=(EventType.SESSION_STARTED, *INTERACTION_SUMMARY_EVENT_TYPES),
                     after_sequence=after_sequence,
                     order_by=EventOrder.SEQUENCE_ASC,
                     limit=5000,
                 )
             )
-            usage_pages.append(
-                interaction_usage_summary(
-                    session.id,
-                    [record.event for record in usage_records],
-                )
-            )
+            usage_events: list[Event] = []
+            for record in usage_records:
+                if record.event.type == EventType.SESSION_STARTED:
+                    session_started = session_started or record.event
+                    continue
+                model_started = model_started or record.event.type == EventType.MODEL_STARTED
+                usage_events.append(record.event)
+            usage_pages.append(interaction_usage_summary(session.id, usage_events))
             if len(usage_records) < 5000:
                 break
             after_sequence = usage_records[-1].sequence
         usage_summary = combine_session_usage_summaries(session.id, usage_pages)
 
-        async def transcript_range(role: MessageRole) -> tuple[int | None, int | None]:
-            first_page = await self.session_store.query_transcript(
-                TranscriptQuery(
-                    session_id=session.id,
-                    interaction_id=interaction_id,
-                    role=role,
-                    limit=1,
+        source_start, source_end = await interaction_transcript_range(
+            self.session_store, session.id, interaction_id, MessageRole.USER
+        )
+        result_start, result_end = await interaction_transcript_range(
+            self.session_store, session.id, interaction_id, MessageRole.ASSISTANT
+        )
+        if result_start is not None:
+            # The first input can hold answers: a recipient fork's inherited ones, or
+            # history that the caller supplied. They are not this interaction's result.
+            input_end = 0
+            if session_started is not None:
+                input_end = _first_input_end(session_started)
+            elif not model_started and not await self._session_has_started(session.id):
+                # The run ended before its first input was final. Every answer is input.
+                result_start = result_end = None
+            if result_start is not None and result_start < input_end:
+                result_start, result_end = await interaction_transcript_range(
+                    self.session_store,
+                    session.id,
+                    interaction_id,
+                    MessageRole.ASSISTANT,
+                    from_index=input_end,
                 )
-            )
-            if not first_page.records:
-                return None, None
-            first = first_page.records[0].index
-            if first_page.total_records == 1:
-                return first, first
-            last_page = await self.session_store.query_transcript(
-                TranscriptQuery(
-                    session_id=session.id,
-                    interaction_id=interaction_id,
-                    role=role,
-                    offset=first_page.total_records - 1,
-                    limit=1,
-                )
-            )
-            if not last_page.records:
-                raise RuntimeError("Interaction transcript changed during summary projection.")
-            return first, last_page.records[0].index
-
-        source_start, source_end = await transcript_range(MessageRole.USER)
-        result_start, result_end = await transcript_range(MessageRole.ASSISTANT)
         segment_started_at = _current_session_interaction_started_at(session.id)
         observed_at = self._clock() if observed_at is None else observed_at
         if recovered_active_through is None:
@@ -1690,6 +1700,17 @@ class SessionFinalization:
         if event_type == EventType.INTERACTION_RESUMED:
             _clear_session_interaction_recovered_active_through(session.id)
         return event
+
+    async def _session_has_started(self, session_id: str) -> bool:
+        return bool(
+            await self.session_store.query_events(
+                EventQuery(
+                    session_id=session_id,
+                    event_type=EventType.SESSION_STARTED,
+                    limit=1,
+                )
+            )
+        )
 
     async def failure_interaction_observed_at(
         self,
@@ -2192,6 +2213,7 @@ class SessionFinalization:
         tool_completion_result: ToolCompletionResult | None = None,
         abandoned_provider_operation_stage_id: str | None = None,
         owed_outcome: OwedOutcome | None = None,
+        run_publishes_stop: bool = False,
     ) -> tuple[Session, Event | None, bool]:
         """Publish the interaction's transition, settling any active model stage.
 
@@ -2199,6 +2221,9 @@ class SessionFinalization:
         recovery, except ``abandoned_provider_operation_stage_id``: an abandonment
         without the environment cancelled or recorded that operation and settled
         its budget, so the stage settles here like any other abandoned call.
+
+        Without ``from_statuses`` it commits from either live status, except that
+        ``run_publishes_stop`` leaves a session that a stop has moved to the stop.
         """
 
         if invocation_context is not None:
@@ -2236,6 +2261,9 @@ class SessionFinalization:
                 raise SessionRunFenced(
                     "Interaction transition substituted its recovery claim authority."
                 )
+        live_statuses = {SessionStatus.RUNNING}
+        if not run_publishes_stop:
+            live_statuses.add(SessionStatus.INTERRUPTING)
         interaction_id = _current_session_interaction_id(session.id)
         if terminal_decision is not None:
             if interaction_id != terminal_decision.interaction_id:
@@ -2277,12 +2305,18 @@ class SessionFinalization:
             recovery_context = model_completion_recovery_context_from_stage(
                 active_model_completion.stage
             )
-            await (
-                self._run_limit_controller.reconcile_borrowed_automatic_compaction_budget_authority(
+            recovers_outcome = (
+                terminal_decision is not None and expected_recovery_claim_id is not None
+            )
+            settlement_errors = (
+                recovered_call_settlement if recovers_outcome else contextlib.nullcontext
+            )
+            limits = self._run_limit_controller
+            with settlement_errors(session.id):
+                await limits.reconcile_borrowed_automatic_compaction_budget_authority(
                     session=session,
                     stage=active_model_completion.stage,
                 )
-            )
             budget_recovery_contexts = (
                 () if recovery_context is None else recovery_context.budget_reservations
             )
@@ -2349,11 +2383,22 @@ class SessionFinalization:
                         recovery_contexts=budget_recovery_contexts,
                         dispatch_id=budget_dispatch_id,
                     )
-            await self._run_limit_controller.require_model_completion_reservation_settlements(
-                reservation_ids=active_model_completion.stage.reservation_ids,
-                recovery_contexts=budget_recovery_contexts,
-                dispatch_id=budget_dispatch_id,
-            )
+            unsettled_ids = active_model_completion.stage.reservation_ids
+            with settlement_errors(session.id):
+                if recovers_outcome:
+                    (
+                        unsettled_ids,
+                        budget_recovery_contexts,
+                    ) = await limits.without_published_charges(
+                        reservation_ids=unsettled_ids,
+                        recovery_contexts=budget_recovery_contexts,
+                        session=session,
+                    )
+                await limits.require_model_completion_reservation_settlements(
+                    reservation_ids=unsettled_ids,
+                    recovery_contexts=budget_recovery_contexts,
+                    dispatch_id=budget_dispatch_id,
+                )
             # Accepted completions still require exact accounting settlement,
             # but retain their publication evidence instead of receiving an
             # in-flight provider-effect disposition.
@@ -2444,6 +2489,7 @@ class SessionFinalization:
                     session.id,
                     invocation=invocation_context,
                     stage_id=producer_publication.stage_id,
+                    workspace_owed=completion_pending_finalization,
                 )
         if to_status is SessionStatus.COMPLETED or completion_pending_finalization:
             event_type = EventType.INTERACTION_COMPLETED
@@ -2510,11 +2556,7 @@ class SessionFinalization:
                         to_status=SessionStatus.FAILED,
                     )
                 return transitioned, None, True
-            allowed_statuses = (
-                {SessionStatus.RUNNING, SessionStatus.INTERRUPTING}
-                if from_statuses is None
-                else from_statuses
-            )
+            allowed_statuses = live_statuses if from_statuses is None else from_statuses
             if expected_recovery_claim_id is not None:
                 transitioned = await self._transition_status_under_terminal_finalization_claim(
                     session=session,
@@ -2561,11 +2603,7 @@ class SessionFinalization:
         replay_event = copy_event(event)
         from cayu.runtime._session_steering import SessionSteeringBoundaryReached
 
-        replay_from_statuses = frozenset(
-            {SessionStatus.RUNNING, SessionStatus.INTERRUPTING}
-            if from_statuses is None
-            else from_statuses
-        )
+        replay_from_statuses = frozenset(live_statuses if from_statuses is None else from_statuses)
         replay_transition = InteractionTransitionSpec(
             event=replay_event,
             from_statuses=tuple(replay_from_statuses),
@@ -2999,6 +3037,7 @@ class SessionFinalization:
                 terminal_event=terminal_event,
                 terminal_decision=terminal_decision,
                 owed_outcome=owed_outcome,
+                run_publishes_stop=run_publishes_stop,
             )
         except asyncio.CancelledError as cancellation:
             await self._reconcile_sibling_interaction_transition_cancellation(
@@ -3594,6 +3633,7 @@ class SessionFinalization:
             active_run=request.active_run,
             execution_profile=request.execution_profile,
             invocation_context=request.invocation_context,
+            publish_interruption=request.publish_interruption,
         )
         async with _close_delegated_event_stream(events) as owned_stream:
             async for event in owned_stream:
@@ -3636,6 +3676,7 @@ class SessionFinalization:
             active_run=request.active_run,
             execution_profile=request.execution_profile,
             invocation_context=request.invocation_context,
+            publish_interruption=request.publish_interruption,
         )
         async with _close_delegated_event_stream(events) as owned_stream:
             async for event in owned_stream:
@@ -3751,7 +3792,7 @@ class SessionFinalization:
         execution_profile: ExecutionProfileIdentity | None,
         invocation_context: InvocationContext | None = None,
         elapsed_stop: LimitEvaluation | None = None,
-        publish_elapsed_stop: Callable[[Event, bool], AsyncGenerator[Event, None]] | None = None,
+        publish_interruption: Callable[[Event, bool], AsyncGenerator[Event, None]] | None = None,
     ) -> AsyncGenerator[Event, None]:
         if elapsed_stop is not None:
             # The run's elapsed limit passed during the check
@@ -3770,7 +3811,7 @@ class SessionFinalization:
                 active_run=active_run,
                 execution_profile=execution_profile,
                 invocation_context=invocation_context,
-                publish_interruption=publish_elapsed_stop,
+                publish_interruption=publish_interruption,
             ):
                 yield event
             return
@@ -3793,6 +3834,7 @@ class SessionFinalization:
             active_run=active_run,
             execution_profile=execution_profile,
             invocation_context=invocation_context,
+            publish_interruption=publish_interruption,
         ):
             yield event
 
@@ -4005,6 +4047,7 @@ class SessionFinalization:
         active_run: ActiveSessionRun[SessionUsageTracker] | None = None,
         execution_profile: ExecutionProfileIdentity | None = None,
         invocation_context: InvocationContext | None = None,
+        publish_interruption: Callable[[Event, bool], AsyncGenerator[Event, None]] | None = None,
     ) -> AsyncGenerator[Event, None]:
         payload = budget_reservation_payload(result)
         yield await self._event_writer.emit(
@@ -4043,6 +4086,7 @@ class SessionFinalization:
             execution_profile=execution_profile,
             invocation_context=invocation_context,
             reconcile_transition_cancellation=False,
+            publish_interruption=publish_interruption,
         ):
             yield event
 
@@ -4063,6 +4107,7 @@ class SessionFinalization:
         active_run: ActiveSessionRun[SessionUsageTracker] | None = None,
         execution_profile: ExecutionProfileIdentity | None = None,
         invocation_context: InvocationContext | None = None,
+        publish_interruption: Callable[[Event, bool], AsyncGenerator[Event, None]] | None = None,
     ) -> AsyncGenerator[Event, None]:
         payload = budget_limit_reached_payload(check)
         yield await self._event_writer.emit(
@@ -4102,6 +4147,7 @@ class SessionFinalization:
             execution_profile=execution_profile,
             invocation_context=invocation_context,
             reconcile_transition_cancellation=False,
+            publish_interruption=publish_interruption,
         ):
             yield event
 
@@ -4504,6 +4550,9 @@ class SessionFinalization:
             expected_transcript_cursor=(
                 await self.session_store.load_transcript_cursor(session.id)
             ),
+            argument_continuity=tool_round_recovery.paused_round_argument_continuity(
+                pending_round, source_checkpoint, edited_call_id=edited_call_id
+            ),
         )
         prepared_events = prepared_close.request.events
         if len(prepared_events) != 1:
@@ -4653,6 +4702,7 @@ class SessionFinalization:
         run_terminal_hooks: bool = True,
         preserve_interaction_id: str | None = None,
         recovery_claim_id: str | None = None,
+        interruption_reason: str | None = None,
     ) -> AsyncGenerator[Event, None]:
         clear_current_task_cancellation()
         current_task = asyncio.current_task()
@@ -4692,6 +4742,8 @@ class SessionFinalization:
                 USER_INPUT_SUPERSESSION_INTENT_KEY in payload
                 or AMBIGUOUS_USER_INPUT_SUPERSESSION_INTENT_KEY in payload
             )
+            if interruption_reason is not None and not payload:
+                payload["reason"] = interruption_reason
             payload.setdefault("interruption_type", _INTERRUPTION_TYPE_RUNTIME_INTERRUPTED)
             payload.setdefault("interruption_request_id", str(uuid4()))
             interruption_request_id = interruption_request_id_from_payload(payload)
@@ -5702,24 +5754,46 @@ class SessionFinalization:
                 "Frozen abandonment runtime does not match the durable session identity."
             )
         if session.status == SessionStatus.INTERRUPTING:
-            try:
-                async for _ in self.interrupt_recovery(
-                    RecoveryInterruptionRequest(
-                        session=session,
-                        registered_agent=registered_agent,
-                        registered_environment=registered_environment,
-                        environment_name=_environment_name(registered_environment),
-                        execution_profile=execution_profile,
-                        invocation_context=invocation_context,
-                        run_terminal_hooks=run_terminal_hooks,
-                    )
-                ):
+            # The status can commit before the stop's event, or neither may have. The same
+            # publication, made again, looks for the event by the stop's request first.
+            for _ in range(2):
+                try:
+                    async for _event in self.interrupt_recovery(
+                        RecoveryInterruptionRequest(
+                            session=session,
+                            registered_agent=registered_agent,
+                            registered_environment=registered_environment,
+                            environment_name=_environment_name(registered_environment),
+                            execution_profile=execution_profile,
+                            invocation_context=invocation_context,
+                            run_terminal_hooks=run_terminal_hooks,
+                        )
+                    ):
+                        pass
+                    return
+                except BaseException:
+                    # Preserve the existing best-effort fallback if the durable
+                    # operator-interruption payload cannot be finalized.
                     pass
+                try:
+                    current = await self.session_store.load(session_id)
+                    checkpoint = await self.session_store.load_checkpoint(session_id)
+                except Exception:
+                    return
+                if (
+                    current is None
+                    or current.run_epoch != session.run_epoch
+                    or current.status not in {SessionStatus.INTERRUPTING, SessionStatus.INTERRUPTED}
+                ):
+                    return
+                if _PENDING_SESSION_INTERRUPT_CHECKPOINT_KEY not in (checkpoint or {}):
+                    # Within one run epoch the marker goes only once its event is stored.
+                    if current.status is not SessionStatus.INTERRUPTING:
+                        return
+                    break
+                session = current
+            if session.status is not SessionStatus.INTERRUPTING:
                 return
-            except BaseException:
-                # Preserve the existing best-effort fallback if the durable
-                # operator-interruption payload cannot be finalized.
-                pass
         try:
             await self.finalize_abandoned_session_run(
                 RecoveryAbandonedSessionRequest(

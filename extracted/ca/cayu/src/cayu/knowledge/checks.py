@@ -49,6 +49,13 @@ Checks run at two moments, both off until a check is registered: at use, just be
 entries reach the model (``cayu.knowledge.at_use.knowledge_use_notes``), and on a schedule
 through the flag maintenance pass (:func:`knowledge_check_producer`).
 
+What is kept: a wrong verdict's flag and evidence text (read with
+``cayu.knowledge.flags.list_knowledge_flags``), its proposed correction, and the latest
+confirmation of a revision (``KnowledgeStore.read_confirmation``), which replaces the one
+before it. There is no history of check runs. Checks look at kept (active) entries only; to
+check a note before it is kept, such as a quote against its source, use a
+``KnowledgeActivationPolicy`` (``cayu.knowledge.governance``).
+
 How long "still correct" lasts is each check's freshness (``fresh_for``). By default a
 plain check is cheap, comparing what the revision rests on with the source, so it runs on
 every use (``EVERY_USE``), but not again while the revision was confirmed within
@@ -141,6 +148,7 @@ from cayu.knowledge._confirmation_rules import (
     _knowledge_confirmation,
     _newer_items,
 )
+from cayu.knowledge._flag_views import VALID_UNTIL_PASSED_REASON
 from cayu.knowledge._review_wait import bind_application
 from cayu.knowledge._store_tokens import STORE_TOKENS
 from cayu.knowledge.access import intersect_scope, runtime_knowledge_operation
@@ -4806,7 +4814,7 @@ async def _scan_entry(
 
 def valid_until_check(
     *,
-    reason: str = "valid_until_passed",
+    reason: str = VALID_UNTIL_PASSED_REASON,
     id: str = "cayu.valid-until",
 ) -> KnowledgeCheck:
     """A check that flags an entry once its ``valid_until`` has passed.

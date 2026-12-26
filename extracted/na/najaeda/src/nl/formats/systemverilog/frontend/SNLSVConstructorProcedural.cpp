@@ -196,11 +196,48 @@ bool SNLSVConstructorImpl::isIgnorableSequentialStatementTree(const Statement& s
   return false;
 }
 
+const slang::ast::CallExpression* SNLSVConstructorImpl::getAbsentPlusargCall(
+  const Expression& expr) const {
+  using Kind = slang::ast::ExpressionKind;
+  const auto* expression = stripConversions(expr);
+  if (expression->kind != Kind::Call) return nullptr;
+  const auto& call = expression->as<slang::ast::CallExpression>();
+  if (!call.isSystemCall()) return nullptr;
+  const auto name = call.getSubroutineName();
+  if (name != "$test$plusargs" && name != "$value$plusargs") return nullptr;
+
+  // Only ignore calls whose arguments can be evaluated without side effects.
+  const auto args = call.arguments();
+  if (args.empty()) return nullptr;
+  const auto* format = stripConversions(*args.front());
+  const auto* constant = format->getConstant();
+  if (format->kind != Kind::StringLiteral && (!constant || !*constant)) return nullptr;
+  if (name == "$value$plusargs") {
+    const auto* target = args.size() == 2 ? stripConnectionLValueArgConversions(*args[1]) : nullptr;
+    if (!target || target->kind != Kind::NamedValue) return nullptr;
+  }
+  return &call;
+}
+
 bool SNLSVConstructorImpl::evaluateConfigurationConstant(
   const Expression& expr,
   int64_t& value) const {
   if (getConstantInt64(expr, value)) {
     return true;
+  }
+  // Synthesis has no simulator arguments. A failed $value$plusargs leaves
+  // its output argument alone.
+  const auto* expression = stripConversions(expr);
+  if (getAbsentPlusargCall(*expression)) {
+    value = 0;
+    return true;
+  }
+  if (expression->kind == slang::ast::ExpressionKind::UnaryOp) {
+    const auto& unary = expression->as<slang::ast::UnaryExpression>();
+    if (unary.op == slang::ast::UnaryOperator::LogicalNot && getAbsentPlusargCall(unary.operand())) {
+      value = 1;
+      return true;
+    }
   }
   if (activeForLoopConstants_.empty()) {
     return false;
@@ -238,14 +275,15 @@ bool SNLSVConstructorImpl::evaluateConfigurationConstant(
   return tryGetInt64FromSVInt(evaluated.integer(), value);
 }
 
-bool SNLSVConstructorImpl::isNonStructuralConfigurationAssertionAction(const Statement& stmt) const {
+bool SNLSVConstructorImpl::isNonStructuralConfigurationAssertionAction(
+  const Statement& stmt, bool printOnly) {
   const Statement* current = unwrapStatement(stmt);
   if (!current || current->kind == slang::ast::StatementKind::Empty) {
     return true;
   }
   if (current->kind == slang::ast::StatementKind::List) {
     for (const auto* item : current->as<slang::ast::StatementList>().list) {
-      if (item && !isNonStructuralConfigurationAssertionAction(*item)) {
+      if (item && !isNonStructuralConfigurationAssertionAction(*item, printOnly)) {
         return false;
       }
     }
@@ -264,9 +302,70 @@ bool SNLSVConstructorImpl::isNonStructuralConfigurationAssertionAction(const Sta
     return false;
   }
   const auto name = std::string(call.getSubroutineName());
-  return name == "$display" || name == "$write" || name == "$info" ||
-         name == "$warning" || name == "$error" || name == "$fatal" ||
-         name == "$finish" || name == "$stop";
+  const bool prints = name == "$display" || name == "$write" || name == "$info" ||
+                      name == "$warning";
+  if (printOnly) {
+    return prints && std::all_of(call.arguments().begin(), call.arguments().end(),
+      [&](const auto* argument) { return isPureProceduralValue(*argument); });
+  }
+  return prints || name == "$error" || name == "$fatal" || name == "$finish" || name == "$stop";
+}
+
+bool SNLSVConstructorImpl::discardPrintOnlyInitialConditional(
+  const slang::ast::ConditionalStatement& conditional) {
+  if (conditional.conditions.size() != 1 || conditional.conditions[0].pattern ||
+      !isPureProceduralValue(*conditional.conditions[0].expr) ||
+      !isNonStructuralConfigurationAssertionAction(conditional.ifTrue, true) ||
+      (conditional.ifFalse && !isNonStructuralConfigurationAssertionAction(*conditional.ifFalse, true))) {
+    return false;
+  }
+  reportUnsupportedWarning(
+    "discarded_configuration_check_condition",
+    "discarding print-only conditional in configuration-check initial block",
+    getSourceRange(conditional));
+  return true;
+}
+
+bool SNLSVConstructorImpl::evaluateInitialSelfCheck(
+  const slang::ast::ProceduralBlockSymbol& block,
+  const std::unordered_set<const ValueSymbol*>& targets) {
+  if (targets.empty()) return false;
+  const auto& body = block.getBody();
+  for (const auto* target : targets) {
+    if (!target->getType().isIntegral() || target->getInitializer() ||
+        !isProceduralTemporary(body, *target)) {
+      return false;
+    }
+  }
+
+  bool hasAssertion = false;
+  bool staticCheck = true;
+  auto visit = slang::ast::makeVisitor(
+    [&](auto& visitor, const slang::ast::ImmediateAssertionStatement& assertion) {
+      hasAssertion = true;
+      staticCheck &= assertion.assertionKind == slang::ast::AssertionKind::Assert &&
+                     !assertion.isFinal && !assertion.isDeferred;
+      visitor.visitDefault(assertion);
+    },
+    [&](auto& visitor, const slang::ast::AssignmentExpression& assignment) {
+      staticCheck &= !assignment.isNonBlocking() && !assignment.timingControl;
+      visitor.visitDefault(assignment);
+    },
+    [&](auto&, const slang::ast::CallExpression& call) {
+      // Action tasks such as $error fail constant evaluation when reached.
+      // Keep user calls out of this check, including calls with ref arguments.
+      staticCheck &= call.isSystemCall();
+    });
+  body.visit(visit);
+  if (!staticCheck || !hasAssertion) return false;
+
+  slang::ast::EvalContext context(block);
+  context.pushEmptyFrame();
+  for (const auto* symbol : symbolsInDeclarationOrder(targets)) {
+    context.createLocal(symbol, symbol->getType().getDefaultValue());
+  }
+  return body.eval(context) == Statement::EvalResult::Success &&
+         context.getAllDiagnostics().empty();
 }
 
 bool SNLSVConstructorImpl::analyzeConfigurationInitialStatement(
@@ -302,6 +401,7 @@ bool SNLSVConstructorImpl::analyzeConfigurationInitialStatement(
     int64_t conditionValue = 0;
     if (!evaluateConfigurationConstant(
           *conditional.conditions[0].expr, conditionValue)) {
+      if (discardPrintOnlyInitialConditional(conditional)) return true;
       failureReason = "configuration condition is not statically decidable";
       return false;
     }
@@ -412,7 +512,7 @@ bool SNLSVConstructorImpl::analyzeConfigurationInitialStatement(
     }
     const auto name = std::string(call.getSubroutineName());
     if (name == "$display" || name == "$write" || name == "$info" ||
-        name == "$warning") {
+        name == "$warning" || getAbsentPlusargCall(call)) {
       reportUnsupportedWarning(
         "discarded_configuration_check_system_task_" + name.substr(1),
         "discarding non-structural system task '" + name +
@@ -596,10 +696,17 @@ void SNLSVConstructorImpl::collectProceduralReplayDependencies(
 
   if (current->kind == slang::ast::StatementKind::ForLoop ||
       current->kind == slang::ast::StatementKind::ForeachLoop) {
+    auto loopConditionSymbols = conditionSymbols;
+    if (current->kind == slang::ast::StatementKind::ForLoop) {
+      const auto& loop = current->as<slang::ast::ForLoopStatement>();
+      if (getRuntimeForLoopCeiling(loop, false)) {
+        collectExpressionRootValueSymbols(*loop.stopExpr, loopConditionSymbols);
+      }
+    }
     collectProceduralReplayDependencies(
       getStaticLoopBody(*current),
       dependencyMap,
-      conditionSymbols,
+      loopConditionSymbols,
       ignoredSymbols);
     return;
   }
@@ -1020,7 +1127,7 @@ const slang::ast::TimedStatement* SNLSVConstructorImpl::findTimedStatement(const
     return nullptr; // LCOV_EXCL_LINE
   }
   if (current->kind == slang::ast::StatementKind::Timed) {
-    return &current->as<slang::ast::TimedStatement>();
+    return lowerGuardedTiming(current->as<slang::ast::TimedStatement>());
   }
   if (current->kind == slang::ast::StatementKind::List) {
     const auto& list = current->as<slang::ast::StatementList>().list;
@@ -1049,7 +1156,7 @@ const slang::ast::TimedStatement* SNLSVConstructorImpl::findTimedStatement(const
       break;
     }
     if (!unsupportedStatement) {
-      return timedStatement;
+      return timedStatement ? lowerGuardedTiming(*timedStatement) : nullptr;
     }
     std::ostringstream reason;
     reason << "Unsupported statement list while extracting sequential timing control"
@@ -1075,6 +1182,57 @@ const slang::ast::TimedStatement* SNLSVConstructorImpl::findTimedStatement(const
     reason.str(),
     getSourceRange(*current));
   return nullptr;
+}
+
+const slang::ast::TimedStatement* SNLSVConstructorImpl::lowerGuardedTiming(
+  const slang::ast::TimedStatement& timed) {
+  using namespace slang::ast;
+  const auto& timing = timed.timing;
+  if (timing.kind == TimingControlKind::EventList) {
+    for (const auto* control : timing.as<EventListControl>().events) {
+      if (control && control->kind == TimingControlKind::SignalEvent &&
+          control->as<SignalEventControl>().iffCondition) {
+        reportUnsupportedError(
+          "Unsupported sequential event list: 'iff' applies to just one event",
+          getSourceRange(*control));
+        return nullptr;
+      }
+    }
+    return &timed;
+  }
+  if (timing.kind != TimingControlKind::SignalEvent) return &timed;
+
+  const auto& event = timing.as<SignalEventControl>();
+  if (event.expr.kind == ExpressionKind::ArbitrarySymbol &&
+      event.expr.as<ArbitrarySymbolExpression>().symbol->kind == SymbolKind::ClockingBlock) {
+    reportUnsupportedError(
+      "Unsupported event control on a clocking block name: it runs after the clocking event",
+      getSourceRange(event));
+    return nullptr;
+  }
+  if (!event.iffCondition) return &timed;
+  if (const auto found = guardedTimings_.find(&timed); found != guardedTimings_.end()) {
+    return &found->second.timed;
+  }
+  if ((event.edge != EdgeKind::PosEdge && event.edge != EdgeKind::NegEdge) ||
+      !isPureProceduralValue(*event.iffCondition)) {
+    reportUnsupportedError(
+      "Unsupported 'iff' event control: a posedge or negedge with a side-effect-free guard is required",
+      getSourceRange(event));
+    return nullptr;
+  }
+  std::optional<bool> constantTruth;
+  const auto units = compilation_->getCompilationUnits();
+  if (!units.empty() && event.iffCondition->type->isIntegral()) {
+    EvalContext context(*units.front());
+    if (const auto value = event.iffCondition->eval(context); value.isInteger()) {
+      // An unknown truth value does not qualify an event.
+      constantTruth = value.isTrue();
+    }
+  }
+  // Sample the guard on the original clock edge and hold state when false.
+  return &guardedTimings_.try_emplace(
+    &timed, timed, event, compilation_->getBitType(), constantTruth).first->second.timed;
 }
 
 bool SNLSVConstructorImpl::extractAssignment(const Statement& stmt, const Expression*& lhs, AssignAction& action) const {
@@ -1163,6 +1321,20 @@ bool SNLSVConstructorImpl::tryGetMemoryBitCount(
   }
   bitCount = signature.width * signature.depth;
   return true;
+}
+
+bool SNLSVConstructorImpl::isBelowUninferredMemoryWarningThreshold(
+  const slang::ast::ValueSymbol& symbol) const {
+  const auto threshold = getUninferredMemoryWarningBitThreshold();
+  if (threshold == 0) {
+    return true;
+  }
+  NLDB0::MemorySignature signature;
+  if (!getSupportedMemorySignature(symbol.getType(), signature)) {
+    return false;
+  }
+  size_t bitCount = 0;
+  return tryGetMemoryBitCount(signature, bitCount) && bitCount < threshold;
 }
 
 bool SNLSVConstructorImpl::isLoweredInferredMemorySymbol(const slang::ast::ValueSymbol& symbol) const {
@@ -1657,10 +1829,7 @@ bool SNLSVConstructorImpl::applyCombinationalStreamingAssignment(
       if (!replaySymbols->contains(symbol)) {
         continue;
       }
-      auto [it, inserted] = activeProceduralReplayEnv_->try_emplace(symbol);
-      if (inserted) {
-        it->second = makeCombinationalInitialBits(design, physical);
-      }
+      auto it = activeProceduralReplayEnv_->try_emplace(symbol, physical).first;
       if (it->second.size() != physical.size()) {
         // Replay entries retain the width of their physical storage root.
         // LCOV_EXCL_START
@@ -1801,6 +1970,7 @@ bool SNLSVConstructorImpl::expressionReferencesRuntimeValueSymbol(const Expressi
     const auto& symbol =
       stripped->as<slang::ast::ValueExpressionBase>().symbol;
     if (symbol.kind == SymbolKind::Parameter ||
+        symbol.kind == SymbolKind::EnumValue ||
         getActiveForLoopConstant(*stripped).has_value() ||
         replaySymbolHasConstantBits(symbol)) {
       return false;
@@ -2316,15 +2486,54 @@ const Statement& SNLSVConstructorImpl::getStaticLoopBody(const Statement& stmt) 
   return stmt.as<slang::ast::ForLoopStatement>().body;
 }
 
+bool SNLSVConstructorImpl::statementWritesLoopIndex(
+  const Statement& loopBody, const ValueSymbol& index) const {
+  bool writesIndex = false;
+  const auto checkWrite = [&](const Expression& lhs) {
+    const ValueSymbol* root = nullptr;
+    if (tryGetRootValueSymbolReference(lhs, root)) {
+      writesIndex |= root == &index;
+    } else {
+      std::unordered_set<const ValueSymbol*> symbols;
+      collectExpressionRootValueSymbols(lhs, symbols);
+      writesIndex |= symbols.contains(&index);
+    }
+  };
+  auto writes = slang::ast::makeVisitor(
+    [&](auto& visitor, const slang::ast::AssignmentExpression& assignment) {
+      checkWrite(assignment.left());
+      visitor.visitDefault(assignment);
+    },
+    [&](auto& visitor, const slang::ast::UnaryExpression& unary) {
+      using Op = slang::ast::UnaryOperator;
+      if (unary.op == Op::Preincrement || unary.op == Op::Postincrement ||
+          unary.op == Op::Predecrement || unary.op == Op::Postdecrement) {
+        checkWrite(unary.operand());
+      }
+      visitor.visitDefault(unary);
+    },
+    [&](auto& visitor, const slang::ast::ExpressionStatement& statement) {
+      std::vector<const Expression*> outputs;
+      if (appendOutputFunctionCallAssignedLHSExpressions(
+            statement, outputs, false, false, nullptr)) {
+        for (const auto* output : outputs) checkWrite(*output);
+      }
+      visitor.visitDefault(statement);
+    });
+  loopBody.visit(writes);
+  return writesIndex;
+}
+
 bool SNLSVConstructorImpl::unrollStaticLoopStatement(
   const Statement& stmt,
   const std::function<bool()>& bodyCallback,
   std::string& failureReason,
-  const std::function<void(const Symbol&, int64_t)>& normalExitCallback) const {
+  const std::function<void(const Symbol&, int64_t)>& normalExitCallback,
+  const std::function<bool(const Expression&)>& guardedBodyCallback) const {
   if (stmt.kind == slang::ast::StatementKind::ForLoop) {
     return unrollForLoopStatement(
-      stmt.as<slang::ast::ForLoopStatement>(), bodyCallback,
-      failureReason, normalExitCallback);
+      stmt.as<slang::ast::ForLoopStatement>(), bodyCallback, failureReason,
+      normalExitCallback, nullptr, std::nullopt, guardedBodyCallback);
   }
   const auto& loop = stmt.as<slang::ast::ForeachLoopStatement>();
   for (const auto& dim : loop.loopDims) {
@@ -2367,10 +2576,18 @@ bool SNLSVConstructorImpl::unrollForLoopStatement(
   const std::function<bool()>& bodyCallback,
   std::string& failureReason,
   const std::function<void(const Symbol&, int64_t)>& normalExitCallback,
-  const Expression* staticStop) const {
+  const Expression* staticStop,
+  std::optional<ForLoopRange> runtimeRange,
+  const std::function<bool(const Expression&)>& guardedBodyCallback) const {
+  if (forStmt.loopVars.size() > 1 && !staticStop && !runtimeRange) {
+    return unrollMultiVariableForLoop(forStmt, bodyCallback, failureReason);
+  }
   const Symbol* loopSymbol = nullptr;
   int64_t loopValue = 0;
-  if (!extractForLoopControl(forStmt, loopSymbol, loopValue, failureReason)) {
+  if (runtimeRange) {
+    loopSymbol = forStmt.loopVars.front();
+    loopValue = runtimeRange->initial;
+  } else if (!extractForLoopControl(forStmt, loopSymbol, loopValue, failureReason)) {
     return false;
   }
 
@@ -2385,47 +2602,92 @@ bool SNLSVConstructorImpl::unrollForLoopStatement(
   }
 
   activeForLoopBreaks_.push_back(false);
-  auto popBreakContext = [&]() {
-    if (!activeForLoopBreaks_.empty()) {
-      activeForLoopBreaks_.pop_back();
+  const auto breakContext = slang::ScopeGuard([&]() { activeForLoopBreaks_.pop_back(); });
+
+  std::optional<bool> writesIndex;
+  const auto bodyWritesIndex = [&]() {
+    if (!writesIndex) {
+      writesIndex = statementWritesLoopIndex(forStmt.body, loopSymbol->as<ValueSymbol>());
     }
+    return *writesIndex;
+  };
+  const auto evaluateTypedStop = [&](bool& execute) {
+    // Let Slang handle constant tests that the isolated int64 comparison
+    // evaluator cannot express, including wide operands and SV conversions.
+    bool hasSideEffects = false;
+    auto effects = slang::ast::makeVisitor(
+      [&](auto&, const slang::ast::AssignmentExpression&) { hasSideEffects = true; },
+      [&](auto&, const slang::ast::CallExpression&) { hasSideEffects = true; },
+      [&](auto& visitor, const slang::ast::UnaryExpression& unary) {
+        using Op = slang::ast::UnaryOperator;
+        hasSideEffects |= unary.op == Op::Preincrement || unary.op == Op::Postincrement ||
+                          unary.op == Op::Predecrement || unary.op == Op::Postdecrement;
+        visitor.visitDefault(unary);
+      });
+    staticStop->visit(effects);
+    if (hasSideEffects) return false;
+
+    activeForLoopConstants_.emplace_back(loopSymbol, loopValue);
+    const auto binding = slang::ScopeGuard([&]() { activeForLoopConstants_.pop_back(); });
+    int64_t value = 0;
+    if (expressionReferencesRuntimeValueSymbol(*staticStop) ||
+        !evaluateConfigurationConstant(*staticStop, value)) return false;
+    execute = value != 0;
+    return !execute || !bodyWritesIndex();
   };
 
-  constexpr size_t kMaxForLoopUnrollIterations = 4096;
   size_t iterationCount = 0;
+  bool guardIterations = false;
   while (true) {
     setCurrentForLoopBreakRequested(false);
 
     bool shouldExecuteBody = false;
     std::string stopFailureReason;
-    if (!evaluateForLoopStopCondition(
-          *staticStop,
-          *loopSymbol,
-          loopValue,
-          shouldExecuteBody,
-          stopFailureReason)) {
-      if (!activeInlinedCallSubroutines_.empty()) {
+    if (runtimeRange) {
+      shouldExecuteBody = loopValue < runtimeRange->exclusiveUpperBound;
+    } else if (!evaluateForLoopStopCondition(
+          *staticStop, *loopSymbol, loopValue, shouldExecuteBody, stopFailureReason) &&
+        !(guardedBodyCallback && evaluateTypedStop(shouldExecuteBody))) {
+      if (!guardedBodyCallback) {
+        if (activeInlinedCallSubroutines_.empty()) {
+          // Legacy callers may still treat an unresolved stop as loop exit.
+          return true;
+        }
         failureReason = stopFailureReason;
-        popBreakContext();
         return false;
       }
-      // The loop bound is not statically evaluable (e.g. it depends on a
-      // runtime signal like a counter).  Treat the loop as zero iterations:
-      // the LHS signals retain whatever values they had before the loop.
-      // Emit a warning so the caller knows something was skipped, but do
-      // NOT propagate the failure — doing so would abort the whole block.
-      // Also do NOT set failureReason here: returning true with a non-empty
-      // failureReason is an inconsistent state that causes callers to take
-      // a fallback path and generate duplicate (MULTIDRIVEN) assignments.
-      popBreakContext();
-      return true;  // zero-iteration skip, not a hard failure
+      const auto ceiling = getRuntimeForLoopCeiling(forStmt, false);
+      if (!ceiling || loopValue < 0) {
+        failureReason = stopFailureReason;
+        return false;
+      }
+      if (bodyWritesIndex()) {
+        failureReason = "unsupported write to the control variable of a runtime-bounded for-loop";
+        return false;
+      }
+
+      // Combinational replay handles statically resolved breaks. A guarded
+      // iteration requires a path-dependent exit, which it cannot represent.
+      bool hasLoopTransfer = false;
+      auto transfers = slang::ast::makeVisitor(
+        [](auto&, const slang::ast::ForLoopStatement&) {},
+        [](auto&, const slang::ast::ForeachLoopStatement&) {},
+        [&](auto&, const slang::ast::BreakStatement&) { hasLoopTransfer = true; },
+        [&](auto&, const slang::ast::ContinueStatement&) { hasLoopTransfer = true; });
+      forStmt.body.visit(transfers);
+      if (hasLoopTransfer) {
+        failureReason = "unsupported break or continue in a runtime-bounded for-loop";
+        return false;
+      }
+      runtimeRange = ForLoopRange{loopValue, *ceiling};
+      guardIterations = true;
+      shouldExecuteBody = loopValue < *ceiling;
     }
 
     if (!shouldExecuteBody) {
-      if (normalExitCallback) {
+      if (!guardIterations && normalExitCallback) {
         normalExitCallback(*loopSymbol, loopValue);
       }
-      popBreakContext();
       return true;
     }
 
@@ -2439,19 +2701,16 @@ bool SNLSVConstructorImpl::unrollForLoopStatement(
       }
       reason << ")";
       failureReason = reason.str();
-      popBreakContext();
       return false;
     }
 
     activeForLoopConstants_.emplace_back(loopSymbol, loopValue);
-    const bool bodyOk = bodyCallback();
+    const bool bodyOk = guardIterations ? guardedBodyCallback(*staticStop) : bodyCallback();
     activeForLoopConstants_.pop_back();
     if (!bodyOk) {
-      popBreakContext();
       return false;
     }
     if (isCurrentForLoopBreakRequested()) {
-      popBreakContext();
       return true;
     }
 
@@ -2460,8 +2719,102 @@ bool SNLSVConstructorImpl::unrollForLoopStatement(
           *loopSymbol,
           loopValue,
           failureReason)) {
-      popBreakContext();
       return false;
+    }
+  }
+}
+
+bool SNLSVConstructorImpl::unrollMultiVariableForLoop(
+  const slang::ast::ForLoopStatement& loop,
+  const std::function<bool()>& bodyCallback,
+  std::string& failureReason) const {
+  if (!loop.stopExpr) {
+    failureReason = "unsupported for-loop without stop condition";
+    return false;
+  }
+  for (const auto* variable : loop.loopVars) {
+    if (statementWritesLoopIndex(loop.body, *variable)) {
+      failureReason = "unsupported write to multi-variable for-loop control '" +
+                      std::string(variable->name) + "' in the loop body";
+      return false;
+    }
+  }
+
+  // Use the declared SV types for the whole control sequence. This also
+  // handles enum methods and initializers that depend on an earlier control.
+  slang::ast::EvalContext context(*loop.loopVars.front());
+  context.pushEmptyFrame();
+  for (const auto& [symbol, value] : activeForLoopConstants_) {
+    const auto& variable = symbol->as<ValueSymbol>();
+    const auto& type = variable.getType().getCanonicalType();
+    if (!type.isIntegral()) {
+      failureReason = "unsupported enclosing for-loop control type";
+      return false;
+    }
+    context.createLocal(&variable, slang::SVInt(type.getBitWidth(), value, type.isSigned()));
+  }
+  const auto evaluate = [&](const Expression& expression) -> slang::ConstantValue {
+    auto result = expression.eval(context);
+    // The local evaluator may read enclosing controls but must not mutate
+    // their values behind the procedural replay's back.
+    for (const auto& [symbol, value] : activeForLoopConstants_) {
+      const auto* local = context.findLocal(&symbol->as<ValueSymbol>());
+      int64_t actual = 0;
+      if (!local || !local->isInteger() ||
+          !tryGetInt64FromSVInt(local->integer(), actual) || actual != value) {
+        return {};
+      }
+    }
+    return result;
+  };
+  for (const auto* variable : loop.loopVars) {
+    const auto* initializer = variable->getInitializer();
+    auto value = initializer ? evaluate(*initializer) : slang::ConstantValue{};
+    if (!value.isInteger() || value.integer().hasUnknown()) {
+      failureReason = "unsupported non-constant for-loop initializer for control variable '" +
+                      std::string(variable->name) + "'";
+      return false;
+    }
+    context.createLocal(variable, std::move(value));
+  }
+
+  const auto enclosingCount = activeForLoopConstants_.size();
+  activeForLoopBreaks_.push_back(false);
+  const auto restore = slang::ScopeGuard([&]() {
+    activeForLoopConstants_.resize(enclosingCount);
+    activeForLoopBreaks_.pop_back();
+  });
+  for (size_t iteration = 0;; ++iteration) {
+    const auto execute = evaluate(*loop.stopExpr);
+    if (!execute) {
+      failureReason = "unsupported non-constant multi-variable for-loop stop expression";
+      return false;
+    }
+    if (!execute.isTrue()) return true;
+    if (iteration == kMaxForLoopUnrollIterations) {
+      failureReason = "for-loop unroll iteration limit exceeded (" +
+                      std::to_string(kMaxForLoopUnrollIterations) + ")";
+      return false;
+    }
+    for (const auto* variable : loop.loopVars) {
+      const auto* local = context.findLocal(variable);
+      int64_t value = 0;
+      if (!local || !local->isInteger() || !tryGetInt64FromSVInt(local->integer(), value)) {
+        failureReason = "unsupported value of for-loop control variable '" +
+                        std::string(variable->name) + "'";
+        return false;
+      }
+      activeForLoopConstants_.emplace_back(variable, value);
+    }
+    setCurrentForLoopBreakRequested(false);
+    if (!bodyCallback()) return false;
+    if (isCurrentForLoopBreakRequested()) return true;
+    activeForLoopConstants_.resize(enclosingCount);
+    for (const auto* step : loop.steps) {
+      if (!evaluate(*step)) {
+        failureReason = "unsupported multi-variable for-loop step: " + describeExpression(*step);
+        return false;
+      }
     }
   }
 }
@@ -3383,7 +3736,8 @@ bool SNLSVConstructorImpl::lowerIndependentLatchWrites(
   const std::optional<slang::SourceRange>& sourceRange,
   std::string& failureReason,
   const std::unordered_set<SNLBitNet*>* retainedBits,
-  const std::unordered_set<const slang::ast::ValueSymbol*>* ignoredSymbols) {
+  const std::unordered_set<const slang::ast::ValueSymbol*>* ignoredSymbols,
+  const std::unordered_set<const slang::ast::ValueSymbol*>* temporarySymbols) {
   struct BitWrite {
     SNLBitNet* output;
     SNLBitNet* data;
@@ -3422,6 +3776,15 @@ bool SNLSVConstructorImpl::lowerIndependentLatchWrites(
   const auto replayGuard = slang::ScopeGuard([&]() { activeProceduralReplayEnv_ = savedEnv; });
   auto* const0 = static_cast<SNLBitNet*>(getConstNet(design, false));
   auto* const1 = static_cast<SNLBitNet*>(getConstNet(design, true));
+  if (temporarySymbols) {
+    // Branch joins can still reference their incoming replay value in unused
+    // mux arms. Give proven temporaries a default so those arms cannot feed Q back.
+    for (const auto* symbol : *temporarySymbols) {
+      if (auto found = replayEnv.find(symbol); found != replayEnv.end()) {
+        std::fill(found->second.begin(), found->second.end(), const0);
+      }
+    }
+  }
   auto mux = [&](SNLBitNet* select, SNLBitNet* low, SNLBitNet* high) -> SNLBitNet* {
     if (select == const0 || low == high) {
       return low;
@@ -3536,8 +3899,12 @@ bool SNLSVConstructorImpl::lowerIndependentLatchWrites(
     if (current->kind == slang::ast::StatementKind::ForLoop ||
         current->kind == slang::ast::StatementKind::ForeachLoop) {
       const auto& loop = *current;
-      return unrollStaticLoopStatement(loop, [&]() { return visit(getStaticLoopBody(loop), guard); },
-                                    failureReason);
+      return unrollStaticLoopStatement(
+        loop, [&]() { return visit(getStaticLoopBody(loop), guard); },
+        failureReason, {}, [&](const Expression&) {
+          failureReason = "unsupported runtime-bounded for-loop in latch replay";
+          return false;
+        });
     }
     if (current->kind == slang::ast::StatementKind::Conditional) {
       const auto& conditional = current->as<slang::ast::ConditionalStatement>();
@@ -4928,16 +5295,25 @@ bool SNLSVConstructorImpl::isExhaustiveConstantCase(
   const slang::ast::CaseStatement& caseStmt) const {
   const bool wildcard =
     caseStmt.condition == slang::ast::CaseStatementCondition::WildcardXOrZ;
-  if (caseStmt.defaultCase ||
-      (!wildcard && caseStmt.condition != slang::ast::CaseStatementCondition::Normal)) {
+  if (!wildcard && caseStmt.condition != slang::ast::CaseStatementCondition::Normal) {
     return false; // LCOV_EXCL_LINE
   }
 
+  const bool hasDefault = caseStmt.defaultCase != nullptr;
   auto selectorWidth = getIntegralExpressionBitWidth(caseStmt.expr);
+  if (hasDefault) {
+    // Prove coverage in the elaborated comparison type before discarding an
+    // explicit default. Conversions can change the label or selector bits.
+    const auto& type = caseStmt.expr.type->getCanonicalType();
+    if (!type.isIntegral()) return false;
+    selectorWidth = type.getBitWidth();
+  }
   if (!selectorWidth || *selectorWidth == 0 || *selectorWidth > 12) {
     return false; // LCOV_EXCL_LINE
   }
 
+  slang::ast::EvalContext context(slang::ast::ASTContext(
+    compilation_->getRoot(), slang::ast::LookupLocation::max));
   const auto valueCount = static_cast<size_t>(1ULL << *selectorWidth);
   std::vector<bool> covered(valueCount, false);
   for (const auto& item : caseStmt.items) {
@@ -4973,10 +5349,22 @@ bool SNLSVConstructorImpl::isExhaustiveConstantCase(
         continue;
       }
       uint64_t itemValue = 0;
-      if (!getConstantUnsigned(*itemExpr, itemValue) ||
-          itemValue >= static_cast<uint64_t>(valueCount)) {
+      if (hasDefault) {
+        const auto& type = itemExpr->type->getCanonicalType();
+        if (!type.isIntegral() || type.getBitWidth() != *selectorWidth ||
+            shouldSkipRuntimeConstantEval(*itemExpr)) {
+          return false;
+        }
+        auto value = itemExpr->eval(context);
+        if (!value || !value.isInteger() || value.integer().hasUnknown()) return false;
+        value.integer().setSigned(false);
+        const auto encoding = value.integer().as<uint64_t>();
+        if (!encoding) return false;
+        itemValue = *encoding;
+      } else if (!getConstantUnsigned(*itemExpr, itemValue)) {
         return false; // LCOV_EXCL_LINE
       }
+      if (itemValue >= valueCount) return false;
       covered[static_cast<size_t>(itemValue)] = true;
     }
   }

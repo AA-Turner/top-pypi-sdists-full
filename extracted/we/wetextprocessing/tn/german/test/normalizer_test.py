@@ -96,6 +96,25 @@ def test_nbest_mapping_synchronization(nondeterministic, written):
     assert outputs[0] == nondeterministic.normalize(written)
 
 
+@pytest.mark.parametrize("written,spoken", [
+    ("1.000.000", "eine million"),
+    ("10.000 km", "zehn tausend kilometer"),
+    ("€2.500", "zwei tausend fünf hundert euro"),
+    ("€1.234,50", "ein tausend zwei hundert vier und dreißig euro fünfzig cent"),
+    ("der 1.000. Besucher", "der ein tausendste Besucher"),
+    ("Es sind 1.000, nicht 2.000!", "Es sind ein tausend , nicht zwei tausend !"),
+    ("€1.100.200.250", "eine milliarde ein hundert millionen zwei hundert tausend zwei hundert fünfzig euro"),
+    # Not in groups of three digits.
+    ("1.50", "eins punkt fünf null"),
+    ("192.168.178.1", "eins neun zwei punkt eins sechs acht punkt eins sieben acht punkt eins"),
+    # IP addresses in groups of three digits.
+    ("192.168.178.100", "eins neun zwei punkt eins sechs acht punkt eins sieben acht punkt eins null null"),
+    ("10.100.200.254.", "eins null punkt eins null null punkt zwei null null punkt zwei fünf vier."),
+])
+def test_thousands_separators(normalizer, written, spoken):
+    assert normalizer.normalize(written) == spoken
+
+
 @pytest.mark.parametrize("written", [" ", "\t", "\n", " \t\n ", "\u00a0"])
 def test_whitespace_only_input(normalizer, written):
     tagged = normalizer.tag(written)
@@ -123,6 +142,18 @@ def test_raw_clock_fields(normalizer):
     parser = normalizer.token_parser()
     parser.parse(normalizer.tag("02:03:01 Uhr"))
     assert [token.members for token in parser.tokens] == [{"hours": "02", "minutes": "03", "seconds": "01"}]
+
+
+@pytest.mark.parametrize("written,spoken", [
+    ("Es kostet 10,50 €, nicht 12 €.", "Es kostet zehn euro fünfzig cent , nicht zwölf euro ."),
+    ("10 € 50", "zehn euro fünfzig"),
+    ("5 dm", "fünf dezimeter"),
+    ("12.99 €", "zwölf euro neun und neunzig cent"),
+    ("€1.50", "ein euro fünfzig cent"),
+    ("2.5 millionen €", "zwei komma fünf millionen euro"),
+])
+def test_currency_after_the_amount(normalizer, written, spoken):
+    assert normalizer.normalize(written) == spoken
 
 
 def test_whitelist_modes(normalizer, nondeterministic):

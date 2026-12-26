@@ -2,6 +2,7 @@ import numpy as np
 
 from ..element_hcurl import ElementHcurl
 from ...refdom import RefTri
+from ..element_transforms import edge_moments
 
 
 s_1 = 0.
@@ -24,6 +25,13 @@ class ElementTriN2(ElementHcurl):
                         [1/3, 1/3],
                         [1/3, 1/3]])
     refdom = RefTri
+
+    _transform_params = ()
+
+    def _entity_dof_matrix(self, kind, vertices, basis):
+        # the moments of the tangential component
+        return edge_moments(self, vertices, basis, self.facet_dofs,
+                            lambda phi, dphi, t: t @ phi)
 
     def lbasis(self, X, i):
         x, y = X

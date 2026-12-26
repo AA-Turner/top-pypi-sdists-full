@@ -151,8 +151,8 @@ FrameMeterObj_fer (FrameMeterObject *self, PyObject *Py_UNUSED (ignored))
       PyErr_SetString (PyExc_RuntimeError, "destroyed");
       return NULL;
     }
-  ber_interval_t _r = dp_frame_meter_fer (self->handle);
-  PyObject      *_o = PyStructSequence_New (FrameMeterObj_fer_type);
+  dp_ber_interval_t _r = dp_frame_meter_fer (self->handle);
+  PyObject         *_o = PyStructSequence_New (FrameMeterObj_fer_type);
   if (!_o)
     return NULL;
   PyStructSequence_SET_ITEM (_o, 0, PyFloat_FromDouble (_r.p_hat));
@@ -205,8 +205,8 @@ FrameMeterObj_sync_miss (FrameMeterObject *self, PyObject *Py_UNUSED (ignored))
       PyErr_SetString (PyExc_RuntimeError, "destroyed");
       return NULL;
     }
-  ber_interval_t _r = dp_frame_meter_sync_miss (self->handle);
-  PyObject      *_o = PyStructSequence_New (FrameMeterObj_sync_miss_type);
+  dp_ber_interval_t _r = dp_frame_meter_sync_miss (self->handle);
+  PyObject         *_o = PyStructSequence_New (FrameMeterObj_sync_miss_type);
   if (!_o)
     return NULL;
   PyStructSequence_SET_ITEM (_o, 0, PyFloat_FromDouble (_r.p_hat));
@@ -404,7 +404,7 @@ static PyMethodDef FrameMeterObj_methods[] = {
     "add(sync_ok, crc) -> None\n"
     "\n"
     "Record one frame's outcome. `sync_ok` is the DETECTOR's own decision "
-    "(ber_align_t.ok, or burst_demod's frame offset validity) -- never a "
+    "(dp_ber_align_t.ok, or burst_demod's frame offset validity) -- never a "
     "threshold applied afterwards to a statistic. `crc` is "
     "dp_wfm_frame_desc_crc_ok()'s return passed straight through: 1 pass, 0 "
     "fail, -1 the frame carries no CRC. A frame is an error when its sync was "
@@ -416,7 +416,7 @@ static PyMethodDef FrameMeterObj_methods[] = {
     "----------\n"
     "sync_ok : int\n"
     "    non-zero when the frame's sync word was detected. Pass the\n"
-    "    detector's own decision — `ber_align_t::ok`, or `burst_demod`'s\n"
+    "    detector's own decision — `dp_ber_align_t::ok`, or `burst_demod`'s\n"
     "    frame_offset validity — never a threshold applied afterwards to a\n"
     "    statistic.\n"
     "crc : int\n"
@@ -599,9 +599,9 @@ static PyTypeObject FrameMeterObjType = {
                                             "----------\n"
                                             "target_errors : int, default 200\n"
                                             "    frame errors to accumulate before `enough`; 0 is taken as\n"
-                                            "    BER_TARGET_ERRORS.\n"
+                                            "    DP_BER_TARGET_ERRORS.\n"
                                             "conf : float, default 0.99\n"
-                                            "    confidence level in (0, 1); 0 is taken as BER_CONF.\n"
+                                            "    confidence level in (0, 1); 0 is taken as DP_BER_CONF.\n"
                                             "\n"
                                             "Raises\n"
                                             "------\n"

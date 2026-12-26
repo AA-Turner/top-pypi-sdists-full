@@ -3,6 +3,7 @@ macros. rust_xlsxwriter does not read the project's contents, so any bytes
 show that they are carried into the file."""
 
 import io
+import os
 import zipfile
 
 import pytest
@@ -25,7 +26,10 @@ def test_the_project_is_embedded_as_a_macro_workbook(tmp_path, project):
     write_worksheet(ROWS, str(out), vba_project=str(project))
     z = zipfile.ZipFile(out)
     assert z.read("xl/vbaProject.bin") == PROJECT
-    assert "application/vnd.ms-excel.sheet.macroEnabled.main+xml" in z.read("[Content_Types].xml").decode()
+    assert (
+        "application/vnd.ms-excel.sheet.macroEnabled.main+xml"
+        in z.read("[Content_Types].xml").decode()
+    )
 
 
 def test_a_buffer_takes_it_too(project):
@@ -51,7 +55,9 @@ def test_a_missing_project_is_file_not_found(tmp_path):
 
 
 def test_a_directory_project_is_a_directory_error(tmp_path):
-    with pytest.raises(IsADirectoryError, match="vba_project"):
+    # Windows refuses to open a directory as a file with "access denied".
+    expected = IsADirectoryError if os.name == "posix" else PermissionError
+    with pytest.raises(expected, match="vba_project"):
         write_worksheet(ROWS, str(tmp_path / "out.xlsm"), vba_project=tmp_path)
 
 
@@ -83,7 +89,9 @@ def test_csv_warns_that_it_is_dropped(project):
 
 def test_two_buttons_at_one_cell_are_refused():
     with pytest.raises(ValueError, match=r"buttons\[0\] and buttons\[1\]"):
-        write_worksheet(ROWS, io.BytesIO(), buttons=[{"macro": "a"}, {"macro": "b", "row": 0, "col": 0}])
+        write_worksheet(
+            ROWS, io.BytesIO(), buttons=[{"macro": "a"}, {"macro": "b", "row": 0, "col": 0}]
+        )
 
 
 @pytest.mark.parametrize(

@@ -181,7 +181,7 @@ def run(directory: str | None = None) -> int:
 
 def _ask_again_if_woken(journal, left: dict) -> None:
     """After the lease is let go: a worker that left its runs waiting for their chat's project asks for a drain when a
-    project was set after its last look (`probe session home set`'s own ask found the lease still held). Never
+    project was set after its last look (`probe session project set`'s own ask found the lease still held). Never
     raises."""
     looked = left.get("chat_wait")
     if looked is None:
@@ -712,10 +712,10 @@ class _WorkerEpisode:
 
     def wait_for_chat_projects(self, report, before: set) -> int | None:
         """Linger as an idle worker does (`_linger_polls`), waking for another run's new work or a wake
-        (`probe session home set` writes one, `lease.signal_worker`); then exit, unless the waiting runs wrote
+        (`probe session project set` writes one, `lease.signal_worker`); then exit, unless the waiting runs wrote
         meanwhile (their loop still runs: one more pass, never a poll that outlives it) or a chat's project was set
         or changed since the pass (one set for another Probe server or team that stays so asks for no pass).
-        `probe session home set` asks for a drain, and the rescue sweep is the backstop (daemon-files-runs D20, P24);
+        `probe session project set` asks for a drain, and the rescue sweep is the backstop (daemon-files-runs D20, P24);
         a project set as this worker lets go of its lease is asked for once it has (`_ask_again_if_woken`)."""
         from .linger import _LINGER_POLL_SECONDS, _linger_polls
 
@@ -731,7 +731,7 @@ class _WorkerEpisode:
             return None  # a chat's project was set during the pass or the sleep (its wake came before the sleep)
         print(f"{report.chat_held} write(s) wait for their chat's project; leaving until it is set "
               f"({durable.now_iso()})", flush=True)
-        self.send_report(OutboxOutcome.STALLED)  # writes still queued; `probe session home set` asks for a drain
+        self.send_report(OutboxOutcome.STALLED)  # writes still queued; `probe session project set` asks for a drain
         # Exit-race guard, as `handle_empty_queue`'s: a project set from here on finds the lease held, so its ask is
         # looked at again once the lease is let go (`_ask_again_if_woken`).
         self.left["chat_wait"] = (self.waiting_woken_at, report)

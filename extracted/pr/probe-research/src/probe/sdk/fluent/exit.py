@@ -43,6 +43,14 @@ if TYPE_CHECKING:
 # the launcher, which has the real exit code (``EXEC_FINALIZES_ENV``). A
 # ``sys.exit(2)`` the script catches and survives still records ``failed``.
 #
+# With another library's hook installed after ours, what Python kept decides
+# (`_find_uncaught`), and four rare endings read wrong. ``raise SystemExit(0)``
+# in that hook leaves the run ``failed`` in a process that exits 0. An error the
+# script kept itself (``sys.last_value = e``) after the run opened and went on
+# from closes it ``failed``. One kept before the run opened and then let out by
+# a bare ``raise`` closes it ``completed``: it adds nothing to the traceback. So
+# does a crash after which the library puts Probe's hook back in its own atexit.
+#
 #: The chain lives on ``sys``, not in this module, like ``sys._probe_reads_state``
 #: in inputs.py: ``importlib.reload(fluent)`` re-runs this file in the SAME module
 #: dict while ``sys.exit`` is still the wrapper whose globals ARE that dict. With
@@ -68,6 +76,11 @@ _exit_exception: BaseException | None = None
 #: which is where the crash email reads an exit code from (`_EXIT_SQL`).
 _exit_code: int | None = None
 _exit_via: str | None = None
+#: The exception Probe's hook was last called with, by id.
+_hooked_exception_id: int | None = None
+#: On an exception Python kept (`sys.last_value`): the id of its traceback when a run opened, so the script outlived
+#: it. The id alone: the traceback itself would hold the frames a script let go of, and keep the error from pickling.
+_OUTLIVED_ATTR = "_probe_outlived_traceback_id"
 
 
 def _reset_exit_record() -> None:
@@ -79,6 +92,21 @@ def _reset_exit_record() -> None:
     _exit_exception = None
     _exit_code = None
     _exit_via = None
+
+
+def _mark_outlived() -> None:
+    """An error Python kept before now (`sys.last_value`) did not end this process: say so on it (`_find_uncaught`).
+    Only from a main thread still running: after a crash Python waits for the other threads, then runs atexit, and a
+    run opened there (a pool's next job) proves nothing about the script."""
+    opener = threading.current_thread()
+    if opener is not threading.main_thread() or not opener.is_alive():
+        return
+    kept = getattr(sys, "last_value", None)
+    if kept is not None:
+        try:
+            setattr(kept, _OUTLIVED_ATTR, id(kept.__traceback__))
+        except Exception:  # noqa: BLE001 -- an exception that takes no attribute: opening a run never fails for it
+            pass
 
 
 _EXIT_STATUSES = ("completed", "failed", "canceled")
@@ -224,6 +252,8 @@ def _note_system_exit(code: object) -> None:
 
 
 def _excepthook(exc_type, exc, tb) -> None:
+    global _hooked_exception_id
+    _hooked_exception_id = id(exc)
     # Recorded under the guard: the previous hook (the traceback) must run whatever this raises.
     run_guarded("probe's exit record", lambda: _record_uncaught(exc_type, exc))
     previous = (_hooks() or {}).get("excepthook")
@@ -244,6 +274,64 @@ def _record_uncaught(exc_type: Any, exc: BaseException | None) -> None:
         else:
             # An uncaught exception exits 1.
             _record_exit("failed", exc=exc, code=1, via="excepthook")
+
+
+def _find_uncaught() -> BaseException | None:
+    """The exception that is ending this process, as Python itself kept it (`sys.last_value`) before calling any hook;
+    None when none is. Python keeps it after the script went on, too, so these are none:
+
+    * one a console caught: it left a frame below the outermost (`code.interact`, a notebook's cell), or the session is
+      interactive (`sys.ps1`);
+    * one Probe's hook was never called with while it is the installed one: set by hand (`sys.last_value = e`, for
+      `pdb.pm()`), or printed and ignored by a C extension;
+    * one kept since before a run opened (`_mark_outlived`), unless it was raised again."""
+    exc = getattr(sys, "last_value", None)
+    tb = getattr(exc, "__traceback__", None)
+    if tb is None or tb.tb_frame.f_back is not None or hasattr(sys, "ps1"):
+        return None
+    # By its globals: a reload of this file leaves the hook of the first load installed.
+    is_hook_ours = getattr(sys.excepthook, "__globals__", None) is globals()
+    if is_hook_ours and _hooked_exception_id != id(exc):
+        return None
+    return None if getattr(exc, _OUTLIVED_ATTR, None) == id(tb) else exc
+
+
+def _record_unhooked() -> None:
+    """At exit: an uncaught exception Probe's hook never saw, because one installed after it does not call the one
+    before (rich's tracebacks). Without this the run of a crashed script closed `completed`."""
+    exc = None if _exit_recorded else _find_uncaught()
+    if exc is not None:
+        _record_uncaught(type(exc), exc)
+
+
+def get_ending() -> str | None:
+    """How this process is ending, as far as Probe's exit hooks or Python saw it; None when neither did, or in a
+    forked child. For whatever closes something before `_finish_at_exit` does. It records nothing: a close in the
+    middle of the run asks too, and the ending is still to come."""
+    if not _in_hooks_process():
+        return None
+    if _exit_recorded:
+        return _exit_status
+    exc = _find_uncaught()
+    if exc is None:
+        return None
+    return "canceled" if isinstance(exc, KeyboardInterrupt) else "failed"
+
+
+def _put_back_interrupt() -> None:
+    """After the close: let an uncaught Ctrl-C end the process as one (killed by SIGINT, 130 in a shell), as it does
+    without Probe. Up to Python 3.13 that is kept in a mark which running any source string clears, and the close runs
+    some: a module first imported there that defines a dataclass is enough, and the process exited 1. A
+    KeyboardInterrupt out of a source string sets it again (3.14 needs none of this, and it does nothing there).
+
+    What Python kept as uncaught decides (`_find_uncaught`), not Probe's hook: a script may call `sys.excepthook` for a
+    Ctrl-C it handled, or replace the hook (rich's tracebacks)."""
+    if type(_find_uncaught()) is not KeyboardInterrupt:
+        return
+    try:
+        exec("raise KeyboardInterrupt")
+    except KeyboardInterrupt:
+        pass
 
 
 def _close_bound_at_exit(binding: _Binding) -> None:
@@ -354,6 +442,7 @@ def _install_exit_hooks() -> None:
         # inherited (re-wrapping would chain them to themselves); from then on
         # its exit is ITS run's, and the parent's pid no longer matches.
         state["pid"] = os.getpid()
+        _mark_outlived()
 from probe.sdk.fluent.at_exit import (  # noqa: E402 -- pieces need each other; the front door loads this one first
     _finish_at_exit,
     _launcher_finalizes,

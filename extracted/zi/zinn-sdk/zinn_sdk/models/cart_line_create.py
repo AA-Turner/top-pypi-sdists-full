@@ -61,7 +61,8 @@ class CartLineCreate:
         auth_code (str | Unset): The EPP/authorization code issued by the registrar the domain is currently held at.
             **Required for a `domain_transfer` line** — no registry will initiate a transfer without it, so a line without
             one is refused rather than sold and then failed days later by a workflow polling a transfer nobody could have
-            accepted.
+            accepted. Exception: a registrar-tag registry (Nominet, `.uk`; the pre-flight row says `transfer_method:
+            registrar_tag`) has no code, and its line is accepted without one.
 
             Write-only and never echoed: it is a live credential that authorizes moving the domain, so it is written
             straight to the secret store and only an opaque reference is retained.

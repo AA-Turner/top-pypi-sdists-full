@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import contextvars
+import functools
 import inspect
 import json
 import logging
@@ -17,6 +18,7 @@ from typing import Any, Union
 from google.protobuf import json_format
 from livekit.agents import Agent, AgentSession, RunContext, ToolError, get_job_context
 from livekit.agents import llm as lk_llm
+from livekit.agents.metrics import LLMMetrics
 from livekit.agents.simulation import SimulationContext
 from livekit.agents.testing import fake_job_context
 from livekit.agents.types import ATTRIBUTE_SIMULATOR_DISPATCH
@@ -108,6 +110,7 @@ from bitfab.warn_once import warn_once
 INSTRUMENTATION = "livekit-agents"
 _INSTRUCTIONS_ID_PREFIX = "lk.agent_task.instructions"
 _RECORDER_ATTRIBUTE = "_bitfab_livekit_recorder"
+_REPORTS_USAGE_ATTRIBUTE = "_bitfab_livekit_reports_usage"
 _LIVEKIT_TASK_INFO = "__livekit_agents_activity_task"
 USER_LATENCY_FIELDS = (
     "transcription_delay",
@@ -134,6 +137,17 @@ Reply with only the words you say next, as you would say them aloud, with no lab
 
 TurnScope = list[tuple[ContextVar[Any], Any]]
 Builder = Callable[[], Union[Any, Awaitable[Any]]]
+
+
+@dataclass
+class _NodeRequests:
+    model: Any
+    metrics: list[Any] = field(default_factory=list)
+
+
+_node_requests: ContextVar[_NodeRequests | None] = ContextVar(
+    "bitfab_livekit_node_requests", default=None
+)
 
 
 def _current_turn_scope() -> TurnScope:
@@ -360,6 +374,85 @@ def _usage_context(model: Any, usage: Any) -> dict[str, Any] | None:
     return {key: value for key, value in context.items() if value is not None}
 
 
+def _has_tokens(metrics: Any) -> bool:
+    return bool(metrics.prompt_tokens or metrics.completion_tokens)
+
+
+def _metrics_context(metrics: Any) -> dict[str, Any]:
+    metadata = metrics.metadata
+    context = {
+        "provider": getattr(metadata, "model_provider", None),
+        "model": getattr(metadata, "model_name", None),
+    }
+    if _has_tokens(metrics):
+        context |= _metrics_tokens(metrics)
+    return {key: value for key, value in context.items() if value is not None}
+
+
+def _metrics_tokens(metrics: Any) -> dict[str, Any]:
+    return {
+        "inputTokens": metrics.prompt_tokens,
+        "outputTokens": metrics.completion_tokens,
+        "cachedInputTokens": metrics.prompt_cached_tokens or None,
+        **cache_write_tokens(getattr(metrics, "cache_creation_tokens", None)),
+    }
+
+
+def _note_metrics(metrics: Any) -> None:
+    requests = _node_requests.get()
+    if (
+        requests is not None
+        and isinstance(metrics, LLMMetrics)
+        and not any(noted is metrics for noted in requests.metrics)
+    ):
+        requests.metrics.append(metrics)
+
+
+def _report_usage_to_node(model: Any) -> None:
+    if not isinstance(model, lk_llm.LLM) or hasattr(model, _REPORTS_USAGE_ATTRIBUTE):
+        return
+    original = model.chat
+
+    @functools.wraps(original)
+    def chat(*args: Any, **kwargs: Any) -> Any:
+        requests = _node_requests.get()
+        if requests is None or requests.model is not model:
+            return original(*args, **kwargs)
+        with subtree.framework_llm_call():
+            return original(*args, **kwargs)
+
+    model.chat = chat  # type: ignore[method-assign]
+    model.on("metrics_collected", _note_metrics)
+    setattr(model, _REPORTS_USAGE_ATTRIBUTE, True)
+
+
+async def _node_stream(
+    requests: _NodeRequests, start: Callable[[], Any]
+) -> AsyncIterator[Any]:
+    async def started() -> AsyncIterator[Any]:
+        async with contextlib.aclosing(_as_stream(start())) as chunks:
+            async for chunk in chunks:
+                yield chunk
+
+    stream = started()
+    try:
+        while True:
+            token = _node_requests.set(requests)
+            try:
+                chunk = await stream.__anext__()
+            except StopAsyncIteration:
+                return
+            finally:
+                _node_requests.reset(token)
+            yield chunk
+    finally:
+        token = _node_requests.set(requests)
+        try:
+            await stream.aclose()
+        finally:
+            _node_requests.reset(token)
+
+
 def _add_contexts(contexts: list[dict[str, Any]]) -> None:
     span = get_current_span()
     for context in contexts:
@@ -374,8 +467,13 @@ async def _as_stream(value: Any) -> AsyncIterator[Any]:
     if isinstance(value, (str, lk_llm.ChatChunk)):
         yield value
         return
-    async for chunk in value:
-        yield chunk
+    try:
+        async for chunk in value:
+            yield chunk
+    finally:
+        close = getattr(value, "aclose", None)
+        if close is not None:
+            await close()
 
 
 async def _call_tool(tool: Any, args: tuple[Any, ...], kwargs: dict[str, Any]) -> Any:
@@ -821,6 +919,8 @@ class _SessionRecorder:
         tool_calls: list[dict[str, Any]] = []
         usage: list[Any] = []
         model = agent.llm if isinstance(agent.llm, lk_llm.LLM) else self._session.llm
+        _report_usage_to_node(model)
+        requests = _NodeRequests(model)
 
         def finalize(_chunks: Any) -> dict[str, Any]:
             return {
@@ -844,22 +944,30 @@ class _SessionRecorder:
                 for call in chunk.delta.tool_calls
             )
 
+        def usage_contexts() -> list[dict[str, Any]]:
+            streamed = _usage_context(model, usage[-1] if usage else None)
+            if streamed and not any(map(_has_tokens, requests.metrics)):
+                return [streamed]
+            return [_metrics_context(metrics) for metrics in requests.metrics]
+
         async def stream_original() -> AsyncIterator[Any]:
             try:
-                async for chunk in _as_stream(
-                    original(chat_ctx, tools, model_settings)
-                ):
-                    record_chunk(chunk)
-                    yield chunk
+                async with contextlib.aclosing(
+                    _node_stream(
+                        requests, lambda: original(chat_ctx, tools, model_settings)
+                    )
+                ) as chunks:
+                    async for chunk in chunks:
+                        record_chunk(chunk)
+                        yield chunk
             except Exception as error:
                 self.note_failure(error)
                 stand_in = self.redactor.error(error)
                 if stand_in is None:
                     raise
                 raise stand_in from None
-            context = _usage_context(model, usage[-1] if usage else None)
-            if context:
-                get_current_span().add_context(context)
+            finally:
+                _add_contexts(usage_contexts())
 
         llm_span = self._client._integration_span(
             self._span_key,
@@ -871,8 +979,9 @@ class _SessionRecorder:
 
         @llm_span
         async def llm_call(_request: dict[str, Any]) -> AsyncIterator[Any]:
-            async for chunk in stream_original():
-                yield chunk
+            async with contextlib.aclosing(stream_original()) as chunks:
+                async for chunk in chunks:
+                    yield chunk
 
         @llm_span
         async def replayed_llm_call(_request: dict[str, Any]) -> list[Any]:

@@ -1,6 +1,7 @@
 """Which run is bound to this process, thread or asyncio task, and letting it go."""
 
 from __future__ import annotations
+import contextlib
 import contextvars
 import os
 import sys
@@ -81,7 +82,7 @@ _last_closed: contextvars.ContextVar["_ClosedRunNote | None"] = contextvars.Cont
 
 _process_default: "_Binding | None" = None
 _last_closed_default: "_ClosedRunNote | None" = None
-_default_lock = threading.Lock()
+_default_lock = threading.RLock()
 #: Runs opened with ``reinit="create_new"``: never bound, so no forwarder
 #: reaches them, but still closed at exit like the bound one (W&B's exit closes
 #: every run it has) instead of being left for the reaper.
@@ -270,7 +271,7 @@ def _finish_called(run: "Run") -> bool:
 def _drop_unbound(binding: _Binding) -> None:
     """A ``create_new`` run's close is over: forget it and close its client."""
     with _default_lock:
-        if binding in _unbound:
+        with contextlib.suppress(ValueError):
             _unbound.remove(binding)
     _release_quietly(binding)
 

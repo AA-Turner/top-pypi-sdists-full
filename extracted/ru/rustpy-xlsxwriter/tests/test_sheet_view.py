@@ -10,6 +10,7 @@ import zipfile
 
 import openpyxl
 import pytest
+from conftest import sheet_xml
 
 from rustpy_xlsxwriter import FastExcel, write_worksheet, write_worksheets
 
@@ -20,10 +21,6 @@ def _write(tmp_path, **kwargs):
     path = tmp_path / "v.xlsx"
     write_worksheet(ROWS, str(path), **kwargs)
     return path
-
-
-def _xml(path):
-    return zipfile.ZipFile(path).read("xl/worksheets/sheet1.xml").decode()
 
 
 # --- sheet_view -------------------------------------------------------------
@@ -131,19 +128,17 @@ def test_zoom_outside_excels_range_raises(tmp_path, zoom):
 
 def _ignored(path):
     """``(sqref, attribute)`` for every ignoredError entry."""
-    return re.findall(r'<ignoredError sqref="([^"]+)" (\w+)="1"', _xml(path))
+    return re.findall(r'<ignoredError sqref="([^"]+)" (\w+)="1"', sheet_xml(path))
 
 
 def test_list_form_means_number_stored_as_text(tmp_path):
     """The case this exists for: an ID column of digits kept as text."""
-    assert _ignored(_write(tmp_path, ignore_errors=["sku"])) == [
-        ("A2:A3", "numberStoredAsText")
-    ]
+    assert _ignored(_write(tmp_path, ignore_errors=["sku"])) == [("A2:A3", "numberStoredAsText")]
 
 
 def test_range_covers_the_data_rows_only(tmp_path):
     """Never the header — its text is not a mistyped number."""
-    (sqref, _), = _ignored(_write(tmp_path, ignore_errors=["sku"], header_row=2))
+    ((sqref, _),) = _ignored(_write(tmp_path, ignore_errors=["sku"], header_row=2))
     assert sqref == "A4:A5"
 
 
@@ -170,13 +165,13 @@ def test_several_columns_share_one_entry(tmp_path):
 def test_no_data_rows_writes_nothing(tmp_path):
     path = tmp_path / "e.xlsx"
     write_worksheet([], str(path), ignore_errors=["sku"])
-    assert "ignoredError" not in _xml(path)
+    assert "ignoredError" not in sheet_xml(path)
 
 
 def test_unknown_column_warns_and_is_skipped(tmp_path):
-    with pytest.warns(UserWarning, match="ignore_errors: unknown column 'nope'"):
+    with pytest.warns(UserWarning, match="ignore_errors on sheet 'Sheet1': unknown column 'nope'"):
         path = _write(tmp_path, ignore_errors=["nope"])
-    assert "ignoredError" not in _xml(path)
+    assert "ignoredError" not in sheet_xml(path)
 
 
 def test_unknown_error_name_raises(tmp_path):
@@ -194,9 +189,7 @@ def test_bad_shape_is_rejected(tmp_path):
 
 def test_builder_passes_both(tmp_path):
     path = tmp_path / "b.xlsx"
-    FastExcel(path).sheet(
-        "S", ROWS, sheet_view={"zoom": 150}, ignore_errors=["sku"]
-    ).save()
+    FastExcel(path).sheet("S", ROWS, sheet_view={"zoom": 150}, ignore_errors=["sku"]).save()
     assert openpyxl.load_workbook(path).active.sheet_view.zoomScale == 150
     assert _ignored(path) == [("A2:A3", "numberStoredAsText")]
 
@@ -210,8 +203,7 @@ def test_a_selected_sheet_opens_alone_when_the_first_is_hidden(tmp_path):
     )
     z = zipfile.ZipFile(path)
     selected = [
-        n for n in (1, 2, 3)
-        if 'tabSelected="1"' in z.read(f"xl/worksheets/sheet{n}.xml").decode()
+        n for n in (1, 2, 3) if 'tabSelected="1"' in z.read(f"xl/worksheets/sheet{n}.xml").decode()
     ]
     assert selected == [3]
     assert 'activeTab="2"' in z.read("xl/workbook.xml").decode()

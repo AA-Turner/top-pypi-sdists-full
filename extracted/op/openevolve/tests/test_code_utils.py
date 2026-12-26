@@ -42,10 +42,26 @@ class TestCodeUtils(unittest.TestCase):
             "import java_api",
             "from java import util",
             'import os\npackage = "demo"',
+            "class Demo(Base):\n    pass",
+            "from typing import List\nclass Demo:\n    items: List[int] = []",
         ]
         for source in sources:
             with self.subTest(source=source):
                 self.assertEqual(extract_code_language(source), "python")
+
+    def test_extract_code_language_javascript_modules_and_classes(self):
+        sources = [
+            'import { readFileSync } from "node:fs";\nfunction solve() { return 1; }',
+            "import fs from 'fs';\nconst data = fs.readFileSync('input.txt');",
+            "import * as path from 'path';\nconst p = path.join('a', 'b');",
+            "import './polyfill.js';\nconst x = 1;",
+            "export function solve(n) {\n  return n;\n}",
+            "class Solver {\n  run() { return 1; }\n}",
+            "class Fast extends Solver {\n  run() { return 2; }\n}",
+        ]
+        for source in sources:
+            with self.subTest(source=source):
+                self.assertEqual(extract_code_language(source), "javascript")
 
     def test_extract_code_language_other_signatures(self):
         sources = [
@@ -58,6 +74,37 @@ class TestCodeUtils(unittest.TestCase):
         for source, language in sources:
             with self.subTest(language=language):
                 self.assertEqual(extract_code_language(source), language)
+
+    def test_extract_code_language_cpp_classes(self):
+        sources = [
+            "#include <vector>\nclass Fast : public Solver {\npublic:\n    int run() { return 1; }\n};",
+            "#include <iostream>\nclass Solver\n{\npublic:\n    int run();\n};",
+            '#include "solver.hpp"\nclass Solver final {\npublic:\n    int run() { return 1; }\n};',
+            "#include <memory>\nclass Helper;\nint main() { return 0; }",
+            "class Fast : public Solver {\npublic:\n    int run() { return 1; }\n};",
+            "template <typename T>\nclass Box {\npublic:\n    T value;\n};",
+        ]
+        for source in sources:
+            with self.subTest(source=source):
+                self.assertEqual(extract_code_language(source), "cpp")
+
+        self.assertEqual(
+            extract_code_language("# include notes\ndef solve():\n    return 1"),
+            "python",
+        )
+
+    def test_extract_code_language_rust_items(self):
+        sources = [
+            "use std::cmp::Ordering;\nconst LIMIT: usize = 16;\nfn main() {}",
+            "static LIMIT: u32 = 10;\nlet mut x = 1;",
+            "use std::collections::HashMap;\n\npub fn solve(xs: &[i64]) -> i64 {\n    0\n}",
+            "pub(crate) fn helper() {}",
+            "pub struct Solver {\n    n: usize,\n}",
+            "impl Solver {}",
+        ]
+        for source in sources:
+            with self.subTest(source=source):
+                self.assertEqual(extract_code_language(source), "rust")
 
     def test_parse_full_rewrite_line_endings(self):
         for newline in ("\n", "\r\n"):
@@ -281,6 +328,22 @@ class TestDiffDelimiterValidation(unittest.TestCase):
         text = "<<<<<<< SEARCH\r\nx = 1\r\n=======\r\nx = 2\r\n>>>>>>> REPLACE\r\n"
         self.assertEqual(extract_diffs(text), [("x = 1", "x = 2")])
         self.assertEqual(apply_diff("x = 1\ny = 1", text), "x = 2\ny = 1")
+
+    def test_multiline_response_uses_logical_lines(self):
+        search = "x = 1\ny = 2"
+        replacement = "x = 3\ny = 4"
+        near_match = "x = 1  \ny = 2"
+        original = f"{near_match}\n\n{search}\nz = x + y\n"
+        expected = f"{near_match}\n\n{replacement}\nz = x + y\n"
+        diff = f"<<<<<<< SEARCH\n{search}\n=======\n{replacement}\n>>>>>>> REPLACE\n"
+
+        for newline in ("\n", "\r\n"):
+            with self.subTest(newline=repr(newline)):
+                response = diff.replace("\n", newline)
+                blocks = extract_diffs(response)
+                self.assertEqual(blocks, [(search, replacement)])
+                self.assertEqual(apply_diff(original, response), expected)
+                self.assertEqual(apply_diff_blocks(original, blocks), (expected, 1))
 
     def test_marker_lines_with_trailing_whitespace_are_parsed(self):
         text = "<<<<<<< SEARCH  \nx = 1\n=======\t\nx = 2\n>>>>>>> REPLACE \n"

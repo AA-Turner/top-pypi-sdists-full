@@ -53,10 +53,10 @@ class CaptureShell:
         self.shell = Shell(**kw)
         self.user_ns = self.shell.ns
         self.timeout,self.grace = timeout,grace
-        self.last_result,self.leaks,self._cell_idx,self._fname = None,[],None,None
+        self.last_result = self._cell_idx = self._fname = None
         if path: self.set_path(path)
         if mpl_format and find_spec('matplotlib') is not None: self.shell.enable_inline()
-        self.closed = False
+        self.closed,self.leaks = False,[]
         self._loop = asyncio.new_event_loop()
         self._stop = self._loop.create_future()
         self._thread = threading.Thread(target=self._run_loop, daemon=True, name='CaptureShell-loop')
@@ -140,10 +140,6 @@ def format_exc(e):
     return traceback.format_exception(type(e), e, e.__traceback__)
 
 # %% #26bf9161
-def _err_msg(e, tb=None, evalue=None):
-    return dict(msg_type='error', content=dict(ename=type(e).__name__,
-        evalue=str(e) if evalue is None else evalue, traceback=listify(tb or format_exc(e))))
-
 def _format_mimedata(k, v):
     "Format mime-type keyed data consistently with Jupyter"
     if k.startswith('text/'): return v.splitlines(True)
@@ -167,7 +163,7 @@ def _ev_msg(ev):
 def _out_nb(result, sink):
     res = []
     for ev in sink.events: apply_out_msg(res, _ev_msg(ev))
-    if (exc := result.error) is not None: apply_out_msg(res, _err_msg(exc, result.traceback, result.evalue), sink.pending_clear)
+    if error := result.error_info: apply_out_msg(res, dict(msg_type='error', content=error), sink.pending_clear)
     return res
 
 # %% #01307010
@@ -215,8 +211,8 @@ def run(
         stacks = self.format_stacks()
         self.close(grace=grace)
         e = TimeoutError(f'Timed out after {timeout}s:\n{code}' + (f'\n{stacks}' if stacks else ''))
-        self.last_result = RunResult(error=e)
-        return [msg2out(_err_msg(e))]
+        self.last_result = self.shell.record_error(RunResult(), e)
+        return [dict(output_type='error', **self.last_result.error_info)]
     except BaseException as e: err = e
     if err is not None:
         self.close(grace=grace)

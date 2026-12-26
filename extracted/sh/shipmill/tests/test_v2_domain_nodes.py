@@ -243,7 +243,6 @@ RAW_NODES_BY_MODULE: dict[str, tuple[str, ...]] = {
         "accept_named",
         "decline_reason",
         "goal_asked",
-        "relayed_answer",
         "served_goals",
         "stop_reason",
     ),
@@ -426,6 +425,28 @@ RAW_NODES_BY_MODULE: dict[str, tuple[str, ...]] = {
         "rework",
         "verdict",
     ),
+    # Claude Code's own log lines, stream-json events whose shape is its to change, read as they were in
+    # `gate.py` (spec 173 slice 7)
+    "gate.session_command": ("github_call",),
+    "gate.session_end": (
+        "github_end",
+        "limited",
+        "network_failed",
+        "outside_end",
+        "refusals",
+        "refused_by_claude",
+        "stream_end",
+        "touched",
+    ),
+    "gate.session_log": (
+        "checked_event",
+        "content_blocks",
+        "denials_of",
+        "event_text",
+        "failed_results",
+        "result_text",
+        "stream_event",
+    ),
     # A record `domain` gives as a JSON mapping for a store or a printed line to write, or reads
     # back from one
     "gate.gate_history": (
@@ -463,6 +484,11 @@ RAW_NODES_BY_MODULE: dict[str, tuple[str, ...]] = {
         "live_keys",
     ),
     "gate.host_pauses": ("PauseLine.record",),
+    "gate.session_waits": (
+        "Asked.record",
+        "Denied.record",
+        "Waiting.record",
+    ),
     "items.item": (
         "Item.placing",
         "Item.record",
@@ -477,14 +503,29 @@ RAW_NODES_BY_MODULE: dict[str, tuple[str, ...]] = {
         "Next.record",
         "Placement.record",
     ),
+    # the triage read's printed lines and the listing's own records, moved with `walk.py` and `item_status.py`
+    # (spec 173, slice 15)
+    "gate.item_status": (
+        "holder_of",
+        "intake_of",
+        "parent_of",
+        "parked_of",
+        "person_logins",
+        "start_of",
+    ),
+    "gate.listing": ("GateVerdict.record", "Listed.record", "reading_record"),
+    "gate.tick_items": ("TickItems.record", "tick_record_of"),
     "gate.watch_row": (
         "WatchRow.json",
         "WatchRow.of",
     ),
     "gate.watch_snapshot": (
         "Snapshot.ordered",
+        "printed",
         "snapshot_row",
+        "snapshot_rows",
     ),
+    "gate.walk_records": ("Questions.record",),
     "items.triage_shown": ("TriageRow.of",),
 }
 """Today's exceptions, by module under `shipmill.domain` and qualified function name (#3430)"""

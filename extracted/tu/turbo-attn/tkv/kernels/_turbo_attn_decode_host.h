@@ -516,7 +516,11 @@ inline bool split_reduce(const Variant& v, const torch::Tensor& partial_o,
 {
     const TqDecodeMeta& m = v.m;
     const int rows = batch_size * num_qo_heads;
-    const int nchunk = rows >= device_sm_count() ? 1 : m.reduce_nchunk;
+    // Head-dim chunking fills the device at tiny batch (rows << SMs); once
+    // rows >= SMs/2 (e.g. T=6..8, H_q=16 -> 96..128 rows on 170-SM RTX 5090),
+    // NCHUNK=4 oversubscribes into 2-3 waves with 4x redundant LSE reads and
+    // PDL contention. Same floats either way.
+    const int nchunk = (rows * 2 >= device_sm_count()) ? 1 : m.reduce_nchunk;
     // A planned launch's partials are (1, items, heads, D): batch stride 0.
     const int po_s0 = plan_seq ? 0 : (int)partial_o.stride(0), po_s1 = (int)partial_o.stride(1),
               po_s2 = (int)partial_o.stride(2);
@@ -1191,6 +1195,7 @@ inline torch::Tensor decode_mtp_codec(
     c10::optional<torch::Tensor> ring_q_opt, c10::optional<torch::Tensor> ring_s_opt,
     c10::optional<torch::Tensor> ring_tag_opt, int ring_w, int ring_entries, int norm_stride,
     int reduce_nwarps,
+    c10::optional<torch::Tensor> page_token_mask_opt,
     c10::optional<torch::Tensor> alibi_slopes_opt,
     c10::optional<torch::Tensor> rel_bias_r_opt, c10::optional<torch::Tensor> rel_bias_p_opt,
     c10::optional<torch::Tensor> rot_opt = c10::nullopt,
@@ -1346,6 +1351,18 @@ inline torch::Tensor decode_mtp_codec(
         : RotGateArgs{};
     const void* const gate_only = rg.gate_only ? rg.a.gate : nullptr;
     const int gate_stride = rg.gate_only ? rg.a.gate_stride : 0;
+    const uint16_t* page_token_mask = nullptr;
+    if (page_token_mask_opt.has_value()) {
+        const auto& pm = page_token_mask_opt.value();
+        TORCH_CHECK(streamk, "page_token_mask requires the packed stream-K verify kernel");
+        TORCH_CHECK(pm.is_cuda() && pm.is_contiguous() && pm.dim() == 1
+                        && (pm.scalar_type() == torch::kInt16
+                            || pm.scalar_type() == torch::kUInt16),
+                    "page_token_mask must be a contiguous 1-D int16/uint16 CUDA tensor");
+        TORCH_CHECK(pm.numel() >= page_indices.numel(), "page_token_mask length ", pm.numel(),
+                    " < page_indices length ", page_indices.numel());
+        page_token_mask = reinterpret_cast<const uint16_t*>(pm.data_ptr());
+    }
     if (streamk) {
         const TqHostFinal fin = final_args(red_out.data_ptr(), (int)red_out.stride(0),
                                            (int)red_out.stride(2), sink, lse_ptr, lse_stride_seq,
@@ -1355,13 +1372,14 @@ inline torch::Tensor decode_mtp_codec(
         const dim3 sk_grid(sk_ctas);
         if (m.alibi)
             launch(v, attend_role, sk_grid, block1, smem_bytes, stream, TQ_MTP_CODEC_ARGS, fin,
-                   (int)red_out.stride(1), lse_stride_tok, alibi);
+                   (int)red_out.stride(1), lse_stride_tok, page_token_mask, alibi);
         else if (m.relbias)
             launch(v, attend_role, sk_grid, block1, smem_bytes, stream, TQ_MTP_CODEC_ARGS, fin,
-                   (int)red_out.stride(1), lse_stride_tok, rb.r, rb.p, rb.e, rb.row);
+                   (int)red_out.stride(1), lse_stride_tok, page_token_mask, rb.r, rb.p, rb.e,
+                   rb.row);
         else
             launch(v, attend_role, sk_grid, block1, smem_bytes, stream, TQ_MTP_CODEC_ARGS, fin,
-                   (int)red_out.stride(1), lse_stride_tok);
+                   (int)red_out.stride(1), lse_stride_tok, page_token_mask);
     } else if (m.alibi)
         launch(v, attend_role, grid1, block1, smem_bytes, stream, TQ_MTP_CODEC_ARGS, alibi);
     else if (m.relbias)

@@ -1,6 +1,6 @@
 Metadata-Version: 2.5
 Name: guardianhub
-Version: 0.1.837
+Version: 0.1.841
 Summary: Unified SDK for YantramOps Operating System
 Project-URL: Homepage, https://github.com/YantramOps/yantramops-sdk
 Project-URL: Source, https://github.com/YantramOps/yantramops-sdk
@@ -183,6 +183,9 @@ The SDK automatically instruments both **incoming FastAPI requests** and **outgo
 * **Excluded URLs:** Health checks and metrics endpoints are automatically filtered out of your traces to keep them clean.
 
 ---
+
+## Changes here reach every agent
+AIOps, Kobra / lead generation, LexGuard and future agents all run on this SDK. Check a change on a mission of each kind, name no agent in the code, and test an unknown kind too. [Rule for central fixes](https://github.com/YantramOps/yantramops-guardianhub/blob/development/README.md#rule-for-central-fixes).
 
 ## 🛡️ Best Practices for the Team
 

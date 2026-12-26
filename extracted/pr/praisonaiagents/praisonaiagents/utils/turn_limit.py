@@ -13,6 +13,7 @@ import socket
 import sys
 import threading
 import time
+from functools import partial
 
 from praisonaiagents._logging import get_logger
 
@@ -20,6 +21,9 @@ logger = get_logger(__name__)
 
 # ``time.monotonic()`` at which work started in this context must have stopped.
 run_deadline = contextvars.ContextVar("praisonai_run_deadline", default=None)
+
+# An event for the step that runs in this context; set once nobody waits for the step.
+_left = contextvars.ContextVar("praisonai_step_left", default=None)
 
 _POLL_SECONDS = 0.05
 _LONGEST_WAIT = 1_000_000  # sockets and locks cannot wait much longer on every platform
@@ -33,6 +37,18 @@ def time_left(token=None):
         return None
     left = max(0.0, deadline - time.monotonic())
     return left if left <= _LONGEST_WAIT else None
+
+
+def left_behind():
+    """Whether the turn that this step belongs to has gone on without it."""
+    left = _left.get()
+    return left is not None and left.is_set()
+
+
+def step_sleep(seconds):
+    """``time.sleep``, but end at once when the step is left behind."""
+    left = _left.get()
+    (left.wait if left else time.sleep)(seconds)
 
 
 def tool_limit(configured):
@@ -56,6 +72,27 @@ def request_timeout(configured, left):
         phases = configured.as_dict().items()
         return type(configured)(**{k: left if v is None else min(v, left) for k, v in phases})
     return min(left, configured) if isinstance(configured, (int, float)) and configured > 0 else left
+
+
+def yield_bound(bind, stream):
+    """Yield from ``stream``, entering ``bind()`` around each step and leaving it before the yield.
+
+    A consumer may drive each step in another context or between steps of another stream,
+    so a generator cannot keep context variables set while it is paused.
+    """
+    try:
+        while True:
+            with bind():
+                try:
+                    chunk = next(stream)
+                except StopIteration as stop:
+                    return stop.value
+            yield chunk
+    finally:
+        close = getattr(stream, "close", None)
+        if callable(close):
+            with bind():
+                close()
 
 
 def _close(stream):
@@ -85,7 +122,8 @@ def _unblock_read(stream):
 def call(check, fn, /, *args, **kwargs):
     """Return ``fn(*args, **kwargs)``, but raise as soon as ``check`` does."""
     check()
-    box, done, context = {}, threading.Event(), contextvars.copy_context()
+    box, done, left, context = {}, threading.Event(), threading.Event(), contextvars.copy_context()
+    context.run(_left.set, left)
 
     def work():
         try:
@@ -93,7 +131,7 @@ def call(check, fn, /, *args, **kwargs):
         except BaseException as error:  # noqa: BLE001 - raised on the caller's thread
             box["error"] = error
         done.set()
-        if "left" in box:
+        if left.is_set():
             _close(box.get("result"))
 
     threading.Thread(target=work, daemon=True, name="turn-step").start()
@@ -102,7 +140,7 @@ def call(check, fn, /, *args, **kwargs):
             check()
         check()  # an answer, or an error, that came after the limit is the limit
     except BaseException:
-        box["left"] = True
+        left.set()
         if done.is_set():
             _close(box.get("result"))
         raise
@@ -138,15 +176,70 @@ async def _abandon(task):
         await _aclose(task.result())
 
 
-async def acall(check, awaitable):
-    """Await ``awaitable``, but cancel it and raise as soon as ``check`` does."""
-    task = asyncio.ensure_future(awaitable)
+_finishing = set()  # asyncio itself holds its tasks only weakly
+
+
+def _finish_alone(task, late):
+    """Let a request end without its turn, and hand its reply to ``late``."""
+    def ended(_):
+        _finishing.discard(task)
+        if not task.cancelled() and task.exception() is None and task.result() is not None:
+            try:
+                late(task.result())
+            except Exception:  # such as a budget that this reply used up: nobody is left to tell
+                logger.debug("A late reply was not taken", exc_info=True)
+
+    _finishing.add(task)
+    task.add_done_callback(ended)
+
+
+async def _usage_of_rest(stream, chunks, step):
+    """Read an async stream to its end; return what carries its usage, a chunk or a Responses reply."""
+    found = None
+    try:
+        while True:
+            chunk = await step
+            for reply in (chunk, getattr(chunk, "response", None)):
+                found = reply if getattr(reply, "usage", None) else found
+            step = chunks.__anext__()
+    except StopAsyncIteration:
+        pass
+    except Exception:  # what came before it is still billed
+        logger.debug("Reading an abandoned stream failed", exc_info=True)
+    finally:
+        await _aclose(stream)
+    return found
+
+
+def _read_alone(late, stream, chunks=None, step=None):
+    """Like :func:`_finish_alone`, for a stream. ``step`` is a read of its ``chunks`` that has begun."""
+    chunks = chunks or stream.__aiter__()
+    _finish_alone(asyncio.ensure_future(_usage_of_rest(stream, chunks, step or chunks.__anext__())), late)
+
+
+async def acall(check, awaitable, late=None):
+    """Await ``awaitable``, but cancel it and raise as soon as ``check`` does.
+
+    With ``late``, a request already on its way is not cancelled: ``late`` gets its reply.
+    """
+    left = threading.Event()  # for a thread that the task waits for: cancelling does not reach it
+    bound = _left.set(left)
+    try:
+        task = asyncio.ensure_future(awaitable)
+    finally:
+        _left.reset(bound)
+    sent = False
     try:
         check()
+        sent = True
         while not (await asyncio.wait({task}, timeout=_POLL_SECONDS))[0]:
             check()
         check()  # an answer that came after the limit is the limit
     except BaseException:
+        left.set()
+        if sent and late is not None:
+            _finish_alone(task, late)
+            raise
         task.cancel()
         # A second cancel ends this wait, not the clean-up.
         await asyncio.wait({asyncio.ensure_future(_abandon(task))}, timeout=1)
@@ -191,25 +284,25 @@ class _Reader:
     """The daemon thread that reads one synchronous stream, a chunk each time it is asked."""
 
     def __init__(self, stream):
-        self.stream, self.reading, self.closed = stream, False, False
+        self.stream, self.reading, self.closed, self.last = stream, False, False, False
         self._asks, self._answers = queue.SimpleQueue(), queue.SimpleQueue()
-        threading.Thread(target=self._work, daemon=True, name="turn-step").start()
+        self._thread = threading.Thread(target=self._work, daemon=True, name="turn-step")
+        self._thread.start()
 
     def _work(self):
-        chunks, last = None, False
-        while not last and (context := self._asks.get()) is not None:
+        chunks = None
+        while not self.last and (context := self._asks.get()) is not None:
             try:
                 if chunks is None:
                     chunks = context.run(iter, self.stream)
                 answer = context.run(next, chunks, _END), None
             except BaseException as error:  # noqa: BLE001 - raised on the caller's thread
                 answer = None, error
-            last = answer[0] is _END or answer[1] is not None
+            self.last = answer[0] is _END or answer[1] is not None
             self.reading = False
             self._answers.put(answer)
-            if self.closed:
-                _close(self.stream)
-                return
+        if self.closed:
+            _close(self.stream)
 
     def next(self, check):
         self.reading = True
@@ -221,20 +314,29 @@ class _Reader:
                 check()
 
     def close(self):
-        """Close the stream; the reader thread does it if a read is still running."""
+        """Close the stream on the thread that read it: what it holds may be bound to that thread."""
         self.closed = True
         self._asks.put(None)
         if self.reading:
             _unblock_read(self.stream)
-        else:
+        elif self.last or sys.is_finalizing():  # that thread has ended
             _close(self.stream)
+        elif self._thread is not threading.current_thread():  # it is if garbage collection ran there
+            self._thread.join(1)
+
+
+async def aopen(check, awaitable, stream, late=None):
+    """Await a provider request as :func:`acall` does; if it is for a ``stream``, limit that too."""
+    if not stream:
+        return await acall(check, awaitable, late)
+    return LimitedStream(check, await acall(check, awaitable, late and partial(_read_alone, late)), late)
 
 
 class LimitedStream:
-    """A provider stream whose every read obeys ``check``."""
+    """A provider stream whose every read obeys ``check``. ``late``: see :func:`acall`; for an async one."""
 
-    def __init__(self, check, stream):
-        self._check, self._stream = check, stream
+    def __init__(self, check, stream, late=None):
+        self._check, self._stream, self._late = check, stream, late
         self._it = self._reader = None
         self._ended = False
 
@@ -277,13 +379,20 @@ class LimitedStream:
             raise StopAsyncIteration
         if self._it is None:
             self._it = self._stream.__aiter__()
+        step = self._it.__anext__()
+        if self._late is not None:
+            step = asyncio.ensure_future(step)
         try:
-            return await acall(self._check, self._it.__anext__())
+            return await acall(self._check, step if self._late is None else asyncio.shield(step))
         except StopAsyncIteration:
             self._ended = True
             raise
         except BaseException:
             self._ended = True
+            if self._late is not None:
+                _read_alone(self._late, self._stream, self._it, step)
+                self._stream = ()  # closing this one no longer closes the connection
+                raise
             # A second cancel ends this wait, not the closing.
             await asyncio.wait({asyncio.ensure_future(_aclose(self._stream))}, timeout=1)
             raise

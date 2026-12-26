@@ -1,31 +1,13 @@
-Metadata-Version: 2.1
+Metadata-Version: 2.4
 Name: snowflake-id
-Version: 1.0.2
+Version: 2.0.0
 Summary: The Snowflake generator done right
 Keywords: snowflake,snowflake-id,id,ids,generator
-Home-page: https://github.com/vd2org/snowflake
-Author-Email: vd <snowflake@vd2.org>
-License: MIT License
-        
-        Copyright (c) 2021-2024 Vd
-        
-        Permission is hereby granted, free of charge, to any person obtaining a copy
-        of this software and associated documentation files (the "Software"), to deal
-        in the Software without restriction, including without limitation the rights
-        to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-        copies of the Software, and to permit persons to whom the Software is
-        furnished to do so, subject to the following conditions:
-        
-        The above copyright notice and this permission notice shall be included in all
-        copies or substantial portions of the Software.
-        
-        THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-        IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-        FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-        AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-        LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-        OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-        SOFTWARE.
+Author: vd
+Author-email: vd <snowflake@vd2.org>
+License-Expression: MIT OR Apache-2.0
+License-File: LICENSE-APACHE
+License-File: LICENSE-MIT
 Classifier: Development Status :: 5 - Production/Stable
 Classifier: Intended Audience :: Developers
 Classifier: Intended Audience :: Information Technology
@@ -34,17 +16,17 @@ Classifier: Topic :: Software Development
 Classifier: Topic :: Software Development :: Libraries
 Classifier: Topic :: Software Development :: Libraries :: Python Modules
 Classifier: Topic :: Software Development :: User Interfaces
-Classifier: License :: OSI Approved :: MIT License
 Classifier: Programming Language :: Python :: 3
-Classifier: Programming Language :: Python :: 3.8
-Classifier: Programming Language :: Python :: 3.9
 Classifier: Programming Language :: Python :: 3.10
 Classifier: Programming Language :: Python :: 3.11
 Classifier: Programming Language :: Python :: 3.12
-Project-URL: Homepage, https://github.com/vd2org/snowflake
-Project-URL: Repository, https://github.com/vd2org/snowflake.git
-Project-URL: Issues, https://github.com/vd2org/snowflake/issues
-Requires-Python: <4.0,>=3.8
+Classifier: Programming Language :: Python :: 3.13
+Classifier: Programming Language :: Python :: 3.14
+Classifier: Programming Language :: Python :: 3.15
+Requires-Python: >=3.10, <4.0
+Project-URL: homepage, https://github.com/vd2org/snowflake
+Project-URL: repository, https://github.com/vd2org/snowflake.git
+Project-URL: issues, https://github.com/vd2org/snowflake/issues
 Description-Content-Type: text/markdown
 
 # Snowflake
@@ -55,18 +37,27 @@ See [here](https://en.wikipedia.org/wiki/Snowflake_ID) for additional informatio
 
 ### Requirements
 
-Python 3.8 and above. No additional dependencies.
+Python 3.10 and above. No additional dependencies.
+
+## Licensing
+
+Snowflake is released under the MIT License (see LICENSE-MIT) or Apache 2.0 (see LICENSE-APACHE) at your option.
 
 ### Installation
 
 `pip install snowflake-id`
+
+### Breaking change in 2.0
+
+> When upgrading from 1.x, replace `from snowflake import ...` with
+> `from snowflake_id import ...`.
 
 ## Usage
 
 ### Using generator
 
 ```python
-from snowflake import SnowflakeGenerator
+from snowflake_id import SnowflakeGenerator
 
 gen = SnowflakeGenerator(42)
 
@@ -89,7 +80,7 @@ for i in range(100):
 ### Parse snowflake id
 
 ```python
-from snowflake import Snowflake
+from snowflake_id import Snowflake
 
 sf = Snowflake.parse(856165981072306191, 1288834974657)
 
@@ -119,7 +110,7 @@ int(sf) = 856165981072306191
 ### Load generator state
 
 ```python
-from snowflake import SnowflakeGenerator, Snowflake
+from snowflake_id import SnowflakeGenerator, Snowflake
 
 sf = Snowflake.parse(856165981072306191, 1288834974657)
 gen = SnowflakeGenerator.from_snowflake(sf)

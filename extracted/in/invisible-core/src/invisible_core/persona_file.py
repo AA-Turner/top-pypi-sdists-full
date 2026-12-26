@@ -12,7 +12,7 @@ THE VALUES THAT CHANGE WHILE THE BROWSER RUNS (``FIELDS``, the one table: field 
   (``intl.locale.requested``), ``keyboard`` (the input profiles the client types on), ``location`` (the position
   ``navigator.geolocation`` answers a page that was granted it, null for the exit's own);
 * of the machine, which the next start READS back from the file (``pin_of_profile``): ``processors`` (``navigator.hardwareConcurrency``),
-  ``canvas_noise_seed`` (ONE seed: it moves the noise of canvas, WebGL AND audio together, as ``zoom.stealth.fpp.hw_seed`` always has),
+  ``canvas_noise_seed`` (ONE seed, ``zoom.stealth.fpp.hw_seed``: the noise of what a page draws with WebGL; canvas 2D and audio carry none),
   ``media_devices_delay_ms`` (how long the first ``enumerateDevices()`` takes: a time of the table with the fake devices, 0 with the real
   ones, which declare none), ``storage_quota_mb`` (``navigator.storage.estimate``),
   ``reduced_motion`` and ``reduced_transparency`` (the two media features), ``voices`` (the ``speechSynthesis`` voices; absent from
@@ -55,7 +55,11 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable, Dict, FrozenSet, List, Mapping, NamedTuple, Optional, Sequence, Tuple
 
+from ._fpforge.declare import Pref
 from ._fpforge.draw import check_seed
+from ._zone_name import given_zone
+from .prefs import NODES
+from .prefs.desktop import quota_of_volume_kib
 from ._webgl_personas import WEBGL_PERSONA_PREF, parse_webgl_persona, persona_for, webgl_persona_of
 
 #: The file, inside a profile directory.
@@ -72,23 +76,33 @@ class FieldSpec(NamedTuple):
     prefs: Tuple[str, ...]
 
 
-#: THE TABLE of the values that change while the browser runs: field of the file -> pin keys of the profile -> prefs the browser is told. The
-#: only one: ``LIVE_FIELDS``, ``PREF_FIELD`` and ``LIVE_PREFS`` are read from it, and so is the list of the machine's pins the next start reads.
-FIELDS: Mapping[str, FieldSpec] = {
-    "timezone": FieldSpec((), ("juggler.timezone.override",)),
-    "languages": FieldSpec((), ("juggler.locale.override", "intl.accept_languages")),
-    "firefox_language": FieldSpec((), ("intl.locale.requested",)),
-    "keyboard": FieldSpec((), ()),
-    "location": FieldSpec((), ()),
-    "processors": FieldSpec(("hardware.concurrency",), ("zoom.stealth.hw_concurrency",)),
-    "canvas_noise_seed": FieldSpec(("webgl.render_noise_seed",), ("zoom.stealth.fpp.hw_seed",)),
-    "media_devices_delay_ms": FieldSpec(("hardware.media_enumeration_ms",), ("zoom.stealth.media.enumeration_ms",)),
-    "storage_quota_mb": FieldSpec(("hardware.storage_quota_mb",), ("zoom.stealth.storage.quota_mb",)),
-    "reduced_motion": FieldSpec(("hardware.reduced_motion",), ("ui.prefersReducedMotion",)),
-    "reduced_transparency": FieldSpec(("hardware.reduced_transparency",), ("ui.prefersReducedTransparency",)),
-    "voices": FieldSpec(("hardware.voices",), ("zoom.stealth.voices.list",)),
-    "gpu": FieldSpec(("gpu.renderer", "gpu.vendor"), ("zoom.stealth.webgl.persona",)),
-}
+def _field(name: str, *pins: str) -> Tuple[str, FieldSpec]:
+    """The row of the field `name`: its pin keys, and the prefs whose node says `live=name`."""
+    return name, FieldSpec(pins, tuple(n.name for n in NODES if isinstance(n, Pref) and n.live == name))
+
+
+#: THE TABLE of the values that change while the browser runs: field of the file -> pin keys of the profile -> prefs the browser is told
+#: (each pref says its field where it is declared, in `invisible_core.prefs`). ``LIVE_FIELDS``, ``PREF_FIELD`` and ``LIVE_PREFS`` are read
+#: from it, and so is the list of the machine's pins the next start reads.
+FIELDS: Mapping[str, FieldSpec] = dict((
+    _field("timezone"),
+    _field("languages"),
+    _field("firefox_language"),
+    _field("keyboard"),
+    _field("location"),
+    _field("processors", "hardware.concurrency"),
+    _field("canvas_noise_seed", "webgl.render_noise_seed"),
+    _field("media_devices_delay_ms", "hardware.media_enumeration_ms"),
+    _field("storage_quota_mb", "hardware.storage_quota_mb"),
+    _field("reduced_motion", "hardware.reduced_motion"),
+    _field("reduced_transparency", "hardware.reduced_transparency"),
+    _field("voices", "hardware.voices"),
+    _field("gpu", "gpu.renderer", "gpu.vendor"),
+))
+
+_NO_ROW = sorted(n.name for n in NODES if isinstance(n, Pref) and n.live and n.live not in FIELDS)
+if _NO_ROW:
+    raise ValueError("prefs declared live for a field the persona file does not have: %s" % ", ".join(_NO_ROW))
 
 #: THE VALUES that change while the browser runs, and nothing else.
 LIVE_FIELDS = tuple(FIELDS)
@@ -282,7 +296,7 @@ def values_of_launch(prefs: Mapping[str, Any], *, seed: int, pin: Optional[Mappi
         languages=languages, firefox_language=str(prefs.get("intl.locale.requested") or ""), keyboard=str(layout),
         location=_location_of(location) if location else None,
         processors=read("processors", int), canvas_noise_seed=read("canvas_noise_seed", int),
-        media_devices_delay_ms=read("media_devices_delay_ms", int), storage_quota_mb=read("storage_quota_mb", int),
+        media_devices_delay_ms=read("media_devices_delay_ms", int), storage_quota_mb=read("storage_quota_mb", quota_of_volume_kib),
         reduced_motion=read("reduced_motion", bool), reduced_transparency=read("reduced_transparency", bool),
         voices=read("voices", str) if "hardware.voices" in pin else None,
         gpu=Gpu(**parse_webgl_persona(prefs[WEBGL_PERSONA_PREF])),
@@ -355,10 +369,12 @@ def persona_pref(seed: int, pin: Optional[Mapping[str, Any]], location: Optional
 MACHINE_PREF = "invisible.server.machine"
 #: The pref every machine declares: a dict that holds it was composed from a seed.
 _SEEDED_PREF = "zoom.stealth.fpp.hw_seed"
+#: The voices: the language's, unless a ``hardware.voices`` pin holds them, and then they are the machine's.
+VOICES_PREF = "zoom.stealth.voices.list"
 #: What the session's language and zone write, and not the machine: the only prefs of ``translate_profile_to_prefs`` that change with them.
 SESSION_LOCALE_PREFS = frozenset({
     "intl.accept_languages", "intl.locale.requested", "invisible.server.keyboard_layout", "juggler.locale.override",
-    "juggler.timezone.override"})
+    "juggler.timezone.override", VOICES_PREF})
 _REGENERATE = "compose the prefs again with get_default_stealth_prefs of this version of invisible_core (%s)"
 
 
@@ -377,6 +393,7 @@ def take_machine(prefs: Mapping[str, Any]) -> Tuple[Dict[str, Any], Optional[Tup
     machine, ``extra_prefs``, excepted). Starts nothing and asks nothing of the network."""
     from . import __version__
     from ._fpforge import generate_profile
+    from ._fpforge.profile import VOICES, VOICES_BY_LANGUAGE
     from .prefs import translate_profile_to_prefs
     rest = dict(prefs)
     raw = rest.pop(MACHINE_PREF, None)
@@ -394,8 +411,10 @@ def take_machine(prefs: Mapping[str, Any]) -> Tuple[Dict[str, Any], Optional[Tup
     except (TypeError, ValueError, KeyError, AttributeError) as exc:
         raise PersonaFileError("%s cannot be read (%s): %s" % (MACHINE_PREF, exc, _REGENERATE % __version__)) from None
     declared = translate_profile_to_prefs(profile, timezone="UTC")
+    of_a_language = not profile.hardware.voices and rest.get(VOICES_PREF) in {VOICES, *VOICES_BY_LANGUAGE.values()}
+    session = SESSION_LOCALE_PREFS if of_a_language else SESSION_LOCALE_PREFS - {VOICES_PREF}
     other = sorted(name for name, value in declared.items()
-                   if name not in override and name not in SESSION_LOCALE_PREFS and rest.get(name) != value)
+                   if name not in override and name not in session and rest.get(name) != value)
     if other:
         raise PersonaFileError(
             "these prefs are not the machine %s names (%d prefs differ, the first %s): %s"
@@ -440,7 +459,7 @@ def _refused_declaration(reason: str) -> None:
 def _machine_value(name: str, value: Any) -> Any:
     """A value of the machine as the file writes it, or a PersonaFileError: its type, and the set of values the core already has for it
     (the table of the thread counts, the table of the media delay, the voices of the languages). The rest of its domain is the invariants'
-    (``check_possible``, over the whole machine: even, family, render-seed, quota)."""
+    (``check_possible``, over the whole machine: even, family, quota)."""
     from ._fpforge.generate import TABLES
     from ._fpforge.profile import VOICES, VOICES_BY_LANGUAGE
     if name in ("reduced_motion", "reduced_transparency"):
@@ -470,7 +489,7 @@ def _machine_value(name: str, value: Any) -> Any:
         if value not in known:
             raise PersonaFileError("processors %r is a thread count no processor of the table has (%s)" % (value, sorted(known)))
     elif name == "media_devices_delay_ms":
-        # 0 is what a launch with real devices writes (`prefs._apply_hardware`: no time declared); `_check_media_devices` says whether it fits the pin
+        # 0 is what a launch with real devices writes (the `fake_media_devices` nodes of `prefs.media`: no time declared); `_check_media_devices` says whether it fits the pin
         if value != 0 and value not in {o.value for o in TABLES["media_enumeration_ms"].rows([])}:
             raise PersonaFileError("media_devices_delay_ms %r is not 0 (real devices) or a time of the table of the first enumeration" % (value,))
     return value
@@ -575,6 +594,10 @@ def parse_persona(data: bytes) -> PersonaValues:
     zone = doc["timezone"]
     if not isinstance(zone, str) or not zone:
         raise PersonaFileError("timezone must be an IANA zone name")
+    try:
+        zone = given_zone(zone)     # the spelling a context that follows the file is given
+    except ValueError as exc:
+        raise PersonaFileError(str(exc)) from None
     languages = doc["languages"]
     if (not isinstance(languages, list) or not languages
             or not all(isinstance(t, str) and _TAG.match(t) for t in languages)):
@@ -661,9 +684,9 @@ def machine_profile(values: PersonaValues):
 
 def live_prefs(values: PersonaValues) -> Dict[str, Any]:
     """The prefs of ``LIVE_PREFS`` for these values, from the composition the launch uses (``translate_profile_to_prefs``) and nothing after
-    it: the zone through ``_apply_timezone`` (refuses a name that is not an IANA zone), the language lists and the language of Firefox through
-    ``_apply_locale`` (the session's locale carries both), and the machine's values through the profile they pin (each pref is written by
-    ``prefs.py`` from its own field). The voices follow the file only when it wrote them: a change of language never gives the pref a new
+    it: the zone through ``prefs.session.asked`` (refuses a name that is not an IANA zone), the language lists and the language of Firefox through
+    ``prefs.session`` (the session's locale carries both), and the machine's values through the profile they pin (each pref is written by
+    ``prefs`` from its own field). The voices follow the file only when it wrote them: a change of language never gives the pref a new
     value of its own (``diff`` sends the prefs of the fields that changed)."""
     from ._locale import SessionLocale
     from .prefs import translate_profile_to_prefs

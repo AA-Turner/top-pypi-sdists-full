@@ -13,16 +13,19 @@ from pathlib import Path
 
 import pytest
 
-from shipmill import app_gh, item_list, milestones, model, pool, spec_open, status, walk
-from shipmill.domain.gate import pull_change
+from shipmill import item_list, milestones, model, status
+from shipmill.domain.gate import gate_records, listing, pull_change
+from shipmill.domain.gate.gate_session import GateSession
+from shipmill.domain.gate.triage_line import waits_on
 from shipmill.domain.items import pool_findings, pool_record
 from shipmill.domain.items.pool_item import PoolItem
 from shipmill.domain.items.pool_proposal import ProposalKind, proposal_id, ref_of
 from shipmill.domain.items.pull_plan import plan_serves
 from shipmill.errors import ReleaseError
-from shipmill.item_records import waits_on
+from shipmill.forge import change_check
 from shipmill.model import ItemFacts, ItemRef, Kind
 from shipmill.status import parse_issues
+from shipmill.store import gate_records as record_files
 
 from . import source_tree
 from .in_process import cli_run
@@ -49,9 +52,9 @@ def fields(node: ast.ClassDef) -> dict[str, str]:
 # -- S-153-1: one reference ----------------------------------------------------------------------
 
 
-def test_s153_1_only_item_ref_and_issue_close_declare_a_repo_and_a_number() -> None:
+def test_s153_1_only_item_ref_declares_a_repo_and_a_number() -> None:
     declaring = {f"{module}.{node.name}" for module, node in classes() if set(fields(node)) == {"repo", "number"}}
-    assert declaring == {"app_gh.IssueClose"}
+    assert declaring == set()
     # S-161-27: ItemRef holds a number or a goal id in one field, `item`, its number a property
     refs = {f"{module}.{node.name}" for module, node in classes() if set(fields(node)) == {"repo", "item"}}
     assert refs == {"domain.reference.ItemRef"}  # spec 166: lifted from model, which imports it back
@@ -59,7 +62,7 @@ def test_s153_1_only_item_ref_and_issue_close_declare_a_repo_and_a_number() -> N
 
 
 def test_s153_1_the_other_reference_types_are_gone() -> None:
-    gone = [(milestones, "IssueRef"), (walk, "Waited"), (pool, "Ref"), (status, "PARENT_REF")]
+    gone = [(milestones, "IssueRef"), (listing, "Waited"), (status, "PARENT_REF")]
     assert [name for module, name in gone if hasattr(module, name)] == []
 
 
@@ -88,7 +91,7 @@ def test_s153_2_no_dataclass_has_a_pull_bool() -> None:
 
 @pytest.mark.parametrize(
     "record",
-    [item_list.Listed, pull_change.SpecIssue, spec_open.Record, app_gh.CurrentRecord, PoolItem],
+    [item_list.Listed, pull_change.SpecIssue, PoolItem],
 )
 def test_s153_2_the_readers_records_carry_kind(record: type) -> None:
     hints = typing.get_type_hints(record)
@@ -155,7 +158,7 @@ def test_s153_4_the_records_references_are_item_refs() -> None:
 
 
 def blocked(note: str) -> status.Issue:
-    """#3, as the gate's walk reads it (item_records.waits_on gives its record's waits_on)"""
+    """#3, as the gate's walk reads it (triage_line.waits_on gives its record's waits_on)"""
     return lines(note)[0]
 
 
@@ -201,11 +204,11 @@ def checkout(root: Path, origin: str) -> Path:
 
 def test_s153_8_the_walk_refuses_a_waits_it_refused_an_underscore_owner_among_them() -> None:
     entry = {"session": "s1", "at": "2026-12-01T10:00:00+00:00", "idle": True}
-    good = walk.hand_of("ISSUES NEW #5", entry | {"waits": "o/lib#12"})
+    good = record_files.hand_of("ISSUES NEW #5", entry | {"waits": "o/lib#12"})
     assert good.waits == ItemRef("o/lib", 12) and good.record()["waits"] == "o/lib#12"
     for bad in ("my_org/lib#12", "-o/lib#12", "o/lib#0", "o lib#12", "#12"):
         with pytest.raises(ValueError, match="waits must be <owner/repo>#<N>"):
-            walk.hand_of("ISSUES NEW #5", entry | {"waits": bad})
+            record_files.hand_of("ISSUES NEW #5", entry | {"waits": bad})
 
 
 def test_s153_8_the_walk_ignores_a_marker_it_ignored_an_underscore_owner_among_them() -> None:
@@ -214,15 +217,16 @@ def test_s153_8_the_walk_ignores_a_marker_it_ignored_an_underscore_owner_among_t
         4: [{"author": APP, "body": marker("o/lib#0")}],
         5: [{"author": APP, "body": marker("Other/Lib#7")}],
     }
-    found = walk.waits_on("romamo/demo", [3, 4, 5], BOT, GraphQL(comments, {}))
+    found = change_check.waits_on("romamo/demo", [3, 4, 5], BOT, GraphQL(comments, {}))
     assert found == {5: ItemRef("other/lib", 7)} and str(found[5]) == "Other/Lib#7"
 
 
 # the sha256 of the proposals, their record lines and the digest on test_pool's fixture, as main
 # printed them before spec 153, re-recorded in spec 160 part 3c (#2960): the fixture's verdicts are
 # prose with no verdict marker, which counts for nothing, so the goals its items serve changed;
-# and in part 3d-7: its "On hold: ... waits on" sentences are prose, which holds nothing (S-160-23)
-POOL_DIGEST = "470eabaadc2aa4ed6ec7d5c0824637e825171714bfd06838566970297871bd64"
+# and in part 3d-7: its "On hold: ... waits on" sentences are prose, which holds nothing (S-160-23);
+# and in slice 22 of spec 171: the line a duplicate cites is cut at 300 characters (#2776), no other change
+POOL_DIGEST = "5415ad11b9e03978898859a835a20275bcd7ed555527a9391ae5dadb3ff57a2c"
 
 
 def test_s153_8_the_pool_record_and_proposal_ids_are_byte_for_byte_main() -> None:
@@ -252,7 +256,9 @@ def test_s153_8_the_pool_lowercases_a_reference_as_it_did() -> None:
 
 
 def test_s153_8_a_handed_hand_round_trips_its_waits_text() -> None:
-    hand = walk.Hand("s1", dt.datetime(2026, 12, 1, 10, tzinfo=dt.UTC), idle=True, waits=ItemRef("Other/Lib", 7))
+    hand = gate_records.Hand(
+        GateSession("s1"), dt.datetime(2026, 12, 1, 10, tzinfo=dt.UTC), idle=True, waits=ItemRef("Other/Lib", 7)
+    )
     assert hand.record()["waits"] == "Other/Lib#7"
     assert dataclasses.replace(hand).waits == ItemRef("other/lib", 7)
 

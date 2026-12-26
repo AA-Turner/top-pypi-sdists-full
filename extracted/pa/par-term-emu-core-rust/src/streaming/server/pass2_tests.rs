@@ -6,6 +6,7 @@ use futures_util::{SinkExt, StreamExt};
 use std::time::Duration;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
+use tokio_tungstenite::tungstenite::Message;
 
 const BASIC: &str = "Authorization: Basic dXNlcjpwYXNz\r\n"; // user:pass
 
@@ -517,5 +518,339 @@ async fn the_refusal_names_the_preset() {
         let _ = socket
             .send(tokio_tungstenite::tungstenite::Message::Close(None))
             .await;
+    }
+}
+
+/// Upgrade a `/ws` connection and never read from it again.
+async fn stalled_viewer(running: &Running, extra: &str) -> TcpStream {
+    let (head, stream) = open(running, upgrade("/ws", running.port, extra)).await;
+    assert_eq!(status(&head), "101", "{head}");
+    stream
+}
+
+/// Output that compression cannot shrink, so it fills the socket buffers.
+fn noise(len: usize) -> String {
+    let mut state = 0x9e37_79b9_7f4a_7c15u64;
+    (0..len)
+        .map(|_| {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            char::from(b'!' + (state % 90) as u8)
+        })
+        .collect()
+}
+
+/// Broadcast far more than loopback socket buffers hold.
+async fn flood(server: &StreamingServer) {
+    let data = noise(512 * 1024);
+    for _ in 0..40 {
+        server.broadcast(ServerMessage::output(data.clone()));
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+}
+
+/// STREAMCONN-03
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_viewer_that_stops_reading_is_dropped() {
+    for enable_http in [false, true] {
+        let running = start(|c| {
+            c.enable_http = enable_http;
+            c.keepalive_interval = 1;
+        });
+        let _stream = stalled_viewer(&running, "").await;
+        settles_at(&running.server, 1, Duration::from_secs(5)).await;
+        flood(&running.server).await;
+        settles_at(&running.server, 0, Duration::from_secs(40)).await;
+        let session = running.server.default_session().expect("default session");
+        assert_eq!(session.client_count(), 0, "http={enable_http}");
+    }
+}
+
+/// STREAMCONN-03: shutdown must not wait for the peer to read.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn shutdown_ends_a_viewer_that_stopped_reading() {
+    for enable_http in [false, true] {
+        let running = start(|c| {
+            c.enable_http = enable_http;
+            c.keepalive_interval = 0;
+        });
+        let _stream = stalled_viewer(&running, "").await;
+        settles_at(&running.server, 1, Duration::from_secs(5)).await;
+        flood(&running.server).await;
+        running.server.shutdown("bye".to_string());
+        settles_at(&running.server, 0, Duration::from_secs(8)).await;
+    }
+}
+
+/// Send one frame to a fresh viewer and return the server's close code. With
+/// `survives`, follow it with a ping and return `None` when that is answered.
+///
+/// Nothing may follow a frame that closes the connection: the server drops
+/// the socket with it unread, and the reset can destroy the close frame.
+async fn close_code_for(running: &Running, frame: Message, survives: bool) -> Option<u16> {
+    let url = format!("ws://127.0.0.1:{}/ws", running.port);
+    let (mut ws, _) = tokio_tungstenite::connect_async(url).await.expect("dial");
+    ws.send(frame).await.expect("frame");
+    if survives {
+        // An answered `ping` client message shows the connection survived.
+        let ping =
+            crate::streaming::proto::encode_client_message(&ClientMessage::Ping).expect("ping");
+        ws.send(Message::Binary(ping.into())).await.expect("ping");
+    }
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while let Some(Ok(message)) = ws.next().await {
+            match message {
+                Message::Close(frame) => return frame.map(|f| u16::from(f.code)),
+                Message::Binary(data) => {
+                    if matches!(
+                        crate::streaming::proto::decode_server_message(&data),
+                        Ok(ServerMessage::Pong)
+                    ) {
+                        return None;
+                    }
+                }
+                _ => {}
+            }
+        }
+        panic!("socket ended without a close frame or a pong");
+    })
+    .await
+    .expect("answer")
+}
+
+/// STREAMCONN-20: both transports answer a bad frame the same way.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn undecodable_frames_close_with_the_documented_code() {
+    let bomb = {
+        use std::io::Write;
+        let mut encoder =
+            flate2::write::ZlibEncoder::new(vec![1u8], flate2::Compression::default());
+        encoder
+            .write_all(&vec![
+                0u8;
+                crate::streaming::proto::MAX_DECOMPRESSED_SIZE + 1
+            ])
+            .expect("compress");
+        encoder.finish().expect("compress")
+    };
+    for enable_http in [false, true] {
+        let running = start(|c| c.enable_http = enable_http);
+        let cases = [
+            (
+                Message::Binary(vec![0, 0xff, 0xff, 0xff].into()),
+                Some(1007),
+            ),
+            (Message::Binary(bomb.clone().into()), Some(1009)),
+            // ST-019 and the pardeck text frame: both are skipped.
+            (Message::Binary(vec![0].into()), None),
+            (Message::Text("probe".into()), None),
+        ];
+        for (index, (frame, expected)) in cases.into_iter().enumerate() {
+            assert_eq!(
+                close_code_for(&running, frame, expected.is_none()).await,
+                expected,
+                "http={enable_http} case {index}"
+            );
+        }
+    }
+}
+
+/// STREAMCONN-09: password hashing does not hold the runtime's workers.
+#[tokio::test(flavor = "multi_thread", worker_threads = 1)]
+async fn password_hashing_does_not_stall_the_runtime() {
+    // "dXNlcjpwYXNz" is user:pass; the stored password differs.
+    let hash = bcrypt::hash("something else", 9).expect("hash");
+    let started = std::time::Instant::now();
+    bcrypt::verify("pass", &hash).expect("verify");
+    let one_hash = started.elapsed();
+    let limit = (one_hash * 3).max(Duration::from_millis(150));
+
+    for enable_http in [false, true] {
+        let stored = hash.clone();
+        let running = start(|c| {
+            c.enable_http = enable_http;
+            c.http_basic_auth = Some(HttpBasicAuthConfig::with_hash("user".into(), stored));
+        });
+        // The server is accepting once this answers.
+        open(&running, upgrade("/ws", running.port, "")).await;
+
+        let worst = Arc::new(Mutex::new(Duration::ZERO));
+        let seen = Arc::clone(&worst);
+        let ticker = tokio::spawn(async move {
+            let mut last = std::time::Instant::now();
+            loop {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+                let mut worst = seen.lock();
+                *worst = (*worst).max(last.elapsed());
+                last = std::time::Instant::now();
+            }
+        });
+        let port = running.port;
+        let logins: Vec<_> = (0..6)
+            .map(|_| {
+                tokio::spawn(async move {
+                    let mut stream = TcpStream::connect(("127.0.0.1", port))
+                        .await
+                        .expect("connect");
+                    stream
+                        .write_all(upgrade("/ws", port, BASIC).as_bytes())
+                        .await
+                        .expect("send");
+                    let mut head = [0u8; 12];
+                    stream.read_exact(&mut head).await.expect("response");
+                    String::from_utf8_lossy(&head).into_owned()
+                })
+            })
+            .collect();
+        for login in logins {
+            let head = tokio::time::timeout(Duration::from_secs(60), login)
+                .await
+                .expect("answered")
+                .expect("login task");
+            assert_eq!(head, "HTTP/1.1 401", "http={enable_http}");
+        }
+        ticker.abort();
+        let worst = *worst.lock();
+        assert!(
+            worst < limit,
+            "http={enable_http}: a 5 ms timer waited {worst:?}, one hash takes {one_hash:?}"
+        );
+    }
+}
+
+/// STREAMCONN-10: without auth, a rebound name must not read `/sessions`.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn sessions_refuses_a_foreign_host_only_without_auth() {
+    let request = |port: u16, host: &str, extra: &str| {
+        format!("GET /sessions HTTP/1.1\r\nHost: {host}:{port}\r\n{extra}Connection: close\r\n\r\n")
+    };
+    let open_server = start(|_| {});
+    let port = open_server.port;
+    for (host, expected) in [("attacker.example", "403"), ("127.0.0.1", "200")] {
+        let (head, _) = open(&open_server, request(port, host, "")).await;
+        assert_eq!(status(&head), expected, "{host}: {head}");
+    }
+    // A proxy that forwards its public Host keeps working behind auth.
+    let guarded = start(basic);
+    let (head, _) = open(&guarded, request(guarded.port, "term.example", BASIC)).await;
+    assert_eq!(status(&head), "200", "{head}");
+}
+
+/// STREAMCONN-18: an embedder's unusable origin must not panic responses.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_unusable_configured_csp_origin_is_left_out() {
+    let running = start(|c| {
+        c.csp_connect_origins = Some(vec![
+            "https://b\u{fc}cher.example".into(),
+            "https://a.example; script-src *".into(),
+            "https://ok.example".into(),
+        ]);
+    });
+    let (head, _) = open(&running, get("/", running.port, "")).await;
+    assert_eq!(status(&head), "200", "{head}");
+    assert!(head.contains("https://ok.example"), "{head}");
+    assert!(!head.contains("script-src *"), "{head}");
+}
+
+/// STREAMCONN-03: each listener reports its socket's progress to the
+/// session, so one frame that takes longer than the stall bound to read does
+/// not drop the viewer.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_slow_viewer_outlasting_the_bound_survives_on_a_real_socket() {
+    let viewer = |enable_http: bool| async move {
+        let running = start(|c| {
+            c.enable_http = enable_http;
+            c.keepalive_interval = 1; // a 10 s bound
+        });
+        let mut stream = stalled_viewer(&running, "").await;
+        settles_at(&running.server, 1, Duration::from_secs(5)).await;
+        running
+            .server
+            .broadcast(ServerMessage::output(noise(8 * 1024 * 1024)));
+        let started = std::time::Instant::now();
+        let mut chunk = vec![0u8; 40 * 1024];
+        let mut total = 0;
+        while total < 6 * 1024 * 1024 {
+            tokio::time::sleep(Duration::from_millis(100)).await;
+            let n = stream.read(&mut chunk).await.expect("read");
+            assert!(n > 0, "http={enable_http}: dropped after {total} bytes");
+            total += n;
+        }
+        assert!(started.elapsed() > Duration::from_secs(12));
+        assert_eq!(running.server.client_count(), 1, "http={enable_http}");
+    };
+    tokio::join!(viewer(false), viewer(true));
+}
+
+/// STREAMCONN-09: the handshake limit bounds the peer, not the password
+/// check, so a slow hash or a queue for one never fails a valid login.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_password_check_outlasting_the_handshake_limit_still_logs_in() {
+    let hash = bcrypt::hash("pass", 11).expect("hash");
+    let server = StreamingServer::with_config(
+        Arc::new(RwLock::new(Terminal::new(80, 24))),
+        "127.0.0.1:0".to_string(),
+        StreamingConfig {
+            http_basic_auth: Some(HttpBasicAuthConfig::with_hash("user".into(), hash)),
+            ..StreamingConfig::default()
+        },
+    );
+    let (mut peer, ours) = tokio::io::duplex(8192);
+    peer.write_all(upgrade("/ws", 80, BASIC).as_bytes())
+        .await
+        .expect("send");
+    let mut stream = super::verify::Prefixed::new(ours);
+    let addr = "127.0.0.1:9".parse().expect("addr");
+    let handshake = server
+        .ws_handshake(&mut stream, addr, Duration::from_millis(50))
+        .await;
+    assert!(matches!(handshake, Ok(Ok(_))), "the valid login timed out");
+}
+
+/// STREAMCONN-09: a request the API key admits, or a foreign Origin, is
+/// decided without queueing for a hash.
+#[tokio::test]
+async fn a_login_settled_without_the_password_is_not_hashed() {
+    let hash = bcrypt::hash("pass", 4).expect("hash");
+    let config = HttpBasicAuthConfig::with_hash("user".into(), hash);
+    for (settled, expected) in [(true, false), (false, true)] {
+        let (mut peer, ours) = tokio::io::duplex(8192);
+        peer.write_all(upgrade("/ws", 80, BASIC).as_bytes())
+            .await
+            .expect("send");
+        let verdict = super::verify::Prefixed::new(ours)
+            .preverify(Some(&config), false, Duration::from_secs(5), |_| settled)
+            .await;
+        assert_eq!(verdict, Ok(Some(expected)), "settled={settled}");
+    }
+}
+
+/// STREAMCONN-20: past the message cap, both transports say 1009. Only the
+/// frame header is sent: a refusal while the body is still going out would
+/// reset the connection under the close frame.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_oversized_message_closes_with_1009() {
+    for enable_http in [false, true] {
+        let running = start(|c| c.enable_http = enable_http);
+        let mut stream = stalled_viewer(&running, "").await;
+        // Final binary frame, masked, with a 64-bit length of 16 MiB + 1.
+        let mut header = vec![0x82, 0xff];
+        header.extend((16 * 1024 * 1024 + 1u64).to_be_bytes());
+        header.extend([0u8; 4]);
+        stream.write_all(&header).await.expect("send");
+        // The close frame: opcode 8, then the status in its payload.
+        let close = [0x88, 2 + "message too big".len() as u8, 0x03, 0xf1];
+        let mut seen = Vec::new();
+        let mut chunk = [0u8; 4096];
+        tokio::time::timeout(Duration::from_secs(5), async {
+            while !seen.windows(close.len()).any(|w| w == close) {
+                let n = stream.read(&mut chunk).await.expect("read");
+                assert!(n > 0, "http={enable_http}: closed without 1009");
+                seen.extend_from_slice(&chunk[..n]);
+            }
+        })
+        .await
+        .expect("close frame");
     }
 }

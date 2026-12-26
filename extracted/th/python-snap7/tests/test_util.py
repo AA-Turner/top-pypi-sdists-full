@@ -11,7 +11,7 @@ from snap7.type import Area, WordLen
 from snap7.util import BufferTooShortError, getters
 from snap7.util import get_byte, get_s5time, get_time, get_fstring, get_int, get_string, get_wstring
 from snap7.util import set_byte, set_time, set_fstring, set_int, setters
-from snap7.util.db import print_row
+from snap7.util.db import parse_specification, print_row
 
 test_spec = """
 
@@ -394,6 +394,16 @@ class TestS7util(unittest.TestCase):
             set_time(data, 0, value)
             self.assertEqual(get_time(data, 0), value)
 
+    def test_set_time_requires_decimal_point(self) -> None:
+        data = bytearray(b"\xa5" * 4)
+        for value in ("0:0:0:1x500", "0:0:0:1,500", "0:0:0:1:500"):
+            with self.subTest(value=value), self.assertRaises(ValueError):
+                set_time(data, 0, value)
+            self.assertEqual(data, bytearray(b"\xa5" * 4))
+        for value in ("0:0:0:1.5", "0:0:0:1.50", "0:0:0:1.500"):
+            set_time(data, 0, value)
+            self.assertEqual(get_time(data, 0), "0:0:0:1.500")
+
     def test_get_string(self) -> None:
         """
         Text extraction from string from bytearray
@@ -600,6 +610,47 @@ class TestS7util(unittest.TestCase):
             self.assertTrue("testZeroSpaces" in db_export[i].keys())
             self.assertTrue("testOne Space" in db_export[i].keys())
             self.assertTrue("testTWo  Spaces" in db_export[i].keys())
+
+    def test_row_spec_with_comments_after_the_type(self) -> None:
+        test_array = bytearray(_bytearray)
+        test_spec = """
+        4       ID           INT       # number of the valve
+        6       NAME         STRING[4]  # product name / appears on screen
+        12.0    testbool1    BOOL      # feedback running (pump)
+        13      test Real    REAL#measured INT
+        # 17    testDword    DWORD     # not used
+"""
+        row = Row(test_array, test_spec, layout_offset=4)
+        self.assertEqual(list(row.export()), ["ID", "NAME", "testbool1", "test Real"])
+        self.assertEqual(row["NAME"], "test")
+        self.assertEqual(row["testbool1"], True)
+        row["ID"] = 7
+        self.assertEqual(row["ID"], 7)
+        self.assertAlmostEqual(row["test Real"], 827.3, places=1)
+
+    def test_parse_specification_comment_after_every_type(self) -> None:
+        types = """BOOL BYTE WORD DWORD LWORD SINT USINT INT UINT DINT UDINT LINT ULINT REAL LREAL CHAR WCHAR S5TIME
+        TIME LTIME DATE TIME_OF_DAY TOD LTOD DATE_AND_TIME DT LDT DTL STRING[8] FSTRING[8] WSTRING[8]"""
+        for type_ in types.split():
+            with self.subTest(type_=type_):
+                self.assertEqual(parse_specification(f"4.0 name {type_} # a comment"), {"name": ("4.0", type_)})
+
+    def test_parse_specification_keeps_hash_in_names(self) -> None:
+        spec = """
+        0       Pump #1           INT
+        2       Main Pump #2      INT  # the second pump
+        4       Tank#3            REAL
+        8       Valve Time #1     INT
+        10      Start Date #2     DATE  # a comment
+"""
+        expected = {
+            "Pump #1": ("0", "INT"),
+            "Main Pump #2": ("2", "INT"),
+            "Tank#3": ("4", "REAL"),
+            "Valve Time #1": ("8", "INT"),
+            "Start Date #2": ("10", "DATE"),
+        }
+        self.assertEqual(parse_specification(spec), expected)
 
     def test_db_export(self) -> None:
         test_array = bytearray(_bytearray * 10)
@@ -858,6 +909,18 @@ class TestNewSetters(unittest.TestCase):
         data = bytearray(4)
         with self.assertRaises(ValueError):
             set_tod(data, 0, datetime.timedelta(days=1))
+
+    def test_set_ltod_ldt_below_range(self) -> None:
+        from snap7.util import set_ldt, set_ltod
+
+        data = bytearray(8)
+        with self.assertRaises(ValueError):
+            set_ltod(data, 0, datetime.timedelta(microseconds=-1))
+        with self.assertRaises(ValueError):
+            set_ldt(data, 0, datetime.datetime(1969, 12, 31, 23, 59, 59, 999999))
+        self.assertEqual(data, bytearray(8))
+        set_ldt(data, 0, datetime.datetime(1970, 1, 1))
+        self.assertEqual(data, bytearray(8))
 
     def test_set_dtl(self) -> None:
         from snap7.util import set_dtl
@@ -1119,6 +1182,13 @@ class TestMemoryviewCompat(unittest.TestCase):
         mv = memoryview(buf)
         set_time(mv, 0, "1:2:3:4.567")
         self.assertNotEqual(buf, bytearray(4))
+
+    def test_getters_read_only_memoryview(self) -> None:
+        mv = memoryview(b"\xfe\x0c")
+        self.assertEqual(get_byte(mv, 0), 0xFE)
+        self.assertEqual(getters.get_word(mv, 0), 0xFE0C)
+        self.assertEqual(get_int(mv, 0), -500)
+        self.assertEqual(getters.get_uint(mv, 0), 0xFE0C)
 
 
 _db_test_spec = """
@@ -1607,6 +1677,10 @@ class TestRowSetValueTypes:
     def test_set_lreal(self) -> None:
         self.row.set_value(57, "LREAL", 2.718281828)
         assert abs(self.row.get_value(57, "LREAL") - 2.718281828) < 0.0001  # type: ignore[operator]
+
+    def test_set_lreal_int(self) -> None:
+        self.row.set_value(57, "LREAL", 5)
+        assert self.row.get_value(57, "LREAL") == 5.0
 
     def test_set_char(self) -> None:
         self.row.set_value(65, "CHAR", "Z")

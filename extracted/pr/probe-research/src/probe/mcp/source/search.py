@@ -76,7 +76,7 @@ class SearchReadsMixin:
                     # Second 404: the deploy window is ruled out, so the 404 is
                     # about the REQUEST. A scope in hand means that scope is
                     # absent; no scope means the route is. An `owner` is a scope
-                    # too: no teammate matched it (the 404 names browse(mode="people")).
+                    # too: no teammate matched it (the 404 says so).
                     if workspace_id is not None or project_id is not None or owner:
                         raise
                     raise self._capability_unavailable() from None

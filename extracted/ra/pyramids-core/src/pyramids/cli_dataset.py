@@ -1,6 +1,6 @@
 """Raster (`Dataset`) and COG CLI command group.
 
-Holds the single-shot raster commands (`info`, `bounds`, `clip`, `warp`, `merge`,
+Holds the single-shot raster commands (`info`, `bounds`, `clip`, `reproject`, `merge`,
 `overview`, `sample`, `convert`, `subdataset`, `georeference`, `orthorectify`,
 `edit-info`, `calc`, `shapes`, `rasterize`, `render`) and the Cloud Optimized GeoTIFF group
 (`cog create|validate|info`). Extracted from `pyramids.cli` so each command group
@@ -21,7 +21,12 @@ from osgeo import osr
 from pandas import DataFrame
 
 from pyramids._cli_groups import add_group
-from pyramids._cli_shared import force_agg_backend, info_print, map_lookup_errors
+from pyramids._cli_shared import (
+    force_agg_backend,
+    info_print,
+    map_lookup_errors,
+    warn_renamed_command,
+)
 from pyramids._cli_shared import json_safe as _json_safe
 from pyramids._cli_shared import refuse_existing as _refuse_existing
 from pyramids.base._errors import AlignmentError
@@ -325,6 +330,29 @@ def _cmd_bounds(args: argparse.Namespace) -> int:
 
 
 def _cmd_clip(args: argparse.Namespace) -> int:
+    """Handle `pyramids raster clip` — clamp a raster's values to `[lower, upper]`.
+
+    The clamp excludes the no-data cells and re-marks them afterwards, so a declared gap
+    is not lifted to the lower bound. `raster calc "np.clip(A, lo, hi)"` does not do that
+    (#1854).
+
+    Args:
+        args: Parsed arguments with `input`, `output`, `lower`, `upper`, `overwrite`.
+
+    Returns:
+        int: `0` on success.
+    """
+    _refuse_existing(args.output, args.overwrite)
+    ds = Dataset.read_file(args.input)
+    result = ds.analysis.clip(
+        min=args.lower, max=args.upper, bound_names=("--lower", "--upper")
+    )
+    result.io.to_file(args.output)
+    info_print(args, f"wrote {args.output}")
+    return 0
+
+
+def _cmd_crop(args: argparse.Namespace) -> int:
     """Handle `pyramids raster crop` — crop a raster by bbox or vector mask.
 
     Args:
@@ -344,8 +372,8 @@ def _cmd_clip(args: argparse.Namespace) -> int:
             mask_extent = mask.to_crs(ds.epsg).total_bounds
         if _bbox_disjoint(mask_extent, ds.total_bounds):
             raise ValueError(
-                f"clip --vector mask extent {tuple(mask_extent)} does not "
-                f"intersect the raster extent {tuple(ds.total_bounds)}; nothing to clip."
+                f"crop --vector mask extent {tuple(mask_extent)} does not "
+                f"intersect the raster extent {tuple(ds.total_bounds)}; nothing to crop."
             )
         _refuse_existing(args.output, args.overwrite)
         clipped = ds.spatial.crop(mask)
@@ -358,8 +386,8 @@ def _cmd_clip(args: argparse.Namespace) -> int:
         clip_bbox = tuple(args.bbox)
         if _bbox_disjoint(clip_bbox, ds.total_bounds):
             raise ValueError(
-                f"clip --bbox {clip_bbox} does not intersect the raster extent "
-                f"{tuple(ds.total_bounds)}; nothing to clip."
+                f"crop --bbox {clip_bbox} does not intersect the raster extent "
+                f"{tuple(ds.total_bounds)}; nothing to crop."
             )
         _refuse_existing(args.output, args.overwrite)
         # Use crop's native bbox path (epsg defaults to the dataset CRS) rather
@@ -370,8 +398,8 @@ def _cmd_clip(args: argparse.Namespace) -> int:
     return 0
 
 
-def _cmd_warp(args: argparse.Namespace) -> int:
-    """Handle `pyramids raster warp` — reproject a raster.
+def _cmd_reproject(args: argparse.Namespace) -> int:
+    """Handle `pyramids raster reproject` — reproject a raster to a target CRS.
 
     Args:
         args: Parsed arguments with `input`, `output`, `crs`, `resampling`.
@@ -381,10 +409,40 @@ def _cmd_warp(args: argparse.Namespace) -> int:
     """
     _refuse_existing(args.output, args.overwrite)
     ds = Dataset.read_file(args.input)
-    warped = ds.spatial.to_crs(args.crs, method=args.resampling)
-    warped.io.to_file(args.output)
+    reprojected = ds.spatial.to_crs(args.crs, method=args.resampling)
+    reprojected.io.to_file(args.output)
     info_print(args, f"wrote {args.output}")
     return 0
+
+
+def _cmd_warp(args: argparse.Namespace) -> int:
+    """Handle `pyramids raster warp` — deprecated alias of `reproject`.
+
+    Args:
+        args: The same args `reproject` takes.
+
+    Returns:
+        int: Whatever `reproject` returns.
+    """
+    warn_renamed_command("pyramids raster", "warp", "reproject", "#1883")
+    return _cmd_reproject(args)
+
+
+def _add_raster_reproject_args(parser: argparse.ArgumentParser) -> None:
+    """Add the shared `reproject` / `warp` arguments to a raster parser.
+
+    Args:
+        parser: The `reproject` (canonical) or `warp` (deprecated alias) sub-parser.
+    """
+    parser.add_argument("input", help=_HELP_SRC_RASTER)
+    parser.add_argument("output", help=_HELP_DST_RASTER)
+    parser.add_argument(
+        "--crs", required=True, help="target CRS (EPSG code, WKT, PROJ4)"
+    )
+    parser.add_argument(
+        "--resampling", default=DEFAULT_RESAMPLING, help=_HELP_RESAMPLING
+    )
+    parser.add_argument("--overwrite", action="store_true", help=_HELP_OVERWRITE)
 
 
 def _cmd_georeference(args: argparse.Namespace) -> int:
@@ -513,14 +571,14 @@ def _cmd_calc(args: argparse.Namespace) -> int:
         # layer written by a naive writer — is on the template's grid whenever
         # its geotransform and size match, and `calc` accepted it before this
         # check existed. Comparing CRSes would reject it and send the user to
-        # `pyramids raster warp`, which cannot warp a raster that has no source CRS.
+        # `pyramids raster reproject`, which cannot reproject a raster that has no source CRS.
         # `compare_crs=False` is the same predicate with that one clause off, so
         # the two questions cannot drift apart.
         if not template.spatial.same_grid(ds, compare_crs=bool(ds.crs)):
             raise AlignmentError(
                 f"{path!r} does not share the grid/CRS of {inputs[0]!r}, so the "
                 "expression cannot be evaluated cell by cell; align the inputs "
-                "first (`pyramids raster warp`) and re-run"
+                "first (`pyramids raster reproject`) and re-run"
             )
         if not ds.crs:
             # Only now, once the grid matched, is it honest to say we are assuming
@@ -980,7 +1038,7 @@ def add_dataset_commands(sub: argparse._SubParsersAction) -> None:
     raster_sub = add_group(
         sub,
         "raster",
-        "single-raster (Dataset) operations: inspect, warp/clip/merge, bands, overviews, cog, io",
+        "single-raster (Dataset) operations: inspect, reproject/clip/merge, bands, overviews, cog, io",
     )
     sub = raster_sub
     # Power-user primitives (internal tile/overview reads, low-level band/mask/geotransform
@@ -1008,27 +1066,37 @@ def add_dataset_commands(sub: argparse._SubParsersAction) -> None:
     bounds.add_argument("--json", action="store_true", help=_HELP_JSON)
     bounds.set_defaults(func=_cmd_bounds)
 
-    clip = sub.add_parser("crop", help="crop a raster by bbox or vector mask")
-    clip.add_argument("input", help=_HELP_SRC_RASTER)
-    clip.add_argument("output", help=_HELP_DST_RASTER)
-    clip_how = clip.add_mutually_exclusive_group(required=True)
-    clip_how.add_argument(
+    crop = sub.add_parser("crop", help="crop a raster by bbox or vector mask")
+    crop.add_argument("input", help=_HELP_SRC_RASTER)
+    crop.add_argument("output", help=_HELP_DST_RASTER)
+    crop_how = crop.add_mutually_exclusive_group(required=True)
+    crop_how.add_argument(
         "--bbox",
         nargs=4,
         type=float,
         metavar=("MINX", "MINY", "MAXX", "MAXY"),
-        help="clip extent in the raster CRS",
+        help="crop extent in the raster CRS",
     )
-    clip_how.add_argument("--vector", help="vector file whose polygons clip the raster")
+    crop_how.add_argument("--vector", help="vector file whose polygons crop the raster")
+    crop.add_argument("--overwrite", action="store_true", help=_HELP_OVERWRITE)
+    crop.set_defaults(func=_cmd_crop)
+
+    # `clip` clamps and `crop` subsets, the rule the Python API and the mesh CLI follow
+    # (#1854). The clamp goes through `analysis.clip` so a declared gap survives.
+    clip = sub.add_parser("clip", help="clamp a raster's values to [lower, upper]")
+    clip.add_argument("input", help=_HELP_SRC_RASTER)
+    clip.add_argument("output", help=_HELP_DST_RASTER)
+    clip.add_argument("--lower", type=float, default=None, help="minimum allowed value")
+    clip.add_argument("--upper", type=float, default=None, help="maximum allowed value")
     clip.add_argument("--overwrite", action="store_true", help=_HELP_OVERWRITE)
     clip.set_defaults(func=_cmd_clip)
 
-    warp = sub.add_parser("warp", help="reproject a raster")
-    warp.add_argument("input", help=_HELP_SRC_RASTER)
-    warp.add_argument("output", help=_HELP_DST_RASTER)
-    warp.add_argument("--crs", required=True, help="target CRS (EPSG code, WKT, PROJ4)")
-    warp.add_argument("--resampling", default=DEFAULT_RESAMPLING, help=_HELP_RESAMPLING)
-    warp.add_argument("--overwrite", action="store_true", help=_HELP_OVERWRITE)
+    reproject = sub.add_parser("reproject", help="reproject a raster to a target CRS")
+    _add_raster_reproject_args(reproject)
+    reproject.set_defaults(func=_cmd_reproject)
+
+    warp = sub.add_parser("warp", help="deprecated alias of `reproject`")
+    _add_raster_reproject_args(warp)
     warp.set_defaults(func=_cmd_warp)
 
     merge = sub.add_parser("merge", help="mosaic rasters into one file")

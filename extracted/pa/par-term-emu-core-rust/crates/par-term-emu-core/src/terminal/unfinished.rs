@@ -156,7 +156,60 @@ impl Unfinished {
     }
 }
 
+/// Whether `bytes` is what [`Terminal::unfinished_sequence`] can report, so
+/// that feeding it to a parser runs nothing.
+fn is_open_sequence(bytes: &[u8]) -> bool {
+    // The fixed shapes: a filter state, or a Kitty command past its cap.
+    if matches!(bytes, b"" | b"\x1b" | b"\x1b_" | b"\x1b_X" | b"\x1b_X\x1b") {
+        return true;
+    }
+    if bytes.starts_with(b"\x1b_G") {
+        let mut filter = ApcFilterState::Outside;
+        let (mut payload, mut passthrough, mut complete) = (Vec::new(), Vec::new(), false);
+        super::apc_filter::feed(
+            &mut filter,
+            &mut payload,
+            bytes,
+            &mut passthrough,
+            |_, _| complete = true,
+        );
+        return !complete
+            && passthrough.is_empty()
+            && matches!(
+                filter,
+                ApcFilterState::InKittyApc | ApcFilterState::InKittyApcSawEsc
+            );
+    }
+    let mut follower = Unfinished::default();
+    follower.follow_escaped(bytes);
+    follower.bytes == bytes
+}
+
 impl Terminal {
+    /// Drop the input this terminal has in progress and take up `input`, a
+    /// snapshot's [`Self::unfinished_sequence`] and
+    /// [`Self::unfinished_character`]. The bytes come from a file, so
+    /// anything but one open sequence is ignored.
+    pub(super) fn resume_unfinished_input(&mut self, input: &[u8]) {
+        self.parser = vte::Parser::new();
+        self.parse_buffers = Default::default();
+        self.apc = Default::default();
+        self.dcs_state = Default::default();
+        self.sync_state = Default::default();
+        self.security_state.osc_seen_esc = false;
+        self.security_state.osc_in_osc = false;
+        self.security_state.osc_in_flight = Default::default();
+        self.security_state.osc_discard_dispatch = false;
+
+        if input.len() > MAX_UNFINISHED_SEQUENCE_BYTES + 8 {
+            return;
+        }
+        let cut = super::incomplete_utf8_len(input);
+        if is_open_sequence(&input[..input.len() - cut]) {
+            self.filter_apc_and_advance(input);
+        }
+    }
+
     /// The bytes of the escape sequence received in part, empty between
     /// sequences. Writing them after a replay of
     /// [`export_screen_restore_sequence`](Self::export_screen_restore_sequence)
@@ -201,6 +254,40 @@ impl Terminal {
     /// [`unfinished_sequence`](Self::unfinished_sequence) in the stream.
     pub fn synchronized_update_buffer(&self) -> &[u8] {
         &self.sync_state.update_buffer
+    }
+
+    /// When the synchronized update now holding output back started to,
+    /// `None` when nothing is held.
+    #[cfg(feature = "pty_session")]
+    pub(crate) fn held_update_since(&self) -> Option<std::time::Instant> {
+        let state = &self.sync_state;
+        if !state.synchronized_updates || state.update_buffer.is_empty() {
+            return None;
+        }
+        state.buffering_since
+    }
+
+    /// Show the held output and end the update, as the age cap does on the
+    /// next output. The caller delivers the batch.
+    #[cfg(feature = "pty_session")]
+    pub(crate) fn release_update_deferred(&mut self) -> super::ObserverDispatchBatch {
+        self.sync_state.synchronized_updates = false;
+        self.flush_synchronized_updates_deferred()
+    }
+
+    /// What a copy of this terminal, fed the same bytes, needs to follow a
+    /// release it cannot see: the end marker, then the sequence the marker
+    /// interrupts. A character cut in two is not repeated: the marker would
+    /// already have broken it, so the caller sends this only between
+    /// characters, or at the end of output, where the rest never comes.
+    #[cfg(feature = "pty_session")]
+    pub(crate) fn update_release_bytes(&self) -> Vec<u8> {
+        let mut bytes = b"\x1b[?2026l".to_vec();
+        if self.sync_state.synchronized_updates {
+            bytes.extend_from_slice(b"\x1b[?2026h");
+        }
+        bytes.extend_from_slice(&self.unfinished_sequence());
+        bytes
     }
 }
 

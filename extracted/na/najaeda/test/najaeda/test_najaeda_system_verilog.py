@@ -28,6 +28,205 @@ class NajaEDASystemVerilogTest(unittest.TestCase):
     def tearDown(self):
         netlist.reset()
 
+    @unittest.skipUnless(shutil.which("iverilog") and shutil.which("vvp"),
+                         "Icarus Verilog is required for RTL comparison")
+    def test_always_comb_runtime_loop_bound(self):
+        rtl = """
+module top(input logic [1:0] count, offset, input logic [13:0] data,
+           output logic [7:0] selected, output logic [3:0] flags,
+           output logic [2:0] total, rebound);
+  always_comb begin
+    selected = 8'h35;
+    for (int unsigned i = 0; i <= count; i++)
+      selected[i * 2 +: 2] = data[(offset + i) * 2 +: 2];
+  end
+  always_comb begin
+    flags = 4'b1010;
+    for (int j = 1; count >= j; ++j)
+      flags[j] = 1'b1;
+  end
+  always_comb begin
+    logic [1:0] limit;
+    total = '0;
+    limit = count;
+    for (int k = 0; k < limit; ++k) begin
+      total = total + 1;
+      limit = limit - 1;
+    end
+    rebound = '0;
+    limit = 1;
+    for (int k = 0; k <= limit; ++k) begin
+      rebound = rebound + 1;
+      limit = count;
+    end
+  end
+endmodule
+"""
+        bench = """
+module tb;
+  logic [1:0] count, offset;
+  logic [13:0] data;
+  wire [17:0] actual, expected;
+  top dut(count, offset, data, actual[17:10], actual[9:6], actual[5:3], actual[2:0]);
+  reference_rtl ref_dut(count, offset, data,
+                       expected[17:10], expected[9:6], expected[5:3], expected[2:0]);
+  initial begin
+    for (int i = 0; i < 16; ++i) begin
+      {count, offset} = i[3:0];
+      for (int bit_index = 0; bit_index < 14; ++bit_index) begin
+        data = 14'b1 << bit_index;
+        #1;
+        if (actual !== expected)
+          $fatal(1, "count=%0d offset=%0d data=%h actual=%h expected=%h",
+                 count, offset, data, actual, expected);
+      end
+    end
+    $finish;
+  end
+endmodule
+"""
+        with tempfile.TemporaryDirectory() as directory:
+            directory = Path(directory)
+            source = directory / "source.sv"
+            source.write_text(rtl)
+            design = netlist.load_system_verilog(str(source), diagnostics_report_path=None)
+            dump = directory / "design.v"
+            design.dump_gate_level_verilog(str(dump))
+            tb = directory / "tb.sv"
+            tb.write_text(rtl.replace("module top(", "module reference_rtl(") + bench)
+            simulator = directory / "simulation"
+            sources = [str(dump), str(tb)]
+            primitives = directory / "naja_primitives.v"
+            if primitives.exists():
+                sources.append(str(primitives))
+            subprocess.run(["iverilog", "-g2012", "-s", "tb", "-o", str(simulator), *sources],
+                           check=True)
+            result = subprocess.run(["vvp", str(simulator)], text=True, capture_output=True)
+            self.assertEqual(0, result.returncode, result.stdout + result.stderr)
+
+    def test_always_comb_rejects_unsupported_runtime_loop_bound(self):
+        cases = (
+            ("logic [31:0]", "int", "value = ~value;",
+             "unsupported non-constant for-loop bound expression"),
+            ("logic [1:0]", "logic [1:0]", "value = ~value;",
+             "unsupported non-constant for-loop bound expression"),
+            ("logic [1:0]", "int", "if (value) break;",
+             "unsupported break or continue in a runtime-bounded for-loop"),
+            ("logic [1:0]", "int", "++i;",
+             "unsupported write to the control variable of a runtime-bounded for-loop"),
+        )
+        for bound_type, index_type, body, diagnostic in cases:
+            with self.subTest(bound=bound_type, index=index_type, body=body):
+                with tempfile.TemporaryDirectory() as directory:
+                    source = Path(directory) / "source.sv"
+                    source.write_text(f"""
+module top(input {bound_type} count, output logic value);
+  always_comb begin
+    value = 0;
+    for ({index_type} i = 0; i <= count; ++i) begin
+      {body}
+    end
+  end
+endmodule
+""")
+                    with self.assertRaisesRegex(RuntimeError, diagnostic):
+                        netlist.load_system_verilog(str(source), diagnostics_report_path=None)
+                netlist.reset()
+
+    def test_inlined_branch_local_replay(self):
+        for branch in (
+            "if (select) result = data; else begin WORK end",
+            "case (select) 1'b1: result = data; default: begin WORK end endcase",
+        ):
+            for declaration, work in (
+                ("", "for (int i = 0; i < 3; i++) result[i] = data[2-i];"),
+                ("", "int temp = int'(data); result = {temp[0], temp[1], temp[2]};"),
+                ("int temp;", "temp = int'(data); result = {temp[0], temp[1], temp[2]};"),
+            ):
+                with (self.subTest(branch=branch, declaration=declaration, work=work),
+                      tempfile.TemporaryDirectory() as directory):
+                    path = Path(directory) / "source.sv"
+                    path.write_text(f"""
+module top(input logic sel, input logic [2:0] a, output logic [2:0] y);
+  function automatic logic [2:0] choose(logic select, logic [2:0] data);
+    logic [2:0] result;
+    {declaration}
+    {branch.replace("WORK", work)}
+    return result;
+  endfunction
+  assign y = choose(sel, a);
+endmodule
+""")
+                    report = Path(directory) / "diagnostics.log"
+                    config = netlist.SystemVerilogConfig(
+                        keep_assigns=False, diagnostics_report_path=report)
+                    netlist.reset()
+                    netlist.load_system_verilog(str(path), config)
+                    self.assertFalse("undriven_inlined_local" in report.read_text(),
+                                     "branch-local storage has an undriven reader")
+                    design = naja.NLUniverse.get().getTopDesign()
+                    muxes = [inst for inst in design.getInstances()
+                             if inst.getModel().getName().startswith("naja_mux2")]
+                    self.assertEqual(["naja_mux2__w1"] * 2,
+                                     [mux.getModel().getName() for mux in muxes])
+                    def mux_net(mux, name):
+                        bit = mux.getModel().getBusTerm(name).getBusTermBit(0)
+                        return mux.getInstTerm(bit).getNet()
+
+                    data = design.getBusTerm("a")
+                    output = design.getBusTerm("y")
+                    for bit in (0, 2):
+                        mux, = [mux for mux in muxes
+                                if mux_net(mux, "Y") == output.getBusTermBit(bit).getNet()]
+                        self.assertEqual(data.getBusTermBit(2 - bit).getNet(), mux_net(mux, "A"))
+                        self.assertEqual(data.getBusTermBit(bit).getNet(), mux_net(mux, "B"))
+                    self.assertEqual(data.getBusTermBit(1).getNet(), output.getBusTermBit(1).getNet())
+
+    def test_inlined_constant_index_writes(self):
+        rtl = """module top(input logic [3:0] data, input logic discard,
+                             output logic [-3:0] scattered, output logic [3:0] clipped);
+          typedef logic signed [39:0] index_t;
+          function automatic logic [-3:0] route(
+              logic [3:0] value, logic [4:0][39:0] positions, logic unused);
+            logic [-3:0] result;
+            for (int j = 0; j < 4; j++)
+              result[index_t'(positions[j])] = value[j];
+            result[index_t'(positions[4])] = unused;
+            return result;
+          endfunction
+          function automatic logic [3:0] write_slice(
+              logic [3:0] value, logic [1:0][39:0] positions);
+            logic [3:0] result = value;
+            result[index_t'(positions[0]) -: 2] = {value[3], value[2]};
+            return result;
+          endfunction
+          assign scattered = route(
+              data, {40'h1000000000, -40'sd1, 40'sd0, -40'sd3, -40'sd2}, discard);
+          assign clipped = write_slice(data, {40'd5, 40'd0});
+        endmodule
+"""
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "source.sv"
+            path.write_text(rtl)
+            report = Path(directory) / "diagnostics.log"
+            config = netlist.SystemVerilogConfig(
+                keep_assigns=False, diagnostics_report_path=report)
+            netlist.load_system_verilog(str(path), config)
+            self.assertNotIn("Undriven net", report.read_text())
+
+        design = naja.NLUniverse.get().getTopDesign()
+        self.assertEqual([], list(design.getInstances()))
+        data = design.getBusTerm("data")
+        for port, output_bits, input_bits in (
+            ("scattered", (-2, -3, 0, -1), (0, 1, 2, 3)),
+            ("clipped", (0, 1, 2, 3), (3, 1, 2, 3)),
+        ):
+            output = design.getBusTerm(port)
+            for output_bit, input_bit in zip(output_bits, input_bits):
+                with self.subTest(port=port, bit=output_bit):
+                    self.assertEqual(data.getBusTermBit(input_bit).getNet(),
+                                     output.getBusTermBit(output_bit).getNet())
+
     def run_verilator(self, directory):
         for command in (["verilator", "--binary", "--timing", "-Wno-fatal",
                          "--top-module", "bench", "source.v", "naja_primitives.v", "bench.sv"],
@@ -35,6 +234,110 @@ class NajaEDASystemVerilogTest(unittest.TestCase):
             result = subprocess.run(command, cwd=directory, text=True,
                                     stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
             self.assertEqual(0, result.returncode, result.stdout)
+
+    def test_enum_case_with_empty_default(self):
+        for last_arm, default_body, qualifier, latches in (
+            ("D: next_state = A;", ";", "unique ", 0),
+            ("D: next_state = A;", "begin end", "", 0),
+            ("", ";", "unique ", 2),
+            ("D: ;", ";", "unique ", 2),
+        ):
+            with self.subTest(last_arm=last_arm, default_body=default_body,
+                              qualifier=qualifier), tempfile.TemporaryDirectory() as directory:
+                netlist.reset()
+                path = Path(directory) / "dut.sv"
+                path.write_text(f"""module dut(input logic clk, reset_n, advance,
+                                               output logic [1:0] y);
+                  typedef enum logic [1:0] {{A, B, C, D}} state_t;
+                  state_t state, next_state;
+                  always_comb
+                    {qualifier}case (state)
+                      A: next_state = advance ? B : A;
+                      B: next_state = C;
+                      C: next_state = D;
+                      {last_arm}
+                      default: {default_body}
+                    endcase
+                  always_ff @(posedge clk or negedge reset_n)
+                    if (!reset_n) state <= A;
+                    else state <= next_state;
+                  assign y = state;
+                endmodule""")
+                netlist.load_system_verilog(str(path), diagnostics_report_path=None)
+                models = [instance.getModel().getName()
+                          for instance in naja.NLUniverse.get().getTopDesign().getInstances()]
+                self.assertEqual(latches, models.count("naja_dlatch"), models)
+                self.assertEqual(1, models.count("naja_dffrn__w2"), models)
+
+    def test_enum_offset_in_unrolled_struct_array_write(self):
+        rtl = """
+        module source(input logic a, output logic y);
+          assign y = a;
+        endmodule
+        module dut(input logic a, input logic [2:0] b, output logic [3:0] y);
+          typedef enum logic [2:0] {START = 1} offset_t;
+          typedef struct packed {logic value; logic flag;} item_t;
+          item_t items[4];
+          source u(a, items[0].value);
+          always_comb begin
+            for (int unsigned i = 0; i < 3; i++)
+              items[INDEX].value = b[i];
+          end
+          assign y = {items[3].value, items[2].value, items[1].value, items[0].value};
+        endmodule
+        """
+        for index in ("1 + i", "START + i", "i + START"):
+            with self.subTest(index=index), tempfile.TemporaryDirectory() as directory:
+                netlist.reset()
+                path = Path(directory) / "dut.sv"
+                path.write_text(rtl.replace("INDEX", index))
+                netlist.load_system_verilog(str(path), diagnostics_report_path=None)
+                design = naja.NLUniverse.get().getTopDesign()
+                models = [inst.getModel().getName() for inst in design.getInstances()]
+                self.assertFalse(any(name.startswith(("naja_add", "naja_dlatch", "naja_mux2"))
+                                     for name in models), models)
+                items = design.getBusNet("items")
+                for bit_index in range(1, 8, 2):
+                    drivers = [term for term in items.getBit(bit_index).getComponents()
+                               if isinstance(term, naja.SNLInstTerm) and
+                               term.getDirection() == naja.SNLTerm.Direction.Output]
+                    self.assertEqual(1, len(drivers), bit_index)
+                    if bit_index == 7:
+                        self.assertEqual("u", drivers[0].getInstance().getName())
+
+    def test_dynamic_struct_array_write_with_external_driver(self):
+        rtl = """
+        module source(input logic a, output logic y);
+          assign y = a;
+        endmodule
+        module dut(input logic a, sel, output logic [1:0] y);
+          typedef struct packed {logic data; logic flag;} pair_t;
+          pair_t items[2];
+          always_comb items[sel].data = a;
+          DRIVER
+          assign y = {items[1].data, items[0].data};
+        endmodule
+        """
+        cases = (
+            ("source u(a, items[0].flag);", False),
+            ("source u(a, items[0].data);", True),
+            ("always_comb items[0].data = sel;", True),
+        )
+        for driver, conflicting in cases:
+            with self.subTest(driver=driver), tempfile.TemporaryDirectory() as directory:
+                netlist.reset()
+                path = Path(directory) / "dut.sv"
+                path.write_text(rtl.replace("DRIVER", driver))
+                if conflicting:
+                    with self.assertRaisesRegex(naja.SystemVerilogUnsupportedError,
+                                                "Multiple drivers on latch output"):
+                        netlist.load_system_verilog(str(path), diagnostics_report_path=None)
+                else:
+                    netlist.load_system_verilog(str(path), diagnostics_report_path=None)
+                    design = naja.NLUniverse.get().getTopDesign()
+                    latches = [inst for inst in design.getInstances()
+                               if inst.getModel().getName() == "naja_dlatch"]
+                    self.assertEqual(2, len(latches))
 
     def test_word_compare_widths(self):
         for expression, cell in (
@@ -296,10 +599,52 @@ class NajaEDASystemVerilogTest(unittest.TestCase):
             """)
             self.run_verilator(directory)
 
+    def test_function_runtime_loop_bounds(self):
+        rtl = """
+          module dut(input logic [3:0] x, output logic [2:0] first, last);
+            function automatic logic [2:0] first_set(input logic [3:0] v);
+              for (int i = 0; i < v; ++i) if (v[i]) return 3'(i);
+              return 0;
+            endfunction
+            function automatic logic [2:0] last_index(input logic [3:0] v);
+              int n;
+              n = 0;
+              for (int i = 0; i < v; ++i) n = i;
+              return 3'(n);
+            endfunction
+            assign first = first_set(x);
+            assign last = last_index(x);
+          endmodule
+        """
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "source.sv"
+            path.write_text(rtl)
+            top = netlist.load_system_verilog(str(path))
+            top.dump_gate_level_verilog(str(path.with_suffix(".v")))
+            if not shutil.which("verilator"):
+                self.skipTest("Verilator is required for RTL comparison")
+            (path.parent / "bench.sv").write_text(rtl.replace("module dut", "module reference_dut") + """
+              module bench;
+                logic [3:0] x;
+                wire [2:0] first, last, expected_first, expected_last;
+                dut lowered(x, first, last);
+                reference_dut original(x, expected_first, expected_last);
+                initial begin
+                  for (int i = 0; i < 16; ++i) begin
+                    x = 4'(i);
+                    #1;
+                    if ({first,last} !== {expected_first,expected_last})
+                      $fatal(1, "x=%h got %h expected %h", x,
+                             {first,last}, {expected_first,expected_last});
+                  end
+                  $finish;
+                end
+              endmodule
+            """)
+            self.run_verilator(directory)
+
     def test_function_loop_diagnostics(self):
         for statement, reason in (
-            ("for (int i = 0; i < v; ++i) if (v[i]) return i;", "non-constant"),
-            ("for (int i = 0; i < v; ++i) n = i;", "non-constant"),
             ("for (int i = 0; i < v && v[0]; ++i) n = i;", "non-constant"),
             ("while (v[n]) n++;", "while loop is not supported"),
             ("do n++; while (v[n]);", "do-while loop is not supported"),
@@ -663,6 +1008,15 @@ class NajaEDASystemVerilogTest(unittest.TestCase):
                 term_declaration = top.get_term("a").get_source_declaration()
                 model_declaration = instance.get_model_source_declaration()
                 gate_origins = {gate.getName(): gate.getSourceOrigins() for gate in gates}
+                # Every gate of the continuous assignment carries its statement.
+                gate_statements = {gate.getName(): gate.getSourceStatement() for gate in gates}
+                for statement in gate_statements.values():
+                    self.assertIsNotNone(statement)
+                    kind, (location, provider, language, representation) = statement
+                    self.assertEqual("continuous_assignment", kind)
+                    self.assertEqual(2, location[1])
+                    self.assertEqual(("slang", "systemverilog", "rtl"), (provider, language, representation))
+                self.assertEqual(1, len(set(gate_statements.values())))
                 snapshot = os.path.join(directory, "source.snl")
                 netlist.dump_naja_if(snapshot)
                 netlist.reset()
@@ -680,6 +1034,7 @@ class NajaEDASystemVerilogTest(unittest.TestCase):
                 for gate in model.getInstances():
                     self.assertIsNone(gate.getSourceDeclaration())
                     self.assertEqual(gate_origins[gate.getName()], gate.getSourceOrigins())
+                    self.assertEqual(gate_statements[gate.getName()], gate.getSourceStatement())
 
                 # Verilog exports legacy attributes, not the new source roles.
                 # Reloading records declarations in the exported structural input.

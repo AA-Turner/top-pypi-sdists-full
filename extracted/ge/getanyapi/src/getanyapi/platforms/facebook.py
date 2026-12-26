@@ -750,7 +750,7 @@ class FacebookAdDetailsData(BaseModel):
     display_format: str | None = Field(
         default=None,
         alias="displayFormat",
-        description="Ad creative format. Populated whenever the provider has data for the entity. Present whenever the upstream returns this record.",
+        description="Ad creative format. Empty, as are title, ctaText and linkUrl, when Meta does not show the ad's creative to the public because viewers must log in or because Meta removed the ad's content. Populated whenever the provider has data for the entity. Present whenever the upstream returns this record.",
     )
     end_date: int | None = Field(
         default=None, alias="endDate", description="Run end, epoch seconds."
@@ -928,7 +928,7 @@ class FacebookAdDetailsFullData(BaseModel):
     display_format: str | None = Field(
         default=None,
         alias="displayFormat",
-        description='Ad creative format (e.g. "DPA", "VIDEO", "IMAGE"). Populated whenever the provider has data for the entity. Present whenever the upstream returns this record.',
+        description='Ad creative format (e.g. "DPA", "VIDEO", "IMAGE"). Empty, with no title, link, images or videos, when Meta does not show the ad\'s creative to the public because viewers must log in or because Meta removed the ad\'s content. Populated whenever the provider has data for the entity. Present whenever the upstream returns this record.',
     )
     ended_utc: float | None = Field(
         default=None,
@@ -1074,7 +1074,10 @@ class FacebookAdTranscriptData(BaseModel):
         description="Populated whenever the provider has data for the entity.",
     )
     transcript: str = Field(description="Transcribed ad audio text.")
-    transcript_available: bool = Field(alias="transcriptAvailable")
+    transcript_available: bool = Field(
+        alias="transcriptAvailable",
+        description="True when transcript holds the ad's speech. False, with transcript empty, when the ad exists but has no speech to read: for example it has no video, or Meta does not show its video to the public because viewers must log in or because Meta removed the ad's content.",
+    )
     url: str = Field(
         description="Populated whenever the provider has data for the entity."
     )
@@ -2003,7 +2006,7 @@ class FacebookMarketplaceItemData(BaseModel):
     )
     creation_time: str = Field(
         alias="creationTime",
-        description="When the listing was posted, ISO 8601 in UTC. Empty where the listing's own page gives only an age in words, as on homes for rent; listingDateText holds the words. Populated whenever the provider has data for the entity.",
+        description="When the listing was posted, ISO 8601 in UTC. A home for rent shows only an age in words on its page, so when one source has no time the others are asked. Empty when none of them has it; listingDateText holds the words. Populated whenever the provider has data for the entity.",
     )
     currency: str = Field(
         description="Populated whenever the provider has data for the entity."
@@ -2561,14 +2564,16 @@ class FacebookPostTranscriptData(BaseModel):
     duration_seconds: float | None = Field(
         default=None,
         alias="durationSeconds",
-        description="Length of the video in seconds, with fractional seconds. Absent when the post has no transcribable video.",
+        description="Length of the video in seconds, with fractional seconds. Can be absent when the transcript is Facebook's own captions.",
     )
     post_id: str | None = Field(
         default=None,
         alias="postId",
         description="Numeric Facebook id of the transcribed post, as a string.",
     )
-    transcript: str
+    transcript: str = Field(
+        description="What is said in the video, as plain text, or as timed captions (SRT) where Facebook has its own."
+    )
 
 
 class FacebookProfileData(BaseModel):
@@ -3191,7 +3196,8 @@ class FacebookNamespace:
         """Facebook Ad Transcript
 
         Get the spoken-word transcript of a Meta Ad Library video ad by ad ID or
-        URL.
+        URL, for videos of up to two minutes. A longer video can come back not found
+        with reason too_long.
 
         Example:
             res = client.facebook.ad_transcript(id="496484015967240")
@@ -3745,8 +3751,10 @@ class FacebookNamespace:
     ) -> RunResult[FacebookPostTranscriptData]:
         """Facebook Post Transcript
 
-        Get the spoken-word transcript of any public Facebook video post by URL as
-        normalized JSON.
+        Get the transcript of any public Facebook video post by URL as normalized
+        JSON: what is said in videos of up to two minutes, and for longer videos the
+        captions Facebook shows. A longer video without captions can come back not
+        found with reason too_long.
 
         Example:
             res = client.facebook.post_transcript(url="https://www.facebook.com/reel/2166091230582141/")
@@ -4013,7 +4021,8 @@ class AsyncFacebookNamespace:
         """Facebook Ad Transcript
 
         Get the spoken-word transcript of a Meta Ad Library video ad by ad ID or
-        URL.
+        URL, for videos of up to two minutes. A longer video can come back not found
+        with reason too_long.
 
         Example:
             res = client.facebook.ad_transcript(id="496484015967240")
@@ -4567,8 +4576,10 @@ class AsyncFacebookNamespace:
     ) -> RunResult[FacebookPostTranscriptData]:
         """Facebook Post Transcript
 
-        Get the spoken-word transcript of any public Facebook video post by URL as
-        normalized JSON.
+        Get the transcript of any public Facebook video post by URL as normalized
+        JSON: what is said in videos of up to two minutes, and for longer videos the
+        captions Facebook shows. A longer video without captions can come back not
+        found with reason too_long.
 
         Example:
             res = client.facebook.post_transcript(url="https://www.facebook.com/reel/2166091230582141/")

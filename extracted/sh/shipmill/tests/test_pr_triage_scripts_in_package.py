@@ -15,15 +15,13 @@ from types import ModuleType
 import pytest
 
 from shipmill import script_commands
-from shipmill.merge_gate import gate_command
-from shipmill.pr_plan import _gate
 
 from . import source_tree
 
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPTS = ROOT / "skills" / "github-pr-triage" / "scripts"
 SRC = ROOT / "src" / "shipmill"
-STEMS = ("pr_gate", "changelog_guard", "test_proof", "failed_tests", "release_ready")
+STEMS = ("changelog_guard", "test_proof", "failed_tests", "release_ready")
 
 
 def command(stem: str) -> str:
@@ -79,11 +77,10 @@ def test_s148_9_no_src_module_loads_or_runs_a_pr_triage_script() -> None:
         if path.name != "script_commands.py" and (found := paths_named(strings(source_tree.tree(path))))
     }
     assert named == {}
-    assert paths_named({"github-pr-triage", "scripts", "pr_gate.py"}) == {"pr_gate.py"}  # merge_gate's, before
-    assert paths_named({"x/github-pr-triage/scripts/pr_gate.py"}) == {"x/github-pr-triage/scripts/pr_gate.py"}
+    assert paths_named({"github-pr-triage", "scripts", "test_proof.py"}) == {"test_proof.py"}
+    assert paths_named({"x/github-pr-triage/scripts/test_proof.py"}) == {"x/github-pr-triage/scripts/test_proof.py"}
     for stem in STEMS:
         assert script_commands.MOVED[script_commands.SCRIPT][command(stem)] == f"shipmill.scripts.{stem}"
-    assert _gate() is package("pr_gate")
 
 
 @pytest.mark.parametrize("stem", STEMS)
@@ -123,12 +120,12 @@ def test_s148_9_the_script_run_as_a_program_calls_the_modules_main(stem: str) ->
     assert ran.stdout.startswith(f"usage: {stem}.py ")
 
 
-def test_s148_9_the_merge_gates_process_runs_the_package_module(tmp_path: Path) -> None:
-    """`shipmill gh pr merge` still runs the gate as its own process, with the App's env: the
-    package module, which a folder named shipmill in the checkout it runs in can't shadow"""
-    cmd = gate_command(7, "o/r", tmp_path, "app[bot]")
+def test_s148_9_a_child_of_the_package_runs_the_package_module(tmp_path: Path) -> None:
+    """A command run as a child of this interpreter, as the gate still runs the state read, can't be shadowed by
+    a folder named shipmill in the checkout it runs in"""
+    cmd = script_commands.child(script_commands.SCRIPT, "pr-gate")
     (tmp_path / "shipmill").mkdir()
     (tmp_path / "shipmill" / "__init__.py").write_text("raise SystemExit('shadowed')\n", encoding="utf-8")
-    ran = subprocess.run([*cmd[:4], "--help"], capture_output=True, text=True, cwd=tmp_path)
+    ran = subprocess.run([*cmd, "--help"], capture_output=True, text=True, cwd=tmp_path)
     assert (ran.returncode, ran.stderr) == (0, "")
-    assert ran.stdout.startswith("usage: pr_gate.py ")
+    assert ran.stdout.startswith("usage: shipmill script pr-gate ")

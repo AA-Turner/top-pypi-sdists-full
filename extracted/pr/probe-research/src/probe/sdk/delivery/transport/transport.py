@@ -134,6 +134,24 @@ class Page:
     #: The response's headers: a list route says what it can beyond the cursor there, since its body is the list.
     headers: Mapping[str, str] = field(default_factory=dict, repr=False, compare=False)
 
+    @property
+    def query_note(self) -> str | None:
+        return get_query_note(self.headers)
+
+
+#: The header a bare-list route answers a name `query`'s one-line note in (`app/shared/name_match.py`).
+QUERY_NOTE_HEADER = "X-Probe-Query-Note"
+
+
+def get_query_note(headers: Mapping[str, str]) -> str | None:
+    """What the server says about a name `query`: nothing matched, or more may match than the page holds. Its header
+    is ASCII JSON; a malformed one is None."""
+    try:
+        note = json.loads(headers.get(QUERY_NOTE_HEADER) or "null")
+    except ValueError:
+        return None
+    return note if isinstance(note, str) and note else None
+
 
 if TYPE_CHECKING:
     from probe.sdk.delivery.transport.headers import RequestHeadersMixin

@@ -15,16 +15,24 @@ from typing import Any
 
 import pytest
 
-from shipmill.findings import Finding
-from shipmill.gate import prompt
+from shipmill.domain.gate.change_check import Changes
+from shipmill.domain.gate.gate_records import Handed
+from shipmill.domain.gate.gate_session import GateSession
+from shipmill.domain.gate.hands import handing
+from shipmill.domain.gate.walk_order import KINDS as TIERS
+from shipmill.domain.gate.walk_order import tier_of
+from shipmill.domain.gate.walk_records import Swept
+from shipmill.domain.gate.watch_row import WatchRow as Finding
+from shipmill.reconcile.walk import Rows
 from shipmill.status import SPEC_UNSPLIT, Row, report
-from shipmill.walk import TIERS, Changes, Handed, Rows, Swept, tier_of, walk
 
 from . import watch_out
 from .gh_fakes import ARGS
 from .in_process import GhFailed, gh_answering, triage_run
+from .prompt_text import prompt
 from .test_status_picture import REPO, facts
 from .test_triage_state import first_page, forward, open_issue
+from .tick_cases import walk
 
 pytestmark = pytest.mark.usefixtures("tmp_checkout")  # the command reads its checkout's settings (#3489)
 
@@ -330,7 +338,7 @@ def test_s053_13_the_gate_takes_spec_unsplit_up_in_tier_6_after_the_states_befor
     walked = walk(source, Changes("sig"), Swept(NOW, (), None), Handed(), NOW, dt.timedelta(hours=24), False)
     assert (walked.item, walked.tier) == (unblocked, 6)
     # with UNBLOCKED handed, the spec comes next, before NEEDS_PR
-    handed = Handed().handing(unblocked, "s1", NOW)
+    handed = handing(Handed(), unblocked, GateSession("s1"), NOW)
     walked = walk(source, Changes("sig"), Swept(NOW, (), None), handed, NOW, dt.timedelta(hours=24), False)
     assert (walked.item, walked.tier) == (found, 6)
 

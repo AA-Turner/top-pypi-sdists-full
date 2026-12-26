@@ -10,11 +10,12 @@ from pathlib import Path
 
 import pytest
 
+from shipmill.domain.gate.gate_records import Landed
+from shipmill.domain.gate.gate_session import GateSession, ItemLine
 from shipmill.gate import DRY_RUN_FIX, ERROR, TICK, Failing, InFlight, LastResult, Running, TickRecord, state_dir
-from shipmill.gitrepo import Git
+from shipmill.host.git import Git
 from shipmill.status import Check, Gate, Verdict, host_checks, parse_job, report
 from shipmill.store.gate_job import with_tick
-from shipmill.walk import Landed
 from tests.test_factory import answer, fake_host, run_checks
 from tests.test_status_picture import FILES, NOW, facts, gate, job, lines
 
@@ -198,7 +199,7 @@ def test_a_record_of_a_tick_that_doesnt_fail_adds_no_problem() -> None:
 
 
 LANDED = Landed(770, AT - dt.timedelta(hours=3))
-FLIGHT = InFlight((771, 773), (772,), (), LANDED, LastResult("s5", "PRS_OPEN #770", SINCE))
+FLIGHT = InFlight((771, 773), (772,), (), LANDED, LastResult(GateSession("s5"), ItemLine("PRS_OPEN #770"), SINCE))
 
 
 def test_s048_26_a_quiet_tick_reads_its_in_flight_summary_and_is_no_problem() -> None:

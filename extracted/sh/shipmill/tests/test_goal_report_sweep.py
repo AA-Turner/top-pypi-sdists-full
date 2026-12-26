@@ -13,9 +13,9 @@ from typing import Any
 import pytest
 
 from shipmill.commands.state_intake import Asked
-from shipmill.commands.state_watch import GateRead
-from shipmill.gate import StateRead, WatchState
-from shipmill.state import intake as intake_module
+from shipmill.domain.gate.watch_row import GateRead
+from shipmill.gate import watch_state
+from shipmill.reconcile.state_read import StateRead
 from tests.test_intake_plans import BOT
 
 from . import watch_out
@@ -32,11 +32,6 @@ def load(path: Path, name: str) -> ModuleType:
     sys.modules[spec.name] = module  # dataclasses look their module up by name
     spec.loader.exec_module(module)
     return module
-
-
-@pytest.fixture(scope="module")
-def ist() -> ModuleType:
-    return intake_module
 
 
 @pytest.fixture(scope="module")
@@ -98,6 +93,6 @@ def test_2488_the_gate_passes_on_no_stale_line(tmp_path: Path, capsys: pytest.Ca
         return GateRead([], f"other\n{STALE}\n")
 
     now = dt.datetime(2026, 12, 2, tzinfo=UTC)
-    source = WatchState("o/r", tmp_path, StateRead(), tmp_path / "state", now, reader=read)
+    source = watch_state("o/r", tmp_path, StateRead(), tmp_path / "state", now, reader=read)
     assert source.sweep(None) == []  # type: ignore[arg-type]  # the sweep reads no change
     assert capsys.readouterr().err == ""

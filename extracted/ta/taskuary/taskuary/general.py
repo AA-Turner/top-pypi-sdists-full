@@ -783,7 +783,21 @@ def opening(store, task: dict = None, level: bool = True) -> tuple:
     # ...and a conversation a stand-in ran is its own AI's (StoodFor): kept as the conversation's, it ran the task on the stand-in for good,
     # unsaid, long after his own AI was on again (the live app, 2026-12-09: a default of Codex, a task on Claude two days after one failed test)
     from . import brainroute
-    if (p := saved.get('StoodFor') or saved.get('Pick')) and not _unset_gateway(store, p) and not _failed(store, p) and not brainroute.down(store, p):
+    can = lambda p: not _unset_gateway(store, p) and not _failed(store, p) and not brainroute.down(store, p)
+    current, back = saved.get('Pick'), saved.get('StoodFor')
+    # ...and a subscription's conversation leaves it for nothing he did not name: it opens on the subscription it began on once that is on
+    # again, else where it stands - never on an API card it had covered for
+    own = lambda p: bool(p) and brainroute.subscription(store, p)
+    if own(current) or own(back):
+        p = back if own(back) and can(back) else current
+        if not can(p):
+            # ...off now, with a backup he named: that one opens and says so, and his own takes the task back (_steer)
+            to = next((b for b in brainroute.backups(store) if b != p and can(b) and (b.startswith('cli:') or not _browser_task(task))
+                       and any(o['pick'] == b for o in provider_options(store))), '')
+            if to: return to, None, f'off:{p}'
+        return p, (saved.get('Model') if p == current else None) or None, 'saved'
+    p = back or current
+    if p and can(p):
         if any(o['pick'] == p for o in provider_options(store)): return p, (saved.get('Model') if p == saved.get('Pick') else None) or None, 'saved'
     # The header and the worker must agree even before a scheduled run starts.
     if (task or {}).get('Source') == 'workflow':
@@ -841,6 +855,9 @@ def _selected(store, connector_id=None, model=None, pick=None) -> tuple[str, str
     # (agents.ready_brains). It used to be options[0]: the first CLI connected, which was claude on a machine where the
     # person had set up Codex, and every researcher task started on a claude that was signed out (2026-10-21).
     ready = {f'cli:{k}' for k in hub_agents.ready_brains(store)}
+    from .brainroute import subscription
+    if subscription(store, wanted) and not any(o['pick'] == wanted for o in options):
+        return wanted, wanted, model or ''
     choice = next((o for o in options if o['pick'] == wanted), None) \
         or next((o for o in options if (o.get('type') != 'cli' and not _unset_gateway(store, o['pick'])) or o['pick'] in ready), None)
     if not choice: return '', '', model or ''
@@ -1388,6 +1405,14 @@ def own_replies(store, tid: int, since: str = None) -> list:
     return [x for x in rows if not ours(x)]
 
 
+def subject_of(m: dict) -> str:
+    "The line a message's bubble is headed by: a mail's or an item's subject - a chat line and what no person sent have none."
+    from .ingest import CHAT_CHANNELS
+    from .wrapup import no_one_behind
+    ch = str(m.get('Channel') or 'email').lower()
+    return '' if ch in CHAT_CHANNELS or no_one_behind(ch) else str(m.get('Subject') or '').strip()
+
+
 def mail_row(store, x: dict, n: int | None = 3000) -> dict:
     """One message that came in (a JOINED row), as the chat draws it - every chat alike, a coding task's too: who,
     channel, when, their own words, and `mid` with how many `files` rode on it, which the bubble draws under the words (the owner,
@@ -1396,7 +1421,7 @@ def mail_row(store, x: dict, n: int | None = 3000) -> dict:
     `words` is what the owner READS of it (triage.read_text: the mailbox's own cut or the words above the quoted chain, the trailing contact
     lines and the wrapper triage named gone), then any lead paragraph the mail system stamps over everyone's mail (lead_wrapper). The bubble
     shows its first lines, so they have to be the sender's NEW words: it showed only the external-sender banner on every outside mail (the
-    owner, 2026-11-09: "preview of the email is the bottom of the email?? ... you can't see anything about the email"). `subject`, for a mail."""
+    owner, 2026-11-09: "preview of the email is the bottom of the email?? ... you can't see anything about the email"). `subject`, where it has one."""
     from .triage import read_text, wrapper_of
     own, body = str(x.get('OwnText') or '').strip(), str(x.get('BodyText') or '')
     try: wrap = wrapper_of(store.message_verdict(x['MessageId']))
@@ -1405,7 +1430,7 @@ def mail_row(store, x: dict, n: int | None = 3000) -> dict:
     return {'who': 'You' if x.get('Own') else x.get('FromName') or x.get('FromEmail') or '', 'own': bool(x.get('Own')),
             'channel': x.get('Channel') or '', 'at': x.get('SentAt') or x.get('CreatedAt'), 'mid': x['MessageId'],
             'files': len(store.list_attachments(x['MessageId']) or []),
-            'subject': str(x.get('Subject') or '').strip() if str(x.get('Channel') or 'email').lower() == 'email' else '',
+            'subject': subject_of(x),
             **({'reply': p} if (p := replied(store, x)) else {}), 'words': words[:n] or x.get('Subject') or ''}
 
 
@@ -1871,7 +1896,7 @@ def latest_line(text: str) -> str:
     return f'His latest line: {text}'
 
 
-def on_goal(store, tid: int, told: str) -> str:
+def on_goal(store, tid: int, told: str, acts: bool = True) -> str:
     """WHAT A LATER TURN IS TOLD, HEADED WITH ITS TASK'S GOAL (the owner, 2026-12-10: "the original email is a Goal so the agent loop should try
     to accomplish it and its updates along the way"): the goal as stored when the task was made (store.goal_of), a fact, once - then `told`,
     what changed since, as it stands. A chat's later turn and an ACP coding session's pass here; a conversation said afresh is headed with it
@@ -1879,14 +1904,18 @@ def on_goal(store, tid: int, told: str) -> str:
     it read as part of Taskuary's sentence, and stood in the chat's brief line over his words (review 3) - that session holds its seed.
     Never on a stranger's task (its title is the stranger's words, origin.stranger_head) nor the Assistant's own chat.
     SAID AS WHAT IT IS, THE FIRST ASK, WITH HIS NEWEST LINE (adversary, 2026-12-11): "The task: draft three posts" over "post the mp4 now"
-    read as still drafting. His newest line rides with it where `told` does not carry it (a press, a mail, a check-back woke the turn)."""
+    read as still drafting. His newest line rides with it where `told` does not carry it (a press, a mail, a check-back woke the turn).
+    `acts` False: asked once and holding no tools (askstronger, independent_review), it is not told of a follow-up it could not set."""
     from .store import goal_of
     from .workflows import outcome_context
     from . import origin, workerstate
     t, flat = store.get_task(tid) or {}, lambda x: ' '.join(str(x).split())
     mine = told and not is_dock(t) and not origin.stranger(store, tid)
     g = goal_of(t) if mine else ''
-    if mine and (criterion := outcome_context(store, t, told)):
+    # Completion guidance can itself contain a short goal or update such as "verify".
+    # Only the incoming turn counts as already carrying the owner's words.
+    carried = flat(told) if g else ''
+    if mine and (criterion := outcome_context(store, t, told, acts)):
         told = f'{criterion}\n\n{told}'
     # ...AND WHAT THE TASK HAS MADE, EVERY TURN (the blank-slate review, 2026-12-13): said only after a failure, an ordinary turn's agent said there
     # was no mp4 with three in its folder. Once: a turn that carries it already is not told it again
@@ -1895,8 +1924,8 @@ def on_goal(store, tid: int, told: str) -> str:
     # ...ONCE: words that carry the goal already - a session's seed as its first turn, his own line that is the goal - are not headed with it again
     if not g: return told
     his = next((w for _, w in reversed(workerstate.his_lines(store, tid))), '')
-    late = '\n' + latest_line(his) if his and flat(his) != flat(g) and flat(his) not in flat(told) else ''
-    if flat(g) in flat(told): return f'{told}{late}'
+    late = '\n' + latest_line(his) if his and flat(his) != flat(g) and flat(his) not in carried else ''
+    if flat(g) in carried: return f'{told}{late}'
     return f'First asked: {g}{late}\n\n{told}'
 
 
@@ -2302,7 +2331,7 @@ def prompt_parts(store, tid: int, turn: bool = False, upto: int = None) -> tuple
     more = summed and flat(task.get('Summary')) not in ('', flat(goal_of(task)))
     head = (ours(f"{with_files(goal, tf) if summed and not more else goal}\n" if goal else '') + f"{detail.get('ref') or tid} - "
             + f"STATUS: {task.get('Status') or ''}\n" + (ours(f"SUMMARY: {with_files(task.get('Summary') or '', tf)}\n") if more else '')
-            + (ours(criterion + '\n') if not stranger and (criterion := outcome_context(store, task, task.get('Summary') if more else '')) else '') + ours(chk) + "\n"
+            + (ours(criterion + '\n') if not dock and not stranger and (criterion := outcome_context(store, task, task.get('Summary') if more else '')) else '') + ours(chk) + "\n"
             + (with_files('', tf).lstrip('\n') + '\n\n' if tf and not summed else '')
             + (f'{code}\n\n' if code else '')
             + (dock_snapshot(store) + '\n\n' if dock else '')
@@ -2545,6 +2574,11 @@ class GeneralSession(Session):
         self.sid = sid or uuid.uuid4().hex[:12]         # `sid`: an idled-out session's own, brought back as the same run (idle_out)
         self.store, self.task_id = store, task_id
         task = store.get_task(task_id) or {}
+        self.swarm = task.get('SwarmPick') or ''
+        if self.swarm:
+            if connector_id is not None or (pick and pick != self.swarm):
+                raise ValueError('Agent Swarms requires the original subscription.')
+            pick = self.swarm
         self.pair = json.loads(task.get('AgentPair') or '[]')
         saved, why = store.saved_session(task_id) or {}, ''
         self.workflow_pin = False
@@ -2570,10 +2604,10 @@ class GeneralSession(Session):
         if model is None and (pick or (f'connector:{connector_id}' if connector_id else '')) == saved.get('Pick'):
             model = saved.get('Model') if self.workflow_pin else his_model(store, task_id, saved.get('Model'), saved=True)
         self.pick, self.provider, self.model = _selected(store, connector_id, model, pick)
-        if self.workflow_pin:
+        if self.workflow_pin or self.swarm:
             expected = pick or (f'connector:{connector_id}' if connector_id else '')
             if (expected and self.pick != expected) or (model and self.model != model):
-                raise ValueError(f"Cannot run {model or 'the selected model'} on {expected}. Check the routine's model and provider.")
+                raise ValueError(f"Cannot run {model or 'the selected model'} on {expected}. Check the selected model and provider.")
         # ...its conversation's AI is off, so another stands in (opening): it takes the turns back once it is on (_steer)
         from . import brainroute
         back = saved.get('StoodFor') or saved.get('Pick') or (why[4:] if why.startswith('off:') else '')
@@ -2642,22 +2676,13 @@ class GeneralSession(Session):
         return (head, system, set(late)) if sid and sid == self.cli_sid else None
 
     def _unusable(self, e):
-        """A CLI that is not signed in failed its test, as far as a brain nobody chose is concerned: it is recorded, a brain saved
-        FOR the person on it is cleared (agents.heal_brains), and - unless the person picked it - this session moves to a ready brain,
-        so Try again starts there. A brain they picked stays: its failure has said which sign-in to do."""
+        """Record sign-in problems without changing the account on retry."""
         from . import agents as hub_agents, harness
         # ...an AI card's harness is never a CLI of his to sign in: it waits for its card's Install or Update (harness.NotReady)
         if not (self.pick.startswith('cli:') and hub_agents._SIGNED_OUT.search(str(e))) or harness.card_id(self.pick) is not None: return
         try:
             hub_agents.record_cli_test(self.store, self.pick[4:], False)
-            hub_agents.heal_brains(self.store, probe=False)
-            if self.workflow_pin or getattr(self, 'pair', None) or hub_agents.owners_pick(self.store, self.pick): return
-            chosen = _selected(self.store)
-            if chosen[0] and chosen[0] != self.pick:
-                self.pick, self.provider, self.model = chosen
-                self.cli_sid = ''
-                self._remember_session()
-        except Exception as skipped: logger.debug(f'could not move task {self.task_id} off an unusable brain: {skipped}')
+        except Exception as skipped: logger.debug(f'could not record sign-in failure on task {self.task_id}: {skipped}')
 
     def _steer(self):
         """AN AI THAT IS OFF TAKES NO TURN (the owner, 2026-11-24: "It should switch back to whatever else is connected"): the turn goes to the AI
@@ -2665,6 +2690,9 @@ class GeneralSession(Session):
         once that one is on again."""
         from . import brainroute, sessionrecord
         back, say = getattr(self, 'stood_for', ''), lambda p: brainroute._said(self.store, p)
+        # ...a subscription that covered for an API card keeps the task once that card is on again: it is no longer a stand-in
+        if back and brainroute.subscription(self.store, self.pick) and not brainroute.subscription(self.store, back) \
+                and not brainroute.down(self.store, back): back = self.stood_for = ''
         if back and back != self.pick and not brainroute.down(self.store, back): to, model, line = back, None, f'{say(back)} is on again - the agent runs on it.'
         elif (on := getattr(self, 'back_on', '')) and on == self.pick: self.back_on, to, model, line = '', on, self.model, f'{say(on)} is on again - the agent runs on it.'
         elif back and back != self.pick and self.pick and not getattr(self, 'told', False):
@@ -2697,11 +2725,14 @@ class GeneralSession(Session):
         "(pick, provider, model) a line or press asks this session for: the model it names only where it is his (his_model), else what it holds on its AI."
         model = his_model(self.store, self.task_id, model)
         if model is None and (pick or (f'connector:{connector_id}' if connector_id is not None else '') or self.pick) == self.pick: model = self.model or None
+        if connector_id is None and not pick: pick = self.pick
         return _selected(self.store, connector_id, model, pick)
 
     def select_provider(self, connector_id=None, model=None, pick=None):
         from . import continuity
         chosen = self.asks(connector_id, model, pick)
+        if getattr(self, 'swarm', '') and chosen[0] != self.swarm:
+            raise ValueError('Agent Swarms requires the original subscription.')
         saved = self.store.saved_session(self.task_id) or {}
         if ((chosen[0], chosen[2]) != (self.pick, self.model)
                 or saved.get('ContextKey') != continuity.context_key(self.store, chosen[0], chosen[2])):
@@ -3053,7 +3084,7 @@ class GeneralSession(Session):
             # lost under "Started the selected agent" and a `working` record for an agent that never could start (2026-10-22 walk)
             if as_owner and not kept:
                 for w in lines: self.store.add_comment(self.task_id, BRIEF_ACTOR if brief else "owner", USER_TYPE, w)   # `kept`: the door, or the take, wrote them
-            if not exchange and not self.workflow_pin: self._steer()
+            if not exchange and not self.workflow_pin and not getattr(self, 'swarm', ''): self._steer()
             if not self.pick:
                 self.trace = []; self.trace_revision += 1
                 # ...in plain words: the AI CLI agents page's own name read "CLI agent" on the failed card (the 2026-10-21 audit, R2)
@@ -3188,6 +3219,11 @@ class GeneralSession(Session):
                            + files_of(self.store.get_task(self.task_id))
             paths = list(dict.fromkeys(source_paths + list(attachments or [])
                                        + [m.group('path') for m in _IMAGE_PATH.finditer(text)]))
+            # A SWARM HAS BEGUN ONCE ITS AGENT DID SOMETHING: a first try that never reached it (signed out, a limit) marked it begun, and the
+            # retry was told to continue work nobody had started
+            fresh = [bool(getattr(self, 'swarm', ''))]
+            def began():
+                if fresh[0]: fresh[0] = False; self.store.begin_swarm(self.task_id)
             def visible(kind, name, detail):
                 if kind == 'artifact':                 # a published page: kept on the task, not a line of the trace
                     from . import claude_artifacts
@@ -3200,6 +3236,7 @@ class GeneralSession(Session):
                 self._remember_trace(kind, name, detail)
                 if trace: trace(kind, name, detail)
                 if kind == 'tool_call':
+                    began()
                     target = next(iter((detail.get('args') or {}).values()), '') if isinstance(detail, dict) else ''
                     self._out(f'\x1b[33mtool>\x1b[0m {name} {str(target)[:180]}\r\n')
                 elif kind == 'live' and isinstance(detail, str) and name not in ('thinking', 'writing'):      # ...snapshots are the chat's, not the pane's
@@ -3212,7 +3249,10 @@ class GeneralSession(Session):
             # ...AND A RUN OVER ACP HANDS IN THE AGENT'S OWN UPDATES (agents.run_acp): they are this chat's record, kept as a coding session's is -
             # one row per call, patched in place - its trace (above) the pane's, the transcript's and the account's
             from . import chatlog
-            visible.acp = lambda u: chatlog.feed(self.store, self.task_id, self.sid or '', 'acp', acp_hidden(u), keep=True)
+            def acp(u):
+                if u.get('sessionUpdate') == 'tool_call': began()
+                chatlog.feed(self.store, self.task_id, self.sid or '', 'acp', acp_hidden(u), keep=True)
+            visible.acp = acp
             # Continue the CLI's own conversation rather than starting a new one and re-typing
             # the transcript into it. Every turn used to be a fresh `claude -p` carrying the
             # whole chat again - slower, dearer, and silently forgetful once the conversation
@@ -3246,10 +3286,15 @@ class GeneralSession(Session):
             # gear it shares with triage (aidefaults). See the 2026-09-16 spec.
             build_args['gear'] = 'light' if is_dock(self.store.get_task(self.task_id)) else 'main'
             # ...ONE AGENT, its gear the router's (brainroute): the task's level - his correction, else triage's - picks his AI for it
-            if exchange or self.workflow_pin:
+            if exchange or self.workflow_pin or getattr(self, 'swarm', ''):
                 build_args.update(model=self.model, pinned=True)
             brain = llm_mod.build_llm(self.store, **build_args, job='general')
             if not brain: raise RuntimeError('the AI chosen for this is not available - pick another, or connect it again')
+            if getattr(self, 'swarm', ''):
+                from . import swarm
+                brief = swarm.prepare(self, cancel)
+                if cancel.is_set(): raise InterruptedError('stopped')
+                user = f'{user}\n\n{brief}'           # ...for a conversation that holds none of it: one that goes on is told only what is new, below
             kept_conv = bool(self.cli_sid)
             if kept_conv and self.frozen is None: self.frozen = self._told()
             head, system, news = system, *freeze(self, system, [*late, unlearned(self.store, self.frozen)] if kept_conv else late, kept_conv, by_line=True)
@@ -3316,9 +3361,12 @@ class GeneralSession(Session):
                 brain = llm_mod.build_llm(self.store, **anew, job='general')
                 if not brain: raise RuntimeError('the AI chosen for this is not available - pick another, or connect it again')
                 reply = ask(brain, whole + files(whole)); events.commit(self.store, self.task_id, upto)
+            began()
             actual = getattr(brain, 'last_pick', '')
             if isinstance(actual, str) and actual and actual != self.pick:
                 choice = next((o for o in provider_options(self.store) if o['pick'] == actual), None)
+                from . import brainroute
+                if brainroute.down(self.store, self.pick): self.stood_for = getattr(self, 'stood_for', '') or self.pick      # ...it takes the task back once it is on (_steer)
                 self.pick = actual
                 if choice:
                     self.provider, self.model = choice['label'], choice.get('model') or ''
@@ -3370,6 +3418,9 @@ class GeneralSession(Session):
                 # ...in its own words where Taskuary wrote them (llm.QuotaSpent: which model, and the way past it), else the plain kind
                 if down: said = str(next((x for x in _chain(cause) if isinstance(x, llm_mod.QuotaSpent)), '') or down)
             # ...his stop is said by its own line in the chat (the press): marked so the chat's log never also draws it as an error step (feed)
+            from . import brainroute
+            if down and brainroute.subscription(self.store, self.pick) and not brainroute.backups(self.store) and not waits_for_setup(cause):
+                said += ' No provider was switched. Retry this subscription or choose another AI to authorize a switch.'
             self._remember_trace('error', 'assistant', {'result': said, 'is_error': True, **({'stop': True} if stopped or waits else {})})
             self._out(f'\x1b[1;31merror>\x1b[0m {said}\r\n\r\n')
             self._unusable(e)

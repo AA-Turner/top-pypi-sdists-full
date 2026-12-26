@@ -52,7 +52,8 @@ class DeliveryWaiter:
     that queue's worker with the client's credential (a token passed in code rides it, R5).
     ``on_poll`` runs after each progress line and once when the wait ends, so the client says what
     the drain met meanwhile (a slowed team, O5). ``queues``: the worker queues counted, every one
-    of the outbox by default."""
+    of the outbox by default. ``cap_deadline``: asked at each poll, it brings the deadline forward
+    once the process is ending (a SIGTERM that lands during the wait)."""
 
     def __init__(
         self,
@@ -61,6 +62,7 @@ class DeliveryWaiter:
         *,
         kick_own: Callable[[], None] | None = None,
         deadline: float | None = None,
+        cap_deadline: Callable[[float | None], float | None] | None = None,
         on_progress: Callable[[str], None] | None = None,
         on_poll: Callable[[], None] | None = None,
         clock: Callable[[], float] = time.monotonic,
@@ -75,6 +77,7 @@ class DeliveryWaiter:
         self.run_ref = run_ref
         self.kick_own = kick_own
         self.deadline = deadline
+        self.cap_deadline = cap_deadline
         self.on_progress = on_progress or _print_progress
         self.on_poll = on_poll
         self.clock, self.wall, self.sleep = clock, wall, sleep
@@ -231,6 +234,8 @@ class DeliveryWaiter:
 
     def _stop_rule(self, view: RunView, now: float, moved_at: float) -> WaitOutcome | None:
         """The first rule of the outcomes table that fires, or None to keep waiting."""
+        if self.cap_deadline is not None:
+            self.deadline = self.cap_deadline(self.deadline)
         if self.deadline is not None and now >= self.deadline:
             return WaitOutcome.OUT_OF_TIME
         blocked = self._blocked(view)

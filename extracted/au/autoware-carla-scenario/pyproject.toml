@@ -1,6 +1,6 @@
 [project]
 name = "autoware-carla-scenario"
-version = "36.7.5"
+version = "36.8.0"
 description = "CARLA scenario testing framework for Autoware"
 readme = "README.md"
 license = "Apache-2.0"
@@ -48,7 +48,7 @@ dependencies = [
     "orjson>=3.11; sys_platform == 'emscripten'",
     "scipy>=1.10",
     "sentry-sdk>=2.20,<4",
-    "hilspy>=0.19,<0.20; sys_platform != 'emscripten'",
+    "hilspy>=0.19.5,<0.20; sys_platform != 'emscripten'",
 ]
 
 [[project.authors]]
@@ -85,10 +85,10 @@ t4 = [
     "mcap>=1.2,<2",
     "mcap-ros2-support>=0.5,<0.8",
 ]
-hils = ["hilspy>=0.19,<0.20; sys_platform != 'emscripten'"]
+hils = ["hilspy>=0.19.5,<0.20; sys_platform != 'emscripten'"]
 hils-setup = [
     "autoware-carla-scenario[hils]",
-    "hilspy>=0.19,<0.20",
+    "hilspy>=0.19.5,<0.20",
     "ansible-runner>=2.4",
     "ansible-core>=2.15",
 ]
@@ -119,6 +119,7 @@ scenario-editor-mcp = "autoware_carla_scenario.agent.editor_bridge:main"
 scenario-hils = "autoware_carla_scenario.hils.cli:main"
 scenario-t4scene = "autoware_carla_scenario.t4_scene.__main__:main"
 scenario-wosac = "autoware_carla_scenario.wosac.__main__:main"
+scenario-video = "autoware_carla_scenario.trajectory_video:main"
 
 [build-system]
 requires = ["uv_build>=0.14.0,<0.15.0"]

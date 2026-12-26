@@ -8,6 +8,7 @@ from dataclasses import dataclass, fields
 
 from ...sdk import errors
 from ...sdk.client import PEOPLE_FILTERS_FEATURE, SEARCH_PEOPLE_FILTERS_FEATURE
+from ...sdk.delivery.transport.transport import get_query_note
 from ...shared.reads.search_contract import BrowseOrder
 
 #: How long a server's "no such feature" answer is believed before asking again. The SDK caches its answer
@@ -45,17 +46,10 @@ OWNER_MATCHED_HEADER = "X-Probe-Owner-Matched"
 UNOWNED_COUNT_HEADER = "X-Probe-Unowned-Count"
 
 
-#: The header a bare-list route answers a name `query`'s one-line note in (`app/shared/name_match.py`).
-QUERY_NOTE_HEADER = "X-Probe-Query-Note"
-
-
 def read_query_note_header(headers: Any) -> dict[str, str]:
-    """`{query_note}` from a bare-list route's headers (ASCII JSON); a malformed one is left out."""
-    try:
-        note = json.loads(headers.get(QUERY_NOTE_HEADER) or "null")
-    except ValueError:
-        return {}
-    return {"query_note": note} if isinstance(note, str) and note else {}
+    """`{query_note}` from a bare-list route's headers; an absent or malformed one is left out."""
+    note = get_query_note(headers)
+    return {"query_note": note} if note else {}
 
 
 def read_owner_headers(headers: Any) -> dict[str, Any]:

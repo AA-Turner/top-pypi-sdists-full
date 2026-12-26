@@ -205,6 +205,64 @@ class EngineTestCase(unittest.TestCase):
         with chess.engine.SimpleEngine.popen_uci("fairy-stockfish", setpgrp=True, debug=True):
             pass
 
+    def test_uci_configure_case_insensitive(self):
+        async def main():
+            protocol = chess.engine.UciProtocol()
+            mock = chess.engine.MockTransport(protocol)
+            mock.expect("uci", ["option name Hash type spin default 16 min 1 max 128", "uciok"])
+            await protocol.initialize()
+
+            mock.expect("setoption name hash value 32")
+            await protocol.configure({"hash": 32})
+            mock.assert_done()
+            self.assertEqual(protocol.config["Hash"], 32)
+
+        asyncio.run(main())
+
+    def test_uci_configure_hash_after_threads(self):
+        async def main():
+            protocol = chess.engine.UciProtocol()
+            mock = chess.engine.MockTransport(protocol)
+            mock.expect(
+                "uci",
+                [
+                    "option name Hash type spin default 16 min 1 max 128",
+                    "option name Threads type spin default 1 min 1 max 8",
+                    "uciok",
+                ],
+            )
+            await protocol.initialize()
+
+            mock.expect("setoption name threads value 2")
+            mock.expect("setoption name Hash value 32")
+            await protocol.configure({"hash": 32, "threads": 2})
+            mock.assert_done()
+
+        asyncio.run(main())
+
+    def test_xboard_configure_case_sensitive(self):
+        async def main():
+            protocol = chess.engine.XBoardProtocol()
+            mock = chess.engine.MockTransport(protocol)
+            mock.expect("xboard")
+            mock.expect(
+                "protover 2",
+                [
+                    'feature option="Style -spin 1 0 9"',
+                    'feature option="style -spin 2 0 9"',
+                    "feature ping=1 setboard=1 done=1",
+                ],
+            )
+            await protocol.initialize()
+
+            mock.expect("option style=5")
+            await protocol.configure({"style": 5})
+            mock.assert_done()
+            self.assertEqual(protocol.config["Style"], 1)
+            self.assertEqual(protocol.config["style"], 5)
+
+        asyncio.run(main())
+
     def test_uci_option_parse(self):
         async def main():
             protocol = chess.engine.UciProtocol()
@@ -430,6 +488,24 @@ class EngineTestCase(unittest.TestCase):
             self.assertEqual(best.move, chess.Move.from_uci("e2e4"))
             self.assertEqual(best.ponder, chess.Move.from_uci("e7e5"))
             mock.assert_done()
+
+        asyncio.run(main())
+
+    def test_cancel_analysis_wait(self):
+        async def main():
+            analysis = chess.engine.AnalysisResult()
+            waiter = asyncio.create_task(analysis.wait())
+            other = asyncio.create_task(analysis.wait())
+            await asyncio.sleep(0)
+            waiter.cancel()
+            with self.assertRaises(asyncio.CancelledError):
+                await waiter
+
+            best = chess.engine.BestMove(chess.Move.from_uci("e2e4"), None)
+            analysis.set_finished(best)
+            self.assertIs(await other, best)
+            self.assertIs(await analysis.wait(), best)
+            self.assertIsNone(await analysis.next())
 
         asyncio.run(main())
 
@@ -676,6 +752,12 @@ class EngineTestCase(unittest.TestCase):
         info = chess.engine._parse_uci_info("currline 0 e2e4 e7e5", chess.Board())
         self.assertEqual(info["currline"][0], [chess.Move.from_uci("e2e4"), chess.Move.from_uci("e7e5")])
 
+        info = chess.engine._parse_uci_info("currline e2e4 e7e5 depth 8", chess.Board())
+        self.assertEqual(info["currline"][1], [chess.Move.from_uci("e2e4"), chess.Move.from_uci("e7e5")])
+        self.assertEqual(info["depth"], 8)
+        info = chess.engine._parse_uci_info("currline 0000 e7e5", chess.Board())
+        self.assertEqual(info["currline"][1], [chess.Move.null(), chess.Move.from_uci("e7e5")])
+
         # Info: ebf.
         info = chess.engine._parse_uci_info("ebf 0.42", board)
         self.assertEqual(info["ebf"], 0.42)
@@ -722,6 +804,24 @@ class EngineTestCase(unittest.TestCase):
         # WDL (activated with UCI_ShowWDL).
         info = chess.engine._parse_uci_info("depth 1 seldepth 2 time 16 nodes 1 score cp 72 wdl 249 747 4 hashfull 0 nps 400 tbhits 0 multipv 1", board)
         self.assertEqual(info["wdl"].white(), chess.engine.Wdl(249, 747, 4))
+
+    def test_uci_info_multiple_lines(self):
+        async def main():
+            board = chess.Board()
+            analysis = chess.engine.AnalysisResult()
+            analysis.post(chess.engine._parse_uci_info("currline 1 e2e4 refutation e2e4 c7c5", board))
+            analysis.post(chess.engine._parse_uci_info("currline 2 d2d4 refutation d2d4 d7d5", board))
+            analysis.post(chess.engine._parse_uci_info("currline 1 g1f3", board))
+
+            e4, d4, nf3, c5, d5 = map(chess.Move.from_uci, ["e2e4", "d2d4", "g1f3", "c7c5", "d7d5"])
+            self.assertEqual(analysis.info["currline"], {1: [nf3], 2: [d4]})
+            self.assertEqual(analysis.info["refutation"], {e4: [c5], d4: [d5]})
+
+            # Streamed updates must still contain only their own lines.
+            self.assertEqual((await analysis.get())["currline"], {1: [e4]})
+            self.assertEqual((await analysis.get())["refutation"], {d4: [d5]})
+
+        asyncio.run(main())
 
     def test_uci_info_bound_flags(self):
         async def main():
@@ -889,6 +989,9 @@ class EngineTestCase(unittest.TestCase):
                 "protover 2",
                 [
                     "feature egt=syzygy,gaviota",
+                    'feature option="Opening Book -file My Books/main.bin"',
+                    'feature option="Playing Style -combo Solid play /// *Active play"',
+                    'feature option="Search Offset -spin -5 -20 20"',
                     'feature option="spinvar -spin 50 0 100"',
                     'feature option="combovar -combo HI /// HELLO /// BYE"',
                     'feature option="checkvar -check 0"',
@@ -921,6 +1024,15 @@ class EngineTestCase(unittest.TestCase):
             self.assertEqual(protocol.options["buttonvar"].type, "button")
             self.assertEqual(protocol.options["resetvar"].type, "reset")
             self.assertEqual(protocol.options["savevar"].type, "save")
+
+            self.assertEqual(protocol.options["Opening Book"].default, "My Books/main.bin")
+            self.assertEqual(protocol.options["Search Offset"].default, -5)
+            self.assertEqual(protocol.options["Playing Style"].var, ["Solid play", "Active play"])
+            self.assertEqual(protocol.options["Playing Style"].default, "Active play")
+
+            mock.expect("option Playing Style=Solid play")
+            await protocol.configure({"Playing Style": "Solid play"})
+            mock.assert_done()
 
             mock.expect("option combovar=HI")
             await protocol.configure({"combovar": "HI"})
@@ -1001,6 +1113,49 @@ class EngineTestCase(unittest.TestCase):
             mock.expect_ping()
             result = await protocol.play(board, limit, game="game")
             self.assertEqual(result.move, board.parse_san("d4"))
+            mock.assert_done()
+
+        asyncio.run(main())
+
+    def test_xboard_reset_depth(self):
+        async def main():
+            protocol = chess.engine.XBoardProtocol()
+            mock = chess.engine.MockTransport(protocol)
+
+            mock.expect("xboard")
+            mock.expect("protover 2", ["feature ping=1 setboard=1 done=1"])
+            await protocol.initialize()
+            mock.assert_done()
+
+            board = chess.Board()
+
+            async def play(limit, *commands):
+                for command in commands:
+                    mock.expect(command)
+                mock.expect("nopost")
+                mock.expect("easy")
+                mock.expect("go", ["move e2e4"])
+                mock.expect_ping()
+                await protocol.play(board, limit)
+                mock.assert_done()
+
+            await play(chess.engine.Limit(time=1), "new", "force", "st 1")
+            await play(chess.engine.Limit(depth=3), "force", "undo", "sd 3")
+            await play(chess.engine.Limit(time=1), "force", "undo", "st 1", "sd 99")
+            await play(chess.engine.Limit(time=1), "force", "undo", "st 1")
+            await play(chess.engine.Limit(depth=4), "force", "undo", "sd 4")
+
+            mock.expect("force")
+            mock.expect("undo")
+            mock.expect("sd 99")
+            mock.expect("post")
+            mock.expect("analyze")
+            mock.expect(".")
+            mock.expect("exit")
+            mock.expect_ping()
+            with await protocol.analysis(board) as analysis:
+                analysis.stop()
+                await analysis.wait()
             mock.assert_done()
 
         asyncio.run(main())
@@ -1268,6 +1423,44 @@ class EngineTestCase(unittest.TestCase):
             engine.timeout = 0.01
             with self.assertRaises(TimeoutError):
                 engine.quit()
+
+    @catchAndSkip(FileNotFoundError, "need /bin/bash")
+    def test_timeout_with_game_clock(self):
+        timeout = 10
+        board = chess.Board()
+        with chess.engine.SimpleEngine.popen_uci(["/bin/bash", "-c", "read && echo uciok && read"], debug=True, timeout=timeout) as engine:
+            game_clock = None
+            move_timeout = engine._timeout_for(board, game_clock)
+            self.assertIsNone(move_timeout)
+
+            game_clock = chess.engine.Limit()
+            move_timeout = engine._timeout_for(board, game_clock)
+            self.assertIsNone(move_timeout)
+
+            game_clock = chess.engine.Limit(time=5)
+            expected_timeout = 15
+            move_timeout = engine._timeout_for(board, game_clock)
+            self.assertEqual(expected_timeout, move_timeout)
+
+            game_clock = chess.engine.Limit(time=11, white_clock=60, black_clock=45)
+            expected_timeout = 21
+            move_timeout = engine._timeout_for(board, game_clock)
+            self.assertEqual(expected_timeout, move_timeout)
+
+            game_clock = chess.engine.Limit(white_clock=110, black_clock=203)
+            expected_timeout = 120
+            move_timeout = engine._timeout_for(board, game_clock)
+            self.assertEqual(expected_timeout, move_timeout)
+
+            game_clock = chess.engine.Limit(white_clock=23, black_clock=34)
+            board.push_san("e4")
+            expected_timeout = 44
+            move_timeout = engine._timeout_for(board, game_clock)
+            self.assertEqual(expected_timeout, move_timeout)
+
+            engine.timeout = None
+            move_timeout = engine._timeout_for(board, game_clock)
+            self.assertIsNone(move_timeout)
 
     def test_run_in_background(self):
         class ExpectedError(Exception):

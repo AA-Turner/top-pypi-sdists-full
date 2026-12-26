@@ -14,7 +14,9 @@ from .commit_restore import DownloadedDiff, RestoreError, has_commit_and_diff, r
 _UNPROVEN_STATES = (SET_BY_HAND, NOT_CHECKED, DIFFERS)
 
 
-def restore_run_code(client: Any, run_id: str, dest: str, *, is_dry: bool = False) -> dict[str, Any]:
+def restore_run_code(
+    client: Any, run_id: str, dest: str, *, is_dry: bool = False, can_replace: bool = False
+) -> dict[str, Any]:
     """`restore_commit` of a run's code with the diffs its server holds, both from one answer: a snapshot landing
     between two reads would give one's commit and the other's diffs. Raises `RestoreError` with what to do when the
     run's code was never one git can rebuild. `code_note`: the commit is not proven to be what ran."""
@@ -23,7 +25,7 @@ def restore_run_code(client: Any, run_id: str, dest: str, *, is_dry: bool = Fals
     if not code.get("base_commit"):
         raise RestoreError(_explain_no_commit((record.get("run") or {}).get("code_state")))
     diffs = [_download_diff(client, row) for row in record.get("code_diffs") or []]
-    result = restore_commit(code, dest, diffs, is_dry=is_dry)
+    result = restore_commit(code, dest, diffs, is_dry=is_dry, can_replace=can_replace)
     state = (record.get("run") or {}).get("code_state") or {}
     if state.get("state") in _UNPROVEN_STATES:
         result |= {"code_note": state.get("text"), "tree_matches": False}

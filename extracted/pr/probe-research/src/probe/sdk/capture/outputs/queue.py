@@ -139,7 +139,7 @@ class OutputQueueMixin:
         except Exception:  # noqa: BLE001 -- a queue that cannot take it: the pointer stands
             _multipart.release_staged(op["multipart"])
             return None
-        self.enqueued += 1
+        self._note_queued(op["op_id"])
         try:
             self.client._after_enqueue()
         except Exception:  # noqa: BLE001
@@ -177,6 +177,10 @@ class OutputQueueMixin:
         }
 
     # -- queueing -------------------------------------------------------------------
+    def _note_queued(self, op_id: str) -> None:
+        self.enqueued += 1
+        self._queued_ids |= {op_id} - {""}
+
     def _queue_upload(self, name: str, path: str, *, meta: dict, tag: str | None = None) -> bool:
         """Journal a non-blocking, STAGED upload; if the outbox cannot take it,
         upload now, still through the gate and still fail-open. ``tag``: the op's."""
@@ -201,7 +205,7 @@ class OutputQueueMixin:
         except Exception:  # noqa: BLE001 -- a queue that cannot take it: upload now
             queued = None
         if queued and queued.get("op_id"):
-            self.enqueued += 1
+            self._note_queued(queued["op_id"])
             if self.client is not None:
                 try:
                     self.client._after_enqueue()
@@ -263,10 +267,9 @@ class OutputQueueMixin:
                 **({"storage": storage["fstype"]} if storage.get("fstype") else {}),
             },
         ).model_dump(mode="json", exclude_none=True)
-        self.journal.append_http(
+        self._note_queued(self.journal.append_http(
             "POST", f"/v1/runs/{self.run_id}/artifacts", body, run_ref=self.run_id, blocking=False
-        )
-        self.enqueued += 1
+        ))
 
     def _queue_generated(self, name: str, data: bytes, *, meta: dict, tag: str | None = None) -> bool:
         """Upload ``data`` from a private temporary file; the journal stages
@@ -326,6 +329,14 @@ class _Ledger:
                 continue  # cut mid-write
             self.files[rel], self.stats[rel] = key, [size, mtime_ns]
         return True
+
+    def forget(self, rels: list[str]) -> None:
+        """On disk at once: nobody has these after all (`plan.RecoveryPlanMixin._take_over_queue`)."""
+        for rel in rels:
+            self.files.pop(rel, None)
+            self.stats.pop(rel, None)
+        _write_json(self.path, {"files": self.files, "stats": self.stats})
+        self._part_path.unlink(missing_ok=True)
 
     def has(self, rel: str, key: str) -> bool:
         return self.files.get(rel) == key

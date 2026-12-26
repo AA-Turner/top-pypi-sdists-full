@@ -34,6 +34,7 @@ from ....foundation.outbox_root import get_shared_outbox_root
 from ...run.run import Run, guard_run
 from ...run.metrics.values import _now
 from ...run.summary import _one_summary, _summary_wire
+from ...run.closing.closing import _FINISHING, FinishClaim
 from ...run.handle import _UNSET
 from ...values import unstorable
 from probe.sdk.routes import WriteOp, path_for
@@ -226,10 +227,20 @@ class OfflineRun(Run):
         if status is None:
             # As `Run.finish`: ``completed``, or what a wrapper's exit code maps to.
             status = "completed" if exit_code is None else self._map_exit_code(exit_code)
-        previous = getattr(self, "_finish_result", _UNSET)
-        if previous is not _UNSET:
-            return previous
-        summary = summary_metrics if summary is None else summary
+        claim = FinishClaim(time.monotonic() + self._resolve_finish_timeout(flush_timeout))
+        try:
+            is_mine, answer = self._claim_finish(claim)
+            if not is_mine:
+                return answer
+            return self._close_offline(status, summary_metrics if summary is None else summary, flush_timeout)
+        except BaseException:
+            is_open = self._finish_result is _FINISHING or self._finish_result is _UNSET
+            if is_open and self._is_finish_claimed_by(claim):  # nothing was closed: a later finish() may try again
+                self._settle_finish(_UNSET)
+            raise
+
+    def _close_offline(self, status: str, summary: dict | None, flush_timeout: float | None) -> dict:
+        """`finish()`'s body, run at most once per handle."""
         interrupted: KeyboardInterrupt | None = None
         try:
             from ...capture import lineage as _inputs
@@ -294,8 +305,9 @@ class OfflineRun(Run):
         # The run's log (T18), with what this close printed (its queued-in notice): the tee is handed on here, so
         # what prints next is the next run's, never this one's. `probe sync` uploads it behind the close.
         self._finalize_capture()
+        self._end_capture()
         self._release_run_lock()
-        self._finish_result = result
+        self._settle_finish(result)
         # The close is over: an unbound (`reinit="create_new"`) run lets go of
         # its binding here, as `Run.finish` does.
         self._settled()
@@ -438,7 +450,7 @@ def open_offline_run(
     print_notice(run_home, None)
     if waiting_session:
         # On the chat's waiting list, marked offline: the hooks name it while the chat has no project, and `probe
-        # session home set` fixes that project into its create as an online run's first send would (D19), sending
+        # session project set` fixes that project into its create as an online run's first send would (D19), sending
         # nothing: only `probe sync` sends it (P25). It lives exactly as long as its queued create.
         from ... import session_marker
         from .deferred import _find_op_file, say_waiting

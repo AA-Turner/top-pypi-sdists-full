@@ -1157,6 +1157,119 @@ endmodule
   EXPECT_NE(top->getNet(NLName("flat_o")), nullptr);
 }
 
+TEST_F(SNLSVConstructorTestAlwaysComb, nestedDynamicWriteUsesOnlyItsFixedPackedElement) {
+  const auto outPath = createTestDirectory("nested_dynamic_write_fixed_element");
+  const auto svPath = outPath / "fixed_element.sv";
+  std::ofstream svFile(svPath);
+  ASSERT_TRUE(svFile.good());
+  svFile << R"(module fixed_element(
+  input logic [1:0][0:2] base,
+  input logic [1:0] index,
+  input logic [1:0] value,
+  output logic [1:0][0:2] result
+);
+  for (genvar i = 0; i < 2; ++i) begin : lane
+    always_comb begin
+      result[i] = base[i];
+      result[i][index] = value[i];
+    end
+  end
+endmodule
+)";
+  svFile.close();
+  SNLSVConstructor(library_).construct(svPath);
+
+  auto* top = library_->getSNLDesign(NLName("fixed_element"));
+  ASSERT_NE(top, nullptr);
+  auto* base = top->getBusTerm(NLName("base"));
+  auto* value = top->getBusTerm(NLName("value"));
+  ASSERT_NE(base, nullptr);
+  ASSERT_NE(value, nullptr);
+  size_t updates = 0;
+  for (auto* instance : top->getInstances()) {
+    auto* model = instance->getModel();
+    if (!NLDB0::isVectorUpdate(model)) continue;
+    ++updates;
+    auto* basePort = NLDB0::getVectorUpdateBase(model);
+    ASSERT_EQ(3u, basePort->getWidth());
+    auto* dataPort = NLDB0::getVectorUpdateData(model);
+    ASSERT_EQ(1u, dataPort->getWidth());
+    auto* data = instance->getInstTerm(dataPort->getBit(0))->getNet();
+    ASSERT_TRUE(data == value->getBit(0)->getNet() || data == value->getBit(1)->getNet());
+    const int lane = data == value->getBit(0)->getNet() ? 0 : 1;
+    for (int bit = 0; bit < 3; ++bit) {
+      EXPECT_EQ(base->getBit(lane * 3 + bit)->getNet(),
+                instance->getInstTerm(basePort->getBit(bit))->getNet());
+    }
+  }
+  EXPECT_EQ(2u, updates);
+}
+
+TEST_F(SNLSVConstructorTestAlwaysComb, parseAlwaysCombDisjointCrossBlockReads) {
+  SNLSVConstructor constructor(library_);
+  const auto outPath = createTestDirectory("always_comb_disjoint_cross_block_reads");
+  const auto svPath = outPath / "disjoint_writes.sv";
+  std::ofstream svFile(svPath);
+  ASSERT_TRUE(svFile.good());
+  svFile << R"(module disjoint_writes(
+  input logic [1:0] a,
+  output logic [5:0] y,
+  output logic [1:0] z,
+  output logic [2:7] w
+);
+  assign y[5:4] = a;
+  always_comb y[2] = y[4];
+  always_comb y[1:0] = y[3:2];
+  always_comb y[3] = y[5];
+
+  logic [1:0] s;
+  always_comb begin
+    {<<{s[0]}} = a[0];
+    z = s;
+  end
+  always_comb s[1] = a[1];
+
+  assign w[6] = a[1];
+  assign w[7] = a[0];
+  for (genvar i = 2; i < 4; ++i) begin : stage
+    always_comb w[i] = w[i+1];
+  end
+  always_comb w[4:5] = w[6 +: 2];
+endmodule
+)";
+  svFile.close();
+
+  constructor.construct(svPath);
+
+  auto* top = library_->getSNLDesign(NLName("disjoint_writes"));
+  ASSERT_NE(top, nullptr);
+  auto* a = top->getBusNet(NLName("a"));
+  auto* y = top->getBusNet(NLName("y"));
+  auto* z = top->getBusNet(NLName("z"));
+  auto* s = top->getBusNet(NLName("s"));
+  auto* w = top->getBusNet(NLName("w"));
+  ASSERT_NE(a, nullptr);
+  ASSERT_NE(y, nullptr);
+  ASSERT_NE(z, nullptr);
+  ASSERT_NE(s, nullptr);
+  ASSERT_NE(w, nullptr);
+  for (int bit = 0; bit < 2; ++bit) {
+    EXPECT_EQ(y->getBit(bit + 2), getSingleAssignInputDriving(y->getBit(bit)));
+    EXPECT_EQ(y->getBit(bit + 4), getSingleAssignInputDriving(y->getBit(bit + 2)));
+    EXPECT_EQ(a->getBit(bit), getSingleAssignInputDriving(y->getBit(bit + 4)));
+  }
+  EXPECT_EQ(a->getBit(0), getSingleAssignInputDriving(z->getBit(0)));
+  EXPECT_EQ(s->getBit(1), getSingleAssignInputDriving(z->getBit(1)));
+  EXPECT_EQ(a->getBit(1), getSingleAssignInputDriving(s->getBit(1)));
+  for (int bit = 2; bit < 4; ++bit) {
+    EXPECT_EQ(w->getBit(bit + 1), getSingleAssignInputDriving(w->getBit(bit)));
+  }
+  for (int bit = 4; bit < 6; ++bit) {
+    EXPECT_EQ(w->getBit(bit + 2), getSingleAssignInputDriving(w->getBit(bit)));
+    EXPECT_EQ(a->getBit(5 - bit), getSingleAssignInputDriving(w->getBit(bit + 2)));
+  }
+}
+
 TEST_F(
   SNLSVConstructorTestAlwaysComb,
   parseAlwaysCombRHSCurrentLHSUsesReplayValueNoFeedback) {
@@ -2798,6 +2911,140 @@ std::string readLatchReport(const std::filesystem::path& path) {
 }
 }
 
+TEST_F(SNLSVConstructorTestAlwaysComb, unpackedRowAssignmentsPreserveWriteOrder) {
+  const auto directory = createTestDirectory("unpacked_row_write_order");
+  const auto source = directory / "top.sv";
+  std::ofstream(source) << R"(module top(input logic a, b, output logic [7:0] y);
+  typedef struct packed { logic flag; logic value; } item_t;
+  localparam item_t Default = '{flag: 1'b0, value: 1'b1};
+  item_t items [2:1][-1:0];
+  always_comb begin
+    items[2] = '{default: Default};
+    items[1] = items[2];
+    items[2][-1] = '{flag: a, value: b};
+    items[2][-1].value = a;
+    items[1][0].flag = b;
+    y = {items[2][-1], items[2][0], items[1][-1], items[1][0]};
+  end
+endmodule
+)";
+  SNLSVConstructor constructor(library_);
+  constructor.construct(source);
+  auto* top = library_->getSNLDesign(NLName("top"));
+  ASSERT_NE(nullptr, top);
+  auto* a = top->getScalarNet(NLName("a"));
+  auto* b = top->getScalarNet(NLName("b"));
+  auto* y = top->getBusNet(NLName("y"));
+  ASSERT_NE(nullptr, a);
+  ASSERT_NE(nullptr, b);
+  ASSERT_NE(nullptr, y);
+  for (bool aValue : {false, true}) {
+    for (bool bValue : {false, true}) {
+      const std::unordered_map<SNLBitNet*, bool> values {{a, aValue}, {b, bValue}};
+      const unsigned expected = (aValue ? 0xC0 : 0) | 0x15 | (bValue ? 0x02 : 0);
+      for (unsigned bit = 0; bit < 8; ++bit) {
+        EXPECT_EQ(bool(expected & (1u << bit)), evaluateLatchLogic(y->getBit(bit), values))
+          << "a=" << aValue << ", b=" << bValue << ", bit=" << bit;
+      }
+    }
+  }
+}
+
+TEST_F(SNLSVConstructorTestAlwaysComb, branchTemporariesDoNotInferLatches) {
+  const auto directory = createTestDirectory("branch_temporaries");
+  const auto source = directory / "top.sv";
+  std::ofstream(source) << R"(module t(input logic sel, input logic [1:0] a, b,
+    output logic [1:0] y, z);
+  logic [1:0] temp;
+  always_comb begin
+    if (sel) y = a;
+    else begin
+      temp = a ^ b;
+      y = ~temp;
+    end
+  end
+  always_comb begin
+    case (sel)
+      1'b0: begin : arm
+        logic [1:0] temp;
+        temp[0] = a[0];
+        temp[1] = b[1];
+        z = ~temp;
+      end
+      default: z = b;
+    endcase
+  end
+endmodule
+)";
+  SNLSVConstructor::ConstructOptions options;
+  options.diagnosticsReportPath = directory / "report.log";
+  SNLSVConstructor(library_).construct(source, options);
+  auto* top = library_->getSNLDesign(NLName("t"));
+  ASSERT_NE(nullptr, top);
+  for (auto* instance : top->getInstances()) EXPECT_FALSE(NLDB0::isDLatch(instance->getModel()));
+  const auto report = readLatchReport(*options.diagnosticsReportPath);
+  EXPECT_EQ(std::string::npos, report.find("inferred_latch_in_combinational_block"));
+  EXPECT_EQ(std::string::npos, report.find("Undriven net"));
+  for (bool sel : {false, true}) {
+    for (unsigned a = 0; a < 4; ++a) for (unsigned b = 0; b < 4; ++b) {
+      std::unordered_map<SNLBitNet*, bool> values{{top->getScalarNet(NLName("sel")), sel}};
+      for (unsigned bit = 0; bit < 2; ++bit) {
+        values[top->getBusNet(NLName("a"))->getBit(bit)] = bool(a & (1u << bit));
+        values[top->getBusNet(NLName("b"))->getBit(bit)] = bool(b & (1u << bit));
+      }
+      const auto y = sel ? a : ~(a ^ b);
+      const auto z = sel ? b : ~((a & 1u) | (b & 2u));
+      for (unsigned bit = 0; bit < 2; ++bit) {
+        EXPECT_EQ(bool(y & (1u << bit)), evaluateLatchLogic(top->getBusNet(NLName("y"))->getBit(bit), values));
+        EXPECT_EQ(bool(z & (1u << bit)), evaluateLatchLogic(top->getBusNet(NLName("z"))->getBit(bit), values));
+      }
+    }
+  }
+}
+
+TEST_F(SNLSVConstructorTestAlwaysComb, branchTemporaryRetainsValueWhenObservedElsewhere) {
+  const auto directory = createTestDirectory("observed_branch_temporary");
+  const auto source = directory / "top.sv";
+  std::ofstream(source) << R"(module t(input logic sel, a, output logic y, observed);
+  logic temp, scratch;
+  always_comb begin
+    if (sel) begin
+      temp = a;
+      case (a)
+        1'b0: scratch = a;
+        default: scratch = temp;
+      endcase
+      scratch = ~scratch;
+      y = scratch;
+    end else y = a;
+  end
+  assign observed = temp;
+endmodule
+)";
+  SNLSVConstructor::ConstructOptions options;
+  options.diagnosticsReportPath = directory / "report.log";
+  SNLSVConstructor(library_).construct(source, options);
+  auto* top = library_->getSNLDesign(NLName("t"));
+  ASSERT_NE(nullptr, top);
+  size_t latches = 0;
+  for (auto* instance : top->getInstances()) {
+    if (!NLDB0::isDLatch(instance->getModel())) continue;
+    ++latches;
+    EXPECT_EQ(top->getScalarNet(NLName("temp")),
+              instance->getInstTerm(NLDB0::getDLatchOutput())->getNet());
+  }
+  EXPECT_EQ(1u, latches);
+  const auto report = readLatchReport(*options.diagnosticsReportPath);
+  EXPECT_NE(std::string::npos, report.find("variable temp:"));
+  EXPECT_EQ(std::string::npos, report.find("variable scratch:"));
+  EXPECT_EQ(std::string::npos, report.find("Undriven net"));
+  for (bool sel : {false, true}) for (bool a : {false, true}) {
+    const std::unordered_map<SNLBitNet*, bool> values{
+      {top->getScalarNet(NLName("sel")), sel}, {top->getScalarNet(NLName("a")), a}};
+    EXPECT_EQ(sel ? !a : a, evaluateLatchLogic(top->getScalarNet(NLName("y")), values));
+  }
+}
+
 TEST_F(SNLSVConstructorTestAlwaysComb, inferIncompleteCaseLatchAndReplayReads) {
   const auto directory = createTestDirectory("incomplete_case_latch");
   const auto source = directory / "top.sv";
@@ -3292,9 +3539,10 @@ TEST_F(SNLSVConstructorTestAlwaysComb, inferredLatchesAllowPureCallsWithPackedSt
   const auto directory = createTestDirectory("inferred_latch_struct_calls");
   const auto source = directory / "top.sv";
   std::ofstream(source) << R"(module t(input logic en, input logic [2:0] a,
-      output logic [1:0] y);
+      output logic [1:0] y, output logic [2:0] held);
   typedef struct packed {logic [1:0] data; logic flag;} item_t;
   item_t v;
+  assign held = v;
   function automatic item_t make_item(input logic [2:0] x);
     item_t result;
     result.data = ~x[2:1];
@@ -3329,6 +3577,8 @@ endmodule
         values[top->getBusNet(NLName("a"))->getBit(bit)] = bool(a & (1u << bit));
         values[top->getBusNet(NLName("v"))->getBit(bit)] = bool(retained & (1u << bit));
       }
+      for (unsigned bit = 0; bit < 3; ++bit) EXPECT_EQ(bool(retained & (1u << bit)),
+        evaluateLatchLogic(top->getBusNet(NLName("held"))->getBit(bit), values));
       for (unsigned bit = 0; bit < 2; ++bit) EXPECT_EQ(en && !bool(a & (1u << (bit + 1))),
         evaluateLatchLogic(top->getBusNet(NLName("y"))->getBit(bit), values));
     }

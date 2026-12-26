@@ -120,6 +120,30 @@ test_ratio_sizing (void)
     DP_CHECK (dp_det_ratio_block_len (3.18e8, 0.0, 1e-3, 0.99, 64) == 2);
   }
   DP_CHECK (isnan (dp_det_ratio_threshold (0.0, 31)));
+  /* The least block that detects under a threshold cap, against a count up
+     from the bottom. It must meet both conditions, and one shorter must miss
+     one: at 100 a term the cap decides (block_len alone gives a few terms),
+     at 1.884 the detection does. */
+  for (int k = 0; k < 6; k++)
+    {
+      const double gk = k & 1 ? 1.884 : 100.0, v = 5.2e-3;
+      const double cap = k < 2 ? 0.5 : k < 4 ? 0.9 : 0.05;
+      const int    n  = dp_det_ratio_lock_len (gk, v, 1e-3, 0.99, cap, 100000);
+      int          up = dp_det_ratio_block_len (gk, v, 1e-3, 0.99, 100000);
+      while (dp_det_ratio_threshold (1e-3, up) > cap)
+        up++;
+      printf ("  lock length: gamma %.3f, threshold <= %.2f: %d (counted "
+              "%d)\n",
+              gk, cap, n, up);
+      DP_CHECK (n == up);
+    }
+  DP_CHECK (dp_det_ratio_lock_len (100.0, 1e-3, 1e-3, 0.99, 0.5, 100) == 34);
+  DP_CHECK (dp_det_ratio_lock_len (100.0, 1e-3, 1e-3, 0.99, 0.5, 34) == 34);
+  DP_CHECK (dp_det_ratio_lock_len (100.0, 1e-3, 1e-3, 0.99, 0.5, 33) == 0);
+  DP_CHECK (dp_det_ratio_lock_len (100.0, 1e-3, 1e-3, 0.99, 1.0, 100) == 5);
+  DP_CHECK (dp_det_ratio_lock_len (100.0, 1e-3, 1e-3, 0.99, 0.0, 100) == 0);
+  DP_CHECK (dp_det_ratio_lock_len (100.0, 1e-3, 1e-3, 0.99, NAN, 100) == 0);
+  DP_CHECK (dp_det_ratio_lock_len (0.0, 1e-3, 1e-3, 0.99, 0.5, 100) == 0);
   return 0;
 }
 
@@ -264,6 +288,63 @@ test_transition_hold (void)
   DP_CHECK (dp_det_transition_tail (1, 0.019, 1, DP_DET_TRANS_GAP) < 0.0);
   DP_CHECK (dp_det_transition_tail (126, 0.019, 200, DP_DET_TRANS_GAP) < 0.0);
   return 0;
+}
+
+/* dp_det_rate_interval(): the interval on a rate over a fixed number of
+   trials. Its coverage is computed, not sampled: at each true rate, the
+   binomial weight of the counts whose interval holds it. */
+static void
+test_rate_interval (void)
+{
+  dp_det_rate_t r = dp_det_rate_interval (95.0, 100.0, 0.95);
+  DP_CHECK (fabs (r.p_hat - 0.95) < 1e-12);
+  DP_CHECK (fabs (r.lo - 0.88825) < 1e-5 && fabs (r.hi - 0.97846) < 1e-5);
+  DP_CHECK (r.conf == 0.95 && r.successes == 95.0 && r.trials == 100.0);
+
+  enum
+  {
+    N = 50
+  };
+  double cover = 0.0, normal = 0.0;
+  for (int j = 1; j < 100; j++)
+    {
+      const double p   = j / 100.0;
+      double       pmf = pow (1.0 - p, N);
+      for (int k = 0; k <= N; k++)
+        {
+          r = dp_det_rate_interval (k, N, 0.95);
+          if (r.lo <= p && p <= r.hi)
+            cover += pmf / 99.0;
+          /* The failing case: the normal approximation at the ESTIMATED
+             rate, a point at none and at all. */
+          const double q = (double)k / N;
+          if (fabs (q - p) <= 1.959964 * sqrt (q * (1.0 - q) / N))
+            normal += pmf / 99.0;
+          pmf *= (double)(N - k) / (double)(k + 1) * p / (1.0 - p);
+        }
+    }
+  DP_CHECK (cover > 0.945 && cover < 0.965);
+  DP_CHECK (normal < 0.94);
+
+  /* None and all are not certainties, and the ends are exact. */
+  r = dp_det_rate_interval (0.0, 100.0, 0.95);
+  DP_CHECK (r.lo == 0.0 && r.hi > 0.03 && r.hi < 0.04);
+  r = dp_det_rate_interval (100.0, 100.0, 0.95);
+  DP_CHECK (r.hi == 1.0 && r.lo > 0.96 && r.lo < 0.97);
+  /* More confidence is wider; anything outside (0, 1) selects 0.95. */
+  DP_CHECK (dp_det_rate_interval (5.0, 100.0, 0.99).hi
+            > dp_det_rate_interval (5.0, 100.0, 0.95).hi);
+  DP_CHECK (dp_det_rate_interval (5.0, 100.0, 0.0).conf == 0.95);
+  /* An expected count need not be whole. */
+  DP_CHECK (dp_det_rate_interval (4.5, 100.0, 0.95).hi
+            < dp_det_rate_interval (5.0, 100.0, 0.95).hi);
+  /* No trials say nothing; an impossible count is refused. */
+  r = dp_det_rate_interval (0.0, 0.0, 0.95);
+  DP_CHECK (isnan (r.p_hat) && r.lo == 0.0 && r.hi == 1.0);
+  r = dp_det_rate_interval (3.0, 2.0, 0.95);
+  DP_CHECK (isnan (r.p_hat) && isnan (r.lo) && isnan (r.hi));
+  r = dp_det_rate_interval (-1.0, 2.0, 0.95);
+  DP_CHECK (isnan (r.p_hat) && isnan (r.lo) && isnan (r.hi));
 }
 
 int
@@ -522,6 +603,55 @@ main (void)
     DP_CHECK (isnan (dp_det_threshold_f (0.0, 16)));
     DP_CHECK (isnan (dp_det_threshold_f (1.0, 16)));
     DP_CHECK (isnan (dp_det_threshold_f (1e-3, 0)));
+  }
+
+  /* ── det_threshold_f_dof ─────────────────────────────────────────── */
+  {
+    /* scipy.stats.f.isf (pfa, d1, d2), 1.17.1: odd and even DOF, either one
+     * the larger, a median, and a floor of 2e9 DOF. */
+    static const struct
+    {
+      double pfa;
+      int    d1, d2;
+      double f;
+    } ref[] = {
+      { 1e-3, 1, 1, 405284.0679028482 },
+      { 1e-6, 1, 26, 40.344107638385445 },
+      { 1e-6, 2, 52, 18.23261127611839 },
+      { 1e-8, 3, 1200, 13.597106937674047 },
+      { 1e-3, 7, 40, 4.435546743950183 },
+      { 0.5, 5, 9, 0.939160205675872 },
+      { 1e-9, 2, 2000000000, 20.723266079955216 },
+    };
+    for (size_t i = 0; i < sizeof ref / sizeof ref[0]; i++)
+      {
+        const double f
+            = dp_det_threshold_f_dof (ref[i].pfa, ref[i].d1, ref[i].d2);
+        DP_CHECK (fabs (f / ref[i].f - 1.0) < 1e-6);
+      }
+
+    /* The closed form at d1 = 2: d2/2 (pfa^(-2/d2) - 1). */
+    DP_CHECK (fabs (dp_det_threshold_f_dof (1e-6, 2, 10)
+                        / (5.0 * (pow (1e-6, -0.2) - 1.0))
+                    - 1.0)
+              < 1e-9);
+
+    /* The floor known, it is the chi-square gate; estimated from few
+     * cells it is far above it, which is what the gate is for. */
+    const double known = pow (dp_det_threshold_noncoherent (1e-6, 2), 2) / 4.0;
+    DP_CHECK (fabs (dp_det_threshold_f_dof (1e-6, 4, 200000000) / known - 1.0)
+              < 1e-5);
+    DP_CHECK (dp_det_threshold_f_dof (1e-6, 4, 32) > 1.5 * known);
+
+    /* The equal-DOF spelling is the same law, to the bit. */
+    DP_CHECK (dp_det_threshold_f_dof (1e-3, 15, 15)
+              == dp_det_threshold_f (1e-3, 15));
+
+    DP_CHECK (isnan (dp_det_threshold_f_dof (0.0, 1, 16)));
+    DP_CHECK (isnan (dp_det_threshold_f_dof (1.0, 1, 16)));
+    DP_CHECK (isnan (dp_det_threshold_f_dof (NAN, 1, 16)));
+    DP_CHECK (isnan (dp_det_threshold_f_dof (1e-3, 0, 16)));
+    DP_CHECK (isnan (dp_det_threshold_f_dof (1e-3, 1, 0)));
   }
 
   /* ── det_q_inv ───────────────────────────────────────────────────── */
@@ -1057,6 +1187,7 @@ main (void)
   DP_CHECK (test_onmid_sizer () == 0);
   DP_CHECK (test_transition_enumeration () == 0);
   DP_CHECK (test_transition_hold () == 0);
+  test_rate_interval ();
 
   DP_TEST_END ("test_detection_core");
 }

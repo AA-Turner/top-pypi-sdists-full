@@ -9,6 +9,7 @@ from typing import TYPE_CHECKING, Any
 from ... import errors
 from ...client.client import Client
 from ...client import open_past_held_home
+from ...missing_text import NamedKind, TextField, say_missing_text
 from ...settings.settings import init_timeout_seconds
 from ...delivery.transport.deadlines import patience
 
@@ -92,7 +93,7 @@ def _open_and_bind(
     binding = _Binding(run=run, close_client=owned, attached=attached)
     _bind_new(binding, reinit_mode)
     try:
-        _set_up_bound(run, capture_reads, capture_outputs)
+        _set_up_bound(run, capture_reads, capture_outputs, is_attached=attached)
     except BaseException:
         # Raised anyway (Ctrl-C, `PROBE_STRICT=1`): the run this init bound is let go with its client (finding 15).
         from ..bindings import _release_quietly
@@ -102,9 +103,11 @@ def _open_and_bind(
     return run
 
 
-def _set_up_bound(run: "Run", capture_reads: Any, capture_outputs: Any) -> None:
+def _set_up_bound(run: "Run", capture_reads: Any, capture_outputs: Any, *, is_attached: bool = False) -> None:
     """The setup of a run that is open and bound: a step that fails warns, and the run stays (D32)."""
     _set_up(None, run, "the run's exit hooks", _install_exit_hooks)
+    if not is_attached:
+        say_missing_text(NamedKind.RUN, run.data, only=TextField.NAME)
     _set_up(None, run, "the run's SIGTERM flush", _install_sigterm_flush)
     _set_up(None, run, "the run's Ray trial exit", _arm_ray_trial_exit, run)
     # Logging to W&B too: name that W&B run here, so an import or attachment later fills this run (plan A.5).

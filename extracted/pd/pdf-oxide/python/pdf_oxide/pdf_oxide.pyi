@@ -614,6 +614,7 @@ class PdfDocument:
         render_annotations: bool | None = None,
         jpeg_quality: int | None = None,
         excluded_layers: list[str] | None = None,
+        max_output_pixels: int | None = None,
     ) -> bytes:
         """
         Render a page to image bytes.
@@ -630,6 +631,10 @@ class PdfDocument:
         - `render_annotations`: toggle for annotation rendering.
         - `jpeg_quality`: 1..=100, only applied when `format="jpeg"`.
         - `excluded_layers`: list of OCG layer names to hide during rendering.
+        - `max_output_pixels`: the most pixels the image may have, 16 million
+        by default; an image that would be larger is made smaller, and
+        `render_page_info` tells its size and scale. A higher limit gives up
+        the bound on memory it sets for a page of enormous size.
         """
 
     def render_page_fit(
@@ -644,6 +649,7 @@ class PdfDocument:
         render_annotations: bool | None = None,
         jpeg_quality: int | None = None,
         excluded_layers: list[str] | None = None,
+        max_output_pixels: int | None = None,
     ) -> bytes:
         """
         Render a page to fit inside a target pixel bounding box, preserving
@@ -662,11 +668,14 @@ class PdfDocument:
         render_annotations (bool, optional): default True.
         jpeg_quality (int, optional): 1-100, default 85.
         excluded_layers (list[str], optional): OCG layer names to hide.
+        max_output_pixels (int, optional): see `render_page`.
 
-        Returns: bytes of the rendered image. An earlier report / an earlier report.
+        Returns: bytes of the rendered image.
         """
 
-    def render_pixmap(self, page: int, dpi: int | None = None) -> t.Any:
+    def render_pixmap(
+        self, page: int, dpi: int | None = None, max_output_pixels: int | None = None
+    ) -> t.Any:
         """
         Render a page as raw premultiplied RGBA8888 pixels.
 
@@ -684,6 +693,35 @@ class PdfDocument:
         Args:
         page (int): Zero-based page index.
         dpi (int, optional): Resolution (default 150).
+        max_output_pixels (int, optional): see `render_page`.
+        """
+
+    def render_page_info(
+        self,
+        page: int,
+        *,
+        dpi: int | None = None,
+        fit: tuple[int, int] | None = None,
+        max_output_pixels: int | None = None,
+    ) -> t.Any:
+        """
+        The size and scale a render of a page comes out at, without rendering
+        it.
+
+        ``render_page_info(page, dpi=d)`` is for ``render_page`` (whose
+        default is 72 dpi) and ``render_pixmap`` (150) at that resolution;
+        with ``fit=(width, height)`` it is for ``render_page_fit``.
+
+        Args:
+        page (int): Zero-based page index.
+        dpi (int, optional): Resolution (default 72).
+        fit (tuple[int, int], optional): Target box in pixels; ``dpi`` is
+        then not used.
+        max_output_pixels (int, optional): see `render_page`.
+
+        Returns a ``RenderPageInfo`` namedtuple with fields ``width`` and
+        ``height`` (int, pixels) and ``scale`` (float, pixels per unit of the
+        page's user space, so it includes the page's ``/UserUnit``).
         """
 
     def render_separations(self, page: int, dpi: int | None = None) -> list[t.Any]:
@@ -1056,6 +1094,7 @@ class PdfDocument:
         jpeg_quality: int | None = None,
         excluded_layers: list[str] | None = None,
         threads: int | None = None,
+        max_output_pixels: int | None = None,
     ) -> list[bytes]:
         """
         Pages ``start`` to ``end`` (``end`` excluded) rendered to image bytes,
@@ -2373,8 +2412,9 @@ class Page:
         render_annotations: bool | None = None,
         jpeg_quality: int | None = None,
         excluded_layers: list[str] | None = None,
+        max_output_pixels: int | None = None,
     ) -> bytes: ...
-    def render_pixmap(self, dpi: int | None = None) -> t.Any:
+    def render_pixmap(self, dpi: int | None = None, max_output_pixels: int | None = None) -> t.Any:
         """
         Render this page as raw premultiplied RGBA8888 pixels.
         Delegates to :meth:`PdfDocument.render_pixmap`. See that method for

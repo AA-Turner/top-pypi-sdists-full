@@ -4,8 +4,8 @@ build-backend = "uv_build"
 
 [project]
 name = "scalo"
-version = "2.32.55"
-description = "Pre-integrated config, telemetry, CNSA 2.0 post-quantum TLS and deployment artefacts for at-scale services. It handles the enterprise requirements around your app and still runs locally."
+version = "2.32.56"
+description = "Python DevOps in a package"
 readme = "docs/pypi.md"
 requires-python = ">=3.15"
 classifiers = [
@@ -51,7 +51,7 @@ dependencies = [
     "rich>=15.0.0",
     "dulwich>=1.2.15",
     "anyio>=4.14.2",
-    "grippo>=0.5.10,<0.6",
+    "grippo>=0.5.11,<0.6",
 ]
 license = "Apache-2.0"
 license-files = [
@@ -358,17 +358,17 @@ no_tips = true
 
 [tool.hatch.build.targets.sdist]
 exclude = [
-    "/.github/copilot-instructions.md",
-    "/hyperi-ai",
-    "/.gemini",
-    "/ci",
     "/.cursor",
-    "/.claude",
-    "/.windsurf",
-    "/STATE.md",
-    "/CURSOR.md",
+    "/ci",
+    "/.gemini",
     "/GEMINI.md",
     "/CLAUDE.md",
+    "/hyperi-ai",
+    "/STATE.md",
+    "/.claude",
+    "/.windsurf",
+    "/.github/copilot-instructions.md",
+    "/CURSOR.md",
 ]
 
 [dependency-groups]
@@ -382,4 +382,5 @@ dev = [
     "pytest-xdist>=3.8.0",
     "clickhouse-connect>=1.11.0",
     "hypothesis>=6.170.28",
+    "uvloop>=0.24.0; sys_platform != 'win32'",
 ]

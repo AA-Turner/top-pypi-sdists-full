@@ -83,7 +83,7 @@ RECORD_BOX = (
 )
 
 #: The harness's image tolerance, Hz (`GH_IMAGE_TOL_HZ`): the ghost rule's
-#: ASYNC_DSSS_POOL_GHOST_EPS_HZ plus three of its STILL_HZ.
+#: DP_ASYNC_DSSS_POOL_GHOST_EPS_HZ plus three of its STILL_HZ.
 GHOST_EPS_HZ = 10.0
 GHOST_STILL_HZ = 10.0
 IMAGE_TOL_HZ = GHOST_EPS_HZ + 3.0 * GHOST_STILL_HZ
@@ -260,7 +260,7 @@ CLAIMS = [
     ),
     (
         "a receiver call is exactly one code period (its floor), in groups "
-        "of ASYNC_DSSS_POOL_PERIODS_PER_JOIN; the carry goes to the next "
+        "of DP_ASYNC_DSSS_POOL_PERIODS_PER_JOIN; the carry goes to the next "
         "push",
         "`_test_fractional_period_phase`, `_test_reset_clears_the_carry`",
         "—",
@@ -440,7 +440,7 @@ def section_object() -> None:
     R.md()
     R.md(
         "Two header figures are a measurement rather than a test claim: "
-        "the group size, ASYNC_DSSS_POOL_PERIODS_PER_JOIN = 16, is one "
+        "the group size, DP_ASYNC_DSSS_POOL_PERIODS_PER_JOIN = 16, is one "
         f"host's `make bench-ab` (the review's finding "
         f"{R.ref('group_size_one_host')}), and the state version is held "
         "by `make lint`'s `state-versions-check`."
@@ -738,7 +738,9 @@ def review(forced: Rows, second: Rows, alone: Rows) -> None:
         f"such draw receiver 0 held A and receiver 1 held B, both within "
         f"0.2 chip with code lock, and no release had fired. The pool was "
         f"right and the meter misread it; the full sweep had been red on "
-        f"it since the arm was written (`run-pc-8df79b4cc`'s shards). The "
+        f"it since the arm was written ([the shards]("
+        f"https://github.com/doppler-dsp/doppler/blob/c636da502/docs/design/"
+        f"async-dsss-receiver-measurements/run-pc-8df79b4cc/shards.txt)). The "
         f"harness now scores those draws from the pool's own seed "
         f"({pooled} of {len(sc)} scored here, section 2.2) and fails only "
         f"when receiver 0 does not hold A, pinned in `--check` by a "
@@ -813,14 +815,14 @@ def review(forced: Rows, second: Rows, alone: Rows) -> None:
         f"{dec(lv[-2])} at {70.0 - lv[-2]:.0f} dB and {dec(lv[0])} at "
         f"{70.0 - lv[0]:.0f} dB (section 2.2), nearly all of them held. The "
         f"deep search, which the pool shares, takes a weaker emitter only "
-        f"to about 14 dB below (`near-far-alone-9de3b8120`, "
+        f"to about 14 dB below, at the 3.069 Mcps point (the table in "
         f"async-dsss-receiver.md, section 7.2). #3067 carries the search's "
         f"side and #3263 the pool's.",
     )
     R.find(
         "group_size_one_host",
         "GAP",
-        "ASYNC_DSSS_POOL_PERIODS_PER_JOIN = 16 is one host's measurement: "
+        "DP_ASYNC_DSSS_POOL_PERIODS_PER_JOIN = 16 is one host's measurement: "
         "`make bench-ab A=967275d78`, the push row at K = 9 and 16 threads, "
         "54 to 43.5 ns a sample at 2.2 GHz. Neither the header nor a "
         "benchmark derives it, and the wake-up cost it trades against is "

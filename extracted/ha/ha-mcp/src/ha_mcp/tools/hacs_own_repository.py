@@ -129,11 +129,13 @@ async def route_own_repository_download(
                 f"before {'.'.join(map(str, _SHARED_TAGS_SINCE))} are tagged "
                 f"differently there, so {version} cannot be mapped to it.",
                 suggestions=[
-                    "Pick a version from the installed repository: "
-                    'ha_get_hacs_info(action="info", '
-                    f'repository_id="{owner}", include_releases=True), then '
-                    f'ha_manage_hacs(action="download", repository_id="{owner}", '
-                    'version="<one of its tags>").',
+                    (
+                        "Pick a version from the installed repository: "
+                        'ha_get_hacs_info(action="info", '
+                        f'repository_id="{owner}", include_releases=True), then '
+                        f'ha_manage_hacs(action="download", repository_id="{owner}", '
+                        'version="<one of its tags>").'
+                    ),
                     "Or omit version to install its latest release.",
                 ],
                 context={"repository_id": repository_id, "version": version},
@@ -145,6 +147,4 @@ async def route_own_repository_download(
         "custom_components/ha_mcp_tools; HA-MCP stays on the one listing it "
         "was installed from."
     )
-    if target_version != version:
-        note += f" The version was renamed from {version} to {target_version}."
     return owner, target_version, note

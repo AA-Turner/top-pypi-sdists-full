@@ -398,8 +398,8 @@ def test_every_launch_copies_the_generated_directory_into_its_profile_and_writes
         for f in (profile / SECURITY_STATE_DIR_NAME).iterdir():
             assert os.stat(f).st_nlink == 1 and not f.is_symlink(), "a copy, never a link: %s" % f
         text = user_js.read_text(encoding="utf-8")
-        assert text == 'user_pref("a", 1);\nuser_pref("b", "x");\n'
-        assert not [p for p in PREFS_OF_THE_SECURITY_STATE if p in text]
+        assert text == 'user_pref("a", 1);\nuser_pref("b", "x");\n' + generated_at_line(T0)
+        assert not [p for p in PREFS_OF_THE_SECURITY_STATE if '"%s"' % p in text]
     assert service.calls == [] and engine.runs == runs
     (tmp_path / "p1" / SECURITY_STATE_DIR_NAME / "crlite.filter").write_bytes(b"a session rewrote its own copy")
     assert state_files(ready) == cached and state_files(tmp_path / "p2") == cached, "no session writes into the cache or into another profile"
@@ -463,7 +463,7 @@ def test_every_road_of_the_core_s_launch_places_the_state_once_with_the_engine_i
     build, binary = ROADS[road]
     profile = build(monkeypatch, tmp_path)
     assert state_files(profile) == state_files(ready)
-    assert not [p for p in PREFS_OF_THE_SECURITY_STATE if p in user_js_of(profile)]
+    assert not [p for p in PREFS_OF_THE_SECURITY_STATE if '"%s"' % p in user_js_of(profile)]
     assert engine.args == [binary]
     assert service.calls == []
 
@@ -777,6 +777,49 @@ def test_a_fetch_with_no_network_keeps_the_cache_and_says_so_without_raising(cac
     assert capsys.readouterr().err.count("the one in the cache stays") == 1
 
 
+# --- the date of the state, for the engine --------------------------------------------------------------------------------------------------------
+
+def generated_at_line(moment: datetime) -> str:
+    return 'user_pref("zoom.stealth.securitystate.generated_at", %d);\n' % int(moment.timestamp())
+
+
+@pytest.mark.integration
+def test_the_profile_says_when_its_state_was_made(cache, service, engine, tmp_path, monkeypatch):
+    """The engine takes the state for ours for seven days from this date. A generated state: the moment it was generated, not the moment of the launch. A ready directory
+    the user gave: the moment of the launch. Nothing copied: 0, written too, because `prefs.js` of a reused profile keeps the previous value."""
+    ready, _ = ss.update_security_state(now=T0)
+    later = T0 + timedelta(hours=20)
+    monkeypatch.setattr(ss, "_now", lambda: later)
+    assert write_user_js(tmp_path / "generated", {}).read_text(encoding="utf-8").endswith(generated_at_line(T0))
+    monkeypatch.setenv("STEALTHFOX_SECURITY_STATE", str(ready))
+    assert write_user_js(tmp_path / "given", {}).read_text(encoding="utf-8").endswith(generated_at_line(later))
+    monkeypatch.setattr(ss, "ensure_security_state", lambda *a, **kw: None)
+    assert write_user_js(tmp_path / "given", {}).read_text(encoding="utf-8").endswith('user_pref("zoom.stealth.securitystate.generated_at", 0);\n')
+
+
+@pytest.mark.integration
+def test_a_launch_with_a_proxy_never_hands_the_sync_to_the_browser(cache, service, engine, tmp_path, monkeypatch):
+    """The known-bad is a date of 0, or one eight days old, in the profile of a proxied launch: the engine then runs Mozilla's whole sync, about 32 MB, through the
+    user's proxy at every launch of a fresh profile. With a proxy the date is the moment of the launch; with none it stays the generation's, or 0."""
+    proxy = {"server": "socks5://127.0.0.1:9"}
+    service.offline = True
+    nothing = _instance_profile(monkeypatch, tmp_path / "nothing", proxy=proxy)
+    assert user_js_of(nothing).endswith(generated_at_line(T0)) and not (nothing / SECURITY_STATE_DIR_NAME).exists()
+    assert write_user_js(tmp_path / "direct", {}).read_text(encoding="utf-8").endswith('user_pref("zoom.stealth.securitystate.generated_at", 0);\n')
+    service.offline = False
+    monkeypatch.setattr(ss, "_SLOT", asset.FlightSlot())
+    ss.update_security_state(now=T0)
+    later = T0 + timedelta(days=8)
+    monkeypatch.setattr(ss, "_now", lambda: later)
+    service.offline = True
+    old = _instance_profile(monkeypatch, tmp_path / "old", proxy=proxy)
+    assert user_js_of(old).endswith(generated_at_line(later))
+    renewal_done()
+    assert write_user_js(tmp_path / "plain", {}).read_text(encoding="utf-8").endswith(generated_at_line(T0))
+    for direct in ({"server": ""}, {"server": "direct://"}):
+        assert user_js_of(_instance_profile(monkeypatch, tmp_path / ("d%d" % len(direct["server"])), proxy=direct)).endswith(generated_at_line(T0))
+
+
 # --- the launch with a cold cache -----------------------------------------------------------------------------------------------------------------
 
 @pytest.mark.unit
@@ -786,7 +829,7 @@ def test_a_cold_launch_with_no_network_starts_without_the_state_and_says_so_once
     service.offline = True
     profile = tmp_path / "profile"
     user_js = write_user_js(profile, {"a": 1})
-    assert user_js.read_text(encoding="utf-8") == 'user_pref("a", 1);\n'
+    assert user_js.read_text(encoding="utf-8") == 'user_pref("a", 1);\nuser_pref("zoom.stealth.securitystate.generated_at", 0);\n'
     assert not (profile / SECURITY_STATE_DIR_NAME).exists()
     assert capsys.readouterr().err.count("could not be made") == 1
     assert REAL_ENSURE() is None
@@ -847,7 +890,7 @@ def test_a_state_the_user_gave_is_copied_as_it_is_and_nothing_is_asked(cache, se
 
 @pytest.mark.unit
 def test_a_state_the_user_gave_with_no_data_copies_nothing(cache, service, engine, tmp_path, monkeypatch):
-    """The state of CI (`ci/security-state`): a result and no `security_state/`; a launch copies nothing and does not fail."""
+    """A result and no `security_state/`: a launch copies nothing and does not fail."""
     given = tmp_path / "given"
     given.mkdir()
     (given / SECURITY_STATE_RESULT_NAME).write_text("{}")
@@ -1152,6 +1195,36 @@ def test_a_server_that_does_not_answer_delays_an_old_launch_only_by_its_bound(ca
     assert ss._RENEWAL[0].is_alive(), "the launch went on while the server was still silent"
     assert "is not renewed after" in capsys.readouterr().err
     gate.set()
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("age", [25 * HOUR, timedelta(days=6)], ids=("25h", "6d"))
+def test_where_the_cache_cannot_be_written_nobody_is_asked_and_no_launch_waits(cache, service, engine, monkeypatch, capsys, age):
+    """An image prepared with `fetch` and mounted read-only: a renewal there can keep neither what it makes nor that it failed, so every launch
+    asked Mozilla again and, from five days on, waited for the answer."""
+    first, _ = ss.update_security_state(now=T0)
+    service.calls.clear()
+    real = ss.Path.mkdir
+
+    def refused(self, *args, **kwargs):
+        if self.name.startswith(".write-probe"):
+            raise PermissionError(13, "read-only", str(self))
+        return real(self, *args, **kwargs)
+
+    monkeypatch.setattr(ss.Path, "mkdir", refused)
+    capsys.readouterr()
+    assert REAL_ENSURE(now=T0 + age).path == first
+    assert ss._RENEWAL is None and service.calls == [] and engine.runs == [BUILD_A]
+    assert capsys.readouterr().err == ""
+
+
+@pytest.mark.integration
+def test_the_look_at_a_cache_that_can_be_written_leaves_nothing_in_it(cache, service, engine):
+    ss.update_security_state(now=T0)
+    root = root_of(cache)
+    before = sorted(p.name for each in (root, root.parent) for p in each.iterdir())
+    assert ss._can_be_written(root) is True and ss._can_be_written(root / "none") is False
+    assert sorted(p.name for each in (root, root.parent) for p in each.iterdir()) == before
 
 
 @pytest.mark.integration

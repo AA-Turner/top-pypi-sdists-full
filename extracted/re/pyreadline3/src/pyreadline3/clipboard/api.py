@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 # *****************************************************************************
 #     Copyright (C) 2006-2020 Jorgen Stenarson. <jorgen.stenarson@bostream.nu>
 #     Copyright (C) 2020 Bassem Girgis. <brgirgis@gmail.com>
@@ -7,19 +6,13 @@
 #  the file COPYING, distributed as part of this software.
 # *****************************************************************************
 
-from ..py3k_compat import is_ironpython
-
-if is_ironpython:
-    try:
-        from .ironpython_clipboard import get_clipboard_text, set_clipboard_text
-    except ImportError:
-        from .no_clipboard import get_clipboard_text, set_clipboard_text
-
-else:
-    try:
-        from .win32_clipboard import get_clipboard_text, set_clipboard_text
-    except ImportError:
-        from .no_clipboard import get_clipboard_text, set_clipboard_text
+try:
+    from .win32_clipboard import get_clipboard_text, set_clipboard_text
+except ImportError:
+    from .no_clipboard import (  # type: ignore[assignment]
+        get_clipboard_text,
+        set_clipboard_text,
+    )
 
 __all__ = [
     "get_clipboard_text",

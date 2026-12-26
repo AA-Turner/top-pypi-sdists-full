@@ -5799,13 +5799,47 @@ async def _run_bounded_interrupted_task_handler(
             app.redact_json(task.session_id),
         )
         raise SessionRunFenced("Interrupted-task continuation session changed after claim.")
-    unproductive_handoffs = await _count_unproductive_interrupted_handoffs(
-        app,
-        task,
-        cap=max_unproductive_handoffs or _UNPRODUCTIVE_CONTINUATION_BACKOFF_COUNT_CAP,
+    progress_sequence = await _session_progress_sequence(app, task.session_id)
+    if progress_sequence is None:
+        logger.warning(
+            "Could not read interrupted-task handoff history; continuing without "
+            "the unproductive-continuation bound: task_id=%s session_id=%s",
+            app.redact_json(task.id),
+            app.redact_json(task.session_id),
+        )
+        unproductive_handoffs = 0
+    else:
+        unproductive_handoffs = await _count_unproductive_interrupted_handoffs(
+            app,
+            task,
+            cap=max_unproductive_handoffs or _UNPRODUCTIVE_CONTINUATION_BACKOFF_COUNT_CAP,
+            progress_sequence=progress_sequence,
+        )
+    at_bound = (
+        max_unproductive_handoffs is not None and unproductive_handoffs >= max_unproductive_handoffs
     )
-    if max_unproductive_handoffs is not None and unproductive_handoffs >= max_unproductive_handoffs:
-        if await _session_has_pending_action(app, task.session_id):
+    has_pending_action = at_bound and await _session_has_pending_action(app, task.session_id)
+    # Include the failure path's task lookup in the reads covered by the final
+    # progress check. Only dispatch on new input if we still own this claim.
+    current = None
+    if at_bound and not has_pending_action:
+        current = await _load_disposition_task(task_store, task.id, None)
+        if (
+            current is None
+            or current.status is not TaskStatus.RUNNING
+            or current.worker_id != worker_id
+            or current.claim_generation != task.claim_generation
+            or _task_cancellation_requested(current)
+        ):
+            return None
+    # A changed or unreadable sequence no longer supports failure or backoff.
+    if (
+        unproductive_handoffs
+        and await _session_progress_sequence(app, task.session_id) != progress_sequence
+    ):
+        unproductive_handoffs = 0
+    elif at_bound:
+        if has_pending_action:
             # Approvals, user input, delegated actions and manual tool recovery
             # wait on someone else. Keep throttling them but never fail them.
             logger.warning(
@@ -5840,6 +5874,7 @@ async def _run_bounded_interrupted_task_handler(
                 },
                 claim_generation=task.claim_generation,
                 handoff_id=task.interrupted_handoff_id,
+                disposition_task=current,
             )
             return None
     # Explicit owned human decisions do not throttle behind automated retry history.
@@ -5921,6 +5956,7 @@ async def _count_unproductive_interrupted_handoffs(
     task: Task,
     *,
     cap: int,
+    progress_sequence: int,
 ) -> int:
     """Count this task's handoffs decided since its session last made progress.
 
@@ -5932,15 +5968,6 @@ async def _count_unproductive_interrupted_handoffs(
     """
 
     assert task.session_id is not None
-    progress_sequence = await _session_progress_sequence(app, task.session_id)
-    if progress_sequence is None:
-        logger.warning(
-            "Could not read interrupted-task handoff history; continuing without "
-            "the unproductive-continuation bound: task_id=%s session_id=%s",
-            app.redact_json(task.id),
-            app.redact_json(task.session_id),
-        )
-        return 0
     task_ids = {task.id, app.redact_json(task.id)}
     handoff_ids: set[str] = set()
     before_sequence: int | None = None
@@ -6868,12 +6895,19 @@ async def _safe_fail_payload(
     retryable: bool = False,
     timeout_claim: Task | None = None,
     owner_shielded: bool = False,
+    disposition_task: Task | None = None,
 ) -> bool:
-    """Fail a live claimed task; return whether this call recorded the failure."""
+    """Fail a live claimed task; return whether this call recorded the failure.
+
+    A stall decision supplies the task it loaded before checking progress so
+    no further lookup intervenes between that check and terminalization.
+    """
 
     if claim_generation is None and lease_authority is not None:
         claim_generation = lease_authority.claim_generation
-    task = await _load_disposition_task(task_store, task_id, timeout_claim)
+    task = disposition_task
+    if task is None:
+        task = await _load_disposition_task(task_store, task_id, timeout_claim)
     if task is None or task.status not in {TaskStatus.CLAIMED, TaskStatus.RUNNING}:
         return False
     if task.retry_series is not None:
@@ -7246,7 +7280,8 @@ async def _settle_task_refused_by_shutdown(
 ) -> bool:
     """Leave a claim the closing app refused for the next worker, without failing it.
 
-    An unattached claim goes back to pending. A task already attached to a session
+    An unattached claim goes back to pending; as its handler ran, a restartable task goes
+    back as restarted, like one a stopping worker hands over. A task already attached to a session
     or settled keeps its lease until it expires, and owner-loss recovery continues
     it as after a crash. Returns False when a requested cancellation must still
     settle through the ordinary failure path.
@@ -7266,9 +7301,8 @@ async def _settle_task_refused_by_shutdown(
         return True
     # A claim that moved on or changed meanwhile is left to lease expiry.
     try:
-        await task_store.release_task(
-            task_id, worker_id, claim_generation=lease_authority.claim_generation
-        )
+        hand_back = task_store.restart_task if current.restartable else task_store.release_task
+        await hand_back(task_id, worker_id, claim_generation=lease_authority.claim_generation)
     except TaskClaimLost:
         pass
     except TaskTerminalizationConflict:

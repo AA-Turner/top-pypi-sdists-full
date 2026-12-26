@@ -3,6 +3,8 @@
 * No text file has more than 300 lines.
 * A Python module defines at most one class, enums and exceptions included.
 * Every file sorts its imports: no file is exempt from ruff's rule I001.
+* A module of the package which defines one class is named after it, in snake
+  case: ``AnsiState`` lives in ``ansi_state.py``.
 
 Files which broke the rules before they were enforced are listed below with
 their present size. The lists only shrink: such a file may not grow, its
@@ -12,9 +14,10 @@ number: split the file instead.
 """
 
 import ast
+import re
 import subprocess
+from collections.abc import Iterator
 from pathlib import Path
-from typing import Dict, Iterator, List, Optional
 
 import pytest
 
@@ -27,39 +30,26 @@ MAX_CLASSES = 1
 EXEMPT = frozenset({"uv.lock", "tests/public_names.json"})
 
 # BEGIN GRANDFATHERED LINES
-GRANDFATHERED_LINES: Dict[str, int] = {
-    "pyproject.toml": 358,
-    "src/pyreadline3/console/console.py": 905,
-    "src/pyreadline3/console/ironpython_console.py": 468,
-    "src/pyreadline3/lineeditor/lineobj.py": 865,
-    "src/pyreadline3/modes/basemode.py": 581,
-    "src/pyreadline3/modes/emacs.py": 715,
-    "src/pyreadline3/modes/notemacs.py": 610,
-    "src/pyreadline3/modes/vi.py": 1278,
-    "src/pyreadline3/rlmain.py": 627,
-    "tests/test_emacs.py": 412,
-    "tests/test_vi.py": 2207,
+GRANDFATHERED_LINES: dict[str, int] = {
+    "src/pyreadline3/base_readline.py": 421,
+    "src/pyreadline3/console/console.py": 766,
+    "src/pyreadline3/lineeditor/read_line_text_buffer.py": 390,
+    "src/pyreadline3/modes/base_mode.py": 574,
+    "src/pyreadline3/modes/emacs_mode.py": 533,
+    "src/pyreadline3/modes/vi_command.py": 753,
+    "src/pyreadline3/modes/vi_mode.py": 308,
 }
 # END GRANDFATHERED LINES
 
 # BEGIN GRANDFATHERED CLASSES
-GRANDFATHERED_CLASSES: Dict[str, int] = {
-    "src/pyreadline3/console/console.py": 15,
-    "src/pyreadline3/console/ironpython_console.py": 2,
-    "src/pyreadline3/lineeditor/lineobj.py": 22,
-    "src/pyreadline3/modes/emacs.py": 5,
-    "src/pyreadline3/modes/vi.py": 5,
-    "src/pyreadline3/rlmain.py": 4,
-    "tests/common.py": 3,
-    "tests/test_emacs.py": 7,
-    "tests/test_history.py": 4,
-    "tests/test_lineeditor.py": 5,
-    "tests/test_vi.py": 4,
-}
+GRANDFATHERED_CLASSES: dict[str, int] = {}
 # END GRANDFATHERED CLASSES
 
+#: Modules of the package whose one class has another name.
+GRANDFATHERED_NAMES: dict[str, str] = {}
 
-def repository_files() -> List[Path]:
+
+def repository_files() -> list[Path]:
     """Return the files of the repository which are not ignored by git.
 
     Tracked files and new files are both listed, so that a file is checked
@@ -82,7 +72,7 @@ def relative(path: Path) -> str:
     return path.relative_to(ROOT).as_posix()
 
 
-def count_lines(path: Path) -> Optional[int]:
+def count_lines(path: Path) -> int | None:
     """Return the number of lines of a text file, or None for a binary file."""
     data = path.read_bytes()
     if b"\0" in data:
@@ -94,7 +84,7 @@ def count_lines(path: Path) -> Optional[int]:
     return len(data.splitlines())
 
 
-def _classes_in(body: List[ast.stmt]) -> Iterator[ast.ClassDef]:
+def _classes_in(body: list[ast.stmt]) -> Iterator[ast.ClassDef]:
     """Yield the classes of a block and of the blocks nested in it.
 
     Statements such as ``if`` and ``try`` are searched. A class inside a
@@ -118,7 +108,7 @@ def count_classes(path: Path) -> int:
     return sum(1 for _ in _classes_in(tree.body))
 
 
-def line_counts() -> Dict[str, int]:
+def line_counts() -> dict[str, int]:
     """Return the size of every text file which has too many lines."""
     sizes = {}
     for path in repository_files():
@@ -131,7 +121,7 @@ def line_counts() -> Dict[str, int]:
     return sizes
 
 
-def class_counts() -> Dict[str, int]:
+def class_counts() -> dict[str, int]:
     """Return the number of classes of every module which has too many."""
     counts = {}
     for path in repository_files():
@@ -143,8 +133,8 @@ def class_counts() -> Dict[str, int]:
 
 
 def check_against(
-    found: Dict[str, int], grandfathered: Dict[str, int], rule: str
-) -> List[str]:
+    found: dict[str, int], grandfathered: dict[str, int], rule: str
+) -> list[str]:
     """Return the problems of the sizes found against the list of the old ones."""
     problems = []
     for name, size in sorted(found.items()):
@@ -193,6 +183,47 @@ def test_no_file_is_exempt_from_sorting_its_imports() -> None:
     assert exempt == []
 
 
+def snake_case(name: str) -> str:
+    """Return a class name in snake case: ``AnsiState`` gives ``ansi_state``."""
+    name = re.sub(r"([A-Z]+)([A-Z][a-z])", r"\1_\2", name)
+    return re.sub(r"([a-z0-9])([A-Z])", r"\1_\2", name).lower()
+
+
+def misnamed_modules() -> dict[str, str]:
+    """Return the modules of the package named otherwise than their one class."""
+    found = {}
+    for path in repository_files():
+        name = relative(path)
+        if path.suffix == ".py" and name.startswith("src/"):
+            tree = ast.parse(path.read_bytes(), filename=str(path))
+            classes = [node.name for node in _classes_in(tree.body)]
+            if len(classes) == 1 and snake_case(classes[0]) != path.stem:
+                found[name] = classes[0]
+    return found
+
+
+def test_snake_case_of_class_names() -> None:
+    assert snake_case("AnsiState") == "ansi_state"
+    assert snake_case("SMALL_RECT") == "small_rect"
+    assert snake_case("baseconsole") == "baseconsole"
+    assert snake_case("NotAWordError") == "not_a_word_error"
+
+
+def test_a_class_module_is_named_after_its_class() -> None:
+    """A module of the package with one class has its name, in snake case."""
+    problems = [
+        f"{name}: name it {snake_case(cls)}.py, after its class {cls}"
+        for name, cls in sorted(misnamed_modules().items())
+        if GRANDFATHERED_NAMES.get(name) != cls
+    ]
+    problems += [
+        f"{name}: named after its class now, remove it from the list"
+        for name in sorted(GRANDFATHERED_NAMES)
+        if name not in misnamed_modules()
+    ]
+    assert not problems, "\n".join(problems)
+
+
 def test_this_file_follows_its_own_rules() -> None:
     """The checks themselves are small and define no class."""
     assert count_classes(Path(__file__)) == 0
@@ -202,5 +233,6 @@ def test_this_file_follows_its_own_rules() -> None:
 def test_lists_name_files_which_exist() -> None:
     """An entry of a list for a file which is gone is removed with it."""
     names = {relative(path) for path in repository_files()}
-    gone = sorted((set(GRANDFATHERED_LINES) | set(GRANDFATHERED_CLASSES)) - names)
+    listed = set(GRANDFATHERED_LINES) | set(GRANDFATHERED_CLASSES)
+    gone = sorted((listed | set(GRANDFATHERED_NAMES)) - names)
     assert not gone, f"remove from the lists: {', '.join(gone)}"

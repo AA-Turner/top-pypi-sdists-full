@@ -30,19 +30,22 @@ from shipmill.app import (
     with_home,
     write_helpers,
 )
-from shipmill.app_gh import product_refusal, run_gh
 from shipmill.autonomy import Hold
-from shipmill.cli import _product_repos, main
+from shipmill.cli import _product_repos
 from shipmill.errors import ReleaseError
-from shipmill.gate import Action, gate, state_dir
-from shipmill.gitrepo import Git
+from shipmill.forge.gh_product import product_refusal
+from shipmill.forge.gh_run import run_gh
+from shipmill.gate import Action, state_dir
+from shipmill.host.git import Git
 
 from .conftest import guarded_home
+from .gh_main import main
 from .test_agent_marker import AGENTS, Current, sent
 from .test_app import APP_ID, BOT, BOT_ID, BOT_PATH, GRANTED, REPO, FakeSigner, key_file
 from .test_app_gh import WITH_APP, Host, Runner, checkout
 from .test_app_token import FAKE_GH, FAKE_PYTHON, MintApi, executable
 from .test_gate import ISSUES, NO_PRUNE, NOW, FakeClaude, bg
+from .tick_cases import gate
 
 HOUR = dt.timedelta(hours=1)
 LISTED = ("romamo/api", "romamo/web", "other-org/sdk")
@@ -672,6 +675,25 @@ def test_s038_9_gh_product_refuses_the_commands_that_write_code_or_pull_requests
     with pytest.raises(ReleaseError, match="under --product is refused.*D-47"):
         gh(root, tmp_path, ["--product", "romamo/api", *args], host, api, runner)
     assert (api.calls, api.posts, runner.calls) == ([], [], [])
+
+
+@pytest.mark.parametrize(
+    "args",
+    [
+        ["api", "-X", "PUT", "repos/romamo/api/pulls/1/merge"],
+        ["api", "graphql", "-f", "query=mutation { mergePullRequest(input: {}) { clientMutationId } }"],
+        ["api", "-X", "PUT", "repos/romamo/api/contents/a.md", "-f", "branch=dev"],
+        ["land", "1"],
+        ["api", "-X", "PUT", "repos/romamo/api/pulls/1/update-branch"],
+    ],
+    ids=["a merge", "a merge by graphql", "a commit", "an alias", "a head"],
+)
+def test_3589_gh_product_lands_nothing(tmp_path: Path, host: Host, args: list[str]) -> None:
+    root = checkout(tmp_path, HOME)
+    api, runner = ProductApi(), Runner()
+    with pytest.raises(ReleaseError, match="is refused.*gh pr merge"):
+        gh(root, tmp_path, ["--product", "romamo/api", *args], host, api, runner)
+    assert (api.posts, runner.calls) == ([], [])
 
 
 @pytest.mark.parametrize(

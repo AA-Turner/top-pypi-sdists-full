@@ -202,6 +202,22 @@ class DouyinUserPostsInput(TypedDict, total=False):
     """Optional; omit it and routing is unchanged, with the cheapest source serving. Prefer sources whose typical response time (median over the trailing 30 days, as published on this endpoint's lane health) is under this many milliseconds; among those, the cheapest serves. This can raise your price: when the cheapest source misses the target, a faster and dearer one serves, and you are quoted and charged its price. If no source is that fast the request is still served, by whichever source offers the best speed for its price - it is never refused for being slow. Sources we have not timed are tried last. This is a preference, not a guarantee: the median describes past requests and is not a ceiling on this one, and it excludes any wait this request itself asks for. On a paginated walk it applies to the first page only: later pages stay with the source that page chose, at the price it was quoted. Minimum: 1."""
     preferQuality: NotRequired[Literal["best_value", "best_quality"]]
     """Optional; omit it and routing is unchanged, with the cheapest source serving. Choose `best_value` to prefer the source with the lowest price per quality-weighted benchmark score, or `best_quality` to prefer the source with the highest published benchmark score, which may choose a dearer source even for a small score difference. This can raise your price: when a dearer source scores better, you are quoted and charged its price. Sources without a current benchmark are tried last, and the request is never refused for lacking one. Cannot be combined with `preferLatencyUnderMs`. Has no effect on an API without a benchmark, and on a paginated walk applies to the first page only: later pages stay with the source that page chose, at the price it was quoted."""
+    requireFields: NotRequired[
+        list[
+            Literal[
+                "authorImage",
+                "authorUniqueId",
+                "authorVerified",
+                "durationMs",
+                "height",
+                "isPinned",
+                "region",
+                "width",
+            ]
+            | str
+        ]
+    ]
+    """Optional; omit it and routing is unchanged, with the cheapest source serving. Name the output fields this request must be able to return, for example `isPinned`, and it is served only by a source that returns every one of them. Fields you do not name are still returned whenever the serving source has them. This can raise your price: when the cheapest source cannot return a named field, a dearer source serves, and you are quoted and charged its price. Naming a combination that no single source returns together is refused as invalid input, with no charge."""
     secUserId: Required[str]
     """Douyin sec_user_id for the public account."""
     sort: NotRequired[Literal["newest", "most-popular"]]
@@ -771,7 +787,9 @@ class DouyinUserPostsPost(BaseModel):
     model_config = ConfigDict(extra="allow", populate_by_name=True)
 
     author_image: str | None = Field(
-        default=None, alias="authorImage", description="Author's avatar image URL."
+        default=None,
+        alias="authorImage",
+        description="Author's avatar image URL. Null when the serving source does not report it.",
     )
     author_nickname: str | None = Field(
         default=None,
@@ -786,7 +804,7 @@ class DouyinUserPostsPost(BaseModel):
     author_unique_id: str | None = Field(
         default=None,
         alias="authorUniqueId",
-        description="Author's Douyin handle (unique id).",
+        description="Author's Douyin handle (unique id). Null when the serving source does not report it.",
     )
     author_user_id: str | None = Field(
         default=None,
@@ -796,7 +814,7 @@ class DouyinUserPostsPost(BaseModel):
     author_verified: bool | None = Field(
         default=None,
         alias="authorVerified",
-        description="Whether the author's account is verified.",
+        description="Whether the author's account is verified. Null when the serving source does not report it.",
     )
     caption: str | None = Field(
         default=None,
@@ -809,20 +827,27 @@ class DouyinUserPostsPost(BaseModel):
         description="UTC epoch timestamp in seconds (Unix time). Multiply by 1000 for a JS Date in milliseconds. Populated whenever the provider has data for the entity. Present whenever the upstream returns this record.",
     )
     duration_ms: int | None = Field(
-        default=None, alias="durationMs", description="Media duration in milliseconds."
+        default=None,
+        alias="durationMs",
+        description="Media duration in milliseconds. One source knows it only to the whole second.",
     )
-    height: int | None = Field(default=None, description="Pixel height of the media.")
+    height: int | None = Field(
+        default=None,
+        description="Pixel height of the media. Null when the serving source does not report it.",
+    )
     id: str = Field(
         description="Post identifier. Populated whenever the provider has data for the entity."
     )
     image: str | None = Field(default=None, description="Cover image URL.")
-    is_pinned: bool = Field(
+    is_pinned: bool | None = Field(
+        default=None,
         alias="isPinned",
-        description="Whether the account has pinned this video to its profile; pinned videos can appear before newer ones.",
+        description="Whether the account has pinned this video to its profile; pinned videos can appear before newer ones. Null when the serving source does not report it.",
     )
     likes: int | None = Field(default=None, description="Like count.")
     region: str | None = Field(
-        default=None, description="Two-letter region code the post was published from."
+        default=None,
+        description="Two-letter region code the post was published from. Null when the serving source does not report it.",
     )
     saves: int | None = Field(default=None, description="Save count.")
     shares: int | None = Field(default=None, description="Share count.")
@@ -834,7 +859,10 @@ class DouyinUserPostsPost(BaseModel):
         default=None,
         description="Play count. Absent when the source does not report it, which means unknown rather than 0.",
     )
-    width: int | None = Field(default=None, description="Pixel width of the media.")
+    width: int | None = Field(
+        default=None,
+        description="Pixel width of the media. Null when the serving source does not report it.",
+    )
 
 
 class DouyinVideoData(BaseModel):

@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: serpyco-rs
-Version: 1.26.0
+Version: 1.27.0
 Classifier: License :: OSI Approved :: MIT License
 Classifier: Operating System :: MacOS
 Classifier: Operating System :: Microsoft :: Windows
@@ -18,5 +18,4 @@ Classifier: Programming Language :: Rust
 Requires-Dist: attributes-doc
 Requires-Dist: typing-extensions>=4.15.0
 License-File: LICENSE
-Home-Page: https://github.com/ermakov-oleg/serpyco-rs
 Requires-Python: >=3.10

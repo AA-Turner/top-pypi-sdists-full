@@ -27,6 +27,7 @@ from mcp.types import Tool, ToolAnnotations, TextContent, Resource, Prompt, Prom
 from .cli._stdio import _force_utf8_stdio
 from . import __version__
 from . import config as config_module
+from . import path_arguments as _path_arguments
 from .embeddings.advice import PROVIDER_HINT as _PROVIDER_HINT
 from . import runtime_identity
 from .tools import _arg_contract
@@ -1235,6 +1236,13 @@ async def _emit_tools_list_changed() -> None:
             await maybe_awaitable
     except (RuntimeError, TypeError, AttributeError) as exc:
         logger.warning("tools/list_changed notification failed: %s", exc, exc_info=True)
+
+
+def _index_or_none(repo: str, storage_path: str | None) -> Any | None:
+    """The project's index, or None when it will not load: the tool says why."""
+    from .tools._utils import load_repo_index_or_error
+
+    return load_repo_index_or_error(repo, storage_path)[0]
 
 
 def _get_mcp_session(mcp_server: Server | None = None) -> Any | None:
@@ -6667,6 +6675,17 @@ async def _call_tool_impl(name: str, arguments: dict) -> list[TextContent] | Cal
         except Exception:
             logger.debug("Auto-watch check failed", exc_info=True)
 
+        # Each path argument becomes the path the index holds (#1807). Here,
+        # for every tool at once, and after the refresh and the auto-watch,
+        # which may add the file. What reads `arguments` below (the tool, the
+        # journal, the key masking) sees the same final path.
+        try:
+            arguments = await asyncio.to_thread(
+                _path_arguments.respell, name, arguments, functools.partial(_index_or_none, storage_path=storage_path)
+            )
+        except Exception:
+            logger.debug("Path arguments left as written", exc_info=True)
+
         # Progress notifications for long-running tools
         _progress_cb = None
         if name in ("index_repo", "index_folder", "index_file", "embed_repo"):
@@ -8097,13 +8116,31 @@ async def _call_tool_impl(name: str, arguments: dict) -> list[TextContent] | Cal
         # served row, and minted first it attested unmasked bytes the caller
         # never received. The count is attached after the display filter.
         _redact_count = 0
+        _keys_unread = False
         if isinstance(result, dict):
             try:
                 from .redact import is_redaction_enabled, redact_dict
                 if is_redaction_enabled():
+                    # A piece of a private key is known by the file it came
+                    # from. First: the marks of the patterns would split it.
+                    from .key_files import mask_reply_keys, mask_unread
+                    try:
+                        result, _key_count, _keys_unread = await asyncio.to_thread(
+                            mask_reply_keys, result, arguments, storage_path
+                        )
+                    except Exception:
+                        logger.warning("Could not look for private keys in the reply", exc_info=True)
+                        result, _key_count = mask_unread(result)
+                        _keys_unread = bool(_key_count)
                     result, _redact_count = redact_dict(result)
+                    _redact_count += _key_count
             except Exception:
-                logger.debug("Secret redaction failed", exc_info=True)
+                # Not the unmasked reply: nobody would see that it is one.
+                logger.warning("Secret redaction failed", exc_info=True)
+                return _fail(json.dumps({
+                    "error": "The reply was not sent: masking the credentials in it failed. The server log says why.",
+                    "tool": name,
+                }, separators=(',', ':')))
 
         # Evidence receipts (#377 phase 2): opt-in per call. A receipt binds one
         # canonical subject to one snapshot and one effective operation, so a
@@ -8330,7 +8367,26 @@ async def _call_tool_impl(name: str, arguments: dict) -> list[TextContent] | Cal
         except Exception:
             logger.debug("policy notice attach failed", exc_info=True)
 
-        if _index_refresh and isinstance(result, dict) and "error" not in result:
+        if _keys_unread and isinstance(result, dict):
+            # In the body and as JSON, for the reasons at `surface_notice`.
+            result = {**result, "masking_notice": (
+                "A file named here could not be read to look for a private key in it, "
+                "so every long run of characters that looks like key text is masked."
+            )}
+            _requested_format = "json"
+        # An empty answer about a folder the index does not hold reads as "nothing there".
+        if isinstance(result, dict) and "error" not in result:
+            try:
+                _no_folder = await asyncio.to_thread(
+                    _path_arguments.folders_not_found,
+                    name, arguments, functools.partial(_index_or_none, storage_path=storage_path),
+                )
+                if _no_folder:
+                    result = {**result, "path_not_found": " ".join(_no_folder)}
+            except Exception:
+                logger.debug("Folder check failed", exc_info=True)
+        # With an error too: "File not found" may be about a file the refresh did not take in.
+        if _index_refresh and isinstance(result, dict):
             result = {**result, "index_refresh": _index_refresh}
 
         # (2026-10-28, jjg option B) The license notice, once per machine, on
@@ -8950,6 +9006,9 @@ async def run_sse_server(host: str, port: int):
     auth_mw = _make_auth_middleware()
     if auth_mw:
         middleware.append(auth_mw)
+    else:
+        from .http_guard import make_middleware as _make_host_guard
+        middleware.append(_make_host_guard(host))
     rate_mw = _make_rate_limit_middleware()
     if rate_mw:
         middleware.append(rate_mw)
@@ -9158,6 +9217,9 @@ async def run_streamable_http_server(host: str, port: int):
     auth_mw = _make_auth_middleware()
     if auth_mw:
         middleware.append(auth_mw)
+    else:
+        from .http_guard import make_middleware as _make_host_guard
+        middleware.append(_make_host_guard(host))
     rate_mw = _make_rate_limit_middleware()
     if rate_mw:
         middleware.append(rate_mw)
@@ -9979,6 +10041,7 @@ def _run_config(check: bool = False, init: bool = False, upgrade: bool = False) 
         rate = _cfg.get("rate_limit", 0)
         rate_label = f"{rate}/min per IP" if rate != 0 else "disabled"
         row("rate_limit", rate_label, _detect_source("rate_limit", 0))
+        row("allowed_hosts", str(_cfg.get("allowed_hosts", [])), _detect_source("allowed_hosts", []))
     else:
         print(f"  {dim('stdio mode — HTTP transport vars ignored')}")
 

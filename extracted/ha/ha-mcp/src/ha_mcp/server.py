@@ -10,7 +10,6 @@ Implements lazy initialization pattern for improved startup time:
 from __future__ import annotations
 
 import logging
-from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING, Annotated, Any, ClassVar
 
@@ -19,6 +18,7 @@ from pydantic import Field
 from .config import _PACKAGE_VERSION, get_global_settings
 from .errors import ErrorCode, create_error_response
 from .http_transport import HttpTransportFastMCP as FastMCP
+from .policy_status import policies_enabled, policies_live
 from .server_instructions import (
     build_skills_instructions,
     compose_instructions,
@@ -45,12 +45,12 @@ from .tool_catalog import (
 from .tools.helpers import raise_tool_error
 from .tools.tool_hints import read_only_hints
 from .transforms import DEFAULT_PINNED_TOOLS
+from .utils import skill_loader
 from .utils.skill_loader import (
     BEST_PRACTICES_SKILL_NAME,
     best_practices_skill,
     list_skill_files,
     log_skill_registration_summary,
-    parse_skill_frontmatter,
 )
 
 if TYPE_CHECKING:
@@ -88,7 +88,7 @@ class HomeAssistantSmartMCPServer:
     """Home Assistant MCP Server with smart tools and fuzzy search.
 
     Uses lazy initialization to improve startup time:
-    - Client, smart_tools, device_tools are created on first access
+    - Client and smart_tools are created on first access
     - Tool modules are discovered at startup but imported when first called
     """
 
@@ -106,7 +106,6 @@ class HomeAssistantSmartMCPServer:
 
         # Lazy initialization placeholders
         self._smart_tools: Any = None
-        self._device_tools: Any = None
         self._tools_registry: ToolsRegistry | None = None
         # Populated by _apply_settings_visibility from tool_config.json on startup
         self._user_pinned_tools: list[str] = []
@@ -120,7 +119,9 @@ class HomeAssistantSmartMCPServer:
             server_name = self.settings.mcp_server_name
             server_version = self.settings.mcp_server_version
 
-        skills = self._build_skills_instructions()
+        skills = build_skills_instructions(
+            skill_loader.get_skills_dir(), skill_tool_hidden(self.settings)
+        )
         self._instructions = {
             mode: compose_instructions(
                 skills, self.settings, tool_search=mode == "search"
@@ -157,16 +158,6 @@ class HomeAssistantSmartMCPServer:
             self._smart_tools = create_smart_search_tools(self.client)
             logger.debug("Lazily created SmartSearchTools")
         return self._smart_tools
-
-    @property
-    def device_tools(self) -> Any:
-        """Lazily create and return the device control tools."""
-        if self._device_tools is None:
-            from .tools.device_control import create_device_control_tools
-
-            self._device_tools = create_device_control_tools(self.client)
-            logger.debug("Lazily created DeviceControlTools")
-        return self._device_tools
 
     @property
     def tools_registry(self) -> ToolsRegistry:
@@ -225,12 +216,18 @@ class HomeAssistantSmartMCPServer:
         # Apply tool search transform (must come after all tools and
         # the skill guide tool are registered so it can wrap everything)
         self._apply_tool_search()
+        # Prefix exposed tool names after search has indexed the canonical catalog.
+        from .transforms.instance_identifier import install_instance_identifier
 
-        # Keep retired tool names callable for clients holding an older catalog;
-        # first in the chain, so everything after it sees the current name.
+        install_instance_identifier(self.mcp)
         from .mcp_client_context import McpClientDebugLogMiddleware
+        from .tools.instance_identifier_middleware import InstanceIdentifierMiddleware
         from .tools.renamed_tool_middleware import RenamedToolAliasMiddleware
 
+        # Map ha<digit>_* calls to ha_* before the rename alias and every later gate.
+        self.mcp.add_middleware(InstanceIdentifierMiddleware())
+        # Keep retired tool names callable for clients holding an older catalog;
+        # after the instance map, so everything after it sees the current name.
         self.mcp.add_middleware(RenamedToolAliasMiddleware(lambda: self.client))
         # After the alias, so the DEBUG line logs the current tool name.
         self.mcp.add_middleware(McpClientDebugLogMiddleware())
@@ -256,15 +253,11 @@ class HomeAssistantSmartMCPServer:
         if should_emit_llm_api_metadata():
             from .llm_exposure import LlmExposureMiddleware
 
-            # policy_live: whether the gating middleware/queue actually wired
-            # at startup — stamped so the component can distinguish configured
-            # from enforcing on the connection it is using (#1990).
+            # policy_live: whether the policies gate calls right now — stamped
+            # so the component can distinguish configured from enforcing on
+            # the connection it is using (#1990).
             self.mcp.add_middleware(
-                LlmExposureMiddleware(
-                    policy_live=lambda: (
-                        getattr(self, "approval_queue", None) is not None
-                    )
-                )
+                LlmExposureMiddleware(policy_live=lambda: policies_live(self))
             )
 
         # Entity visibility enforce mode, INBOUND half (#2015) — always
@@ -289,9 +282,8 @@ class HomeAssistantSmartMCPServer:
         # asked for an acknowledgment key it could never usefully supply).
         self._apply_strict_bps_middleware()
 
-        # Wire tool security policies middleware (#966) — opt-in via
-        # ENABLE_TOOL_SECURITY_POLICIES. Must come last so the middleware
-        # wraps the final tool surface (including the search proxies).
+        # Wire tool security policies middleware (#966). Must come last so the
+        # middleware wraps the final tool surface (including the search proxies).
         self._apply_tool_security_policies()
 
         # Constrained installs can opt into cross-session tool queuing. This
@@ -318,27 +310,6 @@ class HomeAssistantSmartMCPServer:
         # so it is innermost: its result scan sees the raw tool output before
         # any other middleware transforms it.
         self._apply_visibility_outbound_middleware()
-
-    def _get_skills_dir(self) -> Path | None:
-        """Return the bundled skills directory if it exists.
-
-        Skills are vendored via a git submodule at resources/skills-vendor/.
-        The actual skill directories live under the skills/ subdirectory
-        within that repo. Delegates to
-        :func:`ha_mcp.utils.skill_loader.get_skills_dir` so the write-tool
-        ``MandatoryBPS`` parameter resolves the same path.
-        """
-        from .utils.skill_loader import get_skills_dir
-
-        return get_skills_dir()
-
-    def _build_skills_instructions(self) -> str | None:
-        """The skills section of the instructions, or None without skills."""
-        return build_skills_instructions(
-            self._get_skills_dir(), skill_tool_hidden(self.settings)
-        )
-
-    _parse_skill_frontmatter = staticmethod(parse_skill_frontmatter)
 
     def _apply_settings_visibility(self) -> None:
         """Apply persisted tool visibility from ``tool_config.json``.
@@ -600,8 +571,9 @@ class HomeAssistantSmartMCPServer:
     def _apply_tool_security_policies(self) -> None:
         """Register the tool security policies middleware (#966).
 
-        Opt-in via ``ENABLE_TOOL_SECURITY_POLICIES``. When enabled, every
-        tool call is funneled through :class:`PolicyMiddleware`, which
+        Always installed; ``ENABLE_TOOL_SECURITY_POLICIES`` is read on every
+        call, so switching it takes effect without a restart. While it is on,
+        every tool call is funneled through :class:`PolicyMiddleware`, which
         consults the persisted :class:`Policy` and gates calls matching
         a rule until the user approves or denies via the settings UI's
         ``/api/policy/approve`` / ``/api/policy/deny`` endpoints.
@@ -635,62 +607,15 @@ class HomeAssistantSmartMCPServer:
                 exc_info=True,
             )
 
-        if not self.settings.enable_tool_security_policies:
-            return
+        from .policy.gate import build_policy_gate
 
-        try:
-            from .policy.approval_queue import ApprovalQueue
-            from .policy.decisions import ApprovalResponseListener
-            from .policy.middleware import PolicyMiddleware
-            from .policy.model import Policy
-            from .policy.persistence import load_policy
-            from .policy.server_channels import (
-                approval_ws_client,
-                emit_approval_result_as,
-            )
-            from .utils.data_paths import get_data_dir
-        except ImportError:
-            logger.exception(
-                "Tool Security Policies enabled (ENABLE_TOOL_SECURITY_POLICIES=true) "
-                "but the policy package failed to import. TOOL SECURITY GATING IS NOT ACTIVE; "
-                "all tool calls pass through ungated. Verify ha_mcp.policy is importable."
-            )
-            return
-
-        self.approval_queue = ApprovalQueue()
-        data_dir = get_data_dir()
-
-        def _policy_provider() -> Policy:
-            # Re-read from disk each call so UI edits via PUT
-            # /api/policy/config take effect immediately. The file is
-            # tiny; the cost is negligible relative to the network/HA
-            # roundtrip of a gated tool call.
-            return load_policy(data_dir)
-
-        # Reads the same policy file as the middleware, so the toggle that
-        # opens this channel is the one the user flips in the settings UI,
-        # with no restart in between.
-        self.approval_response_listener = ApprovalResponseListener(
-            policy_provider=_policy_provider,
-            queue=self.approval_queue,
-            data_dir=data_dir,
-            get_ws_client=partial(approval_ws_client, self),
-            emit_result=partial(emit_approval_result_as, self),
-        )
-
-        self.mcp.add_middleware(
-            PolicyMiddleware(
-                policy_provider=_policy_provider,
-                queue=self.approval_queue,
-                get_client=lambda: self.client,
-                ensure_decisions_listener=(
-                    self.approval_response_listener.ensure_subscribed
-                ),
-            )
-        )
+        gate = build_policy_gate(self)
+        self.approval_queue = gate.queue
+        self.approval_response_listener = gate.listener
+        self.mcp.add_middleware(gate.middleware)
         logger.info(
-            "Tool security policies middleware registered (data_dir=%s)",
-            data_dir,
+            "Tool security policies middleware registered, switched %s",
+            "on" if policies_enabled() else "off",
         )
 
     def _apply_read_only_catalog_filter(self) -> None:
@@ -736,24 +661,10 @@ class HomeAssistantSmartMCPServer:
         (consults ``strict_bps_effective()`` per call), so a toggle applies
         live in standalone-HTTP/embedded mode like ``read_only_mode``
         (other modes pick it up on restart).
-
-        Also emits a startup WARNING when the child flag is on while its
-        parent (``enable_mandatory_bps``) is off: strict mode is inert in
-        that configuration, and env-var users (Docker, uvx, pip) would
-        otherwise have no signal that their strict toggle does nothing.
-        Precedent: the lite-docstrings warning.
         """
-        from .strict_bps import StrictBpsMiddleware
+        from .strict_bps import StrictBpsMiddleware, warn_about_strict_bps_settings
 
-        if self.settings.enable_strict_mandatory_bps and (
-            not self.settings.enable_mandatory_bps
-        ):
-            logger.warning(
-                "ENABLE_STRICT_MANDATORY_BPS is on but ENABLE_MANDATORY_BPS is "
-                "off — strict best-practices mode is INERT. The strict gate only "
-                "engages when the mandatory-BPS master switch is also on. Enable "
-                "ENABLE_MANDATORY_BPS to activate the acknowledgment gate."
-            )
+        warn_about_strict_bps_settings(self.settings)
 
         # Unfiltered catalog lookup so the gate can pass through calls to
         # gate-map tools that never registered (e.g. ha_config_set_yaml with
@@ -825,7 +736,7 @@ class HomeAssistantSmartMCPServer:
             "guidance_count": 0,
         }
 
-        skills_dir = self._get_skills_dir()
+        skills_dir = skill_loader.get_skills_dir()
 
         # Phase 1+2: Best-effort MCP resource registration. The skill
         # tool stands on its own (just reads disk in the handler), so
@@ -932,7 +843,7 @@ class HomeAssistantSmartMCPServer:
             # boot (gate fails open), operator runs `git submodule update
             # --init` in place, the gate flips ON, but a captured None here
             # would keep the acknowledgment key unobtainable until restart.
-            return self._handle_skill_guide_call(self._get_skills_dir(), file)
+            return self._handle_skill_guide_call(skill_loader.get_skills_dir(), file)
 
         self.mcp.tool(
             name=SKILL_TOOL_NAME,
@@ -978,9 +889,9 @@ class HomeAssistantSmartMCPServer:
                     ),
                     context={"file": file},
                     suggestions=[
-                        "Ask the server operator to initialize the "
-                        "skills-vendor submodule "
-                        "(`git submodule update --init`).",
+                        "If the skills-vendor submodule is missing, ask the "
+                        "server operator to run "
+                        "`git submodule update --init`.",
                     ],
                 )
             )
@@ -1015,10 +926,7 @@ class HomeAssistantSmartMCPServer:
                     ErrorCode.INTERNAL_ERROR,
                     message=f"Could not read file {file!r} in skill {skill!r}: {e}",
                     context={"skill": skill, "file": file},
-                    suggestions=[
-                        "Check filesystem permissions on the skills-vendor directory.",
-                        "Check the server logs for the underlying OSError.",
-                    ],
+                    suggestions=["Check the file in the skills-vendor directory."],
                 )
             )
 

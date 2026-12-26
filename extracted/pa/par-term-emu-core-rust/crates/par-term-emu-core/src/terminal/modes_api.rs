@@ -5,6 +5,7 @@ use super::Terminal;
 use crate::color::Color;
 use crate::cursor::CursorStyle;
 use crate::debug;
+use crate::graphics::PlacementBuffer;
 use crate::mouse::{MouseEncoding, MouseMode};
 use crate::terminal::replay_snapshot::SavedDecState;
 
@@ -48,13 +49,17 @@ impl Terminal {
             // Save current (primary) cursor position before switching
             let primary_cursor = self.cursor;
             self.alt_screen_active = true;
+            self.graphics
+                .graphics_store
+                .set_active_buffer(PlacementBuffer::Alternate);
+            self.pending_wrap = false;
             // Restore alternate screen cursor (or use saved position)
             (self.cursor.col, self.cursor.row) = (self.alt_cursor.col, self.alt_cursor.row);
             // Save primary cursor for when we switch back
             self.alt_cursor = primary_cursor;
             if clear_alt {
                 // Clear the alternate screen buffer to ensure it starts blank
-                self.alt_grid.clear();
+                self.clear_alternate_screen();
             }
             self.invalidate_visible_screen();
             // Notify about alt screen entry
@@ -81,11 +86,15 @@ impl Terminal {
             self.charset_state.rep_char = None;
             debug::log_screen_switch(false, "use_primary_screen");
             if clear_alt {
-                self.alt_grid.clear();
+                self.clear_alternate_screen();
             }
             // Save current (alternate) cursor position before switching
             let alt_cursor = self.cursor;
             self.alt_screen_active = false;
+            self.graphics
+                .graphics_store
+                .set_active_buffer(PlacementBuffer::Primary);
+            self.pending_wrap = false;
             // Restore primary cursor
             (self.cursor.col, self.cursor.row) = (self.alt_cursor.col, self.alt_cursor.row);
             // Save alternate cursor for when we switch back
@@ -199,6 +208,7 @@ impl Terminal {
         self.cursor.row = self.cursor.row.min(last_row);
         // A wrap can only be pending where printing would set one.
         self.pending_wrap = dec.pending_wrap
+            && self.modes.auto_wrap
             && (self.cursor.col + 1 == cols
                 || (self.margins.use_lr_margins && self.cursor.col == self.margins.right_margin));
     }

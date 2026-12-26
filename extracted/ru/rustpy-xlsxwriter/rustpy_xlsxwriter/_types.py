@@ -9,31 +9,47 @@ side, which is what actually rejects an unknown key;
 Every one is ``total=False``: no key is required at the type level, because
 which ones a rule needs depends on its ``type``, and Rust reports that with a
 message naming the rule kind.
+
+Containers are typed ``Mapping`` and ``Sequence`` so a dict or list built in a
+variable (``{"name": 22}``, a ``dict[str, int]``) is accepted where a float is
+expected. The writers still want a real ``dict`` where a mapping is taken, as
+typeshed's own stubs assume of a ``Mapping`` argument.
 """
 
 from __future__ import annotations
 
 import datetime
 import os
-from typing import TYPE_CHECKING, Dict, List, Tuple, TypedDict, Union
+from typing import Any, Mapping, Optional, Protocol, Sequence, Tuple, TypedDict, Union
 
-if TYPE_CHECKING:
-    from .rustpy_xlsxwriter import Format, RichText
+# At runtime too, so ``typing.get_type_hints`` resolves the rules that name them.
+from .rustpy_xlsxwriter import Format, RichText
 
 __all__ = [
+    "BinaryWriter",
     "Button",
+    "Buttons",
     "CellSpec",
+    "Cells",
     "Chart",
+    "ChartBase",
     "ChartErrorBars",
     "ChartSeries",
     "ChartTrendline",
+    "Charts",
     "Chartsheet",
+    "ConditionalFormats",
     "ConditionalRule",
     "DataValidation",
+    "DataValidations",
     "DocProperties",
+    "FilterRule",
+    "FilterSpec",
     "Image",
+    "Images",
     "Margins",
     "Note",
+    "Notes",
     "Outline",
     "OutlineColumnGroup",
     "OutlineRowGroup",
@@ -41,10 +57,18 @@ __all__ = [
     "Protection",
     "SheetView",
     "Sparkline",
-    "FilterRule",
+    "Sparklines",
     "TableOptions",
     "Textbox",
+    "Textboxes",
 ]
+
+
+class BinaryWriter(Protocol):
+    """What a file-object target needs: a ``write`` taking bytes, such as a
+    file opened in ``"wb"``, ``io.BytesIO`` or ``gzip.open(..., "wb")``."""
+
+    def write(self, b: bytes, /) -> object: ...
 
 
 class DocProperties(TypedDict, total=False):
@@ -60,7 +84,7 @@ class DocProperties(TypedDict, total=False):
     comment: str
     status: str
     hyperlink_base: str
-    custom: Dict[str, Union[str, int, float, bool, datetime.date, datetime.datetime]]
+    custom: Mapping[str, Union[str, int, float, bool, datetime.date, datetime.datetime]]
 
 
 class Protection(TypedDict, total=False):
@@ -117,10 +141,10 @@ class PageSetup(TypedDict, total=False):
     landscape: bool
     paper_size: int
     margins: Margins
-    print_area: Tuple[int, int, int, int]
-    repeat_rows: Union[int, Tuple[int, int]]
-    repeat_columns: Union[int, Tuple[int, int]]
-    fit_to_pages: Tuple[int, int]
+    print_area: Sequence[int]
+    repeat_rows: Union[int, Sequence[int]]
+    repeat_columns: Union[int, Sequence[int]]
+    fit_to_pages: Sequence[int]
     scale: int
     center_horizontally: bool
     center_vertically: bool
@@ -161,8 +185,8 @@ OutlineColumnGroup = TypedDict(
 class Outline(TypedDict, total=False):
     """Collapsible row and column groups, passed as ``outline``."""
 
-    rows: List[OutlineRowGroup]
-    columns: List[OutlineColumnGroup]
+    rows: Sequence[OutlineRowGroup]
+    columns: Sequence[OutlineColumnGroup]
     symbols_above: bool
     symbols_to_left: bool
 
@@ -213,7 +237,7 @@ class Button(TypedDict, total=False):
 class Image(TypedDict, total=False):
     """One anchored image. Give either ``path`` or ``data``, not both."""
 
-    path: Union[str, os.PathLike]
+    path: Union[str, os.PathLike[str]]
     data: bytes
     row: int
     col: int
@@ -250,47 +274,44 @@ class ChartSeries(TypedDict, total=False):
     values: str
     name: str
     color: str
-    point_colors: List[str]
+    point_colors: Sequence[str]
     trendline: Union[str, ChartTrendline]
     error_bars: Union[str, ChartErrorBars]
     secondary_axis: bool
 
 
-class Chart(TypedDict, total=False):
-    """One chart anchored to a cell."""
+class ChartBase(TypedDict, total=False):
+    """The keys every chart takes: a [`Chart`][rustpy_xlsxwriter.Chart] without
+    its placement and size, which is what ``FastExcel.chartsheet()`` takes."""
 
     type: str
-    series: List[Union[str, ChartSeries]]
+    series: Sequence[Union[str, ChartSeries]]
     categories: str
-    row: int
-    col: int
     title: str
     x_axis: str
     y_axis: str
     y2_axis: str
-    width: int
-    height: int
     style: int
     legend: bool
 
 
-class Chartsheet(TypedDict, total=False):
-    """A sheet that is only a chart: a :class:`Chart` without ``row``,
+class Chart(ChartBase, total=False):
+    """One chart anchored to a cell."""
+
+    row: int
+    col: int
+    width: int
+    height: int
+
+
+class Chartsheet(ChartBase, total=False):
+    """A sheet that is only a chart: a [`Chart`][rustpy_xlsxwriter.Chart] without ``row``,
     ``col``, ``width`` and ``height`` (it fills its tab), plus the data sheet
     it reads and, optionally, its position among all the sheets (0-based;
     left out, it goes after them)."""
 
     source: str
     position: int
-    type: str
-    series: List[Union[str, ChartSeries]]
-    categories: str
-    title: str
-    x_axis: str
-    y_axis: str
-    y2_axis: str
-    style: int
-    legend: bool
 
 
 # ``and`` and ``or`` are keywords, so this one has to use the functional form.
@@ -306,7 +327,7 @@ FilterRule = TypedDict(
 )
 """One autofilter condition, with an optional second under ``and`` or ``or``."""
 
-FilterSpec = Union[List[Union[str, float, None]], FilterRule]
+FilterSpec = Union[Sequence[Union[str, float, None]], FilterRule]
 """A column's filter: the values to keep (``None`` or NaN for blanks), or a condition."""
 
 
@@ -340,7 +361,7 @@ class DataValidation(TypedDict, total=False):
     value: float
     min: float
     max: float
-    values: List[str]
+    values: Sequence[str]
     formula: str
     input_title: str
     input_message: str
@@ -359,7 +380,7 @@ class ConditionalRule(TypedDict, total=False):
     value: Union[float, str]
     min: float
     max: float
-    format: "Format"
+    format: Format
     color: str
     bar_only: bool
     min_color: str
@@ -375,7 +396,7 @@ class ConditionalRule(TypedDict, total=False):
     border: bool
     classic: bool
     icons: str
-    thresholds: List[Union[float, str]]
+    thresholds: Sequence[Union[float, str]]
     threshold_type: str
     reverse: bool
     icons_only: bool
@@ -385,9 +406,11 @@ class CellSpec(TypedDict, total=False):
     """One cell of ``cells``, for a value that needs a format, a note, or is
     a formula. A bare value is the short form for ``{"value": ...}``."""
 
-    value: Union[str, "RichText", float, int, bool, datetime.date, datetime.datetime, None]
+    value: Union[
+        str, RichText, float, int, bool, datetime.date, datetime.datetime, datetime.time, None
+    ]
     formula: str
-    format: "Format"
+    format: Format
     note: str
 
 
@@ -395,32 +418,60 @@ class CellSpec(TypedDict, total=False):
 # Collections, as the options actually arrive
 # ---------------------------------------------------------------------------
 
-Notes = Dict[str, Union[str, Note]]
+Notes = Mapping[str, Union[str, Note]]
 """Notes keyed by column name."""
 
-Images = List[Image]
+Images = Sequence[Image]
 """Images anchored to a cell."""
 
-Textboxes = List[Textbox]
+Textboxes = Sequence[Textbox]
 """Textboxes floating above the grid."""
 
-Buttons = List[Button]
+Buttons = Sequence[Button]
 """Buttons that run a macro."""
 
-Cells = Dict[
+Cells = Mapping[
     str,
-    Union[str, "RichText", float, int, bool, datetime.date, datetime.datetime, None, CellSpec],
+    Union[
+        str,
+        RichText,
+        float,
+        int,
+        bool,
+        datetime.date,
+        datetime.datetime,
+        datetime.time,
+        None,
+        CellSpec,
+    ],
 ]
 """Single cells keyed by A1 reference, such as ``{"A1": "Report"}``."""
 
-Charts = List[Chart]
+Charts = Sequence[Chart]
 """Charts anchored to a cell."""
 
-Sparklines = Dict[str, Sparkline]
+Sparklines = Mapping[str, Sparkline]
 """Sparklines keyed by the column they are drawn in."""
 
-DataValidations = Dict[str, DataValidation]
+DataValidations = Mapping[str, DataValidation]
 """Validation rules keyed by column name."""
 
-ConditionalFormats = Dict[str, Union[ConditionalRule, List[ConditionalRule]]]
+ConditionalFormats = Mapping[str, Union[ConditionalRule, Sequence[ConditionalRule]]]
 """Conditional formats keyed by column name."""
+
+# Not in ``__all__``: the stub re-exports these with the other aliases it owns.
+
+MergeRange = Union[
+    Tuple[int, int, int, int, Any],
+    Tuple[int, int, int, int, Any, Optional[Format]],
+]
+"""One merged cell range: ``(first_row, first_col, last_row, last_col, value)``,
+optionally followed by a [`Format`][rustpy_xlsxwriter.Format]."""
+
+UrlColumns = Union[Sequence[str], Mapping[str, str]]
+"""Link columns — a list of column names, or ``{url column: display-text column}``.
+A bare ``str`` is refused at runtime: wrap a single column name in a list."""
+
+IgnoreErrors = Union[Sequence[str], Mapping[str, str]]
+"""Error indicators to suppress, by column. A bare ``str`` is refused at runtime:
+wrap a single column name in a list."""

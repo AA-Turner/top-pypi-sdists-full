@@ -36,6 +36,7 @@ class ContainerAppUpdate:
             and secrets, has the plan's size, no port and no `/data` volume. A worker is a long-running process; a cron job
             runs on its schedule (UTC), one run at a time, stopped after an hour. At most 3 workers and 5 cron jobs. A paid-
             plan feature: on the free plan a non-empty list is 402 `free_no_processes`. A change cuts a new release.
+        health_email (bool | Unset): Turn the weekly health e-mail for this app on or off. Cuts no new release.
         pr_previews (bool | Unset): Turn preview deploys per pull request on or off. Cuts no new release. Off also
             removes the app's open preview apps at once.
     """
@@ -48,6 +49,7 @@ class ContainerAppUpdate:
     auto_deploy: bool | Unset = UNSET
     runtime: ContainerAppUpdateRuntime | Unset = UNSET
     processes: list[ContainerAppUpdateProcessesItem] | Unset = UNSET
+    health_email: bool | Unset = UNSET
     pr_previews: bool | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
@@ -79,6 +81,8 @@ class ContainerAppUpdate:
                 processes_item = processes_item_data.to_dict()
                 processes.append(processes_item)
 
+        health_email = self.health_email
+
         pr_previews = self.pr_previews
 
         field_dict: dict[str, Any] = {}
@@ -100,6 +104,8 @@ class ContainerAppUpdate:
             field_dict["runtime"] = runtime
         if processes is not UNSET:
             field_dict["processes"] = processes
+        if health_email is not UNSET:
+            field_dict["health_email"] = health_email
         if pr_previews is not UNSET:
             field_dict["pr_previews"] = pr_previews
 
@@ -145,6 +151,8 @@ class ContainerAppUpdate:
 
                 processes.append(processes_item)
 
+        health_email = d.pop("health_email", UNSET)
+
         pr_previews = d.pop("pr_previews", UNSET)
 
         container_app_update = cls(
@@ -156,6 +164,7 @@ class ContainerAppUpdate:
             auto_deploy=auto_deploy,
             runtime=runtime,
             processes=processes,
+            health_email=health_email,
             pr_previews=pr_previews,
         )
 

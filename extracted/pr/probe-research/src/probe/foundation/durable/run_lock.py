@@ -74,7 +74,7 @@ class RunLock:
         self._handle = None
         self._is_host_local = False
         self._stop_touching = None
-        self._swap = threading.Lock()
+        self._swap = threading.RLock()
         self._pid = os.getpid()
 
     def acquire(self) -> bool:
@@ -513,6 +513,34 @@ def is_run_held(run_id: str) -> bool:
         return any(entry.exists() and _flock_is_held(entry) for entry in entries)
     except Exception:  # noqa: BLE001
         return False
+
+
+def ask_run_lock(run_id: str) -> bool | None:
+    """`is_run_held` for a run of another machine: it removes nothing, and says None where that machine's lock may not
+    show here. False: nobody has it, or nobody left one on a disk that only one machine can have."""
+    try:
+        directory, name = runs_dir(), _to_safe_name(run_id)
+        entry = directory / f"{name}{FLOCK_SUFFIX}"
+        if entry.exists():
+            try:
+                record = json.loads(entry.read_text())
+            except ValueError:
+                record = {}
+            is_host_local = record.get("host_local") is not False
+            with open(entry, "r+") as handle:
+                _fcntl().flock(handle.fileno(), _fcntl().LOCK_SH | _fcntl().LOCK_NB)
+            return None if is_host_local or _get_lock_reach(directory) is None else False
+        return False if _get_lock_reach(directory) == "machine" else None
+    except BlockingIOError:
+        return True
+    except Exception:  # noqa: BLE001 -- not known
+        return None
+
+
+def _get_lock_reach(folder: Path):
+    from ..os_backend.filesystems import get_lock_reach
+
+    return get_lock_reach(folder)
 
 
 def live_runs() -> list[str]:

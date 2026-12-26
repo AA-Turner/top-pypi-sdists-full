@@ -9,6 +9,7 @@ from typing import Any
 from ....foundation.safe_warn import safe_warn as _diagnostics
 from ... import errors
 from ...session_marker import SIGN_IN_HINT
+from ...routes import WriteOp, path_for
 from ...artifact.storage_handlers import multipart as _multipart
 from ...capture import outputs as _outputs
 from ..launch import preempt as _preempt
@@ -34,6 +35,8 @@ def is_close_kept(result: object) -> bool:
 
 #: The most a close with no `probe_finish` of its own waits to post its losses onto the run; then it queues (PR19).
 _LOSS_REPORT_SECONDS = 5.0
+#: What a SIGTERM's direct close leaves of the grace for the spill after it (at most half of what is left).
+_SPILL_RESERVE_SECONDS = 1.0
 #: `probe_finish.outbox` of a SIGTERM's close sent ahead of its writes (H2): the service goes too.
 SERVICE_STOPS_WITH_JOB = "service_stops_with_job"
 
@@ -154,7 +157,7 @@ class CloseMixin:
         # D17: the run's log and folder queue before the drain, never blocking it.
         self._finalize_capture(
             budget=min(_outputs.close_budget(), max(0.0, drain_deadline - time.monotonic())),
-            # Sent from here, not by the outbox's own drain: a process killed at it is recovered too.
+            # Sent from here, not by the outbox's own drain: a process killed at it is a killed job.
             should_keep_record=not self._delivers_by_worker(),
         )
         self._end_watch()
@@ -190,13 +193,15 @@ class CloseMixin:
             pending, dead, set_aside, delivered, auth_blocked = self._drain_until(
                 drain_deadline, strict=strict
             )
+        drain_deadline = self._cap_by_ending(drain_deadline)
         self._settle_uploads_still_running(drain_deadline)
         undelivered = len(pending) + len(stuck)
         if strict:
             # Raised with the run lock still held: a run that refuses to close is still open.
             self._raise_if_writes_outstanding(dead, undelivered, auth_blocked, timeout, set_aside=set_aside)
         accounting = self._count_close_accounting(dead, set_aside=len(set_aside), deadline=deadline)
-        if verdict_sent:
+        lost_with = self._preempted_outbox_goes_with_machine() if undelivered else None
+        if verdict_sent and lost_with is None:
             settled = self._close_after_verdict(
                 accounting, undelivered, delivered, auth_blocked, timeout, dead=dead, set_aside=set_aside
             )
@@ -207,10 +212,12 @@ class CloseMixin:
             )
             return settled if "finish_queued" in settled else row  # a report of what was lost stays the answer
         with deadline_scope(deadline):
-            lost_with = self._preempted_outbox_goes_with_machine() if undelivered else None
             if lost_with is not None:
                 return self._close_preempted_directly(
-                    status, summary, undelivered, delivered, accounting, lost_with
+                    status, summary, undelivered, delivered, accounting, lost_with, is_verdict_sent=verdict_sent,
+                    has_verdict_landed=(
+                        verdict_sent and not self._was_verdict_dropped and self._latest_terminal_patch() is None
+                    ),
                 )
             if undelivered:
                 # The terminal status is DEFERRED behind the queued writes (DESIGN.md).
@@ -460,21 +467,23 @@ class CloseMixin:
             deadline=deadline,
         )
         lost_with = self._preempted_outbox_goes_with_machine()
-        warning = None if lost_with else (
-            f"probe: run {self.id} closed {status} on SIGTERM ahead of {left} queued write(s): the Probe "
-            "service sending them stops with this job; what it has not sent stays on disk for the next "
-            f"one there (probe_finish.undelivered). {self._describe_drain()}"
-        )
         self.stop_heartbeat()
         with deadline_scope(deadline):
             report = self._close_preempted_directly(
-                status, summary, left, 0, accounting, lost_with or SERVICE_STOPS_WITH_JOB, warning=warning
+                status, summary, left, 0, accounting, lost_with or SERVICE_STOPS_WITH_JOB
             )
         if time.monotonic() < wait_deadline:
             self._client._kick_drainer(force=True)
             rest = self._wait_for_worker(wait_deadline)
             report.update(remaining=rest.pending + rest.held, delivered=rest.delivered)
         return report
+
+    def _send_finish_mark(self, close_summary: dict) -> dict | None:
+        """The mark alone, onto a run the server already ended: no status, no end. The row; None when not sent."""
+        if not self._owns_run_fields() or not getattr(self, "_sends_terminal_status", True):
+            return self._data  # another writer's summary: this one's losses go as a report of its own
+        body = _summary_wire({"probe_finish": close_summary["probe_finish"]})
+        return self._client.write("PATCH", path_for(WriteOp.RUN_PATCH, self.id), body, sync=True, strict=False)
 
     def _close_preempted_directly(
         self,
@@ -485,8 +494,9 @@ class CloseMixin:
         accounting: dict,
         lost_with: str,
         *,
-        warning: str | None = None,
         spill_deadline: float | None = None,
+        is_verdict_sent: bool = False,
+        has_verdict_landed: bool = False,
     ) -> dict:
         """The close of a run whose outbox dies with the machine (a SIGTERM's, or any close
         whose wait ended with writes still queued on a throwaway disk, D28): sent NOW, marking
@@ -494,12 +504,20 @@ class CloseMixin:
         worker that dies with the container -- or behind a draining lease beat that would keep a
         dead run live for an hour. What is still queued may yet go out before the machine does.
         Then, on a throwaway disk, the outbox is PUT to the run's spill URL (T9.24) until
-        ``spill_deadline`` (default: the SIGTERM's grace, else `SPILL_SECONDS`; 0 skips it)."""
+        ``spill_deadline`` (default: the SIGTERM's grace, else `SPILL_SECONDS`; 0 skips it).
+        ``is_verdict_sent``: a `set_status` queued the verdict before: it goes again as it was, its end and metrics too,
+        now with the mark. ``has_verdict_landed``: the server has it, and someone may have corrected it since, so
+        only the mark goes."""
+        from ...delivery.transport.deadlines import deadline_scope
+
+        ended_at, sent_summary, is_end_named = self._sent_close
+        if is_verdict_sent:
+            status, summary = self._closed_status, sent_summary
         accounting = {**accounting, "undelivered": undelivered, "outbox": lost_with}
         whose = {"session_id": self.session_id, "undelivered_session": self.session_id}
         close_summary = _with_finish_accounting(summary, {**accounting, **whose})
         preempted = _preempt.ending()
-        if preempted is not None and preempted.exit_code is not None:
+        if self._is_finish_for_sigterm and preempted is not None and preempted.exit_code is not None:
             # The exit span `finish()` queued sits behind that same data: sent
             # directly too (the same row, so a queued copy landing is harmless).
             from ... import fluent
@@ -508,15 +526,26 @@ class CloseMixin:
                 self, -preempted.signum, "signal", status, extra=preempted.facts(), direct=True
             )
         self._terminal_in_flight = status
-        result = self.set_status(
-            status, ended_at=_now(), summary=close_summary, sync=True, strict=False
-        )
-        spill = None
         try:  # `probe outbox pause` holds every write here: the spill must not send them around it
             is_paused = bool(undelivered) and self._client.journal.paused
         except Exception:  # noqa: BLE001 -- unreadable: as not paused, as the drain reads it
             is_paused = False
-        if lost_with != SERVICE_STOPS_WITH_JOB and undelivered and not is_paused:
+        should_spill = lost_with != SERVICE_STOPS_WITH_JOB and bool(undelivered) and not is_paused
+        close_deadline = None
+        if preempted is not None and should_spill:  # a server that hangs must not take the spill's time too
+            left = preempted.deadline - time.monotonic()
+            close_deadline = get_status_deadline(
+                preempted, preempted.deadline - min(_SPILL_RESERVE_SECONDS, max(0.0, left / 2))
+            )
+        with deadline_scope(close_deadline):
+            if has_verdict_landed:
+                # Closed already, whatever becomes of its mark (queued when it does not land).
+                result = self._send_finish_mark(close_summary) or self._data or {}
+            else:  # the queued copy's own end: the next service replays that copy, which would move a later one back
+                result = self.set_status(status, ended_at=ended_at or _now(), summary=close_summary, sync=True,
+                                         strict=False, is_end_named=is_end_named)
+        spill = None
+        if should_spill:
             if spill_deadline is None:
                 spill_deadline = preempted.deadline if preempted is not None else time.monotonic() + SPILL_SECONDS
             spill = send_run_spill(self, spill_deadline)
@@ -530,7 +559,13 @@ class CloseMixin:
                 self._post_losses_onto_run(to_finish_lines(self.losses.get_losses()))
         on_sigterm = " on SIGTERM" if preempted is not None else ""
         folder = get_run_queue(self)
-        if warning is None and result is None:
+        warning = None
+        if lost_with == SERVICE_STOPS_WITH_JOB:
+            ended = "could not be closed" if result is None else f"closed {status}"
+            warning = (f"probe: run {self.id} {ended} on SIGTERM ahead of {undelivered} queued write(s): the Probe "
+                       "service sending them stops with this job; what it has not sent stays on disk for the next "
+                       f"one there (probe_finish.undelivered). {self._describe_drain()}")
+        elif result is None:
             # It fell open into the same outbox: the close goes with the machine too.
             warning = (f"probe: run {self.id} could not be closed{on_sigterm}: the server did not take its close, so "
                        f"it and {undelivered} write(s) are not sent yet. They stay in {folder}, on {lost_with}, which "
@@ -759,10 +794,10 @@ class CloseMixin:
                 **accounting,
             }
         return self._data
-from probe.sdk.run.closing.drain import _close_reserve  # noqa: E402 -- pieces need each other; the front door loads this one first
+from probe.sdk.run.closing.drain import _close_reserve, get_status_deadline  # noqa: E402 -- pieces need each other; the front door loads this one first
 from probe.sdk.run.metrics.values import _now  # noqa: E402 -- pieces need each other; the front door loads this one first
 import probe.sdk.run.closing.stored as _stored  # noqa: E402 -- loaded before a close: a frozen home holds an import (S6)
-from probe.sdk.run.summary import _with_finish_accounting  # noqa: E402 -- pieces need each other; the front door loads this one first
+from probe.sdk.run.summary import _summary_wire, _with_finish_accounting  # noqa: E402 -- pieces need each other; the front door loads this one first
 
 
 def _is_service_fate_shared() -> bool:

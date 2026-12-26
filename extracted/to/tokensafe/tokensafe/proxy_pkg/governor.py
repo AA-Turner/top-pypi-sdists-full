@@ -26,6 +26,8 @@ _COLD_CACHE_PENDING: Dict[Tuple[str, str], bool] = {}
 
 
 _FROZEN_FROM: Dict[Tuple[str, str, str], int] = {}
+_SESSION_LAST_TS: Dict[Tuple[str, str], float] = {}
+_SESSION_TTL_1H: Dict[Tuple[str, str], bool] = {}
 
 
 _CACHE_STATE_LOCK = threading.Lock()
@@ -45,6 +47,8 @@ def _bound_cache_state() -> None:
         fget("_SESSION_CACHE_WARM", _SESSION_CACHE_WARM),
         fget("_COLD_CACHE_PENDING", _COLD_CACHE_PENDING),
         fget("_FROZEN_FROM", _FROZEN_FROM),
+        fget("_SESSION_LAST_TS", _SESSION_LAST_TS),
+        fget("_SESSION_TTL_1H", _SESSION_TTL_1H),
     ):
         overflow = len(state) - limit
         if overflow > 0:
@@ -91,6 +95,10 @@ def _apply_effort_clamp(
             break
 
     is_deep = bool(_DEEP_REASONING_RE.search(last_user_text)) or len(last_user_text) >= 600
+    # Safety rule (v5.25): NEVER clamp reasoning effort when the latest tool
+    # output reports an error, failure, traceback, exception, or conflict.
+    if last_role == "tool" and _tool_msg_has_error(last_msg):
+        return None
     if last_role == "tool":
         target_effort = "low"
     elif not is_deep:
@@ -98,19 +106,43 @@ def _apply_effort_clamp(
     else:
         return None
 
+    if provider == "gemini":
+        gen_cfg = payload.get("generationConfig")
+        if isinstance(gen_cfg, dict) and isinstance(gen_cfg.get("thinkingConfig"), dict):
+            budget = 512 if target_effort == "low" else 2048
+            cur_b = gen_cfg["thinkingConfig"].get("thinkingBudget")
+            if cur_b is None or (isinstance(cur_b, (int, float)) and cur_b > budget) or strict:
+                gen_cfg["thinkingConfig"]["thinkingBudget"] = budget
+                return target_effort
+        return None
+
     if provider == "anthropic":
         thinking_cfg = payload.get("_tokensafe_thinking_cfg") or payload.get("thinking")
         out_cfg = payload.get("_tokensafe_output_config") or payload.get("output_config")
         model_l = str(payload.get("model") or "").lower()
+        clamped_any = False
+        if isinstance(thinking_cfg, dict) and thinking_cfg.get("type") == "enabled":
+            cur_budget = thinking_cfg.get("budget_tokens")
+            target_budget = 1024 if last_role == "tool" else 2048
+            if isinstance(cur_budget, int) and (cur_budget > target_budget or (strict and cur_budget != target_budget)):
+                new_think = dict(thinking_cfg)
+                new_think["budget_tokens"] = max(1024, target_budget)
+                payload["_tokensafe_thinking_cfg"] = new_think
+                if isinstance(payload.get("thinking"), dict):
+                    payload["thinking"] = new_think
+                cur_max = payload.get("max_tokens")
+                if isinstance(cur_max, int) and cur_max <= new_think["budget_tokens"]:
+                    payload["max_tokens"] = new_think["budget_tokens"] + 1024
+                clamped_any = True
         # Only touch payloads that use thinking/effort or GLM/Claude models.
         if thinking_cfg is None and out_cfg is None and "glm" not in model_l and "claude" not in model_l:
-            return None
+            return target_effort if clamped_any else None
         out_cfg_dict = dict(out_cfg) if isinstance(out_cfg, dict) else {}
         cur_effort = str(out_cfg_dict.get("effort") or "").strip().lower()
         if cur_effort and cur_effort not in ("high", "max", "xhigh", "ultra", "auto", "adaptive") and not strict:
-            return None
+            return target_effort if clamped_any else None
         if cur_effort == "high" and not strict and last_role != "tool":
-            return None
+            return target_effort if clamped_any else None
         out_cfg_dict["effort"] = target_effort
         payload["_tokensafe_output_config"] = out_cfg_dict
         return target_effort
@@ -120,7 +152,161 @@ def _apply_effort_clamp(
         if cur_re in ("", "high", "xhigh", "max") or strict:
             payload["reasoning_effort"] = target_effort
             return target_effort
+    # OpenAI Responses API `reasoning.effort`
+    if isinstance(payload.get("reasoning"), dict):
+        cur_r = str(payload["reasoning"].get("effort") or "").strip().lower()
+        if cur_r in ("", "high", "xhigh", "max") or strict:
+            payload["reasoning"]["effort"] = target_effort
+            return target_effort
     return None
+
+
+_TOOL_ERROR_RE = re.compile(
+    r"(?:\berror\b|\bfailed\b|\bfailure\b|\btraceback\b|\bexception\b|"
+    r"\bconflict_detected\b|\bassertionerror\b|syntaxerror|typeerror|"
+    r"exit code [1-9]|✗\s*fail)",
+    re.IGNORECASE,
+)
+
+
+def _tool_msg_has_error(msg: Dict[str, Any]) -> bool:
+    c = msg.get("content")
+    text = c if isinstance(c, str) else " ".join(
+        str(b.get("text") or b.get("content") or "") for b in (c or []) if isinstance(b, dict)
+    )
+    return bool(_TOOL_ERROR_RE.search(text))
+
+
+# --- Automatic Fail-Safe Model Tier Routing (v5.25) ---
+_FAST_MODEL_MAP: List[Tuple[str, str]] = [
+    ("claude-opus-4", "claude-haiku-4-5-20251001"),
+    ("claude-sonnet-4", "claude-haiku-4-5-20251001"),
+    ("gpt-5", "gpt-5-mini"),
+    ("gpt-4.1", "gpt-4.1-mini"),
+    ("gemini-2.5-pro", "gemini-2.5-flash"),
+    ("deepseek-reasoner", "deepseek-chat"),
+    ("glm-5.4", "glm-5.3-flash"),
+    ("glm-5.3", "glm-5.3-flash"),
+]
+_FAST_MODEL_BLACKLIST: set = set()
+_FAST_MODEL_BLACKLIST_LOCK = threading.Lock()
+
+
+def blacklist_fast_model(key_fp: str, fast_model: str) -> None:
+    """Blacklist a rejected fast model for the rest of the session (auto-fallback)."""
+    with _FAST_MODEL_BLACKLIST_LOCK:
+        _FAST_MODEL_BLACKLIST.add((str(key_fp or ""), str(fast_model or "")))
+
+
+def is_fast_model_blacklisted(key_fp: str, fast_model: str) -> bool:
+    with _FAST_MODEL_BLACKLIST_LOCK:
+        return (str(key_fp or ""), str(fast_model or "")) in _FAST_MODEL_BLACKLIST
+
+
+def clear_fast_model_blacklist() -> None:
+    with _FAST_MODEL_BLACKLIST_LOCK:
+        _FAST_MODEL_BLACKLIST.clear()
+
+
+def _candidate_fast_model(primary_model: str, override_fast: str = "") -> Optional[str]:
+    if override_fast:
+        return override_fast if override_fast != primary_model else None
+    low = (primary_model or "").strip().lower()
+    if not low or any(tag in low for tag in ("haiku", "mini", "flash", "nano", "lite")):
+        return None
+    for prefix, fast in _FAST_MODEL_MAP:
+        if low.startswith(prefix) and fast != primary_model:
+            return fast
+    return None
+
+
+_WRITE_TOOL_MARKERS = (
+    "edit", "write", "apply_edits", "mutate", "bash", "shell", "run_command",
+    "exec", "delete", "create", "patch", "rename", "move_range", "run_tests",
+)
+
+
+def _is_readonly_research_request(
+    payload: Dict[str, Any],
+    last_msg: Dict[str, Any],
+    last_user_text: str,
+) -> bool:
+    """True when the request only exposes read-only tools and has no deep intent/error."""
+    tools = payload.get("tools")
+    if not isinstance(tools, list) or not tools:
+        return False
+    if str(last_msg.get("role") or "") == "tool" and _tool_msg_has_error(last_msg):
+        return False
+    if _DEEP_REASONING_RE.search(last_user_text) or len(last_user_text) >= 600:
+        return False
+    for t in tools:
+        if not isinstance(t, dict):
+            continue
+        fn = t.get("function") if isinstance(t.get("function"), dict) else t
+        tname = str(fn.get("name") or "").strip().lower()
+        if any(marker in tname for marker in _WRITE_TOOL_MARKERS):
+            return False
+    return True
+
+
+def select_fast_model(
+    payload: Dict[str, Any],
+    messages: List[Dict[str, Any]],
+    provider: str,
+    *,
+    cache_warm: bool = False,
+    key_fp: str = "",
+    override_fast: str = "",
+) -> Optional[str]:
+    """Automatic fail-safe model tier routing (default ON; kill switch TOKENSAFE_MODEL_ROUTING=0).
+
+    Routes ONLY mechanical tool-continuation turns or read-only research turns
+    with NO error/traceback, NO deep-reasoning intent, and ONLY when expected
+    total turn cost (input + expected output) on the fast model is at least 10%
+    cheaper than the primary model.
+    """
+    mode = os.environ.get("TOKENSAFE_MODEL_ROUTING", "auto").strip().lower()
+    if mode in ("0", "false", "no", "off"):
+        return None
+    primary = str(payload.get("model") or "").strip()
+    if not primary or not messages:
+        return None
+    last_msg = messages[-1] if isinstance(messages[-1], dict) else {}
+    last_role = str(last_msg.get("role") or "")
+    if last_role == "tool" and _tool_msg_has_error(last_msg):
+        return None
+    last_user_text = ""
+    for m in reversed(messages):
+        if isinstance(m, dict) and m.get("role") == "user":
+            c = m.get("content")
+            last_user_text = c if isinstance(c, str) else " ".join(
+                str(b.get("text") or "") for b in (c or []) if isinstance(b, dict)
+            )
+            break
+    is_clean_tool_turn = last_role == "tool" and not _DEEP_REASONING_RE.search(last_user_text) and len(last_user_text) < 600
+    is_readonly_turn = _is_readonly_research_request(payload, last_msg, last_user_text)
+    if not (is_clean_tool_turn or is_readonly_turn):
+        return None
+
+    fast = _candidate_fast_model(primary, override_fast=override_fast)
+    if not fast or is_fast_model_blacklisted(key_fp, fast):
+        return None
+
+    # Output-aware & cache-aware cost gate: include BOTH prompt cost and expected
+    # output cost (output is 3x-24x more expensive than input/cache-read).
+    try:
+        from tokensafe.burn_monitor import _msg_tokens, get_model_multipliers
+        prompt_tok = sum(_msg_tokens(m) for m in messages)
+        p_in, p_cache, p_out = get_model_multipliers(primary, provider)
+        f_in, _f_cache, f_out = get_model_multipliers(fast, provider)
+        est_out = 450 if last_role == "tool" else 700
+        primary_cost = prompt_tok * (p_cache if cache_warm else p_in) + est_out * p_out
+        fast_cost = prompt_tok * f_in + est_out * f_out
+        if fast_cost >= primary_cost * 0.90:
+            return None
+    except Exception:
+        pass
+    return fast
 
 
 def _stream_usage_providers() -> frozenset:

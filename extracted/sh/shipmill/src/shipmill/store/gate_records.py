@@ -1,7 +1,7 @@
 """Spec 169 section 6 (S-169-21): the codec of the gate's records, whose types are
 `domain.gate.gate_records`: `tick.json`, `ticks.jsonl`, `sessions.jsonl`, `handed.json` and `prune.json`
 in a gate's state folder, their names, the keys each holds, and reading and writing them. Lifted from
-`gate.py`, `gate_files.py`, `walk.py` and `history.py`, which import each name back.
+`gate.py`, `walk.py` and `history.py`, which import each name back.
 
 A file keeps the form it had: a gate may run on an older release than the one that wrote the file
 (D-164), and a host may go back to one, so `load_tick` ignores a key it doesn't know, every key
@@ -13,7 +13,7 @@ import datetime as dt
 import json
 import math
 import os
-from collections.abc import Iterable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from dataclasses import replace
 from pathlib import Path
 
@@ -30,6 +30,7 @@ from shipmill.domain.gate.gate_records import (
     PRUNE_KEY,
     READS_AS,
     REFUSED,
+    RETENTION,
     SANDBOX_GRANT,
     SANDBOX_REFUSALS,
     SWEPT_KEY,
@@ -42,6 +43,7 @@ from shipmill.domain.gate.gate_records import (
     End,
     Failing,
     Hand,
+    Handed,
     HandedPull,
     HandWhy,
     Head,
@@ -72,9 +74,13 @@ from shipmill.domain.gate.gate_records import (
     WaitFrom,
     Waits,
 )
+from shipmill.domain.gate.gate_session import GateSession, ItemLine
+from shipmill.domain.gate.tick_items import ITEMS, NEXT
 from shipmill.domain.grammar import LOGIN, REFUSAL_KEY, SUBJECT_KEY, WAITED
+from shipmill.domain.grammar import zoned as moment
 from shipmill.domain.items.clause import Clause
 from shipmill.domain.items.holder import Holder
+from shipmill.domain.items.state import StateName
 from shipmill.domain.items.step import Step
 from shipmill.domain.items.walk import ClauseHold, GateRecord, Walk, WalkReading
 from shipmill.domain.reference import ItemRef
@@ -91,18 +97,20 @@ def write(path: Path, data: object, ordered: bool = True) -> None:
     os.replace(temp, path)
 
 
-def moment(value: object, what: str) -> dt.datetime:
-    if not isinstance(value, str):
-        raise ValueError(f"{what} must be a timestamp string")
-    found = dt.datetime.fromisoformat(value)
-    if found.tzinfo is None:
-        raise ValueError(f"{what} has no time zone")
-    return found
-
-
 def malformed(path: Path, exc: Exception) -> ShipmillError:
     """A state file the gate can't read; its fix, deleting it, goes in tick.json (spec 048)"""
     return ShipmillError(f"{path} is malformed ({exc}); delete it to start over", f"rm {path}")
+
+
+def read[Found](path: Path, of: Callable[[object], Found]) -> Found | None:
+    """What of makes of a state file's JSON; None without the file. JSON that isn't, or that of
+    refuses, fails naming the path"""
+    if not path.is_file():
+        return None
+    try:
+        return of(json.loads(path.read_text(encoding="utf-8")))
+    except (KeyError, TypeError, ValueError) as exc:  # json.JSONDecodeError is a ValueError
+        raise malformed(path, exc) from None
 
 
 def text(value: object, what: str) -> str:
@@ -207,26 +215,28 @@ def hand_of(key: str, entry: object) -> Hand:
     until = moment(entry["until"], f"{key}.until") if "until" in entry else None
     if until is not None and (ended is not End.ERROR or errors < 1):
         raise ValueError(f"{key}: only a hand whose session ended error, with errors, has until")
-    return Hand(entry["session"], moment(entry["at"], f"{key}.at"), head, idle, ended, errors, until, waits, wake)
+    return Hand(
+        GateSession(entry["session"]), moment(entry["at"], f"{key}.at"), head, idle, ended, errors, until, waits, wake
+    )
 
 
-def load_hands(path: Path) -> dict[str, Hand]:
-    """handed.json's hands by key (`walk.Handed` holds them); none before the gate handed any.
+def load_handed(path: Path) -> Handed:
+    """handed.json's hands; none before the gate handed any.
     A malformed file fails, as the gate's other state files do"""
     if not path.is_file():
-        return {}
+        return Handed()
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
         if not isinstance(data, dict):
             raise ValueError("expected a JSON object")
-        return {key: hand_of(key, entry) for key, entry in data.items()}
+        return Handed({key: hand_of(key, entry) for key, entry in data.items()})
     except ValueError as exc:
         raise malformed(path, exc) from None
 
 
-def save_hands(path: Path, hands: Mapping[str, Hand]) -> None:
+def save_handed(path: Path, handed: Handed) -> None:
     """handed.json with these hands, by key"""
-    write(path, {k: h.record() for k, h in hands.items()})
+    write(path, {k: h.record() for k, h in handed.hands.items()})
 
 
 # -- tick.json --------------------------------------------------------------------------------------
@@ -234,8 +244,6 @@ def save_hands(path: Path, hands: Mapping[str, Hand]) -> None:
 
 TICK = "tick.json"  # the last real tick's decision or error, its fix, and its run of failing ticks (spec 048)
 TICK_KEYS = {"at", "action", "reason", "fix", "failing", "running", "in_flight"}
-ITEMS = "items"  # tick.json's key beside not_taken (S-149-10)
-NEXT = "next"  # the listing's --json and a walking tick's tick.json key (S-149-9)
 
 
 def items_of(data: Mapping[str, object]) -> Mapping[str, object] | None:
@@ -421,7 +429,7 @@ def last_result_of(data: Mapping[str, object]) -> LastResult:
     session, item = text(data["session"], "session"), text(data["item"], "item")
     if not session or not item:
         raise ValueError("session and item must be non-empty")
-    return LastResult(session, item, moment(data["at"], "at"))
+    return LastResult(GateSession(session), ItemLine(item), moment(data["at"], "at"))
 
 
 def in_flight_of(value: object) -> InFlight | None:
@@ -568,7 +576,7 @@ def waits_of(data: object) -> Waits | None:
     steps = {s.value: s for s in Step}
     if not waiting_state(state) or holder not in holders or (step is not None and step not in steps):
         return None
-    return Waits(number, state, holders[holder], None if step is None else steps[step])
+    return Waits(number, StateName(state), holders[holder], None if step is None else steps[step])
 
 
 def not_taken_of(data: object) -> NotTaken:
@@ -750,6 +758,29 @@ WAIT_KEYS = frozenset({"session", "subject", "ready", "from", "seconds"})
 STATES = "states"  # S-129-1: a tier 6 walk's line, the open issues each triage state held
 LAUNCHES = "launches"  # a LAUNCH tick's line above max_sessions 1 (S-116-18)
 LAUNCH_KEYS = frozenset({"session", "item"})
+
+
+def prune_journal(path: Path, key: str, now: dt.datetime, keep: dt.timedelta = RETENTION) -> int:
+    """Drop the lines whose key is older than keep, rewriting the file through a temporary one
+    only when its first line is; returns how many it dropped"""
+    lines = list(lines_of(path))
+    if not lines:
+        return 0
+    cutoff = now - keep
+
+    def old(data: Mapping[str, object], number: int) -> bool:
+        try:
+            return journal_moment(data.get(key), key) < cutoff
+        except ValueError as exc:
+            raise malformed_line(path, number, str(exc)) from None
+
+    if not old(lines[0][1], lines[0][0]):
+        return 0
+    kept = [data for number, data in lines if not old(data, number)]
+    temp = path.with_name(f".{path.name}.tmp")
+    temp.write_text("".join(json.dumps(d, separators=(",", ":")) + "\n" for d in kept), encoding="utf-8")
+    os.replace(temp, path)
+    return len(lines) - len(kept)
 
 
 def launched_numbers(record: Mapping[str, object]) -> list[int]:
@@ -1029,7 +1060,7 @@ def gate_record(state: Path, repo: str, own_repo: bool) -> GateRecord:
             if found is not None:
                 walked[ItemRef(repo, number)] = found
     handed: dict[ItemRef, dt.datetime] = {}
-    for key, hand in load_hands(state / HANDED).items():
+    for key, hand in load_handed(state / HANDED).hands.items():
         if SUBJECT_KEY.fullmatch(key) is not None:
             number = ItemRef(repo, int(key.rsplit("#", 1)[1]))
             handed[number] = max(handed.get(number, hand.at), hand.at).astimezone(dt.UTC)

@@ -885,6 +885,68 @@ class BoardTestCase(unittest.TestCase):
         with self.assertRaises(chess.IllegalMoveError):
             board.parse_san("f6")
 
+    def test_pack_variation(self):
+        board = chess.Board()
+        moves = [chess.Move.from_uci(uci) for uci in ["e2e4", "e7e5", "g1f3", "b8c6", "f1c4", "g8f6", "e1g1", "f6e4", "d2d4", "e5d4", "f1e1"]]
+        packed = bytes([156, 88, 185, 228, 144, 130, 28, 20])
+        self.assertEqual(board.pack_variation(moves), packed)
+        self.assertEqual(board.unpack_variation(packed), moves)
+        self.assertEqual(board, chess.Board())
+        self.assertFalse(board.move_stack)
+
+        # Bit order.
+        self.assertEqual(board.pack_variation(moves[:1]), b"\x3c")
+
+        # Empty.
+        self.assertEqual(board.pack_variation([]), b"\x01")
+        self.assertEqual(board.unpack_variation(b"\x01"), [])
+
+        # Starting from the current position.
+        for move in moves[:5]:
+            board.push(move)
+        packed = board.pack_variation(moves[5:])
+        self.assertEqual(board.unpack_variation(packed), moves[5:])
+        self.assertEqual(board.move_stack, moves[:5])
+
+    def test_pack_variation_castling(self):
+        fen = "r3k2r/8/8/8/8/8/8/R3K2R w KQkq - 0 1"
+        standard = [chess.Move.from_uci("e1g1"), chess.Move.from_uci("e8c8")]
+        chess960 = [chess.Move.from_uci("e1h1"), chess.Move.from_uci("e8a8")]
+        packed = chess.Board(fen).pack_variation(standard)
+        for board, unpacked in [(chess.Board(fen), standard), (chess.Board(fen, chess960=True), chess960)]:
+            self.assertEqual(board.pack_variation(standard), packed)
+            self.assertEqual(board.pack_variation(chess960), packed)
+            self.assertEqual(board.unpack_variation(packed), unpacked)
+
+    def test_pack_variation_at_least_one_bit(self):
+        board = chess.variant.AntichessBoard("8/7p/8/8/8/8/P7/8 w - - 0 1")
+        moves = [chess.Move.from_uci(uci) for uci in ["a2a3", "h7h6", "a3a4", "h6h5"]]
+        packed = board.pack_variation(moves)
+        self.assertEqual(packed, b"\x12")
+        self.assertEqual(board.unpack_variation(packed), moves)
+        with self.assertRaises(ValueError):
+            board.unpack_variation(b"\x16")
+
+    def test_pack_variation_errors(self):
+        board = chess.Board()
+        for uci in ["e2e5", "e7e5", "0000", "N@e4"]:
+            with self.subTest(uci=uci), self.assertRaises(chess.IllegalMoveError):
+                board.pack_variation([chess.Move.from_uci(uci)])
+
+        with self.assertRaises(ValueError):
+            board.unpack_variation(b"")
+        with self.assertRaises(ValueError):
+            board.unpack_variation(b"\x3c\x00")  # Missing end marker
+        with self.assertRaises(ValueError):
+            board.unpack_variation(b"\x1c")  # Truncated
+        with self.assertRaises(ValueError):
+            board.unpack_variation(b"\x20")  # Blocked rook
+
+        # Pseudo-legal, but into check.
+        board = chess.Board("4r2k/8/8/8/8/8/4B3/4K3 w - - 0 1")
+        with self.assertRaises(chess.IllegalMoveError):
+            board.unpack_variation(b"\x21")
+
     def test_variation_san(self):
         board = chess.Board()
         self.assertEqual("1. e4 e5 2. Nf3", board.variation_san([chess.Move.from_uci(m) for m in ["e2e4", "e7e5", "g1f3"]]))
@@ -1318,6 +1380,35 @@ class BoardTestCase(unittest.TestCase):
         board, ops = chess.Board.from_epd(epd)
         self.assertEqual(ops["id"], "ERET 001 - Entlastung")
         self.assertEqual(ops["bm"], [chess.Move.from_uci("f1f4")])
+
+    def test_epd_castling_with_zeros(self):
+        fen = "r3k2r/8/8/8/8/8/8/R3K2R w KQkq -"
+        short = chess.Move.from_uci("e1g1")
+        long = chess.Move.from_uci("e1c1")
+
+        _, ops = chess.Board.from_epd(f"{fen} bm 0-0; am 0-0-0 0-0; pm 0-0-0; pv 0-0 0-0-0+; ce 0; acd -0;")
+        self.assertEqual(ops["bm"], [short])
+        self.assertEqual(ops["am"], [long, short])
+        self.assertEqual(ops["pm"], long)
+        self.assertEqual(ops["pv"], [short, chess.Move.from_uci("e8c8")])
+        self.assertEqual(ops["ce"], 0)
+        self.assertEqual(ops["acd"], 0)
+
+        # Not a move.
+        with self.assertRaises(ValueError):
+            chess.Board.from_epd(f"{fen} foo 0-1;")
+
+    def test_epd_chess960_castling(self):
+        fen = "brqkrbnn/pp2pp2/3p2p1/2p2Q1p/3P4/8/PPP1PPPP/BR1KRBNN w KQkq -"
+        board = chess.Board(f"{fen} 0 1", chess960=True)
+        move = board.parse_san("O-O-O")
+
+        epd = board.epd({"bm": [move]})
+        self.assertEqual(epd, f"{fen} bm O-O-O;")
+
+        parsed, ops = chess.Board.from_epd(epd, chess960=True)
+        self.assertEqual(parsed, board)
+        self.assertEqual(ops["bm"], [move])
 
     def test_set_fen_as_epd(self):
         board = chess.Board()
@@ -2187,6 +2278,19 @@ class SquareSetTestCase(unittest.TestCase):
         ]:
             self.assertEqual(int(f(squares)), f(bb))
             self.assertEqual(int(squares), bb)  # Not mutated
+
+
+class PackedVariationTestCase(unittest.TestCase):
+    def test_reference(self):
+        variants = {cls.uci_variant: cls for cls in chess.variant.VARIANTS}
+
+        with open("data/packed_variation.csv", newline="") as f:
+            for row in csv.DictReader(f):
+                with self.subTest(variant=row["variant"], fen=row["fen"], moves=row["moves"]):
+                    board = variants[row["variant"]](row["fen"], chess960=True)
+                    moves = [chess.Move.from_uci(uci) for uci in row["moves"].split()]
+                    self.assertEqual(board.pack_variation(moves).hex(), row["packed"])
+                    self.assertEqual(board.unpack_variation(bytes.fromhex(row["packed"])), moves)
 
 
 class PackedSetupTestCase(unittest.TestCase):

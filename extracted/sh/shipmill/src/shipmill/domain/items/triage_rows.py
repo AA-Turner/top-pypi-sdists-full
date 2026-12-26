@@ -9,9 +9,9 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from shipmill.domain.items.answers import Maintainers
+from shipmill.domain.items.clause import UNHELD
 from shipmill.domain.items.item import ItemFacts
 from shipmill.domain.items.item_rules import (
-    CANDIDATES,
     DECISION_LABEL,
     HOLD_AGE,
     STATE_ROWS,
@@ -283,7 +283,6 @@ class OpenRules:
         facts = self.read.facts[issue["number"]]
         return classify_open(
             issue,
-            setup.marker,
             setup.postponed,
             context.states,
             context.stable,
@@ -310,7 +309,7 @@ class OpenRules:
         reads it but with no veto window and no Revisit on: line, which only a postponed issue,
         never a candidate, reads"""
         read, number = self.read, issue["number"]
-        if state not in (*CANDIDATES, "BLOCKED") or self.gates[number] is not None:
+        if state not in (*UNHELD, "BLOCKED") or self.gates[number] is not None:
             return None
         holds: list[dict[str, Any]] = []
         unheld = self.classified(
@@ -353,7 +352,7 @@ class OpenRules:
             found["proposal"] = True
         elif verdict == "opportunity" and number in self.grouped:  # #1643: intake grouped it
             found["grouped"] = self.grouped[number]
-        returns = parked_returns(issue, ("TRIAGED", note), marker, setup.parked_days, bot)
+        returns = parked_returns(issue, ("TRIAGED", note), setup.parked_days, bot)
         if returns is not None:  # S-092-15: the day it goes back to triage, for shipmill status --item
             found["parked"] = returns.astimezone(UTC).date().isoformat()
         return found

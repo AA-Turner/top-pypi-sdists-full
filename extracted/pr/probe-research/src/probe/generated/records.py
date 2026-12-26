@@ -207,7 +207,7 @@ class EditPhase(StrEnum):
 
 class EditActorKind(StrEnum):
     """Who made an edit: a person in the dashboard or CLI, a coding agent, the SDK (config, rewind), an import, or
-    Probe itself (a generated title or description).
+    Probe itself (a title or description it generated before 2026-12-25; it writes none now).
     """
 
     PERSON = "person"

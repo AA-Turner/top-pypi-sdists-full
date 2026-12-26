@@ -712,6 +712,12 @@ def _fill_status_fields(assertions: Any) -> Any:
     ]
 
 
+def _from_wire_assertions_read(result: Any) -> Any:
+    if isinstance(result, dict) and "assertions" in result:
+        return {**result, "assertions": _fill_status_fields(result["assertions"])}
+    return result
+
+
 def _trace_assertions_path(trace_id: str, suffix: str = "") -> str:
     return f"/api/sdk/traces/{quote(trace_id, safe='')}/assertions{suffix}"
 
@@ -857,13 +863,9 @@ class TracesClient:
         return result  # type: ignore[return-value]
 
     def get_assertions(self, trace_id: str) -> TraceAssertionsResult:
-        result = self._http_client.get(_trace_assertions_path(trace_id))
-        if isinstance(result, dict) and "assertions" in result:
-            result = {
-                **result,
-                "assertions": _fill_status_fields(result["assertions"]),
-            }
-        return result  # type: ignore[return-value]
+        return _from_wire_assertions_read(
+            self._http_client.get(_trace_assertions_path(trace_id))
+        )
 
     def save_assertions(
         self,

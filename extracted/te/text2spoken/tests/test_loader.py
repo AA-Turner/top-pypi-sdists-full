@@ -330,12 +330,15 @@ def test_a_language_with_no_file_reads_the_rbnf_rules_as_the_xml_writes_them(tag
     assert normalize(text, tag) == expected
 
 
-def test_vietnamese_reads_decimals_through_rbnf():
+@pytest.mark.parametrize("code", sorted({tag.split("-")[0] for tag, _, _, _ in NO_FILE_RBNF_DECIMALS} - {"hi"}))
+def test_one_writer_reads_the_cardinals_and_the_decimals_of_a_language_with_no_file(code):
+    """numtag where it writes the language, else RBNF."""
     from text2spoken.core.language import select
-    from text2spoken.core.spellers import RbnfSpeller
+    from text2spoken.core.spellers import CoreNumtagSpeller, RbnfSpeller
 
-    spellers = select("vi")[1].spellers
-    assert isinstance(spellers[Form.CARDINAL], RbnfSpeller) and isinstance(spellers[Form.DECIMAL], RbnfSpeller)
+    spellers = select(code)[1].spellers
+    writer = CoreNumtagSpeller if code in NUMTAG_WRITERS else RbnfSpeller
+    assert type(spellers[Form.CARDINAL]) is type(spellers[Form.DECIMAL]) is writer
 
 
 # Slovak reads through the numtag writer `sk`. The words are the CLDR sk.xml rules of unicode-rbnf 2.5.0, read by
@@ -376,6 +379,13 @@ def _numtag_words(code: str, number: str) -> str:
     return " ".join(spell(number, code, **kwargs)[0].text.replace(",", " ").split())
 
 
+SWAHILI_3500 = ("elfu tatu na mia tano" if " na " in _numtag_words("sw", "3500") else
+                _rbnf_words("sw", "spellout-cardinal", "3500"))
+"""The Kiswahili Book for Peace Corps Tanzania (ERIC ED402737) writes "na" before a bare hundred: "shilingi elfu moja na
+mia moja" (p. 68), "elfu sita na mia tano" (p. 256). A numtag that writes the CLDR rule "1000: elfu ←←[, →→];" has no
+"na" (numtag#998)."""
+
+
 # The marks of each locale come from CLDR 49 numbers.json, `symbols-numberSystem-latn`. hi writes 3,500 (group `,`),
 # nb 3,5 (decimal `,`, group no-break space), tr and vi 1.234,5 (decimal `,`, group `.`), and sw-CD 3,5 where sw
 # writes 3.5. Each mark reads in the role that the locale gives it, as in a language file: `1.234` is a group in tr
@@ -384,7 +394,7 @@ def _numtag_words(code: str, number: str) -> str:
 NO_FILE_MARKS = [
     ("hi-IN", "3,500", _rbnf_words("hi", "spellout-cardinal", "3500")),
     ("hi-IN", "1,234.5", _rbnf_words("hi", "spellout-cardinal", "1234.5")),
-    ("sw-TZ", "3,500", _rbnf_words("sw", "spellout-cardinal", "3500")),
+    ("sw-TZ", "3,500", SWAHILI_3500),
     ("sw-CD", "3,5", _rbnf_words("sw", "spellout-cardinal", "3.5")),
     ("sw-CD", "3,500", _rbnf_words("sw", "spellout-cardinal", "3.500")),
     ("vi-VN", "1.234.567", _rbnf_words("vi", "spellout-cardinal", "1234567")),

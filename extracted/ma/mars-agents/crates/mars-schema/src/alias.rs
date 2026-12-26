@@ -6,6 +6,8 @@
 //! `provider`. Resolution is `models::auto_resolve_all`, so the CLI's snapshot and a host's rows
 //! choose the same id.
 
+use std::sync::LazyLock;
+
 use indexmap::IndexMap;
 use serde::{Deserialize, Serialize};
 
@@ -13,7 +15,9 @@ use crate::agent::EffortRequest;
 use crate::append_instructions::AppendInstructions;
 use crate::disabled_models::{bare_model_id, comparable, name_matches, without_variant};
 use crate::model_rules::ModelName;
-use crate::models::{CachedModel, auto_resolve_all, glob_match, infer_provider_from_model_id};
+use crate::models::{
+    CachedModel, auto_resolve_all, glob_match, id_selected, infer_provider_from_model_id,
+};
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct ModelAlias {
@@ -420,6 +424,24 @@ impl ModelAlias {
         ids
     }
 
+    /// Whether `match` and `exclude` let the alias select a row with this id, whatever its
+    /// provider: the cheap half of [`Self::selected`], which reads every row.
+    fn may_select(&self, id: &str) -> bool {
+        match &self.spec {
+            ModelSpec::Inherit | ModelSpec::Pinned { .. } => false,
+            ModelSpec::PinnedWithMatch {
+                match_patterns,
+                exclude_patterns,
+                ..
+            }
+            | ModelSpec::AutoResolve {
+                match_patterns,
+                exclude_patterns,
+                ..
+            } => id_selected(match_patterns, exclude_patterns, id),
+        }
+    }
+
     /// The rows `match`, `exclude` and `provider` select; a pinned model's provider is inferred
     /// from its id when the alias names none.
     pub fn selected<'a>(&self, rows: &'a [CachedModel]) -> Vec<&'a CachedModel> {
@@ -518,7 +540,10 @@ pub fn resolving_alias_names<'a>(
             model.alias == Some(name.as_str())
                 || match alias.pinned_model_id() {
                     Some(id) => split_provider_constrained_model_token(id).0 == model.id,
-                    None => alias.resolve(rows).as_deref() == Some(model.id),
+                    None => {
+                        alias.may_select(model.id)
+                            && alias.resolve(rows).as_deref() == Some(model.id)
+                    }
                 }
         })
         .map(|(name, _)| name.as_str())
@@ -617,6 +642,20 @@ pub fn merged_runtime_aliases(
         dependency_aliases,
     );
     overlay_aliases(&merged, &project)
+}
+
+/// What `name` means below every config file: the installed packages' alias, or the built-in one
+/// unless theirs sets a model or match. Unlike [`builtin_floor`], another alias in `packages`
+/// doesn't hide the built-in.
+pub fn package_alias<'a>(
+    name: &str,
+    packages: &'a IndexMap<String, ModelAlias>,
+) -> Option<&'a ModelAlias> {
+    static BUILTIN: LazyLock<IndexMap<String, ModelAlias>> = LazyLock::new(builtin_aliases);
+    packages
+        .get(name)
+        .filter(|alias| alias.spec != ModelSpec::Inherit)
+        .or_else(|| BUILTIN.get(name))
 }
 
 /// What sits below the layers: every built-in when no layer sets routing, else only the

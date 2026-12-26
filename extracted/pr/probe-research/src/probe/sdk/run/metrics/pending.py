@@ -3,18 +3,44 @@ flush held rows before anything that needs them."""
 
 from __future__ import annotations
 import json
+import os
+import threading
 from typing import Any
+import weakref
 
 from ....foundation.safe_warn import safe_warn as _diagnostics
 from ..context import context as unit_context
 from .encode import PointGroup, validate_points
 
-#: How long ``finish()`` waits for a lock ``log()`` holds before giving up on the
-#: held rows (#2025 review). A signal handler that calls ``finish()`` -- SLURM
-#: ``--signal=USR1``, submitit preemption -- runs on the thread it interrupted,
-#: so if that thread was inside ``log()`` the lock is never released and a
-#: plain wait would hang the handler forever.
-_CLOSE_LOCK_WAIT_SECONDS = 0.5
+#: How long a held row waits for the thread that has it. A SIGTERM may have stopped that thread there for good, while
+#: another one closes the run.
+_ROWS_WAIT_SECONDS = 0.5
+
+#: This process's runs.
+_RUNS: "weakref.WeakSet[PendingRowsMixin]" = weakref.WeakSet()
+
+
+def add_run_with_rows(run: "PendingRowsMixin") -> None:
+    _RUNS.add(run)
+
+
+def _free_rows_in_child() -> None:
+    """A forked child (a data loader's worker) may get a lock that a thread it did not get had."""
+    for run in list(_RUNS):
+        if not run._pending_lock._is_owned():  # else the thread that forked has it, and goes on
+            run._pending_lock = threading.RLock()
+            run._is_row_in_hand = False
+
+
+if hasattr(os, "register_at_fork"):  # POSIX only
+    os.register_at_fork(after_in_child=_free_rows_in_child)
+
+
+def _take_rows_lock(lock: Any, came: list[bool]) -> None:
+    """Whether ``lock``, a run's `_pending_lock`, came within `_ROWS_WAIT_SECONDS`, in ``came``: one C call takes it and
+    says so. The caller releases that same lock (a fork gives the run another) in a `finally` that calls nothing before
+    it, so an exception a signal handler raises at any point (Ctrl-C) leaves it free."""
+    came.extend(map(lock.acquire, (True,), (_ROWS_WAIT_SECONDS,)))
 
 
 class _PendingRow:
@@ -25,12 +51,13 @@ class _PendingRow:
     points; a key logged as a number and then as a string, a ``probe.Audio`` /
     ``probe.Image`` (or back) keeps only the latest. Media upload when the row
     is written, so a value that replaced one never leaves its file on the run.
-    ``wall_clock`` is the latest contributing call's time."""
+    ``wall_clock`` is the latest contributing call's time. ``is_auto``: no call
+    named its step, so it is only expected until the row is written."""
 
-    __slots__ = ("step", "points", "other", "media", "wall_clock")
+    __slots__ = ("step", "is_auto", "points", "other", "media", "wall_clock")
 
-    def __init__(self, step: int | None) -> None:
-        self.step = step
+    def __init__(self, step: int | None, *, is_auto: bool = False) -> None:
+        self.step, self.is_auto = step, is_auto
         self.points: dict[tuple[str, str, str], tuple] = {}
         self.other: dict[str, Any] = {}
         self.media: dict[str, Any] = {}
@@ -69,6 +96,12 @@ class _PendingRow:
                 self.points.pop(ident, None)
                 self.points[ident] = (key, value, shared)
         self.wall_clock = wall_clock
+
+    def copy(self) -> "_PendingRow":
+        row = _PendingRow(self.step, is_auto=self.is_auto)
+        row.points, row.other, row.media = self.points.copy(), self.other.copy(), self.media.copy()
+        row.wall_clock = self.wall_clock
+        return row
 
     def group_points(self) -> list[PointGroup]:
         """The row's points in order: neighbours one call logged are one group, so no key repeats inside one."""
@@ -109,11 +142,11 @@ class PendingRowsMixin:
         claims its step when it is written. The network I/O runs outside the
         lock.
 
-        A signal handler's ``log()`` runs on the thread it interrupted, so if
-        that thread was inside the locked block below, the lock is never
-        released. Past a short wait this call is then written at once, as an
-        ordinary write, instead of hanging. This call holds and flushes
-        nothing; the row the interrupted call was building stays pending."""
+        A signal handler's ``log()`` runs on the thread it interrupted, maybe
+        inside the locked block below (`_is_row_in_hand`): it is then written at
+        once, as an ordinary write at a step of its own, and holds nothing. A
+        held row is never edited, only replaced by a changed copy, so a
+        handler's ``finish()`` finds it whole and sends it."""
         dims, labs = unit_context.merged(dimensions, labels)
         stamp = wall_clock if wall_clock is not None else _log_stamp()
         if commit is False:
@@ -128,44 +161,95 @@ class PendingRowsMixin:
                     "next log() call on this run, and finish() will not send it.",
                     stacklevel=3,
                 )
+        values = (numeric, other, dims, labs, span_id, agg, stamp, media)
+        is_auto = step is _UNSET
         flush: _PendingRow | None = None
         row: _PendingRow | None = None
-        if self._pending_lock.acquire(timeout=_CLOSE_LOCK_WAIT_SECONDS):
-            try:
-                row = self._pending_rows.get(kind)
-                if step is _UNSET:
-                    target = row.step if row is not None else self._peek_step(kind)
-                else:
-                    target = None if step is None else int(step)
-                if row is not None and row.step != target:
-                    flush, row = self._pending_rows.pop(kind), None
-                if commit is False:
-                    if numeric or other or media:
-                        if row is None:
-                            row = self._pending_rows[kind] = _PendingRow(target)
-                        row.merge(numeric, other, dims, labs, span_id, agg, stamp, media)
-                    row = None
-                elif row is not None:
-                    del self._pending_rows[kind]
-                    row.merge(numeric, other, dims, labs, span_id, agg, stamp, media)
-            finally:
-                self._pending_lock.release()
-            if flush is not None:
-                self._flush_row(kind, flush)
-            if commit is False:
-                return None
-        else:
-            # Held by the log() this call interrupted (see docstring).
-            target = self._peek_step(kind) if step is _UNSET else (None if step is None else int(step))
+        lock, came = self._pending_lock, []
+        try:
+            _take_rows_lock(lock, came)
+            if not came[0] or self._is_row_in_hand:  # by another thread, or the log() this call interrupted (docstring)
+                target = self._peek_step(kind) if is_auto else (None if step is None else int(step))
+                commit = None
+            else:
+                try:
+                    self._is_row_in_hand = True
+                    held = self._get_pending_row(kind)
+                    if is_auto:
+                        target = held.step if held is not None else self._peek_step(kind)
+                    else:
+                        target = None if step is None else int(step)
+                    if held is not None and held.step != target:
+                        flush, held = self._take_pending_row(kind), None
+                    if commit is False:
+                        if numeric or other or media:
+                            self._hold(kind, held, values, _PendingRow(target, is_auto=is_auto))
+                    elif held is not None:
+                        row = self._take_pending_row(kind)
+                        if row is not None:  # else a handler's finish() just sent it, and this call's values go alone
+                            row.merge(*values)
+                            row.is_auto = row.is_auto and is_auto
+                finally:
+                    self._is_row_in_hand = False
+        finally:
+            if came and came[0]:
+                lock.release()
+        if flush is not None:
+            self._flush_row(kind, flush)
+        if commit is False:
+            return None
         if row is None:
             # Nothing was pending at this call's step (a row at another step was
             # just flushed): this call is an ordinary write.
             if not numeric and not other and not media:
                 return None
-            row = _PendingRow(target)
-            row.merge(numeric, other, dims, labs, span_id, agg, stamp, media)
-        self._claim_step(kind, row.step)
+            row = _PendingRow(target, is_auto=is_auto)
+            row.merge(*values)
+        self._claim_step(kind, row)
         return self._write_held(kind, row, strict, stacklevel=5)
+
+    def _get_pending_row(self, kind: str) -> "_PendingRow | None":
+        """The row held for ``kind``, left where it is."""
+        try:
+            return self._pending_rows[kind][0]
+        except (KeyError, IndexError):  # none, or being taken
+            return None
+
+    def _take_pending_row(self, kind: str) -> "_PendingRow | None":
+        """The row held for ``kind``, now this caller's alone."""
+        try:
+            return self._pending_rows.pop(kind).pop()
+        except (KeyError, IndexError):
+            return None
+
+    def _hold(self, kind: str, held: "_PendingRow | None", values: tuple, fresh: "_PendingRow") -> None:
+        """Hold ``values`` on top of ``held``, or on ``fresh`` when no row is held at their step."""
+        fresh.merge(*values)
+        if held is not None:
+            row = held.copy()
+            row.merge(*values)
+            row.is_auto = row.is_auto and fresh.is_auto
+            try:
+                self._pending_rows[kind][0] = row
+                return
+            except (KeyError, IndexError):  # a handler's finish() sent the held row meanwhile
+                pass
+        self._pending_rows[kind] = [fresh]
+
+    def _claim_step(self, kind: str, row: "_PendingRow") -> None:
+        """Move the counter past ``row``'s step as it is written, and tell plan
+        2.4's resume guard, exactly as the ordinary path in :meth:`log` does. A
+        row whose step no call named takes the next one when a signal handler's
+        ``log()`` drew the expected one meanwhile."""
+        if row.step is None:
+            return
+        if row.is_auto:
+            expected = row.step
+            row.step = self._get_step_mark(kind).take_next(lambda next_step: max(next_step, expected) + 1) - 1
+        else:
+            self._note_step(kind, row.step)
+        if self._resume_drops and kind != "hardware":
+            self._note_resumed(row.step)
 
     def _write_held(self, kind: str, row: "_PendingRow", is_strict: bool | None, *, stacklevel: int):
         """A held row's metrics (none for a row of media alone), then its media at its step."""
@@ -186,7 +270,7 @@ class PendingRowsMixin:
         failure (even on a ``fail_open=False`` client) so the close barrier
         delivers it."""
         try:
-            self._claim_step(kind, row.step)
+            self._claim_step(kind, row)
             # 6 frames: _write_row <- _write_held <- here <- _log_pending/_flush_pending_rows
             # <- log/finish <- the caller's line.
             self._write_held(kind, row, False, stacklevel=6)
@@ -200,35 +284,20 @@ class PendingRowsMixin:
     def _flush_pending_rows(self) -> None:
         """Write every row ``log(commit=False)`` still holds. Called first thing
         in ``finish()``, which every close funnels through (``__exit__``, the
-        exit hook). Never raises."""
-        if not self._pending_rows:
-            return
-        # A signal handler calling finish() runs on the thread it interrupted.
-        # If that thread was inside log(), it holds one of these locks and never
-        # will release it: give up on the held rows rather than hang (#2025
-        # review). `_steps_lock` first, so rows are only taken once both are free.
-        if not self._steps_lock.acquire(timeout=_CLOSE_LOCK_WAIT_SECONDS):
-            self._warn_rows_not_flushed()
-            return
-        self._steps_lock.release()
-        if not self._pending_lock.acquire(timeout=_CLOSE_LOCK_WAIT_SECONDS):
-            self._warn_rows_not_flushed()
-            return
-        try:
-            rows = list(self._pending_rows.items())
-            self._pending_rows.clear()
-        finally:
-            self._pending_lock.release()
-        for kind, row in rows:
-            self._flush_row(kind, row)
+        exit hook). Never raises. Each row is taken in one C call: a signal
+        handler's ``finish()`` may come in the middle of a ``log()``, or of this."""
+        for kind in list(self._pending_rows):
+            lock, came = self._pending_lock, []
+            try:
+                _take_rows_lock(lock, came)
+                row = self._take_pending_row(kind)  # whether the lock came or not: `log()` allows for it
+            finally:
+                if came and came[0]:
+                    lock.release()
+            if row is not None:
+                self._flush_row(kind, row)
 
-    def _warn_rows_not_flushed(self) -> None:
-        _diagnostics.warn(
-            "probe: finish() could not flush the log(commit=False) row(s): a log() call "
-            "was interrupted mid-write (finish() called from a signal handler?), so they "
-            "were not sent. Everything logged without commit=False is unaffected.",
-            stacklevel=4,
-        )
+
 from probe.sdk.run.handle import _UNSET  # noqa: E402 -- pieces need each other; the front door loads this one first
 from probe.sdk.run.media.media import send_media  # noqa: E402 -- pieces need each other; the front door loads this one first
 from probe.sdk.run.metrics.values import _log_stamp  # noqa: E402 -- pieces need each other; the front door loads this one first

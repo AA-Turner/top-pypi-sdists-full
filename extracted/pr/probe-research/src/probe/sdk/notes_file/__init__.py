@@ -12,6 +12,7 @@ from .notes_file import (
     Report,
     Unreadable,
     commit,
+    make_failed_report,
     merge_into_file,
     one_trailing_newline,
     read_meta,
@@ -21,6 +22,6 @@ from .notes_file import (
 
 __all__ = [
     "KEPT_META", "NOTES_ROOT", "SUMMARIES_ROOT", "Merged", "Paths", "Report", "Unreadable",
-    "apply_landed", "commit", "find_stale_checkout", "get_checkout_paths", "is_own_delivery", "merge_into_file",
-    "one_trailing_newline", "read_meta", "read_text", "record_delivery", "refresh_if_clean", "stamp_matches",
+    "apply_landed", "commit", "find_stale_checkout", "get_checkout_paths", "is_own_delivery",
+    "make_failed_report", "merge_into_file", "one_trailing_newline", "read_meta", "read_text", "record_delivery", "refresh_if_clean", "stamp_matches",
 ]

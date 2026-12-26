@@ -155,11 +155,20 @@ from snap7.util import (
 
 logger = getLogger(__name__)
 
+#: The types :class:`Row` handles. A ``#`` after one of them in upper case starts a comment. Any other ``#`` is part of a
+#: name, so ``Valve Time #1`` stays one name.
+_TYPES = r"""
+    BOOL|BYTE|WORD|DWORD|LWORD|SINT|USINT|INT|UINT|DINT|UDINT|LINT|ULINT|REAL|LREAL|CHAR|WCHAR|
+    S5TIME|TIME|LTIME|DATE|TIME_OF_DAY|TOD|LTOD|DATE_AND_TIME|DT|LDT|DTL|[FW]?STRING\[\d+\]
+"""
+
 
 def parse_specification(db_specification: str) -> Dict[str, Any]:
     """Create a db specification derived from a
         dataview of a db in which the byte layout
         is specified
+
+    Lines that start with ``#`` are ignored, and so is a ``#`` comment after a type in upper case.
 
     Args:
         db_specification: string formatted table with the indexes, aliases and types.
@@ -168,10 +177,13 @@ def parse_specification(db_specification: str) -> Dict[str, Any]:
         Parsed DB specification.
     """
     parsed_db_specification = {}
-    pattern = r"""
+    pattern = rf"""
         (?P<index>\d+(\.\d+)?)\s+    # Match integer or decimal index
         (?P<var_name>.*?)\s+         # Non-greedy match for variable name
-        (?P<_type>\S+)$              # Match type at end of line
+        (?P<_type>
+            (?:{_TYPES})(?=\s*\#)    # Match type before a comment
+            |\S+$                    # or at end of line
+        )
     """
     regex = re.compile(pattern, re.VERBOSE)
 
@@ -727,7 +739,7 @@ class Row:
         if type_ == "REAL" and isinstance(value, (bool, str, float, int)):
             return set_real(bytearray_, byte_index, value)
 
-        if type_ == "LREAL" and isinstance(value, float):
+        if type_ == "LREAL" and isinstance(value, (float, int)):
             return set_lreal(bytearray_, byte_index, value)
 
         if type_ == "CHAR" and isinstance(value, str):

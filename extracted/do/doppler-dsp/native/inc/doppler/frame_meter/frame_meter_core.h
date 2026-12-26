@@ -35,9 +35,8 @@
  * stopped on a fixed count does not. This meter therefore uses the same rule
  * as `ber_meter`, exposes the same `enough` read-back, and hands the same
  * interval back. **Reusing that interval under a fixed-frame-count stopping
- * rule would be the wrong sampling model** (that is binomial, and its exact
- * interval is Clopper-Pearson), so the convention is stated here rather than
- * left for a caller to assume.
+ * rule would be the wrong sampling model**: that one is binomial, and its
+ * interval is `dp_det_rate_interval()` (`doppler.detection`).
  *
  * @see docs/design/rx-test.md section 2.5
  */
@@ -58,9 +57,9 @@ extern "C"
 #endif
 
 /** @brief Envelope magic ("FRMM") identifying a FrameMeter state blob. */
-#define FRAME_METER_STATE_MAGIC   DP_FOURCC ('F', 'R', 'M', 'M')
+#define DP_FRAME_METER_STATE_MAGIC   DP_FOURCC ('F', 'R', 'M', 'M')
 /** @brief Layout version of the FrameMeter state blob. */
-#define FRAME_METER_STATE_VERSION 1u
+#define DP_FRAME_METER_STATE_VERSION 1u
 
   /** @brief Frame-outcome accumulator. Allocate with dp_frame_meter_create(). */
   typedef struct
@@ -77,8 +76,9 @@ extern "C"
    * @brief Create an accumulator.
    *
    * @param target_errors  frame errors to accumulate before `enough`; 0 is
-   *                       taken as BER_TARGET_ERRORS.
-   * @param conf           confidence level in (0, 1); 0 is taken as BER_CONF.
+   *                       taken as DP_BER_TARGET_ERRORS.
+   * @param conf           confidence level in (0, 1); 0 is taken as
+   *   DP_BER_CONF.
    * @return the meter (caller frees with dp_frame_meter_destroy()), or
    *         NULL if @p conf is negative or >= 1, or on allocation failure.
    */
@@ -118,7 +118,7 @@ extern "C"
    *
    * @param state    the meter.
    * @param sync_ok  non-zero when the frame's sync word was detected. Pass the
-   *                 detector's own decision — `ber_align_t::ok`, or
+   *                 detector's own decision — `dp_ber_align_t::ok`, or
    *                 `burst_demod`'s frame_offset validity — never a threshold
    *                 applied afterwards to a statistic.
    * @param crc      `dp_wfm_frame_desc_crc_ok()`'s return, passed straight
@@ -203,7 +203,7 @@ extern "C"
    *
    * @endcode
    */
-  ber_interval_t dp_frame_meter_fer (const dp_frame_meter_state_t *state);
+  dp_ber_interval_t dp_frame_meter_fer (const dp_frame_meter_state_t *state);
 
   /**
    * @brief Sync MISS rate with its exact interval.
@@ -230,7 +230,7 @@ extern "C"
    *
    * @endcode
    */
-  ber_interval_t dp_frame_meter_sync_miss (const dp_frame_meter_state_t *state);
+  dp_ber_interval_t dp_frame_meter_sync_miss (const dp_frame_meter_state_t *state);
 
   /**
    * @brief Serialized-state byte size.

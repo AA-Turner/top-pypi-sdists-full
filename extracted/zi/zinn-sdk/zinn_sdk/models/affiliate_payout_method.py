@@ -22,7 +22,7 @@ class AffiliatePayoutMethod:
     Attributes:
         id (UUID):
         rail (AffiliatePayoutMethodRail):
-        masked (str): e.g. p***@example.com or ****5555
+        masked (str): e.g. PayPal p***@example.com, Crypto p***@example.com or Bank ****5555
         state (AffiliatePayoutMethodState):
         payable (bool):
         confirm_email_masked (str | Unset):

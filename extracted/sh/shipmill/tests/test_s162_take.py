@@ -9,13 +9,17 @@ from pathlib import Path
 
 import pytest
 
-from shipmill import model, start
+from shipmill import model
+from shipmill.domain.gate import start
+from shipmill.domain.gate.gate_session import GateSession
+from shipmill.domain.gate.start import Candidate, Facts, Room
+from shipmill.domain.gate.start_record import Hold, Start
 from shipmill.domain.items import graph_build
-from shipmill.item_cache import Cache
+from shipmill.domain.items.clause import Clause, HoldState, Kind
 from shipmill.item_list import Blocker, Source
 from shipmill.model import EdgeType, Holder, ItemGraph, ItemRef
 from shipmill.ops import item_answer
-from shipmill.start import Candidate, Clause, Facts, Hold, HoldState, Room, Start
+from shipmill.store.cache import Cache
 
 from . import source_tree
 from .test_s158_item_cache import REPO as REPO_W  # the item cache fixtures' repo
@@ -28,6 +32,7 @@ from .test_s161_items_show import WIP, answer, candidate
 from .test_s161_items_show import lone as lone  # noqa: F401  (a fixture)
 
 SRC = Path(start.__file__).parent
+MODEL = Path(model.__file__)
 REPO = "shipmill/shipmill"
 NOW = dt.datetime(2026, 12, 19, 13, 40, tzinfo=dt.UTC)
 HOUR = dt.timedelta(hours=1)
@@ -39,7 +44,7 @@ def at(number: int) -> ItemRef:
     return ItemRef(REPO, number)
 
 
-def hold(kind: start.Kind, number: int, **fields: object) -> Hold:
+def hold(kind: Kind, number: int, **fields: object) -> Hold:
     return Hold(kind, f"{REPO}#{number}", fields.pop("state", HoldState.OPEN), **fields)  # type: ignore[arg-type]
 
 
@@ -68,7 +73,7 @@ def row(take: model.Take) -> tuple[str, str]:
 def test_s162_9_no_module_but_start_builds_a_take_or_a_because() -> None:
     builders = []
     for path in source_tree.files():
-        if path.name in ("start.py", "model.py"):  # model.py declares them, start.py builds them
+        if path in (SRC / "start.py", MODEL):  # model.py declares them, start.py builds them
             continue
         for node in source_tree.nodes(path):
             if not isinstance(node, ast.Call):
@@ -77,7 +82,7 @@ def test_s162_9_no_module_but_start_builds_a_take_or_a_because() -> None:
             if name in ("Take", "Because"):
                 builders.append(f"{path.name}:{node.lineno}")
     assert builders == []
-    model_tree = ast.parse((SRC / "model.py").read_text(encoding="utf-8"))
+    model_tree = ast.parse(MODEL.read_text(encoding="utf-8"))
     assert not [
         n for n in ast.walk(model_tree) if isinstance(n, ast.Call) and getattr(n.func, "id", "") in ("Take", "Because")
     ]
@@ -92,10 +97,10 @@ def test_s162_9_each_clause_sets_on_from_the_hold_it_read() -> None:
             Start(
                 "NEEDS_PR",
                 (
-                    hold(start.Kind.BLOCKER, 3120),
-                    hold(start.Kind.SPEC, 3200),
-                    hold(start.Kind.REVERT, 3201),
-                    hold(start.Kind.VETO, 3202, until=NOW + HOUR),
+                    hold(Kind.BLOCKER, 3120),
+                    hold(Kind.SPEC, 3200),
+                    hold(Kind.REVERT, 3201),
+                    hold(Kind.VETO, 3202, until=NOW + HOUR),
                 ),
             ),
         ),
@@ -117,7 +122,7 @@ def test_s162_9_each_clause_sets_on_from_the_hold_it_read() -> None:
 
 def test_s162_9_a_stack_hold_is_on_its_base_pull_request() -> None:
     facts = start.Facts(REPO, opened=frozenset({3210}), asked_items=frozenset({3210}))
-    found = start.holds(Candidate(N.number, Start("NEEDS_PR", (hold(start.Kind.BLOCKER, 3113, pr=3210),))), facts, NOW)
+    found = start.holds(Candidate(N.number, Start("NEEDS_PR", (hold(Kind.BLOCKER, 3113, pr=3210),))), facts, NOW)
     assert [(h.clause, h.on) for h in found] == [(Clause.STACK, at(3210))]
 
 
@@ -149,7 +154,7 @@ def test_s162_10_an_open_issue_with_no_start_record_reads_its_state() -> None:
 
 
 def test_s162_10_a_handed_candidate_waits_on_its_session() -> None:
-    take = start.take(subject(hand=start.Hand("abc", NOW + HOUR)), NOW)
+    take = start.take(subject(hand=start.Hand(GateSession("abc"), NOW + HOUR)), NOW)
     assert row(take) == ("no", "build") and take.when == NOW + HOUR
     assert entries(take) == [("hand", None, "the session abc's end", "agent")]
 
@@ -158,27 +163,27 @@ def test_s162_10_a_handed_candidate_waits_on_its_session() -> None:
     ("holds", "facts", "found"),
     [
         (
-            (hold(start.Kind.BLOCKER, 3113),),
+            (hold(Kind.BLOCKER, 3113),),
             Facts(REPO),
             [("blocker", BLOCKED_ON, f"{REPO}#3113 closing", "maintainer")],
         ),
         (
-            (hold(start.Kind.BLOCKER, 3113, pr=3210),),
+            (hold(Kind.BLOCKER, 3113, pr=3210),),
             Facts(REPO, opened=frozenset({3210}), asked_items=frozenset({3210})),
             [("stack", at(3210), "the answer on #3210", "maintainer")],
         ),
         (
-            (hold(start.Kind.SPEC, 3200),),
+            (hold(Kind.SPEC, 3200),),
             Facts(REPO),
             [("spec", at(3200), f"{REPO}#3200 merging (closing it unmerged refuses the spec)", "agent")],
         ),
         (
-            (hold(start.Kind.REVERT, 3201),),
+            (hold(Kind.REVERT, 3201),),
             Facts(REPO),
             [("revert", at(3201), f"{REPO}#3201 merging or closing", "agent")],
         ),
         (
-            (hold(start.Kind.VETO, 3202, until=NOW + HOUR),),
+            (hold(Kind.VETO, 3202, until=NOW + HOUR),),
             Facts(REPO),
             [("veto", at(3202), "2026-12-19T14:40:00Z passing with no veto", "agent")],
         ),
@@ -219,12 +224,12 @@ def test_s162_10_the_3114_fixture_waits_on_3113_by_its_relation() -> None:
 
 
 def test_s162_10_another_repos_item_is_held_elsewhere() -> None:
-    take = start.take(subject(Hold(start.Kind.BLOCKER, "acme/lib#4", HoldState.OPEN)), NOW)
+    take = start.take(subject(Hold(Kind.BLOCKER, "acme/lib#4", HoldState.OPEN)), NOW)
     assert entries(take) == [("blocker", ItemRef("acme/lib", 4), "acme/lib#4 closing", "elsewhere")]
 
 
 def test_s162_10_a_candidate_held_by_nothing_is_taken() -> None:
-    take = start.take(subject(hold(start.Kind.BLOCKER, 3113, state=HoldState.CLOSED)), NOW)
+    take = start.take(subject(hold(Kind.BLOCKER, 3113, state=HoldState.CLOSED)), NOW)
     assert row(take) == ("yes", "build") and take.because == ()
 
 
@@ -326,7 +331,7 @@ def test_s162_12_a_merged_part_pull_request_never_clears_a_non_candidate() -> No
 def test_s162_14_when_is_the_earliest_of_each_source_and_null_with_none() -> None:
     assert start.take(subject(), NOW).when is None
     assert start.take(subject(answer_by=NOW + 3 * HOUR), NOW).when == NOW + 3 * HOUR
-    veto = hold(start.Kind.VETO, 3202, until=NOW + 2 * HOUR)
+    veto = hold(Kind.VETO, 3202, until=NOW + 2 * HOUR)
     assert start.take(subject(veto), NOW).when == NOW + 2 * HOUR
     assert start.take(subject(hand=start.Hand(None, NOW + 4 * HOUR)), NOW).when == NOW + 4 * HOUR
     assert start.take(subject(until=NOW + 5 * HOUR), NOW).when == NOW + 5 * HOUR
@@ -370,7 +375,7 @@ def test_s162_13_needs_and_clears_read_off_the_take_on_items_shows_graphs(cache:
     base = {"kind": "blocker", "on": f"{REPO_W}#40", "state": "open", "until": None, "vetoed": None, "pr": None}
     record = {"unheld": "NEEDS_PR", "holds": [base]}
     graphs = [
-        answer(cache, ISSUE, WIP, start_of=lambda facts, known, now: record if facts.number == ISSUE else None),
+        answer(cache, ISSUE, WIP, start_of=lambda derivation: lambda facts: record if facts.number == ISSUE else None),
         answer(cache, ISSUE, WIP, start_of=candidate, limits=item_answer.Limits(wip=1, questions=1)),
         answer(cache, PULL, WIP),
         answer(cache, 40, WIP),

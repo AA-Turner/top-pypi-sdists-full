@@ -12,6 +12,7 @@ from ....generated.models import (
     TeamNoteVersionsOut,
 )
 from ..resource import Resource
+from .history import make_restore_body
 
 from ... import errors
 from probe.sdk.routes import WriteOp, path_for
@@ -507,14 +508,15 @@ class NotesMixin:
         """One past body, so you can see what you are about to restore."""
         return self.transport.get(f"/v1/team-note/versions/{version}")
 
-    def restore_team_note_version(self, version: int) -> dict:
+    def restore_team_note_version(self, version: int, *, base_version: int | None = None) -> dict:
         """Make a past version current again, as a NEW version.
 
         A restore is an ordinary write, not a rewind: it takes the next version
         number and is itself recorded, so undoing an undo is possible and the
-        history never loses the versions being stepped over.
+        history never loses the versions being stepped over. `base_version`: `make_restore_body`.
         """
-        return self.send("POST", f"/v1/team-note/versions/{version}/restore", {}, strict=True)
+        return self.send("POST", f"/v1/team-note/versions/{version}/restore",
+                         make_restore_body(self, base_version), strict=True)
 
 
 class NotesResource(Resource):

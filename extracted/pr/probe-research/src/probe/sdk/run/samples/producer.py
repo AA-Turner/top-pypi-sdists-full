@@ -143,11 +143,9 @@ def wait_for_lease(handle: Any, seconds: float) -> bool:
 
 def _get_ending_status() -> str:
     """How this process is ending, as `probe.init()`'s exit hooks recorded it, else completed."""
-    from ... import fluent
+    from ...fluent.exit import get_ending
 
-    if fluent._in_hooks_process() and fluent._exit_recorded:
-        return fluent._exit_status
-    return "completed"
+    return get_ending() or "completed"
 
 
 def release_producer(handle: Any) -> None:

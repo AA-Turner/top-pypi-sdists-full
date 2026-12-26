@@ -128,6 +128,14 @@ class TestDetectionFunctions(unittest.TestCase):
         else:
             self.assertIsInstance(result, float)
 
+    def test_det_threshold_f_dof_contract(self):
+        try:
+            result = module.det_threshold_f_dof(pfa=1.0, d1=1, d2=1)
+        except (ValueError, RuntimeError, OverflowError) as e:
+            self.skipTest(f"the kernel refused the synthetic arguments: {e}")
+        else:
+            self.assertIsInstance(result, float)
+
     def test_det_ratio_threshold_contract(self):
         try:
             result = module.det_ratio_threshold(pfa=1.0, n=1)
@@ -156,6 +164,22 @@ class TestDetectionFunctions(unittest.TestCase):
                 phase_var=1.0,
                 pfa=1.0,
                 pd=1.0,
+                max_n=1,
+            )
+        except (ValueError, RuntimeError, OverflowError) as e:
+            self.skipTest(f"the kernel refused the synthetic arguments: {e}")
+        else:
+            self.assertIsInstance(result, int)
+            self.assertNotIsInstance(result, bool)
+
+    def test_det_ratio_lock_len_contract(self):
+        try:
+            result = module.det_ratio_lock_len(
+                gamma=1.0,
+                phase_var=1.0,
+                pfa=1.0,
+                pd=1.0,
+                max_threshold=1.0,
                 max_n=1,
             )
         except (ValueError, RuntimeError, OverflowError) as e:
@@ -306,3 +330,15 @@ class TestDetectionFunctions(unittest.TestCase):
             self.assertIsInstance(result[0], int)
             self.assertNotIsInstance(result[0], bool)
             self.assertIsInstance(result[1], float)
+
+    def test_det_rate_interval_contract(self):
+        try:
+            result = module.det_rate_interval(
+                successes=1.0,
+                trials=1.0,
+                conf=1.0,
+            )
+        except (ValueError, RuntimeError, OverflowError) as e:
+            self.skipTest(f"the kernel refused the synthetic arguments: {e}")
+        else:
+            self.assertIsInstance(result, module.DetRate)

@@ -6,18 +6,18 @@
 # ---------------------------------------------------------------------------
 
 #: Top-level probe commands that record research content whatever follows them.
-#: `flush` is deliberately absent: draining an outbox delivers writes recorded
+#: `outbox drain` is deliberately no write: draining an outbox delivers writes recorded
 #: BEFORE the researcher flipped the switch, and honouring the pre-off record is
 #: what "off deletes nothing" means.
 TOP_LEVEL_WRITES = frozenset(
-    {"log", "link", "snapshot", "exec", "backfill", "import"}
+    {"log", "exec", "backfill", "import"}
 )
 
 #: Command groups whose verbs write research content unless the verb is a read.
 #: `session` is deliberately absent (it is the switch itself -- refusing
 #: `probe session track` would wall the researcher out of the un-mute), and so
 #: are the read groups and the machine-plumbing groups (context, token, mcp,
-#: workspace, shared, outbox, companion).
+#: workspace, shared, outbox, daemon).
 WRITE_GROUPS = frozenset(
     {
         "project",
@@ -26,21 +26,17 @@ WRITE_GROUPS = frozenset(
         "artifact",
         "notes",
         "span",
-        "group",
-        "edge",
+        # `lineage add` and `lineage remove` change a link; `lineage show` reads.
+        "lineage",
         # Decisions (decisions PR2): `add` records, `list` reads, `remove` removes.
         "decision",
         # Plan stages: `save`, `update`, `cite` and `uncite` record; `show` reads.
         "plan",
         "trial",
-        "views",
+        # Saved formulas over a run's metrics: `metrics` itself only reads (`READ_GROUPS`).
+        "metrics view",
         "paper",
         "wandb",
-        # `probe version create` mints an experiment version (a recorder's
-        # write, track-work reference; `version list` reads). Missing here, the
-        # write gate and the daemon profile's guard both let it through (live
-        # T13 on the released 0.111.2 plugin, 2026-09-29).
-        "version",
         # The data catalog (data-catalog C5): `source add`, `dataset add|use`
         # and `checkpoint use` record; `list`, `show` and `download` read.
         # `eval register` records an eval version as `source add` does (D3).
@@ -57,22 +53,24 @@ WRITE_GROUPS = frozenset(
         # `status` reads, `keep` and `delete` end it. The agent runs them in every recorder mode.
         "example",
         # Panes (run compare + panes T11): `pane push` records; `data`, `get` and `list` read;
-        # `rm` removes. `pane preview` (SUBGROUPS): removed stubs that only say so (delete-all-panes T5).
+        # `rm` removes.
         "pane",
         # Chart layouts (team flag chart_layouts): `chart set` and `chart layout` record.
         "chart",
+        # `code save` records a run's code, `code attach|confirm|detach` change a project's repositories; `list` reads.
+        "code",
         # Pins (pinned views D11): `list` reads; `add` records, `rm` removes, both the agent's own
         # (DAEMON_AGENT_WRITES). Here, not in TOP_LEVEL_WRITES, which would make `list` a write too.
         "pin",
     }
 )
 
-#: Every subgroup inside a write group, and `session home`. Its OWN verb decides,
-#: so `project code list` reads while `project code attach` writes; read two words
-#: deep, every `project code` command looked like one write. Keys in the tables
+#: Every subgroup inside a write group, and `metrics view` and `session project`. Its OWN verb decides,
+#: so `metrics view list` reads while `metrics view create` writes; read two words
+#: deep, every `metrics view` command looked like one read. Keys in the tables
 #: below name the three words (`wandb key set`); a bare subgroup key never matches.
 SUBGROUPS = frozenset(
-    {"project code", "project reference", "run input", "wandb key", "session home", "pane preview"}
+    {"metrics view", "project reference", "run group", "run input", "wandb key", "session project"}
 )
 
 #: Commands that only read unless given one of these flags: bare
@@ -101,6 +99,8 @@ READ_VERBS = frozenset(
         "diff",
         "search",
         "events",
+        # `run bundle`: a run, its series and its files in one read.
+        "bundle",
         "edits",
         "commands",
         "coordinates",
@@ -122,18 +122,18 @@ READ_VERBS = frozenset(
         # `probe run count` prints how many runs a listing's filters match.
         "count",
         # Print what is already recorded: `artifact tree|pin-impact`,
-        # `experiment|paper edges`, `run metrics|series`, `views data|preview`
+        # `experiment|paper edges`, `metrics view data|preview`
         # (a preview evaluates a spec without saving it).
         "tree",
         "pin-impact",
         "edges",
-        "metrics",
-        "series",
         "data",
         "preview",
         # `run inputs|upstream`: what a run read and built on (lineage plan L5).
         "inputs",
         "upstream",
+        # `run compare`: what differs between runs.
+        "compare",
         # `experiment|project lineage`: the entity's own links in and out.
         "lineage",
         # `experiment inherited`: what a fork reads live from its source.
@@ -145,17 +145,17 @@ READ_VERBS = frozenset(
         # bibliographies (citation graph, Track C).
         "citations",
         "graph",
-        # `paper details`: one saved paper.
-        "details",
         # `paper find`: the research literature (the MCP's `find_papers`), an
         # outside index; it adds nothing to the team's records.
         "find",
         # `visuals options`: what a summary's tables and charts may name.
         "options",
-        # `project pick`: the projects a run may be filed in (agent-prompt install D22).
-        "pick",
+        # `project suggest`: the projects a run may be filed in (agent-prompt install D22).
+        "suggest",
         # `run logs`: what a run printed (run logs as a first-class feature).
         "logs",
+        # `code restore`: a run's code back, as `artifact download` does a file.
+        "restore",
     }
 )
 
@@ -165,7 +165,7 @@ REMOVAL_VERBS = frozenset({"delete", "remove", "rm", "prune", "purge"})
 
 #: ...except these, which are writes: an unpin changes what the whole team sees, so `read` and
 #: `off` refuse it as they refuse `pin add` (pinned views D12).
-REMOVAL_WRITES = frozenset({"pin rm"})
+REMOVAL_WRITES = frozenset({"pin remove"})
 
 #: "group verb" pairs (three words under a `SUBGROUPS` entry) inside a write
 #: group that are machine plumbing, not a
@@ -183,20 +183,13 @@ REMOVAL_WRITES = frozenset({"pin rm"})
 #: local review; nothing reaches the team's records until `import start|resume`, writes the
 #: person asks for (`--directed` in a daemon chat; refused in a `read` or `off` one, D51).
 #: `import cancel` stops a local import the person asked to stop (fixes-1107b T6b): what came in stays.
-#: `pane preview show|checkout|clear` were removed with project previews (delete-all-panes T5-D4): they send
-#: nothing and only say so, in every state, so the agent reads that rather than a refusal.
-#: TODO(delete-all-panes): drop the `pane preview` stubs here when the CLI drops them.
+#: `code show|commits` read one run's or project's saved code: no state ever refused them.
 UNGATED_COMMANDS = frozenset(
-    {"notes sync", "project use", "wandb discover", "wandb find", "wandb key set", "wandb key status", "wandb login",
+    {"code commits", "code show",
+     "notes sync", "project use", "wandb discover", "wandb find", "wandb key set", "wandb key status", "wandb login",
      "wandb key request", "wandb key receive", "example keep", "import folders", "import review", "import status",
-     "import question", "import cancel", "import key request", "import key receive",
-     "pane preview show", "pane preview checkout", "pane preview clear"}
+     "import question", "import cancel", "import key request", "import key receive"}
 )
-
-#: `probe companion feedback` steers the daemon (its note reaches the model as
-#: the researcher's correction), so from an agent session it is only admitted
-#: with `--directed`, in every state. Pins left it (run flags D13): agents pin and unpin unasked.
-DIRECTED_ONLY = frozenset({"companion feedback"})
 
 #: A write whose flag also makes another command's write, so it is classified as that one and every
 #: rule for it applies: `pane push --pin` pins the pane it saves, so it is `pin add` (pinned views
@@ -214,9 +207,11 @@ FLAG_ONLY_WRITES = {
     "run set": frozenset({"--hidden", "--no-hidden", "--email-alerts", "--no-email-alerts"}),
     "experiment set": frozenset({"--hidden", "--no-hidden"}),
 }
-#: What may sit beside those flags: who wrote it (takes a value) and the researcher's ask.
-FLAG_ONLY_VALUE_OPTION = "--authored-by"
-FLAG_ONLY_ALSO = frozenset({FLAG_ONLY_VALUE_OPTION, "--directed"})
+#: What may sit beside those flags: who wrote it and where the experiment is, each with a value, and the researcher's ask.
+FLAG_ONLY_VALUE_OPTIONS = {
+    "run set": frozenset({"--authored-by"}),
+    "experiment set": frozenset({"--authored-by", "--project"}),
+}
 #: Every flags-only key (`run set --hidden`): `DAEMON_AGENT_WRITES` holds them all.
 FLAG_ONLY_KEYS = frozenset(command + " " + flag for command, flags in FLAG_ONLY_WRITES.items() for flag in flags)
 
@@ -243,11 +238,7 @@ HELP_FLAGS = frozenset({HELP_FLAG, "-h"})
 #: to the CLI's tree.
 UNKNOWN_OPTIONS_PASSED = frozenset(
     {"exec", "docs", "cli search", "daemon worker", "daemon override", "daemon session", "daemon task", "run resume",
-     # The removed W&B imports and trial reads take any old argv and only print what replaced them (#5245).
-     "wandb import-local", "wandb import-hosted", "client check", "trial list", "trial get", "trial set",
-     # The removed project-preview commands, the same way (delete-all-panes T5-D4).
-     # TODO(delete-all-panes): drop them here when the CLI drops the stubs.
-     "pane preview show", "pane preview checkout", "pane preview clear"}
+     "client check"}
 )
 
 
@@ -290,16 +281,16 @@ NO_VALUE_OPTIONS = frozenset({
     "--no-agent-rules", "--no-auto-update", "--no-browser", "--no-capture",
     "--no-capture-outputs", "--no-color", "--no-env", "--no-expand", "--no-files", "--no-gpu",
     "--no-include-unresolved", "--no-plugin", "--no-preview", "--no-tracking", "--no-transcripts",
-    "--no-upload", "--no-verify", "--no-visuals", "--no-wait", "--noise", "--offline", "--offer-queue",
-    "--once", "--open", "--overlay", "--parallel", "--peek", "--pending", "--pending-only", "--pin",
-    "--plugin", "--preview", "--print", "--probe-remote", "--project-from-env", "--publish",
+    "--no-upload", "--no-verify", "--no-visuals", "--no-wait", "--not-produced", "--offline", "--offer-queue",
+    "--once", "--overlay", "--parallel", "--peek", "--pending", "--pending-only", "--pin",
+    "--plugin", "--preview", "--print", "--probe-remote", "--produced", "--project-from-env", "--publish",
     "--pull-only", "--push-only", "--quiet", "--raw", "--readme-embed", "--recommended",
     "--recursive", "--reference", "--refresh", "--reinstall", "--replace", "--retry-dead",
     "--review-excluded", "--revoke-all", "--samples", "--send", "--send-back", "--shared",
     "--show", "--skypilot-sso", "--slow", "--steal", "--steps", "--sync", "--top-level",
     "--tracking", "--transcripts", "--transcripts-only", "--uninstall", "--until-resume",
     "--upload", "--use", "--verbose", "--verify", "--verify-only", "--visuals", "--wait",
-    "--wandb-only", "--whole-run", "--writer", "--wrong", "--yes", "-f", "-y"
+    "--wandb-only", "--whole-run", "--writer", "--yes", "-f", "-y"
 })
 
 
@@ -321,21 +312,17 @@ def is_help_flag(word: str, args: "list[str]") -> bool:
 #: `docs` reads Probe's own docs, not the team's record: a read so that `off`
 #: refuses it as it refuses `paper find`.
 READ_GROUPS = frozenset(
-    {"metrics", "series", "get", "bundle", "events", "coordinates", "shared", "provenance", "docs", "samples",
-     "episodes", "watch"}
+    {"metrics", "shared", "docs", "samples", "episodes", "watch"}
 )
 
 #: Commands inside a `READ_GROUPS` group that record rather than print:
-#: `metrics backfill` stores a derived curve, `shared add` uploads into the
-#: team's Shared folder, `shared share|unshare` move a file into or out of it,
-#: `samples export` writes a file and can register it as a dataset, `samples cancel|retry`
-#: ask a running rollout's producer to stop or rerun it, `samples tail` asks it to send its turns (a watch
-#: the server stores, renewed while it runs), `samples proxy` records a run's rollouts. `episodes cancel|retry|tail`
-#: are the same asks; `samples cancel|retry|tail` stay as their hidden old names one release (episodes split R5).
+#: `metrics backfill` stores a derived curve,
+#: `samples export` writes a file and can register it as a dataset, `episodes cancel|retry`
+#: ask a running rollout's producer to stop or rerun it, `episodes tail` asks it to send its turns (a watch
+#: the server stores, renewed while it runs), `samples proxy` records a run's rollouts.
 #: Read as reads, `read` let them through.
 READ_GROUP_WRITES = frozenset(
-    {"metrics backfill", "shared add", "shared share", "shared unshare", "samples export", "samples cancel",
-     "samples retry", "samples tail", "samples proxy", "episodes cancel", "episodes retry", "episodes tail"}
+    {"metrics backfill", "samples export", "samples proxy", "episodes cancel", "episodes retry", "episodes tail"}
 )
 
 #: ...and the ones that remove: cleanup, never refused, as `REMOVAL_VERBS` is in
@@ -343,9 +330,197 @@ READ_GROUP_WRITES = frozenset(
 READ_GROUP_REMOVALS = frozenset({"metrics delete", "shared delete"})
 
 #: Commands of a plumbing group (not in WRITE_GROUPS) that record research
-#: content: `workspace set` picks the workspace's best experiment, `session home
+#: content: `workspace set` picks the workspace's best experiment, `session project
 #: set|clear` where the session's runs go (the daemon's: not in DAEMON_AGENT_WRITES).
-PLUMBING_GROUP_WRITES = frozenset({"workspace set", "session home set", "session home clear"})
+PLUMBING_GROUP_WRITES = frozenset({"workspace set", "session project set", "session project clear"})
+
+# BEGIN COMMAND_TABLE (generated by `make sync-command-table`; edit the rows in shared/command_rules/commands.py)
+_COMMAND_SETS = {
+    "agent_writes": frozenset({
+        "chart layout", "chart set",
+        "code save",
+        "episodes cancel", "episodes retry", "episodes tail",
+        "example conclude", "example start",
+        "exec",
+        "log",
+        "pane delete", "pane push", "pane revert",
+        "pin add", "pin remove",
+        "project create",
+        "run allow-file", "run child", "run end", "run expect", "run fork", "run resume", "run send", "run start",
+        "run token",
+        "samples proxy",
+        "span add",
+        "trial add", "trial drain", "trial expand", "trial export", "trial reconcile", "trial stage", "trial watch",
+    }),
+    "agent_writes_on_one_run": frozenset({
+        "episodes cancel", "episodes retry", "episodes tail",
+        "run allow-file", "run expect", "run send",
+    }),
+    "agent_allowed": frozenset({
+        "access-group list",
+        "agent-rules refresh",
+        "approvals",
+        "artifact download",
+        "ask",
+        "capy disconnect", "capy sync",
+        "cli search",
+        "client check",
+        "code restore",
+        "compute clusters", "compute history", "compute idle", "compute job save", "compute job show",
+        "compute job stop", "compute node", "compute nodes", "compute queue", "compute reply", "compute run",
+        "compute usage",
+        "context list", "context show",
+        "daemon status",
+        "dataset download",
+        "docs",
+        "draft edit",
+        "feedback flush", "feedback install", "feedback send",
+        "file preview",
+        "mcp status",
+        "notes sync",
+        "outbox drain", "outbox retry", "outbox status", "outbox watch",
+        "paper find",
+        "pin add", "pin list", "pin remove",
+        "run check", "run expect",
+        "service check-now",
+        "session answer", "session env", "session keep-secrets", "session owed", "session project show",
+        "session send", "session status",
+        "statusline show", "statusline status",
+        "sync",
+        "token list",
+        "workspace create", "workspace generation", "workspace get", "workspace icon", "workspace limit",
+        "workspace list", "workspace rename", "workspace use", "workspace writers show",
+    }),
+    "one_run_reads": frozenset({
+        "artifact tree", "artifact versions",
+        "checkpoint best",
+        "code show",
+        "episodes commands", "episodes list", "episodes live", "episodes show", "episodes weights",
+        "metrics export", "metrics grouped", "metrics list", "metrics plot", "metrics points", "metrics table",
+        "run bundle", "run commands", "run compare", "run config", "run edits", "run events", "run get", "run inputs",
+        "run logs", "run reproduce", "run upstream",
+        "samples capture", "samples compare", "samples failures", "samples hardware", "samples list", "samples logs",
+        "samples points", "samples show", "samples stats", "samples task", "samples task-history", "samples tasks",
+        "samples tokens", "samples verdict",
+        "span get", "span list",
+    }),
+    "pane_reads": frozenset({
+        "pane data", "pane get", "pane list", "pane versions",
+    }),
+    "table_reads": frozenset({
+        "artifact list",
+        "checkpoint list",
+        "code list",
+        "dataset list",
+        "experiment get", "experiment list",
+        "metrics view list", "metrics view show",
+        "notes list", "notes show", "notes versions",
+        "paper show",
+        "plan list", "plan show",
+        "project contributors", "project get", "project list",
+        "run count", "run group get", "run group list", "run list",
+        "source list", "source show",
+    }),
+}
+# END COMMAND_TABLE
+
+# BEGIN OLD_NAMES (generated by `make sync-old-names`; edit the rows in shared/command_rules/old_names/old_names.py)
+_OLD_NAMES = {
+    "bundle": "run bundle",
+    "commits": "code commits",
+    "companion": "daemon",
+    "companion authorize": "daemon authorize",
+    "companion log": "daemon log",
+    "coordinates": "run coordinates",
+    "decision remove": "decision delete",
+    "edge": "lineage",
+    "edge add": "lineage add",
+    "edge remove": "lineage remove",
+    "events": "run events",
+    "flush": "outbox drain",
+    "get": "run get",
+    "group": "run group",
+    "group create": "run group create",
+    "group get": "run group get",
+    "group list": "run group list",
+    "group set": "run group set",
+    "link": "run outside-ids",
+    "metrics wide": "metrics table",
+    "pane rm": "pane delete",
+    "paper details": "paper show",
+    "paper get": "paper show",
+    "paper remove": "paper delete",
+    "pin rm": "pin remove",
+    "project code": "code",
+    "project code attach": "code attach",
+    "project code confirm": "code confirm",
+    "project code detach": "code detach",
+    "project code list": "code list",
+    "project patch": "project set",
+    "project pick": "project suggest",
+    "provenance": "lineage show",
+    "run metrics": "metrics points",
+    "run series": "metrics list",
+    "samples cancel": "episodes cancel",
+    "samples commands": "episodes commands",
+    "samples episode": "episodes show",
+    "samples episodes": "episodes list",
+    "samples live": "episodes live",
+    "samples retry": "episodes retry",
+    "samples tail": "episodes tail",
+    "samples weights": "episodes weights",
+    "series": "metrics",
+    "series latest": "metrics latest",
+    "session home": "session project",
+    "session home clear": "session project clear",
+    "session home set": "session project set",
+    "session home show": "session project show",
+    "snapshot": "code save",
+    "snapshot-restore": "code restore",
+    "snapshot-show": "code show",
+    "version": "experiment",
+    "version create": "experiment freeze",
+    "version list": "experiment versions",
+    "views": "metrics view",
+    "views create": "metrics view create",
+    "views data": "metrics view data",
+    "views delete": "metrics view delete",
+    "views list": "metrics view list",
+    "views preview": "metrics view preview",
+    "views show": "metrics view show",
+    "views update": "metrics view update",
+}
+_OLD_BARE_IDS = {
+    "version create": ["--label"],
+    "version list": [],
+}
+_REMOVED_NAMES = {
+    "access-group add": "`probe access-group add` was removed: a team owner or admin does this in the dashboard, under Settings > Team > Groups (Edit)",
+    "access-group create": "`probe access-group create` was removed: a team owner or admin does this in the dashboard, under Settings > Team > Groups (New group)",
+    "access-group delete": "`probe access-group delete` was removed: a team owner or admin does this in the dashboard, under Settings > Team > Groups (Remove)",
+    "access-group remove": "`probe access-group remove` was removed: a team owner or admin does this in the dashboard, under Settings > Team > Groups (Edit)",
+    "access-group rename": "`probe access-group rename` was removed: a team owner or admin does this in the dashboard, under Settings > Team > Groups (Edit)",
+    "artifact set": "`probe artifact set` was removed: notes on files were removed; say what a file is in its run's notes (`probe notes append --run RUN --text ...`)",
+    "companion feedback": "`probe companion feedback` was removed. Tell the daemon what to fix, from the chat it records: `probe ask --writer 'WHAT TO FIX'`.",
+    "companion report": "`probe companion report` was removed. Use `probe daemon log [SESSION]`: every write the daemon made, held or was refused, and why, with the counts.",
+    "companion trace": "`probe companion trace` was removed. Use `probe daemon log [SESSION]`: every write the daemon made, held or was refused, and why, with the counts.",
+    "daemon feedback": "`probe daemon feedback` was removed. Tell the daemon what to fix, from the chat it records: `probe ask --writer 'WHAT TO FIX'`.",
+    "daemon report": "`probe daemon report` was removed. Use `probe daemon log [SESSION]`: every write the daemon made, held or was refused, and why, with the counts.",
+    "daemon trace": "`probe daemon trace` was removed. Use `probe daemon log [SESSION]`: every write the daemon made, held or was refused, and why, with the counts.",
+    "experiment tag": "`probe experiment tag` was removed: an experiment's tags are read-only since experiments moved to their own record; tag the project instead (`probe project tag`), or say it in the question or notes",
+    "pane preview": "project previews were removed: `probe pane preview` does nothing now",
+    "shared add": "Team-level files are read-only now: workspace files, and Shared files that are not team datasets, take no new file, version or move (list, download and delete still work), so nothing was sent or queued. Register data as a team dataset with `probe dataset add PATH --name NAME`, or file it under a run or project: `probe artifact add RUN FILE`, `probe artifact add FILE --project P`.",
+    "shared share": "Team-level files are read-only now: workspace files, and Shared files that are not team datasets, take no new file, version or move (list, download and delete still work), so nothing was sent or queued. Register data as a team dataset with `probe dataset add PATH --name NAME`, or file it under a run or project: `probe artifact add RUN FILE`, `probe artifact add FILE --project P`.",
+    "shared unshare": "Team-level files are read-only now: workspace files, and Shared files that are not team datasets, take no new file, version or move (list, download and delete still work), so nothing was sent or queued. Register data as a team dataset with `probe dataset add PATH --name NAME`, or file it under a run or project: `probe artifact add RUN FILE`, `probe artifact add FILE --project P`.",
+    "trial get": "`probe trial get` was removed: a run's rollouts are spans now. Use `probe span get <id>`: a trial id is its rollout span id.",
+    "trial list": "`probe trial list` was removed: a run's rollouts are spans now. Use `probe span list RUN --type rollout`.",
+    "trial set": "`probe trial set` was removed: a run's rollouts are spans now. Use `probe span get <id>`: a trial id is its rollout span id.",
+    "views rename": "`probe views rename` was removed: use `probe metrics view update ID --name NAME`",
+    "wandb import-hosted": "`probe wandb import-hosted` was removed: W&B runs come in through the import. Run `probe import review --wandb-project ENTITY/PROJECT`, then `probe import start <id>` with the id it answers.",
+    "wandb import-local": "`probe wandb import-local` was removed: W&B runs come in through the import. Run `probe import review --wandb-folder FOLDER`, then `probe import start <id>` with the id it answers.",
+    "workspace writers set": "`probe workspace writers set` was removed: a team owner or admin does this in the dashboard, under Settings > Workspaces (the workspace's settings icon, then Permissions)",
+}
+# END OLD_NAMES
 
 #: WHAT THE AGENT STILL WRITES IN THE `daemon` STATE, without `--directed`: the
 #: launch of a run, the run's own data -- the `instrument-code` surface the
@@ -360,70 +535,19 @@ PLUMBING_GROUP_WRITES = frozenset({"workspace set", "session home set", "session
 #: with: part of the launch (`probe exec --detached-launcher` mints one), and
 #: the run's expiry alert tells the agent to `--extend` it.
 #: `pane push` saves a pane, a visual the coding agent writes over its runs' data
-#: (`write-pane`): the agent's own work (R10 of run-compare-and-panes). `pane rm` removes
+#: (`write-pane`): the agent's own work (R10 of run-compare-and-panes). `pane delete` removes
 #: the agent's own pane beside it (agent-friendly R11): the daemon never writes one,
 #: so a removal sent its way (the profile's refusal) had nowhere to go.
-#: `pin add` and `pin rm` pin a chart or view to the top of a page and unpin it: the coding agent's
+#: `pin add` and `pin remove` pin a chart or view to the top of a page and unpin it: the coding agent's
 #: call, sparingly (run flags D13); the daemon's writer never pins. Never from a run's script (`write_gate`).
-DAEMON_AGENT_WRITES = frozenset(
-    {
-        "exec",
-        "log",
-        "snapshot",
-        "project create",
-        "run start",
-        "run child",
-        "run fork",
-        "run end",
-        "run token",
-        # Control of a live run the agent launched (agentic W&B C.1): checkpoint, a setting, stop.
-        "run send",
-        # Declaring a metric range on the agent's own run (the profile admits it, DAEMON_PROFILE_ALLOWED).
-        "run expect",
-        # Uploading a file the run's snapshot held back as a possible key (D14 f: the agent may, logged).
-        "run allow-file",
-        # ...and one the daemon may not read (a key file, a private one), kept as it is and logged.
-        KEPT_ARTIFACT_ADD,
-        # ...and of its RL rollouts (rl-next W34): stop, rerun or watch one; the rollout proxy sidecar (W35) a
-        # launch starts beside its harness. `samples cancel|retry|tail`: the hidden old names, one release.
-        "episodes cancel",
-        "episodes retry",
-        "episodes tail",
-        "samples cancel",
-        "samples retry",
-        "samples tail",
-        # Relaunching a run from its checkpoint (agentic W&B C.2): a launch, like `exec`.
-        "run resume",
-        "samples proxy",
-        "span add",
-        "trial add",
-        "trial stage",
-        "trial export",
-        "trial drain",
-        "trial watch",
-        "trial reconcile",
-        "trial expand",
-        # The live example's own writes (agent-prompt install D18): the example works under
-        # the daemon, which files nothing of it; `example status` and `delete` are below.
-        "example start",
-        "example conclude",
-        "pane push",
-        "pane rm",
-        # Putting back one of a pane's versions (pane versions): the agent undoing its own push.
-        "pane revert",
-        # Presentation only: how a chart draws, how a page lays out (team flag chart_layouts).
-        "chart set",
-        "chart layout",
-        "pin add",
-        "pin rm",
-    }
-) | FLAG_ONLY_KEYS  # a run's or experiment's hide flag, a run's mute flag (hide-live D1)
+#: On top of the table: a file the daemon may not read (a key file, a private one), sent as it is and logged, and
+#: a run's or experiment's hide flag, a run's mute flag (hide-live D1).
+DAEMON_AGENT_WRITES = _COMMAND_SETS["agent_writes"] | {KEPT_ARTIFACT_ADD} | FLAG_ONLY_KEYS
 
 #: The agent's writes (`DAEMON_AGENT_WRITES`) that name a run: inside a run (`PROBE_RUN_ID`) they are
-#: its own work only on that run (`write_gate._refuse_records`). `episodes cancel|retry|tail RUN ROLLOUT` (and their
-#: hidden `samples` old names) ask a producer of RUN, so inside r1 a rollout of r2 is gated like any write.
-AGENT_WRITES_NAMING_A_RUN = frozenset({"run send", "run expect", "run allow-file", "episodes cancel", "episodes retry",
-                                       "episodes tail", "samples cancel", "samples retry", "samples tail"}) | frozenset(
+#: its own work only on that run (`write_gate._refuse_records`). `episodes cancel|retry|tail RUN ROLLOUT` ask a
+#: producer of RUN, so inside r1 a rollout of r2 is gated like any write.
+AGENT_WRITES_NAMING_A_RUN = _COMMAND_SETS["agent_writes_on_one_run"] | frozenset(
     key for key in FLAG_ONLY_KEYS if key.startswith("run set ")
 )
 
@@ -471,24 +595,122 @@ def command_words(args: "list[str]") -> "list[str]":
     the command words is skipped too (click still dispatches the command after
     it), while after `exec` everything past `--` is the launched command.
     """
-    words: "list[str]" = []
+    return [args[place] for place in _find_command_words(args)]
+
+
+def _find_command_words(args: "list[str]") -> "list[int]":
+    """Where `command_words` are in `args`."""
+    places: "list[int]" = []
     skip_value = False
-    for token in args:
+    for place, token in enumerate(args):
         if skip_value:
             skip_value = False
             continue
         if token == "--":
-            if words[:1] == ["exec"]:
+            if [args[found] for found in places[:1]] == ["exec"]:
                 break
             continue
         if token.startswith("-"):
-            if token == KEEP_SECRETS_FLAG or (not words and token in ROOT_VALUE_OPTIONS):
+            if token == KEEP_SECRETS_FLAG or (not places and token in ROOT_VALUE_OPTIONS):
                 skip_value = True
             continue
-        words.append(token)
-        if len(words) == 3:
+        places.append(place)
+        if len(places) == 3:
             break
-    return words
+    return places
+
+
+def _find_name_words(args: "list[str]") -> "list[int]":
+    """Where the words that may be one command's name are: side by side but for a `--`, which click skips, and the two
+    flags `main` takes out itself. In `project --name patch x`, `patch` is a value and `project patch` is not what was
+    typed."""
+    places = _find_command_words(args)
+    for at in range(1, len(places)):
+        if not _is_only_main_flags(args[places[at - 1] + 1:places[at]]):
+            return places[:at]
+    return places
+
+
+def _is_only_main_flags(between: "list[str]") -> bool:
+    if between[-1:] == ["--"]:
+        between = between[:-1]
+    is_reason = False
+    for token in between:
+        if is_reason:
+            is_reason = False
+        elif token == KEEP_SECRETS_FLAG:
+            is_reason = True
+        elif token != DIRECTED_FLAG and not token.startswith(KEEP_SECRETS_FLAG + "="):
+            return False
+    return True
+
+
+class ResolvedName:
+    """What `resolve_old_name` made of a command line: `args` to run, and, when its name was an old one, that `old`
+    name with the `new` one it became, or with why it was `removed` and what to use instead."""
+
+    __slots__ = ("args", "old", "new", "removed")
+
+    def __init__(self, args: "list[str]", old: "str | None" = None, new: "str | None" = None,
+                 removed: "str | None" = None) -> None:
+        self.args, self.old, self.new, self.removed = args, old, new, removed
+
+    def make_hint(self) -> "str | None":
+        """The one line that names the new command, or None when the name typed is today's."""
+        if self.new is None:
+            return None
+        return f"`probe {self.old}` is now `probe {self.new}`; the old name goes in a later release"
+
+
+def resolve_old_name(args: "list[str]") -> ResolvedName:
+    """The args after `probe` with an old command name (`_OLD_NAMES`) swapped for its new one, then each other spelling
+    for the command's own (`_use_main_spelling`). Every reader calls it before it asks what a command may do (the CLI's
+    `main`, the guard hook, `command_rules._walk`, the service's fence), so no spelling gets an answer the command's own
+    would not. Root options before it stay, and nothing past `exec`'s `--` is read (`exec -- probe get r1`). A removed
+    name's args come back as typed."""
+    args = list(args)
+    places = _find_name_words(args)
+    for size in range(len(places), 0, -1):
+        words = [args[place] for place in places[:size]]
+        old = " ".join(words)
+        if old.split() != words:
+            continue  # one quoted word, "paper get", names no command
+        if old in _REMOVED_NAMES:
+            return ResolvedName(args, old, removed=_REMOVED_NAMES[old])
+        if size < len(places) and any(name.startswith(old + " ") for name in _OLD_NAMES):
+            break  # an old group (`companion`) with a word it never had
+        if old in _OLD_NAMES or old in _ACCEPTED_NAMES:
+            first, last = places[0], places[size - 1]
+            # A `--` between the words was the old group's to read: after the new name it would end the command's options.
+            rest = [arg for place, arg in enumerate(args)
+                    if place > first and place not in places[1:size] and not (place < last and arg == "--")]
+            if old in _OLD_BARE_IDS:
+                rest = _mark_bare_id(rest, [*_OLD_BARE_IDS[old], KEEP_SECRETS_FLAG])
+            new = _OLD_NAMES.get(old) or _ACCEPTED_NAMES[old]
+            spelled = _use_main_spelling(args[:first] + new.split() + rest)
+            return ResolvedName(spelled, old, new) if old in _OLD_NAMES else ResolvedName(spelled)
+    return ResolvedName(_use_main_spelling(args))
+
+
+def _mark_bare_id(rest: "list[str]", value_options: "list[str]") -> "list[str]":
+    """`rest`, the words after an old name, with `id:` in front of its first argument when that is a bare id."""
+    from uuid import UUID
+
+    is_value = is_past_options = False
+    for place, token in enumerate(rest):
+        if is_value:
+            is_value = False
+        elif token == "--" and not is_past_options:
+            is_past_options = True
+        elif token.startswith("-") and not is_past_options:
+            is_value = token in value_options
+        else:
+            try:
+                UUID(token)
+            except ValueError:
+                return rest
+            return [*rest[:place], "id:" + token, *rest[place + 1:]]
+    return rest
 
 
 def classify_probe_args(args: "list[str]") -> "tuple[str | None, str]":
@@ -518,7 +740,7 @@ def classify_probe_args(args: "list[str]") -> "tuple[str | None, str]":
         return ("read", "probe " + head)
     if command in WRITES_ALSO and _names_flag(args, WRITES_ALSO[command][0]):
         return ("write", "probe " + WRITES_ALSO[command][1])
-    if command in DIRECTED_ONLY or command in REMOVAL_WRITES:
+    if command in REMOVAL_WRITES:
         return ("write", "probe " + command)
     if command in READ_UNLESS_FLAGS:
         writes = _flag_writes(args, READ_UNLESS_FLAGS[command])
@@ -527,7 +749,7 @@ def classify_probe_args(args: "list[str]") -> "tuple[str | None, str]":
         flag = _get_only_flag(args, command)
         if flag is not None:
             return ("write", "probe " + command + " " + flag)
-    if group in WRITE_GROUPS:
+    if group in WRITE_GROUPS or head in WRITE_GROUPS:
         if verb in READ_VERBS:
             return ("read", "probe " + command)
         if verb and verb not in REMOVAL_VERBS:
@@ -537,9 +759,9 @@ def classify_probe_args(args: "list[str]") -> "tuple[str | None, str]":
 
 def _get_only_flag(args: "list[str]", command: str) -> "str | None":
     """The first `FLAG_ONLY_WRITES` flag of `command` when these args change nothing else, else None.
-    Every option must be one of its flags or `FLAG_ONLY_ALSO`, and no word may be one the shell still
+    Every option must be one of its flags, `FLAG_ONLY_VALUE_OPTIONS` or `--directed`, and no word may be one the shell still
     changes (`$X`, `--{hidden,name}`, a glob that could match a file named `--name=x`)."""
-    flags = FLAG_ONLY_WRITES[command]
+    flags, with_value = FLAG_ONLY_WRITES[command], FLAG_ONLY_VALUE_OPTIONS[command]
     first = None
     is_value = False
     for arg in args:
@@ -549,13 +771,13 @@ def _get_only_flag(args: "list[str]", command: str) -> "str | None":
             if arg.startswith("-"):
                 return None
             is_value = False
-        elif arg.startswith(FLAG_ONLY_VALUE_OPTION + "="):
+        elif "=" in arg and arg.split("=", 1)[0] in with_value:
             continue
-        elif arg == FLAG_ONLY_VALUE_OPTION:
+        elif arg in with_value:
             is_value = True
         elif arg in flags:
             first = first or arg
-        elif arg.startswith("-") and arg not in FLAG_ONLY_ALSO:
+        elif arg.startswith("-") and arg != "--directed":
             return None
     return None if is_value else first
 
@@ -602,17 +824,19 @@ def daemon_allows_agent(matched: str) -> bool:
 #: the agent to -- `outbox status` (the banner on every command, a `run end`
 #: that could not close), `run check` (the SDK's capture warning), `sync` (an
 #: offline run's "deliver it with `probe sync`"), `artifact download`
-#: (`instrument-code`: a checkpoint back, bytes `probe ask` cannot hand over) --
+#: (`instrument-code`: a checkpoint back, bytes `probe ask` cannot hand over),
+#: `dataset download` and `code restore` (a stored dataset, a run's code: both
+#: only into a new or empty folder, which the commands themselves hold an agent to) --
 #: and this machine's diagnostics: `daemon status` (is the daemon `probe ask`
 #: waits on alive), `whoami` and `context list` (which team the runs land in).
 #: And this machine's delivery (`service check-now`, `outbox drain|retry|watch`,
-#: `flush`, `token list`), local files (`draft edit`, `file preview`), and
+#: `token list`), local files (`draft edit`, `file preview`), and
 #: team-note and managed-block upkeep. A daemon-profile agent could not run `probe update
 #: --check` (2026-10-21) while nothing it ran touched the team's records.
 #: A list, not "whatever the classifier calls neither read nor write": a word
 #: the guard cannot read (`probe $G delete r1`) or a command added later stays
-#: refused, and `test_daemon_profile.py` sorts every such command into this list
-#: or the daemon's, so a new one fails a test instead of going stale here.
+#: refused, and every such command's row says `is_agent_allowed` True or False
+#: (`test_command_table.py`), so a new one fails a test instead of going stale here.
 #: The daemon's, though the classifier says neither: what moves the key, account,
 #: server or folder the daemon records with (`login` -- `PROBE_BASE_URL` in the
 #: environment moves the server, out of the guard's sight -- `logout`, `context
@@ -629,7 +853,7 @@ def daemon_allows_agent(matched: str) -> bool:
 #: done): the server takes it only for a message of the caller's own session.
 #: `session keep-secrets` has this chat's uploader save parts of its own copy as typed (agent feedback D39).
 #: `session owed` reads the session's own owed ledger (notes parity N3); the
-#: plugin's end-of-turn hook runs it, and the agent may too. `session home show`
+#: plugin's end-of-turn hook runs it, and the agent may too. `session project show`
 #: prints where this session's runs go, as `session status` does; `session env` prints the session itself. `cli search`
 #: searches this CLI's own commands, on this computer.
 #: Probe's own upkeep the person asks for (install, update, uninstall, imports,
@@ -641,28 +865,11 @@ def daemon_allows_agent(matched: str) -> bool:
 #: `compute nodes|node|clusters` read the team's GPU machines and who is on each GPU (probe-node).
 #: `workspace create|use|icon|rename|generation` and a bare `workspace limit` (shows it): workspaces are the
 #: person's own setup, which the daemon never manages.
-DAEMON_PROFILE_ALLOWED = frozenset(
-    {"ask", "session status", "session env", "session send", "session answer", "session keep-secrets", "run expect", "paper find",
-     "docs", "cli search", "feedback send", "approvals", "outbox status", "run check", "sync", "artifact download",
-     "daemon status", "context list", "flush", "service check-now",
-     "token list", "context show", "outbox drain", "outbox retry", "outbox watch", "statusline status",
-     "statusline show", "mcp status", "workspace list", "workspace get", "workspace writers show",
-     "workspace create", "workspace use", "workspace icon", "workspace rename",
-     "workspace generation", "workspace limit",
-     "access-group list", "notes sync", "agent-rules refresh", "draft edit",
-     "file preview", "feedback flush", "feedback install", "capy sync", "capy disconnect", "session owed", "session home show",
-     "pin add", "pin list", "pin rm", "client check",
-     "compute nodes", "compute node", "compute clusters", "compute queue", "compute idle", "compute usage",
-     "compute history", "compute run",
-     # EXPERIMENT (research-os compute_messages.py): the guarded last step a Probe compute
-     # directive allows -- frees a GPU held by a job of THIS session, nothing else.
-     "compute job stop", "compute job show", "compute job save", "compute reply"}
-)
+DAEMON_PROFILE_ALLOWED = _COMMAND_SETS["agent_allowed"]
 
 #: Workspace changes the main agent runs in the daemon profile only with `--directed` (the
-#: person asked): `delete` (an empty workspace) and `writers set` (who may write). Still
-#: plumbing, so `off` and `read` keep running them.
-DAEMON_PROFILE_DIRECTED = frozenset({"workspace delete", "workspace writers set"})
+#: person asked): `delete` (an empty workspace). Still plumbing, so `off` and `read` keep running them.
+DAEMON_PROFILE_DIRECTED = frozenset({"workspace delete"})
 #: ...and admitted ones these flags make such a change: `use --clear` leaves creates with no
 #: workspace (`workspace_required` on a team with several, the daemon's filing too), and `limit`
 #: with `--team`, `--team-items` or a workspace sets or clears what Probe reads on this computer.
@@ -679,25 +886,11 @@ _SETS_BY_ARGUMENT = "workspace limit"
 #: the hook cannot tell this session's runs from a teammate's, and the ids an
 #: agent holds are the ones `probe exec` printed or the daemon handed it.
 #: The team's tables are `DAEMON_PROFILE_TABLE_READS`; searches across the team's
-#: work (`series latest`, `provenance`, `commits`) stay the daemon's,
+#: work (`metrics latest`, `lineage show`, `code commits`) stay the daemon's,
 #: through `probe ask`.
 #: A run's samples and best checkpoint are its own (`instrument-code` checks the
-#: capture of a run before its long launch); `samples export` writes, so it stays out. The moved `samples` reads
-#: (`samples episodes|episode|live|commands|weights`) stay one release as hidden old names of `episodes ...`.
-DAEMON_PROFILE_RUN_READS = frozenset(
-    {"run get", "run series", "run metrics", "run inputs", "run upstream", "run reproduce", "run config", "run edits",
-     "run commands", "run logs", "get",
-     "bundle", "events", "metrics wide", "metrics plot", "metrics export", "metrics grouped",
-     "span list", "span get", "artifact tree", "artifact versions",
-     # The removed trial reads only print their replacement (`probe span get`); admitting them
-     # lets that hint reach a daemon-profile agent instead of a refusal.
-     "trial list", "trial get",
-     "snapshot-show", "samples capture", "samples stats", "samples list", "samples show", "samples logs",
-     "samples tokens", "samples tasks", "samples task", "samples task-history", "samples weights", "samples compare", "checkpoint best",
-     "samples live", "samples commands", "samples points", "samples episodes", "samples episode",
-     "samples hardware", "samples failures", "samples verdict",
-     "episodes list", "episodes show", "episodes live", "episodes commands", "episodes weights"}
-)
+#: capture of a run before its long launch); `samples export` writes, so it stays out.
+DAEMON_PROFILE_RUN_READS = _COMMAND_SETS["one_run_reads"]
 
 #: Reads of the panes the agent writes (`write-pane`), in the one project or
 #: experiment the agent names: what a recipe resolves to over that scope's runs,
@@ -706,58 +899,22 @@ DAEMON_PROFILE_RUN_READS = frozenset(
 #: though `pane data` reads a scope's runs as the pane will; searches and
 #: listings across the team's work stay the daemon's.
 #: A pane's history (`pane versions`): its versions, read before a revert.
-#: `pane preview show|checkout|clear`: removed with project previews, they send nothing and only say so;
-#: admitted so that reaches the agent rather than a refusal.
-#: TODO(delete-all-panes): drop the `pane preview` stubs here when the CLI drops them.
-DAEMON_PROFILE_PANE_READS = frozenset(
-    {"pane data", "pane get", "pane list", "pane versions",
-     "pane preview show", "pane preview checkout", "pane preview clear"}
-)
+DAEMON_PROFILE_PANE_READS = _COMMAND_SETS["pane_reads"]
 
 #: The team's tables, one page at a time: runs with their latest metrics (`run list
 #: --latest-metrics loss`, `--project <slug>` for one project), how many, experiments,
 #: projects, a project or experiment, and one entity's notes. Each is a plain listing
 #: the server answers the same way every time, not a search. A lookup like these
 #: through `probe ask` took 40 s at the median (Bucket, 2026-11-16); read directly it
-#: takes about a second. Searches stay the daemon's (`notes find`, `series latest`).
+#: takes about a second. Searches stay the daemon's (`notes find`, `metrics latest`).
 #: And plain lookups by id, scoped to one project, experiment or run, or paged
-#: (round 3, 2026-11-17; `paper details` and its hidden names `get` and `show`, 2026-12-23):
+#: (round 3, 2026-11-17; `paper show`, 2026-12-23):
 #: `--query` on `dataset|source list` filters by text, not a search; `project contributors`
 #: reads unless `--add`/`--remove` (`READ_UNLESS_FLAGS`).
 #: Kept the daemon's for reading a whole inventory or graph, or hiding pages:
-#: `decision list`, `series latest`, `version list`, `project
-#: branches`, `dataset show`, `paper list`, `shared list`, `views data`.
-DAEMON_PROFILE_TABLE_READS = frozenset(
-    {
-        "run list",
-        "run count",
-        "experiment list",
-        "project list",
-        "project get",
-        "experiment get",
-        "notes list",
-        "notes show",
-        "dataset list",
-        "source show",
-        "source list",
-        "checkpoint list",
-        # Read only (Richard 2026-12-03): an agent checks its run's uploads without `probe ask`.
-        "artifact list",
-        "group list",
-        "group get",
-        "paper details",
-        "paper get",
-        "paper show",
-        "views list",
-        "views show",
-        "project contributors",
-        "project code list",
-        # One project's plan stages: the keys an agent passes as a run's stage (plan stages R21).
-        "plan show",
-        # Which projects have a plan, where each file is and how far it got: one page, like `project list`.
-        "plan list",
-    }
-)
+#: `decision list`, `metrics latest`, `experiment versions`, `project
+#: branches`, `dataset show`, `paper list`, `shared list`, `metrics view data`.
+DAEMON_PROFILE_TABLE_READS = _COMMAND_SETS["table_reads"]
 
 #: ...but never every page at once: `run list --all` walks every page and holds every
 #: run in memory; one page is at most 200 rows. (`project list --all` is one page
@@ -766,7 +923,7 @@ DAEMON_PROFILE_TABLE_READS = frozenset(
 DAEMON_PROFILE_TABLE_UNBOUNDED = {"run list": frozenset({"--all"})}
 
 #: ...but not where a flag writes what it read: `run reproduce --materialize`
-#: restores the run's captured tree, as the kept `snapshot-restore` does, and
+#: restores the run's captured tree over the files already in its folder, and
 #: `--export` writes a file, as `run logs --output` does. A word the shell still
 #: expands may be either. `pane get --out` is admitted (agent-friendly B3): it writes
 #: the agent's own pane as the two files `pane push` takes, as `| jq -r .html > f` would.
@@ -947,7 +1104,7 @@ def get_daemon_down_deny(session_id: str, reason: str, is_auto: bool, is_write: 
     daemon-files-runs D16): the outage's agent text, never "the Probe daemon records this session". A chat that
     does not switch (manual, or auto while its Probe daemon comes back by itself: D7) keeps `--directed`."""
     should_switch = is_auto and needs_person(session_id, reason)
-    text = make_daemon_down_agent_text(reason, get_waiting_names(session_id), is_auto, should_switch, session_id)
+    text = get_outage_agent_text(session_id, reason)
     said = DAEMON_DOWN_DENY_HEAD + text.replace("{", "{{").replace("}", "}}")
     return said + "\n\n" + DIRECTED_RETRY if is_write and not should_switch else said
 
@@ -1027,7 +1184,7 @@ def daemon_profile_allows(args: "list[str]", session_id: "str | None" = None) ->
     if kind == "write" and carries_directed(args):
         return (True, matched)
     if kind is None and two in DAEMON_AGENT_WRITES:
-        return (True, "probe " + two)  # the removal of the agent's own (`pane rm`): cleanup, never classed a write
+        return (True, "probe " + two)  # the removal of the agent's own (`pane delete`): cleanup, never classed a write
     if matched[len("probe "):] in DAEMON_PROFILE_ALLOWED:
         return (True, matched)  # `pane push --pin` is `pin add` (WRITES_ALSO)
     return (daemon_allows_agent(matched), matched)
@@ -1143,13 +1300,17 @@ def daemon_profile_deny(args: "list[str]", matched: str, session_id: "str | None
     """The refusal for args `daemon_profile_allows` refused: the switch is told
     how the agent sets it (`switch_refusal`), upkeep that records less to ask
     first (`DIRECTED_REQUIRED_DENY`), upkeep with a flag it may not pass which
-    one (`UPKEEP_FLAG_DENY`, never `/probe inline`), a table read for every page
+    one (`UPKEEP_FLAG_DENY`, never `/probe inline`), a command that does not exist
+    the closest one (`get_unknown_command_text`), a table read for every page
     at once which flag did it (`DAEMON_PROFILE_EVERY_PAGE_DENY`), a write that
     `--directed` runs it (`DAEMON_PROFILE_DENY_WRITE`), and so a
     `DAEMON_PROFILE_DIRECTED` workspace change (`DIRECTED_RETRY`)."""
     switch = switch_refusal(args, RESEARCHER_SWITCH_DENY, session_id)
     if switch is not None:
         return switch
+    unknown = get_unknown_command_text(args, session_id)
+    if unknown is not None:
+        return unknown  # no such command in any mode, so never one to switch to
     compute, _changes = compute_command(args)
     if compute is not None:
         return COMPUTE_DIRECTED_DENY.format(matched="probe " + compute)  # never `/probe inline`
@@ -1172,14 +1333,17 @@ def get_off_profile_refusal(args: "list[str]", session_id: "str | None" = None) 
     """The refusal for args after `probe` in a daemon-profile chat set `off`, or None. Both gates call it
     (the hook's off branch, the CLI's `_refuse_records`), so they refuse the same commands. The team's
     records (a kind from `classify_probe_args`) are the off rule's, so None; so is what
-    `daemon_profile_allows` admits. Anything else (a removal, a secret printer, a workspace change)
+    `daemon_profile_allows` admits. A command that does not exist gets the closest one. Anything else (a removal, a secret printer, a workspace change)
     stays refused: `OFF_PROFILE_DENY_HEAD`, then `DIRECTED_RETRY` for a workspace change, else the
     inline tail."""
-    if classify_probe_args(args)[0] is not None:
+    unknown = get_unknown_command_text(args, session_id)
+    if unknown is None and classify_probe_args(args)[0] is not None:
         return None
     allowed, matched = daemon_profile_allows(args, session_id)
     if allowed:
         return None
+    if unknown is not None:
+        return unknown
     if _directed_workspace_change(args) is not None:
         tail = DIRECTED_RETRY
     else:
@@ -1237,7 +1401,7 @@ UPKEEP_FLAG_RULES = {
     "import cancel": ("<job_id> --json", ""),
     "example status": ("--json", ""),
     "example keep": ("--json", ""),
-    "example delete": ("--json", ""),
+    "example delete": ("--yes -y --json", ""),
     "wandb login": ("--json", ""),
     "wandb discover": ("<root> --json", ""),
     "wandb find": ("--folder --json", ""),
@@ -1276,7 +1440,7 @@ PROBE_UPKEEP = {
     "capture off": {"--agent": 1, "--json": 0, "--yes": 0, "-y": 0},
     "capture on": {"--agent": 1, "--json": 0, "--no-browser": 0, "--yes": 0, "-y": 0},
     "doctor": {"--bundle": 0, "--fix": 0, "--force": 0, "--json": 0, "--out": 1, "--send": 0},
-    "example delete": {"--json": 0},
+    "example delete": {"--json": 0, "--yes": 0, "-y": 0},
     "example keep": {"--json": 0},
     "example status": {"--json": 0},
     "import cancel": {"--json": 0, "<arguments>": 1},
@@ -1801,7 +1965,11 @@ def agent_refusal(args: "list[str]", deny: str = INLINE_SWITCH_DENY,
     """What every chat state refuses an agent before anything else (T2, T3): its
     move of this chat's switch (`switch_refusal`; `session_id` for auto), a change to the team's machines
     outside an inline chat (`compute_refusal`), and what records less without `--directed`
-    (`DIRECTED_REQUIRED_DENY`), each without `--directed`. None when none applies."""
+    (`DIRECTED_REQUIRED_DENY`), each without `--directed`; and a removed command, which says what to use instead
+    (`resolve_old_name`). None when none applies."""
+    removed = resolve_old_name(args).removed
+    if removed is not None:
+        return removed
     switch = switch_refusal(args, deny, session_id)
     if switch is not None:
         return switch
@@ -1943,7 +2111,7 @@ DENY_REASON_DAEMON = (
 DAEMON_CONTEXT = (
     "The Probe daemon is recording this session: you launch and instrument runs, and the daemon "
     "records. Yours: start runs (a run on this machine naming no project goes to this session's "
-    "project, which the daemon sets: `probe session home show` prints it; pass `project=` or "
+    "project, which the daemon sets: `probe session project show` prints it; pass `project=` or "
     "`--project` for another, and before it is set pass one, or `probe project create <slug> --kind <kind> --name \"...\"` if "
     "none fits), "
     "the run's own data (metrics, spans, trials, files the run "

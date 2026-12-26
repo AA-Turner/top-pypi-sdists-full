@@ -5,6 +5,7 @@ from __future__ import annotations
 import os
 import shutil
 import tempfile
+import unicodedata
 from pathlib import Path, PurePosixPath, PureWindowsPath
 from typing import Any
 
@@ -236,6 +237,24 @@ def _commit(staging: Path, root: Path) -> None:
         raise
 
 
+def get_restored_path(checkpoint: dict, dest: str | os.PathLike) -> str:
+    """What to load once :func:`download` has written the checkpoint into ``dest``: the file, for a checkpoint saved
+    as one file (`torch.save`, Lightning's `.ckpt`), else the folder ``dest``."""
+    root = os.path.abspath(dest)
+    listed = members(checkpoint)
+    if not listed:
+        return os.path.join(root, _get_file_name(checkpoint))
+    meta = _meta(checkpoint)
+    saved_as = PurePosixPath(str(meta.get("local_path") or "").replace("\\", "/")).name
+    # A member's name is stored composed (`_checkpoints.inventory`); the path is as the disk spells it.
+    is_one_file = listed == [unicodedata.normalize("NFC", saved_as)] and meta.get("is_directory") is not True
+    return os.path.join(root, listed[0]) if is_one_file else root
+
+
+def _get_file_name(checkpoint: dict) -> str:
+    return PurePosixPath(str(checkpoint.get("name") or "")).name or "checkpoint"
+
+
 def download(client: Any, checkpoint: dict, dest: str | os.PathLike, *, rows: list[dict] | None = None) -> dict:
     """Write the checkpoint's files into the folder ``dest``, each checked
     against its row's ``content_hash``. An uploaded set writes every member at
@@ -270,7 +289,7 @@ def download(client: Any, checkpoint: dict, dest: str | os.PathLike, *, rows: li
             )
         plan = list(found.items())
     elif is_stored(checkpoint):
-        plan = [(PurePosixPath(name).name or "checkpoint", checkpoint)]
+        plan = [(_get_file_name(checkpoint), checkpoint)]
     else:
         meta = _meta(checkpoint)
         location = meta.get("local_path") or checkpoint.get("uri")

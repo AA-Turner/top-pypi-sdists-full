@@ -407,6 +407,11 @@ impl<'a> MsgpackParser<'a> {
     }
 
     #[inline]
+    pub(crate) fn rest(&self) -> &'a [u8] {
+        &self.data[self.index..]
+    }
+
+    #[inline]
     pub(crate) fn take_raw_value(&mut self) -> Result<&'a [u8], SerdeError> {
         let start = self.index;
         self.skip_value()?;
@@ -444,12 +449,9 @@ impl<'a> MsgpackParser<'a> {
         }
     }
 
-    /// Recursion cap for error rendering. The byte budget alone bounds the
-    /// depth at VALUE_REPR_LIMIT frames (each level emits at least one byte),
-    /// but that is deeper than a 1 MiB thread stack (Windows main thread on
-    /// CPython < 3.13) survives — so the depth is capped explicitly, far below
-    /// any useful error text.
-    const RENDER_MAX_DEPTH: u32 = 64;
+    /// Recursion cap for error rendering: at over 1 KiB a frame it must fit, with room to spare,
+    /// into the stack `Context` keeps in reserve for work between two depth checks.
+    const RENDER_MAX_DEPTH: u32 = 16;
 
     /// Error-message rendering is budgeted by [`VALUE_REPR_LIMIT`] and
     /// [`Self::RENDER_MAX_DEPTH`]: an attacker must not be able to amplify a

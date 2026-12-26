@@ -9,28 +9,32 @@ lists and the refusals ha_call_service applies to commands and services.
 """
 
 import logging
+from collections.abc import Awaitable, Callable
 from typing import Any, NoReturn
 
 from ha_mcp._vendor.fastmcp.exceptions import ToolError
 
 from ..client.rest_client import (
+    HomeAssistantCommandError,
     HomeAssistantCommandNotSent,
     HomeAssistantConnectionError,
 )
-from ..client.service_identifiers import service_identifier_errors
 from ..errors import ErrorCode, create_error_response, create_validation_error
-from ..read_only import RADIO_READS
+from ..read_only import WS_READS
 from .backup_access import guard_snapshot_route
 from .config_entry_flow import is_component_domain, refuse_component_entry
 from .core_contract import command_payload, integration_commands, transport_keys
+from .core_refusals import core_refusal_fields, raise_core_refusal, refusal_code
 from .helpers import (
     APPLIED_BUT_UNVERIFIED,
     extract_tool_error_message,
-    raise_core_refusal,
     raise_tool_error,
-    ws_failure_code,
 )
-from .util_helpers import redacted_values_refusal, websocket_error_message
+from .response_helpers import warn_ignored
+from .util_helpers import (
+    raw_ws_refusal,
+    refuse_redacted_values,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -49,7 +53,6 @@ CONFIRM_COMMANDS = frozenset(
         "zha/groups/unbind",
         "zha/network/backups/restore",
         "zha/network/change_channel",
-        "matter/remove_matter_fabric",
         "thread/delete_dataset",
         "otbr/create_network",
         "otbr/set_channel",
@@ -74,10 +77,10 @@ CONFIRM_SERVICES = frozenset(
 _S2_HINTS = {
     "grant security classes": (
         "The device waits for its S2 security classes: send "
-        "zwave_js/grant_security_classes. The DSK prompt follows as an event: "
-        "to collect it, run zwave_js/add_node again with listen (ws_listen in "
-        "ha_set_integration) while you send the grant (it attaches to the "
-        "running inclusion)."
+        "zwave_js/grant_security_classes. Home Assistant then asks for the "
+        "device's PIN in an event no later call collects: answer it with "
+        "zwave_js/validate_dsk_and_enter_pin and the PIN from the device's "
+        "label, the first five digits of its DSK."
     ),
     "validate dsk and enter pin": (
         "The device waits for its DSK: answer with zwave_js/validate_dsk_and_enter_pin."
@@ -91,11 +94,6 @@ _UNCONFIRMED_RELEASE = (
 _LIST_SUGGESTION = (
     "List the entry's commands with "
     "ha_get_integration(entry_id=..., include_ws_commands=True)"
-)
-_OWN_FABRIC_REFUSAL = (
-    "fabric_index {} is Home Assistant's own fabric on this node; "
-    "matter/remove_matter_fabric removes another controller's fabric. To "
-    "detach the device from Home Assistant, delete it with ha_remove_device."
 )
 
 
@@ -117,8 +115,10 @@ def reject_ws_command_conflicts(
                 "; ".join(problems),
                 context={"entry_id": entry_id, "ws_command": ws_command},
                 suggestions=[
-                    "Example: ha_set_integration(entry_id='abc123', "
-                    "ws_command='knx/get_knx_project')"
+                    (
+                        "Example: ha_set_integration(entry_id='abc123', "
+                        "ws_command='knx/get_knx_project')"
+                    )
                 ],
             )
         )
@@ -128,15 +128,13 @@ async def attach_ws_commands(client: Any, resp: dict[str, Any]) -> None:
     """Add the entry's ``<domain>/`` commands with Core's request schemas."""
     domain = (resp.get("entry") or {}).get("domain")
     if is_component_domain(domain):
-        resp.setdefault("warnings", []).append(
-            "include_ws_commands was ignored: ha-mcp's own entries take no ws_command"
+        warn_ignored(
+            resp, ["include_ws_commands"], "ha-mcp's own entries take no ws_command"
         )
         return
     listing = await list_ws_commands(client, domain)
     if listing["status"] != "available":
-        resp.setdefault("warnings", []).append(
-            f"ws_commands not listed: {listing['reason']}"
-        )
+        resp.setdefault("warnings", []).append(listing["reason"])
         return
     resp["ws_commands"] = listing["commands"]
     if listing["warnings"]:
@@ -144,8 +142,8 @@ async def attach_ws_commands(client: Any, resp: dict[str, Any]) -> None:
 
 
 async def list_ws_commands(client: Any, domain: Any) -> dict[str, Any]:
-    """The bridge's listing of ``domain``'s commands; a failure is an
-    ``unavailable`` listing, so it never discards the entry read.
+    """The bridge's listing of ``domain``'s commands, without those no tool
+    sends; a failure is an ``unavailable`` listing, so it never discards the entry read.
 
     An available listing carries its rows' warnings once, under ``warnings``.
     """
@@ -162,6 +160,9 @@ async def list_ws_commands(client: Any, domain: Any) -> dict[str, Any]:
         for row in listing["commands"]:
             warnings.update(row.pop("warnings", []))
         listing["warnings"] = sorted(warnings)
+        listing["commands"] = [
+            row for row in listing["commands"] if raw_ws_refusal(row["command"]) is None
+        ]
     return listing
 
 
@@ -243,12 +244,65 @@ def refuse_raw_ws_data(command: str, params: dict[str, Any]) -> None:
                 "releases it as soon as Core answers, before the run is done.",
                 parameter="ws_command",
                 suggestions=[
-                    "Run a sentence through a pipeline's conversation agent with "
-                    "ha_manage_pipeline("
-                    "action='process', sentence=..., pipeline_id=...)."
+                    (
+                        "Run a pipeline with ha_manage_pipeline("
+                        "command='assist_pipeline/run', data=...), which holds the "
+                        "run until it ends."
+                    )
                 ],
             )
         )
+
+
+# WS commands that re-enter Home Assistant's service invocation. Through
+# ha_call_service's ws_command they would bypass its service-mode guards (notably
+# the reserved ha_mcp_tools domain block), so they are rejected; the refusal
+# names the tools.
+_WS_COMMAND_SERVICE_INVOKERS = frozenset({"call_service", "execute_script"})
+
+
+def refuse_ws_command(
+    command: str, params: dict[str, Any], *, own_parameter: str | None = None
+) -> None:
+    """Raise the refusal of ``command`` or of its data ``params``.
+
+    ``own_parameter`` is what a tool that sends an integration's own commands
+    calls the command. It skips the checks that are only ha_call_service's: the
+    service invokers, ``ha_mcp_tools/*`` and :func:`refuse_raw_ws_data`.
+
+    ha_list_services asks with no data to tell which commands ha_call_service
+    sends, so a refusal of the data itself only shows in the call.
+    """
+    if own_parameter is None and command.lower() in _WS_COMMAND_SERVICE_INVOKERS:
+        raise_tool_error(
+            create_validation_error(
+                f"ws_command '{command}' invokes Home Assistant services and "
+                "would bypass ha_call_service's safeguards. Use domain/service for "
+                "a service call or ha_config_set_script(run_sequence) for actions.",
+                parameter="ws_command",
+            )
+        )
+    if own_parameter is None and command.lower().startswith("ha_mcp_tools/"):
+        raise_tool_error(
+            create_validation_error(
+                "ha_call_service cannot invoke 'ha_mcp_tools/*' WebSocket "
+                "commands. Use the dedicated ha-mcp tools instead.",
+                parameter="ws_command",
+            )
+        )
+    if own_parameter is None:
+        refuse_raw_ws_data(command, params)
+    if refusal := raw_ws_refusal(command, params):
+        if own_parameter and refusal.parameter == "ws_command":
+            refusal = refusal._replace(parameter=own_parameter)
+        raise_tool_error(
+            create_validation_error(
+                refusal.message,
+                parameter=refusal.parameter,
+                suggestions=refusal.suggestions,
+            )
+        )
+    guard_snapshot_route(ws_command=command, ws_params=params)
 
 
 def refuse_gated_service(domain: str, service: str) -> None:
@@ -320,22 +374,11 @@ def _message(
 ) -> dict[str, Any]:
     """The message for a ``domain/command`` or a ``domain.service``, gated."""
     if "/" in command:
-        guard_snapshot_route(ws_command=command, ws_params=payload)
+        own = "command" if "command" in context else "ws_command"
+        refuse_ws_command(command, payload, own_parameter=own)
         message = command_payload(command, payload)
     else:
         domain, _, service = command.partition(".")
-        # Core lowercases a service name it does not find, which would pass a
-        # mixed-case spelling around the exact-name confirm list.
-        if errors := service_identifier_errors(
-            domain, service, require_exact_case=True
-        ):
-            raise_tool_error(
-                create_validation_error(
-                    f"'{command}' is not a WebSocket command or a service: "
-                    + ", ".join(f"{key} {reason}" for key, reason in errors.items()),
-                    parameter="command",
-                )
-            )
         guard_snapshot_route(domain=domain, service=service)
         message = {
             "type": "call_service",
@@ -343,87 +386,41 @@ def _message(
             "service": service,
             "service_data": payload,
         }
-    if command in CONFIRM_COMMANDS or command in CONFIRM_SERVICES:
+    # Core lowercases a service's domain and name when it calls it.
+    if command in CONFIRM_COMMANDS or command.lower() in CONFIRM_SERVICES:
         refuse_unconfirmed(command, confirm, context)
     return message
 
 
-async def _refuse_own_matter_fabric(
-    client: Any,
-    payload: dict[str, Any],
-    timeout: float | None,
-    context: dict[str, Any],
-) -> None:
-    """Refuse removing Home Assistant's own fabric, read from the node's
-    diagnostics as the Matter panel reads it; a failed read sends nothing."""
-    if "device_id" not in payload or "fabric_index" not in payload:
-        return  # Core refuses the removal's schema
-    read: dict[str, Any] = {
-        "type": "matter/node_diagnostics",
-        "device_id": payload["device_id"],
-    }
-    if timeout is not None:
-        read["_wait_timeout"] = timeout
+async def _returns_response(
+    client: Any, domain: str, service: str, context: dict[str, Any]
+) -> bool:
+    """Whether Core's description of the service says it returns data. Core
+    lowercases a service's domain and name when it calls it, and lists them
+    lowercase. A refused read ends the call unsent: without the answer, a
+    service that only returns data would be called wrongly."""
+    domain, service = domain.lower(), service.lower()
     try:
-        diagnostics = await client.send_websocket_message(read)
-    except HomeAssistantCommandNotSent:
-        raise
-    except HomeAssistantConnectionError as lost:
-        raise_tool_error(
-            create_error_response(
-                ErrorCode.TIMEOUT_OPERATION,
-                f"matter/node_diagnostics got no answer ({lost}), so the fabric "
-                "removal was not sent",
-                context=context,
-                suggestions=["Retry once the node answers again"],
-            )
-        )
-    if not diagnostics.get("success"):
+        services = await client.run_ws_command({"type": "get_services"})
+    except HomeAssistantCommandError as refusal:
         raise_core_refusal(
-            "matter/node_diagnostics failed, so the fabric removal was not sent",
-            diagnostics,
+            f"get_services failed, so {domain}.{service} was not called",
+            refusal,
             context,
         )
-    active = (diagnostics.get("result") or {}).get("active_fabric_index")
-    if not isinstance(active, int) or active < 1:
-        # An unread fabric attribute reads as its default 0; fabric indices start at 1.
-        raise_tool_error(
-            create_error_response(
-                ErrorCode.SERVICE_CALL_FAILED,
-                "matter/node_diagnostics did not name Home Assistant's own "
-                "fabric, so the fabric removal was not sent",
-                context=context,
-                suggestions=["Retry once the node has been interviewed"],
-            )
-        )
-    if payload["fabric_index"] == active:
-        raise_tool_error(
-            create_error_response(
-                ErrorCode.VALIDATION_INVALID_PARAMETER,
-                _OWN_FABRIC_REFUSAL.format(active),
-                context={**context, "active_fabric_index": active},
-                suggestions=["Pass another controller's fabric_index"],
-            )
-        )
-
-
-async def _returns_response(client: Any, domain: str, service: str) -> bool:
-    """Whether Core's description of the service says it returns data."""
-    services = (await client.send_websocket_message({"type": "get_services"})).get(
-        "result"
-    )
-    return "response" in ((services or {}).get(domain) or {}).get(service, {})
+    return "response" in (services.get(domain) or {}).get(service, {})
 
 
 def raise_unanswered(
     command: str,
     lost: Exception,
+    *,
     read: bool,
     context: dict[str, Any],
-    longer_wait: str,
+    hint: str,
 ) -> NoReturn:
-    """Sent, or possibly sent, with no answer back; ``longer_wait`` says how
-    to wait longer for a command that answers once its work is done."""
+    """Sent, or possibly sent, with no answer back; ``hint`` is the
+    suggestion after the one not to retry."""
     if read:
         raise_tool_error(
             create_error_response(
@@ -441,9 +438,11 @@ def raise_unanswered(
             "have been applied",
             context={**context, "status": APPLIED_BUT_UNVERIFIED},
             suggestions=[
-                "Do not retry automatically: a retry can repeat the change. "
-                "Check the integration's state first.",
-                longer_wait,
+                (
+                    "Do not retry automatically: a retry can repeat the change. "
+                    "Check the integration's state first."
+                ),
+                hint,
             ],
         )
     )
@@ -471,6 +470,23 @@ def _event_warnings(command: str, result: dict[str, Any], listen: float) -> list
     return warnings
 
 
+async def _refusal_suggestions(
+    refusal: HomeAssistantCommandError,
+    list_suggestion: str,
+    where_to_look: Callable[[], Awaitable[list[str]]] | None,
+) -> list[str] | None:
+    """The suggestions for a command Core refused, None for the error code's own."""
+    code = refusal_code(refusal)
+    bad_request = (
+        code is ErrorCode.VALIDATION_INVALID_PARAMETER
+        or refusal.code == "unknown_command"
+    )
+    not_found = code in (ErrorCode.RESOURCE_NOT_FOUND, ErrorCode.SERVICE_NOT_FOUND)
+    if where_to_look and (bad_request or not_found):
+        return await where_to_look()
+    return [list_suggestion] if bad_request else None
+
+
 async def send_integration_command(
     client: Any,
     command: str,
@@ -481,6 +497,7 @@ async def send_integration_command(
     confirm: bool = False,
     context: dict[str, Any],
     list_suggestion: str = _LIST_SUGGESTION,
+    where_to_look: Callable[[], Awaitable[list[str]]] | None = None,
 ) -> dict[str, Any]:
     """Send an integration's own command, collect its events, then release it.
 
@@ -488,24 +505,15 @@ async def send_integration_command(
     for its response when Core describes one. The caller has checked
     that the command belongs to the integration. ``timeout`` is how many
     seconds to wait for Core's answer (the client's default when None). A read
-    (``RADIO_READS``) that gets no answer changed nothing, so it is safe to
+    (``WS_READS``) that gets no answer changed nothing, so it is safe to
     retry. ``list_suggestion`` is the suggestion on Core's schema or
-    unknown-command refusal: the caller's own listing.
+    unknown-command refusal: the caller's own listing. ``where_to_look`` reads
+    the suggestions for those and for a not-found refusal instead.
     """
-    if refusal := redacted_values_refusal(payload):
-        raise_tool_error(
-            create_error_response(
-                ErrorCode.VALIDATION_INVALID_PARAMETER,
-                refusal.message,
-                context=context,
-                suggestions=refusal.suggestions,
-            )
-        )
+    refuse_redacted_values(payload, context)
     message = _message(command, payload, confirm, context)
-    if command == "matter/remove_matter_fabric":
-        await _refuse_own_matter_fabric(client, payload, timeout, context)
     if message["type"] == "call_service" and await _returns_response(
-        client, message["domain"], message["service"]
+        client, message["domain"], message["service"], context
     ):
         # Core refuses a service that only returns data unless asked for it.
         message["return_response"] = True
@@ -514,33 +522,36 @@ async def send_integration_command(
     # A service call opens no subscription to release.
     collect = "/" in command
     try:
-        result = await client.send_websocket_message(
-            message, listen=listen if collect else None
+        result = (
+            await client.collect_ws_command(message, listen)
+            if collect
+            else {"result": await client.run_ws_command(message)}
         )
     except HomeAssistantCommandNotSent:
         raise
+    except HomeAssistantCommandError as refusal:
+        raise_tool_error(
+            create_error_response(
+                refusal_code(refusal),
+                str(refusal),
+                context={**context, **core_refusal_fields(refusal)},
+                suggestions=await _refusal_suggestions(
+                    refusal, list_suggestion, where_to_look
+                ),
+            )
+        )
     except HomeAssistantConnectionError as lost:
         raise_unanswered(
             command,
             lost,
-            command in RADIO_READS,
-            context,
-            "A command that answers once its work is done needs a longer wait: "
-            "pass timeout=<seconds> (ws_timeout in ha_set_integration)",
+            read=command in WS_READS,
+            context=context,
+            hint=(
+                "A command that answers only once its work is done may need a longer "
+                "timeout=<seconds> on a later call (ws_timeout in ha_set_integration)"
+            ),
         )
-    if not result.get("success"):
-        code = ws_failure_code(result)
-        raise_tool_error(
-            create_error_response(
-                code,
-                websocket_error_message(result.get("error", "Operation failed")),
-                context={**context, "ha_error_code": result.get("error_code")},
-                suggestions=[list_suggestion]
-                if code is ErrorCode.VALIDATION_INVALID_PARAMETER
-                or result.get("error_code") == "unknown_command"
-                else None,
-            )
-        )
+
     out: dict[str, Any] = {
         "success": True,
         "ws_command": command,

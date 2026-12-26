@@ -5,28 +5,33 @@ Core's config API reads and writes only ``automations.yaml`` and
 ``scripts.yaml``, where the UI and the config tools store an item. One defined
 elsewhere exists only as Core loaded it. The component's
 ``ha_mcp_tools/loaded_config`` returns that definition with the file and line
-Core's loader read it from; without the component, Core's own
-``automation/config`` / ``script/config`` WebSocket command returns the same
-body and the file stays unknown.
+Core's loader read it from, as it is written (a blueprint item keeps its
+``use_blueprint`` inputs); without the component, Core's own
+``automation/config`` / ``script/config`` WebSocket command returns the loaded
+body (a blueprint item expanded) and the file stays unknown.
 """
 
 from __future__ import annotations
 
 import logging
 from dataclasses import dataclass
-from typing import Any, Literal
+from typing import Any
 
 from ha_mcp._vendor.fastmcp.exceptions import ToolError
 
-from ..client.rest_client import HomeAssistantConnectionError
+from ..client.rest_client import (
+    HomeAssistantCommandError,
+    HomeAssistantConnectionError,
+)
 from ..errors import ErrorCode, create_error_response
 from ..redaction import redaction_enabled
+from .component_advice import COMPONENT_INSTALL_HINT
 from .component_api import (
-    COMPONENT_INSTALL_HINT,
     component_failed,
     component_supports,
     get_component_caps,
     invalidate_caps,
+    is_unknown_command,
 )
 from .config_write_helpers import fetch_registry_entry
 from .entity_registration import script_entity_or_warning
@@ -36,8 +41,6 @@ from .no_component import no_component_only
 logger = logging.getLogger(__name__)
 
 WS_LOADED_CONFIG = "ha_mcp_tools/loaded_config"
-CAPABILITY = "loaded_config"
-Domain = Literal["automation", "script"]
 STORAGE_SOURCE: dict[str, Any] = {"kind": "storage", "editable": True}
 FILE_NEEDS_COMPONENT = (
     "The YAML file that defines it is only known through the ha_mcp_tools "
@@ -49,7 +52,7 @@ FILE_NEEDS_COMPONENT = (
 class LoadedDefinition:
     """A YAML-defined item as Core loaded it."""
 
-    domain: Domain
+    domain: str
     entity_id: str
     config: dict[str, Any]
     file: str | None
@@ -156,23 +159,22 @@ class YamlDefinedError(ToolError):
 
 async def _from_component(client: Any, entity_id: str) -> dict[str, Any] | None:
     """The component's reply; None when it gave no usable one."""
-    if not component_supports(await get_component_caps(client), CAPABILITY):
+    if not component_supports(await get_component_caps(client)):
         return None
     try:
-        result = await client.send_websocket_message(
+        reply: dict[str, Any] = await client.run_ws_command(
             {"type": WS_LOADED_CONFIG, "entity_id": entity_id}
         )
     except HomeAssistantConnectionError as exc:
         logger.warning("%s got no answer: %s", WS_LOADED_CONFIG, exc)
         component_failed(WS_LOADED_CONFIG, f"no answer: {exc}", exc)
         return None
-    if not result.get("success"):
-        if result.get("error_code") == "unknown_command":
+    except HomeAssistantCommandError as refusal:
+        if is_unknown_command(refusal):
             invalidate_caps(client)
-        logger.warning("%s failed: %s", WS_LOADED_CONFIG, result.get("error"))
-        component_failed(WS_LOADED_CONFIG, f"refused: {result.get('error')}", result)
+        logger.warning("%s failed: %s", WS_LOADED_CONFIG, refusal)
+        component_failed(WS_LOADED_CONFIG, f"refused: {refusal}", refusal)
         return None
-    reply: dict[str, Any] | None = result.get("result")
     if _well_formed(reply):
         return reply
     component_failed(WS_LOADED_CONFIG, "malformed result")
@@ -191,7 +193,7 @@ def _well_formed(reply: Any) -> bool:
 
 
 async def loaded_definition(
-    client: Any, domain: Domain, entity_id: str
+    client: Any, domain: str, entity_id: str
 ) -> LoadedDefinition | None:
     """The definition Core has loaded for ``entity_id``; None when it holds none."""
     reply = await _from_component(client, entity_id)
@@ -213,20 +215,27 @@ async def loaded_definition(
 
 @no_component_only
 async def _core_loaded_definition(
-    client: Any, domain: Domain, entity_id: str
+    client: Any, domain: str, entity_id: str
 ) -> LoadedDefinition | None:
-    """Core's ``<domain>/config`` read: no file, and the body unredacted."""
-    result = await client.send_websocket_message(
-        {"type": f"{domain}/config", "entity_id": entity_id}
-    )
-    config = (result.get("result") or {}).get("config")
-    if not result.get("success") or not isinstance(config, dict):
+    """Core's ``<domain>/config`` read: no file, and the body unredacted. Its
+    ``not_found`` is no definition; any other refusal raises."""
+    try:
+        loaded = await client.run_ws_command(
+            {"type": f"{domain}/config", "entity_id": entity_id},
+            expected_error_codes=frozenset({"not_found"}),
+        )
+    except HomeAssistantCommandError as refusal:
+        if refusal.code == "not_found":
+            return None
+        raise
+    config = loaded["config"]
+    if not isinstance(config, dict):
         return None
     return _definition(domain, entity_id, config, None, None, True, component=False)
 
 
 def _definition(
-    domain: Domain,
+    domain: str,
     entity_id: str,
     config: dict[str, Any],
     file: str | None,
@@ -251,7 +260,7 @@ def _definition(
 
 async def raise_not_in_storage(
     client: Any,
-    domain: Domain,
+    domain: str,
     entity_id: str | None,
     context: dict[str, Any],
     *,

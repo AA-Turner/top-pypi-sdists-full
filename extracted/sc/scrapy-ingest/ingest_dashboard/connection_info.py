@@ -4,8 +4,6 @@ from __future__ import annotations
 
 from scrapy_ingest.utils.summary import display_database
 
-_DIALECT_TITLES = {"postgres": "PostgreSQL", "mysql": "MySQL", "sqlite": "SQLite"}
-
 
 def build_connection_info(settings, *, uses_sql: bool) -> dict:
     """Return display-safe destination details (no credentials)."""
@@ -19,7 +17,7 @@ def build_connection_info(settings, *, uses_sql: bool) -> dict:
             **base,
             "destination": "database",
             "kind": dialect,
-            "title": _DIALECT_TITLES.get(dialect, dialect.upper()),
+            "title": "Connection",
             "display_url": display_database(settings.db_url),
         }
         if dialect == "postgres":
@@ -31,6 +29,6 @@ def build_connection_info(settings, *, uses_sql: bool) -> dict:
         **base,
         "destination": "search",
         "kind": "search",
-        "title": "OpenSearch / Elasticsearch",
+        "title": "Connection",
         "display_url": display_database(url) if "://" in str(url) else str(url),
     }

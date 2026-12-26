@@ -7,6 +7,7 @@
 #include <cstddef>
 #include <functional>
 #include <map>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -140,6 +141,9 @@ class NLDB0 {
       bool enableActiveLow {false};
       /// Use the shared write CLK terminal instead of an independent RCLK bit.
       bool sharedWriteClock {false};
+      /// Use WCLK from this port. Write-first forwards only its enabled bits.
+      /// Cross-port collisions with a write to the same word have unspecified results.
+      std::optional<size_t> writeClockPort {};
       bool operator==(const MemoryReadConfig&) const = default;
     };
 
@@ -151,7 +155,7 @@ class NLDB0 {
       /// Zero creates a read-only memory, without clock/reset/write terminals.
       size_t          writePorts {0};
       MemoryResetMode resetMode  {MemoryResetMode::None};
-      /// Independent write clocks and per-bit masks; reads remain asynchronous.
+      /// Independent write clocks and per-bit masks.
       bool independentWriteClocks {false};
 
       /// Empty denotes legacy asynchronous reads; otherwise one entry per port.
@@ -392,6 +396,17 @@ class NLDB0 {
     static bool isAssign(const SNLDesign* design);
     static SNLScalarTerm* getAssignInput();
     static SNLScalarTerm* getAssignOutput();
+
+    // A scalar driver. With knownOne enabled, convert E to a Boolean by
+    // testing for exactly 1 before selecting the data or high impedance.
+    // Otherwise an unknown E merges the two values.
+    static SNLDesign* getOrCreateTriStateBuffer(bool activeHigh, bool knownOne = false);
+    static bool isTriStateBuffer(const SNLDesign* design);
+    static bool isTriStateBufferActiveHigh(const SNLDesign* design);
+    static bool isTriStateBufferKnownOne(const SNLDesign* design);
+    static SNLScalarTerm* getTriStateBufferInput(const SNLDesign* design);
+    static SNLScalarTerm* getTriStateBufferEnable(const SNLDesign* design);
+    static SNLScalarTerm* getTriStateBufferOutput(const SNLDesign* design);
     static SNLDesign* getFA();
     static bool isFA(const SNLDesign* design);
     static SNLScalarTerm* getFAInputA();
@@ -436,6 +451,19 @@ class NLDB0 {
     /// WIDTH is structural; INIT is an instance-overridable binary literal.
     static SNLDesign* getOrCreateALDFF(size_t width);
     static bool isALDFF(const SNLDesign* design);
+
+    struct AsyncSetResetDFF {
+      bool fallingClock {false};
+      bool activeLowSet {false};
+      bool activeLowReset {false};
+      bool setDominates {false};
+      bool binaryEdges {false};
+    };
+    /// D flip-flop with shared asynchronous set and reset for all bits.
+    /// A clock edge or either assertion edge samples reset, set and D in
+    /// priority order. Deassertion alone does not update Q.
+    static SNLDesign* getOrCreateAsyncSetResetDFF(size_t width, AsyncSetResetDFF mode);
+    static bool isAsyncSetResetDFF(const SNLDesign* design);
 
     /// \brief Plain negative-edge-triggered D flip-flop.
     /// Pins: C (clock), D (data), Q (output).

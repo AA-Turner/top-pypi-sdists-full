@@ -1,7 +1,9 @@
 import asyncio
 import contextlib
+import re
 import uuid
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 
 import asyncpg
 import psycopg
@@ -1005,6 +1007,21 @@ async def test_dequeue_returns_batch_with_non_object_headers(apgdriver: db.Drive
     assert {job.id: job.headers for job in jobs} == {plain: None, bad: None}
 
 
+POSTGREST_GUIDE = Path("docs/integrations/postgrest.md").read_text(encoding="utf-8")
+
+
+async def test_postgrest_guide_payload_reaches_the_worker_as_bytes(apgdriver: db.Driver) -> None:
+    """PostgREST reads the JSON body into typed arguments, so bytea takes hex, not base64."""
+    (literal,) = re.findall(r'"payload": ("[^"]+")', POSTGREST_GUIDE)
+
+    (row,) = await apgdriver.fetch(
+        "SELECT payload FROM json_to_record($1::text::json) AS body(payload bytea)",
+        f'{{"payload": {literal}}}',
+    )
+
+    assert row["payload"] == b"hello"
+
+
 async def test_queue_log_reads_a_traceback_that_is_not_a_json_object(apgdriver: db.Driver) -> None:
     """A log row whose traceback is not a JSON object reads as no traceback."""
     q = queries.Queries(apgdriver)
@@ -1087,3 +1104,16 @@ async def test_queries_from_psycopg_connection(dsn: str) -> None:
         assert sum(x.count for x in queue_sizes) > 0
     finally:
         await connection.close()
+
+
+async def test_job_status_is_the_last_row_written(apgdriver: db.Driver) -> None:
+    """A statement that waits for a row lock writes its row late, with an earlier time."""
+    q = queries.Queries(apgdriver)
+    log = q.qbq.settings.queue_table_log
+    for status, age in (("picked", "1 second"), ("deleted", "2 seconds")):
+        await apgdriver.execute(
+            f"""INSERT INTO {log} (job_id, status, entrypoint, priority, created)
+            VALUES (1, '{status}', 'ep', 0, NOW() - INTERVAL '{age}')"""
+        )
+
+    assert await q.job_status([JobId(1)]) == [(1, "deleted")]

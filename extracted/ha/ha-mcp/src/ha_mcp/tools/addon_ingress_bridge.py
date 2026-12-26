@@ -16,6 +16,7 @@ import httpx
 
 from ..client.rest_client import (
     HomeAssistantClient,
+    HomeAssistantCommandError,
     HomeAssistantConnectionError,
 )
 from ..errors import ErrorCode, create_error_response
@@ -24,17 +25,12 @@ from .addon_connection_hints import (
     addon_connection_failure_suggestions,
 )
 from .addon_ws_messages import MAX_RESPONSE_SIZE, WsCall, WsSession
-from .component_api import (
-    component_serves,
-    component_unusable_warning,
-    get_component_caps,
-)
+from .component_advice import component_unusable_warning
+from .component_api import component_serves, get_component_caps
+from .core_refusals import raise_core_refusal
 from .helpers import exception_to_structured_error, raise_tool_error
 
-CAPABILITY = "app_ingress"
-# Bytes both ways (WebSocket frames, subprotocols, queued sends, a binary request
-# body): a WebSocket call or a body_base64 needs it.
-FRAMES_CAPABILITY = "app_ingress_frames"
+COMMAND = "app_ingress"
 
 
 async def ask_app_ingress(
@@ -50,9 +46,7 @@ async def ask_app_ingress(
     slug = addon["slug"]
     name = addon.get("name", slug)
     context = {"slug": slug, "path": path}
-    needs_bytes = params.get("websocket") or "body_base64" in params
-    capability = FRAMES_CAPABILITY if needs_bytes else CAPABILITY
-    if not await component_serves(client, capability):
+    if not await component_serves(client):
         raise_tool_error(
             create_error_response(
                 ErrorCode.COMPONENT_NOT_INSTALLED,
@@ -62,15 +56,17 @@ async def ask_app_ingress(
                 ),
                 context=context,
                 suggestions=[
-                    f"Without the component, pass port= for a port {name!r} "
-                    f"exposes (see ha_get_app(slug={slug!r}))",
+                    (
+                        f"Without the component, pass port= for a port {name!r} "
+                        f"exposes (see ha_get_app(slug={slug!r}))"
+                    ),
                 ],
             )
         )
     try:
-        reply = await client.send_websocket_message(
+        result: dict[str, Any] = await client.run_ws_command(
             {
-                "type": f"ha_mcp_tools/{CAPABILITY}",
+                "type": f"ha_mcp_tools/{COMMAND}",
                 "slug": slug,
                 "path": path,
                 "timeout": timeout,
@@ -81,16 +77,12 @@ async def ask_app_ingress(
         )
     except HomeAssistantConnectionError as exc:
         exception_to_structured_error(exc, context=context)
-    if not reply.get("success"):
-        raise_tool_error(
-            create_error_response(
-                ErrorCode.SERVICE_CALL_FAILED,
-                f"The ha_mcp_tools component refused the request to {name!r}: "
-                f"{reply.get('error')}",
-                context=context,
-            )
+    except HomeAssistantCommandError as refusal:
+        raise_core_refusal(
+            f"The ha_mcp_tools component refused the request to {name!r}",
+            refusal,
+            context,
         )
-    result: dict[str, Any] = reply["result"]
     if result.get("unavailable"):
         raise_tool_error(
             create_error_response(

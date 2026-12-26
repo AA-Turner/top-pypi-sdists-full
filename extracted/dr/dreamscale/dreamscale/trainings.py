@@ -362,6 +362,7 @@ class _Unset(Enum):
 
 def run_settings(
     *, base: str | None, steps: int | None, max_usd: Any, rtc: bool | None, name: str | None,
+    notes: str | None = None,
     learning_rate: float | None, prompt: str | None, hardware_check: bool,
     trim_idle: bool | None = None,
     allow_high_drop_rate: bool = False,
@@ -372,6 +373,8 @@ def run_settings(
     lr_schedule: str | None = None, checkpoint_every: int | None = None,
     inputs: dict[str, dict[str, Any]] | None = None,
     training_options: dict[str, Any] | None = None,
+    auto_deploy: bool = False,
+    auto_pause_on_guardrail: bool = False,
 ) -> dict[str, Any]:
     """The create body's fields besides the dataset (only what was chosen). ``inputs``: the
     run's inputs beside its dataset that its base's family takes, by name (a JSON object each,
@@ -393,6 +396,10 @@ def run_settings(
         settings["trim_idle"] = True
     if allow_high_drop_rate:
         settings["allow_high_drop_rate"] = True
+    if auto_deploy:
+        settings["auto_deploy"] = True
+    if auto_pause_on_guardrail:
+        settings["auto_pause_on_guardrail"] = True
     if image_cache != "jpeg":
         settings["image_cache"] = image_cache
     if training_options:
@@ -402,7 +409,7 @@ def run_settings(
     body: dict[str, Any] = {} if rtc is None else {"rtc": rtc}
     for key, value in (
         ("base", base), ("base_step", base_step), ("steps", steps), ("max_usd", max_usd),
-        ("name", name), ("eval_fraction", eval_fraction or None),
+        ("name", name), ("notes", notes), ("eval_fraction", eval_fraction or None),
     ):
         if value is not None:
             body[key] = str(value) if key == "max_usd" else value
@@ -422,13 +429,25 @@ def estimate_body(body: dict[str, Any]) -> dict[str, Any]:
                                                      "eval_fraction", "settings", "inputs")}
 
 
+def preflight_body(body: dict[str, Any]) -> dict[str, Any]:
+    """What the pre-run structural dataset health check inspects."""
+    return {k: v for k, v in body.items() if k in ("dataset", "base", "base_step",
+                                                     "hf_token", "mapping", "settings",
+                                                     "inputs")}
+
+
 # --- the control plane ----------------------------------------------------------------------
 
 
-def run_page(run_id: str) -> str | None:
+def run_page(run_id: str | None, control_plane_url: str | None = None) -> str | None:
     """The run's page on the dashboard of the control plane the CLI talks to (None for one
     without a known dashboard)."""
-    return dashboard_url(f"/dashboard/training/{run_id}", load_config().control_plane_url)
+    if not isinstance(run_id, str) or not run_id.strip():
+        return None
+    return dashboard_url(
+        f"/dashboard/training/{run_id.strip()}",
+        control_plane_url or load_config().control_plane_url,
+    )
 
 
 def _client(client_factory: Callable[..., Any]):
@@ -496,7 +515,11 @@ def fingerprint(source: DatasetSource, body: dict[str, Any]) -> str:
         identity: Any = [_part_identity(part) for part in source.parts]
     else:  # a new upload followed by the same command starts a new run
         identity = _part_identity(source)
-    settings = {k: v for k, v in body.items() if k not in ("dataset", "hf_token", "accept_usd")}
+    settings = {
+        k: v
+        for k, v in body.items()
+        if k not in ("dataset", "hf_token", "accept_usd", "name", "notes")
+    }
     blob = json.dumps([identity, settings], sort_keys=True, default=str)
     return hashlib.sha256(blob.encode()).hexdigest()
 
@@ -679,6 +702,65 @@ def check_line(check: dict) -> str:
     if masked:
         text += f"; {float(masked.get('share') or 0):.0%} of frames masked from the loss"
     return text
+
+
+def preflight_lines(preflight: dict[str, Any]) -> list[str]:
+    """Human-readable summary of a pre-run structural dataset health preflight report."""
+    status = str(preflight.get("status") or "unavailable")
+    if status == "unavailable":
+        reason = preflight.get("unavailable_reason") or (
+            "full structural checks still run free before training starts"
+        )
+        return [f"  ! Dataset health: preflight unavailable ({reason})"]
+
+    summary = preflight.get("summary") or {}
+    checked = int(summary.get("checked_episodes") or 0)
+    total = int(summary.get("total_episodes") or checked)
+    kept = int(summary.get("kept_episodes") or 0)
+    drop_pct = round(float(summary.get("projected_drop_rate") or 0.0) * 100)
+    mode = str(preflight.get("mode") or "sampled")
+    coverage = (
+        f"full · {checked:,} ep{'s' if checked != 1 else ''}"
+        if mode == "full"
+        else f"sampled · {checked:,} of {total:,} eps"
+    )
+    meta_parts = [coverage]
+    if preflight.get("video_checked"):
+        meta_parts.append("video checked")
+    if preflight.get("cached"):
+        meta_parts.append("cached")
+    meta = " · ".join(meta_parts)
+
+    if status == "ready":
+        return [f"  ✓ Dataset health: healthy ({kept:,}/{checked:,} usable · {meta})"]
+
+    drop_note = f" · {drop_pct}% projected drop" if drop_pct > 0 else ""
+    if status == "blocking":
+        lines = [
+            f"  ✗ Dataset health: blocking ({kept:,}/{checked:,} usable{drop_note} · {meta})"
+        ]
+        if preflight.get("blocking_reason"):
+            lines.append(f"    {preflight['blocking_reason']}")
+        if preflight.get("blocking_fix"):
+            lines.append(f"    Fix: {preflight['blocking_fix']}")
+    else:
+        lines = [
+            f"  ! Dataset health: warnings ({kept:,}/{checked:,} usable{drop_note} · {meta})"
+        ]
+
+    findings = [f for f in (preflight.get("findings") or []) if isinstance(f, dict)]
+    for finding in findings[:5]:
+        label = finding.get("label") or finding.get("code") or "Issue"
+        detail = finding.get("detail") or ""
+        lines.append(f"    - {label}: {detail}" if detail else f"    - {label}")
+    if len(findings) > 5:
+        lines.append(f"    - +{len(findings) - 5} more finding(s)")
+    if status == "warnings":
+        lines.append(
+            "    Non-blocking — training can still start; auto-clean runs free before training "
+            "starts."
+        )
+    return lines
 
 
 def eta_text(quote: dict) -> str:
@@ -864,7 +946,28 @@ def latest_checkpoint(run: dict) -> dict | None:
     return max(checkpoints, key=lambda c: int(c.get("step") or 0)) if checkpoints else None
 
 
-def outcome_lines(run: dict) -> list[str]:
+def health_warning_lines(run: dict) -> list[str]:
+    """Plain-English lines for an active, non-dismissed silent-failure guardrail warning."""
+    health = (run.get("progress") or {}).get("health")
+    if not isinstance(health, dict) or health.get("dismissed_at"):
+        return []
+    title = str(health.get("title") or "Training health warning")
+    message = str(health.get("message") or "")
+    fix = str(health.get("fix") or "")
+    run_id = str(run.get("id") or "")
+    lines = [f"  ! Guardrail: {title} — {message}" if message else f"  ! Guardrail: {title}"]
+    if fix:
+        lines.append(f"    {fix}")
+    if health.get("auto_paused"):
+        lines.append(
+            "    Auto-pause triggered: stopping cleanly (you pay only for completed steps)."
+        )
+    elif run.get("status") in ACTIVE and run_id:
+        lines.append(f"    Stop now (pay only for completed steps): {COMMAND} stop {run_id}")
+    return lines
+
+
+def outcome_lines(run: dict, *, show_deploy_hint: bool = True) -> list[str]:
     """What a finished run did, what it cost, and what to do next."""
     cost, status, run_id = run.get("cost") or {}, run.get("status"), run.get("id")
     latest = latest_checkpoint(run)
@@ -875,10 +978,10 @@ def outcome_lines(run: dict) -> list[str]:
             if started and finished else ""
         )
         step = f" · latest checkpoint step {int(latest['step']):,}" if latest else ""
-        return [
-            f"✓ Ready{took} · charged {usd(cost.get('charged_usd', 0))}{step}",
-            f"Deploy it: {COMMAND} deploy {run_id}",
-        ]
+        lines = [f"✓ Ready{took} · charged {usd(cost.get('charged_usd', 0))}{step}"]
+        if show_deploy_hint:
+            lines.append(f"Deploy it: {COMMAND} deploy {run_id}")
+        return lines
     if status == "failed":
         error = run.get("error") or {}
         refunded = Decimal(str(cost.get("refunded_usd") or 0))
@@ -907,6 +1010,10 @@ def outcome_lines(run: dict) -> list[str]:
             f"{stopped_line(run)} · charged {usd(cost.get('charged_usd', 0))}"
             f" · refunded {usd(cost.get('refunded_usd', 0))}"
         ]
+        if resume.get("reason") == "guardrail":
+            health = (run.get("progress") or {}).get("health") or {}
+            title = health.get("title") or "unhealthy loss"
+            lines.append(f"Auto-paused by silent-failure guardrail: {title}.")
         if resume.get("can_resume"):
             lines.append(
                 f"Resume it ({usd(resume.get('usd', 0))} for the remaining "
@@ -975,11 +1082,19 @@ def follow(
     metrics = list(run.get("metrics") or [])
     seen: dict[str, float] = {}
     last, failures = None, 0
+    announced_warning: str | None = None
     try:
         while run.get("status") in ACTIVE:
             key = (run.get("status"), run.get("phase"))
             started = seen.setdefault(str(key), clock())
             run = {**run, "metrics": metrics}
+            health = (run.get("progress") or {}).get("health")
+            if isinstance(health, dict) and not health.get("dismissed_at"):
+                warn_key = f"{health.get('code')}:{bool(health.get('auto_paused'))}"
+                if warn_key != announced_warning:
+                    announced_warning = warn_key
+                    for line in health_warning_lines(run):
+                        print_fn(line)
             if live:
                 printer(status_text(run, elapsed=int(clock() - started)))
             else:
@@ -1029,6 +1144,20 @@ class Training:
     def checkpoints(self) -> list[dict]:
         return list(self.data.get("checkpoints") or [])
 
+    @property
+    def dashboard_url(self) -> str | None:
+        """Canonical dashboard URL for this run, or None for a custom/local control plane."""
+        return run_page(self.id)
+
+    @property
+    def notes(self) -> str | None:
+        value = self.data.get("notes")
+        return str(value) if isinstance(value, str) else None
+
+    @property
+    def lineage(self) -> list[dict]:
+        return list(self.data.get("lineage") or [])
+
     def __repr__(self) -> str:
         return f"Training({self.id!r}, status={self.status!r})"
 
@@ -1036,9 +1165,58 @@ class Training:
         self.data = call(self._client_factory, "get_training", self.id)
         return self
 
+    def update(
+        self,
+        *,
+        name: str | _Unset = _Unset.value_missing,
+        notes: str | None | _Unset = _Unset.value_missing,
+    ) -> Training:
+        """Update the run's display name and/or free-form notes (``notes=None`` clears them)."""
+        kwargs: dict[str, Any] = {}
+        if name is not _Unset.value_missing:
+            kwargs["name"] = name
+        if notes is not _Unset.value_missing:
+            kwargs["notes"] = notes
+        self.data = call(self._client_factory, "update_training", self.id, **kwargs)
+        return self
+
+    def set_notes(self, notes: str | None) -> Training:
+        """Attach, replace, or clear (``None``) notes on this training run."""
+        return self.update(notes=notes)
+
+    def annotate_checkpoint(
+        self,
+        step: int,
+        *,
+        starred: bool | _Unset = _Unset.value_missing,
+        label: str | None | _Unset = _Unset.value_missing,
+    ) -> Training:
+        """Star/unstar and/or set/clear a label on a saved checkpoint (1-based ``step``)."""
+        kwargs: dict[str, Any] = {}
+        if starred is not _Unset.value_missing:
+            kwargs["starred"] = starred
+        if label is not _Unset.value_missing:
+            kwargs["label"] = label
+        self.data = call(
+            self._client_factory, "update_training_checkpoint", self.id, step, **kwargs
+        )
+        return self
+
+    def star_checkpoint(
+        self, step: int, *, label: str | None | _Unset = _Unset.value_missing
+    ) -> Training:
+        """Star a saved checkpoint, optionally setting a short label (e.g. ``"best on robot"``)."""
+        return self.annotate_checkpoint(step, starred=True, label=label)
+
+    def unstar_checkpoint(self, step: int) -> Training:
+        """Remove the star from a saved checkpoint (keeps any label unless cleared)."""
+        return self.annotate_checkpoint(step, starred=False)
+
     def wait(self, *, quiet: bool = False) -> Training:
         """Follow the run until it finishes (a live line unless ``quiet``). Raises the run's
         error if it failed."""
+        if not quiet and (link := self.dashboard_url):
+            print(f"Dashboard: {link}")
         self.data = follow(
             self.data, client_factory=self._client_factory,
             print_fn=(lambda _line: None) if quiet else print,
@@ -1055,11 +1233,110 @@ class Training:
         self.data = call(self._client_factory, "cancel_training", self.id)
         return self
 
-    def save_checkpoint(self) -> Training:
+    def save_checkpoint(
+        self,
+        *,
+        deploy: bool = False,
+        into: Any = None,
+        region: str | None = None,
+        region_fallback: bool | None = None,
+        note: str | None = None,
+    ) -> Training:
         """Save a deployable checkpoint now: it is saved at the run's next update while training
-        continues, and ``checkpoints`` lists it once written (``wait()`` or ``refresh()``)."""
-        self.data = call(self._client_factory, "save_checkpoint_now", self.id)
+        continues, and ``checkpoints`` lists it once written (``wait()`` or ``refresh()``). Pass
+        ``deploy=True`` to also auto-deploy (or promote as a new revision of ONE deployment)."""
+        if (
+            not deploy
+            and into is None
+            and region is None
+            and region_fallback is None
+            and note is None
+        ):
+            self.data = call(self._client_factory, "save_checkpoint_now", self.id)
+            return self
+        from dreamscale.deployments import Deployment
+
+        into_ref = into.id if isinstance(into, Deployment) else into
+        self.data = call(
+            self._client_factory,
+            "save_checkpoint_now",
+            self.id,
+            deploy=deploy,
+            into=into_ref,
+            region=region,
+            region_fallback=region_fallback,
+            note=note,
+        )
         return self
+
+    def set_auto_deploy(
+        self,
+        *,
+        enabled: bool = True,
+        mode: str = "first",
+        into: Any = None,
+        region: str | None = None,
+        region_fallback: bool | None = None,
+        note: str | None = None,
+    ) -> Training:
+        """Toggle mid-run auto-deploy into a single versioned deployment (zero sprawl)."""
+        from dreamscale.deployments import Deployment
+
+        into_ref = into.id if isinstance(into, Deployment) else into
+        self.data = call(
+            self._client_factory,
+            "set_auto_deploy",
+            self.id,
+            enabled=enabled,
+            mode=mode,
+            into=into_ref,
+            region=region,
+            region_fallback=region_fallback,
+            note=note,
+        )
+        return self
+
+    def update_guardrails(
+        self,
+        *,
+        auto_pause: bool | None = None,
+        dismiss: bool | None = None,
+    ) -> Training:
+        """Toggle silent-failure auto-pause or dismiss an active health warning."""
+        self.data = call(
+            self._client_factory,
+            "update_guardrails",
+            self.id,
+            auto_pause=auto_pause,
+            dismiss=dismiss,
+        )
+        return self
+
+    def extend(
+        self,
+        *,
+        additional_steps: int | None = None,
+        max_usd: float | str | Decimal | None = None,
+        base_step: int | None = None,
+        learning_rate: float | None = None,
+        normalization: str | None = None,
+        name: str | None = None,
+        auto_deploy: bool | None = None,
+        auto_pause_on_guardrail: bool | None = None,
+    ) -> Training:
+        """Extend this finished/stopped run from its latest checkpoint with exact quote locking."""
+        return extend(
+            self.id,
+            additional_steps=additional_steps,
+            max_usd=max_usd,
+            base_step=base_step,
+            learning_rate=learning_rate,
+            normalization=normalization,
+            name=name,
+            auto_deploy=auto_deploy,
+            auto_pause_on_guardrail=auto_pause_on_guardrail,
+            client_factory=self._client_factory,
+        )
 
     def cancel(self) -> Training:
         """The older name of ``stop()``."""
@@ -1122,8 +1399,153 @@ class Training:
         return Deployment(payload, client_factory=self._client_factory)
 
 
-def get(run_id: str) -> Training:
-    return Training(call(ControlPlaneClient, "get_training", run_id))
+def get(run_id: str, *, client_factory: Callable[..., Any] = ControlPlaneClient) -> Training:
+    return Training(
+        call(client_factory, "get_training", run_id), client_factory=client_factory
+    )
+
+
+def update(
+    run_id: str,
+    *,
+    name: str | _Unset = _Unset.value_missing,
+    notes: str | None | _Unset = _Unset.value_missing,
+    client_factory: Callable[..., Any] = ControlPlaneClient,
+) -> Training:
+    """Update a training run's display name and/or user notes."""
+    kwargs: dict[str, Any] = {}
+    if name is not _Unset.value_missing:
+        kwargs["name"] = name
+    if notes is not _Unset.value_missing:
+        kwargs["notes"] = notes
+    return Training(
+        call(client_factory, "update_training", run_id, **kwargs),
+        client_factory=client_factory,
+    )
+
+
+def annotate_checkpoint(
+    run_id: str,
+    step: int,
+    *,
+    starred: bool | _Unset = _Unset.value_missing,
+    label: str | None | _Unset = _Unset.value_missing,
+    client_factory: Callable[..., Any] = ControlPlaneClient,
+) -> Training:
+    """Star/unstar and/or label a saved checkpoint on a training run."""
+    kwargs: dict[str, Any] = {}
+    if starred is not _Unset.value_missing:
+        kwargs["starred"] = starred
+    if label is not _Unset.value_missing:
+        kwargs["label"] = label
+    return Training(
+        call(client_factory, "update_training_checkpoint", run_id, step, **kwargs),
+        client_factory=client_factory,
+    )
+
+
+def extend(
+    run_id: str,
+    *,
+    additional_steps: int | None = None,
+    max_usd: float | str | Decimal | None = None,
+    base_step: int | None = None,
+    learning_rate: float | None = None,
+    normalization: str | None = None,
+    name: str | None = None,
+    accept_usd: float | str | Decimal | None = None,
+    auto_deploy: bool | None = None,
+    auto_pause_on_guardrail: bool | None = None,
+    client_factory: Callable[..., Any] = ControlPlaneClient,
+) -> Training:
+    """Extend a finished or stopped training run from its latest checkpoint."""
+    est_payload: dict[str, Any] = {}
+    if additional_steps is not None:
+        est_payload["additional_steps"] = additional_steps
+    if max_usd is not None:
+        est_payload["max_usd"] = str(Decimal(str(max_usd)))
+    if base_step is not None:
+        est_payload["base_step"] = base_step
+    if learning_rate is not None:
+        est_payload["learning_rate"] = learning_rate
+    if normalization is not None:
+        est_payload["normalization"] = normalization
+
+    estimate = call(client_factory, "extend_estimate_training", run_id, est_payload)
+    check_estimate(estimate, f"extending {run_id}")
+    quote = estimate.get("quote") or {}
+    locked_usd = str(Decimal(str(accept_usd))) if accept_usd is not None else str(quote.get("usd"))
+    create_payload = {
+        **est_payload,
+        "accept_usd": locked_usd,
+        **({"name": name} if name is not None else {}),
+        **({"auto_deploy": auto_deploy} if auto_deploy is not None else {}),
+        **(
+            {"auto_pause_on_guardrail": auto_pause_on_guardrail}
+            if auto_pause_on_guardrail is not None
+            else {}
+        ),
+    }
+    run = call(
+        client_factory,
+        "extend_training",
+        run_id,
+        create_payload,
+        idempotency_key=f"sdk-extend-{uuid.uuid4()}",
+    )
+    return Training(run, client_factory=client_factory)
+
+
+def preflight(
+    *,
+    dataset: Any,
+    base: str | None = None,
+    hf_token: str | None = None,
+    hardware_check: bool = True,
+    trim_idle: bool | None = None,
+    allow_high_drop_rate: bool = False,
+    prompt: str | None = None,
+    mapping: dict[str, Any] | None = None,
+    client_factory: Callable[..., Any] = ControlPlaneClient,
+) -> dict[str, Any]:
+    """Run a fast, cached pre-run structural dataset health preflight without starting training.
+
+    ``dataset`` accepts a ``Dataset``, ``"towels@2"``, ``"hf://owner/name"``, or a list of
+    datasets (matching ``dreamscale.trainings.create``). Returns the readiness report dict with
+    ``status`` (``"ready"`` | ``"warnings"`` | ``"blocking"`` | ``"unavailable"``), ``mode``
+    (``"full"`` | ``"sampled"``), ``summary``, ``findings``, and ``tripwire``.
+    """
+    if isinstance(dataset, list | tuple):
+        if not dataset:
+            raise _not_a_dataset("")
+        refs = [
+            pinned if (pinned := getattr(item, "ref", None)) is not None else os.fspath(item)
+            for item in dataset
+        ]
+        source = resolve_source(parse_datasets(refs), client_factory)
+    else:
+        pinned = getattr(dataset, "ref", None)
+        source = resolve_source(
+            parse_dataset(pinned if pinned is not None else os.fspath(dataset)), client_factory
+        )
+    token = hf_token or os.environ.get("HF_TOKEN") or None
+    settings: dict[str, Any] = {}
+    if not hardware_check:
+        settings["hardware_check"] = False
+    if trim_idle is not None:
+        settings["trim_idle"] = trim_idle
+    if allow_high_drop_rate:
+        settings["allow_high_drop_rate"] = True
+    if prompt:
+        settings["prompt"] = prompt
+    payload: dict[str, Any] = {
+        "dataset": dataset_body(source),
+        **({"base": base} if base else {}),
+        **({"hf_token": token} if token else {}),
+        **({"mapping": mapping} if mapping else {}),
+        **({"settings": settings} if settings else {}),
+    }
+    return call(client_factory, "preflight_training", payload)
 
 
 def create(
@@ -1134,6 +1556,7 @@ def create(
     steps: int | None = None,
     rtc: bool | None = None,
     name: str | None = None,
+    notes: str | None = None,
     hf_token: str | None = None,
     hardware_check: bool = True,
     trim_idle: bool | None = None,
@@ -1150,6 +1573,8 @@ def create(
     seed: int | None = None,
     inputs: dict[str, dict[str, Any]] | None = None,
     mapping: dict[str, Any] | None = None,
+    auto_deploy: bool = False,
+    auto_pause_on_guardrail: bool = False,
     client_factory: Callable[..., Any] = ControlPlaneClient,
 ) -> Training:
     """Start a training run without a prompt: ``dataset`` is a ``Dataset``, ``"towels@2"``,
@@ -1179,10 +1604,12 @@ def create(
         )
     limit = Decimal(str(max_usd))
     body = run_settings(
-        base=base, steps=steps, max_usd=None, rtc=rtc, name=name or default_name(source),
+        base=base, steps=steps, max_usd=None, rtc=rtc, name=name, notes=notes,
         learning_rate=None, prompt=None, hardware_check=hardware_check, trim_idle=trim_idle,
         allow_high_drop_rate=allow_high_drop_rate,
         eval_fraction=eval_fraction, inputs=inputs, mapping=mapping,
+        auto_deploy=auto_deploy,
+        auto_pause_on_guardrail=auto_pause_on_guardrail,
         training_options={
             **{k: v for k, v in {
                 "obs_hz": obs_hz, "image_resize": image_resize, "image_cache": image_cache,

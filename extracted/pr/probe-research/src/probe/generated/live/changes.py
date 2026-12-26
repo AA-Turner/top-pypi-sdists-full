@@ -13,6 +13,8 @@ from .scopes import MAX_REF_CHARS
 
 #: More runs (or experiments) moved than this: the answer names none of them, and the reader re-reads the whole list.
 MAX_NAMED_CHANGES = 50
+#: More projects and experiments active than this: the answer names none of them, and a board reads itself again.
+MAX_ACTIVE_ITEMS = 500
 
 
 class PageSection(StrEnum):
@@ -62,6 +64,9 @@ class LiveChangesQuery(BaseModel):
     run: str | None = Field(default=None, min_length=1, max_length=MAX_REF_CHARS)
     #: The last answer's `cursor`, or the page's opening read's.
     since: int = Field(ge=0)
+    #: Asked by an open canvas: also what its cards draw (`LiveChanges.board`). The last answer's `board.read_at`, or the
+    #: canvas's own `generated_at`. With `project`: that project's canvas, else the team's.
+    board_since: AwareDatetime | None = None
 
 
 class MovedItem(BaseModel):
@@ -69,6 +74,26 @@ class MovedItem(BaseModel):
 
     id: UUID
     sections: list[PageSection]
+
+
+class ActiveItem(BaseModel):
+    """A project or experiment changed lately, or one of its runs received data."""
+
+    id: UUID
+    updated_at: AwareDatetime
+
+
+class BoardChanges(BaseModel):
+    """What moved on a canvas. Data that reaches a run sends no notice, only a new `updated_at`: a canvas draws that from
+    `active` and reads itself again only when `has_moved`."""
+
+    #: A card, a link, a group or a name this reader can see moved, or this server cannot tell: read the canvas again.
+    has_moved: bool
+    #: Every project and experiment this reader can open that was active since the time asked or shortly before it, so
+    #: some repeat. None: over `MAX_ACTIVE_ITEMS`, read the canvas again.
+    active: list[ActiveItem] | None
+    #: Send it as the next `board_since`.
+    read_at: AwareDatetime
 
 
 class LiveChanges(BaseModel):
@@ -88,8 +113,12 @@ class LiveChanges(BaseModel):
     #: When the asked run last received data (metrics, logs, spans, samples), which sends no notice of its own. Another
     #: value than last time: its data sections moved.
     run_data_at: AwareDatetime | None = None
+    #: With `project` and no `run`: the same, for any run of the project the page belongs to.
+    project_data_at: AwareDatetime | None = None
     #: `set_revision` of this caller's `GET /v1/client/messages` now. None: no notice applies.
     notices_revision: str | None = None
     #: This person's switches as this server holds them, keyed as `GET /auth/me`'s `features`. One that differs from the
     #: page's own: read the account again. A switch not named is not known here yet. None: the caller is not a person.
     features: dict[str, bool] | None = None
+    #: Only when `board_since` was sent and `is_known`.
+    board: BoardChanges | None = None

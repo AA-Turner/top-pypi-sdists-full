@@ -12,77 +12,65 @@ from __future__ import annotations
 from typing import Any
 
 from ..client.rest_client import (
+    HomeAssistantCommandError,
     HomeAssistantCommandNotSent,
     HomeAssistantConnectionError,
     HomeAssistantError,
 )
+from .component_helper_collections import removal_call, stored_collection_types
 from .config_helpers.listing import listed_items
-from .config_helpers.schemas import SIMPLE_HELPER_TYPES
+from .core_refusals import failure_text, refusal_code
 from .helpers import (
-    core_error_message,
     exception_to_structured_error,
     ha_error_code_field,
-    ws_failure_code,
 )
 
 
 def _unread(entity_id: str, reason: Any) -> list[str]:
     return [
-        f"Whether {entity_id} belongs to a stored helper could not be read "
-        f"({reason}); if it does, the helper stays and Home Assistant adds its "
-        "entity again when it restarts."
+        (
+            f"Whether {entity_id} belongs to a stored helper could not be read "
+            f"({reason}); if it does, the helper stays and Home Assistant adds its "
+            "entity again when it restarts."
+        )
     ]
 
 
 async def _stored_helper_note(client: Any, entity_id: str) -> list[str]:
     """The note for the entity of a stored helper, or why it is unknown."""
     try:
-        entry = await client.send_websocket_message(
+        entry = await client.run_ws_command(
             {"type": "config/entity_registry/get", "entity_id": entity_id}
         )
-        if not entry.get("success"):
-            # A missing entry is the removal's own not-found error.
-            if entry.get("error_code") == "not_found":
-                return []
-            return _unread(entity_id, entry.get("error", "registry read failed"))
-        result = entry.get("result") or {}
-        platform, storage_id = result.get("platform"), result.get("unique_id")
-        if platform not in SIMPLE_HELPER_TYPES or not storage_id:
+        platform, storage_id = entry["platform"], entry["unique_id"]
+        if not storage_id or platform not in await stored_collection_types(client):
             return []
-        listed = await client.send_websocket_message({"type": f"{platform}/list"})
+        listed = await client.run_ws_command({"type": f"{platform}/list"})
     except HomeAssistantError as err:
-        return _unread(entity_id, err)
-    if not listed.get("success"):
-        return _unread(entity_id, listed.get("error", f"{platform}/list failed"))
-    if not any(
-        str(item.get("id")) == storage_id for item in listed_items(listed["result"])
-    ):
+        # A missing entry is the removal's own not-found error.
+        if getattr(err, "code", None) == "not_found":
+            return []
+        return _unread(entity_id, failure_text(err))
+    if not any(str(item.get("id")) == storage_id for item in listed_items(listed)):
         return []
-    remove = (
-        f"ha_remove_zone(zone_id={storage_id!r})"
-        if platform == "zone"
-        else (
-            f"ha_remove_helpers_integrations(helper_type={platform!r}, "
-            f"target={storage_id!r}, confirm=True)"
-        )
-    )
+    remove = removal_call(platform, storage_id)
     return [
-        f"{entity_id} is the entity of the stored {platform} {storage_id!r}, "
-        "which stays: Home Assistant adds its entity again when it restarts. "
-        f"To remove the {platform} itself, use {remove}."
+        (
+            f"{entity_id} is the entity of the stored {platform} {storage_id!r}, "
+            "which stays: Home Assistant adds its entity again when it restarts. "
+            f"To remove the {platform} itself, use {remove}."
+        )
     ]
 
 
-async def remove_registry_entry(
-    client: Any, entity_id: str
-) -> tuple[dict[str, Any], list[str]]:
-    """Core's reply to removing ``entity_id``'s registry entry, and the notes
-    for a stored helper's entity, read before the entry is gone."""
+async def remove_registry_entry(client: Any, entity_id: str) -> list[str]:
+    """Remove ``entity_id``'s registry entry and return the notes for a stored
+    helper's entity, read before the entry is gone; Core's refusal raises."""
     notes = await _stored_helper_note(client, entity_id)
-    result = await client.send_websocket_message(
+    await client.run_ws_command(
         {"type": "config/entity_registry/remove", "entity_id": entity_id}
     )
-    return result, notes
+    return notes
 
 
 async def remove_registry_entries(client: Any, entity_ids: list[str]) -> dict[str, Any]:
@@ -96,8 +84,22 @@ async def remove_registry_entries(client: Any, entity_ids: list[str]) -> dict[st
     not_attempted: list[str] = []
     for index, eid in enumerate(entity_ids):
         try:
-            result = await client.send_websocket_message(
-                {"type": "config/entity_registry/remove", "entity_id": eid}
+            await client.run_ws_command(
+                {"type": "config/entity_registry/remove", "entity_id": eid},
+                expected_error_codes=frozenset({"not_found"}),
+            )
+            removed.append(eid)
+        except HomeAssistantCommandError as refusal:
+            if refusal.code == "not_found":
+                skipped.append(eid)
+                continue
+            errors.append(
+                {
+                    "entity_id": eid,
+                    "code": refusal_code(refusal, eid).value,
+                    "message": str(refusal),
+                    **ha_error_code_field(refusal.code),
+                }
             )
         except HomeAssistantConnectionError as exc:
             # CONNECTION_FAILED, CONNECTION_TIMEOUT for a timed-out command,
@@ -113,19 +115,6 @@ async def remove_registry_entries(client: Any, entity_ids: list[str]) -> dict[st
             unsent = isinstance(exc, HomeAssistantCommandNotSent)
             not_attempted = list(entity_ids[index if unsent else index + 1 :])
             break
-        if result.get("success"):
-            removed.append(eid)
-        elif result.get("error_code") == "not_found":
-            skipped.append(eid)
-        else:
-            errors.append(
-                {
-                    "entity_id": eid,
-                    "code": ws_failure_code(result).value,
-                    "message": core_error_message(result.get("error", "Unknown error")),
-                    **ha_error_code_field(result.get("error_code")),
-                }
-            )
     response: dict[str, Any] = {
         "success": not errors,
         "total": len(entity_ids),

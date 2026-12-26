@@ -536,6 +536,21 @@ def _model_step_logical_id(
     return f"model-step:v1:{sha256(identity).hexdigest()}"
 
 
+def _is_runtime_tool_step(provider: ModelProvider) -> bool:
+    """Whether the runtime's own provider serves the step: it raises a tool call, runs no
+    model and is priced at zero.
+
+    The exact class decides. Names, billing identities and subclasses are open to
+    applications.
+    """
+
+    if type(provider) is ToolCallProposalProvider:
+        return True
+    from cayu.external_agents.tools import _ToolDispatchProvider
+
+    return type(provider) is _ToolDispatchProvider
+
+
 def _model_completion_stage_intent(
     *,
     model_attempt_identity: ModelAttemptIdentity,
@@ -873,6 +888,8 @@ class ModelStepFlowOutcome:
 
 _CONTEXT_USAGE_AUXILIARY_PAGE_SIZE = 100
 
+LimitInterruptionPublisher = Callable[[Event, bool], AsyncGenerator[Event, None]]
+
 
 @dataclass(frozen=True)
 class ModelStepBudgetEvaluationRequest:
@@ -887,6 +904,7 @@ class ModelStepBudgetEvaluationRequest:
     active_run: ActiveSessionRun[SessionUsageTracker] | None
     execution_profile: ExecutionProfileIdentity | None
     invocation_context: InvocationContext | None = None
+    publish_interruption: LimitInterruptionPublisher | None = None
 
 
 @dataclass(frozen=True)
@@ -917,6 +935,7 @@ class ModelStepBudgetReservationFailureRequest:
     active_run: ActiveSessionRun[SessionUsageTracker] | None
     execution_profile: ExecutionProfileIdentity | None
     invocation_context: InvocationContext | None = None
+    publish_interruption: LimitInterruptionPublisher | None = None
 
 
 BudgetEvaluationEventStream = Callable[
@@ -1193,6 +1212,7 @@ class ModelStepExecutor:
         request_budget_limits: tuple[BudgetLimit, ...],
         limit_gate: RunLimitGate,
         budget_policy: BudgetPolicy | None,
+        publish_interruption: LimitInterruptionPublisher | None = None,
         run_started_at: float,
         turn_usage_tracker: SessionUsageTracker | None,
         active_run: ActiveSessionRun[SessionUsageTracker] | None,
@@ -1228,6 +1248,7 @@ class ModelStepExecutor:
             request_budget_limits=request_budget_limits,
             limit_gate=limit_gate,
             budget_policy=budget_policy,
+            publish_interruption=publish_interruption,
             run_started_at=run_started_at,
             turn_usage_tracker=turn_usage_tracker,
             active_run=active_run,
@@ -1627,6 +1648,7 @@ class ModelStepExecutor:
         retry_policy: RetryPolicy,
         transcript_cursor_before_request: int,
         record_model_completion: Callable[[Event], Event],
+        record_refused_attempt: Callable[[ModelAttemptIdentity], None],
         prepare_provider_dispatch: Callable[
             [ModelAttemptIdentity],
             Awaitable[tuple[list[Event], BudgetReservationResult | None, BaseException | None]],
@@ -2118,6 +2140,7 @@ class ModelStepExecutor:
                     bound_retry_decision=bound_retry_decision,
                     model_attempt_identity=model_attempt_identity,
                     transcript_cursor_before_request=transcript_cursor_before_request,
+                    record_refused_attempt=record_refused_attempt,
                     record_model_completion=record_model_completion,
                     before_provider_dispatch=before_provider_dispatch,
                     validate_live_model_semantics=validate_live_model_semantics,
@@ -2200,6 +2223,8 @@ class ModelStepExecutor:
                 return
             except ModelAttemptFailed as exc:
                 provider_effect_observed = provider_effect_observed or exc.provider_effect_observed
+                if exc.refused_before_model_work:
+                    record_refused_attempt(model_attempt_identity)
                 if isinstance(exc.cause, ModelContextOverflowError):
                     if model_execution_selection is None or selected_dispatch is None:
                         _raise_terminal_model_attempt_failure(exc)
@@ -2649,6 +2674,7 @@ class ModelStepRun:
         request_budget_limits: tuple[BudgetLimit, ...],
         limit_gate: RunLimitGate,
         budget_policy: BudgetPolicy | None,
+        publish_interruption: LimitInterruptionPublisher | None,
         run_started_at: float,
         turn_usage_tracker: SessionUsageTracker | None,
         active_run: ActiveSessionRun[SessionUsageTracker] | None,
@@ -2681,6 +2707,7 @@ class ModelStepRun:
         self._request_budget_limits = copy_request_budget_limits(request_budget_limits)
         self._limit_gate = limit_gate
         self._budget_policy = budget_policy
+        self._publish_interruption = publish_interruption
         self._run_started_at = run_started_at
         self._turn_usage_tracker = turn_usage_tracker
         self._active_run = active_run
@@ -3626,7 +3653,7 @@ class ModelStepRun:
                 context_messages.append(child_session_contribution.message.model_copy(deep=True))
             child_session_notification_binding = child_session_contribution.stage_binding
 
-        from cayu.runtime._argument_continuity import materialize
+        from cayu.runtime._argument_continuity import materialize, retained_tool_names
 
         context_messages = await materialize(
             store=self._executor._session_store,
@@ -3635,10 +3662,8 @@ class ModelStepRun:
             if self._execution_profile is None
             else self._execution_profile.fingerprint,
             messages=context_messages,
-            names=frozenset(
-                tool.name
-                for tool in self._registered_agent.tools.values()
-                if tool.retain_arguments_for_model and not tool.publish_arguments
+            names=retained_tool_names(
+                self._registered_agent.tools.values(), self._executor._session_store
             ),
             redactor=self._executor._secret_redactor,
             scope=self._knowledge_access_scope,
@@ -3857,6 +3882,9 @@ class ModelStepRun:
             },
             binding=None,
         )
+        runtime_tool_step = resolved_budget_binding is not None and _is_runtime_tool_step(
+            self._request_provider
+        )
         # Every reservation this step and its retries take comes from these
         # limits, so hold the request to their output figure before reserving:
         # a request that can't be held fails here, with nothing reserved.
@@ -3892,6 +3920,8 @@ class ModelStepRun:
             binding=resolved_budget_binding,
             _binding_provenance=_DISPATCH_RESOLVED_BINDING_PROVENANCE,
             admitted_pricing=self._limit_gate.admitted_pricing,
+            runtime_tool_step=runtime_tool_step,
+            hosted_tools=model_request.hosted_tools,
         )
         budget_reservations = list(reservation_setup.reservations)
         try:
@@ -4010,6 +4040,8 @@ class ModelStepRun:
                 binding=resolved_budget_binding,
                 _binding_provenance=_TRUSTED_BINDING_PROVENANCE,
                 admitted_pricing=self._limit_gate.admitted_pricing,
+                runtime_tool_step=runtime_tool_step,
+                hosted_tools=model_request.hosted_tools,
             )
             if retry_setup.error is not None:
                 return settlement_events + list(retry_setup.events), None, retry_setup.error
@@ -4444,6 +4476,7 @@ class ModelStepRun:
             initial_model_attempt_identity=initial_model_attempt_identity,
             transcript_cursor_before_request=source_transcript_cursor,
             record_model_completion=record_model_completion,
+            record_refused_attempt=lifecycle.record_refusal,
             settle_provider_dispatch=settle_provider_dispatch,
             prepare_provider_dispatch=prepare_provider_dispatch,
             before_provider_dispatch=before_provider_dispatch,
@@ -4662,6 +4695,7 @@ class ModelStepRun:
         initial_model_attempt_identity: ModelAttemptIdentity,
         transcript_cursor_before_request: int,
         record_model_completion: Callable[[Event], Event],
+        record_refused_attempt: Callable[[ModelAttemptIdentity], None],
         settle_provider_dispatch: Callable[[], Awaitable[tuple[list[Event], Exception | None]]],
         prepare_provider_dispatch: Callable[
             [ModelAttemptIdentity],
@@ -4744,6 +4778,7 @@ class ModelStepRun:
                 retry_window_started_at=retry_window_started_at,
                 transcript_cursor_before_request=transcript_cursor_before_request,
                 record_model_completion=record_model_completion,
+                record_refused_attempt=record_refused_attempt,
                 prepare_provider_dispatch=prepare_provider_dispatch,
                 before_provider_dispatch=before_provider_dispatch,
                 validate_live_model_semantics=self._validate_live_model_semantics,
@@ -5069,7 +5104,7 @@ class ModelStepRun:
                 )
             recovery_child_notification_binding = child_session_contribution.stage_binding
 
-        from cayu.runtime._argument_continuity import materialize
+        from cayu.runtime._argument_continuity import materialize, retained_tool_names
 
         recovery_context_messages = await materialize(
             store=self._executor._session_store,
@@ -5078,10 +5113,8 @@ class ModelStepRun:
             if self._execution_profile is None
             else self._execution_profile.fingerprint,
             messages=recovery_context_messages,
-            names=frozenset(
-                tool.name
-                for tool in self._registered_agent.tools.values()
-                if tool.retain_arguments_for_model and not tool.publish_arguments
+            names=retained_tool_names(
+                self._registered_agent.tools.values(), self._executor._session_store
             ),
             redactor=self._executor._secret_redactor,
             scope=self._knowledge_access_scope,
@@ -5211,6 +5244,7 @@ class ModelStepRun:
                     active_run=self._active_run,
                     execution_profile=self._execution_profile,
                     invocation_context=self._invocation_context,
+                    publish_interruption=self._publish_interruption,
                 )
             )
         if rejection.limit_evaluation is None:
@@ -5265,6 +5299,7 @@ class ModelStepRun:
             active_run=self._active_run,
             execution_profile=self._execution_profile,
             invocation_context=self._invocation_context,
+            publish_interruption=self._publish_interruption,
         )
         budget_events = self._executor._apply_budget_evaluation(request)
         try:
@@ -5335,6 +5370,7 @@ class ModelStepRun:
             active_run=self._active_run,
             execution_profile=self._execution_profile,
             invocation_context=self._invocation_context,
+            publish_interruption=self._publish_interruption,
         )
         budget_events = self._executor._apply_budget_evaluation(request)
         try:
@@ -5403,6 +5439,7 @@ class ModelStepRun:
             active_run=self._active_run,
             execution_profile=self._execution_profile,
             invocation_context=self._invocation_context,
+            publish_interruption=self._publish_interruption,
         )
         terminal_events = self._executor._stop_for_budget_reservation_failure(request)
         try:

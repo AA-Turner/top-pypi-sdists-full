@@ -8,6 +8,7 @@ import weakref
 from loguru import logger
 from . import vault
 from .inboxes import TYPES as INBOXES, NAMES as INBOX_NAMES     # the helpdesks and newer trackers: seeded and triggering like the rest
+from .meetings import NAMES as MEETING_NAMES, KEYED as MEETING_CARDS     # cards whose finished meetings come in (meetings.py)
 from .apireads import types as _read_types                     # a vendor's REST API read (apireads.json): each row a card
 from .connectorcatalog import map_secrets, secret_keys         # the config fields a card declares secret: sealed like the Secret column
 from . import shipped, slowwhere
@@ -528,10 +529,12 @@ def set_owner(store, new: str, email=None, actor: str = 'owner') -> dict:
     changed = []
     # 'the owner' is the fallback when no name is known, and real prose says those words - never retokenized
     if was['owner'] in ('the owner', '') or '{{' in was['owner']: was = {**was, 'owner': '', 'owner_email': ''}
+    # ...a first name alone, read off the address, stands for his first name once the whole is known: "Best, Alex" stays "Best, Alex"
+    known = new if str(new or '').split()[:1] == [was['owner']] else was['owner']
     for doc in OWNER_DOCS:
         raw = store.get_doc(doc)
         if not raw: continue
-        tokened = retoken_doc(raw, was['owner'], was['owner_email'])
+        tokened = retoken_doc(raw, known, was['owner_email'])
         # a drifted doc holds BOTH names - the one typed in and the template's John Smith - so the placeholder is swept too
         tokened = retoken_doc(tokened, 'John Smith', 'john.smith@example.com')
         if tokened != raw:
@@ -1454,6 +1457,7 @@ _ROLES = {'outlook': 'trigger', 'teams': 'trigger', 'slack': 'trigger', 'telegra
           **{t: 'trigger,report' if t in _read_types() else 'trigger' for t in INBOXES},
           # ...and the cards that are only that: GitHub (its repos' pickers carry what comes in), the image and video models, and speech to
           # text, which the funnel and the prompt box ask for by being on
+          **dict.fromkeys(MEETING_CARDS, ''),           # ...a card that only brings meetings in brings nothing until he switches it on
           **dict.fromkeys(('github', 'openai_image', 'azure_openai_image', 'xai_image', 'image_server', 'gemini_image', 'stability_image',
                            'openrouter_image', 'replicate_image', 'runway_image', 'kling', 'gemini_stt', 'groq_stt', 'openai_stt', 'deepgram',
                            'elevenlabs_stt', 'stt_server', 'local_whisper', 'assemblyai', 'speechmatics', 'gladia', 'azure_speech',
@@ -1790,6 +1794,9 @@ class SQLiteStore:
             for col in ('AskedWatchAt', 'AskedNudgedAt', 'DueAt', 'DueSaid', 'DueRaised'):
                 if col not in tcols: self.cx.execute(f'ALTER TABLE task ADD COLUMN {col} TEXT')
             # Only New sets this at creation. Ordinary task updates cannot opt in another reader.
+            if 'SwarmPick' not in tcols: self.cx.execute('ALTER TABLE task ADD COLUMN SwarmPick TEXT')
+            if 'SwarmSkill' not in tcols: self.cx.execute('ALTER TABLE task ADD COLUMN SwarmSkill TEXT')
+            if 'SwarmStarted' not in tcols: self.cx.execute('ALTER TABLE task ADD COLUMN SwarmStarted INTEGER DEFAULT 0')
             if 'AgentPair' not in tcols: self.cx.execute('ALTER TABLE task ADD COLUMN AgentPair TEXT')
             # ...and his "run without asking" on it (yolo.py): set in New or on the task's head, never by an agent
             if 'Yolo' not in tcols: self.cx.execute('ALTER TABLE task ADD COLUMN Yolo INTEGER DEFAULT 0')
@@ -2157,7 +2164,7 @@ class SQLiteStore:
                          ('trello', 'Trello'), ('notion', 'Notion'), ('discord', 'Discord'),
                          ('mattermost', 'Mattermost'), ('rocketchat', 'Rocket.Chat'),
                          ('matrix', 'Matrix'), ('google_chat', 'Google Chat'),
-                         ('sentry', 'Sentry'), ('pagerduty', 'PagerDuty'), *INBOX_NAMES.items(),
+                         ('sentry', 'Sentry'), ('pagerduty', 'PagerDuty'), *INBOX_NAMES.items(), *((t, MEETING_NAMES[t]) for t in MEETING_CARDS),
                          ('prometheus', 'Prometheus'), ('datadog', 'Datadog'),
                          ('intacct', 'Sage Intacct'), ('quickbooks', 'QuickBooks Online'), ('amazon_sp', 'Amazon (Seller Central & Business)'), ('stripe', 'Stripe'), ('teller', 'Bank & card feed (Teller)'),
                          ('simplefin', 'Bank & card feed (SimpleFIN)'),
@@ -2325,6 +2332,16 @@ class SQLiteStore:
                 n = self.cx.execute(f"DELETE FROM brainroute WHERE {UNCALLED_ROUTES}", (_now(),)).rowcount
                 if n: logger.info(f'removed {n} AI route rows of brains that were built and never called')
                 self.cx.execute("INSERT INTO setting (Name, Value, UpdatedBy) VALUES ('brainroute_uncalled_swept', ?, 'migration')", (str(n),))
+            # ...and A ROBOT'S COMMENT ON A REPOSITORY, brought in before they were left where they are (channels._gh_comments), leaves its task,
+            # once: a deploy bot's was drawn as the owner's own line, and held the task for its Trust. On its thread it would be put back
+            if not self.cx.execute("SELECT 1 FROM setting WHERE Name='github_bots_left_out'").fetchone():
+                bots = [r['MessageId'] for r in self.cx.execute("SELECT MessageId FROM message WHERE Channel='github' AND Status IN ('context','history') "
+                                                                "AND FromEmail LIKE '%[bot]@users.noreply.github.com'")]
+                for m in bots:
+                    self.cx.execute("UPDATE message SET TaskId=NULL, ConversationId=NULL, Status='skipped' WHERE MessageId=?", (m,))
+                    self.cx.execute("DELETE FROM event WHERE Key=?", (f'message:{m}',))
+                    self.cx.execute("DELETE FROM chatlog WHERE Src=?", (f'message:{m}',))
+                self.cx.execute("INSERT INTO setting (Name, Value, UpdatedBy) VALUES ('github_bots_left_out', ?, 'migration')", (str(len(bots)),))
             # ...and THE GUIDE REPLACES THE PATCHWORK (the owner, 2026-10-09: "make it clear how to triage things, what to
             # look for, signs that would suggest things"). The sentence swaps above each fixed one rule; the template is now
             # one guide written as questions and signs, and the judgement code used to append lives in it. A document only
@@ -2885,7 +2902,15 @@ class SQLiteStore:
             pass
 
     # tasks
-    def create_task(self, fields, actor, numbered=True, *, debate=None, yolo=False):
+    def begin_swarm(self, tid):
+        """Mark the initial swarm turn even if a task resumes or two requests arrive together."""
+        with self.lock, self._undone():
+            cur = self.cx.execute("UPDATE task SET SwarmStarted=1 WHERE TaskId=? AND SwarmPick IS NOT NULL AND SwarmStarted=0", (tid,))
+            self.cx.commit()
+            if cur.rowcount: self._writes += 1
+            return cur.rowcount == 1
+
+    def create_task(self, fields, actor, numbered=True, *, debate=None, yolo=False, swarm=None):
         # TaskId is a rowid, and SQLite hands a DELETED one straight back to the next insert.
         # TQ-0034 was three different tasks in one morning: a refund thread at 08:19 (with a
         # live agent on it), deleted at 10:11, the id reused twice more by lunchtime - and the
@@ -2901,7 +2926,7 @@ class SQLiteStore:
         with self.idlock:
             tid = self._insert('task', {**fields, 'Goal': _goal(fields), 'TaskId': self._next_task_id() if numbered else self._next_internal_id()},
                                 TASK_COLS + ('TaskId', 'Goal'), {'CreatedBy': actor, 'CreatedAt': _now(),
-                                **({'AgentPair': debate} if debate else {}), **({'Yolo': 1} if yolo else {})})
+                                **({'SwarmPick': swarm['pick'], 'SwarmSkill': swarm['skill']} if isinstance(swarm, dict) else {'SwarmPick': swarm} if swarm else {}), **({'AgentPair': debate} if debate else {}), **({'Yolo': 1} if yolo else {})})
         # ...his ask on the record (ledger.his_line): the files New attached to it, the addresses he gave in it
         if fields.get('Files') or (fields.get('OriginBase') == 'owner' and '@' in str(fields.get('Summary') or '')):
             from . import ledger
@@ -3201,6 +3226,8 @@ class SQLiteStore:
         t = _fold(term).replace('\\', '\\\\').replace('%', '\\%').replace('_', '\\_')
         return f'%{t}%'
 
+    # what is typed short and titled in full: "pr" found none of the tasks named "2 pull requests on ..." (the owner, 2026-12-25)
+    SHORT_FOR = {'pr': 'pull request', 'prs': 'pull request'}
     def search_ids(self, qs, shown=False) -> list:
         """For each search in `qs`, the ids of the tasks it finds: AND of its typed words; each word may match the task OR any of its
         messages.
@@ -3227,7 +3254,8 @@ class SQLiteStore:
         mcols = ['m.Channel', 'm.SourceName', 'm.Subject', 'm.FromName', 'm.FromEmail', 'm.ExternalId', 'm.SourceLink']
         join = lambda cs: "tq_fold(" + "||char(31)||".join(f"IFNULL({c},'')" for c in cs) + ")"
         qs = [str(q or '').split() for q in qs]
-        terms = list(dict.fromkeys(w for q in qs for w in q))
+        full = {w: self.SHORT_FOR[_fold(w)] for q in qs for w in q if shown and _fold(w) in self.SHORT_FOR}
+        terms = list(dict.fromkeys([*(w for q in qs for w in q), *full.values()]))
         if not terms: return [set() for _ in qs]
         # "TQ-796" finds TQ-0796: the ref is matched with its padding zeros read as none
         ref = lambda w: self._like_pat(re.sub(r'^tq-?0*(?=\d)', 'tq-', _fold(w)))
@@ -3248,7 +3276,7 @@ class SQLiteStore:
                 for k, v in enumerate(on):
                     if v: found[k].add(tid)
         at = {w: found[i] & tasks for i, w in enumerate(terms)}      # a message's task is one that stands
-        return [set.intersection(*(at[w] for w in q)) if q else set() for q in qs]
+        return [set.intersection(*(at[w] | at.get(full.get(w), set()) for w in q)) if q else set() for q in qs]
 
     def worked_today_task_ids(self) -> set:
         """Tasks the owner handled on the work rail today - put on the table, passed or settled there. Read from the
@@ -5894,7 +5922,6 @@ class SQLiteStore:
         would let an unranked arrival jump the queue it was never measured against."""
         order = 'RankValue IS NULL, RankValue DESC, MessageId' if ranked else 'MessageId'
         return self._rows(f"SELECT * FROM message WHERE Status='triaging' ORDER BY {order} LIMIT ?", (limit,))
-    def ranked_held(self, channel) -> int: return len(self.ranked_head(channel))
     # ── batches (batch.py) ──────────────────────────────────────────────────────────────────
     BATCH_ITEM_COLS = ('State', 'Result', 'Overlap', 'EndedWhy', 'Title', 'Link', 'MessageId', 'Place', 'Sha', 'Propose', 'Fix', 'FixAt', 'FixLink', 'Trusted', 'Screen', 'Warn')
     def batch_items_fixing(self) -> list:
@@ -5922,35 +5949,11 @@ class SQLiteStore:
         self._bump_snapshots(); self._poke('task-changed', task_id=tid)
         return True
     def open_batch(self, source_ref):
-        """The newest open batch of this input - the one an arrival may join (batch.admit). An older one can still be open
+        """The newest open batch of this input - the one an arrival may join (batch.let_in). An older one can still be open
         on items that wait for the owner."""
         r = self._one("SELECT TaskId FROM task WHERE SourceRef=? AND Status NOT IN ('done','dropped') ORDER BY TaskId DESC LIMIT 1",
                       (source_ref,))
         return r['TaskId'] if r else None
-    def ranked_head(self, channel) -> list:
-        """How many of this input's RANKED arrivals were judged into a task that still waits on the owner - not
-        read (Next, Done), not put away (Later, Remind me), not closed. They hold the head: a drain judges only
-        head_size minus these, so a sync cannot empty the queue behind them in waves (the owner, 2026-09-28: all
-        eight pull requests were triaged, four at a time, where four were meant to wait)."""
-        # ONE PLACE PER TASK: a pull request GitHub notified about twice had two ranked messages on one task - it held two
-        # places in the head (one fewer arrival judged) and the rail's circled number read ② with no ① anywhere (the owner,
-        # 2026-09-29: "i also only see number 2 why?"). The task's first ranked message stands for it.
-        seen = set()
-        return [r for r in self._ranked_rows(channel) if not (r['TaskId'] in seen or seen.add(r['TaskId']))]
-    def _ranked_rows(self, channel) -> list:
-        return self._rows("""SELECT m.MessageId, m.TaskId, m.RankValue FROM message m JOIN task t ON t.TaskId=m.TaskId
-            WHERE m.Channel=? AND m.RankValue IS NOT NULL AND m.Status!='triaging'
-              AND t.Status IN ('open','waiting','in_progress')
-              -- ...a read or a put-away SINCE this task: a receipt from the message's earlier life (it was Next'd on an
-              -- older task) freed a place it never held, and a fifth pull request was judged (2026-09-28)
-              AND NOT EXISTS (SELECT 1 FROM processing_read_receipt r WHERE r.ReadAt >= t.CreatedAt
-                                AND ((r.EntityKind='message' AND r.LocalId=CAST(m.MessageId AS TEXT))
-                                     OR (r.EntityKind='task' AND r.LocalId=CAST(t.TaskId AS TEXT))))
-              AND NOT EXISTS (SELECT 1 FROM processing_read_defer d WHERE d.At >= t.CreatedAt
-                                AND d.TargetLocalId IN (CAST(m.MessageId AS TEXT), CAST(t.TaskId AS TEXT)))
-            -- IN THE ORDER THEY WERE LET IN: each ranking call scales its own pool from 1.0, so a later arrival's value
-            -- is not comparable with the head's - the order of admission is the batch's real order
-            ORDER BY t.CreatedAt, t.TaskId""", (channel,))
     def set_message_danger(self, mid, text, aim=None):
         """What this message's text tries to make an AI or the owner do (one sentence), or nothing: the newest reading's word stands -
         and `aim`, whom: 'owner' for a scam on them, 'agent' (the default) for text written to steer the AI."""
@@ -8310,13 +8313,15 @@ class SQLiteStore:
             return True
         except sqlite3.OperationalError as e:
             logger.warning(f'message search index unavailable - the timeline search scans instead: {e}'); return False
-    def message_search(self, words, sender='', days=3650, limit=400, prefix=False) -> list:
+    def message_search(self, words, sender='', days=3650, limit=400, prefix=False, only=((), ())) -> list:
         """MessageIds, best match first: every word somewhere in the subject, the sender or the body,
         over the whole history. None when there is no index - the caller scans the feed instead.
-        `prefix`: every word, each as a prefix - the search box, which matches while a word is still being typed."""
+        `prefix`: every word, each as a prefix - the search box, which matches while a word is still being typed.
+        `only`: conditions on the message `m` and their values (search._mail_where)."""
         if not getattr(self, 'msg_fts', False): return None
         terms = ' '.join('"' + w.replace('"', '') + '"' + ('*' if prefix else '') for w in words if w.replace('"', ''))
         where, p = ["m.CreatedAt >= datetime('now', 'localtime', ?)"], [f'-{int(days)} days']
+        where += only[0]; p += only[1]
         if sender:
             where.append("lower(IFNULL(m.FromName,'') || ' ' || IFNULL(m.FromEmail,'')) LIKE ?"); p.append(f'%{sender.lower()}%')
         if terms:

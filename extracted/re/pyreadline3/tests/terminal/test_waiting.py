@@ -1,5 +1,7 @@
 """What happens while the prompt waits for a key."""
 
+import re
+
 from .conftest import Start
 
 INTERRUPT = """
@@ -21,6 +23,17 @@ pointer.value = None
 print("often" if len(calls) >= 5 else "calls=%d" % len(calls))
 """
 
+IDLE = """
+import threading, time, readline
+def measure():
+    time.sleep(0.5)
+    before = time.process_time()
+    time.sleep(2)
+    print("used=%.3f;" % (time.process_time() - before))
+threading.Thread(target=measure, daemon=True).start()
+input("> ")
+"""
+
 
 def test_ctrl_c_interrupts_at_once(start: Start) -> None:
     session = start(INTERRUPT)
@@ -37,3 +50,32 @@ def test_the_input_hook_runs_while_waiting(start: Start) -> None:
     session.console.wait(1)
     session.press("x\r")
     session.wait_for("often")
+
+
+def test_waiting_for_a_key_uses_no_processor_time(start: Start) -> None:
+    # Issue 47: the wait polled the console without a pause, a busy core.
+    session = start(IDLE)
+    session.wait_for(";")
+    [used] = re.findall(r"used=([\d.]+);", "".join(session.screen))
+    session.press("\r")
+    assert float(used) < 0.1, f"{used} s of processor time in 2 s of waiting"
+
+
+EMPTY_INPUT = """
+import subprocess, sys
+code = "import readline\\ntry: input('? ')\\nexcept EOFError: print('end of file')"
+try:
+    subprocess.run([sys.executable, "-c", code], stdin=subprocess.DEVNULL, timeout=10)
+except subprocess.TimeoutExpired:
+    print("hangs")
+"""
+
+
+def test_input_from_nul_ends_at_once(start: Start) -> None:
+    # The input is NUL, not a console, and the output is still the console.
+    session = start(EMPTY_INPUT)
+    session.wait_until(
+        lambda: any(t in "".join(session.screen) for t in ("end of file", "hangs")),
+        seconds=30,
+    )
+    assert "end of file" in "".join(session.screen)

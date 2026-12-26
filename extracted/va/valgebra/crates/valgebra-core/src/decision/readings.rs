@@ -18,17 +18,18 @@ use std::borrow::Cow;
 
 use crate::descr::regular::{Alphabet, RegularSet};
 use crate::ir::{
-    ClassIx, CollKind, ConstIx, Constraint, Field, MapClause, REACHED, Schema, SeqKind, name_order,
+    Attribute, ClassIx, CollKind, ConstIx, Constraint, Field, MapClause, REACHED, Schema, SeqKind,
+    name_order,
 };
 use crate::kind::{Kind, Region, Regions};
 use crate::verdict::{Relation, Verdict};
 
-use super::constraints::{Multiples, integer, longest, shortest};
+use super::constraints::{longest, shortest};
 use super::emptiness::{
     a_dict_of, holds_apart, keys_beside, most_keys, refinement_verdict, value_count_bounds,
 };
 use super::literals::literal_constants;
-use super::{Cx, LeafRelations, NoLeafRelations};
+use super::{Cx, LeafRelations, NoLeafRelations, denotes_a_set_within};
 
 impl Schema {
     /// [`disjoint_with`](Self::disjoint_with) with no oracle: the reading the
@@ -471,7 +472,7 @@ impl Schema {
         }
         length <= most
             && match base {
-                Schema::Coll { element, .. } => holds_apart(element, length, cx.oracle),
+                Schema::Coll { element, .. } => holds_apart(element, length, cx),
                 Schema::KeyedMap { fields, defaults } => {
                     a_dict_of(fields, defaults, length, cx) == Verdict::Inhabited
                 }
@@ -745,6 +746,31 @@ impl Schema {
             return None;
         };
         a_container_of_anything(inner).map(|kind| EVERY_KIND & !bit(kind))
+    }
+
+    /// Whether this is a meet holding the complements of two sets of one container
+    /// ([`two_of_one_container`]), which the asking by leaves reads as its other members
+    /// below the union of the two (`a_meet_below_what_it_leaves_out`). A complement of what
+    /// runs a callback is no set's and stays beside the other members there, so it is not
+    /// counted: with fewer than two that move, that asking reads what the ones before it read.
+    pub(super) fn leaves_out_two_of_one_container(
+        &self,
+        oracle: &dyn LeafRelations,
+        defs: &[Schema],
+    ) -> bool {
+        let Schema::Intersection(members) = self else {
+            return false;
+        };
+        let left_out: Vec<&Schema> = members
+            .iter()
+            .filter_map(|member| match member {
+                Schema::Complement(inner) if denotes_a_set_within(inner, oracle, defs) => {
+                    Some(&**inner)
+                }
+                _ => None,
+            })
+            .collect();
+        two_of_one_container(&left_out.iter().copied(), defs)
     }
 
     /// Whether `guard` is the complement of a container of anything
@@ -1168,6 +1194,84 @@ pub(super) fn a_meet_as_one_container(members: &[Schema], cx: &Cx<'_>) -> Option
         .or_else(|| a_meet_of_containers_as_one(members, cx.defs, cx.is_asked_by_leaves()))
 }
 
+/// [`a_meet_as_one_container`] with the records read as one in any asking.
+pub(super) fn a_meet_as_the_one_container(members: &[Schema], defs: &[Schema]) -> Option<Schema> {
+    a_meet_of_sequences_as_one(members, defs)
+        .or_else(|| a_meet_of_containers_as_one(members, defs, true))
+}
+
+/// The parts every value of `schema` holds a value of, so one of them empty leaves none: a
+/// position of a sequence, the value under a record's required key [Cas23, (11)] and an
+/// attribute, and in a container of at least so many items the item past those it names.
+/// A meet's values hold the parts of every member, and one attribute two members name is
+/// one part, their types' meet.
+///
+/// An item past a mapping's required keys stands under a key it may leave out or under a
+/// clause, so that part is the union of what those hold, a clause's the pair of its key and
+/// its value.
+pub(super) fn parts_every_value_holds(schema: &Schema, defs: &[Schema]) -> Vec<Schema> {
+    match schema {
+        Schema::Seq { shape, .. } => shape.prefix.to_vec(),
+        Schema::KeyedMap { fields, .. } => fields
+            .iter()
+            .filter(|field| field.required)
+            .map(|field| field.schema.clone())
+            .collect(),
+        Schema::AttrRecord { fields } => fields.iter().map(|f| f.schema.clone()).collect(),
+        Schema::Refine { base, constraints } => {
+            let mut parts = parts_every_value_holds(base, defs);
+            if shortest(constraints.iter()) > parts.len() {
+                parts.extend(an_item_past_the_parts(base));
+            }
+            parts
+        }
+        Schema::Intersection(members) => {
+            let mut parts = Vec::new();
+            let mut attributes: Vec<&Attribute> = Vec::new();
+            for member in members.iter() {
+                match member {
+                    Schema::AttrRecord { fields } => attributes.extend(fields.iter()),
+                    _ => parts.extend(parts_every_value_holds(member, defs)),
+                }
+            }
+            attributes.sort_by(|a, b| a.name.cmp(&b.name));
+            parts.extend(
+                attributes
+                    .chunk_by(|a, b| a.name == b.name)
+                    .map(|of_a_name| {
+                        absorbed(
+                            &of_a_name.iter().map(|f| &f.schema).collect::<Vec<_>>(),
+                            defs,
+                        )
+                    }),
+            );
+            parts
+        }
+        _ => Vec::new(),
+    }
+}
+
+/// What a container holds past the parts it names, where it holds more items than those.
+fn an_item_past_the_parts(base: &Schema) -> Option<Schema> {
+    match base {
+        Schema::Seq { shape, .. } => shape.tail.as_deref().cloned(),
+        Schema::Coll { element, .. } => Some((**element).clone()),
+        Schema::KeyedMap { fields, defaults } => {
+            let optional = fields.iter().filter(|field| !field.required);
+            let clauses = defaults.iter().map(|clause| {
+                Schema::tuple(crate::ir::SeqShape {
+                    prefix: [clause.key.clone(), clause.value.clone()].into(),
+                    tail: None,
+                })
+            });
+            Some(Schema::union(
+                optional.map(|field| field.schema.clone()).chain(clauses),
+            ))
+        }
+        _ => None,
+    }
+}
+
 /// A meet of sets of one container, or of mappings, read as the one set or mapping of
 /// their parts' meets under every bound.
 ///
@@ -1332,6 +1436,57 @@ enum Container<'a> {
     Every,
 }
 
+/// Whether two of `sets` hold values of one container, refined or not: two lists, two
+/// tuples, two sets of one type or two maps, whose parts the rules relate side by side.
+/// A union holds those of its branches, and a reference those of its definition.
+pub(super) fn two_of_one_container<'s>(
+    sets: &(impl Iterator<Item = &'s Schema> + Clone),
+    defs: &'s [Schema],
+) -> bool {
+    let containers = [
+        Kind::List,
+        Kind::Tuple,
+        Kind::Set,
+        Kind::FrozenSet,
+        Kind::Dict,
+    ];
+    containers.into_iter().any(|kind| {
+        let of_the_kind = |schema: &Schema| schema.type_tag() == Some(kind);
+        let holds_one = |set: &&Schema| {
+            branches(set, defs).map_or_else(
+                || of_the_kind(named(set, defs)),
+                |branches| branches.iter().any(of_the_kind),
+            )
+        };
+        sets.clone().filter(holds_one).nth(1).is_some()
+    })
+}
+
+/// The members of a union with each that names a union read as its branches, the same set
+/// [FCB08, Def. 4.1], or `None` where none does.
+pub(super) fn with_the_branches_named(members: &[Schema], defs: &[Schema]) -> Option<Vec<Schema>> {
+    members.iter().find_map(|member| branches(member, defs))?;
+    let read = |member| branches(member, defs).unwrap_or_else(|| core::slice::from_ref(member));
+    Some(members.iter().flat_map(read).cloned().collect())
+}
+
+/// The branches of a union, read through its definition where it is a reference; `None` for
+/// any other schema.
+pub(super) fn branches<'a>(schema: &'a Schema, defs: &'a [Schema]) -> Option<&'a [Schema]> {
+    match named(schema, defs) {
+        Schema::Union(branches) => Some(branches),
+        _ => None,
+    }
+}
+
+/// The set a reference names, its definition; any other schema as it is.
+fn named<'s>(schema: &'s Schema, defs: &'s [Schema]) -> &'s Schema {
+    match schema {
+        Schema::Ref(at) => defs.get(at.get()).unwrap_or(schema),
+        schema => schema,
+    }
+}
+
 /// The set or the mapping `member` is, or is a refinement of, with its bounds, or the
 /// lengths it writes over every value.
 fn a_container(member: &Schema) -> Option<(Container<'_>, &[Constraint])> {
@@ -1359,16 +1514,6 @@ fn a_length(constraint: &Constraint) -> bool {
 /// compared as written. An item written twice is read once, as the records of a clause of
 /// a distributed meet write one name's type.
 pub(super) fn absorbed(items: &[&Schema], defs: &[Schema]) -> Schema {
-    fn branches<'a>(item: &'a Schema, defs: &'a [Schema]) -> Option<&'a [Schema]> {
-        let item = match item {
-            Schema::Ref(at) => defs.get(at.get())?,
-            item => item,
-        };
-        match item {
-            Schema::Union(branches) => Some(branches),
-            _ => None,
-        }
-    }
     let mut distinct: Vec<&Schema> = Vec::with_capacity(items.len());
     for item in items {
         if !distinct.contains(item) {
@@ -1484,7 +1629,7 @@ fn one_sequence(parts: &[&Schema], defs: &[Schema]) -> Option<Schema> {
 }
 
 /// Whether a sequence of one item, or a mapping of one entry, the subject holds
-/// lies outside every branch of a union.
+/// lies outside every branch of a union, or one of an item outside each.
 ///
 /// `a ⊆ b` is `a ∧ ¬b = ∅` [FCB08, §4.1], so one value refutes it, and no branch
 /// can name this one: `list[int]` is refuted below `list[str]` on `[0]` and below
@@ -1498,11 +1643,29 @@ fn one_sequence(parts: &[&Schema], defs: &[Schema]) -> Option<Schema> {
 /// position. A branch no sequence or map of the subject's can be in is asked the
 /// cheap disjointness, and one neither reading places declines.
 ///
-/// A refutation and no proof: `[1, "s"]` is in `list[int | str]` and neither of
-/// `list[int]` and `list[str]`, so an item below the union of the items says
-/// nothing. The value is the cheap check [BBC+26, §6, p. 8] with no set built.
+/// `[1, "s"]` is in `list[int | str]` and in neither of `list[int]` and `list[str]`, so an
+/// item below the union of the items proves nothing, and an item outside each refutes: a
+/// sequence holding the two is outside every branch whose items are of one set at every
+/// position. A mapping holds them under two keys, and every branch read so reads the keys
+/// the subject does. The subject's bounds admit a sequence of that many.
+///
+/// A refutation and no proof. The value is the cheap check [BBC+26, §6, p. 8] with no set
+/// built.
 #[inline(never)]
-pub(super) fn one_item_outside(subject: &Schema, members: &[Schema], cx: &mut Cx<'_>) -> bool {
+pub(super) fn an_item_outside(subject: &Schema, members: &[Schema], cx: &mut Cx<'_>) -> bool {
+    let (subject, least, most) = match subject {
+        Schema::Refine { base, constraints } => {
+            let (least, most) = (shortest(constraints.iter()), longest(constraints.iter()));
+            let lengths = constraints
+                .iter()
+                .all(|c| matches!(c, Constraint::MinLen(_) | Constraint::MaxLen(_)));
+            if !lengths || least > REACHED || most.is_some_and(|most| most < least.max(1)) {
+                return false;
+            }
+            (&**base, least, most)
+        }
+        subject => (subject, 0, None),
+    };
     let item = match subject {
         Schema::Seq { shape, .. } => match (&shape.prefix[..], shape.tail.as_deref()) {
             ([first], _) => first,
@@ -1526,6 +1689,9 @@ pub(super) fn one_item_outside(subject: &Schema, members: &[Schema], cx: &mut Cx
         _ => return false,
     };
     let mut held = Vec::new();
+    // Whether every branch holds one set at every position the subject has.
+    let mut of_one_set = matches!(subject, Schema::KeyedMap { .. })
+        || matches!(subject, Schema::Seq { shape, .. } if shape.prefix.is_empty());
     let mut read = Vec::new();
     let mut pending: Vec<&Schema> = members.iter().collect();
     while let Some(branch) = pending.pop() {
@@ -1536,11 +1702,19 @@ pub(super) fn one_item_outside(subject: &Schema, members: &[Schema], cx: &mut Cx
                 },
                 Schema::Seq { container, shape },
             ) if mine == container => match (&shape.prefix[..], shape.tail.as_deref()) {
-                ([first], _) => held.push(first.clone()),
                 ([], Some(tail)) => held.push(tail.clone()),
-                _ => {}
+                ([], None) => {}
+                ([first, rest @ ..], _) => {
+                    of_one_set = false;
+                    // A sequence of one item is in no branch asking for two.
+                    if rest.is_empty() || least > 1 {
+                        held.push(first.clone());
+                    }
+                }
             },
-            (Schema::KeyedMap { .. }, Schema::KeyedMap { fields, defaults }) => {
+            (Schema::KeyedMap { defaults: mine, .. }, Schema::KeyedMap { fields, defaults }) => {
+                of_one_set &= fields.is_empty()
+                    && matches!((&mine[..], &defaults[..]), ([a], [b]) if a.key == b.key);
                 held.extend(fields.iter().map(|field| field.schema.clone()));
                 held.extend(defaults.iter().map(|clause| clause.value.clone()));
             }
@@ -1561,6 +1735,15 @@ pub(super) fn one_item_outside(subject: &Schema, members: &[Schema], cx: &mut Cx
     }
     #[cfg(test)]
     let _crossing = super::goal_tests::goals::crossing();
+    if of_one_set
+        && held.len() > 1
+        && most.is_none_or(|most| most >= held.len())
+        && held
+            .iter()
+            .all(|theirs| item.is_subtype_rec(theirs, cx) == Relation::Fails)
+    {
+        return true;
+    }
     item.is_subtype_rec(&Schema::union(held), cx) == Relation::Fails
 }
 
@@ -1948,78 +2131,61 @@ fn constraints_on_a_plain_value<'a>(
     Some(constraints)
 }
 
-/// Whether a direct instance of `class` has none of the kinds `other` admits.
+/// Whether a direct instance of `class` is outside `other`, whatever its attributes hold.
 ///
-/// The kind half of the reading a meet of a class and its attributes gets,
-/// asked of a union by distributing over its branches: a union is a value's
-/// choice among them, so a value in no branch is outside the union. The
-/// witness is one value -- a direct instance of the class carrying the
-/// attributes -- and it is the same value in every branch, which is what lets
-/// the branches be read one at a time.
+/// The refutation a meet of a class and its attributes gets. The witness is one
+/// value -- a direct instance of the class carrying the attributes -- and it is the
+/// same value in every branch, so a union is read a branch at a time: a value in no
+/// branch is outside the union. A meet leaves out what one of its members does, and a
+/// refinement what its base does. So `P` is outside `Q | None`, for `P` and `Q` two
+/// dataclasses, where neither derives from the other.
 ///
-/// A branch with no kind of its own ends it, since the witness may be in that
-/// branch for all this reads, and an empty union is refuted by the rule that
-/// reads it as nothing rather than here.
+/// A class leaves the instance out where the order places `class` outside it, since
+/// `type(v) is C` settles `isinstance(v, D)`; a set of one kind where the instance has
+/// another. A branch that is neither, a bare record of attributes or a complement, ends
+/// the reading, since the witness may be in that branch for all this reads.
 ///
-/// A reference is unfolded once, to the kind of what it names: it denotes that
-/// set, so it has that set's kind, and without the unfolding a recursive record
-/// reaches this reading as a node carrying no kind at all.
-///
-/// Once, and not through what it finds. The walk then descends only into union
-/// branches, which is the schema's own finite tree, so it ends without a trail
-/// to keep or a budget to spend. Unfolding onwards would buy a reference naming
-/// a union, and would owe termination an argument about cycles -- and the only
-/// way to build a cycle here is a chain of references and unions with no
-/// constructor between them, which is the shape a repeated *goal* is assumed
-/// through long before this reading is reached.
-pub(super) fn outside_every_kind(other: &Schema, class: ClassIx, cx: &Cx<'_>) -> bool {
-    let outside = |kind| cx.oracle.direct_instance_of_kind(class, kind) == Some(false);
-    match other {
-        Schema::Union(branches) => {
-            !branches.is_empty()
-                && branches
-                    .iter()
-                    .all(|branch| outside_every_kind(branch, class, cx))
-        }
-        Schema::Ref(at) => cx
-            .defs
-            .get(at.get())
-            .and_then(|body| body.type_tag_with(cx.oracle))
-            .is_some_and(outside),
-        _ => other.type_tag_with(cx.oracle).is_some_and(outside),
-    }
+/// A reference is unfolded once, to the set it names, without which a recursive record
+/// reaches this reading as a node carrying no kind at all. Once, and a reference its
+/// definition names at the top ends the reading: the walk then descends only the
+/// schema's own finite tree and one definition's, so it ends without a trail to keep or
+/// a budget to spend.
+pub(super) fn outside_every_branch(other: &Schema, class: ClassIx, cx: &Cx<'_>) -> bool {
+    a_direct_instance_is_outside(other, class, true, cx)
 }
 
-/// Refuted where a refinement of `int` holds a multiple of its step that is no
-/// multiple of an integer step the other refinement carries; a decline
-/// otherwise.
-///
-/// The multiple is the witness, and it is outside the other refinement
-/// whatever its base and its other constraints, since every value of that
-/// refinement satisfies its step [JV20, §3.2] and `%` reads an `int` against an
-/// `int` exactly.
-/// `MultipleOf(5000)` is outside `MultipleOf(3)` at 5000, and `MultipleOf(6)`
-/// outside `MultipleOf(2500)` at 6.
-pub(super) fn refuted_by_a_multiple(
-    narrow_base: &Schema,
-    narrow: &[Constraint],
-    wide: &[Constraint],
-    oracle: &dyn LeafRelations,
-) -> Relation {
-    let outside = matches!(narrow_base, Schema::Int)
-        && wide.iter().any(|c| matches!(c, Constraint::MultipleOf(_)))
-        && Multiples::of(narrow, oracle).is_some_and(|multiples| {
-            wide.iter().any(|constraint| match constraint {
-                Constraint::MultipleOf(index) => {
-                    integer(*index, oracle).is_some_and(|other| multiples.one_outside(other))
-                }
-                _ => false,
-            })
-        });
-    if outside {
-        Relation::Fails
-    } else {
-        Relation::Unknown
+/// [`outside_every_branch`], with whether a reference is still to be unfolded.
+fn a_direct_instance_is_outside(
+    other: &Schema,
+    class: ClassIx,
+    unfolds: bool,
+    cx: &Cx<'_>,
+) -> bool {
+    let outside = |part: &Schema| a_direct_instance_is_outside(part, class, unfolds, cx);
+    match other {
+        Schema::Union(branches) => branches.iter().all(outside),
+        Schema::Intersection(members) => members.iter().any(outside),
+        Schema::Refine { base, .. } => outside(base),
+        Schema::Instance(_) => {
+            cx.oracle.leaf_subtype(&Schema::Instance(class), other) == Some(false)
+        }
+        Schema::Ref(at) => {
+            unfolds
+                && cx
+                    .defs
+                    .get(at.get())
+                    .is_some_and(|body| a_direct_instance_is_outside(body, class, false, cx))
+        }
+        _ => match other.type_tag_with(cx.oracle) {
+            Some(kind) => cx.oracle.direct_instance_of_kind(class, kind) == Some(false),
+            // A constant of no builtin kind, a member of an enumeration: a value of its
+            // literal has the constant's exact type, which is not `class` where the
+            // constant is no instance of it.
+            None => {
+                matches!(other, Schema::Literal(_))
+                    && cx.oracle.leaf_subtype(other, &Schema::Instance(class)) == Some(false)
+            }
+        },
     }
 }
 
@@ -2294,11 +2460,7 @@ pub(super) fn an_escape_fits_the_lengths(
             Schema::Coll {
                 container: theirs, ..
             },
-        ) => {
-            container == theirs
-                && room_past(0)
-                && (least <= 1 || holds_apart(element, least, cx.oracle))
-        }
+        ) => container == theirs && room_past(0) && (least <= 1 || holds_apart(element, least, cx)),
         (
             Schema::KeyedMap { fields, defaults },
             Schema::KeyedMap {

@@ -1,9 +1,11 @@
 use pyo3::prelude::*;
-use pyo3::types::{PyDict, PyList};
+use pyo3::types::{PyDict, PyList, PyTuple};
 use rust_xlsxwriter::{
     Color, FontScheme, Format as XlsxFormat, FormatAlign, FormatBorder, FormatDiagonalBorder,
     FormatPattern, FormatScript, FormatUnderline,
 };
+
+use crate::errors::warn_py;
 
 /// Parse a color string: `#RRGGBB` / `RRGGBB` hex, or a common color name.
 pub fn parse_color(s: &str) -> PyResult<Color> {
@@ -191,6 +193,26 @@ pub struct Format {
     pub inner: XlsxFormat,
 }
 
+/// A number argument that refuses a bool, which Python counts as an int.
+struct Num<T>(T);
+
+impl<'a, 'py, T> FromPyObject<'a, 'py> for Num<T>
+where
+    T: FromPyObject<'a, 'py>,
+    T::Error: Into<PyErr>,
+{
+    type Error = PyErr;
+
+    fn extract(ob: pyo3::Borrowed<'a, 'py, PyAny>) -> PyResult<Self> {
+        if crate::options::is_bool(&ob) {
+            return Err(pyo3::exceptions::PyTypeError::new_err(
+                "expected a number, not bool",
+            ));
+        }
+        T::extract(ob).map(Num).map_err(Into::into)
+    }
+}
+
 /// Generate the chainable `#[pymethods]` for [`Format`]. Every setter has one
 /// of four identical shapes, so they are produced from compact lists instead of
 /// ~40 hand-written near-duplicate methods. (The whole `#[pymethods] impl` is
@@ -223,8 +245,8 @@ macro_rules! format_methods {
             )*
 
             $(
-                fn $vname(mut slf: PyRefMut<'_, Self>, value: $vty) -> PyRefMut<'_, Self> {
-                    slf.inner = std::mem::take(&mut slf.inner).$vname(value);
+                fn $vname(mut slf: PyRefMut<'_, Self>, value: Num<$vty>) -> PyRefMut<'_, Self> {
+                    slf.inner = std::mem::take(&mut slf.inner).$vname(value.0);
                     slf
                 }
             )*
@@ -262,8 +284,9 @@ macro_rules! format_methods {
             #[pyo3(signature = (degrees, /))]
             fn set_rotation<'p>(
                 mut slf: PyRefMut<'p, Self>,
-                degrees: i16,
+                degrees: Num<i16>,
             ) -> PyResult<PyRefMut<'p, Self>> {
+                let degrees = degrees.0;
                 if !(-90..=90).contains(&degrees) && degrees != 270 {
                     return Err(PyErr::new::<pyo3::exceptions::PyValueError, _>(format!(
                         "rotation must be -90 to 90 degrees, or 270 for stacked text, not {degrees}"
@@ -276,8 +299,9 @@ macro_rules! format_methods {
             // The crate writes NaN or any size into styles.xml as given.
             fn set_font_size<'p>(
                 mut slf: PyRefMut<'p, Self>,
-                value: f64,
+                value: Num<f64>,
             ) -> PyResult<PyRefMut<'p, Self>> {
+                let value = value.0;
                 if !(1.0..=409.0).contains(&value) {
                     return Err(PyErr::new::<pyo3::exceptions::PyValueError, _>(format!(
                         "font size must be 1 to 409 points, not {value}"
@@ -290,8 +314,9 @@ macro_rules! format_methods {
             // The crate ignores any other value with only a line on stderr.
             fn set_reading_direction<'p>(
                 mut slf: PyRefMut<'p, Self>,
-                value: u8,
+                value: Num<u8>,
             ) -> PyResult<PyRefMut<'p, Self>> {
+                let value = value.0;
                 if value > 2 {
                     return Err(PyErr::new::<pyo3::exceptions::PyValueError, _>(format!(
                         "reading direction must be 0 (context), 1 (left to right) or 2 \
@@ -545,7 +570,7 @@ pub fn apply_column_formats(
         if let Some(f) = plain.for_col(col).col(col) {
             worksheet
                 .set_column_format(col as u16, f)
-                .map_err(crate::worksheet::xlsx_err)?;
+                .map_err(crate::errors::xlsx_err)?;
         }
     }
     Ok(())
@@ -557,16 +582,15 @@ pub fn apply_column_formats(
 pub fn resolve_column_formats(
     spec: Option<&Bound<'_, PyAny>>,
     headers: &[String],
+    sheet: &str,
     py: Python,
 ) -> PyResult<Vec<Option<Format>>> {
     let mut out: Vec<Option<Format>> = vec![None; headers.len()];
     let Some(spec) = spec else { return Ok(out) };
 
-    let warnings = py.import("warnings")?;
-
     if let Ok(dict) = spec.cast::<PyDict>() {
         for (key, val) in dict.iter() {
-            let name: String = key.extract()?;
+            let name = crate::options::key_str(&key, "column_formats")?;
             let fmt: Format = val.extract().map_err(|_| {
                 PyErr::new::<pyo3::exceptions::PyTypeError, _>(
                     "column_formats values must be Format objects",
@@ -574,23 +598,23 @@ pub fn resolve_column_formats(
             })?;
             match headers.iter().position(|h| h == &name) {
                 Some(idx) => out[idx] = Some(fmt),
-                None => {
-                    warnings.call_method1(
-                        "warn",
-                        (format!("column_formats: unknown column '{name}', skipped"),),
-                    )?;
-                }
+                None => warn_py(
+                    py,
+                    &format!("column_formats on sheet '{sheet}': unknown column '{name}', skipped"),
+                )?,
             }
         }
-    } else if let Ok(list) = spec.cast::<PyList>() {
-        for (idx, item) in list.iter().enumerate() {
+    } else if spec.cast::<PyList>().is_ok() || spec.cast::<PyTuple>().is_ok() {
+        for (idx, item) in spec.try_iter()?.enumerate() {
+            let item = item?;
             if idx >= out.len() {
-                warnings.call_method1(
-                    "warn",
-                    (format!(
-                        "column_formats: index {idx} out of range ({} columns), skipped",
+                warn_py(
+                    py,
+                    &format!(
+                        "column_formats on sheet '{sheet}': index {idx} out of range ({} \
+                         columns), skipped",
                         out.len()
-                    ),),
+                    ),
                 )?;
                 continue;
             }
@@ -606,7 +630,7 @@ pub fn resolve_column_formats(
         }
     } else {
         return Err(PyErr::new::<pyo3::exceptions::PyValueError, _>(
-            "column_formats must be a dict (by column name) or a list (positional)",
+            "column_formats must be a dict (by column name) or a list or tuple (positional)",
         ));
     }
     Ok(out)

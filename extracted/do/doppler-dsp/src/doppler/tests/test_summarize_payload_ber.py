@@ -19,6 +19,7 @@ from statistics import NormalDist
 
 import pytest
 
+from doppler.ber import ber_esn0_db_for_ser
 from doppler.tests._repo import repo_root
 
 _SCRIPT = (
@@ -309,6 +310,12 @@ def test_loss_is_the_theory_curves_distance() -> None:
     """Theory Pb at 3 dB, read as a run at 4 dB, is 1.00 dB of loss."""
     pb_3db = NormalDist().cdf(-math.sqrt(2.0 * 10.0**0.3))
     assert spb.loss_db(4.0, pb_3db) == pytest.approx(1.0, abs=1e-9)
+    # The library's own inverse of the same curve, over the rates a run
+    # reads. The summarizer keeps its form so that it needs numpy alone.
+    for ser in (0.3, 0.1, 0.02, 1e-3, 1e-6):
+        assert spb.loss_db(4.0, ser) == pytest.approx(
+            4.0 - ber_esn0_db_for_ser(2, ser), abs=1e-6
+        )
     assert math.isnan(spb.loss_db(4.0, 0.0))
     assert math.isnan(spb.loss_db(4.0, 0.5))
 
@@ -416,7 +423,7 @@ def test_sync_split(capsys: pytest.CaptureFixture[str]) -> None:
     assert r["t_sync_p95"] == pytest.approx(1.85)
     out = capsys.readouterr().out
     assert (
-        "| 4 | 2 | 1 | 1 | 1 | 0.500 / 1.850 / 2.000 | 1 | 1 | 0 | 0 "
+        "| 4 | 2 | 0 | 1 | 1 | 1 | 0 | 0.500 / 1.850 / 2.000 | 1 | 1 | 0 | 0 "
         "| FAIL: lost after sync 1 |" in out
     )
 
@@ -463,7 +470,7 @@ def test_verdict_passes_a_frame_lost_before_sync(
         {1: (t_sync, t_decl, has_lag, [("scored", 0, 1.7), *frames])},
         capsys,
     )
-    assert "| 4 | 1 | 1 | 1 | 0 |" in out  # lost 1, all of it before sync
+    assert "| 4 | 1 | 0 | 1 | 1 | 0 |" in out  # lost 1, all of it before sync
     assert out.rstrip().endswith("verdict: PASS")
     assert status == 0
     assert rows[0]["lost_before_sync"] == "1"
@@ -484,6 +491,39 @@ def test_verdict_fails_a_frame_lost_after_sync(
     assert out.rstrip().endswith("verdict: FAIL")
     assert status == 1
     assert rows[0]["lost_before_sync"] == "0"
+
+
+def test_an_unaligned_frame_is_lost_and_in_no_error_rate(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """A refused alignment after sync fails the verdict and has its own
+    count; one before sync does not fail it. Neither adds a bit to an error
+    rate: the set reads the bits of the two delivered frames alone. The
+    per-trial file carries the count, and one written before the column
+    existed reads "-"."""
+    t_sync, t_decl, has_lag, frames = LATE
+    early, late = ("unaligned", 0, 1.7), ("unaligned", 0, 3.0)
+    status, out, rows = _judge(
+        {1: (t_sync, t_decl, has_lag, [early, *frames])}, capsys
+    )
+    assert status == 0
+    assert "| 4 | 1 | 1 | 1 | 1 | 0 |" in out
+    assert "| 1450 | 0 |" in out
+    status, out, rows = _judge(
+        {1: (t_sync, t_decl, has_lag, [early, *frames, late])}, capsys
+    )
+    assert status == 1
+    assert "FAIL 4 dB: lost after sync 1\n" in out
+    assert rows[0]["unaligned"] == "2"
+    with tempfile.TemporaryDirectory() as d:
+        per = os.path.join(d, "old.csv")
+        del rows[0]["unaligned"]
+        with open(per, "w", newline="") as f:
+            w = csv.DictWriter(f, list(rows[0]))
+            w.writeheader()
+            w.writerows(rows)
+        assert spb.main(["--judge", per]) == 1
+    assert "| 4 | 2 | - | 1 | 1 | 1 |" in capsys.readouterr().out
 
 
 def test_verdict_fails_a_trial_that_syncs_then_goes_silent(
@@ -568,7 +608,7 @@ def test_judge_reads_the_verdict_back_from_the_per_trial_csv(
     back = capsys.readouterr().out
     head = out[: out.index("\n\n") + 2]
     assert head == "Carrier: 2.2 GHz\n\n"
-    assert back == head + out[out.index("| Es/N0 dB | lost |") :]
+    assert back == head + out[out.index("| Es/N0 dB | lost | unaligned |") :]
     assert "FAIL: lost after sync 1; no output after sync 1; never " in back
 
 
@@ -674,3 +714,158 @@ def test_timing_table_without_the_columns(
     assert not r["tau_ok"]
     spb.print_timing_table({4: r})
     assert "| 4 | - | - | - | - |" in capsys.readouterr().out
+
+
+def test_finder_table(capsys: pytest.CaptureFixture[str]) -> None:
+    """The finder's rows: each outcome in its own column, and the frame
+    error rate over all of them. A frame whose opening came before the lock
+    is in none, and a misplaced frame counts once even where its check
+    passed. Counting only the found frames would read 1 / 4. A frame read
+    where the finder put it has its own line, and is not a neighbors' one."""
+    hdr = HDR.rstrip("\n") + (
+        ",loss_bound,aligned,findable,found,found_lag,found_right,fecf\n"
+    )
+
+    def fr(k: int, tail: str) -> str:
+        return row(k, "scored", 0, 725, 725).rstrip("\n") + f",9,{tail}\n"
+
+    trials = {
+        1: [
+            fr(4, "1,1,1,0,1,1"),  # found, and it checks
+            fr(5, "1,1,1,0,1,0"),  # found, the check failed
+            fr(6, "1,1,0,0,0,0"),  # missed
+            fr(7, "1,1,1,9,0,1"),  # misplaced
+            fr(8, "1,0,0,0,0,0"),  # its opening came before the lock
+        ],
+        2: [
+            fr(4, "2,1,1,0,1,1"),  # at its neighbors' lag, 0
+            fr(5, "2,1,1,3,0,0"),  # and not
+            fr(6, "3,1,1,5,1,1"),  # no other lag: read at the finder's
+        ],
+    }
+    with tempfile.TemporaryDirectory() as d:
+        for seed, rows in trials.items():
+            head = meta(seed, 4, "0.5", 1).rstrip("\n")
+            with open(os.path.join(d, f"s{seed}_e4.csv"), "w") as f:
+                f.write(f"{head} find_false={seed}\n" + hdr + "".join(rows))
+        r = spb.summarize([d])[4]
+        out = os.path.join(d, "trials.csv")
+        spb.write_per_trial(out, [d])
+        with open(out) as f:
+            per = list(csv.DictReader(f))
+    spb.print_find_table({4: r})
+    said = capsys.readouterr().out
+    assert "| 4 | 7 | 4 | 1 | 2 | 0 | 3 | 1 | 0.571 | 1 of 2 |" in said
+    assert "Read where the finder put them: 1 at 4 dB\n" in said
+    assert [p["find_read"] for p in per] == ["0", "1"]
+    assert [p["find_misplaced"] for p in per] == ["1", "1"]
+
+
+def test_finder_table_without_the_columns(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """A record set from before the finder prints "-", never a zero."""
+    with tempfile.TemporaryDirectory() as d:
+        write(d, TRIALS)
+        r = spb.summarize([d])[4]
+    spb.print_find_table({4: r})
+    assert (
+        "| 4 | - | - | - | - | - | - | - | - | - |" in capsys.readouterr().out
+    )
+
+
+@pytest.mark.parametrize(
+    ("p_miss", "missed", "status"),
+    [(2.2e-10, 0, 0), (2.2e-10, 1, 1), (0.1, 3, 0), (0.1, 9, 1)],
+)
+def test_verdict_judges_the_finders_misses(
+    p_miss: float,
+    missed: int,
+    status: int,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """A frame the finder cannot place is lost, though its bits read clean,
+    and the verdict allows as many as the predicted rate gives. At 2.2e-10 a
+    frame one in 40 fails; at 0.1, three of 40 pass and nine fail. It is a
+    miss and never "lost after sync", and the per-trial file judges alike."""
+    hdr = HDR.rstrip("\n") + (
+        ",pre_decl,inverted,loss_bound,aligned,findable,found,found_lag,"
+        "found_right,fecf\n"
+    )
+    body = "".join(
+        row(
+            k,
+            "scored",
+            0,
+            725,
+            725,
+            deliv=(int(k >= missed), 0, 0),
+            t_start=3.0,
+        ).rstrip("\n")
+        + (",0,0,9,1,1,1,0,1,1\n" if k >= missed else ",0,0,9,1,1,0,0,0,0\n")
+        for k in range(40)
+    )
+    head = meta(1, 4, "0.5", 1).rstrip("\n")
+    with tempfile.TemporaryDirectory() as d:
+        with open(os.path.join(d, "s1_e4.csv"), "w") as f:
+            f.write(
+                f"{head} t_decl_s=0.6 find_false=0 find_p_miss={p_miss}\n"
+                + hdr
+                + body
+            )
+        per = os.path.join(d, "trials.csv")
+        assert spb.main(["--per-trial", per, d]) == status
+        out = capsys.readouterr().out
+        assert spb.main(["--judge", per]) == status
+        assert out.endswith(capsys.readouterr().out.split("\n\n", 1)[1])
+    # Every miss is a lost frame, in the finder's column and no other.
+    assert f"| 4 | {missed} | 0 | 0 | - | 0 | {missed} |" in out
+    assert "lost after sync " not in out.split("verdict |")[-1]
+    assert ("finder misses" in out) == bool(status)
+
+
+@pytest.mark.parametrize("false", [0, 1])
+def test_verdict_fails_a_false_frame(
+    false: int, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """One place that holds no frame fails, though every frame sent was
+    delivered; with none the same record passes."""
+    hdr = HDR.rstrip("\n") + (
+        ",pre_decl,inverted,loss_bound,aligned,findable,found,found_lag,"
+        "found_right,fecf\n"
+    )
+    body = row(4, "scored", 0, 725, 725, deliv=(1, 0, 0), t_start=3.0)
+    head = meta(1, 4, "0.5", 1).rstrip("\n")
+    with tempfile.TemporaryDirectory() as d:
+        with open(os.path.join(d, "s1_e4.csv"), "w") as f:
+            f.write(
+                f"{head} t_decl_s=0.6 find_false={false} find_p_miss=1e-9\n"
+                + hdr
+                + body.rstrip("\n")
+                + ",0,0,9,1,1,1,0,1,1\n"
+            )
+        assert spb.main([d]) == false
+    assert ("FAIL 4 dB: false frames 1" in capsys.readouterr().out) == false
+
+
+def test_misses_allowed_returns_for_a_large_count() -> None:
+    """Where exp(-expected) is 0 in a double, the limit is still the
+    normal's: 1.645 standard deviations above the mean, within one."""
+    assert math.exp(-800.0) < 1e-300
+    assert spb.misses_allowed(800.0) == pytest.approx(
+        800 + 1.645 * math.sqrt(800), abs=1.5
+    )
+    assert spb.misses_allowed(0.0) == 0
+
+
+def test_misses_allowed_is_the_poisson_limit() -> None:
+    """P(X >= k) is at least 5 % at the limit and under it one above."""
+    for lam in (1e-9, 0.04, 0.06, 1.0, 7.5):
+        k = spb.misses_allowed(lam)
+
+        def tail(n: int, lam: float = lam) -> float:
+            return 1 - sum(
+                math.exp(-lam) * lam**i / math.factorial(i) for i in range(n)
+            )
+
+        assert tail(k) >= 0.05 > tail(k + 1)

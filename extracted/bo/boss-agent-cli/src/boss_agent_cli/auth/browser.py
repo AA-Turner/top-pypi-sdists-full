@@ -21,7 +21,7 @@ from boss_agent_cli.api.browser_urls import (
 	DEFAULT_CDP_URL,
 	is_valid_cdp_http_url,
 	is_valid_cdp_ws_url,
-	is_zhipin_url,
+	is_secure_zhipin_url,
 )
 from boss_agent_cli.api.proxy import WEBRTC_LEAK_GUARD_ARGS, resolve_proxy
 from boss_agent_cli.auth._chrome_cdp import pin_chrome_cdp
@@ -69,7 +69,7 @@ def _get_platform_config(platform: str) -> dict[str, str]:
 
 def _find_zhipin_page(pages: list[Any]) -> Any | None:
 	for page in pages:
-		if is_zhipin_url(getattr(page, "url", "")):
+		if is_secure_zhipin_url(getattr(page, "url", "")):
 			return page
 	return None
 
@@ -201,6 +201,13 @@ def _probe_reused_session(page: Any, *, platform: str) -> str:
 	)
 	if page_risk is not None:
 		raise_platform_risk_response(page_risk, is_cdp=True)
+	if "__auth_response_url__" not in data:
+		response_url = str(getattr(page, "url", "") or "")
+	else:
+		response_url = str(data.get("__auth_response_url__") or "")
+	if not is_secure_zhipin_url(response_url):
+		_logger.warning("复用登录态探测响应地址不安全，按未验证处理")
+		return "unverified"
 	if data.get("__auth_security_page__") is True or data.get("__auth_response_status__") == 403:
 		from boss_agent_cli.api.client import AccountRiskError
 
@@ -1051,7 +1058,7 @@ def login_via_browser(
 				if response_risk is not None:
 					return
 				url = response.url
-				if not isinstance(url, str) or not is_zhipin_url(url):
+				if not isinstance(url, str) or not is_secure_zhipin_url(url):
 					return
 				try:
 					body = ""

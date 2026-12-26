@@ -273,6 +273,7 @@ DAEMON_REASON_FIXES = {
     "error": "see probe doctor",
     "disk_full": "free some disk space",
     DAEMON_SERVICE_DOWN: "run probe service start",
+    DAEMON_CANNOT_START: "see probe doctor",
 }
 #: `get_daemon_fix` on Windows: no fix brings the Probe daemon there (`DAEMON_WINDOWS_FIX`).
 DAEMON_WINDOWS_HINT = "type /probe inline: no Probe daemon on Windows"

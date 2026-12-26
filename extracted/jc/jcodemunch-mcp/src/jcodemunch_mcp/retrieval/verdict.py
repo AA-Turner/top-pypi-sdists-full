@@ -401,10 +401,15 @@ def _listed_file_on_disk(index, rel: str) -> Optional[bool]:
     try:
         from pathlib import Path
 
+        from ..path_names import join_local
+
         base = Path(root).resolve()
         if not base.is_dir():
             return None
-        target = (base / rel).resolve()
+        target = join_local(base, rel)
+        if target is None:
+            return False
+        target = target.resolve()
         target.relative_to(base)
         return target.is_file()
     except ValueError:
@@ -519,14 +524,13 @@ def filters_refuse_absence(filters) -> bool:
 #: one (get_symbol_source's reason and verdict note, get_file_content,
 #: get_context_bundle). ``refresh`` needs ``--reset`` once a campaign has
 #: finished, or it re-parses nothing; ``index_file`` needs a local tree, so an
-#: ``index_repo`` snapshot is named apart, with ``incremental=False``: a default
-#: incremental ``index_repo`` answers "No changes detected" from the tree SHA
-#: and never looks at the cached copies.
+#: index without one (an ``index_repo`` snapshot, a starter pack) is named
+#: apart and sent to a clone, which the safety checks can compare with the disk.
 CONTENT_COPY_REPAIR = (
     "For an index of a local folder, run index_file on the file, or index_folder "
     "with paths=[file], to restore it, or `jcodemunch-mcp refresh <folder> --reset` "
-    "to restore every missing copy. An index_repo snapshot is restored by "
-    "index_repo with incremental=False."
+    "to restore every missing copy. For an index with no local folder "
+    "(made by index_repo, or a starter pack), clone the repository and run index_folder on the clone."
 )
 
 
@@ -870,6 +874,26 @@ def build_verdict(
             negative_evidence["related_existing"] = did_you_mean
 
     return {"verdict": verdict, "negative_evidence": negative_evidence}
+
+
+def nothing_in_scope(index, pattern: Optional[str]) -> Optional[dict]:
+    """The `incomplete` block for a scan whose *pattern* matches no indexed file, or None.
+
+    Such a scan read nothing, so its empty answer proves nothing (#377 item 9,
+    #1807).
+    """
+    from ..path_glob import any_match
+
+    if not pattern or any_match(getattr(index, "source_files", None) or [], pattern):
+        return None
+    return {
+        "reason": "empty_scope",
+        "files_eligible": 0,
+        "note": (
+            "No indexed file matched this scope, so nothing was scanned. "
+            "An empty eligible set proves nothing about the corpus."
+        ),
+    }
 
 
 def retrieval_verdict_for_index(

@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: types-pycocotools
-Version: 2.0.0.20261206
+Version: 2.0.0.20261226
 Summary: Typing stubs for pycocotools
 License-Expression: Apache-2.0
 Project-URL: Homepage, https://github.com/python/typeshed
@@ -32,10 +32,10 @@ for more details. The source for this package can be found in the
 directory.
 
 This package was tested with the following type checkers:
-* [mypy](https://www.mypy-lang.org/) 2.4.1
-* [pyrefly](https://pyrefly.org/) 1.5.0
+* [mypy](https://www.mypy-lang.org/) 2.5.0
+* [pyrefly](https://pyrefly.org/) 1.5.3
 * [pyright](https://microsoft.github.io/pyright/) 1.1.414
-* [ty](https://docs.astral.sh/ty/) 0.0.112
+* [ty](https://docs.astral.sh/ty/) 1.5.0
 
 It was generated from typeshed commit
-[`dfd3ec383b518324f18730cb75e15af49faaf68e`](https://github.com/python/typeshed/commit/dfd3ec383b518324f18730cb75e15af49faaf68e).
+[`410ff36bcfb977d6ed4c40e67727a8271977acf8`](https://github.com/python/typeshed/commit/410ff36bcfb977d6ed4c40e67727a8271977acf8).

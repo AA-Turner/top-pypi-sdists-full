@@ -7,8 +7,10 @@ import enum
 import inspect
 import logging
 import math
+import threading
 import time
 import types
+import weakref
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import suppress
@@ -25,7 +27,22 @@ from dreamscale_transport import (
     RuntimeRequestContext,
 )
 from dreamscale_transport.images import WireImage
+from dreamscale_transport.livelink import LIVE_LINK_PROTOCOL
+from dreamscale_transport.messages import (
+    VIDEO_OBS_CAPABILITY,
+    VIDEO_OBS_FIELD,
+    VIDEO_OBS_WSS_CAPABILITY,
+)
 from dreamscale_transport.send_hints import SendHint, send_hint
+from dreamscale_transport.video_obs import (
+    DEFAULT_GAP_RESET_S,
+    MAX_VIDEO_CAMERAS,
+    MultiCamVideoEncoder,
+    VideoObsProfile,
+    parse_video_obs_profile,
+    probe_video_encoder,
+    video_obs_enabled_by_env,
+)
 from dreamscale_transport.websocket_client import (
     CONTEXT_CAPABILITY,
     HISTORY_FRAMES_CAPABILITY,
@@ -34,6 +51,7 @@ from dreamscale_transport.websocket_client import (
 
 from dreamscale import errors, region_hint, wire
 from dreamscale.config import warn_engine_ignored, warn_provider_deprecated
+from dreamscale.constants import OBS_JPEG_QUALITY
 from dreamscale.model_names import internal_model, public_model
 from dreamscale.policy import latency_report, open_sessions
 from dreamscale.policy.calibration_cache import (
@@ -172,6 +190,12 @@ _T = TypeVar("_T")
 # The data-plane probe (round trip and clock offset) runs after a chunk arrives, at most
 # this often.
 RTT_PROBE_INTERVAL_S = 0.5
+_VIDEO_OBS_MIN_CONSECUTIVE = 3
+_VIDEO_OBS_MAX_INTERVAL_S = 0.50
+_VIDEO_OBS_WSS_MIN_CONSECUTIVE = 2
+_VIDEO_OBS_WSS_MAX_INTERVAL_S = 10.0
+_VIDEO_OBS_WSS_LARGE_BYTES = 12_000
+_VIDEO_OBS_MAX_ORDERED_INFLIGHT = 4
 
 class SendFloorTimeout(TimeoutError):
     """The caller's budget ends before the next send is allowed. Never a lost link."""
@@ -381,6 +405,30 @@ class AsyncRemotePolicy:
             enabled=latency_report.reports_enabled(),
             spawn=self._spawn_background,
         )
+        self._video_obs_lock = threading.Lock()
+        self._video_obs_profile: VideoObsProfile | None = parse_video_obs_profile(
+            getattr(getattr(connection, "transport", None), "server_status", {}).get(
+                VIDEO_OBS_FIELD
+            )
+            if isinstance(
+                getattr(getattr(connection, "transport", None), "server_status", None),
+                Mapping,
+            )
+            else None
+        )
+        self._video_obs_encoder: MultiCamVideoEncoder | None = None
+        self._video_obs_next_stream_id: int = 1
+        self._video_obs_disabled_reason: str | None = None
+        self._video_obs_streak: int = 0
+        self._video_obs_last_eligible_ts: float | None = None
+        self._video_obs_last_payload_bytes: int = 0
+        self._video_obs_probe_ms: float | None = None
+        self._video_obs_codec: str | None = None
+        self._video_obs_encoder_name: str | None = None
+        self._video_obs_pli_count: int = 0
+        self._video_obs_tick_fallback: str | None = None
+        self._video_obs_clock: Callable[[], float] = time.monotonic
+        self._bind_video_obs_callbacks(getattr(connection, "transport", None))
         # Every session is known by id to this process's rollout uploader, if one ever exists,
         # so recordings never upload unpaced beside it; this starts nothing.
         open_sessions.opened(self.session_id, self.uplink_telemetry)
@@ -449,7 +497,7 @@ class AsyncRemotePolicy:
         def ms(a: float, b: float) -> float:
             return round((b - a) * 1000.0, 3)
 
-        self._latency.set_connect({
+        connect_entry: dict[str, Any] = {
             "started_unix_ns": self._latency.wall_ns(round(begun * 1e9)),
             "retry_ms": ms(begun, create),
             "create_ms": ms(create, received),
@@ -458,6 +506,147 @@ class AsyncRemotePolicy:
             "calibration_ms": ms(connected, now),
             "transport": self.transport_mode,
             "reopening": reopening,
+        }
+        if getattr(self, "_video_obs_probe_ms", None) is not None:
+            if getattr(self, "_video_obs_codec", None) is not None:
+                connect_entry["video_codec"] = self._video_obs_codec
+            if getattr(self, "_video_obs_encoder_name", None) is not None:
+                connect_entry["video_encoder"] = self._video_obs_encoder_name
+            probe_ms = latency_report._ms(self._video_obs_probe_ms)
+            if probe_ms is not None:
+                connect_entry["video_probe_ms"] = probe_ms
+        self._latency.set_connect(connect_entry)
+
+    def _bind_video_obs_callbacks(self, transport: Any) -> None:
+        if transport is None:
+            return
+        policy_ref = weakref.ref(self)
+
+        def _on_intra(stream_id: int, cameras: Sequence[str]) -> None:
+            policy = policy_ref()
+            if policy is not None:
+                policy._on_video_request_intra(stream_id, cameras)
+
+        def _on_fallback(reason: str) -> None:
+            policy = policy_ref()
+            if policy is not None:
+                policy._on_video_fallback(reason)
+
+        self._video_obs_intra_cb = _on_intra
+        self._video_obs_fallback_cb = _on_fallback
+        if hasattr(transport, "on_video_request_intra"):
+            transport.on_video_request_intra = _on_intra
+        if hasattr(transport, "on_video_fallback"):
+            transport.on_video_fallback = _on_fallback
+
+    def _unbind_video_obs_callbacks(self, transport: Any) -> None:
+        if transport is None:
+            return
+        intra_cb = getattr(self, "_video_obs_intra_cb", None)
+        fallback_cb = getattr(self, "_video_obs_fallback_cb", None)
+        if intra_cb is not None and getattr(transport, "on_video_request_intra", None) == intra_cb:
+            transport.on_video_request_intra = None
+        if fallback_cb is not None and getattr(transport, "on_video_fallback", None) == fallback_cb:
+            transport.on_video_fallback = None
+
+    def _video_obs_profile_for(self, transport: Any) -> VideoObsProfile | None:
+        if self._video_obs_profile is not None:
+            return self._video_obs_profile
+        status = getattr(transport, "server_status", None)
+        if not isinstance(status, Mapping):
+            return None
+        parsed = parse_video_obs_profile(status.get(VIDEO_OBS_FIELD))
+        if parsed is not None:
+            self._video_obs_profile = parsed
+        return parsed
+
+    def _video_obs_session_eligible(
+        self,
+        transport: Any,
+        *,
+        is_calibration: bool,
+        streamed: bool,
+        codec_frames: bool,
+    ) -> VideoObsProfile | None:
+        transport_mode = getattr(transport, "mode", None)
+        required_cap = (
+            VIDEO_OBS_WSS_CAPABILITY
+            if transport_mode == "wss_tunnel"
+            else VIDEO_OBS_CAPABILITY
+        )
+        if (
+            self._video_obs_disabled_reason is not None
+            or is_calibration
+            or streamed
+            or codec_frames
+            or self.observation_history is not None
+            or getattr(self._connection.session, "live_link_video_obs", False) is not True
+            or not video_obs_enabled_by_env()
+            or transport_mode not in (LIVE_LINK_PROTOCOL, "wss_tunnel")
+            or required_cap not in getattr(transport, "capabilities", ())
+        ):
+            return None
+        return self._video_obs_profile_for(transport)
+
+    def _on_video_request_intra(self, stream_id: int, cameras: Sequence[str]) -> None:
+        to_close: MultiCamVideoEncoder | None = None
+        with self._video_obs_lock:
+            encoder = self._video_obs_encoder
+            if encoder is None:
+                return
+            if stream_id != 0 and stream_id != encoder.stream_id:
+                return
+            self._video_obs_pli_count += 1
+            target_cams = list(cameras) if cameras else None
+            if encoder.record_pli(target_cams, now=self._video_obs_clock()):
+                self._video_obs_disabled_reason = "pli_storm"
+                self._video_obs_tick_fallback = "pli_storm"
+                self._video_obs_next_stream_id = max(
+                    self._video_obs_next_stream_id, encoder.stream_id + 1
+                )
+                self._video_obs_encoder = None
+                to_close = encoder
+        if to_close is not None:
+            with suppress(Exception):
+                to_close.close()
+
+    def _on_video_fallback(self, reason: str) -> None:
+        self._video_obs_tick_fallback = reason
+        with self._video_obs_lock:
+            if self._video_obs_encoder is not None:
+                self._video_obs_encoder.reset_stream()
+
+    def _reset_video_obs_stream(self) -> None:
+        with self._video_obs_lock:
+            if self._video_obs_encoder is not None:
+                self._video_obs_encoder.reset_stream()
+            else:
+                self._video_obs_streak = 0
+                self._video_obs_last_eligible_ts = None
+
+    def _disable_video_obs(self, reason: str) -> None:
+        with self._video_obs_lock:
+            self._video_obs_disabled_reason = reason
+            self._video_obs_tick_fallback = reason
+            encoder, self._video_obs_encoder = self._video_obs_encoder, None
+        if encoder is not None:
+            with suppress(Exception):
+                encoder.close()
+
+    def _close_video_obs_encoder(self) -> None:
+        with self._video_obs_lock:
+            encoder, self._video_obs_encoder = self._video_obs_encoder, None
+        if encoder is not None:
+            with suppress(Exception):
+                encoder.close()
+
+    def _record_video_obs_probe_connect(self) -> None:
+        if self._video_obs_probe_ms is None:
+            return
+        self._latency.update_connect({
+            "video_codec": self._video_obs_codec,
+            "video_encoder": self._video_obs_encoder_name,
+            "video_probe_ms": latency_report._ms(self._video_obs_probe_ms),
         })
 
     @property
@@ -564,6 +753,7 @@ class AsyncRemotePolicy:
             prepare = getattr(self._connection.transport, "prepare_task", None)
             if prepare is None:
                 raise RuntimeError("Task preparation unavailable; upgrade the worker and transport")
+            self._reset_video_obs_stream()
             await self._action_controller.close()
             self._action_controller = AsyncActionController(policy=self)
             if self._pending_chunk is not None:
@@ -1058,6 +1248,18 @@ class AsyncRemotePolicy:
             current = getattr(observation, "current", observation)
             streamed = isinstance(current, RobotObservation) and bool(current.camera_refs)
             stream_padded = 0
+            transport = self._connection.transport
+            video_obs_profile = self._video_obs_session_eligible(
+                transport,
+                is_calibration=is_calibration,
+                streamed=streamed,
+                codec_frames=codec_frames,
+            )
+            now_mono = self._video_obs_clock()
+            self._video_obs_tick_fallback = None
+            captured_video_rgb: dict[str, np.ndarray] | None = None
+            video_obs_active_this_tick = False
+            probed_this_tick = False
             if streamed:
                 self._media_transport()
                 previous = getattr(observation, "executed", getattr(observation, "older", ()))
@@ -1072,101 +1274,447 @@ class AsyncRemotePolicy:
                     instruction=instruction, stream_cameras=descriptors,
                 )
             else:
-                wire_observation = await self._encode(observation, encode)
-            exported = exported_base(self.model)
-            if self.deployment is not None:
-                check_observation(
-                    wire_observation, self.deployment,
-                    label=exported.label if exported is not None else "π0.5",
-                    plain_state=exported is not None and exported.state == "refuse",
+                if video_obs_profile is None and self._video_obs_encoder is None:
+                    self._video_obs_streak = 0
+                    self._video_obs_last_eligible_ts = None
+                    self._video_obs_last_payload_bytes = 0
+                transport_mode = getattr(transport, "mode", None)
+                wss_large_payload = (
+                    transport_mode == "wss_tunnel"
+                    and self._video_obs_last_payload_bytes > _VIDEO_OBS_WSS_LARGE_BYTES
                 )
-                if exported is not None and exported.state == "convert":
-                    wire_observation = with_vector_state(wire_observation)
-            wire_observation = _with_capture_time(wire_observation, observation)
-            older = getattr(observation, "older", None)
-            if self._runtime_contract.measured_state_steps:
-                samples = getattr(observation, "state_samples", None)
-                if samples:
+                min_consecutive = (
+                    _VIDEO_OBS_WSS_MIN_CONSECUTIVE
+                    if wss_large_payload
+                    else _VIDEO_OBS_MIN_CONSECUTIVE
+                )
+                max_interval_s = (
+                    _VIDEO_OBS_WSS_MAX_INTERVAL_S
+                    if wss_large_payload
+                    else _VIDEO_OBS_MAX_INTERVAL_S
+                )
+                should_try_video = video_obs_profile is not None and (
+                    self._video_obs_encoder is not None
+                    or (
+                        self._video_obs_streak >= min_consecutive - 1
+                        and self._video_obs_last_eligible_ts is not None
+                        and (now_mono - self._video_obs_last_eligible_ts) <= max_interval_s
+                    )
+                )
+                if should_try_video:
+                    assert video_obs_profile is not None
+
+                    def encode_video(
+                        snapshot: Any,
+                    ) -> tuple[Observation, dict[str, np.ndarray] | None, bool, bool]:
+                        with (
+                            wire.wire_image(self.wire_image, per_camera=self.wire_images),
+                            wire.captured_frames() as captured,
+                        ):
+                            base_obs = snapshot.to_wire(
+                                session_id=self.session_id,
+                                observation_id=observation_id,
+                                instruction=instruction,
+                            )
+                        if (
+                            base_obs.raw_camera_frames is not None
+                            or not _captured_video_obs_eligible(base_obs, captured)
+                        ):
+                            if captured:
+                                return (
+                                    _encode_captured_jpeg(
+                                        base_obs, captured, self.wire_image, self.wire_images
+                                    ),
+                                    None,
+                                    False,
+                                    False,
+                                )
+                            return base_obs, None, False, False
+                        if (
+                            transport_mode == LIVE_LINK_PROTOCOL
+                            and _ordered_obs_inflight(transport) >= _VIDEO_OBS_MAX_ORDERED_INFLIGHT
+                        ):
+                            self._video_obs_tick_fallback = "ordered_inflight_full"
+                            return (
+                                _encode_captured_jpeg(
+                                    base_obs, captured, self.wire_image, self.wire_images
+                                ),
+                                None,
+                                False,
+                                False,
+                            )
+                        cam_ids = tuple(c.camera_id for c in base_obs.frame.cameras)
+                        width = base_obs.frame.cameras[0].width
+                        height = base_obs.frame.cameras[0].height
+                        target_fps = float(max(2.0, min(60.0, self.action_hz or 10.0)))
+                        did_probe = False
+                        stale_encoder: MultiCamVideoEncoder | None = None
+                        with self._video_obs_lock:
+                            existing = self._video_obs_encoder
+                            if existing is not None and (
+                                existing.camera_ids != cam_ids
+                                or existing.width != width
+                                or existing.height != height
+                            ):
+                                self._video_obs_next_stream_id = max(
+                                    self._video_obs_next_stream_id,
+                                    existing.stream_id + 1,
+                                )
+                                stale_encoder = existing
+                                self._video_obs_encoder = None
+                                existing = None
+                            initial_stream_id = self._video_obs_next_stream_id
+                        if stale_encoder is not None:
+                            with suppress(Exception):
+                                stale_encoder.close()
+                        if existing is None:
+                            t_probe = time.perf_counter()
+                            probe = probe_video_encoder(
+                                video_obs_profile,
+                                width=width,
+                                height=height,
+                                n_cams=len(cam_ids),
+                                target_fps=target_fps,
+                            )
+                            probe_ms = (time.perf_counter() - t_probe) * 1000.0
+                            if probe is None:
+                                self._disable_video_obs("probe_failed")
+                                return (
+                                    _encode_captured_jpeg(
+                                        base_obs, captured, self.wire_image, self.wire_images
+                                    ),
+                                    None,
+                                    False,
+                                    False,
+                                )
+                            try:
+                                new_encoder = MultiCamVideoEncoder(
+                                    camera_ids=cam_ids,
+                                    width=width,
+                                    height=height,
+                                    target_fps=target_fps,
+                                    profile=video_obs_profile,
+                                    candidate=probe.candidate,
+                                    gap_reset_s=(
+                                        _VIDEO_OBS_WSS_MAX_INTERVAL_S
+                                        if transport_mode == "wss_tunnel"
+                                        else DEFAULT_GAP_RESET_S
+                                    ),
+                                    initial_stream_id=initial_stream_id,
+                                    clock=self._video_obs_clock,
+                                )
+                            except Exception:
+                                self._disable_video_obs("encoder_init_failed")
+                                return (
+                                    _encode_captured_jpeg(
+                                        base_obs, captured, self.wire_image, self.wire_images
+                                    ),
+                                    None,
+                                    False,
+                                    False,
+                                )
+                            discard_new = False
+                            with self._video_obs_lock:
+                                if (
+                                    self._closed
+                                    or self._video_obs_disabled_reason is not None
+                                ):
+                                    discard_new = True
+                                else:
+                                    self._video_obs_encoder = new_encoder
+                                    self._video_obs_probe_ms = probe_ms
+                                    self._video_obs_codec = probe.codec
+                                    self._video_obs_encoder_name = probe.encoder
+                                    did_probe = True
+                            if discard_new:
+                                with suppress(Exception):
+                                    new_encoder.close()
+                                return (
+                                    _encode_captured_jpeg(
+                                        base_obs, captured, self.wire_image, self.wire_images
+                                    ),
+                                    None,
+                                    False,
+                                    False,
+                                )
+                        tripped_encoder: MultiCamVideoEncoder | None = None
+                        with self._video_obs_lock:
+                            encoder = self._video_obs_encoder
+                            if (
+                                encoder is None
+                                or self._video_obs_disabled_reason is not None
+                            ):
+                                return (
+                                    _encode_captured_jpeg(
+                                        base_obs, captured, self.wire_image, self.wire_images
+                                    ),
+                                    None,
+                                    False,
+                                    did_probe,
+                                )
+                            enc_start_ns = time.monotonic_ns()
+                            contiguous = {
+                                cid: np.ascontiguousarray(captured[cid]) for cid in cam_ids
+                            }
+                            try:
+                                encoded = encoder.encode(
+                                    contiguous,
+                                    now=now_mono,
+                                    gap_reset_s=(
+                                        _VIDEO_OBS_WSS_MAX_INTERVAL_S
+                                        if transport_mode == "wss_tunnel"
+                                        else DEFAULT_GAP_RESET_S
+                                    ),
+                                )
+                            except Exception:
+                                self._video_obs_disabled_reason = "encode_error"
+                                self._video_obs_tick_fallback = "encode_error"
+                                self._video_obs_encoder = None
+                                tripped_encoder = encoder
+                                encoded = None
+                            else:
+                                enc_end_ns = time.monotonic_ns()
+                                if (
+                                    encoded.fallback_triggered
+                                    or encoder.should_fallback_to_jpeg
+                                    or getattr(encoder, "overrun_tripped", False)
+                                ):
+                                    reason = encoder.fallback_reason or "encode_overrun"
+                                    self._video_obs_disabled_reason = reason
+                                    self._video_obs_tick_fallback = reason
+                                    self._video_obs_encoder = None
+                                    tripped_encoder = encoder
+                                    encoded = None
+                        if tripped_encoder is not None:
+                            with suppress(Exception):
+                                tripped_encoder.close()
+                        if encoded is None:
+                            return (
+                                _encode_captured_jpeg(
+                                    base_obs, captured, self.wire_image, self.wire_images
+                                ),
+                                None,
+                                False,
+                                did_probe,
+                            )
+                        cameras = [
+                            cam.model_copy(
+                                update={
+                                    "encoding": encoded.meta.codec,
+                                    "payload_bytes": len(encoded.payloads[cam.camera_id]),
+                                }
+                            )
+                            for cam in base_obs.frame.cameras
+                        ]
+                        video_obs = dataclasses.replace(
+                            base_obs,
+                            frame=base_obs.frame.model_copy(
+                                update={
+                                    "cameras": cameras,
+                                    "encode_start_time_ns": enc_start_ns,
+                                    "encode_end_time_ns": enc_end_ns,
+                                }
+                            ),
+                            camera_payloads=encoded.payloads,
+                            video_obs_meta=encoded.meta,
+                        )
+                        return video_obs, captured, True, did_probe
+
+                    encode_task = asyncio.ensure_future(self._encode(observation, encode_video))
+                    try:
+                        (
+                            wire_observation,
+                            captured_video_rgb,
+                            video_obs_active_this_tick,
+                            probed_this_tick,
+                        ) = await asyncio.shield(encode_task)
+                    except asyncio.CancelledError:
+                        # An interrupted off-loop encode may already be advancing the
+                        # encoder DPB on the single-worker encoder thread. Wait for it
+                        # to settle, then reset the stream so the next tick starts on a
+                        # fresh keyframe instead of a P-frame referencing an unsent AU.
+                        while not encode_task.done():
+                            try:
+                                await asyncio.shield(encode_task)
+                            except asyncio.CancelledError:
+                                pass
+                            except Exception:  # noqa: BLE001
+                                break
+                        self._reset_video_obs_stream()
+                        raise
+                    if probed_this_tick:
+                        self._record_video_obs_probe_connect()
+                    if video_obs_active_this_tick:
+                        self._video_obs_streak = _VIDEO_OBS_MIN_CONSECUTIVE
+                        self._video_obs_last_eligible_ts = now_mono
+                    elif self._video_obs_encoder is None:
+                        self._video_obs_streak = 0
+                        self._video_obs_last_eligible_ts = None
+                else:
+                    wire_observation = await self._encode(observation, encode)
+                    if (
+                        video_obs_profile is not None
+                        and wire_observation.raw_camera_frames is None
+                        and _cameras_video_obs_eligible(wire_observation)
+                    ):
+                        payload_bytes = sum(
+                            len(p) for p in wire_observation.camera_payloads.values()
+                        )
+                        self._video_obs_last_payload_bytes = payload_bytes
+                        streak_window_s = (
+                            _VIDEO_OBS_WSS_MAX_INTERVAL_S
+                            if (
+                                transport_mode == "wss_tunnel"
+                                and payload_bytes > _VIDEO_OBS_WSS_LARGE_BYTES
+                            )
+                            else _VIDEO_OBS_MAX_INTERVAL_S
+                        )
+                        if (
+                            self._video_obs_last_eligible_ts is not None
+                            and (now_mono - self._video_obs_last_eligible_ts) <= streak_window_s
+                        ):
+                            self._video_obs_streak += 1
+                        else:
+                            self._video_obs_streak = 1
+                        self._video_obs_last_eligible_ts = now_mono
+                    elif self._video_obs_encoder is None:
+                        self._video_obs_streak = 0
+                        self._video_obs_last_eligible_ts = None
+                        self._video_obs_last_payload_bytes = 0
+            fallback_builder: Callable[[], Observation] | None = None
+            try:
+                exported = exported_base(self.model)
+                if self.deployment is not None:
+                    check_observation(
+                        wire_observation, self.deployment,
+                        label=exported.label if exported is not None else "π0.5",
+                        plain_state=exported is not None and exported.state == "refuse",
+                    )
+                    if exported is not None and exported.state == "convert":
+                        wire_observation = with_vector_state(wire_observation)
+                wire_observation = _with_capture_time(wire_observation, observation)
+                older = getattr(observation, "older", None)
+                if self._runtime_contract.measured_state_steps:
+                    samples = getattr(observation, "state_samples", None)
+                    if samples:
+                        wire_observation = dataclasses.replace(
+                            wire_observation,
+                            frame=wire_observation.frame.model_copy(update={"state_history": [
+                                [float(value) for value in _state_vector(previous)]
+                                for previous in samples
+                            ]}),
+                        )
+                if episode_context is not None:
+                    # The state one executed step before the request; with measured states
+                    # (Praxis-1), that of every step executed since the last request.
+                    if self._runtime_contract.measured_state_steps:
+                        # The joints and grippers of each executed step, as the robot held them.
+                        states = [
+                            _hold_vector(seen) for seen in getattr(observation, "executed", ())
+                        ]
+                    else:
+                        states = [_state_vector(observation.previous)]
+                    if states:
+                        wire_observation = dataclasses.replace(
+                            wire_observation,
+                            frame=wire_observation.frame.model_copy(update={"state_history": [
+                                [float(value) for value in state] for state in states
+                            ]}),
+                        )
+                if self._runtime_contract.state_history and older:
+                    # The states of the older frames, which the window carries as observations.
                     wire_observation = dataclasses.replace(
                         wire_observation,
                         frame=wire_observation.frame.model_copy(update={"state_history": [
                             [float(value) for value in _state_vector(previous)]
-                            for previous in samples
+                            for previous in older
                         ]}),
                     )
-            if episode_context is not None:
-                # The state one executed step before the request; with measured states
-                # (Praxis-1), that of every step executed since the last request.
-                if self._runtime_contract.measured_state_steps:
-                    # The joints and grippers of each executed step, as the robot held them.
-                    states = [_hold_vector(seen) for seen in getattr(observation, "executed", ())]
-                else:
-                    states = [_state_vector(observation.previous)]
-                if states:
+                pad_commands = exported is not None and exported.pad_episode_start_commands
+                if (not action_history and pad_commands
+                        and getattr(observation, "state_samples", None)):
+                    # Episode-start commands have not executed yet: upstream initializes its
+                    # command window at the measured state, independently of past state ticks.
+                    action_history = (
+                        [list(_state_vector(observation))] * self._runtime_contract.action_history
+                    )
+                if action_history and self._runtime_contract.action_history:
+                    history = [list(map(float, action)) for action in action_history]
+                    if pad_commands:
+                        count = self._runtime_contract.action_history
+                        history = [history[0]] * max(0, count - len(history)) + history
                     wire_observation = dataclasses.replace(
                         wire_observation,
-                        frame=wire_observation.frame.model_copy(update={"state_history": [
-                            [float(value) for value in state] for state in states
-                        ]}),
+                        frame=wire_observation.frame.model_copy(
+                            update={
+                                "action_history": history[
+                                    -self._runtime_contract.action_history:
+                                ]
+                            }
+                        ),
                     )
-            if self._runtime_contract.state_history and older:
-                # The states of the older frames, which the window carries as observations.
-                wire_observation = dataclasses.replace(
+                express = getattr(self.deployment, "express_committed", None)
+                if (
+                    express is not None
+                    and rtc_context is not None
+                    and rtc_context.reference_actions
+                ):
+                    # Hy-VLA: committed pose rows read against this request's own state.
+                    rtc_context = rtc_context.model_copy(update={"reference_actions": express(
+                        rtc_context.reference_actions,
+                        list(getattr(wire_observation.frame.robot_state, "state", None) or ()),
+                    )})
+                wire_observation = _with_runtime_context(
                     wire_observation,
-                    frame=wire_observation.frame.model_copy(update={"state_history": [
-                        [float(value) for value in _state_vector(previous)]
-                        for previous in older
-                    ]}),
-                )
-            pad_commands = exported is not None and exported.pad_episode_start_commands
-            if (not action_history and pad_commands
-                    and getattr(observation, "state_samples", None)):
-                # Episode-start commands have not executed yet: upstream initializes its
-                # command window at the measured state, independently of past state ticks.
-                action_history = (
-                    [list(_state_vector(observation))] * self._runtime_contract.action_history
-                )
-            if action_history and self._runtime_contract.action_history:
-                history = [list(map(float, action)) for action in action_history]
-                if pad_commands:
-                    count = self._runtime_contract.action_history
-                    history = [history[0]] * max(0, count - len(history)) + history
-                wire_observation = dataclasses.replace(
-                    wire_observation,
-                    frame=wire_observation.frame.model_copy(
-                        update={"action_history": history[-self._runtime_contract.action_history:]}
+                    resolved_config=self.resolved_optimization_config,
+                    runtime_contract=self._runtime_contract,
+                    actions_remaining=actions_remaining,
+                    next_action_step=next_action_step,
+                    threshold_steps=threshold_steps,
+                    calibration_context=calibration_context
+                    or _runtime_calibration_context(
+                        mode=self.resolved_optimization_config.calibration,
+                        profile=self._calibration_profile,
                     ),
+                    rtc_context=rtc_context,
                 )
-            express = getattr(self.deployment, "express_committed", None)
-            if express is not None and rtc_context is not None and rtc_context.reference_actions:
-                # Hy-VLA: committed pose rows read against this request's own state.
-                rtc_context = rtc_context.model_copy(update={"reference_actions": express(
-                    rtc_context.reference_actions,
-                    list(getattr(wire_observation.frame.robot_state, "state", None) or ()),
-                )})
-            wire_observation = _with_runtime_context(
-                wire_observation,
-                resolved_config=self.resolved_optimization_config,
-                runtime_contract=self._runtime_contract,
-                actions_remaining=actions_remaining,
-                next_action_step=next_action_step,
-                threshold_steps=threshold_steps,
-                calibration_context=calibration_context
-                or _runtime_calibration_context(
-                    mode=self.resolved_optimization_config.calibration,
-                    profile=self._calibration_profile,
-                ),
-                rtc_context=rtc_context,
-            )
-            if episode_context is not None:
-                frame = wire_observation.frame
-                wire_observation = dataclasses.replace(wire_observation, frame=frame.model_copy(
-                    update={"runtime_context": frame.runtime_context.model_copy(
-                        update={"episode": episode_context})}))
+                if episode_context is not None:
+                    frame = wire_observation.frame
+                    wire_observation = dataclasses.replace(
+                        wire_observation,
+                        frame=frame.model_copy(
+                            update={"runtime_context": frame.runtime_context.model_copy(
+                                update={"episode": episode_context})}
+                        ),
+                    )
+                if (
+                    wire_observation.video_obs_meta is not None
+                    and captured_video_rgb is not None
+                ):
+                    final_obs = wire_observation
+                    captured_copy = captured_video_rgb
+                    wire_img = self.wire_image
+                    wire_imgs = self.wire_images
+
+                    def _fallback_jpeg() -> Observation:
+                        return _encode_captured_jpeg(
+                            final_obs, captured_copy, wire_img, wire_imgs
+                        )
+
+                    fallback_builder = _fallback_jpeg
+            except BaseException:
+                if wire_observation.video_obs_meta is not None:
+                    self._reset_video_obs_stream()
+                raise
             transport = self._connection.transport
             start_ns = time.monotonic_ns()
             send_start_ns = time.monotonic_ns()
-            await self._connection.transport.send_observation(wire_observation)
+            if fallback_builder is not None:
+                await self._connection.transport.send_observation(
+                    wire_observation, fallback_observation=fallback_builder
+                )
+            else:
+                await self._connection.transport.send_observation(wire_observation)
             send_end_ns = time.monotonic_ns()
             if self._send_floor_s:
                 self._last_send_at = time.monotonic()
@@ -1197,7 +1745,13 @@ class AsyncRemotePolicy:
                 else:
                     transport = self._connection.transport
                     send_start_ns = time.monotonic_ns()
-                    await self._connection.transport.send_observation(wire_observation)
+                    resend_obs = (
+                        fallback_builder()
+                        if wire_observation.video_obs_meta is not None
+                        and fallback_builder is not None
+                        else wire_observation
+                    )
+                    await self._connection.transport.send_observation(resend_obs)
                     send_end_ns = time.monotonic_ns()
                     remaining_s = deadline - time.monotonic()
                     if remaining_s <= 0.0:
@@ -1231,6 +1785,10 @@ class AsyncRemotePolicy:
             if stream_padded:
                 result = replace(result, history_padded=stream_padded)
             if self._latency.enabled:
+                video_fallback_reason = (
+                    self._video_obs_tick_fallback or self._video_obs_disabled_reason
+                )
+                report_video = video_obs_active_this_tick or video_fallback_reason is not None
                 with suppress(Exception):  # a latency record never breaks a request
                     self._latency.add(latency_report.record(
                         result,
@@ -1238,6 +1796,10 @@ class AsyncRemotePolicy:
                         client_pre_ms=(start_ns - pre_start_ns) / 1e6,
                         client_post_ms=(time.monotonic_ns() - end_ns) / 1e6,
                         calibration=is_calibration,
+                        video_codec=self._video_obs_codec if report_video else None,
+                        video_encoder=self._video_obs_encoder_name if report_video else None,
+                        video_fallback=video_fallback_reason if report_video else None,
+                        video_pli_count=self._video_obs_pli_count if report_video else None,
                     ))
             return result
 
@@ -1379,6 +1941,8 @@ class AsyncRemotePolicy:
             self._pending_chunk = None
 
         previous = self._connection.transport
+        self._unbind_video_obs_callbacks(previous)
+        self._close_video_obs_encoder()
         with suppress(Exception):
             await previous.close()
         relay = await connect_relay(self._connection.session)
@@ -1521,6 +2085,8 @@ class AsyncRemotePolicy:
         if self._encoder is not None:
             # A frame still being encoded finishes on its own; nothing new is queued.
             self._encoder.shutdown(wait=False, cancel_futures=True)
+        self._unbind_video_obs_callbacks(getattr(self._connection, "transport", None))
+        self._close_video_obs_encoder()
         await attempt(self._connection.close())
         if self.rollout_recorder is not None:
             # Returns at once: the last window packages and uploads in the background (the
@@ -2185,6 +2751,83 @@ def _with_runtime_context(
         camera_refs=observation.camera_refs,
         observation_seq=observation.observation_seq,
         raw_camera_frames=observation.raw_camera_frames,
+        video_obs_meta=observation.video_obs_meta,
+    )
+
+
+def _ordered_obs_inflight(transport: Any) -> int:
+    link = getattr(transport, "_quic", None)
+    fn = getattr(link, "ordered_obs_inflight", None)
+    if not callable(fn):
+        fn = getattr(transport, "ordered_obs_inflight", None)
+    if callable(fn):
+        with suppress(Exception):
+            return int(fn())
+    return 0
+
+
+def _cameras_video_obs_eligible(obs: Observation) -> bool:
+    cameras = obs.frame.cameras
+    if not 1 <= len(cameras) <= MAX_VIDEO_CAMERAS:
+        return False
+    dims: set[tuple[int, int]] = set()
+    for cam in cameras:
+        if (
+            cam.encoding != "jpeg"
+            or cam.frames != 1
+            or cam.history_ns is not None
+            or cam.width <= 0
+            or cam.height <= 0
+            or cam.width % 2 != 0
+            or cam.height % 2 != 0
+        ):
+            return False
+        dims.add((cam.width, cam.height))
+    return len(dims) == 1
+
+
+def _captured_video_obs_eligible(
+    obs: Observation, captured: Mapping[str, np.ndarray]
+) -> bool:
+    if not _cameras_video_obs_eligible(obs):
+        return False
+    cameras = obs.frame.cameras
+    if len(captured) != len(cameras):
+        return False
+    for cam in cameras:
+        frame = captured.get(cam.camera_id)
+        if not isinstance(frame, np.ndarray):
+            return False
+        if frame.dtype != np.uint8 or frame.shape != (cam.height, cam.width, 3):
+            return False
+    return True
+
+
+def _encode_captured_jpeg(
+    base_obs: Observation,
+    captured: Mapping[str, np.ndarray],
+    wire_image: WireImage | None,
+    wire_images: Mapping[str, WireImage] | None,
+) -> Observation:
+    payloads: dict[str, bytes] = {}
+    cameras = []
+    for cam in base_obs.frame.cameras:
+        rgb = captured[cam.camera_id]
+        spec = (
+            wire_images[cam.camera_id]
+            if wire_images is not None and cam.camera_id in wire_images
+            else wire_image
+        )
+        quality = OBS_JPEG_QUALITY if spec is None else spec.quality
+        chroma = "420" if spec is None else spec.chroma
+        jpg = wire.encode_jpeg(rgb, quality=quality, chroma=chroma)
+        payloads[cam.camera_id] = jpg
+        cameras.append(cam.model_copy(update={"encoding": "jpeg", "payload_bytes": len(jpg)}))
+    return dataclasses.replace(
+        base_obs,
+        frame=base_obs.frame.model_copy(update={"cameras": cameras}),
+        camera_payloads=payloads,
+        video_obs_meta=None,
     )
 
 

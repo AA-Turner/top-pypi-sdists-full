@@ -1,5 +1,6 @@
-import uuid
 import json
+import re
+import uuid
 from datetime import datetime
 from typing import Dict, Any, List, Optional, Literal
 
@@ -10,6 +11,26 @@ from guardianhub.models.builtins.vector_models import VectorQueryResult
 from guardianhub.agents.mission_ledger import memory_op  # memory ops as mission steps
 
 logger = get_logger(__name__)
+
+
+# Why a lesson was recalled, best first (get_ace_lessons)
+LESSON_FIT = {1: "same fault", 2: "this mission", 3: "same service", 4: "same kind of mission", 5: "same kind of mission"}
+SAME_LESSON = 0.6            # share of words two lessons have in common to be the same one, written twice
+
+
+def distinct_lessons(rows: List[Dict[str, Any]], limit: int) -> List[Dict[str, Any]]:
+    """The first `limit` lessons that say something of their own: runs of one fault write its lesson again and again in
+    slightly other words. The better fit, which comes first, is kept."""
+    out, seen = [], []
+    for row in rows or []:
+        words = set(re.findall(r"[a-z][a-z0-9_-]{3,}", str(row.get("content") or "").lower()))
+        if any(words and w and len(words & w) / len(words | w) >= SAME_LESSON for w in seen):
+            continue
+        out.append(row)
+        seen.append(words)
+        if len(out) >= limit:
+            break
+    return out
 
 
 class EpisodicManager:
@@ -670,7 +691,7 @@ class EpisodicManager:
                coalesce(b.status, 'candidate') AS status, b.fault_location AS fault_location,
                b.component AS component, b.anchor AS anchor, b.cause AS cause, b.next_step AS next_step,
                coalesce(b.helpful_count, 0) AS helpful, coalesce(b.harmful_count, 0) AS harmful,
-               coalesce(b.corroborations, 0) AS corroborations
+               coalesce(b.corroborations, 0) AS corroborations, b.source_trace AS source_trace
         ORDER BY (coalesce(b.status, 'candidate') = 'active') DESC, (b.fingerprint = $fingerprint) DESC,
                  net DESC, b.last_proven_at DESC
         LIMIT $limit
@@ -684,6 +705,7 @@ class EpisodicManager:
             logger.error(f"❌ [LESSON] read failed for {template_id}: {e}")
             return []
 
+    @memory_op("episodic", "read")
     async def get_lessons_about(self, entities: List[str], exclude_lineage: Optional[str] = None, limit: int = 4,
                                 include_candidates: bool = True) -> List[Dict[str, Any]]:
         """Lessons about these entities ('namespace/workload', lessons.entity_key) learned by OTHER mission lines,
@@ -703,7 +725,7 @@ class EpisodicManager:
                b.component AS component, b.anchor AS anchor, b.entity AS entity, b.lineage_key AS lineage_key,
                b.cause AS cause, b.next_step AS next_step,
                coalesce(b.helpful_count, 0) AS helpful, coalesce(b.harmful_count, 0) AS harmful,
-               coalesce(b.corroborations, 0) AS corroborations
+               coalesce(b.corroborations, 0) AS corroborations, b.source_trace AS source_trace
         ORDER BY (coalesce(b.status, 'candidate') = 'active') DESC, coalesce(b.corroborations, 0) DESC,
                  b.last_proven_at DESC
         LIMIT 200
@@ -787,52 +809,51 @@ class EpisodicManager:
             return []
 
     @memory_op("episodic", "read")
-    async def get_ace_lessons(
-        self,
-        query: Optional[str] = None,
-        keywords: Optional[List[str]] = None,
-        suggested_archetype: Optional[str] = None,
-        limit: int = 10,
-        tenant_id: Optional[str] = None,
-        template_id: Optional[str] = None
-    ) -> List[Dict[str, Any]]:
-        """Retrieve ACE Lessons (Beliefs) filtered by Keywords and Archetype.
+    async def get_ace_lessons(self, tenant_id: str, template_id: Optional[str] = None, lineage_key: Optional[str] = None,
+                              fingerprint: Optional[str] = None, entities: Optional[List[str]] = None,
+                              limit: int = 10) -> List[Dict[str, Any]]:
+        """A tenant's lessons that fit this mission, best fit first; none when none fits. Each says why (`fit`): the same
+        fault (fingerprint), this mission's blueprint and thing (`entities`, 'namespace/workload' or any anchor entity_key
+        can read), the same thing, or its blueprint or lineage. Lessons proven wrong or rejected are left out, and so are
+        those about another thing when this mission's is known: a blueprint can be shared by unrelated faults (a mission
+        about postgres-db was given nine about other services as "this mission", testing3, 26 Dec) and by every client.
+        Repeats are given once (distinct_lessons).
 
-        All tenants' lessons are in one graph and a lesson does not carry its tenant, its blueprint does:
-        with `tenant_id` only lessons of that tenant's blueprints, with `template_id` only that mission's.
+        It used to match any lesson containing any keyword of the mission: with "find cause" and "close issue" among
+        them, a page blocked by Cloudflare was given ten lessons about Langfuse, k3s and Redis, and the same few went to
+        40-73 missions a week (testing3, 26 Dec 2026).
+
+        All tenants' lessons are in one graph and a lesson does not carry its tenant, its blueprint does.
         """
+        from guardianhub.agents.lessons import ACTIVE, CANDIDATE, entity_key
+        about = sorted({key for key in map(entity_key, entities or []) if key})
+        if not tenant_id or not (template_id or lineage_key or fingerprint or about):
+            return []
         cypher_query = """
-        MATCH (b:ContextBullet)
-        WHERE (
-            any(kw IN $keywords WHERE toLower(b.content) CONTAINS toLower(kw))
-            OR b.domain = $archetype
-        )
-        AND ($tenant_id IS NULL AND $template_id IS NULL OR EXISTS {
-            MATCH (own:MissionBlueprint)-[:EVOLVED_STRATEGY]->(b)
-            WHERE ($tenant_id IS NULL OR own.tenant_id = $tenant_id)
-              AND ($template_id IS NULL OR own.template_id = $template_id)
-        })
-        OPTIONAL MATCH (m:MissionBlueprint)-[r:EVOLVED_STRATEGY]->(b)
-        WITH b, count(r) AS proven_count, [kw IN $keywords | toLower(kw)] AS lower_kws
-        WITH b, proven_count,
-             size([kw IN lower_kws WHERE toLower(b.content) CONTAINS kw]) AS match_density
-
-        RETURN {
-            id: b.bullet_id,
-            content: b.content,
-            type: b.type,
-            domain: b.domain,
-            score: (match_density * 1.5) + (proven_count * 0.2) + (CASE WHEN b.domain = $archetype THEN 2.0 ELSE 0 END)
-        } AS lesson
-        ORDER BY lesson.score DESC LIMIT $limit
+        MATCH (own:MissionBlueprint {tenant_id: $tenant_id})-[:EVOLVED_STRATEGY]->(b:ContextBullet)
+        WHERE coalesce(b.status, $candidate) IN [$active, $candidate]
+        WITH b, collect(own.template_id) AS templates
+        WITH b, CASE WHEN $fingerprint IS NOT NULL AND b.fingerprint = $fingerprint THEN 1
+                     WHEN $template_id IS NOT NULL AND $template_id IN templates
+                          AND b.entity IN $entities THEN 2
+                     WHEN b.entity IN $entities THEN 3
+                     WHEN b.entity IS NOT NULL AND size($entities) > 0 THEN NULL
+                     WHEN $template_id IS NOT NULL AND $template_id IN templates THEN 4
+                     WHEN $lineage_key IS NOT NULL AND b.lineage_key = $lineage_key THEN 5 END AS rank
+        WHERE rank IS NOT NULL
+        RETURN b.bullet_id AS id, b.content AS content, b.type AS type, b.domain AS domain,
+               coalesce(b.status, $candidate) AS status, rank
+        ORDER BY rank, (coalesce(b.status, $candidate) = $active) DESC,
+                 coalesce(b.helpful_count, 0) - coalesce(b.harmful_count, 0) DESC,
+                 coalesce(b.corroborations, 0) DESC, b.bullet_id
+        LIMIT $limit
         """
         try:
-            results = await self.graph_client._execute_read_query(
-                cypher_query,
-                {"keywords": keywords or [], "archetype": suggested_archetype, "limit": limit,
-                 "tenant_id": tenant_id, "template_id": template_id}
-            )
-            return [record["lesson"] for record in results if "lesson" in record]
+            rows = await self.graph_client._execute_read_query(cypher_query, {
+                "tenant_id": tenant_id, "template_id": template_id, "lineage_key": lineage_key,
+                "fingerprint": fingerprint, "entities": about, "limit": limit * 4, "active": ACTIVE, "candidate": CANDIDATE})
+            return [{**{k: v for k, v in r.items() if k != "rank"}, "fit": LESSON_FIT[r["rank"]]}
+                    for r in distinct_lessons(rows, limit)]
         except Exception as e:
             logger.error(f"❌ [DHARMA] Lesson fetch failed: {e}")
             return []

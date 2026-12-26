@@ -4,12 +4,34 @@ import ast
 import functools
 import json
 import linecache
+import textwrap
+import types
 import casadi as cas
 import aerosandbox.numpy as np
 from aerosandbox.tools import inspect_tools
 from sortedcontainers import SortedDict
 import copy
 from aerosandbox.numpy.typing import ArrayLike, Scalar, Vectorizable
+
+
+def _get_jacobian_options(g: cas.MX, x: cas.MX) -> dict:
+    """
+    Return the options for CasADi's Jacobian of g by x: use the mode of differentiation that needs fewer directions.
+
+    Reverse mode takes one direction at a time. With several, CasADi up to 3.8.2 gets the Jacobian of `vector + number`
+    wrong: only the first row has the derivatives by the number. Then IPOPT can stop at a wrong point and report success.
+    Forward mode is right, and faster with several directions, up to twice for `AeroBuildup` at many operating points.
+
+    Remove this once we require a CasADi with https://github.com/casadi/casadi/pull/4542, planned for 3.8.3.
+    """
+    # The two modes need about as many directions as the fullest row and the fullest column have entries. As in CasADi,
+    # a direction costs twice as much in reverse mode.
+    entries = cas.DM.ones(cas.jacobian_sparsity(g, x))
+    forward = np.max(cas.sum2(entries).full(), initial=0)
+    reverse = np.max(cas.sum1(entries).full(), initial=0)
+    if forward <= 2 * reverse:
+        return {"helper_options": {"ad_weight": 0}}
+    return {"helper_options": {"ad_weight": 1, "max_num_dir": 1}}
 
 
 class _ViolatedParametricConstraint(RuntimeError):
@@ -29,6 +51,20 @@ class _Report(dict):
 
     def __repr__(self) -> str:
         return self._text
+
+
+def _wrap(text: str) -> str:
+    """Wrap long lines, which a notebook would cut off. Indented lines are items of a list, and stay recognizable."""
+    return "\n".join(
+        textwrap.fill(
+            line,
+            width=88,
+            subsequent_indent=" " * 8 if line.startswith(" ") else "",
+            break_long_words=False,
+            break_on_hyphens=False,
+        )
+        for line in text.split("\n")
+    )
 
 
 def _format_table(rows: list[Sequence[str]], align: str) -> list[str]:
@@ -157,7 +193,7 @@ def _describe_elements(
 
 class Opti(cas.Opti):
     """
-    The base class for mathematical optimization.
+    An optimization problem: its variables, its constraints, and its objective.
 
     For detailed usage, see the docstrings in its key methods:
 
@@ -188,9 +224,6 @@ class Opti(cas.Opti):
     ):
         """
         Initialize a new optimization environment.
-
-        For more usage information, see the docstrings of the key methods listed in the class
-        docstring above.
 
         Parameters
         ----------
@@ -223,8 +256,8 @@ class Opti(cas.Opti):
             (e.g., one between frozen variables only) evaluates False. If False (default), a
             RuntimeError is raised at `Opti.subject_to()`, since the problem is infeasible
             as-written, or at `Opti.solve()`, if it is the values of parameters or frozen
-            variables given there that violate it. If True, such constraints are silently ignored
-            - useful when freezing variables would otherwise make some constraints trivially
+            variables given there that violate it. If True, such constraints are silently ignored,
+            which is useful when freezing variables would otherwise make some constraints trivially
             violated.
         freeze_style : Literal["parameter", "float"]
             Determines how frozen variables are implemented under the hood. Options are:
@@ -293,6 +326,8 @@ class Opti(cas.Opti):
 
         # Should the solver start from the initial values of the dual variables?
         self._warm_start_duals = False
+
+        self._solver_call = None  # The arguments of the last call of `solver()`
 
     ### Primary Methods
 
@@ -460,7 +495,8 @@ class Opti(cas.Opti):
             quantities that become nonsensical if negative (e.g., mass). Log-transforming
             these variables can also help maintain convexity.
         category : str
-            [Optional] What category of variables does this belong to? # TODO expand docs
+            [Optional] What category of variables does this belong to? You can freeze all variables
+            of a category; see `variable_categories_to_freeze` in the constructor of `Opti`.
         lower_bound : Vectorizable | None
             [Optional] If provided, defines a bounds constraint on the new variable that
             keeps the variable above a given value.
@@ -1024,7 +1060,8 @@ class Opti(cas.Opti):
         parameter_mapping : dict[cas.MX, float] | None
             [Optional] Allows you to specify values for parameters. Dictionary where the key
             is the parameter and the value is the value to be set to. (For a vector parameter,
-            this is an array, or a scalar for all elements.)
+            this is an array, or a scalar for all elements.) A parameter keeps its value, also in
+            later solves, until you set it again.
 
             Example:
 
@@ -1041,7 +1078,9 @@ class Opti(cas.Opti):
         max_iter : int
             [Optional] The maximum number of iterations allowed before giving up.
         max_runtime : float
-            [Optional] Gives the maximum allowable runtime before giving up.
+            [Optional] Gives the maximum allowable runtime before giving up, in seconds. The solver
+            looks at the clock after each iteration. (Before AeroSandbox 4.4, only processor time
+            counted.)
         callback : Callable[[int], Any] | None
             [Optional] A function to be called at each iteration of the optimization
             algorithm. Useful for printing progress or displaying intermediate results.
@@ -1052,12 +1091,14 @@ class Opti(cas.Opti):
             (e.g., for plotting), use the `Opti.debug.value(x)` syntax for each variable `x`.
         verbose : bool
             Controls the verbosity of the solver. If True, IPOPT will print its progress to
-            the console.
+            the console, and CasADi warns if a value of the model is invalid (NaN or infinite).
         jit : bool
             Experimental. If True, the optimization problem will be compiled to C++ and then
             JIT-compiled using the CasADi JIT compiler. This can lead to significant
             speedups, but may also lead to unexpected behavior, and may not work on all
-            platforms.
+            platforms. This has no effect if the problem contains NeuralFoil, which runs in fast
+            NumPy code that cannot be compiled to C++. (For the same reason, such a problem fails
+            with a compiler error if you pass `options={"jit": True}` instead.)
         detect_simple_bounds : bool
             Passed through to the CasADi solver interface as the `detect_simple_bounds`
             option.
@@ -1066,6 +1107,9 @@ class Opti(cas.Opti):
         options : dict | None
             [Optional] A dictionary of options to pass to IPOPT. See the IPOPT documentation
             for a list of available options.
+
+            `{"ipopt.mu_strategy": "monotone"}` is worth a try if a solve fails, or if you optimize
+            the shape of an airfoil.
         behavior_on_failure : Literal["raise", "return_last"]
             [Optional] What should we do if the optimization fails? Options are:
 
@@ -1171,22 +1215,29 @@ class Opti(cas.Opti):
         self._check_parametric_constraints()
 
         ### Set solver settings.
+        from aerosandbox.geometry.airfoil import _neuralfoil_block
+
         if options is None:
             options = {}
 
         default_options = {
             "ipopt.sb": "yes",  # Hide the IPOPT banner.
             "ipopt.max_iter": max_iter,
-            "ipopt.max_cpu_time": max_runtime,
+            "ipopt.max_wall_time": max_runtime,
             "ipopt.mu_strategy": "adaptive",
             "ipopt.fast_step_computation": "yes",
+            # Scale each matrix anew. By default, MUMPS keeps the scaling of the first one.
+            "ipopt.mumps_permuting_scaling": 0,
+            "specific_options": {"nlp_jac_g": _get_jacobian_options(self.g, self.x)},
             "detect_simple_bounds": detect_simple_bounds,
             "expand": expand,
+            # Warnings about invalid numbers, such as at a step too far, from which IPOPT recovers.
+            "show_eval_warnings": verbose,
         }
         if self._warm_start_duals:  # Otherwise, IPOPT ignores their initial values.
             default_options["ipopt.warm_start_init_point"] = "yes"
 
-        if jit:
+        if jit and not _neuralfoil_block.is_in_graph(cas.veccat(self.f, self.g)):
             default_options["jit"] = True
             # options["compiler"] = "shell"  # Recommended by CasADi devs, but doesn't work on my machine
             default_options["jit_options"] = {
@@ -1237,6 +1288,7 @@ class Opti(cas.Opti):
             warnings.warn(f"Optimization failed. Returning last solution. {advice}")
             sol = OptiSol(opti=self, cas_optisol=self.debug)
         finally:
+            _neuralfoil_block.newest_runs.results.clear()  # To free their memory
             if callback is not None:
                 self.callback()  # Otherwise, later solves would call it, too.
 
@@ -1244,6 +1296,18 @@ class Opti(cas.Opti):
             self.save_solution()
 
         return sol
+
+    def solver(self, name: str, options: dict | None = None, *args) -> None:
+        """
+        Set the solver, as `casadi.Opti.solver()` does. (`Opti.solve()` calls this for you.)
+
+        If nothing changed since the last call, the solver is kept: a new one would differentiate the whole
+        problem again.
+        """
+        call = (name, dict(options or {}), args)
+        if call != self._solver_call:
+            super().solver(name, options or {}, *args)
+            self._solver_call = call
 
     def solve_sweep(
         self,
@@ -1268,7 +1332,8 @@ class Opti(cas.Opti):
             each value is an array of values to sweep that parameter over. If multiple
             parameters are given, the value arrays are broadcast against each other (using
             NumPy broadcasting rules), and one solve is performed for each element of the
-            broadcasted result.
+            broadcasted result. Afterwards, each parameter keeps the last value of the sweep, also
+            in a later `Opti.solve()`, until you set it again.
         update_initial_guesses_between_solves : bool
             If True, each successful solve is used to warm-start the next one (via
             `Opti.set_initial_from_sol()`). Useful for continuation of a sweep along a
@@ -1480,11 +1545,6 @@ class Opti(cas.Opti):
         from scipy.stats import qmc
 
         solve_kwargs = {"verbose": False, "max_iter": 200, **(solve_kwargs or {})}
-        # Starts from random points often leave the domain of the model for a moment.
-        solve_kwargs["options"] = {
-            "show_eval_warnings": False,
-            **(solve_kwargs.get("options") or {}),
-        }
 
         ### Find the size of each element of `opti.x`: its value for one `scale`, or for one unit of the logarithm.
         problem = self.advanced.baked_copy()
@@ -1762,6 +1822,7 @@ class Opti(cas.Opti):
             elements = np.concatenate((fixed, below, above)).astype(int)
 
             changes = cas.MX.sym("changes", len(starts))
+            relaxed_x = cas.vertcat(self.x, changes)
             changes_of_elements = take(changes, constraint_of_element)
             relaxed_g = cas.vertcat(
                 take(g, fixed),
@@ -1772,7 +1833,7 @@ class Opti(cas.Opti):
                 "explain_infeasibility",
                 "ipopt",
                 {
-                    "x": cas.vertcat(self.x, changes),
+                    "x": relaxed_x,
                     "p": self.p,
                     "f": cas.sum1(changes),
                     "g": relaxed_g,
@@ -1780,6 +1841,9 @@ class Opti(cas.Opti):
                 {
                     "print_time": False,
                     "show_eval_warnings": False,
+                    "specific_options": {
+                        "nlp_jac_g": _get_jacobian_options(relaxed_g, relaxed_x)
+                    },
                     "ipopt.print_level": 0,
                     "ipopt.sb": "yes",
                     "ipopt.max_iter": 1000,
@@ -1861,7 +1925,7 @@ class Opti(cas.Opti):
         max_rows = 20
         if feasible:
             lines = [
-                "All constraints can hold together: this found a point where they do. So, if the solve failed, this was",
+                "All constraints can hold together: this found a point where they do. So, if the solve failed, this was "
                 "for another reason. Try other initial guesses, and look for mistakes with `print(opti.check())`.",
             ]
         else:
@@ -1881,14 +1945,13 @@ class Opti(cas.Opti):
 
             lines += [
                 "",
-                "These changes are small relative to the limits at the initial guess. Other changes can work, too.",
-                "If the problem is nonconvex, there can also be a solution far from this guess, without any changes.",
-                "To look for one, try other initial guesses, for example with `opti.solve_multistart()`.",
+                "These changes are small relative to the limits at the initial guess. Other changes can work, too. If "
+                "the problem is nonconvex, there can also be a solution far from this guess, without any changes. To "
+                "look for one, try other initial guesses, for example with `opti.solve_multistart()`.",
             ]
 
-        return _Report(
-            "\n".join(lines), feasible=feasible, conflict=conflict, changes=changes
-        )
+        text = _wrap("\n".join(lines))
+        return _Report(text, feasible=feasible, conflict=conflict, changes=changes)
 
     def check(self) -> _Report:
         """
@@ -1939,7 +2002,7 @@ class Opti(cas.Opti):
         ### Evaluate the model. Below, row 0 is the objective, and the other rows are the constraints.
         x = self.x
         rows = cas.densify(cas.vertcat(self.f, self.g))
-        jacobian = cas.jacobian(rows, x)
+        jacobian = cas.jacobian(rows, x, _get_jacobian_options(rows, x))
         entry_rows, entry_columns = (
             np.array(indices, dtype=int)
             for indices in jacobian.sparsity().get_triplet()
@@ -2103,7 +2166,7 @@ class Opti(cas.Opti):
                 "The model can still be infeasible (see `opti.explain_infeasibility()`), unbounded, or badly scaled.",
             ]
 
-        return _Report("\n".join(lines), problems=problems)
+        return _Report(_wrap("\n".join(lines)), problems=problems)
 
     def find_variable_declaration(
         self,
@@ -2207,7 +2270,7 @@ class Opti(cas.Opti):
                 f"The constraint index exceeds the number of declared constraints ({self._constraint_index_counter})!"
             )
 
-        index_of_first_element = self._constraint_declarations.iloc[
+        index_of_first_element = self._constraint_declarations.keys()[
             self._constraint_declarations.bisect_right(index) - 1
         ]
 
@@ -2437,7 +2500,7 @@ class Opti(cas.Opti):
             implicit derivatives are better for complex, potentially-unstable systems with
             many states.
 
-            # TODO implement explicit
+            (Explicit derivatives are not implemented yet.)
         _stacklevel : int
             Optional and advanced, purely used for debugging. Allows users to correctly track
             where constraints are declared in the event that they are subclassing
@@ -2637,6 +2700,26 @@ class Opti(cas.Opti):
         return duals
 
 
+# `OptiSol.value()` returns these as they are.
+_TYPES_WITHOUT_VARIABLES = (
+    bool,
+    str,
+    int,
+    float,
+    complex,
+    range,
+    type(None),
+    bytes,
+    bytearray,
+    memoryview,
+    type,
+    types.ModuleType,
+    np.generic,
+    cas.Opti,
+    cas.OptiSol,
+)
+
+
 class OptiSol:
     """
     A solution to an optimization problem, as produced by `Opti.solve()`.
@@ -2729,6 +2812,51 @@ class OptiSol:
         """
         return self._sol.value(x)
 
+    def _values_together(self, x: Any) -> dict[int, cas.DM]:
+        """
+        Get the values of all expressions in a data structure, with one pass through the model instead of one for each.
+
+        The keys are the hashes of the expressions. The result is empty if this is not worth it, or not possible.
+        """
+        expressions = {}
+        seen = set()
+        stack = [x]
+        while stack:
+            i = stack.pop()
+            if isinstance(i, _TYPES_WITHOUT_VARIABLES) or id(i) in seen:
+                continue
+            seen.add(id(i))
+            if isinstance(i, cas.MX):
+                expressions[hash(i)] = i
+            elif isinstance(i, dict):
+                stack.extend(i.keys())
+                stack.extend(i.values())
+            elif isinstance(i, (list, tuple, set, frozenset)):
+                stack.extend(i)
+            elif isinstance(i, np.ndarray):
+                if i.dtype == object:
+                    stack.extend(i.flat)
+            else:
+                stack.extend(getattr(i, "__dict__", {}).values())
+
+        is_overridden = type(self)._value_scalar is not OptiSol._value_scalar
+        if len(expressions) < 2 or is_overridden:
+            return {}
+
+        # This does not use `self._sol.value()` for the expressions, since CasADi would keep every new one in memory.
+        outputs = [*expressions.values()]
+        try:
+            symbols = cas.Function("f", [], outputs, {"allow_free": True}).free_mx()
+            values = cas.Function("f", symbols, outputs).call(
+                [cas.DM(self._value_scalar(symbol)) for symbol in symbols]
+            )
+        except (
+            RuntimeError,
+            NotImplementedError,
+        ):  # One by one, the error says which expression it is about.
+            return {}
+        return dict(zip(expressions, values))
+
     def value(
         self,
         x: cas.MX | np.ndarray | float | int | list | tuple | set | dict | Any,
@@ -2777,6 +2905,8 @@ class OptiSol:
         def convert(x):
             # If it's a CasADi type, do the conversion, and call it a day.
             if np.is_casadi_type(x, recursive=False):
+                if isinstance(x, cas.MX):
+                    x = values.get(hash(x), x)
                 return self._value_scalar(x)
 
             t = type(x)
@@ -2803,26 +2933,7 @@ class OptiSol:
                         new_x[index] = convert(item)
                 return new_x
 
-            # Skip certain types: Python's, NumPy's, and CasADi's
-            if issubclass(
-                t,
-                (
-                    bool,
-                    str,
-                    int,
-                    float,
-                    complex,
-                    range,
-                    type(None),
-                    bytes,
-                    bytearray,
-                    memoryview,
-                    type,
-                    np.generic,
-                    cas.Opti,
-                    cas.OptiSol,
-                ),
-            ):
+            if issubclass(t, _TYPES_WITHOUT_VARIABLES):
                 return x
 
             # If it's any other type, try converting its attribute dictionary, if it has one:
@@ -2861,8 +2972,12 @@ class OptiSol:
 
             return x
 
+        values = self._values_together(x)
         result = convert(x)
         convert = None  # It refers to itself, which would keep this solution in memory
+        from aerosandbox.geometry.airfoil import _neuralfoil_block
+
+        _neuralfoil_block.newest_runs.results.clear()  # To free their memory
         return result
 
     def stats(self) -> dict[str, Any]:

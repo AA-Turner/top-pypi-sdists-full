@@ -84,6 +84,7 @@ fn write_and_rename(
             use std::os::unix::fs::OpenOptionsExt;
             options.mode(0o600);
         }
+        super::read::clear_non_regular(tmp);
         options.open(tmp)?
     };
     let mut writer = std::io::BufWriter::new(file);
@@ -115,10 +116,10 @@ pub(crate) fn gc_grid_files(target: &Path, keep: &HashSet<String>) {
     let mut tiers: Vec<PathBuf> = vec![super::save::lastgood_path(target)];
     tiers.extend(super::save::kept_snapshots(target));
     for tier in tiers {
-        let Ok(text) = fs::read_to_string(&tier) else {
+        let Ok(bytes) = super::read::read_state_bytes(&tier) else {
             continue;
         };
-        if !collect_grid_refs(&text, &mut referenced) {
+        if !collect_grid_refs(&bytes, &mut referenced) {
             // An unparseable recovery tier: keeping every grid file this
             // pass is cheaper than guessing what it might restore.
             return;
@@ -154,9 +155,8 @@ pub(crate) fn gc_grid_files(target: &Path, keep: &HashSet<String>) {
 /// references into `into`. Returns false when the tier fails to parse —
 /// the caller then skips the whole GC pass rather than dropping files an
 /// unreadable recovery tier might still restore.
-fn collect_grid_refs(metadata_json: &str, into: &mut HashSet<String>) -> bool {
-    let Ok(value) = super::read::parse_state_json::<serde_json::Value>(metadata_json.as_bytes())
-    else {
+fn collect_grid_refs(metadata_json: &[u8], into: &mut HashSet<String>) -> bool {
+    let Ok(value) = super::read::parse_state_json::<serde_json::Value>(metadata_json) else {
         return false;
     };
     let Some(sessions) = value["sessions"].as_array() else {

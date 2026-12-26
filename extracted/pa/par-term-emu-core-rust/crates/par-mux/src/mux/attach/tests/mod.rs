@@ -17,6 +17,7 @@ mod handshake;
 mod help_and_sidebar;
 mod management_chords;
 mod panels_and_reload;
+mod passthrough_keys;
 mod passthrough_switching;
 mod prefix_and_resync;
 mod replay_fence;
@@ -223,7 +224,7 @@ fn management_session(tag: &str) -> (std::sync::mpsc::Receiver<(String, String)>
         conn,
         socket_path: path,
         pane: "%0".to_string(),
-        emulator: render::PaneEmulator::new(80, 24),
+        emulator: render::PaneEmulator::shadow(80, 24),
         window: "@0".to_string(),
         session_id: Some("$0".to_string()),
         session_name: String::new(),
@@ -244,6 +245,8 @@ fn management_session(tag: &str) -> (std::sync::mpsc::Receiver<(String, String)>
         resize_mode: false,
         flash: None,
         paste: PasteTracker::default(),
+        keys: Default::default(),
+        reporting: Default::default(),
         output_fence: None,
         history_shown: Default::default(),
         dead_reset: false,
@@ -294,7 +297,10 @@ fn scripted_passthrough(
             }
             let reply = match trimmed {
                 "version" => "9.9.9+deadbeef".to_string(),
-                "list-commands" => "list-commands\nfeatures replay-held-state\n".to_string(),
+                "list-commands" => table
+                    .get("list-commands")
+                    .cloned()
+                    .unwrap_or_else(|| "list-commands\nfeatures replay-held-state\n".to_string()),
                 other => table.get(other).cloned().unwrap_or_default(),
             };
             number += 1;
@@ -313,7 +319,7 @@ fn scripted_passthrough(
         conn,
         socket_path: path,
         pane: "%0".to_string(),
-        emulator: render::PaneEmulator::new(80, 24),
+        emulator: render::PaneEmulator::shadow(80, 24),
         window: "@0".to_string(),
         session_id: Some("$0".to_string()),
         session_name: String::new(),
@@ -334,6 +340,8 @@ fn scripted_passthrough(
         resize_mode: false,
         flash: None,
         paste: PasteTracker::default(),
+        keys: Default::default(),
+        reporting: Default::default(),
         output_fence: None,
         history_shown: Default::default(),
         dead_reset: false,
@@ -349,7 +357,7 @@ fn passthrough_session(conn: conn::AttachConn, window: &str, pane: &str) -> Sess
         conn,
         socket_path: PathBuf::from("/nonexistent"),
         pane: pane.to_string(),
-        emulator: render::PaneEmulator::new(80, 24),
+        emulator: render::PaneEmulator::shadow(80, 24),
         window: window.to_string(),
         session_id: None,
         session_name: String::new(),
@@ -370,6 +378,8 @@ fn passthrough_session(conn: conn::AttachConn, window: &str, pane: &str) -> Sess
         resize_mode: false,
         flash: None,
         paste: PasteTracker::default(),
+        keys: Default::default(),
+        reporting: Default::default(),
         output_fence: None,
         history_shown: Default::default(),
         dead_reset: false,

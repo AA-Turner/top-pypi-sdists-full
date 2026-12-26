@@ -23,7 +23,7 @@ def describe_home_elsewhere(session_id: str) -> str:
 
 #: How an outbox run (online, not a `probe sync` folder: its own home can't be changed) is filed when its chat's project
 #: is set elsewhere: the chat's project set again under the run's login, which the drain then fixes into its create.
-NAME_IT_ONLINE = "`probe session home set <project>`, logged in to this run's Probe server and team"
+NAME_IT_ONLINE = "`probe session project set <project>`, logged in to this run's Probe server and team"
 
 
 def describe_home_elsewhere_fix(session_id: str, name_it: str) -> str:
@@ -112,7 +112,7 @@ def get_session_home_mark(record: "dict | None") -> "str | None":
 
 def fix_session_home(op: dict, record: dict, op_path: Path) -> None:
     """Fix the chat's project ``record`` into a waiting run's create (`op`, its file `op_path`), written and fsynced
-    before any send (D19): the drain at its first send, or `probe session home set` for an offline run's, which
+    before any send (D19): the drain at its first send, or `probe session project set` for an offline run's, which
     `probe sync` then sends there."""
     from ...client import HOME_SOURCE_KEY, HOME_WAIT_KEY, HomeSource
     from ....foundation.durable.durable import write_text_atomic

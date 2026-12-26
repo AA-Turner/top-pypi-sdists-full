@@ -13,8 +13,11 @@ import pytest
 from shipmill import history
 from shipmill.agents import AgentsConfig, Mode
 from shipmill.autonomy import Hold
-from shipmill.claude_pause import LOGIN, Pause, load_pause, save_pause
 from shipmill.domain.gate.claim import Claim, ClaimNumber
+from shipmill.domain.gate.credential_pause import LOGIN
+from shipmill.domain.gate.credential_pause import CredentialPause as Pause
+from shipmill.domain.gate.gate_records import End
+from shipmill.domain.gate.host_pause import DISK_FLOOR, HostPause, Rate
 from shipmill.gate import (
     RECORD,
     Action,
@@ -22,15 +25,14 @@ from shipmill.gate import (
     Decision,
     Launch,
     Launches,
-    gate,
     load_launches,
     save_launches,
     state_dir,
 )
 from shipmill.github_budget import HOST
-from shipmill.gitrepo import Git
-from shipmill.host_pause import DISK_FLOOR, HostPause, HostSeams, Rate, load_host_pause, save_host_pause
-from shipmill.walk import End
+from shipmill.host.git import Git
+from shipmill.store.credential_pauses import load_pause, save_pause
+from shipmill.store.host_pause import HostSeams, load_host_pause, save_host_pause
 
 from .claims_hub import FakeHub, take
 from .test_gate import NO_PRUNE, FakeClaude, bg
@@ -53,6 +55,7 @@ from .test_gate_outside_ends import DISK_FULL, GH_LIMIT
 from .test_gate_walk import NOW, REPO
 from .test_history import launch_line
 from .test_sandbox_launch import checkout
+from .tick_cases import gate
 
 # the fixture, imported for the tests below: a clone with a commit, since a launch above
 # max_sessions 1 adds a worktree at it (S-116-10)

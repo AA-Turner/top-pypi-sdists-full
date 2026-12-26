@@ -1497,19 +1497,34 @@ fn an_unknown_atom_is_cut_to_the_bound_its_place_asks() {
 }
 
 // THEORY: a-predicate-is-a-variable
-/// An assignment gives an unknown atom one set wherever it stands: every value or none,
-/// with no complement above it turning the one into the other.
+/// An assignment gives an atom one set wherever it stands, every value or none with no
+/// complement above it turning the one into the other, and each atom its own. One it gives
+/// no set stays as it is, one it gives a set apart from those is met with it, and one it
+/// gives two is each on its side of a complement.
 #[test]
 fn an_assignment_gives_an_unknown_atom_one_set_wherever_it_stands() {
-    let known = |atom: Atom<'_>| !matches!(atom, Atom::Constraint(Constraint::Predicate(at)) if at.get() == 0);
-    let ruled = |at: usize| {
-        let rule = Constraint::Predicate(PredIx::new(at));
-        Schema::refine(Schema::Str, vec![Constraint::MinLen(1), rule])
-    };
-    let long = Schema::refine(Schema::Str, vec![Constraint::MinLen(1)]);
+    let rule = |at: usize| Constraint::Predicate(PredIx::new(at));
+    let long = || Schema::refine(Schema::Str, vec![Constraint::MinLen(1)]);
+    let ruled = |at: usize| Schema::refine(Schema::Str, vec![Constraint::MinLen(1), rule(at)]);
     let list_of = |item: Schema| Schema::list(SeqShape::homogeneous(item));
-    for (takes_all, read) in [(true, long), (false, Schema::Nothing)] {
-        let assigned = |schema: &Schema| schema.assigned(takes_all, &known);
+    let beside = |schema: Schema| Schema::Union(vec![schema, Schema::Int].into());
+    let of = |schema: &Schema, sets: [Option<bool>; 2]| {
+        schema.assigned(&|atom, _| match atom {
+            Atom::Constraint(Constraint::Predicate(at)) => {
+                let takes_all = sets.get(at.get()).copied().flatten();
+                takes_all.map(|all| {
+                    if all {
+                        Schema::ANYTHING
+                    } else {
+                        Schema::Nothing
+                    }
+                })
+            }
+            _ => None,
+        })
+    };
+    for (takes_all, read) in [(true, long()), (false, Schema::Nothing)] {
+        let assigned = |schema: &Schema| of(schema, [Some(takes_all), None]);
         assert_eq!(assigned(&ruled(0)), Some(read.clone()));
         let outside = read.clone().complement();
         assert_eq!(assigned(&ruled(0).complement()), Some(outside.clone()));
@@ -1517,7 +1532,6 @@ fn an_assignment_gives_an_unknown_atom_one_set_wherever_it_stands() {
             assigned(&list_of(list_of(ruled(0)).complement()).complement()),
             Some(list_of(list_of(read.clone()).complement()).complement())
         );
-        let beside = |schema: Schema| Schema::Union(vec![schema, Schema::Int].into());
         assert_eq!(
             assigned(&beside(ruled(0).complement())),
             Some(Schema::union([outside, Schema::Int]))
@@ -1525,7 +1539,45 @@ fn an_assignment_gives_an_unknown_atom_one_set_wherever_it_stands() {
         for no_atom_is_unknown in [ruled(1), ruled(1).complement(), list_of(Schema::Int)] {
             assert_eq!(assigned(&no_atom_is_unknown), None);
         }
+        let either = Schema::union([ruled(0), list_of(ruled(1))]);
+        let apart = [Some(takes_all), Some(!takes_all)];
+        let other = if takes_all { Schema::Nothing } else { long() };
+        assert_eq!(
+            of(&either, apart),
+            Some(Schema::union([read.clone(), list_of(other)]))
+        );
+        let both = Schema::refine(Schema::Str, vec![rule(0), rule(1), Constraint::MinLen(1)]);
+        assert_eq!(of(&both, apart), Some(Schema::Nothing));
+        let one_left = if takes_all { ruled(1) } else { Schema::Nothing };
+        assert_eq!(assigned(&both), Some(one_left));
     }
+
+    let constant = Schema::Literal(ConstIx::new(0));
+    let apart = |schema: &Schema| {
+        schema.assigned(&|atom, inside| match atom {
+            Atom::Constraint(Constraint::Predicate(at)) if at.get() == 0 => Some(if inside {
+                Schema::Str
+            } else {
+                constant.clone()
+            }),
+            _ => None,
+        })
+    };
+    let both = Schema::refine(list_of(ruled(0)), vec![rule(0), rule(1)]);
+    let met = |set: &Schema, base: Schema| Schema::meet([set.clone(), base]);
+    let read = |set: &Schema| {
+        let lists = list_of(met(set, long()));
+        met(set, Schema::refine(lists, vec![rule(1)]))
+    };
+    assert_eq!(apart(&both), Some(read(&constant)));
+    assert_eq!(
+        apart(&both.clone().complement()),
+        Some(read(&Schema::Str).complement())
+    );
+    assert_eq!(
+        apart(&both.complement().complement()),
+        Some(read(&constant))
+    );
 }
 
 /// An unfolding builds one body for each definition, unfoldings left and
@@ -2475,8 +2527,9 @@ fn complements_are_pushed_to_the_atoms_they_stand_on() {
 
 // THEORY: lattice-theory
 /// A complement of complements, and a member standing inside another of its meet or its
-/// union, are read as what they denote, at any depth; a schema holding neither is left as
-/// it is, and so is a member no one set answers for.
+/// union, are read as what they denote, at any depth, and above every container where a goal
+/// reads its own; a schema holding neither is left as it is, and so is a member no one set
+/// answers for.
 #[test]
 fn complements_are_read_against_each_other() {
     let list = |of: Schema| Schema::list(SeqShape::homogeneous(of));
@@ -2485,6 +2538,7 @@ fn complements_are_read_against_each_other() {
     let any = |members: &[&Schema]| Schema::union(members.iter().copied().cloned());
     let all = |members: &[&Schema]| Schema::meet(members.iter().copied().cloned());
     let read = |schema: &Schema| schema.complements_canceled(&|_| true);
+    let read_at_the_top = |schema: &Schema| schema.complements_canceled_at_the_top(&|_| true);
     let rows = [
         (not(&all(&[&not(&a), &not(&b)])), any(&[&a, &b])),
         (not(&any(&[&not(&a), &not(&b)])), all(&[&a, &b])),
@@ -2502,6 +2556,8 @@ fn complements_are_read_against_each_other() {
     for (spelled, denoted) in &rows {
         assert_eq!(read(spelled).as_ref(), Some(denoted), "{spelled:?}");
         assert_eq!(read(&list(spelled.clone())), Some(list(denoted.clone())));
+        assert_eq!(read_at_the_top(spelled).as_ref(), Some(denoted));
+        assert_eq!(read_at_the_top(&list(spelled.clone())), None);
         assert_eq!(read(denoted), None, "{denoted:?}");
     }
     // Two members are read beside one, one beside two, and one beside what another is read

@@ -79,6 +79,9 @@ def validate_request(request: dict) -> dict:
             raise ProcedureNotRunnable("tenantId must be a valid publication tenant id") from invalid
     if site_bucket and not S3_BUCKET.match(site_bucket):
         raise ProcedureNotRunnable("siteBucket must be an S3 bucket name")
+    deploy_app, deploy_branch = str(request.get("deployApp") or ""), str(request.get("deployBranch") or "")
+    if (deploy_app and not re.fullmatch(r"[a-z0-9]{1,40}", deploy_app)) or (deploy_branch and not re.fullmatch(r"[A-Za-z0-9._/-]{1,255}", deploy_branch)):
+        raise ProcedureNotRunnable("deployApp must be an Amplify app id and deployBranch a branch name")
     site_origin = request.get("siteOrigin")
     if site_origin is not None and not is_plain_https_origin(site_origin):
         raise ProcedureNotRunnable("siteOrigin must be a plain https origin")
@@ -91,7 +94,7 @@ def validate_request(request: dict) -> dict:
     return {"appsyncEndpoint": endpoint, "procedureKey": key, "wakeKey": wake_key, "openaiKeyParameter": parameter or None,
             "timeoutSeconds": None if timeout is None else min(timeout, MAX_TIMEOUT_SECONDS),
             "input": dict(request.get("input") or {}), "publicationId": str(request.get("publicationId") or ""),
-            "tenantId": tenant_id or None, "siteBucket": site_bucket or None, "siteOrigin": site_origin or None, "siteUrls": site_urls or None,
+            "tenantId": tenant_id or None, "siteBucket": site_bucket or None, "deployApp": deploy_app or None, "deployBranch": deploy_branch or None, "siteOrigin": site_origin or None, "siteUrls": site_urls or None,
             "actorLabel": str(request.get("actorLabel") or "Papyrus procedure runner"),
             "trigger": request.get("trigger") if isinstance(request.get("trigger"), dict) else None,
             **({"settle": run_settle.EXPIRED} if settle_of(request) else {})}
@@ -201,6 +204,16 @@ def start_run_record(client, request: dict) -> dict[str, Any]:
     if not started.get("runId"):
         raise ProcedureNotRunnable("the newsroom did not return a run id")
     return {"runId": started["runId"], "duplicate": bool(started.get("duplicate")), "versionId": started.get("procedureVersionId")}
+
+
+def record_decision_on_started_run(client, run_id: str, request: dict, decision, *, started_at: str) -> None:
+    """The run's record names the responsibility, policy version and rung it was decided under before the procedure runs, not only when it finishes.
+    The site's gated write door checks each write an agent's run makes against this record, so a run whose record is still blank would have
+    its first write refused as a responsibility mismatch."""
+    trigger = request.get("trigger") or {}
+    update_cloud_procedure_run_record(client, {
+        "id": run_id, "runStatus": "started", "outcome": None, "automationId": trigger.get("automationId"),
+        **run_outcomes.run_subject(trigger), **decision.run_fields(), "startedAt": started_at})
 
 
 def refuse_run(client, run_id: str, error: Exception, request: dict, *, now: Callable[[], str], reason: str = run_outcomes.NOT_RUNNABLE) -> None:
@@ -419,6 +432,8 @@ def run_procedure_request(request: dict, *, client, policy: Gate, execute: Calla
         from . import agent_assignments
 
         agent_assignments.begin(client, handoff["assignment"], handoff["agent"], now=started_at)   # the run record is the claim; this makes it visible on the Assignment
+    if decision.state is not None and decision.responsibility:
+        record_decision_on_started_run(client, run_id, request, decision, started_at=started_at)
     if run_started is not None:
         try:
             run_started(run_id)   # lets the trigger row name its run while it is still running
@@ -565,6 +580,10 @@ def child_environment(request: dict, openai_api_key: str | None) -> dict:
     environment.pop("PAPYRUS_AGENT_PUBLICATION_ID", None)
     if re.fullmatch(r"[A-Za-z0-9._-]{1,64}", publication):
         environment["PAPYRUS_AGENT_PUBLICATION_ID"] = publication
+    environment.pop("PAPYRUS_CMS_AMPLIFY_APP_ID", None)
+    environment.pop("PAPYRUS_CMS_BRANCH", None)
+    if request.get("deployApp") and request.get("deployBranch"):   # the site's own deploy app, for the hygiene sweep's read of its newest deploy; never the runner's own
+        environment.update(PAPYRUS_CMS_AMPLIFY_APP_ID=request["deployApp"], PAPYRUS_CMS_BRANCH=request["deployBranch"])
     environment.pop("SITE_ORIGIN", None)
     if is_plain_https_origin(request.get("siteOrigin")):
         environment["SITE_ORIGIN"] = request["siteOrigin"]
@@ -772,7 +791,16 @@ def finish_story_stage_run(table, trigger: dict, result: dict) -> None:
         from .graphql_authoring import PapyrusGraphQLAuthoringClient
         from .story_triggers import finish_stage_run
 
-        finish_stage_run(PapyrusGraphQLAuthoringClient(), trigger, result, reader=MonitoringReader(table), writer=MonitoringWriter(table),
-                         invoke=agent_wakes.wake_sender())
+        from .agent_gate.door_client import GatedClient
+
+        client = PapyrusGraphQLAuthoringClient()
+        answers: list[dict] = []
+        if result.get("responsibility"):   # an agent's run: the engine's own writes after it are made through the site's gated write door, under the rung the run was decided under
+            client = GatedClient(client, str(result.get("runId") or ""), str(result["responsibility"]), int(result.get("policyVersion") or 0), sink=answers.append)
+        try:
+            finish_stage_run(client, trigger, result, reader=MonitoringReader(table), writer=MonitoringWriter(table), invoke=agent_wakes.wake_sender())
+        finally:
+            if answers:
+                print(json.dumps({"doorWrites": answers, "runId": result.get("runId")}, default=str))
     except Exception as error:
         print(f"story stage run could not be finished: {type(error).__name__}: {error}")

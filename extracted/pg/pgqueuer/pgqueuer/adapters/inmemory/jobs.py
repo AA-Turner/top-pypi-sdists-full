@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import bisect
 import dataclasses
+from collections import Counter, defaultdict
 from datetime import datetime, timedelta
 from typing import NamedTuple, assert_never, get_args
 
@@ -49,7 +50,7 @@ class JobRow:
     ready_token: int = 0
 
     def due(self, now: datetime) -> bool:
-        """Whether ``execute_after`` has been reached; matches ``QueryQueueBuilder.due``."""
+        """Whether ``execute_after`` has been reached; matches ``dequeue.due``."""
         return self.execute_after <= now
 
     def to_model(self) -> models.Job:
@@ -75,11 +76,6 @@ class QueueSizeGroup(NamedTuple):
     entrypoint: QueueEntrypoint
     priority: int
     status: JOB_STATUS
-
-
-class PickedCounts(NamedTuple):
-    per_entrypoint: dict[QueueEntrypoint, int]
-    total: int
 
 
 class InsertOutcome(NamedTuple):
@@ -145,11 +141,8 @@ class ReadyLane:
         while index < limit and len(chosen) < cap:
             entry = self.jobs[index]
             index += 1
-            if not self.pending(entry):
-                continue
-            if not entry.row.due(now):
-                continue
-            chosen.append(entry.row)
+            if self.pending(entry) and entry.row.due(now):
+                chosen.append(entry.row)
         # A deferred row at the cursor must not pin finished rows behind it.
         if index - self.head > len(chosen) and index - self.head > 32:
             self.rebuild()
@@ -203,9 +196,8 @@ class DedupeIndex:
         self.key_by_job[job_id] = key
 
     def forget(self, job_id: int) -> None:
-        key = self.key_by_job.pop(job_id, None)
-        if key is not None and self.index.get(key) == job_id:
-            self.index.pop(key, None)
+        self.unindex(job_id)
+        self.key_by_job.pop(job_id, None)
 
     def unindex(self, job_id: int) -> None:
         key = self.key_by_job.get(job_id)
@@ -214,11 +206,8 @@ class DedupeIndex:
 
     def restore(self, job_id: int) -> None:
         key = self.key_by_job.get(job_id)
-        if key is None:
-            return
-        holder = self.index.get(key)
-        if holder is None or holder == job_id:
-            self.index[key] = job_id
+        if key is not None:
+            self.index.setdefault(key, job_id)
 
     def clear(self) -> None:
         self.index.clear()
@@ -232,10 +221,11 @@ class JobTable:
     rows: dict[int, JobRow] = dataclasses.field(default_factory=dict)
     dedupe: DedupeIndex = dataclasses.field(default_factory=DedupeIndex)
     next_id: int = 1
-    ready: dict[QueueEntrypoint, ReadyLane] = dataclasses.field(default_factory=dict)
+    ready: defaultdict[QueueEntrypoint, ReadyLane] = dataclasses.field(
+        default_factory=lambda: defaultdict(ReadyLane)
+    )
     picked: dict[int, JobRow] = dataclasses.field(default_factory=dict)
-    picked_by_manager: dict[QueueManagerId, int] = dataclasses.field(default_factory=dict)
-    picked_by_entrypoint: dict[QueueEntrypoint, int] = dataclasses.field(default_factory=dict)
+    picked_by_entrypoint: Counter[QueueEntrypoint] = dataclasses.field(default_factory=Counter)
 
     def insert(
         self,
@@ -246,8 +236,15 @@ class JobTable:
         self.reject_conflicts(normed, on_conflict)
         ids: list[JobId | None] = []
         created: list[JobRow] = []
-        for index in range(len(normed.entrypoint)):
-            outcome = self.insert_one(normed, index, on_conflict, now)
+        # An unrepresentable time fails the whole batch before a row is added, as in PostgreSQL.
+        due = [now + delay for delay in normed.execute_after]
+        for index, execute_after in enumerate(due):
+            key = normed.dedupe_key[index]
+            holder = None if key is None else self.dedupe.holder(key)
+            if holder is None:
+                outcome = self.append_job(normed, index, now, key, execute_after)
+            else:
+                outcome = self.resolve_conflict(normed, index, on_conflict, holder)
             ids.append(outcome.job_id)
             if outcome.row is not None:
                 created.append(outcome.row)
@@ -255,15 +252,11 @@ class JobTable:
 
     def reject_conflicts(self, normed: NormedEnqueueParam, on_conflict: OnConflict) -> None:
         if on_conflict == "raise":
-            seen: set[str] = set()
-            for key in normed.dedupe_key:
-                if key is None:
-                    continue
-                if self.dedupe.holder(key) is not None or key in seen:
-                    # nextval is not undone when the insert rolls back.
-                    self.next_id += len(normed.entrypoint)
-                    raise errors.DuplicateJobError(normed.dedupe_key)
-                seen.add(key)
+            keys = [key for key in normed.dedupe_key if key is not None]
+            if len(set(keys)) < len(keys) or any(self.dedupe.holder(key) for key in keys):
+                # nextval is not undone when the insert rolls back.
+                self.next_id += len(normed.entrypoint)
+                raise errors.DuplicateJobError(normed.dedupe_key)
             return
         if on_conflict == "skip":
             return
@@ -271,19 +264,6 @@ class JobTable:
             reject_repeated_dedupe_keys(normed.dedupe_key)
             return
         assert_never(on_conflict)
-
-    def insert_one(
-        self,
-        normed: NormedEnqueueParam,
-        index: int,
-        on_conflict: OnConflict,
-        now: datetime,
-    ) -> InsertOutcome:
-        key = normed.dedupe_key[index]
-        holder = None if key is None else self.dedupe.holder(key)
-        if holder is not None:
-            return self.resolve_conflict(normed, index, on_conflict, holder)
-        return self.append_job(normed, index, now, key)
 
     def resolve_conflict(
         self,
@@ -300,7 +280,7 @@ class JobTable:
         if normed.priority[index] > job.priority:
             job.priority = normed.priority[index]
             if job.status == "queued":
-                lane = self.lane(job.entrypoint)
+                lane = self.ready[job.entrypoint]
                 lane.retire(job)
                 lane.add(job)
         return InsertOutcome(JobId(job.id), None)
@@ -311,6 +291,7 @@ class JobTable:
         index: int,
         now: datetime,
         key: str | None,
+        execute_after: datetime,
     ) -> InsertOutcome:
         job_id = self.next_id
         self.next_id += 1
@@ -321,7 +302,7 @@ class JobTable:
             created=now,
             updated=now,
             heartbeat=now,
-            execute_after=now + normed.execute_after[index],
+            execute_after=execute_after,
             status="queued",
             entrypoint=QueueEntrypoint(normed.entrypoint[index]),
             payload=normed.payload[index],
@@ -334,38 +315,33 @@ class JobTable:
         if key is not None:
             self.dedupe.remember(job_id, key)
         self.rows[job_id] = row
-        self.lane(row.entrypoint).add(row)
+        self.ready[row.entrypoint].add(row)
         return InsertOutcome(JobId(job_id), row)
 
-    def lane(self, entrypoint: QueueEntrypoint) -> ReadyLane:
-        ready = self.ready.get(entrypoint)
-        if ready is None:
-            ready = ReadyLane()
-            self.ready[entrypoint] = ready
-        return ready
-
-    def picked_counts(
+    def live_picks(
         self,
         queue_manager_id: QueueManagerId,
         entrypoints: dict[QueueEntrypoint, EntrypointExecutionParameter],
-    ) -> PickedCounts:
-        per_entrypoint = {
-            entrypoint: count
-            for entrypoint, count in self.picked_by_entrypoint.items()
-            if entrypoint in entrypoints and count > 0
-        }
-        return PickedCounts(per_entrypoint, self.picked_by_manager.get(queue_manager_id, 0))
+        heartbeat_timeout: timedelta,
+        now: datetime,
+    ) -> int:
+        """This worker's picked jobs, counted as in the SQL ``worker_load``."""
+        return sum(
+            row.queue_manager_id == queue_manager_id
+            and row.entrypoint in entrypoints
+            and now - row.heartbeat < heartbeat_timeout
+            for row in self.picked.values()
+        )
 
     def take(
         self,
         entrypoints: dict[QueueEntrypoint, EntrypointExecutionParameter],
-        picked_per_entrypoint: dict[QueueEntrypoint, int],
         remaining: int,
         queue_manager_id: QueueManagerId,
         heartbeat_timeout: timedelta,
         now: datetime,
     ) -> list[JobRow]:
-        fresh = self.due_jobs(entrypoints, picked_per_entrypoint, remaining, now)
+        fresh = self.due_jobs(entrypoints, remaining, now)
         stale = self.stale_picks(entrypoints, heartbeat_timeout, now)
         # Stale picks transfer an existing claim, so they skip the per-entrypoint cap.
         merged = sorted([*fresh, *stale], key=queue_order)
@@ -376,13 +352,12 @@ class JobTable:
     def due_jobs(
         self,
         entrypoints: dict[QueueEntrypoint, EntrypointExecutionParameter],
-        picked_per_entrypoint: dict[QueueEntrypoint, int],
         remaining: int,
         now: datetime,
     ) -> list[JobRow]:
         chosen: list[JobRow] = []
         for entrypoint, params in entrypoints.items():
-            cap = fresh_cap(params, picked_per_entrypoint.get(entrypoint, 0), remaining)
+            cap = fresh_cap(params, self.picked_by_entrypoint[entrypoint], remaining)
             if cap <= 0:
                 continue
             lane = self.ready.get(entrypoint)
@@ -409,21 +384,9 @@ class JobTable:
         now: datetime,
     ) -> None:
         for row in selected:
-            if row.status == "picked":
-                previous = row.queue_manager_id
-                if previous is not None and previous != queue_manager_id:
-                    self.picked_by_manager[previous] -= 1
-                    self.picked_by_manager[queue_manager_id] = (
-                        self.picked_by_manager.get(queue_manager_id, 0) + 1
-                    )
-            else:
-                self.picked_by_entrypoint[row.entrypoint] = (
-                    self.picked_by_entrypoint.get(row.entrypoint, 0) + 1
-                )
-                self.picked_by_manager[queue_manager_id] = (
-                    self.picked_by_manager.get(queue_manager_id, 0) + 1
-                )
-                self.lane(row.entrypoint).retire(row)
+            if row.status != "picked":
+                self.picked_by_entrypoint[row.entrypoint] += 1
+                self.ready[row.entrypoint].retire(row)
                 self.picked[row.id] = row
             row.status = "picked"
             row.queue_manager_id = queue_manager_id
@@ -433,8 +396,6 @@ class JobTable:
     def release(self, row: JobRow) -> None:
         if row.status != "picked":
             return
-        if row.queue_manager_id is not None:
-            self.picked_by_manager[row.queue_manager_id] -= 1
         self.picked_by_entrypoint[row.entrypoint] -= 1
         self.picked.pop(row.id, None)
 
@@ -447,11 +408,11 @@ class JobTable:
             or row.queue_manager_id == job.queue_manager_id
         )
 
-    def finish(self, job: models.Job, status: JOB_STATUS, now: datetime) -> bool:
+    def finish(self, job: models.Job, status: JOB_STATUS, now: datetime) -> JobRow | None:
         job_id = int(job.id)
         # Gone (cleared) or owned by a newer picker: leave the existing log alone.
         if job_id not in self.rows or not self.owned_by(job):
-            return False
+            return None
         row = self.rows[job_id]
         self.release(row)
         if status == "failed":
@@ -463,11 +424,11 @@ class JobTable:
         else:
             self.rows.pop(job_id)
             self.dedupe.forget(job_id)
-        return True
+        return row
 
     def retry(self, job: models.Job, delay: timedelta, now: datetime) -> JobRow | None:
         row = self.rows.get(int(job.id))
-        if row is None or not self.owned_by(job):
+        if row is None or not self.owned_by(job) or row.attempts != job.attempts:
             return None
         self.release(row)
         row.status = "queued"
@@ -475,18 +436,13 @@ class JobTable:
         row.attempts += 1
         row.updated = now
         row.queue_manager_id = None
-        self.lane(row.entrypoint).add(row)
+        self.ready[row.entrypoint].add(row)
         return row
 
     def claim_requeue(self, ids: list[JobId]) -> list[JobRow]:
         claimed: set[str] = set()
         pending: list[JobRow] = []
-        seen: set[int] = set()
-        for raw_id in ids:
-            job_id = int(raw_id)
-            if job_id in seen:
-                continue
-            seen.add(job_id)
+        for job_id in dict.fromkeys(map(int, ids)):
             row = self.rows.get(job_id)
             if row is None or row.status != "failed":
                 continue
@@ -512,7 +468,7 @@ class JobTable:
         row.queue_manager_id = None
         row.cancel_requested = None
         self.dedupe.restore(row.id)
-        self.lane(row.entrypoint).add(row)
+        self.ready[row.entrypoint].add(row)
 
     def cancel(self, ids: list[JobId], now: datetime) -> list[JobRow]:
         removed: list[JobRow] = []
@@ -528,7 +484,7 @@ class JobTable:
             self.release(row)
             # A failed row left its lane when it was picked; a queued row leaves it now.
             if row.status == "queued":
-                self.lane(row.entrypoint).retire(row)
+                self.ready[row.entrypoint].retire(row)
             self.dedupe.forget(row.id)
             removed.append(row)
         return removed
@@ -539,7 +495,6 @@ class JobTable:
             self.dedupe.clear()
             self.ready.clear()
             self.picked.clear()
-            self.picked_by_manager.clear()
             self.picked_by_entrypoint.clear()
             return []
         removed = [row for row in self.rows.values() if row.entrypoint in entrypoints]
@@ -615,10 +570,9 @@ class JobTable:
         return max(min(beats) + heartbeat_timeout - now, timedelta(0))
 
     def queue_size(self) -> list[models.QueueStatistics]:
-        counts: dict[QueueSizeGroup, int] = {}
-        for job in self.rows.values():
-            group = QueueSizeGroup(job.entrypoint, job.priority, job.status)
-            counts[group] = counts.get(group, 0) + 1
+        counts = Counter(
+            QueueSizeGroup(job.entrypoint, job.priority, job.status) for job in self.rows.values()
+        )
         ordered = sorted(
             counts,
             key=lambda group: (
@@ -659,8 +613,8 @@ class JobTable:
         rows = [
             job
             for job in self.rows.values()
-            if (statuses is None or job.status in statuses)
-            and (entrypoints is None or job.entrypoint in entrypoints)
+            if (not statuses or job.status in statuses)
+            and (not entrypoints or job.entrypoint in entrypoints)
         ]
         rows.sort(key=lambda job: (-job.priority, job.id))
         return [job.to_model() for job in rows[offset : offset + limit]]

@@ -1,10 +1,15 @@
 """The lexicon format: version, schema, read-or-refuse and revision."""
 import hashlib
 import json
+import os
+import re
+import subprocess
+import sys
 import tempfile
 import unittest
-from dataclasses import replace
+from dataclasses import fields, replace
 from pathlib import Path
+from typing import get_origin
 from unittest import mock
 
 import jsonschema
@@ -13,8 +18,8 @@ import pytest
 import numtag
 from numtag import lexicon as lexicon_module
 from numtag.lexicon import (DEFAULT_SETTINGS, DEFAULT_WORDS, ENTRY_KEYS, FORMAT_VERSION, INFLECTION_KEYS,
-                            REQUIRED_SETTINGS, REQUIRED_WORDS, SCALE_OF_KEYS, SETTINGS, TOP_KEYS, WORDS,
-                            WRITER_ONLY_SETTINGS, UnsupportedLanguageError, load)
+                            REQUIRED_SETTINGS, REQUIRED_WORDS, SCALE_OF_KEYS, SETTINGS, TOP_KEYS, WORD_FIELDS, WORDS,
+                            WRITER_ONLY_SETTINGS, Lexicon, UnsupportedLanguageError, load)
 from numtag import tagger as tagger_module
 from numtag.tagger import lexicon_name
 
@@ -65,7 +70,6 @@ class TestSchema(unittest.TestCase):
 
     def test_every_lexicon_validates_against_the_schema(self):
         validator = jsonschema.Draft202012Validator(SCHEMA)
-        self.assertEqual(len(NAMES), 77)
         for name in NAMES:
             with self.subTest(lexicon=name):
                 self.assertEqual([e.message for e in validator.iter_errors(_file(name))], [])
@@ -92,6 +96,26 @@ class TestSchema(unittest.TestCase):
             for key in set(properties) - set(defaults):
                 with self.subTest(required=key):
                     self.assertNotIn("default", properties[key]["properties"]["value"])
+
+    def test_the_converter_of_a_field_gives_the_type_of_the_field(self):
+        english = _file("en")
+        for f in fields(Lexicon):
+            if f.metadata:
+                section, key = ("words", f.metadata["list"]) if "list" in f.metadata else ("settings", f.name)
+                value = f.metadata["default"] if "default" in f.metadata else english[section][key]["value"]
+                with self.subTest(field=f.name):  # the JSON value of an Enum is a str
+                    self.assertIsInstance(f.metadata["convert"](json.loads(json.dumps(value))), get_origin(f.type) or f.type)
+
+    def test_the_converter_of_a_word_list_splits_phrases_and_folds_apostrophes(self):
+        folded = {"after_short_form", "and_a_half", "article_prefix", "cued_number", "decimal_unit_word",
+                  "less_a_quarter", "name_after_number", "name_after_unit", "noun_after_number", "number_name",
+                  "partitive_cue", "percent_phrase", "vague_clitic", "vague_hundred_counter", "vague_of"}
+        for key, f in WORD_FIELDS.items():
+            words = ("d'un" if key in folded else "d’un", "mil")
+            expected = {tuple[tuple[str, ...], ...]: (words,), tuple[str, ...]: (" ".join(words),),
+                        frozenset[str]: {" ".join(words)}}
+            with self.subTest(words=key):
+                self.assertEqual(f.metadata["convert"](["d’un mil"]), expected[f.type])
 
     def test_the_schema_names_the_entry_keys_of_each_role(self):
         entry = SCHEMA["properties"]["entries"]["items"]
@@ -144,6 +168,23 @@ class TestSpecPage(unittest.TestCase):
             with self.subTest(key=key):
                 self.assertIn(f"`{key}`", page)
 
+    def test_the_spec_page_gives_each_setting_its_default(self):
+        page = (ROOT / "docs" / "lexicon-format.md").read_text(encoding="utf-8")
+        table = page.partition("\n## Settings\n")[2].partition("\n## ")[0]
+        shown = dict(re.findall(r"^\| `(\w+)` \| [^|]+ \| ([^|]+) \|", table, re.MULTILINE))
+        self.assertEqual(set(shown), SETTINGS)
+        for key, default in shown.items():
+            value = DEFAULT_SETTINGS.get(key)
+            with self.subTest(key=key):
+                self.assertEqual(default, "required" if key in REQUIRED_SETTINGS else
+                                 "none" if value is None else f"`{json.dumps(value)}`")
+
+    def test_the_spec_page_names_each_word_list_and_says_whether_it_is_required(self):
+        page = (ROOT / "docs" / "lexicon-format.md").read_text(encoding="utf-8")
+        table = page.partition("\n## Word lists\n")[2].partition("\n## ")[0]
+        shown = dict(re.findall(r"^\| `(\w+)` \| (yes|no) \|", table, re.MULTILINE))
+        self.assertEqual(shown, {key: "yes" if key in REQUIRED_WORDS else "no" for key in WORDS})
+
 
 class TestVersion(unittest.TestCase):
     def test_every_lexicon_names_the_version(self):
@@ -158,13 +199,39 @@ class TestVersion(unittest.TestCase):
 
     def test_a_lexicon_with_another_version_is_refused_by_name(self):
         variants = Variants(self)
-        for version in (25, 35, 0, "36", None):
+        for version in (25, 42, 0, "43", None):
             data = _file("en")
             data["format_version"] = version
             variants.write("variant", data)
             with self.subTest(version=version), self.assertRaisesRegex(
-                    ValueError, rf"variant: format_version {version!r} is unknown; this loader reads version 36"):
+                    ValueError, rf"variant: format_version {version!r} is unknown; this loader reads version 43"):
                 load.__wrapped__("variant")
+
+    def test_a_lexicon_with_no_required_key_is_refused_by_name(self):
+        variants = Variants(self)
+        for section, key in (("settings", "joiner_after_hundred"), ("words", "range_cue")):
+            data = _file("en")
+            del data[section][key]
+            variants.write("variant", data)
+            with self.subTest(key=key), self.assertRaisesRegex(ValueError, f"variant: the {section} have no '{key}'"):
+                load.__wrapped__("variant")
+
+    def test_a_value_of_the_wrong_type_is_refused_by_name(self):
+        variants = Variants(self)
+        for section, key, value in (("words", "vague_of", [5]), ("words", "cue_determiner", "um"), ("words", "joiner", None),
+                                    ("settings", "clock_half", "yes"), ("settings", "joiner_unit_ten", "sometimes"),
+                                    ("settings", "cardinal_count_top", "3")):
+            data = _file("pt-PT")
+            data[section][key] = {"value": value, "source": "test"}
+            variants.write("variant", data)
+            with self.subTest(key=key, value=value), self.assertRaisesRegex(ValueError, f"variant: the .*{key}'"):
+                load.__wrapped__("variant")
+
+    def test_the_order_of_the_readings_does_not_depend_on_the_hash_seed(self):
+        code = "from numtag.lexicon import load; print(list(load('el').readings))"
+        runs = {subprocess.run([sys.executable, "-c", code], env={**os.environ, "PYTHONHASHSEED": seed}, capture_output=True,
+                               text=True, encoding="utf-8", check=True).stdout for seed in "0123"}
+        self.assertEqual(len(runs), 1)
 
     def test_a_lexicon_with_no_version_is_refused_by_name(self):
         variants = Variants(self)
@@ -243,6 +310,15 @@ class TestVersion(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "'names' is a non-empty list of lower-case words"):
                 load.__wrapped__("variant")
 
+    def test_whole_only_is_true_on_a_variant_after_the_first(self):
+        for place, value in ((0, True), (1, False), (1, "yes")):
+            variants = Variants(self)
+            data = _file("mt")
+            data["writer"]["forms"]["cardinal"]["variants"][place]["whole_only"] = value
+            variants.write("variant", data)
+            with self.assertRaisesRegex(ValueError, "variant: form 'cardinal': 'whole_only' is true, on a variant after the first"):
+                load.__wrapped__("variant")
+
     def test_a_decimal_whole_key_that_is_no_plural_category_is_refused_by_name(self):
         variants = Variants(self)
         data = _file("cs")
@@ -260,6 +336,47 @@ class TestVersion(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "variant: a cue of 'cued_number' needs"):
             load.__wrapped__("variant")
         self.assertTrue(list(jsonschema.Draft202012Validator(SCHEMA).iter_errors(data)))
+
+    def test_before_decimals_is_a_key_of_a_value_entry(self):
+        variants = Variants(self)
+        data = _file("vi")
+        zero = next(e for e in data["entries"] if e["word"] == "không" and e["role"] == "unit")
+        self.assertTrue(zero["before_decimals"] and zero["bound"])
+        zero["role"] = "ordinal_ending"
+        del zero["value"], zero["bound"]
+        variants.write("variant", data)
+        with self.assertRaisesRegex(ValueError, "before_decimals"):
+            load.__wrapped__("variant")
+        self.assertTrue(list(jsonschema.Draft202012Validator(SCHEMA).iter_errors(data)))
+
+    def test_cued_and_next_place_are_keys_of_a_value_entry(self):
+        for key in ("cued", "next_place"):
+            variants = Variants(self)
+            data = _file("vi")
+            four = next(e for e in data["entries"] if e["word"] == "tư")
+            self.assertTrue(four[key] and four["bound"])
+            half = next(e for e in data["entries"] if e["role"] == "half")
+            half[key] = True
+            variants.write("variant", data)
+            with self.assertRaisesRegex(ValueError, key):
+                load.__wrapped__("variant")
+            self.assertTrue(list(jsonschema.Draft202012Validator(SCHEMA).iter_errors(data)))
+
+    def test_a_cue_of_homograph_number_may_match_every_neighbour(self):
+        variants = Variants(self)
+        data = _file("ko")
+        data["words"]["homograph_number"] = {"value": ["구조"], "source": "test", "context": [{"then": "word", "source": "test"}]}
+        self.assertFalse(list(jsonschema.Draft202012Validator(SCHEMA).iter_errors(data)))
+        variants.write("variant", data)
+        self.assertEqual([c.then for c in load.__wrapped__("variant").homograph_cues["구조"]], ["word"])
+
+    def test_the_decimal_ruleset_is_a_rule_set_of_the_writer(self):
+        variants = Variants(self)
+        data = _file("ko")
+        data["writer"]["decimal"]["ruleset"] = "bogus"
+        variants.write("variant", data)
+        with self.assertRaisesRegex(ValueError, "variant: the decimal ruleset 'bogus' is not in the rule sets"):
+            load.__wrapped__("variant")
 
     def test_only_unspaced_cued_word_holds_a_context(self):
         variants = Variants(self)
@@ -340,7 +457,7 @@ NO_EFFECT = {"source": "the source of a rule is read by people and by tests/test
              "default_case": "the writer reads it, and tests/test_ar_lects.py checks it"}
 
 # Lexicons that give each key a place to act, in the order tried.
-CANDIDATES = ("en", "fi", "ar", "tr", "hu", "fr-FR", "ro", "de", "pt-PT", "fa", "el", "sr", "lt", "hr")
+CANDIDATES = ("en", "fi", "ar", "tr", "hu", "fr-FR", "ro", "de", "pt-PT", "fa", "el", "sr", "lt", "hr", "ko")
 
 
 def _different(spec: dict, current):

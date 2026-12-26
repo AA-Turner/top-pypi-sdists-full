@@ -22,6 +22,7 @@
 #include "SNLDesignModeling.h"
 #include "SNLInstance.h"
 #include "SNLInstTerm.h"
+#include "SNLParameter.h"
 #include "SNLBusTermBit.h"
 #include <functional>
 #include <fstream>
@@ -34,6 +35,7 @@
 #include <boost/multiprecision/cpp_int.hpp>
 
 #include <algorithm>
+#include <bit>
 #include <charconv>
 #include <cctype>
 #include <cmath>
@@ -72,6 +74,22 @@ using Expr = vhdl::Expression;
 using Statement = vhdl::SequentialStatement;
 using Bits = std::vector<SNLBitNet*>;
 constexpr size_t maximumHardwareBits = 1 << 20;
+constexpr size_t maximumDeclaredSize = std::min<uint64_t>(SIZE_MAX, INT64_MAX);
+constexpr auto arithUnsigned = "std_logic_arith.unsigned";
+constexpr auto arithSigned = "std_logic_arith.signed";
+
+bool arithVectorType(const std::string& name) {
+  return name == arithUnsigned || name == arithSigned;
+}
+
+bool numericVectorType(const std::string& name) {
+  return name == "unsigned" || name == "signed" || arithVectorType(name);
+}
+
+bool logicVectorType(const std::string& name) {
+  return name == "bit_vector" || name == "std_logic_vector" || name == "std_ulogic_vector" ||
+      numericVectorType(name);
+}
 
 // Nested lowering restores the enclosing location, including on exceptions.
 // Thread-local storage keeps independent constructors' diagnostics isolated.
@@ -98,16 +116,53 @@ std::string key(const Expr& expression) {
   return expression.canonical.empty() ? expression.text : expression.canonical;
 }
 
+const vhdl::EnumerationTypeDeclaration& standardCharacter() {
+  static const auto declaration = [] {
+    vhdl::EnumerationTypeDeclaration type{};
+    type.name.spelling = "character";
+    // std.standard declares CHARACTER in ISO 8859-1 order. Store graphic
+    // literals in UTF-8 so their spelling can also be used in retained intent.
+    constexpr const char* controls[] = {
+        "nul", "soh", "stx", "etx", "eot", "enq", "ack", "bel", "bs", "ht", "lf", "vt", "ff", "cr", "so", "si",
+        "dle", "dc1", "dc2", "dc3", "dc4", "nak", "syn", "etb", "can", "em", "sub", "esc", "fsp", "gsp", "rsp", "usp"};
+    type.literals.reserve(256);
+    for (unsigned ordinal = 0; ordinal < 256; ++ordinal) {
+      std::string spelling;
+      if (ordinal < 32) spelling = controls[ordinal];
+      else if (ordinal == 127) spelling = "del";
+      else if (ordinal >= 128 && ordinal < 160) spelling = "c" + std::to_string(ordinal);
+      else {
+        spelling = "'";
+        if (ordinal < 128) spelling += static_cast<char>(ordinal);
+        else {
+          spelling += static_cast<char>(0xc0 | (ordinal >> 6));
+          spelling += static_cast<char>(0x80 | (ordinal & 0x3f));
+        }
+        spelling += "'";
+      }
+      type.literals.push_back({std::move(spelling), {}, {}});
+    }
+    return type;
+  }();
+  return declaration;
+}
+
 struct Range {
   int64_t left;
   int64_t right;
   bool ascending;
   const vhdl::EnumerationTypeDeclaration* indexEnumeration = nullptr;
-  size_t size() const {
+  // Bounds queries and memory depth use the declared length without expanding it.
+  size_t length() const {
     if (ascending ? left > right : left < right) return 0;
     const auto width = ascending ? int128_t(right) - left + 1 : int128_t(left) - right + 1;
-    if (width > 65536) fail("array range exceeds static elaboration limit");
+    if (width > maximumDeclaredSize) fail("array range length is not representable");
     return static_cast<size_t>(width);
+  }
+  size_t size() const {
+    const auto width = length();
+    if (width > 65536) fail("array range exceeds static elaboration limit");
+    return width;
   }
   size_t position(int64_t index) const {
     if (ascending ? index < left || index > right : index > left || index < right)
@@ -115,6 +170,13 @@ struct Range {
     return static_cast<size_t>(ascending ? index - left : left - index);
   }
 };
+
+std::optional<Range> predefinedIntegerBounds(const std::string& name) {
+  if (name == "integer") return Range{INT32_MIN, INT32_MAX, true};
+  if (name == "natural") return Range{0, INT32_MAX, true};
+  if (name == "positive") return Range{1, INT32_MAX, true};
+  return std::nullopt;
+}
 
 struct Shape {
   // One nominal type at each dimension, followed by the scalar element type.
@@ -129,26 +191,39 @@ struct Shape {
   std::vector<const void*> declarations;
   bool signedInteger = false;
   bool dynamicBounds = false;
+  int32_t integerLeft = 0;
+  int32_t integerRight = INT32_MAX;
   void removeOuterType() {
     types.erase(types.begin());
     if (!declarations.empty()) declarations.erase(declarations.begin());
   }
-  size_t size() const {
+  Shape element() const {
+    auto result = *this;
+    result.ranges.erase(result.ranges.begin());
+    result.removeOuterType();
+    return result;
+  }
+  size_t size() const { return size(true); }
+  size_t declaredSize() const { return size(false); }
+
+ private:
+  size_t size(bool expanded) const {
     if (integerWidth) return integerWidth;
+    const auto limit = expanded ? maximumHardwareBits : maximumDeclaredSize;
     size_t size = 1;
     if (enumeration) while ((size_t(1) << size) < enumeration->literals.size()) ++size;
     if (!fields.empty()) {
       size = 0;
       for (const auto& field : fields) {
-        const auto width = field.second->size();
-        if (size > maximumHardwareBits - width) fail("oversized hardware record");
+        const auto width = field.second->size(expanded);
+        if (size > limit - width) fail("oversized hardware record");
         size += width;
       }
     }
     for (const auto& range : ranges) {
-      const auto width = range.size();
+      const auto width = expanded ? range.size() : range.length();
       if (!width) return 0;
-      if (size > maximumHardwareBits / width) fail("oversized hardware array");
+      if (size > limit / width) fail("oversized hardware array");
       size *= width;
     }
     return size;
@@ -166,7 +241,7 @@ bool compatible(const Shape& a, const Shape& b) {
   for (size_t i = 0; i < a.fields.size(); ++i)
     if (a.fields[i].first != b.fields[i].first || !compatible(*a.fields[i].second, *b.fields[i].second)) return false;
   for (size_t i = 0; i < a.ranges.size(); ++i)
-    if (a.ranges[i].size() != b.ranges[i].size() ||
+    if (a.ranges[i].length() != b.ranges[i].length() ||
         a.ranges[i].indexEnumeration != b.ranges[i].indexEnumeration) return false;
   return true;
 }
@@ -178,6 +253,8 @@ struct Object {
   bool output = false;
   bool variable = false;
   bool constant = false;
+  vhdl::Name declaration {};
+  bool bidirectional = false;
 };
 struct Selection { std::string name; Shape shape; size_t offset = 0; };
 struct MemoryWrite {
@@ -227,6 +304,7 @@ class LibraryContext {
   const std::vector<VHDLLibrarySource>& sources;
   const vhdl::DesignFile& syntax;
   const VHDLSourceMap& sourceMap;
+  const VHDLRTLWarning& warn;
   std::string_view source;
   VHDLIntent::SessionPtr intentSession;
   NajaProgressReporter* progress = nullptr;
@@ -285,11 +363,13 @@ struct GenericValue {
   std::optional<std::string> bits;
   std::optional<std::string> text;
   std::optional<double> real;
+  std::optional<Shape> compositeShape;
 };
 using GenericValues = std::map<std::string, GenericValue>;
 
 class RTLConstructor {
   struct LocalBindings;
+  struct StaticScope;
  public:
   RTLConstructor(SNLDesign* design, const vhdl::EntityDeclaration& entity,
                  const vhdl::ArchitectureBody& architecture,
@@ -304,6 +384,7 @@ class RTLConstructor {
     work_ = scope.work_;
     libraries_ = scope.libraries_;
     imported_ = scope.imported_;
+    selectedBuiltins_ = scope.selectedBuiltins_;
     stdLogic_ = scope.stdLogic_;
     numeric_ = scope.numeric_;
     unsigned_ = scope.unsigned_;
@@ -341,9 +422,14 @@ class RTLConstructor {
       const bool vector = type == "bit_vector" || type == "std_logic_vector" ||
           type == "std_ulogic_vector" || type == "unsigned" || type == "signed";
       const bool logic = type == "bit" || type == "std_logic" || type == "std_ulogic";
+      const auto resolvedType = resolveSubtype(generic.type);
+      const auto base = key(resolvedType.name);
+      const bool composite = arrays_.contains(base) || records_.contains(base);
+      const bool unconstrained = arrays_.contains(base) && arrayDeclarations_.at(base)->indexSubtype &&
+          !resolvedType.constraint;
       const bool enumeration = enumerations_.contains(type);
-      if (!vector && !logic && !enumeration && type != "real" && type != "integer" && type != "natural" && type != "positive" && type != "boolean" && type != "string")
-        fail("RTL generics require an integer subtype, boolean, real, enumeration, string, bit, or constrained logic vector");
+      if (!composite && !vector && !logic && !enumeration && type != "real" && type != "integer" && type != "natural" && type != "positive" && type != "boolean" && type != "string")
+        fail("RTL generics require an integer subtype, boolean, real, enumeration, string, bit, constrained logic vector, or supported composite type");
       std::optional<Shape> target;
       if (type == "string") {
         if (generic.type.constraint) fail("constrained string generics are unsupported");
@@ -351,9 +437,9 @@ class RTLConstructor {
       } else if (type == "real") {
         if (generic.type.constraint) fail("constrained real generics are unsupported");
         target = Shape{{"real"}, {}};
-      } else if (vector || logic || enumeration) {
-        target = shape(generic.type);
-        target->size();
+      } else if (composite || vector || logic || enumeration) {
+        target = shape(generic.type, unconstrained);
+        if (!unconstrained) target->size();
       }
       for (const auto& name : generic.names) {
         DiagnosticScope location(name.span);
@@ -362,13 +448,24 @@ class RTLConstructor {
           fail("missing generic value: " + id);
         if (interfaceBindings_->names.contains(id)) fail("duplicate generic");
         const auto* expected = target ? &*target : nullptr;
+        const auto* openArray = unconstrained ? arrayDeclarations_.at(base) : nullptr;
         if (genericOverrides_.contains(id) && genericActual_)
-          genericOverrides_.at(id) = genericActual_(id, expected);
-        const auto value = genericOverrides_.contains(id) ? genericOverrides_.at(id) :
-            genericValue(*generic.defaultValue, expected);
+          genericOverrides_.at(id) = genericActual_(id, expected, openArray);
+        auto value = genericOverrides_.contains(id) ? genericOverrides_.at(id) :
+            genericValue(*generic.defaultValue, expected, openArray);
+        if (composite) {
+          if (!value.compositeShape || !value.bits ||
+              (openArray && value.compositeShape->ranges.empty()))
+            fail("composite generic type mismatch: " + id);
+          auto effective = *target;
+          if (openArray) effective.ranges.front() = value.compositeShape->ranges.front();
+          if (!compatible(effective, *value.compositeShape) || effective.size() != value.bits->size())
+            fail("composite generic type or length mismatch: " + id);
+          value.compositeShape = std::move(effective);
+        }
         if (retainingIntent()) {
           auto record = intentDeclaration(name, "generic");
-          record["declared_type"] = declaredTypeIntent(generic.type, target ? &*target : nullptr);
+          record["declared_type"] = declaredTypeIntent(generic.type, unconstrained ? nullptr : expected);
           record["default_expression"] = expressionIntent(generic.defaultValue.get());
           record["overridden"] = genericOverrides_.contains(id);
           if (value.real) {
@@ -378,11 +475,12 @@ class RTLConstructor {
           else if (value.bits) {
             record["effective_value"] = *value.bits;
             record["value_format"] = "bits_in_declaration_order";
+            if (value.compositeShape) record["resolved_type"] = shapeIntent(*value.compositeShape);
           } else if (value.scalar.boolean) record["effective_value"] = bool(value.scalar.value);
           else record["effective_value"] = value.scalar.value;
           if (!genericOverrides_.contains(id)) record["default_value"] = record["effective_value"];
           else if (!generic.defaultValue) record["default_value_status"] = "absent";
-          else if (generic.defaultValue && pureIntentScalar(*generic.defaultValue)) {
+          else if (!composite && pureIntentScalar(*generic.defaultValue)) {
             try {
               const auto defaultValue = scalar(*generic.defaultValue);
               record["default_value"] = defaultValue.boolean ? Intent(bool(defaultValue.value)) : Intent(defaultValue.value);
@@ -410,6 +508,9 @@ class RTLConstructor {
           parameter.literal += '"';
           const auto readableString = SNLHDLSpecialization::identifierValue(*value.text);
           if (readableString == *value.text) parameter.nameValue = readableString;
+        } else if (value.compositeShape) {
+          size_t offset = 0;
+          parameter.literal = compositeLiteral(*value.compositeShape, *value.bits, offset);
         } else if (value.bits && enumeration) {
           size_t index = 0;
           for (const char bit : *value.bits) index = 2 * index + (bit == '1');
@@ -428,6 +529,11 @@ class RTLConstructor {
           parameter.nameValue = SNLHDLSpecialization::integerValue(parameter.literal);
         }
         parameter.identity = type + ":" + parameter.literal;
+        if (openArray) {
+          const auto& bounds = value.compositeShape->ranges.front();
+          parameter.identity += ":" + std::to_string(bounds.left) + (bounds.ascending ? " to " : " downto ") +
+              std::to_string(bounds.right);
+        }
         specializationParameters_.push_back(std::move(parameter));
         interfaceBindings_->declare(id);
         if (retainingIntent()) intentBindings_[id] = intentDeclarations_.back();
@@ -437,10 +543,13 @@ class RTLConstructor {
         } else if (type == "string") {
           if (!value.text) fail("string generic requires a static string value: " + id);
           strings_.emplace(id, *value.text);
-        } else if (vector || logic || enumeration) {
-          if (!value.bits || value.bits->size() != target->size()) fail("vector generic type or length mismatch: " + id);
-          Value object{*target, {}};
-          for (char bit : *value.bits) object.bits.push_back(logicLiteral(bit, *target));
+        } else if (composite || vector || logic || enumeration) {
+          const auto& objectShape = composite ? *value.compositeShape : *target;
+          if (!value.bits || value.bits->size() != objectShape.size()) fail("vector generic type or length mismatch: " + id);
+          Value object{objectShape, {}};
+          const Shape logicBit{{"std_logic"}, {}};
+          for (char bit : *value.bits)
+            object.bits.push_back(logicLiteral(bit, composite ? logicBit : objectShape));
           objects_.emplace(id, Object{std::move(object), false, false, false, true});
         } else {
           if (value.real || value.text || value.bits || value.scalar.boolean != (type == "boolean")) fail("generic value type mismatch: " + id);
@@ -568,23 +677,96 @@ class RTLConstructor {
     return value;
   }
 
-  GenericValue genericValue(const Expr& actual, const Shape* expected) {
+  std::string compositeLiteral(const Shape& type, const std::string& bits, size_t& offset) {
+    const auto enumLiteral = [](const vhdl::EnumerationTypeDeclaration* enumeration, int64_t ordinal) {
+      // The lexer consumes single-byte graphic characters in VHDL literals.
+      if (enumeration == &standardCharacter() && ordinal >= 160)
+        return std::string{"'"} + static_cast<char>(ordinal) + "'";
+      return key(enumeration->literals.at(ordinal));
+    };
+    if (!type.ranges.empty()) {
+      if (type.declarations.empty() || !type.declarations.front()) {
+        const auto width = type.size();
+        const auto literal = "\"" + bits.substr(offset, width) + "\"";
+        offset += width;
+        return literal;
+      }
+      auto element = type;
+      element.removeOuterType();
+      element.ranges.erase(element.ranges.begin());
+      const auto& bounds = type.ranges.front();
+      std::string literal = "(";
+      for (size_t i = 0; i < bounds.size(); ++i) {
+        if (i) literal += ", ";
+        if (bounds.size() == 1) {
+          literal += bounds.indexEnumeration ? enumLiteral(bounds.indexEnumeration, bounds.left) :
+              std::to_string(bounds.left);
+          literal += " => ";
+        }
+        literal += compositeLiteral(element, bits, offset);
+      }
+      return literal + ")";
+    }
+    if (!type.fields.empty()) {
+      std::string literal = "(";
+      for (const auto& [name, field] : type.fields) {
+        if (literal.size() > 1) literal += ", ";
+        literal += name + " => " + compositeLiteral(*field, bits, offset);
+      }
+      return literal + ")";
+    }
+    if (type.integerWidth || type.enumeration) {
+      const auto width = type.size();
+      int64_t value = type.signedInteger && bits.at(offset) == '1' ? -1 : 0;
+      for (size_t i = 0; i < width; ++i) value = value * 2 + (bits.at(offset++) == '1');
+      if (type.enumeration) return enumLiteral(type.enumeration, value);
+      return std::to_string(value);
+    }
+    const auto bit = bits.at(offset++);
+    if (type.types.front() == "boolean") return bit == '1' ? "true" : "false";
+    return std::string{"'"} + bit + "'";
+  }
+
+  GenericValue genericValue(const Expr& actual, const Shape* expected,
+                            const vhdl::ArrayTypeDeclaration* openArray) {
     DiagnosticScope location(actual.span);
     if (expected && expected->types == std::vector<std::string>{"real"})
       return {{}, {}, {}, realValue(actual)};
     if (expected && expected->types == std::vector<std::string>{"string"})
       return {{}, {}, stringValue(actual)};
     if (!expected) return {scalar(actual), {}};
-    const auto value = expression(actual, State{}, expected);
+    const bool composite = !expected->declarations.empty();
+    auto effective = *expected;
+    const auto value = [&] {
+      if (!openArray) return expression(actual, State{}, expected);
+      if (actual.kind == Expr::Kind::Aggregate || actual.kind == Expr::Kind::Others) {
+        const auto domain = arrayIndexDomain(*openArray, effective.ranges.front().indexEnumeration);
+        effective.ranges.front() = arrayAggregateBounds(actual, domain, effective);
+        return expression(actual, State{}, &effective);
+      }
+      auto actualValue = expression(actual, State{});
+      if (actualValue.shape.ranges.empty()) fail("unconstrained array generic requires an array actual");
+      effective.ranges.front() = actualValue.shape.ranges.front();
+      if (!compatible(effective, actualValue.shape)) fail("composite generic type or length mismatch");
+      return actualValue;
+    }();
+    if (composite && (!effective.size() || value.shape.dynamicBounds))
+      fail("composite generic requires non-null static bounds");
+    GenericValue result{{}, staticGenericBits(value, composite)};
+    if (composite) result.compositeShape = std::move(effective);
+    return result;
+  }
+
+  std::string staticGenericBits(const Value& value, bool composite) {
     std::string bits;
     for (auto* bit : value.bits) {
       const auto binary = constantValue(bit);
       if (binary) bits += *binary ? '1' : '0';
       else if (bit && bit->isConstantX()) bits += 'X';
       else if (bit && bit->isConstantZ()) bits += 'Z';
-      else fail("logic generic actual must be static");
+      else fail(composite ? "composite generic actual must be static" : "logic generic actual must be static");
     }
-    return {{}, std::move(bits)};
+    return bits;
   }
 
   const auto& getInitializationFiles() const { return *initializationFiles_; }
@@ -641,9 +823,10 @@ class RTLConstructor {
     std::vector<Shape> portShapes;
     for (const auto& port : entity_.ports) {
       DiagnosticScope location(port.span);
-      if (port.mode != vhdl::PortMode::In && port.mode != vhdl::PortMode::Out &&
-          port.mode != vhdl::PortMode::Buffer)
-        fail("RTL port '" + port.names.front().spelling + "' must be in, out or buffer; inout/linkage ports are unsupported");
+      if (port.mode == vhdl::PortMode::Linkage)
+        fail("RTL port '" + port.names.front().spelling + "': linkage ports are unsupported");
+      if (port.mode == vhdl::PortMode::InOut && port.defaultValue)
+        fail("RTL port '" + port.names.front().spelling + "': inout port defaults are unsupported");
       portShapes.push_back(shape(port.type));
     }
     // Ports become visible after the interface clause; generic objects are
@@ -657,8 +840,9 @@ class RTLConstructor {
       for (const auto& name : port.names) {
         interfaceBindings_->declare(key(name));
         objectIntent(name, port.type, portShapes[i], "port");
-        addObject(name, portShapes[i], port.mode == vhdl::PortMode::In,
-                  output, false, true);
+        const auto direction = port.mode == vhdl::PortMode::In ? SNLTerm::Direction::Input :
+            port.mode == vhdl::PortMode::InOut ? SNLTerm::Direction::InOut : SNLTerm::Direction::Output;
+        addObject(name, portShapes[i], false, false, direction);
         if (initial) {
           const auto& bits = objects_.at(key(name)).value.bits;
           for (size_t bit = 0; bit < bits.size(); ++bit) {
@@ -680,16 +864,18 @@ class RTLConstructor {
     architectureBindings.names = interfaceBindings_->names;
     declarations(architecture_.arrayTypes, architecture_.constants, architecture_.recordTypes,
                  architecture_.signals, architecture_.enumerationTypes, architecture_.functions, architecture_.subtypes,
-                 &architectureBindings, architecture_.aliases);
-    inferMemories();
-    checkLabels(architecture_.generates, architecture_.instantiations);
+                 &architectureBindings, architecture_.aliases, architecture_.sharedVariables);
+    inferMemories(architecture_);
+    checkLabels(architecture_);
     State empty;
     for (const auto& assignment : architecture_.assignments)
       concurrent(assignment, empty);
-    for (const auto& generate : architecture_.generates) lowerGenerate(generate, empty);
+    lowerNestedScopes(architecture_, empty, "");
     for (const auto& instance : architecture_.instantiations) lowerInstance(instance);
-    for (const auto& process : architecture_.processes) lowerProcess(process);
+    for (const auto& process : architecture_.processes)
+      if (!lowerSharedMemoryPort(process)) lowerProcess(process);
     finalizeMemories();
+    finalizeSharedMemories();
     // A signal with no elaborated driver retains its declaration value for
     // the entire simulation, including when a generate removes its only writer.
     const auto initializeUndriven = [&](const Object& object) {
@@ -705,8 +891,8 @@ class RTLConstructor {
     for (const auto& [name, object] : generatedObjects_) initializeUndriven(object);
     checkInitialValues();
     for (const auto& [name, object] : objects_)
-      if (!memories_.contains(name)) checkDriven(name, object);
-    for (const auto& [name, object] : generatedObjects_) checkDriven(name, object);
+      if (!memories_.contains(name)) warnIfUndriven(object.declaration.spelling, object);
+    for (const auto& [name, object] : generatedObjects_) warnIfUndriven(name, object);
     NLDB0::registerMemoryReads(design_);
     if (retainingIntent()) VHDLIntent::attach(design_, libraryContext_.intentSession,
         IntentDict{{"status", "available"}, {"language", "vhdl"},
@@ -750,6 +936,10 @@ class RTLConstructor {
         for (const auto& function : process.functions) addScope(function.span, function.name.spelling, "subprogram");
       }
       for (const auto& function : scope.functions) addScope(function.span, function.name.spelling, "subprogram");
+      for (const auto& block : scope.blocks) {
+        addScope(block.span, block.label.spelling, "block");
+        self(self, block);
+      }
       for (const auto& generate : scope.generates) {
         self(self, generate);
         for (const auto& branch : generate.alternatives) self(self, branch);
@@ -815,32 +1005,31 @@ class RTLConstructor {
   }
 
   Intent shapeIntent(const Shape& type) const {
-    IntentDict result{{"status", "available"}, {"width", int64_t(type.size())},
+    const auto enumerationIntent = [&](const vhdl::EnumerationTypeDeclaration* enumeration) -> Intent {
+      if (enumeration == &standardCharacter())
+        return IntentDict{{"name", "character"}, {"canonical_name", "character"}, {"kind", "type"},
+            {"identity_status", "builtin"}, {"library", "std"}, {"owner", "standard"}, {"owner_kind", "package"}};
+      const auto definition = intentNominalTypes_.find(enumeration);
+      return definition == intentNominalTypes_.end() ?
+          Intent(intentDeclaration(enumeration->name, "type")) : definition->second;
+    };
+    IntentDict result{{"status", "available"}, {"width", int64_t(type.declaredSize())},
         {"name", type.types.empty() ? std::string{} : type.types.front()}};
     IntentList ranges;
     for (const auto& range : type.ranges) {
       IntentDict bounds{{"left", range.left}, {"right", range.right},
-          {"direction", range.ascending ? "to" : "downto"}, {"length", int64_t(range.size())},
+          {"direction", range.ascending ? "to" : "downto"}, {"length", int64_t(range.length())},
           {"index_kind", range.indexEnumeration ? "enumeration" : "integer"}};
-      if (range.indexEnumeration) {
-        const auto definition = intentNominalTypes_.find(range.indexEnumeration);
-        bounds["index_type"] = definition == intentNominalTypes_.end() ?
-            Intent(intentDeclaration(range.indexEnumeration->name, "type")) : definition->second;
-      }
+      if (range.indexEnumeration) bounds["index_type"] = enumerationIntent(range.indexEnumeration);
       ranges.emplace_back(std::move(bounds));
     }
     result["ranges"] = std::move(ranges);
     if (!type.ranges.empty()) {
       result["kind"] = "array";
-      auto element = type;
-      element.ranges.erase(element.ranges.begin());
-      element.removeOuterType();
-      result["element_type"] = shapeIntent(element);
+      result["element_type"] = shapeIntent(type.element());
     } else if (type.enumeration) {
       result["kind"] = "enumeration";
-      const auto definition = intentNominalTypes_.find(type.enumeration);
-      result["declaration"] = definition == intentNominalTypes_.end() ?
-          Intent(intentDeclaration(type.enumeration->name, "type")) : definition->second;
+      result["declaration"] = enumerationIntent(type.enumeration);
       result["encoding"] = "unsigned_binary_ordinal";
       IntentList literals;
       for (size_t i = 0; i < type.enumeration->literals.size(); ++i) {
@@ -879,7 +1068,7 @@ class RTLConstructor {
       result["declaration_id"] = std::get<IntentDict>(found->second.value).at("id");
     else {
       static const std::set<std::string> builtins{"bit", "bit_vector", "boolean", "integer", "natural", "positive",
-          "string", "std_logic", "std_ulogic", "std_logic_vector", "std_ulogic_vector", "signed", "unsigned"};
+          "character", "string", "std_logic", "std_ulogic", "std_logic_vector", "std_ulogic_vector", "signed", "unsigned"};
       if (builtins.contains(key(type.name))) {
         result["identity_status"] = "builtin";
         result["builtin_type"] = key(type.name);
@@ -917,6 +1106,7 @@ class RTLConstructor {
       const auto id = key(name);
       if (integers_.contains(id)) record["effective_value"] = integers_.at(id);
       else if (booleans_.contains(id)) record["effective_value"] = bool(booleans_.at(id));
+      else if (strings_.contains(id)) record["effective_value"] = strings_.at(id);
       else if (objects_.contains(id)) {
         const auto& value = objects_.at(id).value;
         record["resolved_type"] = shapeIntent(value.shape);
@@ -952,7 +1142,16 @@ class RTLConstructor {
 
   template<typename T>
   T* origin(T* object) const {
-    return libraryContext_.sourceMap.annotate(object, diagnosticSpan);
+    libraryContext_.sourceMap.annotate(object, diagnosticSpan);
+    // An instance built while a concurrent assignment is lowered carries its
+    // statement; one shared by several statements keeps the first.
+    if constexpr (std::is_base_of_v<SNLInstance, T>) {
+      if (object && statement_) {
+        auto* infos = object->getRTLInfos();
+        if (infos && !infos->getSourceStatement()) infos->setSourceStatement(*statement_);
+      }
+    }
+    return object;
   }
   std::vector<SNLInstance*> origin(std::vector<SNLInstance*> instances) const {
     for (auto* instance : instances) origin(instance);
@@ -983,28 +1182,55 @@ class RTLConstructor {
       if (!object.variable && !object.constant)
         for (auto* bit : object.value.bits) result.signals.emplace(bit, name);
     if (process.allSensitivity) return result;
-    const auto add = [&](const vhdl::Name& name, const std::vector<vhdl::Name>& fields) {
+    const auto add = [&](const vhdl::Name& name, const std::vector<std::unique_ptr<Expr>>& selectors) {
       DiagnosticScope location(name.span);
-      auto selected = selection(key(name));
+      auto selected = selection(name, selectors);
       const auto& object = objects_.at(selected.name);
       if (object.variable || object.constant) fail("process sensitivity requires signals");
-      for (const auto& member : fields) field(selected, key(member));
-      if (fields.empty()) result.names.insert(key(name));
+      if (selectors.empty()) result.names.insert(key(name));
       for (size_t i = 0; i < selected.shape.size(); ++i)
         result.bits.insert(object.value.bits[selected.offset + i]);
     };
     if (process.sensitivityList.empty()) add(process.sensitivity, {});
-    else for (size_t i = 0; i < process.sensitivityList.size(); ++i)
-      add(process.sensitivityList[i], process.sensitivityFields.empty() ?
-          std::vector<vhdl::Name>{} : process.sensitivityFields[i]);
+    else for (const auto& entry : process.sensitivityList) add(entry.name, entry.selectors);
     return result;
   }
 
-  void checkDriven(const std::string& name, const Object& object) {
-    if (object.variable || object.input || object.constant) return;
-    for (auto* bit : object.value.bits)
-      if (!memoryStorageBits_.contains(bit) && (object.output || reads_.contains(bit)) && !drivers_.contains(bit))
-        fail("signal bit has no driver: " + name);
+  SNLBitNet* processClock(const vhdl::ClockedProcess& process, const Sensitivity& sensitivity) {
+    const auto clock = selection(process.eventSignal, process.eventSelectors);
+    const auto& object = objects_.at(clock.name);
+    if (object.output && !object.input) fail("clock must name an input port or an internal signal");
+    if (object.variable || object.constant || !clock.shape.ranges.empty() || clock.shape.size() != 1 ||
+        (clock.shape.types != std::vector<std::string>{"bit"} &&
+         clock.shape.types != std::vector<std::string>{"std_logic"}) ||
+        (process.level != "'1'" && process.level != "'0'"))
+      fail("clock must name a scalar logic signal with a binary edge level");
+    if (process.edgeForm == vhdl::ClockEdgeForm::EventAndLevel) {
+      const auto level = selection(process.levelSignal, process.levelSelectors);
+      if (level.name != clock.name || level.offset != clock.offset || !compatible(level.shape, clock.shape))
+        fail("clock event and level must match");
+    } else if (clock.shape.types.front() == "std_logic" &&
+        !logicVisible(process.edgeForm == vhdl::ClockEdgeForm::RisingEdgeCall ? "rising_edge" : "falling_edge")) {
+      fail("logic clock edge function is not visible");
+    }
+    auto* net = object.value.bits.at(clock.offset);
+    if (!sensitivity.bits.contains(net)) fail("clock is absent from process sensitivity");
+    return net;
+  }
+
+  void warnIfUndriven(const std::string& name, const Object& object) const {
+    if (object.variable || object.input || object.constant || object.bidirectional) return;
+    const auto& bits = object.value.bits;
+    const auto undriven = std::count_if(bits.begin(), bits.end(), [&](auto* bit) {
+      return !memoryStorageBits_.contains(bit) && (object.output || reads_.contains(bit)) &&
+          !drivers_.contains(bit);
+    });
+    if (undriven) {
+      libraryContext_.warn("undriven-signal",
+          std::string(object.output ? "output port '" : "signal '") + name + "' has " +
+              std::to_string(undriven) + (undriven == 1 ? " undriven bit" : " undriven bits"),
+          object.declaration.span);
+    }
   }
 
   struct InitializerScope {
@@ -1030,7 +1256,7 @@ class RTLConstructor {
     const bool deferred = arrays_.contains(type.types.front()) && type.fields.empty();
     for (const auto& name : signal.names) {
       objectIntent(name, signal.type, type, "signal");
-      addObject(name, type, false, false, false, false, deferred);
+      addObject(name, type, false, deferred);
       if (deferred) pendingSignals_.emplace(key(name), PendingSignal{name, signal.span, initial ? initial->bits : Bits{}});
     }
     if (initial && !deferred) {
@@ -1096,10 +1322,252 @@ class RTLConstructor {
     std::string initial;
   };
 
+  struct SharedMemoryPort {
+    Bits writeAddress, writeData;
+    SNLBitNet* writeEnable;
+    MemoryRead read;
+    SNLBitNet* clock;
+    NLDB0::MemoryReadMode mode;
+    bool readWhenIdle;
+    std::string readInitial;
+  };
+  struct SharedMemory {
+    vhdl::Name declaration;
+    Range bounds;
+    Shape word;
+    std::string initial;
+    std::vector<SharedMemoryPort> ports;
+  };
+
+  static std::string memoryInitial(const Range& bounds, size_t width, const Bits& data) {
+    if (data.empty()) return {};
+    // The primitive's least significant word is address zero.
+    std::string initial = std::to_string(data.size()) + "'b";
+    const auto low = std::min(bounds.left, bounds.right);
+    for (size_t address = bounds.size(); address; --address) {
+      const auto position = bounds.position(low + int64_t(address - 1)) * width;
+      for (size_t bit = 0; bit < width; ++bit) {
+        const auto* net = data[position + bit];
+        if (!net || !net->isConstant()) fail("memory initializer must be static");
+        initial += initialDigit(net);
+      }
+    }
+    return compactMemoryInitial(initial);
+  }
+
+  static char initialDigit(const SNLBitNet* bit) {
+    return bit->isConstant0() ? '0' : bit->isConstant1() ? '1' : bit->isConstantX() ? 'x' : 'z';
+  }
+
+  std::string sharedMemoryInitial(const Expr* expr, const Shape& type, const Shape& word) {
+    if (!expr) return type.types.back() == "bit" ? "1'b0" : "";
+    if (expr->kind != Expr::Kind::Others)
+      return memoryInitial(type.ranges.front(), word.size(), initializer(*expr, type).bits);
+
+    // An others aggregate supplies one word. Evaluate it once, without
+    // expanding the array into a vector of net pointers.
+    const auto value = initializer(*expr->left, word);
+    std::string digits;
+    for (auto* bit : value.bits) digits += initialDigit(bit);
+    const auto size = type.declaredSize();
+    if (digits.find_first_not_of('0') == std::string::npos) return "1'b0";
+    auto initial = std::to_string(size) + "'b";
+    if ((digits.front() == 'x' || digits.front() == 'z') &&
+        digits.find_first_not_of(digits.front()) == std::string::npos) return initial + digits.front();
+    initial.reserve(initial.size() + size);
+    for (size_t address = 0; address < type.ranges.front().length(); ++address) initial += digits;
+    return compactMemoryInitial(initial);
+  }
+
+  void addSharedMemory(const vhdl::VariableDeclaration& variable) {
+    const auto type = shape(variable.type);
+    if (type.ranges.empty() || !arrays_.contains(type.types.front()) || type.ranges.size() > 2 ||
+        !type.fields.empty() || type.ranges.front().indexEnumeration || !type.declaredSize() ||
+        (type.types.back() != "bit" && type.types.back() != "std_logic" && type.types.back() != "std_ulogic") ||
+        std::min(type.ranges.front().left, type.ranges.front().right) < 0 ||
+        std::max(type.ranges.front().left, type.ranges.front().right) > INT32_MAX)
+      fail("architecture shared variables require a nonempty logic array for RAM inference");
+    const auto bounds = type.ranges.front();
+    const auto word = type.element();
+    word.size(); // A word still has to fit in the elaborated netlist.
+    const auto initial = sharedMemoryInitial(variable.initializer.get(), type, word);
+    for (const auto& name : variable.names) {
+      objectIntent(name, variable.type, type, "variable");
+      sharedMemories_.emplace(key(name), SharedMemory{name, bounds, word, initial, {}});
+    }
+  }
+
+  bool lowerSharedMemoryPort(const vhdl::ClockedProcess& process) {
+    if (sharedMemories_.empty() || process.combinational || process.asynchronousReset ||
+        !process.sampledEdges.empty() || !process.variables.empty() ||
+        !process.constants.empty() || !process.arrayTypes.empty() || !process.recordTypes.empty() ||
+        !process.enumerationTypes.empty() || !process.subtypes.empty() || !process.functions.empty()) return false;
+    const vhdl::Assignment* read;
+    const vhdl::Assignment* write;
+    Expr simpleEnable;
+    const Expr* enable = nullptr;
+    bool readWhenIdle = false;
+    auto mode = NLDB0::MemoryReadMode::ReadFirst;
+    // The simple clocked parser stores a scalar equality's then branch in resetAssignments.
+    const bool simple = process.sensitivityList.empty();
+    if (simple) {
+      if (!process.resetSignal || process.enableSignal || process.resetAssignments.size() != 1 ||
+          process.assignments.size() != 1) return false;
+      write = &process.resetAssignments.front();
+      read = &process.assignments.front();
+      const auto& signal = *process.resetSignal;
+      simpleEnable.kind = Expr::Kind::Binary;
+      simpleEnable.text = "=";
+      simpleEnable.span = signal.span;
+      simpleEnable.left = std::make_unique<Expr>();
+      simpleEnable.left->kind = Expr::Kind::Name;
+      simpleEnable.left->text = signal.spelling;
+      simpleEnable.left->canonical = key(signal);
+      simpleEnable.left->span = signal.span;
+      simpleEnable.right = std::make_unique<Expr>();
+      simpleEnable.right->kind = Expr::Kind::CharacterLiteral;
+      simpleEnable.right->text = process.resetLevel;
+      simpleEnable.right->span = signal.span;
+      enable = &simpleEnable;
+      readWhenIdle = true;
+    } else {
+      if (!process.assignments.empty() || process.statements.empty()) return false;
+      const auto& first = process.statements.front();
+      const Statement* readStatement;
+      const Statement* writeStatement;
+      if (process.statements.size() == 1 && first.kind == Statement::Kind::If &&
+          first.statements.size() == 1 && first.alternative.size() == 1) {
+        readWhenIdle = true;
+        readStatement = &first.alternative.front();
+        writeStatement = &first.statements.front();
+        enable = first.condition.get();
+      } else if (process.statements.size() == 2) {
+        const bool writeFirst = first.kind == Statement::Kind::If ||
+            (first.kind == Statement::Kind::Assignment && first.assignment.kind == vhdl::AssignmentKind::Variable);
+        readStatement = &process.statements[writeFirst ? 1 : 0];
+        writeStatement = &process.statements[writeFirst ? 0 : 1];
+        if (writeFirst) mode = NLDB0::MemoryReadMode::WriteFirst;
+        if (writeStatement->kind == Statement::Kind::If && writeStatement->statements.size() == 1 &&
+            writeStatement->alternative.empty()) {
+          enable = writeStatement->condition.get();
+          writeStatement = &writeStatement->statements.front();
+        }
+      } else return false;
+      if (readStatement->kind != Statement::Kind::Assignment || writeStatement->kind != Statement::Kind::Assignment)
+        return false;
+      read = &readStatement->assignment;
+      write = &writeStatement->assignment;
+    }
+    const auto& result = *read;
+    if (result.kind != vhdl::AssignmentKind::Signal || result.selector || !result.value ||
+        result.value->kind != Expr::Kind::Indexed || result.value->left->kind != Expr::Kind::Name)
+      return false;
+    const auto name = key(*result.value->left);
+    const auto found = sharedMemories_.find(name);
+    if (found == sharedMemories_.end()) return false;
+    DiagnosticScope location(process.span);
+    auto& memory = found->second;
+    const auto& update = *write;
+    if (update.kind != vhdl::AssignmentKind::Variable ||
+        key(update.target) != name || update.indices.size() != 1 || !update.value || update.selector)
+      fail("shared RAM port requires one whole-word write and one read, either unconditional or in the write guard's else branch");
+    if (process.level != "'1'" || (!simple && process.sensitivityList.size() != 1))
+      fail("shared RAM port requires a rising-edge process with one sensitivity entry");
+    auto* clock = processClock(process, processSensitivity(process));
+    const State state;
+    const auto address = [&](const Expr& index) {
+      const auto low = std::min(memory.bounds.left, memory.bounds.right);
+      const auto high = std::max(memory.bounds.left, memory.bounds.right);
+      const auto width = std::max<size_t>(1, std::bit_width(memory.bounds.length() - 1));
+      if (isStaticIndex(index)) {
+        const auto value = arrayIndex(index, memory.bounds);
+        memory.bounds.position(value);
+        return number(value - low, {{"integer"}, {}, width}).bits;
+      }
+      auto value = expression(index, state);
+      if (!value.shape.integerWidth || value.shape.signedInteger || low != 0 ||
+          value.bits.size() > 31 || (uint64_t{1} << value.bits.size()) - 1 > uint64_t(high))
+        fail("shared RAM address must be provably within the declared array bounds");
+      return resize(std::move(value.bits), width);
+    };
+    auto target = selection(key(result.target));
+    auto& object = objects_.at(target.name);
+    if (object.input || object.constant || object.variable || memories_.contains(target.name))
+      fail("shared RAM read requires a writable signal destination");
+    for (const auto& indexExpression : result.indices) index(target, *indexExpression);
+    if (target.shape.size() != memory.word.size() || !compatible(target.shape, memory.word))
+      fail("shared RAM read destination has an incompatible word type");
+    Bits data;
+    std::string readInitial;
+    for (size_t bit = 0; bit < target.shape.size(); ++bit) {
+      auto* net = object.value.bits.at(target.offset + bit);
+      if (!drivers_.insert(net).second) fail("multiple drivers for clocked signal");
+      data.push_back(net);
+      if (auto initial = initialValues_.find(net); initial != initialValues_.end()) {
+        readInitial += initialDigit(initial->second);
+        initializedFlops_.insert(net);
+      } else readInitial += target.shape.types.back() == "bit" ? '0' : 'x';
+    }
+    memory.ports.push_back({
+        address(*update.indices.front()), expression(*update.value, state, &memory.word).bits,
+        enable ? conditionValue(expression(*enable, state)).bits.front() : constant(true),
+        {address(*result.value->right), std::move(data)}, clock, mode, readWhenIdle, std::move(readInitial)});
+    return true;
+  }
+
+  void finalizeSharedMemories() {
+    for (const auto& [name, memory] : sharedMemories_) {
+      DiagnosticScope location(memory.declaration.span);
+      if (memory.ports.empty() || memory.ports.size() > 2)
+        fail("architecture shared variable requires one or two clocked RAM ports: " + name);
+      NLDB0::MemorySignature signature;
+      signature.depth = memory.bounds.length();
+      signature.width = memory.word.size();
+      signature.abits = memory.ports.front().writeAddress.size();
+      signature.readPorts = signature.writePorts = memory.ports.size();
+      signature.independentWriteClocks = true;
+      for (size_t port = 0; port < memory.ports.size(); ++port) {
+        const auto& access = memory.ports[port];
+        signature.readConfigs.push_back({.clocked = true, .enabled = access.readWhenIdle, .mode = access.mode,
+            .enableActiveLow = access.readWhenIdle, .writeClockPort = port});
+      }
+      auto* instance = createMemoryInstance(name, signature, memory.initial);
+      auto* model = instance->getModel();
+      const Bits writeMask(signature.width, constant(true));
+      std::string readInitial;
+      for (size_t port = 0; port < memory.ports.size(); ++port) {
+        const auto& access = memory.ports[port];
+        connectMemory(instance, model->getBusTerm(NLName("WCLK")), {access.clock}, port);
+        connectMemory(instance, NLDB0::getMemoryWriteEnable(model), {access.writeEnable}, port);
+        // The VHDL else branch reads only when this port is not writing, even at a different address.
+        if (access.readWhenIdle)
+          connectMemory(instance, model->getBusTerm(NLName("REN")), {access.writeEnable}, port);
+        connectMemory(instance, NLDB0::getMemoryWriteAddress(model), access.writeAddress, port * signature.abits);
+        connectMemory(instance, NLDB0::getMemoryReadAddress(model), access.read.address, port * signature.abits);
+        connectMemory(instance, NLDB0::getMemoryWriteData(model), access.writeData, port * signature.width);
+        connectMemory(instance, model->getBusTerm(NLName("WMASK")), writeMask, port * signature.width);
+        connectMemory(instance, NLDB0::getMemoryReadData(model), access.read.data, port * signature.width);
+        readInitial = access.readInitial + readInitial;
+      }
+      SNLInstParameter::create(instance, model->getParameter(NLName("RD_INIT")),
+          NLDB0::formatBitVectorValue(readInitial.size(), readInitial));
+      if (memory.ports.size() == 2) libraryContext_.warn("multi_clock_memory_collision",
+          "Shared RAM '" + memory.declaration.spelling +
+          "' has unspecified results when different ports access the same address on coincident edges and either port writes.",
+          memory.declaration.span);
+    }
+  }
+
+  static bool isFieldSelector(const Expr& expression) {
+    // A selector from ".field" has no prefix. A selected expression used
+    // as an array index (for example, "(record_value.field)") has one.
+    return expression.kind == Expr::Kind::Selected && !expression.left;
+  }
+
   static std::pair<std::string, size_t> memoryTarget(const vhdl::Assignment& assignment) {
     auto name = key(assignment.target);
     size_t index = 0;
-    while (index < assignment.indices.size() && assignment.indices[index]->kind == Expr::Kind::Selected)
+    while (index < assignment.indices.size() && isFieldSelector(*assignment.indices[index]))
       name += "." + key(*assignment.indices[index++]);
     return {name, index};
   }
@@ -1115,7 +1583,7 @@ class RTLConstructor {
   // unrolled partial writes must share an address, checked during lowering.
   // Whole-word writes inside loops keep register lowering. Initial contents
   // belong to the inferred memory, without allocating per-word signal nets.
-  void inferMemories(const vhdl::GenerateStatement* scope = nullptr, std::set<std::string>* names = nullptr) {
+  void inferMemories(const auto& scope, std::set<std::string>* names = nullptr) {
     // A record field owns storage just like an ordinary array signal. Retain
     // the record's layout for other fields, but infer its array leaves using
     // the same write census and bounds contract as top-level arrays.
@@ -1148,7 +1616,7 @@ class RTLConstructor {
       if ((names && !names->contains(name)) || memories_.contains(name)) continue;
       const auto& type = object.value.shape;
       if (object.input || object.output || object.variable || object.constant ||
-          !type.fields.empty() || type.ranges.empty() || !type.size() || type.ranges.front().indexEnumeration || type.ranges.size() > 2 ||
+          !type.fields.empty() || type.ranges.empty() || !type.declaredSize() || type.ranges.front().indexEnumeration || type.ranges.size() > 2 ||
           !arrays_.contains(type.types.front()) ||
           std::min(type.ranges.front().left, type.ranges.front().right) < 0 ||
           std::max(type.ranges.front().left, type.ranges.front().right) > INT32_MAX ||
@@ -1172,7 +1640,8 @@ class RTLConstructor {
         owner = process;
         const bool partial = a.indices.size() > firstIndex + 1;
         masked |= partial;
-        supported &= process && !process->combinational && !process->asynchronousReset && (!loop || partial) &&
+        supported &= process && !process->combinational && !process->asynchronousReset &&
+            process->sampledEdges.empty() && (!loop || partial) &&
             a.kind == vhdl::AssignmentKind::Signal && a.indices.size() > firstIndex &&
             a.indices[firstIndex]->kind != Expr::Kind::Range && !isStatic(*a.indices[firstIndex]);
       };
@@ -1186,67 +1655,60 @@ class RTLConstructor {
           for (const auto& body : statement.caseBodies) scan(body, process, loop);
         }
       };
-      for (const auto& process : scope ? scope->processes : architecture_.processes) {
+      for (const auto& process : scope.processes) {
         scan(process.statements, &process, false);
         scan(process.resetStatements, &process, false);
         for (const auto& a : process.assignments)
           assignment(a, process.sensitivityList.empty() ? &process : nullptr, false);
         for (const auto& a : process.resetAssignments) assignment(a, &process, false);
       }
-      for (const auto& a : scope ? scope->assignments : architecture_.assignments) assignment(a, nullptr, false);
+      for (const auto& a : scope.assignments) assignment(a, nullptr, false);
       const auto instances = [&](const auto& instances) {
         for (const auto& instance : instances)
           for (const auto& actual : instance.actuals)
             if (key(actual) == name) supported = false;
       };
-      instances(scope ? scope->instantiations : architecture_.instantiations);
-      std::function<void(const std::vector<vhdl::GenerateStatement>&)> generates;
-      generates = [&](const auto& statements) {
-        for (const auto& generate : statements) {
-          for (const auto& a : generate.assignments) assignment(a, nullptr, true);
-          instances(generate.instantiations);
-          for (const auto& process : generate.processes) {
-            scan(process.statements, &process, true);
-            scan(process.resetStatements, &process, true);
-            for (const auto& a : process.assignments) assignment(a, &process, true);
-            for (const auto& a : process.resetAssignments) assignment(a, &process, true);
-          }
-          generates(generate.generates);
-          generates(generate.alternatives);
+      instances(scope.instantiations);
+      const auto scanNestedBody = [&](const std::vector<vhdl::Assignment>& assignments,
+                                      const std::vector<vhdl::EntityInstantiation>& instantiations,
+                                      const std::vector<vhdl::ClockedProcess>& processes) {
+        for (const auto& a : assignments) assignment(a, nullptr, true);
+        instances(instantiations);
+        for (const auto& process : processes) {
+          scan(process.statements, &process, true);
+          scan(process.resetStatements, &process, true);
+          for (const auto& a : process.assignments) assignment(a, &process, true);
+          for (const auto& a : process.resetAssignments) assignment(a, &process, true);
         }
       };
-      generates(scope ? scope->generates : architecture_.generates);
+      std::function<void(const vhdl::GenerateStatement&)> scanGenerate;
+      std::function<void(const vhdl::BlockStatement&)> scanBlock;
+      scanGenerate = [&](const vhdl::GenerateStatement& generate) {
+        scanNestedBody(generate.assignments, generate.instantiations, generate.processes);
+        for (const auto& child : generate.generates) scanGenerate(child);
+        for (const auto& block : generate.blocks) scanBlock(block);
+        for (const auto& branch : generate.alternatives) scanGenerate(branch);
+      };
+      scanBlock = [&](const vhdl::BlockStatement& block) {
+        scanNestedBody(block.assignments, block.instantiations, block.processes);
+        for (const auto& generate : block.generates) scanGenerate(generate);
+        for (const auto& child : block.blocks) scanBlock(child);
+      };
+      for (const auto& generate : scope.generates) scanGenerate(generate);
+      for (const auto& block : scope.blocks) scanBlock(block);
       if (!supported || writes != 1) continue;
       Memory memory;
       memory.process = owner;
-      memory.signature.depth = type.ranges.front().size();
-      memory.signature.width = type.size() / memory.signature.depth;
-      memory.signature.abits = 1;
-      while ((size_t(1) << memory.signature.abits) < memory.signature.depth)
-        ++memory.signature.abits;
+      memory.signature.depth = type.ranges.front().length();
+      memory.signature.width = type.element().size();
+      memory.signature.abits = std::max<size_t>(1, std::bit_width(memory.signature.depth - 1));
       memory.signature.writePorts = 1;
       memory.signature.independentWriteClocks = masked;
       Bits initial;
       if (const auto pending = pendingSignals_.find(name); pending != pendingSignals_.end()) initial = pending->second.initial;
       else if (recordMemoryObjects_.contains(name) && !object.value.bits.empty() && initialValues_.contains(object.value.bits.front()))
         for (auto* bit : object.value.bits) initial.push_back(initialValues_.at(bit));
-      if (!initial.empty()) {
-        const auto& data = initial;
-        // INIT's least significant word is address zero. VHDL arrays instead
-        // store values in declaration order, which may be descending/nonzero.
-        memory.initial = std::to_string(data.size()) + "'b";
-        const auto& bounds = type.ranges.front();
-        const auto low = std::min(bounds.left, bounds.right);
-        for (size_t address = memory.signature.depth; address; --address) {
-          const auto position = bounds.position(low + int64_t(address - 1)) * memory.signature.width;
-          for (size_t bit = 0; bit < memory.signature.width; ++bit) {
-            const auto* net = data[position + bit];
-            if (!net || !net->isConstant()) fail("memory initializer must be static");
-            memory.initial += net->isConstant0() ? '0' : net->isConstant1() ? '1' : net->isConstantX() ? 'x' : 'z';
-          }
-        }
-      }
-      if (!memory.initial.empty()) memory.initial = compactMemoryInitial(memory.initial);
+      memory.initial = memoryInitial(type.ranges.front(), memory.signature.width, initial);
       memories_.emplace(name, std::move(memory));
       if (recordMemoryObjects_.contains(name)) for (auto* bit : object.value.bits) {
         memoryStorageBits_.insert(bit);
@@ -1299,13 +1761,12 @@ class RTLConstructor {
     if (sensitivity_) for (auto* bit : objects_.at(name).value.bits)
       if (!sensitivity_->bits.contains(bit))
         fail("process sensitivity omits a memory read: " + name);
-    auto element = objects_.at(name).value.shape;
-    if (isStatic(index)) element.ranges.front().position(integer(index));
+    const auto& type = objects_.at(name).value.shape;
+    if (isStatic(index)) type.ranges.front().position(integer(index));
     auto addressValue = expression(index, state);
     if (!addressValue.shape.integerWidth) fail("array index must have integer type");
     auto [address, valid] = memoryAddress(name, std::move(addressValue.bits));
-    element.ranges.erase(element.ranges.begin());
-    element.removeOuterType();
+    auto element = type.element();
     auto& memory = memories_.at(name);
     // Reuse a port for identical resolved addresses (including constant words).
     for (const auto& read : memory.reads)
@@ -1318,46 +1779,53 @@ class RTLConstructor {
     return {element, mux(valid, data, Bits(element.size(), constant(false)))};
   }
 
+  SNLInstance* createMemoryInstance(const std::string& name, const NLDB0::MemorySignature& signature,
+                                    const std::string& initial) {
+    auto* model = NLDB0::getOrCreateMemory(signature);
+    auto instanceName = objectPrefix_ + name + "_mem";
+    for (size_t suffix = 1; design_->getInstance(NLName(instanceName)); ++suffix)
+      instanceName = objectPrefix_ + name + "_mem_" + std::to_string(suffix);
+    auto* instance = origin(SNLInstance::create(design_, model, NLName(instanceName)));
+    // Keep resolved dimensions explicit for snapshot and API consumers.
+    for (const auto& [parameter, value] : std::vector<std::pair<std::string, size_t>>{
+        {"WIDTH", signature.width}, {"DEPTH", signature.depth}, {"ABITS", signature.abits},
+        {"RD_PORTS", signature.readPorts}, {"WR_PORTS", signature.writePorts}})
+      SNLInstParameter::create(instance, model->getParameter(NLName(parameter)), std::to_string(value));
+    if (!initial.empty()) {
+      SNLInstParameter::create(instance, model->getParameter(NLName("INIT_ENABLE")), "1");
+      SNLInstParameter::create(instance, model->getParameter(NLName("INIT")), initial);
+    }
+    return instance;
+  }
+
+  static void connectMemory(SNLInstance* instance, SNLBusTerm* term, const Bits& bits, size_t offset = 0) {
+    for (size_t i = 0; i < bits.size(); ++i)
+      instance->setTermNet(term->getBit(offset + bits.size() - 1 - i), bits[i]);
+  }
+
   void finalizeMemories(const std::set<std::string>* names = nullptr) {
     for (auto& [name, memory] : memories_) {
       if (names && !names->contains(name)) continue;
       DiagnosticScope location(memory.process->span);
       if (!memory.clock) fail("inferred memory has no clocked writer: " + name);
       memory.signature.readPorts = std::max<size_t>(1, memory.reads.size());
-      auto* model = NLDB0::getOrCreateMemory(memory.signature);
-      auto instanceName = objectPrefix_ + name + "_mem";
-      for (size_t suffix = 1; design_->getInstance(NLName(instanceName)); ++suffix)
-        instanceName = objectPrefix_ + name + "_mem_" + std::to_string(suffix);
-      auto* instance = origin(SNLInstance::create(design_, model, NLName(instanceName)));
-      // Keep resolved dimensions explicit for snapshot and API consumers.
-      for (const auto& [parameter, value] : std::vector<std::pair<std::string, size_t>>{
-          {"WIDTH", memory.signature.width}, {"DEPTH", memory.signature.depth},
-          {"ABITS", memory.signature.abits}, {"RD_PORTS", memory.signature.readPorts},
-          {"WR_PORTS", memory.signature.writePorts}})
-        SNLInstParameter::create(instance, model->getParameter(NLName(parameter)), std::to_string(value));
-      if (!memory.initial.empty()) {
-        SNLInstParameter::create(instance, model->getParameter(NLName("INIT_ENABLE")), "1");
-        SNLInstParameter::create(instance, model->getParameter(NLName("INIT")), memory.initial);
-      }
+      auto* instance = createMemoryInstance(name, memory.signature, memory.initial);
+      auto* model = instance->getModel();
       instance->setTermNet(NLDB0::getMemoryClock(model), memory.clock);
       instance->setTermNet(NLDB0::getMemoryReset(model), constant(false));
-      const auto connect = [&](SNLBusTerm* term, const Bits& bits, size_t offset = 0) {
-        for (size_t i = 0; i < bits.size(); ++i)
-          instance->setTermNet(term->getBit(offset + bits.size() - 1 - i), bits[i]);
-      };
-      connect(NLDB0::getMemoryWriteAddress(model), memory.write.address);
-      connect(NLDB0::getMemoryWriteData(model), memory.write.data);
-      connect(NLDB0::getMemoryWriteEnable(model), {memory.write.enable});
+      connectMemory(instance, NLDB0::getMemoryWriteAddress(model), memory.write.address);
+      connectMemory(instance, NLDB0::getMemoryWriteData(model), memory.write.data);
+      connectMemory(instance, NLDB0::getMemoryWriteEnable(model), {memory.write.enable});
       if (memory.signature.independentWriteClocks) {
         SNLInstParameter::create(instance, model->getParameter(NLName("MULTI_CLOCK")), "1");
-        connect(model->getBusTerm(NLName("WCLK")), {memory.clock});
-        connect(model->getBusTerm(NLName("WMASK")), memory.write.mask);
+        connectMemory(instance, model->getBusTerm(NLName("WCLK")), {memory.clock});
+        connectMemory(instance, model->getBusTerm(NLName("WMASK")), memory.write.mask);
       }
       if (memory.reads.empty()) {
-        connect(NLDB0::getMemoryReadAddress(model), Bits(memory.signature.abits, constant(false)));
+        connectMemory(instance, NLDB0::getMemoryReadAddress(model), Bits(memory.signature.abits, constant(false)));
       } else for (size_t port = 0; port < memory.reads.size(); ++port) {
-        connect(NLDB0::getMemoryReadAddress(model), memory.reads[port].address, port * memory.signature.abits);
-        connect(NLDB0::getMemoryReadData(model), memory.reads[port].data, port * memory.signature.width);
+        connectMemory(instance, NLDB0::getMemoryReadAddress(model), memory.reads[port].address, port * memory.signature.abits);
+        connectMemory(instance, NLDB0::getMemoryReadData(model), memory.reads[port].data, port * memory.signature.width);
       }
       // The declaration's temporary word nets are replaced entirely by RAM.
       std::set<SNLNet*> nets;
@@ -1395,6 +1863,26 @@ class RTLConstructor {
     return result;
   }
 
+  vhdl::DiscreteRange fixedRange(const Range& bounds, const vhdl::SourceSpan& span) {
+    const auto literal = [&](int64_t value) {
+      auto expression = std::make_shared<Expr>();
+      expression->kind = Expr::Kind::IntegerLiteral;
+      expression->text = std::to_string(value);
+      expression->span = span;
+      if (value < 0) {
+        auto magnitude = std::make_unique<Expr>();
+        magnitude->kind = Expr::Kind::IntegerLiteral;
+        magnitude->text = expression->text.substr(1);
+        magnitude->span = span;
+        expression->kind = Expr::Kind::Unary;
+        expression->text = "-";
+        expression->left = std::move(magnitude);
+      }
+      return expression;
+    };
+    return {bounds.left, bounds.right, bounds.ascending, span, literal(bounds.left), literal(bounds.right)};
+  }
+
   void addSubtype(const vhdl::SubtypeDeclaration& declaration) {
     DiagnosticScope location(declaration.span);
     const auto name = key(declaration.name);
@@ -1407,11 +1895,15 @@ class RTLConstructor {
       fail("duplicate or shadowing subtype: " + name);
     const bool alias = subtypes_.contains(key(declaration.type.name));
     auto type = resolveSubtype(declaration.type);
-    const auto base = key(type.name);
+    auto base = key(type.name);
+    if (!alias) base = resolvedNumericType(base);
+    if (arithVectorType(base)) {
+      type.name.canonical = base;
+    }
     const bool integerType = base == "integer" || base == "natural" || base == "positive";
-    const bool vectorType = base == "bit_vector" || ((stdLogic_ || alias) &&
-        (base == "std_logic_vector" || base == "std_ulogic_vector")) ||
-        ((numeric_ || alias) && (base == "signed" || base == "unsigned"));
+    const bool vectorType = base == "bit_vector" || ((base == "std_logic_vector" || base == "std_ulogic_vector") &&
+        (logicVisible(base) || alias)) ||
+        arithVectorType(base) || (numericVectorType(base) && (numericVisible(base) || alias));
     if (type.constraint) {
       if (!integerType && !vectorType && !arrayDeclarations_.contains(base))
         fail("unsupported subtype constraint");
@@ -1419,15 +1911,7 @@ class RTLConstructor {
       if (integerType && (std::min(bounds.left, bounds.right) <
           (base == "natural" ? 0 : base == "positive" ? 1 : INT32_MIN) ||
           std::max(bounds.left, bounds.right) > INT32_MAX)) fail("subtype bounds violate the base type");
-      const auto literal = [&](int64_t value) {
-        auto expression = std::make_shared<Expr>();
-        expression->kind = Expr::Kind::IntegerLiteral;
-        expression->text = std::to_string(value);
-        expression->span = declaration.span;
-        return expression;
-      };
-      type.constraint = vhdl::DiscreteRange{bounds.left, bounds.right, bounds.ascending,
-          type.constraint->span, literal(bounds.left), literal(bounds.right)};
+      type.constraint = fixedRange(bounds, type.constraint->span);
     }
     if (!integerType && !vectorType && !arrayDeclarations_.contains(base)) shape(type);
     if (retainingIntent()) {
@@ -1452,18 +1936,18 @@ class RTLConstructor {
         name == "natural" || name == "positive" || name == "boolean") fail("duplicate or shadowing array type: " + name);
     if (declaration.indexSubtype) {
       const auto subtype = key(*declaration.indexSubtype);
-      if (subtype != "integer" && subtype != "natural" && subtype != "positive" && !enumerations_.contains(subtype))
+      if (subtype != "integer" && subtype != "natural" && subtype != "positive" && !enumerationType(subtype))
         fail("unsupported unconstrained array index subtype: " + subtype);
     }
+    const auto bounds = arrayBounds(declaration);
     arrayDeclarations_.emplace(name, &declaration);
+    arrayTypeRanges_.emplace(name, bounds);
     if (retainingIntent()) intentNominalTypes_[&declaration] = intentDeclaration(declaration.name, "type");
-    if (!declaration.indexSubtype) arrayTypeRanges_.emplace(name, arrayBounds(declaration));
     const auto elementName = key(declaration.elementType.name);
     // Integer tables are evaluated as static values, without synthesizing an
     // integer memory or losing signed values through a bit-vector conversion.
     if (elementName == "integer" || elementName == "natural" || elementName == "positive") {
-      if ((declaration.indexType && enumerations_.contains(key(*declaration.indexType))) || (declaration.indexSubtype && enumerations_.contains(key(*declaration.indexSubtype))) ||
-          (declaration.indexRange.leftExpression && enumIndexType(*declaration.indexRange.leftExpression)))
+      if (bounds.indexEnumeration && bounds.indexEnumeration != &standardCharacter())
         fail("enumeration-indexed integer constant tables are not yet supported");
       if (retainingIntent()) {
         auto record = intentDeclaration(declaration.name, "type");
@@ -1481,8 +1965,8 @@ class RTLConstructor {
     auto element = shape(declaration.elementType);
     element.types.insert(element.types.begin(), name);
     element.declarations.insert(element.declarations.begin(), &declaration);
-    element.ranges.insert(element.ranges.begin(), arrayBounds(declaration));
-    if (!declaration.indexSubtype) element.size();
+    element.ranges.insert(element.ranges.begin(), bounds);
+    if (!declaration.indexSubtype) element.declaredSize();
     arrays_.emplace(name, std::move(element));
     arrayTypeOffsets_.emplace(name, declaration.span.start.offset);
     if (retainingIntent()) {
@@ -1568,6 +2052,33 @@ class RTLConstructor {
     }
   }
 
+  using DeclarationActions = std::map<size_t, std::function<void()>>;
+
+  void orderSubprogramTypes(DeclarationActions& ordered, const auto& scope,
+                            const std::function<void(const vhdl::Name&)>& declare) {
+    for (const auto& array : scope.arrayTypes)
+      ordered.emplace(array.span.start.offset, [this, &array, declare] {
+        declare(array.name);
+        addArray(array);
+      });
+    for (const auto& record : scope.recordTypes)
+      ordered.emplace(record.span.start.offset, [this, &record, declare] {
+        declare(record.name);
+        addRecord(record);
+      });
+    for (const auto& enumeration : scope.enumerationTypes)
+      ordered.emplace(enumeration.span.start.offset, [this, &enumeration, declare] {
+        declare(enumeration.name);
+        for (const auto& literal : enumeration.literals) declare(literal);
+        addEnumeration(enumeration);
+      });
+    for (const auto& subtype : scope.subtypes)
+      ordered.emplace(subtype.span.start.offset, [this, &subtype, declare] {
+        declare(subtype.name);
+        addSubtype(subtype);
+      });
+  }
+
   void declarations(const std::vector<vhdl::ArrayTypeDeclaration>& arrays,
                     const std::vector<vhdl::ConstantDeclaration>& constants,
                     const std::vector<vhdl::RecordTypeDeclaration>& records,
@@ -1575,8 +2086,15 @@ class RTLConstructor {
                     const std::vector<vhdl::EnumerationTypeDeclaration>& enumerations = {},
                     const std::vector<vhdl::FunctionDeclaration>& functions = {},
                     const std::vector<vhdl::SubtypeDeclaration>& subtypes = {}, LocalBindings* bindings = nullptr,
-                    const std::vector<vhdl::AliasDeclaration>& aliases = {}) {
+                    const std::vector<vhdl::AliasDeclaration>& aliases = {},
+                    const std::vector<vhdl::VariableDeclaration>& sharedVariables = {}) {
     std::map<size_t, std::function<void()>> ordered;
+    for (const auto& variable : sharedVariables)
+      ordered.emplace(variable.span.start.offset, [&variable, this, bindings] {
+        DiagnosticScope location(variable.span);
+        if (bindings) for (const auto& name : variable.names) bindings->declare(key(name));
+        addSharedMemory(variable);
+      });
     for (const auto& alias : aliases)
       ordered.emplace(alias.span.start.offset, [&alias, this, bindings] {
         DiagnosticScope location(alias.span);
@@ -1636,33 +2154,107 @@ class RTLConstructor {
     if (type.constraint) range(*type.constraint).position(value);
   }
 
+  Range positionalArrayBounds(const Expr& value, const Range& domain) {
+    if (value.kind != Expr::Kind::Aggregate || value.elements.empty() ||
+        std::any_of(value.elements.begin(), value.elements.end(),
+            [](const auto& item) { return item->kind == Expr::Kind::Association; }))
+      fail("unconstrained array requires a positional aggregate or explicit bounds");
+    const auto right = domain.left + int64_t(value.elements.size()) - 1;
+    if (right > domain.right) fail("array bounds violate the index subtype");
+    return {domain.left, right, true, domain.indexEnumeration};
+  }
+
+  static Range arrayIndexDomain(const vhdl::ArrayTypeDeclaration& array,
+                               const vhdl::EnumerationTypeDeclaration* enumeration) {
+    if (enumeration)
+      return {0, int64_t(enumeration->literals.size()) - 1, true, enumeration};
+    return predefinedIntegerBounds(key(*array.indexSubtype)).value();
+  }
+
+  static bool othersChoice(const Expr& choice) {
+    return choice.kind == Expr::Kind::Name && key(choice) == "others";
+  }
+
+  static void forEachAggregateChoice(const Expr& choice, const auto& apply) {
+    if (choice.kind == Expr::Kind::Aggregate)
+      for (const auto& index : choice.elements) apply(*index);
+    else apply(choice);
+  }
+
+  bool arrayAggregateSlice(const Expr& rhs, const State& state, const Shape& target) {
+    if (target.ranges.size() != 1 || rhs.kind == Expr::Kind::CharacterLiteral) return false;
+    if (rhs.kind == Expr::Kind::Aggregate || rhs.kind == Expr::Kind::Others ||
+        rhs.kind == Expr::Kind::StringLiteral || rhs.kind == Expr::Kind::BitStringLiteral) return true;
+    return !expression(rhs, state, nullptr, 0).shape.ranges.empty();
+  }
+
+  Range arrayAggregateBounds(const Expr& aggregate, const Range& domain, const Shape& target) {
+    if (aggregate.kind == Expr::Kind::Others) fail("others requires explicit array bounds");
+    const bool named = std::any_of(aggregate.elements.begin(), aggregate.elements.end(),
+        [](const auto& item) { return item->kind == Expr::Kind::Association; });
+    if (!named) return positionalArrayBounds(aggregate, domain);
+
+    int64_t low = domain.right, high = domain.left;
+    std::optional<bool> rangeDirection;
+    bool mixedDirections = false, hasSlice = false;
+    for (const auto& item : aggregate.elements) {
+      DiagnosticScope location(item->span);
+      if (item->kind != Expr::Kind::Association)
+        fail("named and positional associations cannot be mixed in array aggregates");
+      const auto& choice = *item->left;
+      forEachAggregateChoice(choice, [&](const Expr& index) {
+        if (othersChoice(index)) fail("others requires explicit array bounds");
+        const auto selected = sliceRange(index, domain);
+        if (selected) {
+          if (!selected->length()) fail("array aggregate slice choice requires non-null static bounds");
+          if (rangeDirection && *rangeDirection != selected->ascending) mixedDirections = true;
+          rangeDirection = selected->ascending;
+          if (choice.kind != Expr::Kind::Aggregate && arrayAggregateSlice(*item->right, State{}, target))
+            hasSlice = true;
+        }
+        const auto first = selected ? selected->left : arrayIndex(index, domain);
+        const auto last = selected ? selected->right : first;
+        low = std::min({low, first, last});
+        high = std::max({high, first, last});
+      });
+    }
+    if (low < domain.left || high > domain.right) fail("array bounds violate the index subtype");
+    if (hasSlice && mixedDirections) fail("array aggregate slice choices must have the same direction");
+    // Element associations use the index subtype's direction. A slice association uses its choice's direction.
+    const bool ascending = !hasSlice || *rangeDirection;
+    return {ascending ? low : high, ascending ? high : low, ascending, domain.indexEnumeration};
+  }
+
   Range constantBounds(const vhdl::ArrayTypeDeclaration& array,
-                       const vhdl::TypeMark& type, const Expr& value) {
+                       const vhdl::TypeMark& type, const Expr& value, StaticScope* scope = nullptr) {
     if (!array.indexSubtype) {
       if (type.constraint) fail("reconstraining an array type is not supported");
-      return arrayBounds(array);
+      if (scope) {
+        if (array.indexType) fail("enumeration-indexed static integer tables are unsupported");
+        return staticRange(array.indexRange, scope);
+      }
+      return arrayTypeRanges_.at(key(array.name));
     }
     Range bounds;
     const auto subtype = key(*array.indexSubtype);
-    if (const auto found = enumerations_.find(subtype); found != enumerations_.end()) {
-      if (!type.constraint) fail("unconstrained enumeration-indexed arrays require explicit bounds");
-      return enumRange(*type.constraint, found->second);
+    if (!scope) {
+      if (const auto* enumeration = arrayTypeRanges_.at(key(array.name)).indexEnumeration) {
+        if (!type.constraint) fail("unconstrained enumeration-indexed arrays require explicit bounds");
+        return enumRange(*type.constraint, enumeration);
+      }
     }
+    if (scope && subtype != "integer" && subtype != "natural" && subtype != "positive")
+      fail("unsupported static integer table index subtype: " + subtype);
     const int64_t lower = subtype == "natural" ? 0 : subtype == "positive" ? 1 : INT32_MIN;
-    if (type.constraint) bounds = range(*type.constraint);
-    else {
-      if (value.kind != Expr::Kind::Aggregate || value.elements.empty() ||
-          std::any_of(value.elements.begin(), value.elements.end(),
-              [](const auto& item) { return item->kind == Expr::Kind::Association; }))
-        fail("unconstrained array constant requires a positional aggregate or explicit bounds");
-      bounds = {lower, lower + int64_t(value.elements.size()) - 1, true};
-    }
+    if (type.constraint) bounds = scope ? staticRange(*type.constraint, scope) : range(*type.constraint);
+    else bounds = positionalArrayBounds(value, {lower, INT32_MAX, true});
     if (bounds.left < lower || bounds.right < lower || bounds.left > INT32_MAX || bounds.right > INT32_MAX)
       fail("array bounds violate the index subtype");
     return bounds;
   }
 
-  std::vector<const Expr*> arrayAggregateElements(const Expr& aggregate, const Range& bounds) {
+  std::vector<const Expr*> arrayAggregateElements(const Expr& aggregate, const Range& bounds,
+                                                  StaticScope* scope = nullptr) {
     std::vector<const Expr*> actuals(bounds.size(), nullptr);
     if (aggregate.kind == Expr::Kind::Others) {
       std::fill(actuals.begin(), actuals.end(), aggregate.left.get());
@@ -1686,25 +2278,25 @@ class RTLConstructor {
       }
       named = true;
       const auto& choice = *item->left;
-      if (choice.kind == Expr::Kind::Name && key(choice) == "others") {
+      if (othersChoice(choice)) {
         others = true;
         for (auto& actual : actuals) if (!actual) actual = item->right.get();
         continue;
       }
       if (position) fail("named and positional associations cannot be mixed in array aggregates");
-      const auto apply = [&](const Expr& index) {
-        if (index.kind == Expr::Kind::Range || arrayAttribute(index)) {
-          Range selected = arrayAttribute(index) ? attributeRange(index) :
-              Range{arrayIndex(*index.left, bounds), arrayIndex(*index.right, bounds), index.text == "to"};
-          bounds.position(selected.left);
-          bounds.position(selected.right);
-          for (size_t i = 0; i < selected.size(); ++i)
-            place(bounds.position(selected.ascending ? selected.left + i : selected.left - i), item->right.get());
-        } else place(bounds.position(arrayIndex(index, bounds)), item->right.get());
+      const auto indexValue = [&](const Expr& index) {
+        return scope ? staticInteger(index, scope) : arrayIndex(index, bounds);
       };
-      if (choice.kind == Expr::Kind::Aggregate)
-        for (const auto& index : choice.elements) apply(*index);
-      else apply(choice);
+      const auto apply = [&](const Expr& index) {
+        if (const auto selected = sliceRange(index, bounds, scope)) {
+          bounds.position(selected->left);
+          bounds.position(selected->right);
+          for (size_t i = 0; i < selected->size(); ++i)
+            place(bounds.position(selected->ascending ? selected->left + int64_t(i) : selected->left - int64_t(i)),
+                item->right.get());
+        } else place(bounds.position(indexValue(index)), item->right.get());
+      };
+      forEachAggregateChoice(choice, apply);
     }
     if (std::find(actuals.begin(), actuals.end(), nullptr) != actuals.end())
       fail("array aggregate does not cover every element");
@@ -1724,6 +2316,30 @@ class RTLConstructor {
         locallyStaticPortIndex(*expr.left) && (!expr.right || locallyStaticPortIndex(*expr.right));
   }
 
+  Value unconstrainedConstantValue(const Expr& initializer, Shape target, const Range& domain) {
+    if (initializer.kind == Expr::Kind::StringLiteral || initializer.kind == Expr::Kind::BitStringLiteral) {
+      const auto width = int64_t(vectorLiteralWidth(initializer));
+      const auto right = domain.left + width - 1;
+      if (right > domain.right) fail("array bounds violate the index subtype");
+      target.ranges.front() = {domain.left, right, true, domain.indexEnumeration};
+      return expression(initializer, State{}, &target);
+    }
+    if (initializer.kind == Expr::Kind::Aggregate || initializer.kind == Expr::Kind::Others) {
+      target.ranges.front() = arrayAggregateBounds(initializer, domain, target);
+      return expression(initializer, State{}, &target);
+    }
+    auto value = expression(initializer, State{});
+    if (value.shape.ranges.empty()) fail("constant initializer type mismatch: expected an array");
+    if (value.shape.dynamicBounds) fail("constant initializer requires static array bounds");
+    const auto& bounds = value.shape.ranges.front();
+    target.ranges.front() = {bounds.left, bounds.right, bounds.ascending, domain.indexEnumeration};
+    if (!compatible(target, value.shape)) fail("constant initializer type mismatch");
+    if (bounds.length() && (std::min(bounds.left, bounds.right) < domain.left ||
+        std::max(bounds.left, bounds.right) > domain.right))
+      fail("array bounds violate the index subtype");
+    return value;
+  }
+
   void addConstant(const vhdl::ConstantDeclaration& declaration) {
     struct Capture {
       RTLConstructor& owner;
@@ -1740,7 +2356,12 @@ class RTLConstructor {
           integerTables_.contains(key(id)) || (enumerations_.contains(key(id)) || records_.contains(key(id))) || arrayDeclarations_.contains(key(id)))
         fail("duplicate constant: " + key(id));
     if (name == "string") {
-      // String constants are synthesis diagnostics metadata; retain no hardware value.
+      // Reuse the static string evaluator for elaboration. Other string
+      // initializers may still appear in ignored report and assertion text.
+      if (!type.constraint && staticString(*declaration.value)) {
+        const auto value = stringValue(*declaration.value);
+        for (const auto& id : declaration.object.names) strings_.emplace(key(id), value);
+      }
       return;
     }
     if (name == "boolean") {
@@ -1762,16 +2383,16 @@ class RTLConstructor {
       }
       return;
     }
-    auto constantType = type;
+    const auto& initializer = *declaration.value;
     if (arrayDeclarations_.contains(name)) {
       const auto& array = *arrayDeclarations_.at(name);
       if (libraryContext_.precedes(type.name.span.start.offset, array.span.start.offset)) fail("array type used before declaration");
-      const auto bounds = constantBounds(array, type, *declaration.value);
-      if (!bounds.size()) fail("null array constant is unsupported");
       const auto element = key(array.elementType.name);
       if (element == "integer" || element == "natural" || element == "positive") {
+        const auto bounds = constantBounds(array, type, initializer);
+        if (!bounds.size()) fail("null array constant is unsupported");
         IntegerTable table{bounds, {}, &array};
-        for (const auto* item : arrayAggregateElements(*declaration.value, bounds)) {
+        for (const auto* item : arrayAggregateElements(initializer, bounds)) {
           const auto value = integer(*item);
           checkInteger(value, array.elementType);
           table.values.push_back(value);
@@ -1779,113 +2400,144 @@ class RTLConstructor {
         for (const auto& id : declaration.object.names) integerTables_.emplace(key(id), table);
         return;
       }
-      if (array.indexSubtype && !bounds.indexEnumeration) constantType.constraint = vhdl::DiscreteRange{
-          bounds.left, bounds.right, bounds.ascending, {}, {}, {}};
     }
-    const auto target = shape(constantType);
-    const auto value = expression(*declaration.value, State{}, &target);
+    const auto* openArray = unconstrainedArray(type);
+    const bool inferBounds = openArray || (!type.constraint && logicVectorType(name));
+    const auto target = shape(declaration.object.type, inferBounds);
+    auto value = [&] {
+      if (inferBounds) {
+        const auto domain = openArray ? arrayIndexDomain(*openArray, target.ranges.front().indexEnumeration) :
+            predefinedIntegerBounds("natural").value();
+        return unconstrainedConstantValue(initializer, target, domain);
+      }
+      if (arrayDeclarations_.contains(name) && !target.size()) fail("null array constant is unsupported");
+      auto result = expression(initializer, State{}, &target);
+      if (!target.ranges.empty()) result.shape = target;
+      return result;
+    }();
     for (auto* bit : value.bits) if (!bit->isConstant()) fail("constant initializer must be static");
     for (const auto& id : declaration.object.names)
       objects_.emplace(key(id), Object{value, false, false, false, true});
   }
 
-  void checkLabels(const std::vector<vhdl::GenerateStatement>& generates,
-                   const std::vector<vhdl::EntityInstantiation>& instances) {
+  void checkLabels(const auto& scope) {
     std::set<std::string> labels;
-    for (const auto& instance : instances)
+    for (const auto& instance : scope.instantiations)
       if (!labels.insert(key(instance.label)).second) fail("duplicate concurrent label");
-    for (const auto& generate : generates) {
+    for (const auto& process : scope.processes)
+      if (process.label && !labels.insert(key(*process.label)).second) fail("duplicate concurrent label");
+    for (const auto& block : scope.blocks) {
+      if (!labels.insert(key(block.label)).second) fail("duplicate concurrent label");
+      checkLabels(block);
+    }
+    for (const auto& generate : scope.generates) {
       if (!generate.label.spelling.empty() && !labels.insert(key(generate.label)).second)
         fail("duplicate concurrent label");
-      checkLabels(generate.generates, generate.instantiations);
+      checkLabels(generate);
       for (const auto& branch : generate.alternatives)
-        checkLabels(branch.generates, branch.instantiations);
+        checkLabels(branch);
     }
   }
 
-  void lowerGenerate(const vhdl::GenerateStatement& generate, const State& state,
-                     const std::string& prefix = "") {
-    DiagnosticScope location(generate.conditional ? generate.label.span : generate.iterator.span);
-    const auto body = [&](const vhdl::GenerateStatement& branch, const std::string& scope) {
-      if (++steps_ > 100000) fail("static generate elaboration limit exceeded");
-      const auto outerPrefix = objectPrefix_;
-      objectPrefix_ = scope;
-      declarations(branch.arrayTypes, branch.constants, branch.recordTypes, branch.signals, branch.enumerationTypes, branch.functions, branch.subtypes);
-      std::set<std::string> localSignals;
-      for (const auto& signal : branch.signals) for (const auto& name : signal.names) localSignals.insert(key(name));
-      inferMemories(&branch, &localSignals);
-      for (const auto& assignment : branch.assignments) concurrent(assignment, state);
-      for (const auto& child : branch.generates) lowerGenerate(child, state, scope);
-      for (const auto& instance : branch.instantiations) lowerInstance(instance, scope);
-      for (const auto& process : branch.processes) lowerProcess(process);
-      finalizeMemories(&localSignals);
-      for (const auto& name : localSignals) {
-        memories_.erase(name);
-        if (recordMemoryObjects_.erase(name)) objects_.erase(name);
+  void lowerNestedScopes(const auto& parent, const State& state, const std::string& prefix) {
+    for (const auto& generate : parent.generates) lowerGenerate(generate, state, prefix);
+    for (const auto& block : parent.blocks) {
+      DiagnosticScope location(block.label.span);
+      lowerScopedBody(block, state, prefix + block.label.spelling + ".", true);
+    }
+  }
+
+  void lowerScopedBody(const auto& branch, const State& state, const std::string& scope,
+                       bool block = false) {
+    if (++steps_ > 100000)
+      fail(block ? "static block elaboration limit exceeded" :
+                                       "static generate elaboration limit exceeded");
+    const auto outerPrefix = objectPrefix_;
+    objectPrefix_ = scope;
+    std::optional<LocalBindings> bindings;
+    if (block) bindings.emplace(*this, true);
+    declarations(branch.arrayTypes, branch.constants, branch.recordTypes, branch.signals,
+                 branch.enumerationTypes, branch.functions, branch.subtypes, bindings ? &*bindings : nullptr);
+    std::set<std::string> localSignals;
+    for (const auto& signal : branch.signals) for (const auto& name : signal.names) localSignals.insert(key(name));
+    inferMemories(branch, &localSignals);
+    for (const auto& assignment : branch.assignments) concurrent(assignment, state);
+    lowerNestedScopes(branch, state, scope);
+    for (const auto& instance : branch.instantiations) lowerInstance(instance, scope);
+    for (const auto& process : branch.processes) lowerProcess(process);
+    finalizeMemories(&localSignals);
+    for (const auto& name : localSignals) {
+      memories_.erase(name);
+      if (recordMemoryObjects_.erase(name)) objects_.erase(name);
+    }
+    // Bindings are local to this elaborated body; hardware and driver tracking
+    // remain live after the scope ends, including reads through outer signals.
+    for (const auto& signal : branch.signals) for (const auto& name : signal.names) {
+      generatedObjects_.emplace_back(scope + name.spelling, objects_.at(key(name)));
+      objects_.erase(key(name));
+    }
+    for (const auto& constant : branch.constants) for (const auto& name : constant.object.names) {
+      objects_.erase(key(name));
+      integers_.erase(key(name));
+      locallyStaticIntegers_.erase(key(name));
+      booleans_.erase(key(name));
+      strings_.erase(key(name));
+      integerTables_.erase(key(name));
+    }
+    for (const auto& array : branch.arrayTypes) {
+      arrays_.erase(key(array.name));
+      arrayDeclarations_.erase(key(array.name));
+      arrayTypeOffsets_.erase(key(array.name));
+      arrayTypeRanges_.erase(key(array.name));
+    }
+    for (const auto& record : branch.recordTypes) {
+      records_.erase(key(record.name));
+      recordOffsets_.erase(key(record.name));
+    }
+    for (const auto& subtype : branch.subtypes) subtypes_.erase(key(subtype.name));
+    for (const auto& function : branch.functions) {
+      functions_.erase(key(function.name));
+      localFunctionEnvironments_.erase(&function);
+    }
+    for (const auto& enumeration : branch.enumerationTypes) {
+      for (const auto& literal : enumeration.literals) {
+        const auto id = key(literal);
+        auto& values = enumLiterals_.at(id);
+        std::erase_if(values, [&](const auto& value) { return value.shape.enumeration == &enumeration; });
+        if (values.empty()) { enumLiterals_.erase(id); objects_.erase(id); }
+        else objects_.at(id).value = values.front();
       }
-      // Bindings are local to this elaborated body; hardware and driver tracking
-      // remain live after the scope ends, including reads through outer signals.
-      for (const auto& signal : branch.signals) for (const auto& name : signal.names) {
-        generatedObjects_.emplace_back(scope + name.spelling, objects_.at(key(name)));
-        objects_.erase(key(name));
-      }
-      for (const auto& constant : branch.constants) for (const auto& name : constant.object.names) {
-        objects_.erase(key(name));
-        integers_.erase(key(name));
-        locallyStaticIntegers_.erase(key(name));
-        booleans_.erase(key(name));
-        integerTables_.erase(key(name));
-      }
-      for (const auto& array : branch.arrayTypes) {
-        arrays_.erase(key(array.name));
-        arrayDeclarations_.erase(key(array.name));
-        arrayTypeOffsets_.erase(key(array.name));
-        arrayTypeRanges_.erase(key(array.name));
-      }
-      for (const auto& record : branch.recordTypes) {
-        records_.erase(key(record.name));
-        recordOffsets_.erase(key(record.name));
-      }
-      for (const auto& subtype : branch.subtypes) subtypes_.erase(key(subtype.name));
-      for (const auto& function : branch.functions) {
-        functions_.erase(key(function.name));
-        localFunctionEnvironments_.erase(&function);
-      }
-      for (const auto& enumeration : branch.enumerationTypes) {
-        for (const auto& literal : enumeration.literals) {
-          const auto id = key(literal);
-          auto& values = enumLiterals_.at(id);
-          std::erase_if(values, [&](const auto& value) { return value.shape.enumeration == &enumeration; });
-          if (values.empty()) { enumLiterals_.erase(id); objects_.erase(id); }
-          else objects_.at(id).value = values.front();
-        }
-        enumerations_.erase(key(enumeration.name));
-      }
-      objectPrefix_ = outerPrefix;
-    };
-    if (generate.conditional) {
+      enumerations_.erase(key(enumeration.name));
+    }
+    objectPrefix_ = outerPrefix;
+  }
+
+  void lowerGenerate(const vhdl::GenerateStatement& statement, const State& state,
+                     const std::string& prefix) {
+    DiagnosticScope location(statement.conditional ? statement.label.span : statement.iterator.span);
+    if (statement.conditional) {
       const auto selected = [&](const vhdl::GenerateStatement& branch) {
         if (!branch.condition) return true;
         const auto value = scalar(*branch.condition, nullptr);
         if (!value.boolean) fail("if generate condition must be a static boolean");
         return value.value != 0;
       };
-      const auto scope = prefix + generate.label.spelling + ".";
-      if (selected(generate)) body(generate, scope);
-      else for (const auto& branch : generate.alternatives) {
-        if (selected(branch)) { body(branch, scope); break; }
+      const auto scope = prefix + statement.label.spelling + ".";
+      if (selected(statement)) lowerScopedBody(statement, state, scope);
+      else for (const auto& branch : statement.alternatives) {
+        if (selected(branch)) { lowerScopedBody(branch, state, scope); break; }
       }
       return;
     }
-    auto name = key(generate.iterator);
-    if (reals_.contains(name) || integers_.contains(name) || objects_.contains(name) || integerTables_.contains(name) ||
+    auto name = key(statement.iterator);
+    if (reals_.contains(name) || strings_.contains(name) || integers_.contains(name) || objects_.contains(name) || integerTables_.contains(name) ||
         (enumerations_.contains(name) || records_.contains(name)) || arrayDeclarations_.contains(name)) fail("shadowed generate parameter");
-    const auto bounds = range(generate.range);
+    const auto bounds = range(statement.range);
     for (size_t i = 0; i < bounds.size(); ++i) {
       integers_[name] = bounds.ascending ? bounds.left + i : bounds.left - i;
-      const auto scope = prefix + (generate.label.spelling.empty() ? name : generate.label.spelling) +
+      const auto scope = prefix + (statement.label.spelling.empty() ? name : statement.label.spelling) +
           "[" + std::to_string(integers_[name]) + "].";
-      body(generate, scope);
+      lowerScopedBody(statement, state, scope);
     }
     integers_.erase(name);
   }
@@ -1907,6 +2559,49 @@ class RTLConstructor {
   static SNLTerm* primitiveTerm(SNLDesign* model, const vhdl::Name& name) {
     return extendedName(name) ? model->getTerm(NLName(primitiveName(name))) :
         model->getTermCaseInsensitive(NLName(name.spelling));
+  }
+
+  static SNLParameter* primitiveParameter(SNLDesign* model, const vhdl::Name& name) {
+    SNLParameter* parameter = nullptr;
+    if (extendedName(name)) {
+      parameter = model->getParameter(NLName(primitiveName(name)));
+    } else {
+      const auto folded = foldNameCase(name.spelling);
+      for (auto* candidate : model->getParameters()) {
+        if (foldNameCase(candidate->getName().getString()) != folded) continue;
+        if (parameter) fail("ambiguous primitive parameter: " + name.spelling);
+        parameter = candidate;
+      }
+    }
+    if (!parameter) fail("unknown primitive parameter: " + name.spelling);
+    return parameter;
+  }
+
+  static std::string primitiveParameterValue(const SNLParameter* parameter, const GenericValue& value) {
+    using Type = SNLParameter::Type;
+    const auto type = parameter->getType();
+    if (value.bits && !value.bits->empty() && type == Type::Binary)
+      return std::to_string(value.bits->size()) + "'b" + foldNameCase(*value.bits);
+    if (value.text && type == Type::String) return *value.text;
+    if (value.real && type == Type::Decimal) return realLiteral(*value.real);
+    if (!value.bits && !value.text && !value.real) {
+      if (value.scalar.boolean && type == Type::Boolean) return value.scalar.value ? "TRUE" : "FALSE";
+      if (!value.scalar.boolean && type == Type::Decimal) return std::to_string(value.scalar.value);
+    }
+    fail("generic value type does not match primitive parameter: " + parameter->getName().getString());
+  }
+
+  GenericValue undeclaredPrimitiveActual(const SNLParameter* parameter, const Expr& actual) {
+    DiagnosticScope location(actual.span);
+    using Type = SNLParameter::Type;
+    if (parameter->getType() == Type::String) return {{}, {}, stringValue(actual)};
+    if (parameter->getType() != Type::Binary) return {scalar(actual), {}};
+    const auto value = expression(actual, State{});
+    const auto& type = value.shape;
+    if (type.types.empty() || (type.types.back() != "bit" && type.types.back() != "std_logic") ||
+        !type.declarations.empty() || type.ranges.size() > 1)
+      fail("binary primitive parameter requires static logic: " + parameter->getName().getString());
+    return {{}, staticGenericBits(value, false)};
   }
 
   void lowerInstance(const vhdl::EntityInstantiation& instance, const std::string& prefix = "") {
@@ -1966,8 +2661,6 @@ class RTLConstructor {
         }
         entity = &generated;
       }
-      if (!instance.generics.empty() || !entity->generics.empty())
-        fail("primitive generic declarations/overrides are unsupported: " + key(instance.entity));
       if (generatedInterface && (instance.formals.size() != instance.actuals.size() ||
           std::any_of(instance.formals.begin(), instance.formals.end(),
           [](const auto& formal) { return !formal.has_value(); })))
@@ -1980,11 +2673,25 @@ class RTLConstructor {
       for (const auto& name : generic.names) genericNames.push_back(key(name));
     GenericValues overrides;
     std::map<std::string, const Expr*> actuals;
+    std::vector<std::pair<SNLParameter*, std::string>> primitiveParameters;
+    std::set<NLName> boundParameters;
+    const auto bindParameter = [&](SNLParameter* parameter, const GenericValue& value) {
+      if (!boundParameters.insert(parameter->getName()).second)
+        fail("duplicate primitive parameter association: " + parameter->getName().getString());
+      primitiveParameters.emplace_back(parameter, primitiveParameterValue(parameter, value));
+    };
     bool named = false;
     for (size_t i = 0; i < instance.generics.size(); ++i) {
       const auto& association = instance.generics[i];
-      if (i >= genericNames.size()) fail("too many generic actuals");
+      DiagnosticScope location(association.span);
+      if (primitive && interface.generics.empty() && entity->generics.empty()) {
+        if (!association.formal) fail("positional primitive generic associations require an explicit VHDL generic declaration");
+        auto* parameter = primitiveParameter(primitive, *association.formal);
+        bindParameter(parameter, undeclaredPrimitiveActual(parameter, *association.actual));
+        continue;
+      }
       if (!association.formal && named) fail("positional generic follows named generic");
+      if (!association.formal && i >= genericNames.size()) fail("too many generic actuals");
       named |= association.formal.has_value();
       const auto name = association.formal ? key(*association.formal) : genericNames[i];
       if (std::find(genericNames.begin(), genericNames.end(), name) == genericNames.end() ||
@@ -2011,47 +2718,34 @@ class RTLConstructor {
       } else {
         componentScope.inheritStaticScope(*this);
       }
-      componentScope.genericActual_ = [&](const std::string& name, const Shape* expected) {
-        return genericValue(*actuals.at(name), expected);
+      componentScope.genericActual_ = [&](const std::string& name, const Shape* expected,
+                                         const vhdl::ArrayTypeDeclaration* openArray) {
+        return genericValue(*actuals.at(name), expected, openArray);
       };
       componentScope.prepareEntity();
       overrides = componentScope.resolvedGenerics_;
     }
     RTLConstructor childScope(design_, *entity, architecture_, syntax_, libraryContext_, overrides, build_);
-    if (!instance.component) childScope.genericActual_ = [&](const std::string& name, const Shape* expected) {
-      return genericValue(*actuals.at(name), expected);
+    if (!instance.component) childScope.genericActual_ = [&](const std::string& name, const Shape* expected,
+                                                           const vhdl::ArrayTypeDeclaration* openArray) {
+      return genericValue(*actuals.at(name), expected, openArray);
     };
     if (primitive) {
       childScope.stdLogic_ = stdLogic_ || generatedInterface;
+      childScope.selectedBuiltins_ = selectedBuiltins_;
       childScope.numeric_ = numeric_;
+      childScope.arith_ = arith_;
       childScope.unsigned_ = unsigned_;
       childScope.signed_ = signed_;
       childScope.work_ = work_;
     }
-    childScope.prepareEntity();
-    overrides = childScope.genericOverrides_;
-    const auto parentObjects = objects_;
-    const auto parentIntegers = integers_;
-    const auto parentBooleans = booleans_;
-    const auto parentStrings = strings_;
-    const auto parentReals = reals_;
-    for (const auto& generic : entity->generics)
-      for (const auto& name : generic.names) {
-        const auto id = key(name);
-        integers_.erase(id);
-        booleans_.erase(id);
-        strings_.erase(id);
-        reals_.erase(id);
-        objects_.erase(id);
-        if (childScope.objects_.contains(id)) objects_[id] = childScope.objects_.at(id);
-        else if (childScope.booleans_.contains(id)) booleans_[id] = childScope.booleans_.at(id);
-        else if (childScope.strings_.contains(id)) strings_[id] = childScope.strings_.at(id);
-        else if (childScope.reals_.contains(id)) reals_[id] = childScope.reals_.at(id);
-        else integers_[id] = childScope.integers_.at(id);
-      }
+    auto& entityScope = primitive && instance.component && entity == &interface ?
+        *componentDefaultScope : childScope;
+    if (&entityScope == &childScope) childScope.prepareEntity();
+    if (!primitive) overrides = childScope.genericOverrides_;
     std::map<std::string, Shape> formalShapes;
     for (const auto& port : entity->ports)
-      for (const auto& name : port.names) formalShapes.emplace(key(name), childScope.shape(port.type));
+      for (const auto& name : port.names) formalShapes.emplace(key(name), entityScope.shape(port.type));
     if (instance.component) {
       const auto& component = *components_.at(key(instance.entity));
       std::map<std::string, vhdl::PortMode> modes;
@@ -2060,7 +2754,7 @@ class RTLConstructor {
       std::set<std::string> declaredPorts;
       for (const auto& port : component.ports) for (const auto& name : port.names) {
         const auto id = key(name);
-        const auto declaredShape = shape(port.type);
+        const auto declaredShape = componentDefaultScope->shape(port.type);
         if (!declaredPorts.insert(id).second || !modes.contains(id) || modes.at(id) != port.mode ||
             !compatible(declaredShape, formalShapes.at(id))) fail("component port interface mismatch");
         // Formal selections name the component interface; binding to the entity
@@ -2079,11 +2773,17 @@ class RTLConstructor {
             fail("component generic interface mismatch: " + id);
         }
     }
-    objects_ = parentObjects;
-    integers_ = parentIntegers;
-    booleans_ = parentBooleans;
-    strings_ = parentStrings;
-    reals_ = parentReals;
+    if (primitive) {
+      for (const auto& generic : entity->generics) for (const auto& name : generic.names) {
+        DiagnosticScope location(name.span);
+        auto* parameter = primitiveParameter(primitive, name);
+        const auto& value = entityScope.resolvedGenerics_.at(key(name));
+        const auto type = key(generic.type.name);
+        if (value.bits && !logicVectorType(type) && type != "bit" && type != "std_logic" && type != "std_ulogic")
+          fail("unsupported primitive generic type: " + type);
+        bindParameter(parameter, value);
+      }
+    }
     auto* model = primitive ? primitive : build_(targetLibrary, key(instance.entity), overrides);
     if (const auto* property = dynamic_cast<RTLSourceProperty*>(model->getProperty("VHDLRTLSource")))
       for (const auto& [path, content] : property->initializationFiles) {
@@ -2120,6 +2820,8 @@ class RTLConstructor {
     const auto instanceName = prefix + instance.label.spelling;
     if (!instanceNames_.insert(prefix + key(instance.label)).second) fail("duplicate instance label");
     auto* child = declaration(SNLInstance::create(design_, model, NLName(instanceName)), instance.span);
+    for (const auto& [parameter, value] : primitiveParameters)
+      SNLInstParameter::create(child, parameter, value);
     if (retainingIntent()) {
       if (const auto* modelIntent = VHDLIntent::get(model)) {
         auto record = std::get<IntentDict>(modelIntent->value);
@@ -2160,7 +2862,7 @@ class RTLConstructor {
       if (!instance.formalIndices.empty()) {
         for (const auto& indexExpr : instance.formalIndices[i]) {
           DiagnosticScope location(indexExpr->span);
-          if (indexExpr->kind != Expr::Kind::Selected && !locallyStaticPortIndex(*indexExpr))
+          if (!isFieldSelector(*indexExpr) && !locallyStaticPortIndex(*indexExpr))
             fail("port formal index requires a locally static integer expression; "
                  "only literals, integer constants, and predefined arithmetic are supported");
           index(formal, *indexExpr);
@@ -2186,8 +2888,6 @@ class RTLConstructor {
           std::fill(covered.begin(), covered.end(), false);
           continue; // Apply the declaration default in its own scope below.
         }
-        if (port->getDirection() != SNLTerm::Direction::Output)
-          fail("open requires an input with a default or an output port");
         // As in the SV loader, an explicit empty connection leaves inst terms unconnected.
         continue;
       }
@@ -2221,10 +2921,12 @@ class RTLConstructor {
       size_t bit = selected.offset;
       for (auto* term : formalBits) {
         auto* net = object.value.bits[bit++];
-        if (port->getDirection() == SNLTerm::Direction::Output) {
+        if (port->getDirection() != SNLTerm::Direction::Input) {
           if (object.input || object.constant || !drivers_.insert(net).second)
-            fail("invalid component output driver");
-        } else reads_.insert(net);
+            fail(port->getDirection() == SNLTerm::Direction::Output ?
+                "invalid component output driver" : "invalid component inout connection");
+        }
+        if (port->getDirection() != SNLTerm::Direction::Output) reads_.insert(net);
         child->getInstTerm(term)->setNet(net);
       }
     }
@@ -2256,72 +2958,176 @@ class RTLConstructor {
     }
   }
 
+  void importPackage(const vhdl::PackageDeclaration& package, const std::string& member) {
+    // Only declarations owned by this package are exported. Its context and
+    // sibling declarations are available while elaborating their values and types.
+    std::map<size_t, std::string> exported;
+    const auto select = [&](const vhdl::Name& name) {
+      const auto id = key(name);
+      if (member == "all" || member == id) exported.emplace(name.span.start.offset, id);
+    };
+    for (const auto& constant : package.constants)
+      for (const auto& name : constant.object.names) select(name);
+    for (const auto& array : package.arrayTypes) select(array.name);
+    for (const auto& record : package.recordTypes) select(record.name);
+    for (const auto& subtype : package.subtypes) select(subtype.name);
+    for (const auto& enumeration : package.enumerationTypes) {
+      select(enumeration.name);
+      for (const auto& literal : enumeration.literals) select(literal);
+    }
+    for (const auto& function : package.functions) select(function.name);
+    for (const auto& component : package.components) select(component.name);
+    if (member != "all" && exported.empty())
+      fail("no declaration in package " + key(package.name) + ": " + member);
+    if (std::all_of(exported.begin(), exported.end(), [&](const auto& entry) {
+          return imported_.contains({&package, entry.second});
+        })) return;
+
+    RTLConstructor scope(design_, entity_, architecture_, syntax_, libraryContext_, {}, build_);
+    scope.work_ = libraryContext_.owner(package.name.span.start.offset);
+    scope.captureIntent_ = captureIntent_;
+    scope.initializationFiles_ = initializationFiles_;
+    scope.zero_ = zero_;
+    scope.one_ = one_;
+    scope.unknown_ = unknown_;
+    scope.highImpedance_ = highImpedance_;
+    scope.context(package.context);
+    for (const auto& function : package.functions) {
+      const auto name = key(function.name);
+      if (scope.integers_.contains(name) || scope.booleans_.contains(name) ||
+          (scope.objects_.contains(name) && !scope.enumLiterals_.contains(name)) ||
+          !scope.functions_.emplace(name, FunctionBinding{&package, &function}).second)
+        fail("ambiguous or overloaded package function: " + name);
+    }
+    scope.declarations(package.arrayTypes, package.constants, package.recordTypes, {},
+        package.enumerationTypes, {}, package.subtypes);
+    for (const auto& component : package.components)
+      if (!scope.components_.emplace(key(component.name), &component).second) fail("ambiguous component");
+    zero_ = scope.zero_;
+    one_ = scope.one_;
+    unknown_ = scope.unknown_;
+    highImpedance_ = scope.highImpedance_;
+    intentNominalTypes_.insert(scope.intentNominalTypes_.begin(), scope.intentNominalTypes_.end());
+    intentRecordFields_.insert(scope.intentRecordFields_.begin(), scope.intentRecordFields_.end());
+
+    for (const auto& [offset, name] : exported) {
+      if (!imported_.insert({&package, name}).second) continue;
+      std::vector<Value> literals;
+      if (const auto found = scope.enumLiterals_.find(name); found != scope.enumLiterals_.end())
+        for (const auto& value : found->second)
+          if (std::any_of(package.enumerationTypes.begin(), package.enumerationTypes.end(),
+                [&](const auto& type) { return value.shape.enumeration == &type; }))
+            literals.push_back(value);
+      const auto function = scope.functions_.find(name);
+      const bool ownFunction = function != scope.functions_.end() && function->second.first == &package;
+      const auto copy = [&]<typename Map>(Map RTLConstructor::* field) {
+        const auto& from = scope.*field;
+        if (const auto found = from.find(name); found != from.end())
+          (this->*field).insert(*found);
+      };
+      if (integers_.contains(name) || booleans_.contains(name) || strings_.contains(name) ||
+          reals_.contains(name) || subtypes_.contains(name) || arrayDeclarations_.contains(name) ||
+          integerTables_.contains(name) || records_.contains(name) || enumerations_.contains(name) ||
+          (functions_.contains(name) && (literals.empty() || ownFunction)) ||
+          (objects_.contains(name) && !(enumLiterals_.contains(name) && (!literals.empty() || ownFunction))))
+        fail("ambiguous package declaration: " + name);
+      if (!literals.empty()) {
+        auto& candidates = enumLiterals_[name];
+        candidates.insert(candidates.end(), literals.begin(), literals.end());
+        objects_.emplace(name, Object{literals.front(), false, false, false, true});
+      } else if (!ownFunction) copy(&RTLConstructor::objects_);
+      copy(&RTLConstructor::integers_);
+      copy(&RTLConstructor::booleans_);
+      copy(&RTLConstructor::strings_);
+      copy(&RTLConstructor::locallyStaticIntegers_);
+      copy(&RTLConstructor::integerTables_);
+      copy(&RTLConstructor::subtypes_);
+      copy(&RTLConstructor::records_);
+      copy(&RTLConstructor::recordOffsets_);
+      copy(&RTLConstructor::arrays_);
+      copy(&RTLConstructor::arrayTypeOffsets_);
+      copy(&RTLConstructor::arrayTypeRanges_);
+      copy(&RTLConstructor::arrayDeclarations_);
+      copy(&RTLConstructor::enumerations_);
+      if (ownFunction) functions_.insert(*function);
+      if (const auto component = scope.components_.find(name); component != scope.components_.end())
+        if (!components_.insert(*component).second) fail("ambiguous component");
+      if (const auto intent = scope.intentBindings_.find(name); intent != scope.intentBindings_.end()) {
+        intentBindings_[name] = intent->second;
+        intentDeclarations_.push_back(intent->second);
+      }
+    }
+  }
+
+  bool logicVisible(const std::string& name) const {
+    return stdLogic_ || selectedBuiltins_.contains({"std_logic_1164", name});
+  }
+
+  bool numericVisible(const std::string& name) const {
+    return numeric_ || selectedBuiltins_.contains({"numeric_std", name});
+  }
+
+  bool arithVisible(const std::string& name) const {
+    return arith_ || selectedBuiltins_.contains({"std_logic_arith", name});
+  }
+
+  std::string resolvedNumericType(const std::string& name) const {
+    if ((name != "unsigned" && name != "signed") || !arithVisible(name)) return name;
+    if (numericVisible(name)) fail("ambiguous RTL type: " + name);
+    return name == "unsigned" ? arithUnsigned : arithSigned;
+  }
+
   void context(const vhdl::ContextClause& clauses) {
     for (const auto& library : clauses.libraries)
       for (const auto& name : library.names) libraries_.insert(key(name));
     for (const auto& use : clauses.uses) {
       DiagnosticScope location(use.span);
-      if (use.selectedName.size() == 3 && key(use.selectedName[0]) != "ieee" &&
-          key(use.selectedName[0]) != "std" &&
-          key(use.selectedName[2]) == "all") {
-        const auto name = key(use.selectedName[1]);
-        const auto libraryName = key(use.selectedName[0]);
-        if (!libraries_.contains(libraryName)) fail("library is not visible: " + libraryName);
-        auto* targetLibrary = libraryContext_.resolve(work_, libraryName);
-        if (!imported_.insert({targetLibrary, name}).second) continue;
-        const vhdl::PackageDeclaration* package = nullptr;
-        for (const auto& candidate : syntax_.packages)
-          if (!candidate.body && key(candidate.name) == name &&
-              libraryContext_.owner(candidate.name.span.start.offset) == targetLibrary) package = &candidate;
-        if (!package) fail("missing package: " + name);
-        const auto callerLibraries = libraries_;
-        const bool callerLogic = stdLogic_, callerUnsigned = unsigned_, callerArith = arith_, callerNumeric = numeric_, callerSigned = signed_, callerTextio = textio_;
-        auto* callerWork = work_;
-        work_ = targetLibrary;
-        libraries_ = {"std", "work"};
-        context(package->context);
-        for (const auto& function : package->functions) {
-          const auto name = key(function.name);
-          if (integers_.contains(name) || booleans_.contains(name) ||
-              (objects_.contains(name) && !enumLiterals_.contains(name)) ||
-              !functions_.emplace(name, FunctionBinding{package, &function}).second)
-            fail("ambiguous or overloaded package function: " + name);
-        }
-        declarations(package->arrayTypes, package->constants, package->recordTypes, {}, package->enumerationTypes, {}, package->subtypes);
-        for (const auto& component : package->components)
-          if (!components_.emplace(key(component.name), &component).second) fail("ambiguous component");
-        work_ = callerWork;
-        libraries_ = callerLibraries;
-        stdLogic_ = callerLogic;
-        unsigned_ = callerUnsigned;
-        arith_ = callerArith;
-        numeric_ = callerNumeric;
-        signed_ = callerSigned; textio_ = callerTextio;
+      if (use.selectedName.size() != 3) fail("unsupported RTL package visibility");
+      const auto library = key(use.selectedName[0]);
+      const auto package = key(use.selectedName[1]);
+      const auto member = key(use.selectedName[2]);
+      if (!libraries_.contains(library)) {
+        if (library == "ieee") fail("unsupported RTL package visibility");
+        fail("library is not visible: " + library);
+      }
+      if (library != "ieee" && library != "std") {
+        auto* target = libraryContext_.resolve(work_, library);
+        const auto found = std::find_if(syntax_.packages.begin(), syntax_.packages.end(), [&](const auto& candidate) {
+          return !candidate.body && key(candidate.name) == package &&
+              libraryContext_.owner(candidate.name.span.start.offset) == target;
+        });
+        if (found == syntax_.packages.end()) fail("missing package: " + package);
+        importPackage(*found, member);
         continue;
       }
-      if (use.selectedName.size() == 3 && key(use.selectedName[0]) == "std" &&
-          key(use.selectedName[1]) == "standard" && key(use.selectedName[2]) == "all") continue;
-      if (use.selectedName.size() == 3 && key(use.selectedName[0]) == "std" &&
-          key(use.selectedName[1]) == "textio" && key(use.selectedName[2]) == "all") textio_ = true;
-      // These standard packages are commonly imported by RTL that also has
-      // simulation branches. Visibility alone requires no hardware; live file
-      // operations or calls still need an explicitly supported implementation.
-      if (use.selectedName.size() == 3 && key(use.selectedName[0]) == "std" &&
-          ((key(use.selectedName[1]) == "textio" && key(use.selectedName[2]) == "all") ||
-           (key(use.selectedName[1]) == "env" && (key(use.selectedName[2]) == "all" ||
-            key(use.selectedName[2]) == "stop" || key(use.selectedName[2]) == "finish")))) continue;
-      if (use.selectedName.size() != 3 || key(use.selectedName[0]) != "ieee" ||
-          key(use.selectedName[2]) != "all" || !libraries_.contains("ieee"))
-        fail("unsupported RTL package visibility");
-      const auto package = key(use.selectedName[1]);
+      if (library == "std") {
+        if (package == "textio" && member == "all") textio_ = true;
+        else if (!(package == "standard" && member == "all") &&
+            !(package == "env" && (member == "all" || member == "stop" || member == "finish")))
+          fail("unsupported RTL package visibility");
+        continue;
+      }
+      if (member != "all") {
+        static const std::map<std::string, std::set<std::string>> supported{
+          {"std_logic_1164", {"std_logic", "std_ulogic", "std_logic_vector", "std_ulogic_vector",
+              "to_bit", "to_bitvector", "to_stdulogic", "to_stdlogicvector", "to_stdulogicvector", "is_x",
+              "rising_edge", "falling_edge"}},
+          {"numeric_std", {"signed", "unsigned", "to_signed", "to_unsigned", "to_integer", "std_match",
+              "resize", "shift_left", "shift_right", "rotate_left", "rotate_right"}},
+          {"std_logic_arith", {"conv_integer", "conv_std_logic_vector", "unsigned", "signed"}}
+        };
+        const auto provider = supported.find(package);
+        if (provider == supported.end() || !provider->second.contains(member))
+          fail("unsupported IEEE package declaration: " + package + "." + member);
+        selectedBuiltins_.emplace(package, member);
+        continue;
+      }
       if (package == "std_logic_1164") stdLogic_ = true;
       else if (package == "std_logic_unsigned") unsigned_ = true;
       else if (package == "std_logic_signed") signed_ = true;
       else if (package == "std_logic_arith") arith_ = true;
       else if (package == "numeric_std") numeric_ = true;
-      else if (package == "math_real") {
-        // An unused import is legal; real-valued operations remain diagnosed.
-      } else fail("unsupported IEEE package: " + package);
+      else if (package != "math_real") fail("unsupported IEEE package: " + package);
     }
   }
 
@@ -2345,15 +3151,65 @@ class RTLConstructor {
     std::map<std::string, const vhdl::ArrayTypeDeclaration*> arrayTypes;
     bool logic = false, numeric = false, arith = false, unsignedLogic = false, signedLogic = false;
     bool textio = false;
+    std::set<std::pair<std::string, std::string>> selectedBuiltins;
     std::map<std::string, std::string> strings;
   };
   struct StaticScope {
     const FunctionEnvironment* environment = nullptr;
     const vhdl::PackageDeclaration* package = nullptr;
+    const vhdl::PackageDeclaration* packageBody = nullptr;
+    size_t bodyStart = 0;
     std::map<std::string, StaticScalar> values;
     std::map<std::string, const vhdl::TypeMark*> variables;
     std::map<std::string, IntegerTable> arrays;
+    std::map<std::string, const vhdl::ArrayTypeDeclaration*> arrayTypes;
+    SubtypeMap subtypes;
+    std::map<std::string, std::string> variableAliases;
+
+    std::string objectName(const std::string& name) const {
+      if (const auto alias = variableAliases.find(name); alias != variableAliases.end() && !values.contains(name))
+        return alias->second;
+      return name;
+    }
   };
+
+  const Expr* convIntegerArgument(const Expr& expr, const StaticScope* scope = nullptr) const {
+    if ((expr.kind != Expr::Kind::Indexed && expr.kind != Expr::Kind::Call) ||
+        expr.left->kind != Expr::Kind::Name || key(*expr.left) != "conv_integer") return nullptr;
+    const std::string name = "conv_integer";
+    if (staticFunction(name, scope).second) return nullptr;
+    if (!scope) {
+      if (!arithVisible(name) || objects_.contains(name) || integers_.contains(name) ||
+          booleans_.contains(name) || strings_.contains(name) || subtypes_.contains(name) ||
+          integerTables_.contains(name) || arrayDeclarations_.contains(name)) return nullptr;
+    } else {
+      if (scope->values.contains(name) || scope->subtypes.contains(name) || staticArray(name, scope)) return nullptr;
+      if (scope->environment) {
+        const auto& env = *scope->environment;
+        if ((!env.arith && !env.selectedBuiltins.contains({"std_logic_arith", name})) ||
+            env.values.contains(name) || env.constants.contains(name) || env.subtypes.contains(name))
+          return nullptr;
+      } else {
+        const auto imports = [&](const vhdl::PackageDeclaration* package) {
+          if (!package) return false;
+          return std::any_of(package->context.uses.begin(), package->context.uses.end(), [&](const auto& use) {
+            const auto& selected = use.selectedName;
+            return selected.size() == 3 && key(selected[0]) == "ieee" &&
+                key(selected[1]) == "std_logic_arith" && (key(selected[2]) == name || key(selected[2]) == "all");
+          });
+        };
+        if (!imports(scope->package) && !imports(scope->packageBody)) return nullptr;
+      }
+    }
+    if (expr.kind == Expr::Kind::Indexed) {
+      if (expr.right->kind != Expr::Kind::Range) return expr.right.get();
+    } else if (expr.elements.size() == 1) {
+      const auto* actual = expr.elements.front().get();
+      if (actual->kind == Expr::Kind::Association && actual->left->kind == Expr::Kind::Name &&
+          key(*actual->left) == "arg") return actual->right.get();
+    }
+    fail("conv_integer requires a single ARG argument");
+  }
 
   const IntegerTable* staticArray(const std::string& name, const StaticScope* scope) const {
     if (scope) {
@@ -2371,6 +3227,9 @@ class RTLConstructor {
   }
 
   const vhdl::ArrayTypeDeclaration* staticArrayType(const std::string& name, const StaticScope& scope) const {
+    if (const auto found = scope.arrayTypes.find(name); found != scope.arrayTypes.end()) return found->second;
+    if (scope.packageBody) for (const auto& type : scope.packageBody->arrayTypes)
+      if (key(type.name) == name && type.span.start.offset < scope.bodyStart) return &type;
     if (scope.environment) {
       const auto found = scope.environment->arrayTypes.find(name);
       if (found != scope.environment->arrayTypes.end()) return found->second;
@@ -2380,10 +3239,14 @@ class RTLConstructor {
     return nullptr;
   }
 
+  vhdl::TypeMark resolveStaticSubtype(const vhdl::TypeMark& type, const StaticScope* scope) {
+    if (scope && scope->subtypes.contains(key(type.name))) return resolveSubtype(type, &scope->subtypes);
+    return resolveSubtype(type, scope && scope->environment ? &scope->environment->subtypes : nullptr);
+  }
+
   Range staticRange(const vhdl::DiscreteRange& range, StaticScope* scope) {
     if (range.subtype) {
-      const auto type = resolveSubtype(vhdl::TypeMark{*range.subtype, std::nullopt},
-          scope && scope->environment ? &scope->environment->subtypes : nullptr);
+      const auto type = resolveStaticSubtype(vhdl::TypeMark{*range.subtype, std::nullopt}, scope);
       const auto name = key(type.name);
       if (!type.constraint || (name != "integer" && name != "natural" && name != "positive"))
         fail("range requires a constrained integer subtype");
@@ -2488,7 +3351,33 @@ class RTLConstructor {
     }
     const auto selected = selection(prefix);
     if (selected.shape.ranges.empty()) fail("array attribute prefix must denote an array");
+    if (selected.shape.dynamicBounds && key(*attribute) != "length")
+      fail("array attribute requires static bounds");
     return selected.shape.ranges.front();
+  }
+
+  std::optional<Range> predefinedIntegerAttributeBounds(const Expr& prefix, const StaticScope* scope) const {
+    if (prefix.kind != Expr::Kind::Name) return std::nullopt;
+    const auto name = key(prefix);
+    const auto bounds = predefinedIntegerBounds(name);
+    if (!bounds) return std::nullopt;
+    if (scope) {
+      if (scope->values.contains(name) || scope->variableAliases.contains(name) ||
+          staticArray(name, scope) || staticArrayType(name, *scope) || scope->subtypes.contains(name) ||
+          (scope->environment && (scope->environment->values.contains(name) ||
+              scope->environment->constants.contains(name) || scope->environment->subtypes.contains(name))))
+        return std::nullopt;
+      if (scope->package) {
+        for (const auto& constant : scope->package->constants)
+          for (const auto& declared : constant.object.names)
+            if (key(declared) == name) return std::nullopt;
+      }
+    } else if (objects_.contains(name) || integerTables_.contains(name) || integers_.contains(name) ||
+        booleans_.contains(name) || strings_.contains(name) || reals_.contains(name) || aliases_.contains(name)) {
+      return std::nullopt;
+    }
+    if (staticFunction(name, scope).second) return std::nullopt;
+    return bounds;
   }
 
   StaticScalar attributeScalar(const Expr& expression, StaticScope* scope = nullptr) {
@@ -2507,8 +3396,14 @@ class RTLConstructor {
     }
     if (name != "left" && name != "right" && name != "low" && name != "high" &&
         name != "length" && name != "ascending") fail("unsupported scalar array attribute: " + name);
-    const auto bounds = attributeRange(expression, scope);
-    if (name == "length") return {int64_t(bounds.size()), false};
+    const auto scalarBounds = predefinedIntegerAttributeBounds(*attribute->left, scope);
+    if (scalarBounds) {
+      DiagnosticScope location(expression.span);
+      if (expression.kind == Expr::Kind::Indexed) fail("scalar type attribute does not take a dimension");
+      if (name == "length") fail("scalar types do not have a length attribute");
+    }
+    const auto bounds = scalarBounds ? *scalarBounds : attributeRange(expression, scope);
+    if (name == "length") return {int64_t(bounds.length()), false};
     if (name == "ascending") return {bounds.ascending, true};
     if (bounds.indexEnumeration) fail("enumeration-valued array attributes are not supported");
     if (name == "left") return {bounds.left, false};
@@ -2541,6 +3436,7 @@ class RTLConstructor {
     for (const auto& [id, object] : objects_) if (object.constant) environment.constants.emplace(id, object);
     environment.strings = strings_;
     environment.textio = textio_;
+    environment.selectedBuiltins = selectedBuiltins_;
     environment.logic = stdLogic_;
     environment.numeric = numeric_;
     environment.arith = arith_;
@@ -2613,10 +3509,12 @@ class RTLConstructor {
       for (const auto& name : parameter.names) declared.emplace_back(key(name), &parameter.type);
     for (const auto& parameter : found->parameters)
       for (const auto& name : parameter.names) defined.emplace_back(key(name), &parameter.type);
-    std::vector<vhdl::PortMode> declaredModes, definedModes;
-    for (const auto& parameter : declaration.parameters) for (const auto& name : parameter.names) declaredModes.push_back(parameter.mode);
-    for (const auto& parameter : found->parameters) for (const auto& name : parameter.names) definedModes.push_back(parameter.mode);
-    match &= declaredModes == definedModes;
+    std::vector<std::pair<vhdl::PortMode, vhdl::InterfaceClass>> declaredInterfaces, definedInterfaces;
+    for (const auto& parameter : declaration.parameters) for (const auto& name : parameter.names)
+      declaredInterfaces.emplace_back(parameter.mode, parameter.objectClass);
+    for (const auto& parameter : found->parameters) for (const auto& name : parameter.names)
+      definedInterfaces.emplace_back(parameter.mode, parameter.objectClass);
+    match &= declaredInterfaces == definedInterfaces;
     match &= declared.size() == defined.size();
     if (match) for (size_t i = 0; i < declared.size(); ++i)
       match &= declared[i].first == defined[i].first && sameStaticType(*declared[i].second, *defined[i].second);
@@ -2631,7 +3529,7 @@ class RTLConstructor {
   }
 
   void checkStaticType(const StaticScalar& value, const vhdl::TypeMark& original, StaticScope* scope) {
-    const auto type = resolveSubtype(original, scope && scope->environment ? &scope->environment->subtypes : nullptr);
+    const auto type = resolveStaticSubtype(original, scope);
     const auto name = key(type.name);
     if (name == "boolean") {
       if (!value.boolean || type.constraint) fail("static boolean type mismatch");
@@ -2710,6 +3608,9 @@ class RTLConstructor {
       } else if (statement.kind == Statement::Kind::For) {
         const auto bounds = staticRange(statement.range, &scope);
         const auto name = key(statement.iterator);
+        if (std::any_of(scope.variableAliases.begin(), scope.variableAliases.end(),
+            [&](const auto& alias) { return alias.second == name; }))
+          fail("loop parameter shadows an object already denoted by an alias: " + name);
         const auto previous = scope.values.find(name);
         const std::optional<StaticScalar> saved = previous == scope.values.end() ? std::nullopt :
             std::optional<StaticScalar>(previous->second);
@@ -2729,7 +3630,7 @@ class RTLConstructor {
         restore();
       } else if (statement.kind == Statement::Kind::Assignment) {
         const auto& assignment = statement.assignment;
-        const auto name = key(assignment.target);
+        const auto name = scope.objectName(key(assignment.target));
         if (assignment.kind != vhdl::AssignmentKind::Variable || !assignment.indices.empty() ||
             !scope.variables.contains(name)) fail("function assignment requires a local scalar variable");
         const auto value = scalar(*assignment.value, &scope);
@@ -2802,37 +3703,108 @@ class RTLConstructor {
       checkStaticType(*values[i], formals[i]->type, &local);
       local.values.emplace(names[i], *values[i]);
     }
-    std::map<size_t, std::pair<const vhdl::ObjectDeclaration*, const Expr*>> objects;
-    for (const auto& variable : body.variables)
-      objects.emplace(variable.span.start.offset, std::make_pair(&variable, variable.initializer.get()));
-    for (const auto& constant : body.constants)
-      objects.emplace(constant.object.span.start.offset, std::make_pair(&constant.object, constant.value.get()));
-    for (const auto& [offset, entry] : objects) {
-      const auto& object = *entry.first;
+    const auto returnType = resolveStaticSubtype(declaration.returnType, &local);
+    if (binding.first) {
+      local.packageBody = packageBody(*binding.first);
+      local.bodyStart = body.span.start.offset;
+    }
+    if (!body.recordTypes.empty() || !body.enumerationTypes.empty() || !body.files.empty())
+      fail("record, enumeration and file declarations require RTL subprogram evaluation");
+    std::set<std::string> declared(names.begin(), names.end());
+    const auto declare = [&](const vhdl::Name& name) {
+      if (!declared.insert(key(name)).second) fail("duplicate function local declaration: " + key(name));
+    };
+    DeclarationActions ordered;
+    for (const auto& array : body.arrayTypes)
+      ordered.emplace(array.span.start.offset, [&] {
+        declare(array.name);
+        local.arrayTypes.emplace(key(array.name), &array);
+      });
+    for (const auto& subtype : body.subtypes)
+      ordered.emplace(subtype.span.start.offset, [&] {
+        auto type = resolveStaticSubtype(subtype.type, &local);
+        if (type.constraint) type.constraint = fixedRange(staticRange(*type.constraint, &local), type.constraint->span);
+        declare(subtype.name);
+        local.subtypes.emplace(key(subtype.name), SubtypeBinding{std::move(type), subtype.span.start.offset});
+      });
+    for (const auto& alias : body.aliases)
+      ordered.emplace(alias.span.start.offset, [&] {
+        DiagnosticScope location(alias.span);
+        if (alias.target->kind != Expr::Kind::Name)
+          fail("selected object aliases require RTL subprogram evaluation");
+        const auto target = local.objectName(key(*alias.target));
+        if (const auto* array = staticArray(target, &local)) {
+          const auto value = alias.type ? staticArrayActual(*alias.target, *alias.type, local, &local) : *array;
+          declare(alias.name);
+          local.arrays.emplace(key(alias.name), value);
+          return;
+        }
+        if (!local.values.contains(target) &&
+            !(local.environment && local.environment->values.contains(target)))
+          fail("static alias requires a visible scalar or integer array object");
+        const auto value = scalar(*alias.target, &local);
+        if (alias.type) checkStaticType(value, *alias.type, &local);
+        declare(alias.name);
+        if (local.variables.contains(target)) {
+          const auto* type = local.variables.at(target);
+          if (alias.type && !sameStaticType(*type, *alias.type))
+            fail("static variable alias must preserve its subtype");
+          local.variableAliases.emplace(key(alias.name), target);
+        } else local.values.emplace(key(alias.name), value);
+      });
+    const auto addScalar = [&](const vhdl::ObjectDeclaration& object, const Expr* initializer, bool variable) {
       StaticScalar value;
-      const auto type = key(resolveSubtype(object.type, local.environment ? &local.environment->subtypes : nullptr).name);
-      if (object.type.constraint && object.type.constraint->attribute)
+      const auto type = resolveStaticSubtype(object.type, &local);
+      const auto name = key(type.name);
+      if (type.constraint && type.constraint->attribute)
         fail("array range attributes require vector function evaluation");
-      if (entry.second) value = scalar(*entry.second, &local);
+      if (initializer) value = scalar(*initializer, &local);
       else {
-        value.boolean = type == "boolean";
-        value.value = object.type.constraint ? staticInteger(*object.type.constraint->leftExpression, &local) :
-            type == "integer" ? INT32_MIN : type == "positive" ? 1 : 0;
+        value.boolean = name == "boolean";
+        value.value = type.constraint ? staticInteger(*type.constraint->leftExpression, &local) :
+            name == "integer" ? INT32_MIN : name == "positive" ? 1 : 0;
       }
       checkStaticType(value, object.type, &local);
-      const bool variable = std::any_of(body.variables.begin(), body.variables.end(),
-          [&](const auto& candidate) { return &candidate == &object; });
       for (const auto& name : object.names) {
-        if (local.arrays.contains(key(name)) || !local.values.emplace(key(name), value).second) fail("duplicate function local declaration");
+        declare(name);
+        local.values.emplace(key(name), value);
         if (variable) local.variables.emplace(key(name), &object.type);
       }
-    }
+    };
+    for (const auto& variable : body.variables)
+      ordered.emplace(variable.span.start.offset, [&] { addScalar(variable, variable.initializer.get(), true); });
+    for (const auto& constant : body.constants)
+      ordered.emplace(constant.object.span.start.offset, [&] {
+        const auto type = resolveStaticSubtype(constant.object.type, &local);
+        const auto* array = staticArrayType(key(type.name), local);
+        if (!array) {
+          addScalar(constant.object, constant.value.get(), false);
+          return;
+        }
+        const auto bounds = constantBounds(*array, type, *constant.value, &local);
+        if (!bounds.size() || bounds.size() > maximumHardwareBits) fail("invalid static integer table size");
+        IntegerTable table{bounds, {}, array};
+        for (const auto* item : arrayAggregateElements(*constant.value, bounds, &local)) {
+          const auto value = scalar(*item, &local);
+          checkStaticType(value, array->elementType, &local);
+          if (value.boolean) fail("static integer table cannot contain boolean values");
+          table.values.push_back(value.value);
+        }
+        for (const auto& name : constant.object.names) {
+          declare(name);
+          local.arrays.emplace(key(name), table);
+        }
+      });
+    for (const auto& [offset, add] : ordered) add();
     std::set<std::string> variables;
     for (const auto& [name, type] : local.variables) variables.insert(name);
+    for (const auto& [name, target] : local.variableAliases) variables.insert(name);
     validateStaticStatements(body.statements, std::move(variables));
     const auto result = staticStatements(body.statements, local);
     if (!result.returned) fail("function completed without returning a value: " + key(prefix));
-    checkStaticType(*result.returned, declaration.returnType, &local);
+    // The return subtype is bound in the profile, before local declarations.
+    local.subtypes.clear();
+    checkStaticType(*result.returned, returnType, &local);
     return *result.returned;
   }
 
@@ -2849,14 +3821,32 @@ class RTLConstructor {
         });
   }
 
+  const vhdl::ArrayTypeDeclaration* unconstrainedArray(const vhdl::TypeMark& type) const {
+    if (type.constraint) return nullptr;
+    const auto name = key(type.name);
+    if (!arrays_.contains(name)) return nullptr;
+    const auto* array = arrayDeclarations_.at(name);
+    return array->indexSubtype ? array : nullptr;
+  }
+
   Shape functionShape(const vhdl::TypeMark& original, const Shape* actual = nullptr, bool dynamicResult = false) {
     const auto type = resolveSubtype(original);
     const auto name = key(type.name);
     if (name == "boolean") return {{"boolean"}, {}};
     if (name == "integer" || name == "natural" || name == "positive") return shape(original);
+    if (actual && unconstrainedArray(type)) {
+      auto result = shape(original, true);
+      if (actual->ranges.empty()) fail("unconstrained function array requires an array actual");
+      if (actual->dynamicBounds && !dynamicResult) fail("runtime-dependent unconstrained function argument bounds are unsupported");
+      const auto& bounds = actual->ranges.front();
+      auto& formalBounds = result.ranges.front();
+      formalBounds = {bounds.left, bounds.right, bounds.ascending, formalBounds.indexEnumeration};
+      if (!compatible(result, *actual)) fail("function argument type mismatch");
+      result.dynamicBounds = actual->dynamicBounds;
+      return result;
+    }
     if (records_.contains(name) || enumerations_.contains(name) || arrays_.contains(name)) return shape(original);
-    const bool vector = name == "bit_vector" || name == "std_logic_vector" ||
-        name == "std_ulogic_vector" || name == "unsigned" || name == "signed";
+    const bool vector = logicVectorType(name);
     if (!vector && name != "bit" && name != "std_logic" && name != "std_ulogic")
       fail("runtime functions require binary scalar/vector or boolean values");
     if (vector && !type.constraint) {
@@ -2875,14 +3865,17 @@ class RTLConstructor {
 
   Value mergeRuntimeResults(SNLBitNet* condition, const Value& yes, const Value& no) {
     if (!compatible(yes.shape, no.shape)) fail("function return branch type mismatch");
+    if (const auto selected = constantValue(condition)) return *selected ? yes : no;
+    auto shape = yes.shape;
+    shape.dynamicBounds |= no.shape.dynamicBounds;
+    // Both branches have the same size, so the mux can preserve array positions.
+    // A consumer that needs index values must first apply a constrained subtype.
     for (size_t i = 0; i < yes.shape.ranges.size(); ++i) {
       const auto& a = yes.shape.ranges[i];
       const auto& b = no.shape.ranges[i];
       if (a.left != b.left || a.right != b.right || a.ascending != b.ascending)
-        fail("runtime-dependent function return bounds are unsupported");
+        shape.dynamicBounds = true;
     }
-    auto shape = yes.shape;
-    shape.dynamicBounds |= no.shape.dynamicBounds;
     return {shape, mux(condition, yes.bits, no.bits)};
   }
 
@@ -2955,9 +3948,9 @@ class RTLConstructor {
         callRuntime(*statement.procedureCall, state, &state);
       } else if (statement.kind == Statement::Kind::Assignment) {
         const auto& assignment = statement.assignment;
-        const auto found = objects_.find(key(assignment.target));
-        if (assignment.kind != vhdl::AssignmentKind::Variable || found == objects_.end() || !found->second.variable)
-          fail("runtime function assignments require local variables");
+        if (assignment.kind == vhdl::AssignmentKind::Signal &&
+            !state.scheduled.contains(selection(key(assignment.target)).name))
+          fail("subprogram signal assignments require a writable signal parameter");
         assign(assignment, state);
       } else if (statement.kind == Statement::Kind::Case) {
         if (auto result = caseStatement(statement, state, true, tail)) return result;
@@ -3163,7 +4156,8 @@ class RTLConstructor {
     return {};
   }
 
-  Value callRuntime(const Expr& call, const State& callerState, State* updatedState = nullptr) {
+  Value callRuntime(const Expr& call, const State& callerState, State* updatedState = nullptr,
+      Sensitivity* implicitSensitivity = nullptr) {
     const auto& prefix = call.kind == Expr::Kind::Name ? call : *call.left;
     const auto binding = staticFunction(key(prefix), nullptr);
     if (!binding.second) fail("no visible function: " + key(prefix));
@@ -3183,13 +4177,16 @@ class RTLConstructor {
     frame.runtimeControlDepth_ = runtimeControlDepth_;
     frame.zero_ = zero_;
     frame.one_ = one_;
+    frame.callerReadContext_ = this;
+    DeclarationActions privateTypes;
     if (binding.first) {
       frame.work_ = libraryContext_.owner(binding.first->name.span.start.offset);
       frame.context(binding.first->context);
       for (const auto& function : binding.first->functions)
         if (!frame.functions_.emplace(key(function.name), FunctionBinding{binding.first, &function}).second)
           fail("ambiguous package function: " + key(function.name)); // LCOV_EXCL_LINE: context() rejects duplicate package functions before calls can reach this frame.
-      if (const auto* package = packageBody(*binding.first)) {
+      const auto* package = packageBody(*binding.first);
+      if (package) {
         frame.context(package->context);
         std::set<std::string> defined;
         for (const auto& function : package->functions) {
@@ -3200,6 +4197,12 @@ class RTLConstructor {
       }
       frame.declarations(binding.first->arrayTypes, binding.first->constants, binding.first->recordTypes,
           {}, binding.first->enumerationTypes, {}, binding.first->subtypes);
+      if (package &&
+          std::any_of(package->functions.begin(), package->functions.end(),
+              [&](const auto& function) { return &function == &body; })) {
+        frame.orderSubprogramTypes(privateTypes, *package, [](const vhdl::Name&) {});
+        privateTypes.erase(privateTypes.lower_bound(body.span.start.offset), privateTypes.end());
+      }
     } else {
       const auto& environment = localFunctionEnvironments_.at(&declaration);
       frame.enumLiterals_ = environment.enumLiterals;
@@ -3214,18 +4217,24 @@ class RTLConstructor {
       frame.functions_ = environment.functions;
       frame.localFunctionEnvironments_ = localFunctionEnvironments_;
       frame.objects_ = environment.constants;
+      frame.integerTables_ = environment.arrays;
       for (const auto& [name, value] : environment.values) {
         if (value.boolean) frame.booleans_[name] = value.value;
         else frame.integers_[name] = value.value;
       }
       frame.strings_ = environment.strings;
       frame.textio_ = environment.textio;
+      frame.selectedBuiltins_ = environment.selectedBuiltins;
       frame.stdLogic_ = environment.logic;
       frame.numeric_ = environment.numeric;
       frame.arith_ = environment.arith;
       frame.unsigned_ = environment.unsignedLogic;
       frame.signed_ = environment.signedLogic;
     }
+    // A private helper's profile is declared in the body. Public profiles
+    // and their defaults are resolved before body-private types are visible.
+    if (declaration.body)
+      for (const auto& [offset, add] : privateTypes) add();
     std::vector<std::pair<std::string, const vhdl::GenericDeclaration*>> formals;
     for (const auto& parameter : declaration.parameters) for (const auto& name : parameter.names) {
       if (std::any_of(formals.begin(), formals.end(), [&](const auto& formal) { return formal.first == key(name); }))
@@ -3267,44 +4276,104 @@ class RTLConstructor {
       if (!argument) fail("missing function argument: " + formals[i].first);
       auto& evaluator = actuals[i] ? *this : frame;
       const auto& argumentState = actuals[i] ? callerState : empty;
-      if (key(frame.resolveSubtype(formal.type).name) == "string") {
+      if (formal.objectClass == vhdl::InterfaceClass::Signal) {
+        DiagnosticScope location(argument->span);
+        if (initializerContext_) fail("signal parameters require a process or concurrent procedure call");
+        const auto selected = selection(*argument);
+        const auto& object = objects_.at(selected.name);
+        if (object.variable || object.constant) fail("signal parameter requires a signal actual");
+        if (memories_.contains(selected.name)) fail("inferred memories cannot be signal actuals");
+        const auto first = object.value.bits.begin() + selected.offset;
+        Bits bits(first, first + selected.shape.size());
+        if (std::any_of(bits.begin(), bits.end(), [&](auto* bit) { return memoryStorageBits_.contains(bit); }))
+          fail("inferred memories cannot be signal actuals");
+        const auto type = frame.functionShape(formal.type, &selected.shape);
+        const bool scalarInteger = type.integerWidth && type.ranges.empty() && selected.shape.ranges.empty();
+        if (!compatible(type, selected.shape) ||
+            (!scalarInteger && (type.size() != selected.shape.size() ||
+                (type.integerWidth && type.signedInteger != selected.shape.signedInteger))))
+          fail("signal parameter type or length mismatch");
+        if (formal.mode != vhdl::PortMode::Out && implicitSensitivity)
+          implicitSensitivity->bits.insert(bits.begin(), bits.end());
+        if (formal.mode != vhdl::PortMode::In) {
+          if (!updatedState || !updatedState->scheduled.contains(selected.name))
+            fail("procedure output requires a writable signal actual");
+          outputs.emplace(i, selected);
+        }
+        // A scalar integer signal formal denotes the actual signal. Keep its
+        // encoding for current reads and pending writes, even through nested calls.
+        values[i] = Value{scalarInteger ? selected.shape : type, std::move(bits)};
+      } else if (key(frame.resolveSubtype(formal.type).name) == "string") {
         if (!initializerContext_ || formal.mode != vhdl::PortMode::In || formal.type.constraint)
           fail("string function arguments require a static initializer and unconstrained mode in");
         texts[i] = evaluator.stringValue(*argument);
       } else if (formal.mode != vhdl::PortMode::In) {
+        DiagnosticScope location(argument->span);
         if (!updatedState || !actuals[i]) fail("procedure output requires a variable actual");
         const auto selected = selection(*argument);
         if (!objects_.at(selected.name).variable) fail("procedure output requires a variable actual");
-        for (const auto& [prior, output] : outputs) {
-          if (output.name == selected.name && output.offset < selected.offset + selected.shape.size() &&
-              selected.offset < output.offset + output.shape.size()) fail("aliased procedure outputs are unsupported");
-        }
         outputs.emplace(i, selected);
         const auto type = frame.functionShape(formal.type, &selected.shape);
-        if (!compatible(type, selected.shape) || type.size() != selected.shape.size())
+        const bool scalarInteger = type.integerWidth && type.ranges.empty() && selected.shape.ranges.empty();
+        if (!compatible(type, selected.shape) || (!scalarInteger && type.size() != selected.shape.size()))
           fail("procedure argument type or length mismatch");
+        if (formal.mode == vhdl::PortMode::Out) {
+          values[i] = Value{type, Bits(type.size(), nullptr)};
+          continue;
+        }
         const auto& source = callerState.variables.at(selected.name);
-        Bits bits = formal.mode == vhdl::PortMode::Out ? Bits(type.size(), nullptr) :
-            Bits(source.begin() + selected.offset, source.begin() + selected.offset + selected.shape.size());
+        Bits bits(source.begin() + selected.offset, source.begin() + selected.offset + selected.shape.size());
+        if (scalarInteger)
+          bits = convertIntegerParameter({selected.shape, std::move(bits)}, type,
+              "integer copy-in violates the variable parameter subtype");
         values[i] = Value{type, std::move(bits)};
       } else if (frame.scalarFunctionType(formal.type) && evaluator.isStatic(*argument))
         scalars[i] = evaluator.scalar(*argument);
       else {
         const auto formalType = frame.resolveSubtype(formal.type);
         const auto name = key(formalType.name);
-        const bool vector = name == "bit_vector" || name == "std_logic_vector" ||
-            name == "std_ulogic_vector" || name == "unsigned" || name == "signed";
-        auto type = formalType.constraint || !vector ?
-            std::optional<Shape>{frame.functionShape(formal.type)} : std::nullopt;
+        const bool vector = logicVectorType(name);
+        std::optional<Shape> type;
+        if (const auto* array = frame.unconstrainedArray(formalType)) {
+          if (argument->kind == Expr::Kind::Aggregate || argument->kind == Expr::Kind::Others) {
+            type = frame.shape(formal.type, true);
+            auto& bounds = type->ranges.front();
+            bounds = frame.positionalArrayBounds(*argument, arrayIndexDomain(*array, bounds.indexEnumeration));
+          }
+        } else if (formalType.constraint || !vector) type = frame.functionShape(formal.type);
         values[i] = evaluator.expression(*argument, argumentState, type ? &*type : nullptr);
       }
     }
+    std::map<std::string, std::map<size_t, size_t>> outputRanges;
+    for (const auto& [position, output] : outputs) {
+      auto& ranges = outputRanges[output.name];
+      const auto end = output.offset + output.shape.size();
+      const auto next = ranges.lower_bound(output.offset);
+      if ((next != ranges.end() && next->first < end) ||
+          (next != ranges.begin() && std::prev(next)->second > output.offset))
+        fail("aliased procedure outputs are unsupported");
+      ranges.emplace_hint(next, output.offset, end);
+    }
+    if (implicitSensitivity) {
+      implicitSensitivity->bits.insert(processReads_->begin(), processReads_->end());
+      frame.sensitivity_ = implicitSensitivity;
+      frame.combinational_ = true;
+    }
+    const auto returnType = frame.resolveSubtype(declaration.returnType);
+    frame.runtimeReturnType_ = returnType;
+    const auto resultName = key(returnType.name);
+    const bool vectorResult = logicVectorType(resultName);
+    if (!declaration.procedure && (!vectorResult || returnType.constraint))
+      frame.runtimeReturnShape_ = frame.functionShape(declaration.returnType);
+    if (!declaration.body)
+      for (const auto& [offset, add] : privateTypes) add();
     State state;
     state.assumptions = callerState.assumptions;
     for (size_t i = 0; i < formals.size(); ++i) {
       const auto& [name, formal] = formals[i];
       frame.functions_.erase(name);
       frame.enumLiterals_.erase(name);
+      frame.integerTables_.erase(name);
       if (!actuals[i] && !formal->defaultValue) fail("missing function argument: " + name);
       if (texts[i]) {
         frame.objects_.erase(name);
@@ -3323,38 +4392,78 @@ class RTLConstructor {
         auto value = *values[i];
         const auto type = frame.functionShape(formal->type, &value.shape);
         if (!compatible(type, value.shape)) fail("function argument type or length mismatch");
-        value.shape = type;
+        if (formal->objectClass != vhdl::InterfaceClass::Signal) value.shape = type;
         frame.integers_.erase(name);
         frame.booleans_.erase(name);
-        if (formal->mode != vhdl::PortMode::In) {
+        if (formal->objectClass == vhdl::InterfaceClass::Signal) {
+          // Reads use the actual's current nets. Seed the separate schedule
+          // from the caller so unwritten paths retain its pending values.
+          if (const auto output = outputs.find(i); output != outputs.end()) {
+            const auto& [actual, shape, offset] = output->second;
+            const auto& pending = callerState.scheduled.at(actual);
+            const auto& written = callerState.written.at(actual);
+            if (type.integerWidth && type.ranges.empty() &&
+                (type.integerLeft != shape.integerLeft || type.integerRight != shape.integerRight))
+              frame.integerParameterTargets_.emplace(name, Range{
+                  std::max(type.integerLeft, shape.integerLeft),
+                  std::min(type.integerRight, shape.integerRight), true});
+            state.scheduled[name] = Bits(pending.begin() + offset, pending.begin() + offset + shape.size());
+            state.written[name] = std::vector<bool>(written.begin() + offset, written.begin() + offset + shape.size());
+          }
+          frame.objects_.insert_or_assign(name, Object{std::move(value), formal->mode == vhdl::PortMode::In});
+        } else if (formal->mode != vhdl::PortMode::In) {
+          if (type.integerWidth && type.ranges.empty() &&
+              (type.integerLeft != INT32_MIN || type.integerRight != INT32_MAX))
+            frame.integerParameterTargets_.emplace(name, Range{type.integerLeft, type.integerRight, true});
           state.variables[name] = value.bits;
           frame.objects_.insert_or_assign(name, Object{std::move(value), false, false, true});
         } else frame.objects_.insert_or_assign(name, Object{std::move(value), true});
       }
     }
-    const auto returnType = frame.resolveSubtype(declaration.returnType);
-    frame.runtimeReturnType_ = returnType;
-    const auto resultName = key(returnType.name);
-    const bool vectorResult = resultName == "bit_vector" || resultName == "std_logic_vector" ||
-        resultName == "std_ulogic_vector" || resultName == "unsigned" || resultName == "signed";
-    if (!declaration.procedure && (!vectorResult || returnType.constraint))
-      frame.runtimeReturnShape_ = frame.functionShape(declaration.returnType);
-    std::map<size_t, std::pair<const vhdl::ObjectDeclaration*, const Expr*>> locals;
-    for (const auto& variable : body.variables)
-      locals.emplace(variable.span.start.offset, std::make_pair(&variable, variable.initializer.get()));
-    for (const auto& constant : body.constants)
-      locals.emplace(constant.object.span.start.offset, std::make_pair(&constant.object, constant.value.get()));
     LocalBindings localBindings(frame);
     const auto declareLocal = [&](const vhdl::Name& name) {
-      if (std::any_of(formals.begin(), formals.end(), [&](const auto& formal) { return formal.first == key(name); }))
+      const auto id = key(name);
+      if (std::any_of(formals.begin(), formals.end(), [&](const auto& formal) { return formal.first == id; }))
         fail("shadowed runtime function locals are unsupported");
-      localBindings.declare(key(name));
+      if (std::any_of(frame.aliases_.begin(), frame.aliases_.end(), [&](const auto& alias) { return alias.second.name == id; }))
+        fail("local declaration shadows an object already denoted by an alias: " + id);
+      localBindings.declare(id);
     };
-    std::map<size_t, const vhdl::FileDeclaration*> files;
-    for (const auto& file : body.files) files.emplace(file.span.start.offset, &file);
-    const auto openFiles = [&](size_t before) {
-      while (!files.empty() && files.begin()->first < before) {
-        const auto& file = *files.begin()->second;
+    DeclarationActions locals;
+    frame.orderSubprogramTypes(locals, body, declareLocal);
+    for (const auto& alias : body.aliases)
+      locals.emplace(alias.span.start.offset, [&frame, &alias, &declareLocal] {
+        DiagnosticScope location(alias.span);
+        const auto name = key(alias.name);
+        if (alias.target->kind == Expr::Kind::Name) {
+          const auto target = key(*alias.target);
+          if (frame.integers_.contains(target) || frame.booleans_.contains(target)) {
+            const auto value = frame.scalar(*alias.target);
+            if (alias.type) frame.checkStaticType(value, *alias.type, nullptr);
+            declareLocal(alias.name);
+            if (value.boolean) frame.booleans_.emplace(name, value.value);
+            else frame.integers_.emplace(name, value.value);
+            return;
+          }
+        }
+        auto selected = frame.selection(*alias.target);
+        auto object = frame.objects_.at(selected.name);
+        if (alias.type) {
+          const auto type = frame.shape(*alias.type);
+          if (!compatible(type, selected.shape) ||
+              (type.integerWidth && (type.integerWidth != selected.shape.integerWidth ||
+                                     type.signedInteger != selected.shape.signedInteger)))
+            fail("alias subtype does not match its object");
+          selected.shape = type;
+        }
+        if (selected.name == name) fail("alias shadows the object it denotes: " + name);
+        declareLocal(alias.name);
+        object.value = {selected.shape, {}};
+        frame.objects_.emplace(name, std::move(object));
+        frame.aliases_.emplace(name, std::move(selected));
+      });
+    for (const auto& file : body.files)
+      locals.emplace(file.span.start.offset, [&] {
         DiagnosticScope location(file.span);
         if (!initializerContext_ || !frame.textio_ || key(file.type) != "text" || key(file.mode) != "read_mode" || !file.path)
           fail("only read-only text files in static initializers are supported");
@@ -3372,52 +4481,80 @@ class RTLConstructor {
           stream->seekg(0);
           frame.files_.emplace(key(name), std::move(stream));
         }
-        files.erase(files.begin());
-      }
-    };
-    for (const auto& [offset, entry] : locals) {
-      openFiles(offset);
-      const auto& object = *entry.first;
-      const bool variable = std::any_of(body.variables.begin(), body.variables.end(),
-          [&](const auto& candidate) { return &candidate == &object; });
-      if (!variable) {
+      });
+    for (const auto& constant : body.constants)
+      locals.emplace(constant.object.span.start.offset, [&] {
+        const auto& object = constant.object;
+        DiagnosticScope location(object.span);
         for (const auto& name : object.names) declareLocal(name);
-        frame.addConstant(*std::find_if(body.constants.begin(), body.constants.end(),
-            [&](const auto& constant) { return &constant.object == &object; }));
-        continue;
-      }
-      if (key(object.type.name) == "line") {
-        if (!initializerContext_ || !frame.textio_ || entry.second) fail("line variables require a static TextIO initializer");
-        for (const auto& name : object.names) { declareLocal(name); frame.lines_.emplace(key(name), std::nullopt); }
-        continue;
-      }
-      const auto type = frame.functionShape(object.type);
-      const auto initial = entry.second ? frame.expression(*entry.second, state, &type).bits : Bits(type.size(), nullptr);
-      for (const auto& name : object.names) {
-        declareLocal(name);
-        frame.objects_.emplace(key(name), Object{{type, {}}, false, false, true});
-        state.variables[key(name)] = initial;
-      }
-    }
-    openFiles(std::numeric_limits<size_t>::max());
+        const auto type = frame.resolveSubtype(object.type);
+        const auto name = key(type.name);
+        const bool unboundedVector = !type.constraint && logicVectorType(name);
+        const bool runtimeScalar = frame.scalarFunctionType(object.type) && !frame.isStatic(*constant.value);
+        if (declaration.procedure && !initializerContext_ && (unboundedVector || runtimeScalar)) {
+          const auto target = unboundedVector ? std::nullopt : std::optional<Shape>{frame.functionShape(object.type)};
+          auto value = frame.expression(*constant.value, state, target ? &*target : nullptr);
+          if (unboundedVector) value.shape = frame.functionShape(object.type, &value.shape);
+          for (const auto& id : object.names)
+            frame.objects_.emplace(key(id), Object{value, false, false, false, true});
+        } else frame.addConstant(constant);
+      });
+    for (const auto& object : body.variables)
+      locals.emplace(object.span.start.offset, [&] {
+        if (key(object.type.name) == "line") {
+          if (!initializerContext_ || !frame.textio_ || object.initializer)
+            fail("line variables require a static TextIO initializer");
+          for (const auto& name : object.names) { declareLocal(name); frame.lines_.emplace(key(name), std::nullopt); }
+          return;
+        }
+        const auto type = frame.functionShape(object.type);
+        const auto initial = object.initializer ? frame.expression(*object.initializer, state, &type).bits :
+            Bits(type.size(), nullptr);
+        for (const auto& name : object.names) {
+          declareLocal(name);
+          frame.objects_.emplace(key(name), Object{{type, {}}, false, false, true});
+          state.variables[key(name)] = initial;
+        }
+      });
+    for (const auto& [offset, add] : locals) add();
     frame.validateLoopControl(body.statements);
     const auto result = initializerContext_ ? frame.initializerStatements(body.statements, state).returned :
         frame.runtimeStatements(body.statements, state);
     if (declaration.procedure) {
       if (result) fail("procedure cannot return a value");
       for (const auto& [position, output] : outputs) {
-        const auto& bits = state.variables.at(formals[position].first);
+        const auto& [name, formal] = formals[position];
+        if (formal->objectClass == vhdl::InterfaceClass::Signal) {
+          const auto& bits = state.scheduled.at(name);
+          const auto& written = state.written.at(name);
+          auto& actual = updatedState->scheduled.at(output.name);
+          auto& actualWritten = updatedState->written.at(output.name);
+          std::copy(bits.begin(), bits.end(), actual.begin() + output.offset);
+          std::copy(written.begin(), written.end(), actualWritten.begin() + output.offset);
+          continue;
+        }
+        auto bits = std::move(state.variables.at(name));
         if (std::any_of(bits.begin(), bits.end(), [](auto* bit) { return !bit; }))
           fail("procedure output is not definitely assigned");
+        // Variables use the formal subtype in the body. The actual's subtype
+        // applies only to the value copied back when the procedure returns.
+        const auto& type = frame.objects_.at(name).value.shape;
+        if (type.integerWidth && type.ranges.empty()) {
+          DiagnosticScope location(actuals[position]->span);
+          bits = convertIntegerParameter({type, std::move(bits)}, output.shape,
+              "integer copy-back violates the variable actual subtype");
+        }
         auto& actual = updatedState->variables.at(output.name);
         std::copy(bits.begin(), bits.end(), actual.begin() + output.offset);
         if (updatedState->variableChoices.contains(output.name))
-          for (size_t i = 0; i < bits.size(); ++i) updatedState->variableChoices.at(output.name)[output.offset+i].reset();
+          for (size_t i = 0; i < bits.size(); ++i)
+            updatedState->variableChoices.at(output.name)[output.offset+i].reset();
       }
       return {};
     }
     if (!result) fail("function completed without returning a value: " + key(prefix));
-    const auto type = frame.functionShape(declaration.returnType, &result->shape, true);
+    const auto type = frame.runtimeReturnShape_ ? *frame.runtimeReturnShape_ :
+        frame.functionShape(returnType, &result->shape, true);
     if (!compatible(type, result->shape)) fail("function return type or length mismatch");
     return {type, result->bits};
   }
@@ -3448,7 +4585,7 @@ class RTLConstructor {
     }
     if (arrayAttribute(expression)) return attributeScalar(expression, scope).boolean;
     if (expression.kind == Expr::Kind::Name) {
-      const auto name = key(expression);
+      const auto name = scope ? scope->objectName(key(expression)) : key(expression);
       if (scope) {
         if (const auto found = scope->values.find(name); found != scope->values.end()) return found->second.boolean;
         if (scope->arrays.contains(name)) fail("static scalar expression requires an array element");
@@ -3462,6 +4599,7 @@ class RTLConstructor {
       } else {
         if (integers_.contains(name)) return false;
         if (booleans_.contains(name)) return true;
+        if (strings_.contains(name)) fail("static scalar expression requires an integer or boolean value");
         if (const auto found = objects_.find(name); found != objects_.end() &&
             found->second.value.shape.enumeration) return false;
       }
@@ -3476,12 +4614,22 @@ class RTLConstructor {
         if (!staticBooleanType(*expression.right, scope)) fail("boolean conversion requires a boolean operand");
         return true;
       }
-      if (expression.kind == Expr::Kind::Indexed && staticArray(key(*expression.left), scope)) {
-        if (staticBooleanType(*expression.right, scope)) fail("array index must have integer type");
-        return false;
+      if (expression.kind == Expr::Kind::Indexed) {
+        if (const auto* table = staticArray(key(*expression.left), scope)) {
+          if (table->bounds.indexEnumeration) {
+            if (scope) fail("enumeration-indexed arrays in static functions are unsupported");
+            if (enumIndexType(*expression.right, table->bounds.indexEnumeration) != table->bounds.indexEnumeration)
+              fail("array index enumeration type mismatch");
+          } else if (staticBooleanType(*expression.right, scope)) fail("array index must have integer type");
+          return false;
+        }
       }
       if (const auto function = staticFunction(key(*expression.left), scope); function.second)
         return scalarType(key(resolveSubtype(function.second->returnType).name));
+      if (const auto* argument = convIntegerArgument(expression, scope)) {
+        if (staticBooleanType(*argument, scope)) fail("unsupported conv_integer argument");
+        return false;
+      }
     } else if (expression.kind == Expr::Kind::Unary) {
       const bool operand = staticBooleanType(*expression.left, scope);
       if (expression.text == "not" && operand) return true;
@@ -3535,7 +4683,7 @@ class RTLConstructor {
     }
     if (arrayAttribute(expression)) return attributeScalar(expression, scope);
     if (expression.kind == Expr::Kind::Name) {
-      const auto name = key(expression);
+      const auto name = scope ? scope->objectName(key(expression)) : key(expression);
       if (enumLiterals_.contains(name) && enumLiterals_.at(name).size() > 1)
         fail("ambiguous enumeration literal: " + name);
       if (scope) {
@@ -3560,8 +4708,11 @@ class RTLConstructor {
       } else {
         if (const auto found = integers_.find(name); found != integers_.end()) return {found->second, false};
         if (const auto found = booleans_.find(name); found != booleans_.end()) return {found->second, true};
+        if (strings_.contains(name)) fail("static scalar expression requires an integer or boolean value");
         if (const auto found = objects_.find(name); found != objects_.end() && found->second.constant &&
             found->second.value.shape.enumeration) {
+          if (found->second.value.shape.enumeration == &standardCharacter())
+            fail("character value requires a character context");
           int64_t value = 0;
           for (size_t i = 0; i < found->second.value.bits.size(); ++i) {
             const auto bit = constantValue(found->second.value.bits[i]);
@@ -3605,8 +4756,19 @@ class RTLConstructor {
         return scalar(*expression.right, scope);
       }
       if (expression.kind == Expr::Kind::Indexed) {
-        if (const auto* table = staticArray(key(*expression.left), scope))
-          return {table->values.at(table->bounds.position(staticInteger(*expression.right, scope))), false};
+        if (const auto* table = staticArray(key(*expression.left), scope)) {
+          if (scope && table->bounds.indexEnumeration)
+            fail("enumeration-indexed arrays in static functions are unsupported");
+          const auto index = scope ? staticInteger(*expression.right, scope) : arrayIndex(*expression.right, table->bounds);
+          return {table->values.at(table->bounds.position(index)), false};
+        }
+      }
+      if (const auto* argument = convIntegerArgument(expression, scope)) {
+        if (!scope && enumIndexType(*argument)) fail("unsupported conv_integer argument");
+        const auto value = scalar(*argument, scope);
+        if (value.boolean || value.value < INT32_MIN || value.value > INT32_MAX)
+          fail("unsupported conv_integer argument");
+        return value;
       }
       return callStatic(expression, scope);
     } else if (expression.kind == Expr::Kind::IntegerLiteral) {
@@ -3707,8 +4869,41 @@ class RTLConstructor {
     return staticInteger(expression, nullptr);
   }
 
+  bool shadowsStandardName(const std::string& name) const {
+    return objects_.contains(name) || integers_.contains(name) || booleans_.contains(name) ||
+        reals_.contains(name) || strings_.contains(name) || functions_.contains(name) ||
+        records_.contains(name) || arrayDeclarations_.contains(name) || subtypes_.contains(name) ||
+        enumerations_.contains(name);
+  }
+
+  const vhdl::EnumerationTypeDeclaration* enumerationType(const std::string& name) const {
+    if (const auto found = enumerations_.find(name); found != enumerations_.end()) return found->second;
+    return name == "character" && !shadowsStandardName(name) ? &standardCharacter() : nullptr;
+  }
+
+  std::optional<int64_t> characterOrdinal(const Expr& expr) const {
+    const auto& literals = standardCharacter().literals;
+    if (expr.kind == Expr::Kind::CharacterLiteral) {
+      const auto ordinal = static_cast<unsigned char>(expr.text.at(1));
+      if (literals[ordinal].spelling.front() == '\'') return ordinal;
+    } else if (expr.kind == Expr::Kind::Name) {
+      static const auto controls = [] {
+        std::map<std::string, int64_t> ordinals;
+        const auto& literals = standardCharacter().literals;
+        for (size_t i = 0; i < literals.size(); ++i)
+          if (literals[i].spelling.front() != '\'') ordinals.emplace(literals[i].spelling, i);
+        return ordinals;
+      }();
+      const auto name = key(expr);
+      if (const auto found = controls.find(name); found != controls.end() && !shadowsStandardName(name))
+        return found->second;
+    }
+    return std::nullopt;
+  }
+
   const vhdl::EnumerationTypeDeclaration* enumIndexType(const Expr& expr,
       const vhdl::EnumerationTypeDeclaration* expected = nullptr) const {
+    if (expected == &standardCharacter() && characterOrdinal(expr)) return expected;
     if (expr.kind != Expr::Kind::Name) return nullptr;
     if (const auto found = enumLiterals_.find(key(expr)); found != enumLiterals_.end()) {
       if (expected) for (const auto& value : found->second) if (value.shape.enumeration == expected) return expected;
@@ -3754,19 +4949,16 @@ class RTLConstructor {
 
   Range arrayBounds(const vhdl::ArrayTypeDeclaration& declaration) {
     if (declaration.indexType) {
-      const auto found = enumerations_.find(key(*declaration.indexType));
-      if (found == enumerations_.end()) {
-        const auto type = resolveSubtype(vhdl::TypeMark{*declaration.indexType, std::nullopt});
-        const auto name = key(type.name);
-        if (!type.constraint || (name != "integer" && name != "natural" && name != "positive"))
-          fail("array index type must name a visible enumeration or constrained integer subtype");
-        return range(*type.constraint);
-      }
-      return {0, int64_t(found->second->literals.size()) - 1, true, found->second};
+      const auto type = resolveSubtype(vhdl::TypeMark{*declaration.indexType, std::nullopt});
+      const auto name = key(type.name);
+      if (const auto* enumeration = enumerationType(name); enumeration && !type.constraint)
+        return {0, int64_t(enumeration->literals.size()) - 1, true, enumeration};
+      if (!type.constraint || (name != "integer" && name != "natural" && name != "positive"))
+        fail("array index type must name a visible enumeration or constrained integer subtype");
+      return range(*type.constraint);
     }
     if (declaration.indexSubtype) {
-      const auto found = enumerations_.find(key(*declaration.indexSubtype));
-      return {0, -1, true, found == enumerations_.end() ? nullptr : found->second};
+      return {0, -1, true, enumerationType(key(*declaration.indexSubtype))};
     }
     if (declaration.indexRange.leftExpression) {
       if (const auto type = enumIndexType(*declaration.indexRange.leftExpression))
@@ -3801,18 +4993,20 @@ class RTLConstructor {
             range.ascending};
   }
 
-  Shape shape(const vhdl::TypeMark& original) {
+  Shape shape(const vhdl::TypeMark& original, bool allowUnconstrainedArray = false) {
     const bool alias = subtypes_.contains(key(original.name));
     const auto type = resolveSubtype(original);
     DiagnosticScope location(type.name.span);
     auto name = key(type.name);
-    if ((stdLogic_ || alias) && name == "std_ulogic") name = "std_logic";
-    if ((stdLogic_ || alias) && name == "std_ulogic_vector") name = "std_logic_vector";
-    if (const auto found = enumerations_.find(name); found != enumerations_.end()) {
+    const bool visibleLogic = logicVisible(name) || alias;
+    if (visibleLogic && name == "std_ulogic") name = "std_logic";
+    if (visibleLogic && name == "std_ulogic_vector") name = "std_logic_vector";
+    if (const auto* enumeration = enumerationType(name)) {
       if (type.constraint) fail("enumeration subtype constraints are not supported");
-      if (libraryContext_.precedes(type.name.span.start.offset, found->second->span.start.offset))
+      if (enumeration != &standardCharacter() &&
+          libraryContext_.precedes(type.name.span.start.offset, enumeration->span.start.offset))
         fail("enumeration used before its declaration");
-      return {{name}, {}, 0, {}, found->second};
+      return {{name}, {}, 0, {}, enumeration};
     }
     if (const auto found = records_.find(name); found != records_.end()) {
       if (type.constraint) fail("record type cannot have an array constraint");
@@ -3826,46 +5020,52 @@ class RTLConstructor {
       auto result = found->second;
       const auto& declaration = *arrayDeclarations_.at(name);
       if (declaration.indexSubtype) {
-        if (!type.constraint) fail("unconstrained array object requires bounds");
+        if (!type.constraint) {
+          if (!allowUnconstrainedArray) fail("unconstrained array object requires bounds");
+          return result;
+        }
         Expr unused;
         result.ranges.front() = constantBounds(declaration, type, unused);
       } else if (type.constraint) fail("reconstraining an array type is not supported");
       return result;
     }
-    if (name == "integer" || name == "natural" || name == "positive") {
-      const auto bounds = type.constraint ? range(*type.constraint) :
-          Range{name == "integer" ? INT32_MIN : name == "positive" ? 1 : 0, INT32_MAX, true};
+    if (const auto baseBounds = predefinedIntegerBounds(name)) {
+      const auto bounds = type.constraint ? range(*type.constraint) : *baseBounds;
       if (!bounds.ascending || bounds.left < INT32_MIN || bounds.right < bounds.left || bounds.right > INT32_MAX)
         fail("unsupported hardware integer range");
       size_t width = 1;
       while (bounds.left >= 0 && (uint64_t(1) << width) <= uint64_t(bounds.right)) ++width;
       Shape result{{"integer"}, {}, bounds.left < 0 ? 32 : width};
       result.signedInteger = bounds.left < 0;
+      result.integerLeft = static_cast<int32_t>(bounds.left);
+      result.integerRight = static_cast<int32_t>(bounds.right);
       return result;
     }
-    if (name == "boolean" || name == "bit" || ((stdLogic_ || alias) && name == "std_logic")) {
+    if (name == "boolean" || name == "bit" || (visibleLogic && name == "std_logic")) {
       if (type.constraint) fail("scalar type cannot have a range");
       return {{name}, {}};
     }
-    if (name == "bit_vector" || ((stdLogic_ || alias) && name == "std_logic_vector") ||
-        ((numeric_ || alias) && (name == "unsigned" || name == "signed"))) {
-      if (!type.constraint) fail("vector requires a constraint");
-      return {{name, name == "bit_vector" ? "bit" : "std_logic"}, {range(*type.constraint)}};
+    if (!alias) name = resolvedNumericType(name);
+    if (name == "bit_vector" || (visibleLogic && name == "std_logic_vector") ||
+        arithVectorType(name) || (numericVectorType(name) && (numericVisible(name) || alias))) {
+      if (!type.constraint && !allowUnconstrainedArray) fail("vector requires a constraint");
+      return {{name, name == "bit_vector" ? "bit" : "std_logic"},
+              {type.constraint ? range(*type.constraint) : Range{0, -1, true}}};
     }
     fail("unsupported or invisible RTL type: " + name);
   }
 
-  void addObject(const vhdl::Name& name, const Shape& type, bool input = false,
-                 bool output = false, bool variable = false, bool port = false, bool deferred = false) {
+  void addObject(const vhdl::Name& name, const Shape& type, bool variable = false,
+                 bool deferred = false, std::optional<SNLTerm::Direction> direction = std::nullopt) {
     const auto id = key(name);
-    if (port && type.ranges.size() > 1)
+    if (direction && type.ranges.size() > 1)
       fail("RTL ports require scalar values or one-dimensional logic vectors");
     if (reals_.contains(id) || strings_.contains(id) || functions_.contains(id) || booleans_.contains(id) || objects_.contains(id) || integers_.contains(id) || (enumerations_.contains(id) || records_.contains(id)) || arrayDeclarations_.contains(id) || integerTables_.contains(id))
       fail("duplicate or shadowing object: " + id);
     Bits bits;
-    const auto size = type.size();
+    const auto size = deferred ? type.declaredSize() : type.size();
     // A null internal array has a type and bounds, but no physical nets.
-    if (port && !size) fail("null RTL ports are unsupported");
+    if (direction && !size) fail("null RTL ports are unsupported");
     if (deferred) {} // Inference materializes only arrays that require registers.
     else if (variable) bits.resize(size, nullptr);
     else if (!type.ranges.empty() || type.integerWidth || type.enumeration || !type.fields.empty()) {
@@ -3889,9 +5089,9 @@ class RTLConstructor {
         declaration(net, name.span);
         attachObjectIntent(net, name, type);
         for (size_t i = 0; i < r.size(); ++i) bits.push_back(net->getBitAtPosition(i));
-        if (port) {
-          auto* term = declaration(SNLBusTerm::create(design_, input ? SNLTerm::Direction::Input :
-              SNLTerm::Direction::Output, r.left, r.right, NLName(name.spelling)), name.span);
+        if (direction) {
+          auto* term = declaration(SNLBusTerm::create(design_, *direction,
+              r.left, r.right, NLName(name.spelling)), name.span);
           term->setNet(net);
           attachObjectIntent(term, name, type);
         }
@@ -3904,14 +5104,15 @@ class RTLConstructor {
         attachObjectIntent(bit, name, type);
         bits.push_back(bit);
       }
-      if (port) {
-        auto* term = declaration(SNLScalarTerm::create(design_, input ? SNLTerm::Direction::Input :
-            SNLTerm::Direction::Output, NLName(name.spelling)), name.span);
+      if (direction) {
+        auto* term = declaration(SNLScalarTerm::create(design_, *direction, NLName(name.spelling)), name.span);
         term->setNet(bits.front());
         attachObjectIntent(term, name, type);
       }
     }
-    objects_.emplace(id, Object{{type, std::move(bits)}, input, output, variable});
+    objects_.emplace(id, Object{{type, std::move(bits)}, direction == SNLTerm::Direction::Input,
+        direction && *direction != SNLTerm::Direction::Input, variable, false, name,
+        direction == SNLTerm::Direction::InOut});
   }
 
   Selection selection(const std::string& name) {
@@ -3935,20 +5136,24 @@ class RTLConstructor {
     }
     fail("no record field: " + name);
   }
-  std::optional<Range> sliceRange(const Expr& expression, const Range& original) {
-    if (expression.kind == Expr::Kind::Range)
-      return Range{arrayIndex(*expression.left, original), arrayIndex(*expression.right, original),
+  std::optional<Range> sliceRange(const Expr& expression, const Range& original, StaticScope* scope = nullptr) {
+    if (expression.kind == Expr::Kind::Range) {
+      const auto index = [&](const Expr& value) {
+        return scope ? staticInteger(value, scope) : arrayIndex(value, original);
+      };
+      return Range{index(*expression.left), index(*expression.right),
           expression.text == "to", original.indexEnumeration};
+    }
     const auto* attribute = arrayAttribute(expression);
     if (!attribute || (key(*attribute) != "range" && key(*attribute) != "reverse_range")) return std::nullopt;
-    auto bounds = attributeRange(expression);
+    auto bounds = attributeRange(expression, scope);
     if (bounds.indexEnumeration != original.indexEnumeration) fail("slice index type mismatch");
     if (key(*attribute) == "reverse_range") { std::swap(bounds.left, bounds.right); bounds.ascending = !bounds.ascending; }
     return bounds;
   }
 
   void index(Selection& selected, const Expr& expression) {
-    if (expression.kind == Expr::Kind::Selected) {
+    if (isFieldSelector(expression)) {
       field(selected, key(expression));
       return;
     }
@@ -3984,6 +5189,14 @@ class RTLConstructor {
   Selection selection(const vhdl::Assignment& assignment) {
     auto selected = selection(key(assignment.target));
     for (const auto& expression : assignment.indices) index(selected, *expression);
+    return selected;
+  }
+  Selection selection(const vhdl::Name& name, const std::vector<std::unique_ptr<Expr>>& selectors) {
+    auto selected = selection(key(name));
+    for (const auto& selector : selectors) {
+      DiagnosticScope location(selector->span);
+      index(selected, *selector);
+    }
     return selected;
   }
 
@@ -4060,14 +5273,17 @@ class RTLConstructor {
     pending.clear();
   }
 
-  Bits mux(SNLBitNet* condition, const Bits& yes, const Bits& no) {
+  Bits mux(SNLBitNet* condition, const Bits& yes, const Bits& no, bool triStateDriver = false) {
     if (auto value = constantValue(condition)) return *value ? yes : no;
-    const auto cacheKey = std::make_tuple(condition, yes, no);
+    const auto cacheKey = std::make_tuple(condition, yes, no, triStateDriver);
     if (const auto found = muxes_.find(cacheKey); found != muxes_.end()) {
       for (auto* bit : found->second) if (bit) reuse(bit);
       return found->second;
     }
     Bits result(yes.size());
+    const auto triState = [&](size_t i) {
+      return triStateDriver && yes[i] && no[i] && yes[i]->isConstantZ() != no[i]->isConstantZ();
+    };
     for (size_t first = 0; first < yes.size();) {
       if (yes[first] == no[first] || !yes[first] || !no[first]) {
         // Preserve unavailable variables and avoid muxes for unchanged bits.
@@ -4075,8 +5291,16 @@ class RTLConstructor {
         ++first;
         continue;
       }
+      if (triState(first)) {
+        const bool activeHigh = no[first]->isConstantZ();
+        auto* output = origin(SNLScalarNet::create(design_));
+        origin(SNLRTLPrimitives::createTriStateBuffer(design_, activeHigh ? yes[first] : no[first],
+            condition, activeHigh, output, true));
+        result[first++] = output;
+        continue;
+      }
       size_t end = first + 1;
-      while (end < yes.size() && yes[end] && no[end] && yes[end] != no[end]) ++end;
+      while (end < yes.size() && yes[end] && no[end] && yes[end] != no[end] && !triState(end)) ++end;
       const auto width = end - first;
       SNLNet* output = width == 1 ? static_cast<SNLNet*>(origin(SNLScalarNet::create(design_)))
           : origin(SNLBusNet::create(design_, width - 1, 0));
@@ -4182,7 +5406,8 @@ class RTLConstructor {
   }
 
   bool isStaticIndex(const Expr& expr) const {
-    return isStatic(expr) || (expr.kind == Expr::Kind::Name && enumIndexType(expr) && objects_.at(key(expr)).constant);
+    return isStatic(expr) || characterOrdinal(expr) ||
+        (expr.kind == Expr::Kind::Name && enumIndexType(expr) && objects_.at(key(expr)).constant);
   }
 
   bool isStatic(const Expr& expr) const {
@@ -4202,6 +5427,7 @@ class RTLConstructor {
         ((key(expr) == "true" || key(expr) == "false") && !objects_.contains(key(expr)) && !functions_.contains(key(expr)));
     if (expr.kind == Expr::Kind::Indexed && expr.left->kind == Expr::Kind::Name &&
         key(*expr.left) == "boolean") return isStatic(*expr.right);
+    if (const auto* argument = convIntegerArgument(expr)) return isStatic(*argument);
     if ((expr.kind == Expr::Kind::Indexed || expr.kind == Expr::Kind::Call) &&
         expr.left->kind == Expr::Kind::Name && functions_.contains(key(*expr.left)) &&
         scalarFunction(*functions_.at(key(*expr.left)).second)) {
@@ -4214,8 +5440,10 @@ class RTLConstructor {
         (key(*expr.left) == "minimum" || key(*expr.left) == "maximum") &&
         !functions_.contains(key(*expr.left)) && expr.elements.size() == 2)
       return std::all_of(expr.elements.begin(), expr.elements.end(), [&](const auto& argument) { return isStatic(*argument); });
-    if (expr.kind == Expr::Kind::Indexed && expr.left->kind == Expr::Kind::Name &&
-        integerTables_.contains(key(*expr.left))) return isStatic(*expr.right);
+    if (expr.kind == Expr::Kind::Indexed && expr.left->kind == Expr::Kind::Name) {
+      if (const auto table = integerTables_.find(key(*expr.left)); table != integerTables_.end())
+        return table->second.bounds.indexEnumeration ? isStaticIndex(*expr.right) : isStatic(*expr.right);
+    }
     return (expr.kind == Expr::Kind::Unary || expr.kind == Expr::Kind::Binary) &&
         (expr.text == "+" || expr.text == "-" || expr.text == "*" || expr.text == "/" ||
          expr.text == "mod" || expr.text == "rem" || expr.text == "**" || expr.text == "abs" ||
@@ -4332,6 +5560,51 @@ class RTLConstructor {
     return {{scalar == "bit" ? "bit_vector" : "std_logic_vector", scalar},
             {{int64_t(width - 1), 0, false}}};
   }
+  static size_t vectorLiteralWidth(const Expr& expr) {
+    if (expr.kind == Expr::Kind::StringLiteral) return expr.text.size() - 2;
+    const auto digits = std::count_if(expr.text.begin() + 1, expr.text.end() - 1,
+        [](char c) { return c != '_'; });
+    return digits * (expr.canonical == "x" ? 4 : expr.canonical == "o" ? 3 : 1);
+  }
+
+  Value stdLogicArith(Value left, Value right, const std::optional<int64_t>& leftInteger,
+      const std::optional<int64_t>& rightInteger, ArithmeticKind kind, const Shape* expected,
+      size_t usedWidth) {
+    if (!arith_) fail("std_logic_arith operators are not visible");
+    const auto& leftType = left.shape.types.front();
+    const auto& rightType = right.shape.types.front();
+    const bool leftVector = arithVectorType(leftType);
+    const bool rightVector = arithVectorType(rightType);
+    const bool signedResult = leftType == arithSigned || rightType == arithSigned;
+    const auto vectorWidth = [&](const Value& operand, bool vector) {
+      if (!vector) {
+        if (!operand.shape.integerWidth && operand.shape.types != std::vector<std::string>{"std_logic"})
+          fail("std_logic_arith requires signed, unsigned, integer or std_ulogic operands");
+        return size_t(0);
+      }
+      if (operand.bits.empty()) fail("null std_logic_arith vector operand");
+      // A mixed-sign overload returns signed and reserves a sign bit for the unsigned value.
+      return operand.bits.size() + size_t(signedResult && operand.shape.types.front() == arithUnsigned);
+    };
+    const auto width = std::max(vectorWidth(left, leftVector), vectorWidth(right, rightVector));
+    auto result = vectorShape(width);
+    if (!expected || expected->types.front() != "std_logic_vector")
+      result.types.front() = signedResult ? arithSigned : arithUnsigned;
+    if (expected && !compatible(result, *expected)) fail("assignment or expression type/length mismatch");
+    const auto hardwareWidth = std::min(width, usedWidth);
+    const auto operandBits = [&](Value& operand, const std::optional<int64_t>& literal) {
+      if (literal) {
+        if (*literal < INT32_MIN || *literal > INT32_MAX)
+          fail("std_logic_arith operand exceeds the supported integer range");
+        operand = number(*literal, Shape{{"integer"}, {}, 32, {}, nullptr, {}, true});
+      }
+      if (operand.shape.types.front() == arithSigned) operand.shape.signedInteger = true;
+      return integerBits(operand, hardwareWidth);
+    };
+    const auto leftBits = operandBits(left, leftInteger);
+    const auto rightBits = operandBits(right, rightInteger);
+    return {std::move(result), resize(arithmeticBits(leftBits, rightBits, kind), width)};
+  }
   std::shared_ptr<VariableChoice> variableChoice(const State& state, const std::string& name, size_t position) {
     if (const auto found = state.variableChoices.find(name); found != state.variableChoices.end() && found->second[position])
       return found->second[position];
@@ -4370,7 +5643,27 @@ class RTLConstructor {
     materializeVariableChoices(state);
   }
 
+  SNLBitNet* readVariableBit(const State& state, const std::string& name, size_t position) {
+    auto* bit = state.variables.at(name)[position];
+    if (!bit) bit = resolveVariableChoice(variableChoice(state, name, position), state);
+    if (!bit) fail("variable read before definite assignment: " + name);
+    if (sensitivity_ && !combinational_) fail("variable read outside the clock guard is not supported");
+    return bit;
+  }
+
   Value readObject(const std::string& name, const State& state) {
+    if (const auto alias = aliases_.find(name); alias != aliases_.end()) {
+      const auto& selected = alias->second;
+      if (objects_.at(selected.name).variable) {
+        Value value{selected.shape, {}};
+        for (size_t i = 0; i < selected.shape.size(); ++i)
+          value.bits.push_back(readVariableBit(state, selected.name, selected.offset + i));
+        return value;
+      }
+      const auto source = readObject(selected.name, state);
+      return {selected.shape, Bits(source.bits.begin() + selected.offset,
+          source.bits.begin() + selected.offset + selected.shape.size())};
+    }
     materializeSignal(name);
     const auto& object = objects_.at(name);
     if (memories_.contains(name)) {
@@ -4401,13 +5694,11 @@ class RTLConstructor {
     if (!object.variable && !object.value.shape.fields.empty()) expandFields(expandFields, name, value.shape, 0);
     if (object.variable) {
       value.bits = state.variables.at(name);
-      for (size_t i = 0; i < value.bits.size(); ++i) if (!value.bits[i])
-        value.bits[i] = resolveVariableChoice(variableChoice(state, name, i), state);
+      for (size_t i = 0; i < value.bits.size(); ++i) value.bits[i] = readVariableBit(state, name, i);
     }
     for (auto* bit : value.bits) {
       if (!bit) fail("variable read before definite assignment: " + name);
     }
-    if (sensitivity_ && object.variable && !combinational_) fail("variable read outside the clock guard is not supported");
     return value;
   }
   Value readDynamicSlice(Value source, const Expr& slice, const State& state) {
@@ -4563,6 +5854,18 @@ class RTLConstructor {
     return value;
   }
 
+  bool isSignalSelection(const Expr& expr) const {
+    const auto* root = &expr;
+    while (root->kind == Expr::Kind::Selected || root->kind == Expr::Kind::Indexed)
+      root = root->left.get();
+    if (root->kind != Expr::Kind::Name) return false;
+    auto name = key(*root);
+    if (const auto alias = aliases_.find(name); alias != aliases_.end())
+      name = alias->second.name;
+    const auto object = objects_.find(name);
+    return object != objects_.end() && !object->second.variable && !object->second.constant;
+  }
+
   Value readSelected(const Expr& expr, const State& state) {
     if (expr.kind == Expr::Kind::Selected) {
       if (memories_.contains(memoryObjectName(expr))) return readObject(memoryObjectName(expr), state);
@@ -4579,14 +5882,11 @@ class RTLConstructor {
       }
     }
     if (expr.kind == Expr::Kind::Name) {
-      if (const auto alias = aliases_.find(key(expr)); alias != aliases_.end()) {
-        auto value = readObject(alias->second.name, state);
-        const auto first = alias->second.offset;
-        value.bits = Bits(value.bits.begin() + first, value.bits.begin() + first + alias->second.shape.size());
-        value.shape = alias->second.shape;
-        return value;
+      if (!objects_.contains(key(expr))) {
+        if (sharedMemories_.contains(key(expr)))
+          fail("shared RAM read requires a supported clocked port: " + key(expr));
+        fail("no declaration for object: " + key(expr));
       }
-      if (!objects_.contains(key(expr))) fail("no declaration for object: " + key(expr));
       return readObject(key(expr), state);
     }
     if (expr.kind == Expr::Kind::Selected) {
@@ -4631,9 +5931,44 @@ class RTLConstructor {
     if (std::min(bounds.left, bounds.right) < 0 || std::max(bounds.left, bounds.right) > INT32_MAX || !bounds.size())
       fail("invalid concatenated aggregate bounds");
     auto result = vectorShape(bounds.size(), context.types.back());
-    if (context.types.front() == "unsigned" || context.types.front() == "signed") result.types.front() = context.types.front();
+    if (numericVectorType(context.types.front())) result.types.front() = context.types.front();
     result.ranges.front() = bounds;
     return result;
+  }
+
+  Value concatenateVectorArray(const Expr& expr, const State& state, const Shape& array, size_t usedWidth) {
+    auto element = array;
+    element.removeOuterType();
+    element.ranges.erase(element.ranges.begin());
+    size_t elements = 0;
+    const auto operand = [&](const Expr& item) {
+      // A chain needs overload resolution for its intermediate results, which
+      // can have either the array type or the vector element type.
+      if (item.kind == Expr::Kind::Binary && item.text == "&")
+        fail("nested concatenation in a vector array requires an explicitly typed operand");
+      const bool contextual = item.kind == Expr::Kind::Aggregate || item.kind == Expr::Kind::StringLiteral ||
+          item.kind == Expr::Kind::BitStringLiteral;
+      auto value = expression(item, state, contextual ? &element : nullptr, usedWidth);
+      if (compatible(value.shape, element)) {
+        ++elements;
+      } else {
+        if (value.shape.ranges.size() != array.ranges.size()) fail("concatenation operand type/length mismatch");
+        auto operandType = array;
+        // An array operand may have different outer bounds and length. Its
+        // nominal type and its element subtype still need to match.
+        const auto& bounds = value.shape.ranges.front();
+        operandType.ranges.front() = bounds;
+        if (bounds.indexEnumeration != array.ranges.front().indexEnumeration ||
+            !compatible(value.shape, operandType)) fail("concatenation operand type/length mismatch");
+        elements += bounds.size();
+      }
+      return std::move(value.bits);
+    };
+    auto bits = operand(*expr.left);
+    auto right = operand(*expr.right);
+    if (elements != array.ranges.front().size()) fail("assignment or expression type/length mismatch");
+    bits.insert(bits.end(), right.begin(), right.end());
+    return {array, std::move(bits)};
   }
 
   std::optional<std::string> matchLiteral(const Expr& expression) {
@@ -4661,7 +5996,7 @@ class RTLConstructor {
   }
 
   Value standardMatch(const Expr& call, const State& state) {
-    if (!numeric_ || objects_.contains("std_match") || integers_.contains("std_match"))
+    if (!numericVisible("std_match") || objects_.contains("std_match") || integers_.contains("std_match"))
       fail("unsupported or invisible std_match function");
     if (call.elements.size() != 2) fail("std_match requires two arguments");
     const Expr* arguments[2]{};
@@ -4723,9 +6058,43 @@ class RTLConstructor {
         name == "to_stdlogicvector" || name == "to_stdulogicvector";
   }
 
+  Value convStdLogicVector(const Expr& call, const State& state) {
+    const auto name = key(*call.left);
+    if (!arithVisible(name) || objects_.contains(name) || integers_.contains(name) ||
+        booleans_.contains(name) || strings_.contains(name) || subtypes_.contains(name))
+      fail("unsupported or invisible function: " + name);
+    if (call.elements.size() != 2) fail("conv_std_logic_vector requires ARG and SIZE");
+    const Expr* arguments[2]{};
+    bool named = false;
+    for (size_t i = 0; i < call.elements.size(); ++i) {
+      const auto* actual = call.elements[i].get();
+      auto position = i;
+      if (actual->kind == Expr::Kind::Association) {
+        named = true;
+        const auto formal = key(*actual->left);
+        if (formal == "arg") position = 0;
+        else if (formal == "size") position = 1;
+        else fail("invalid conv_std_logic_vector formal: " + formal);
+        actual = actual->right.get();
+      } else if (named) fail("positional conv_std_logic_vector argument follows a named argument");
+      if (arguments[position]) fail("duplicate conv_std_logic_vector argument");
+      arguments[position] = actual;
+    }
+    const auto width = integer(*arguments[1]);
+    if (width < 1 || width > 65536) fail("conv_std_logic_vector requires a supported positive size");
+    const auto& argument = *arguments[0];
+    if (isStatic(argument)) {
+      const auto value = integer(argument);
+      if (value < INT32_MIN || value > INT32_MAX) fail("conv_std_logic_vector argument exceeds integer range");
+    }
+    const auto value = expression(argument, state);
+    if (!value.shape.integerWidth) fail("conv_std_logic_vector requires an integer argument");
+    return {vectorShape(width), integerBits(value, width)};
+  }
+
   Value logicConversion(const Expr& call, const State& state) {
     const auto name = key(*call.left);
-    if (!stdLogic_ || objects_.contains(name) || integers_.contains(name) || booleans_.contains(name) ||
+    if (!logicVisible(name) || objects_.contains(name) || integers_.contains(name) || booleans_.contains(name) ||
         strings_.contains(name) || subtypes_.contains(name)) fail("unsupported or invisible logic conversion: " + name);
     const bool toBit = name == "to_bit" || name == "to_bitvector";
     const bool vector = name != "to_bit" && name != "to_stdulogic";
@@ -4803,8 +6172,11 @@ class RTLConstructor {
   // usedWidth limits construction, not the VHDL result subtype. Unused high
   // positions are placeholders and must never escape the consuming operation.
   Value expression(const Expr& expr, const State& state, const Shape* expected = nullptr,
-      size_t usedWidth = maximumHardwareBits) {
+      size_t usedWidth = maximumHardwareBits, bool triStateDriver = false) {
     DiagnosticScope location(expr.span);
+    if (expected && expected->ranges.empty() && expected->enumeration == &standardCharacter()) {
+      if (const auto ordinal = characterOrdinal(expr)) return number(*ordinal, *expected);
+    }
     Value value;
     Shape inferred;
     if ((expr.kind == Expr::Kind::Indexed || expr.kind == Expr::Kind::Call) && expr.left->kind == Expr::Kind::Name &&
@@ -4866,7 +6238,7 @@ class RTLConstructor {
     } else if ((expr.kind == Expr::Kind::Indexed || expr.kind == Expr::Kind::Call) &&
         expr.left->kind == Expr::Kind::Name && key(*expr.left) == "is_x" &&
         !functions_.contains("is_x")) {
-      if (!stdLogic_ || objects_.contains("is_x") || integers_.contains("is_x") || booleans_.contains("is_x"))
+      if (!logicVisible("is_x") || objects_.contains("is_x") || integers_.contains("is_x") || booleans_.contains("is_x"))
         fail("unsupported or invisible is_x function");
       const Expr* argument = expr.kind == Expr::Kind::Indexed ? expr.right.get() : nullptr;
       if (expr.kind == Expr::Kind::Call) {
@@ -4905,8 +6277,7 @@ class RTLConstructor {
       vhdl::TypeMark mark{{prefix.text, prefix.canonical, prefix.span}, std::nullopt};
       const auto resolved = resolveSubtype(mark);
       const auto name = key(resolved.name);
-      const bool vector = name == "std_logic_vector" || name == "std_ulogic_vector" ||
-          name == "bit_vector" || name == "unsigned" || name == "signed";
+      const bool vector = logicVectorType(name);
       if (vector) {
         // Resolve visibility and nominal identity through the same path as declarations.
         // An unconstrained conversion takes its bounds from the operand.
@@ -4915,10 +6286,13 @@ class RTLConstructor {
         value = expression(*expr.right, state, nullptr, usedWidth);
         const auto source = value.shape.types.front();
         const bool logicVector = target.types.back() == "std_logic" &&
-            (source == "std_logic_vector" || source == "unsigned" || source == "signed");
+            (source == "std_logic_vector" || numericVectorType(source));
         if (value.shape.ranges.size() != 1 || (!logicVector && value.shape.types != target.types) ||
             !value.shape.declarations.empty()) fail("unsupported vector conversion operand");
-        if (!resolved.constraint) target.ranges = value.shape.ranges;
+        if (!resolved.constraint) {
+          target.ranges = value.shape.ranges;
+          target.dynamicBounds = value.shape.dynamicBounds;
+        }
         if (target.size() != value.bits.size()) fail("vector conversion length mismatch");
         value.shape = std::move(target);
       } else {
@@ -4940,6 +6314,19 @@ class RTLConstructor {
                 (!objects_.contains(key(*expr.left)) || enumLiterals_.contains(key(*expr.left))) && !integers_.contains(key(*expr.left)) &&
                 !booleans_.contains(key(*expr.left)))) {
       value = callRuntime(expr, state);
+    } else if (const auto* argument = convIntegerArgument(expr)) {
+      value = expression(*argument, state, nullptr, usedWidth);
+      if (!value.shape.integerWidth) {
+        const auto& type = value.shape.types.front();
+        const bool legacyVector = type == "std_logic_vector" && unsigned_;
+        if ((!legacyVector && type != arithUnsigned) || value.shape.ranges.size() != 1 ||
+            value.bits.empty() || value.bits.size() > 31)
+          fail("unsupported conv_integer argument");
+        if (type == arithUnsigned && std::any_of(value.bits.begin(), value.bits.end(),
+            [](auto* bit) { return bit->isConstantX() || bit->isConstantZ(); }))
+          fail("explicit X/Z operands in conv_integer are unsupported");
+        value.shape = {{"integer"}, {}, value.bits.size()};
+      }
     } else if (expr.kind == Expr::Kind::Name) {
       const auto name = key(expr);
       if (!objects_.contains(name)) fail("no declaration for object: " + name);
@@ -4991,13 +6378,15 @@ class RTLConstructor {
     } else if (expr.kind == Expr::Kind::Call) {
       if (expr.left->kind == Expr::Kind::Name && key(*expr.left) == "std_match") {
         value = standardMatch(expr, state);
+      } else if (expr.left->kind == Expr::Kind::Name && key(*expr.left) == "conv_std_logic_vector") {
+        value = convStdLogicVector(expr, state);
       } else if (expr.left->kind == Expr::Kind::Name && key(*expr.left) == "sel_suv_f" &&
           expr.elements.size() == 3) {
         const auto condition = scalar(*expr.elements[0]);
         if (!condition.boolean) fail("sel_suv_f condition must be boolean");
         value = expression(*expr.elements[condition.value ? 1 : 2], state, expected, usedWidth);
       } else if (expr.left->kind == Expr::Kind::Name && key(*expr.left) == "resize" &&
-          numeric_ && expr.elements.size() == 2) {
+          numericVisible(key(*expr.left)) && expr.elements.size() == 2) {
         if (objects_.contains("resize") || integers_.contains("resize") ||
             functions_.contains("resize")) fail("shadowed resize function");
         const auto width = integer(*expr.elements[1]);
@@ -5020,7 +6409,7 @@ class RTLConstructor {
             std::fill(value.bits.begin(), value.bits.begin() + width - demand, sign);
           value.bits.front() = sign;
         } else value.bits = resize(std::move(operand.bits), width);
-      } else if (expr.left->kind == Expr::Kind::Name && numeric_ && expr.elements.size() == 2 &&
+      } else if (expr.left->kind == Expr::Kind::Name && numericVisible(key(*expr.left)) && expr.elements.size() == 2 &&
           (key(*expr.left) == "shift_left" || key(*expr.left) == "shift_right" ||
            key(*expr.left) == "rotate_left" || key(*expr.left) == "rotate_right")) {
         const auto name = key(*expr.left);
@@ -5072,55 +6461,52 @@ class RTLConstructor {
         }
         value.shape.ranges.front() = {int64_t(width-1), 0, false};
         value.shape.dynamicBounds = false;
-      } else if (expr.left->kind == Expr::Kind::Name && key(*expr.left) == "to_signed" &&
-          numeric_ && expr.elements.size() == 2) {
-        if (objects_.contains("to_signed") || integers_.contains("to_signed") || functions_.contains("to_signed"))
-          fail("shadowed to_signed function");
-        const auto argument = integer(*expr.elements[0]);
+      } else if (expr.left->kind == Expr::Kind::Name && numericVisible(key(*expr.left)) &&
+          expr.elements.size() == 2 && (key(*expr.left) == "to_signed" || key(*expr.left) == "to_unsigned")) {
+        const auto name = key(*expr.left);
+        const bool signedResult = name == "to_signed";
+        if (objects_.contains(name) || integers_.contains(name) || functions_.contains(name) ||
+            arrayDeclarations_.contains(name) || integerTables_.contains(name))
+          fail("shadowed " + name + " function");
         const auto width = integer(*expr.elements[1]);
-        if (argument < INT32_MIN || argument > INT32_MAX || width < 1 || width > 65536)
-          fail("to_signed requires a static integer argument and a supported positive size");
+        if (width < 1 || width > 65536) fail(name + " requires a supported positive size");
         value.shape = vectorShape(width);
-        value.shape.types.front() = "signed";
-        for (size_t i = width; i; --i)
-          value.bits.push_back(constant(i > 64 ? argument < 0 : ((uint64_t(argument) >> (i-1)) & 1)));
-      } else if (expr.left->kind != Expr::Kind::Name || key(*expr.left) != "to_unsigned" ||
-          !numeric_ || expr.elements.size() != 2)
-        fail("unsupported or invisible function call");
-      else {
-      if (objects_.contains("to_unsigned") || integers_.contains("to_unsigned") ||
-          arrayDeclarations_.contains("to_unsigned") || integerTables_.contains("to_unsigned"))
-        fail("shadowed to_unsigned function");
-      const auto width = integer(*expr.elements[1]);
-      if (width < 1 || width > 65536) fail("to_unsigned requires a supported positive size");
-      auto type = vectorShape(width);
-      type.types.front() = "unsigned";
-      if (isStatic(*expr.elements[0])) {
-        const auto argument = integer(*expr.elements[0]);
-        if (argument < 0 || argument > INT32_MAX) fail("to_unsigned requires a natural argument");
-        value = number(argument, type);
-      } else {
-        auto argument = expression(*expr.elements[0], state);
-        if (!argument.shape.integerWidth || argument.shape.signedInteger)
-          fail("dynamic to_unsigned requires a nonnegative integer subtype");
-        value = {type, resize(std::move(argument.bits), width)};
-      }
-      }
+        value.shape.types.front() = signedResult ? "signed" : "unsigned";
+        if (isStatic(*expr.elements[0])) {
+          const auto argument = integer(*expr.elements[0]);
+          if (signedResult && (argument < INT32_MIN || argument > INT32_MAX))
+            fail("to_signed argument exceeds integer range");
+          if (!signedResult && (argument < 0 || argument > INT32_MAX))
+            fail("to_unsigned requires a natural argument");
+          for (size_t i = width; i; --i)
+            value.bits.push_back(constant(i > 64 ? argument < 0 : ((uint64_t(argument) >> (i-1)) & 1)));
+        } else {
+          const auto argument = expression(*expr.elements[0], state);
+          if (!argument.shape.integerWidth) fail(name + " requires an integer argument");
+          value.bits = integerBits(argument, width);
+          if (!signedResult && argument.shape.signedInteger) {
+            auto* sign = argument.bits.front();
+            // A negative actual violates the NATURAL formal's constraint.
+            if (constantValue(sign) != false)
+              value.bits = mux(sign, Bits(width, logicLiteral('X', {{"std_logic"}, {}})), value.bits);
+          }
+        }
+      } else fail("unsupported or invisible function call");
     } else if (expr.kind == Expr::Kind::Indexed) {
-      if (expr.left->kind == Expr::Kind::Name &&
-          (key(*expr.left) == "conv_integer" || key(*expr.left) == "to_integer")) {
-        const bool numeric = key(*expr.left) == "to_integer";
-        if (numeric ? !numeric_ : (!unsigned_ || !arith_))
-          fail(numeric ? "to_integer requires numeric_std" :
-              "conv_integer requires std_logic_arith and std_logic_unsigned");
+      if (expr.left->kind == Expr::Kind::Name && key(*expr.left) == "to_integer") {
+        if (!numericVisible("to_integer")) fail("to_integer requires numeric_std");
         value = expression(*expr.right, state);
         if (value.shape.ranges.size() != 1 ||
-            value.shape.types.front() != (numeric ? "unsigned" : "std_logic_vector") || value.bits.size() > 31)
-          fail(numeric ? "unsupported to_integer argument" : "unsupported conv_integer argument");
+            value.shape.types.front() != "unsigned" || value.bits.size() > 31)
+          fail("unsupported to_integer argument");
         value.shape = {{"integer"}, {}, value.bits.size()};
+      } else if (sensitivity_ && isSignalSelection(*expr.left)) {
+        // Check the final signal selection after applying all selectors.
+        value = readSelected(expr, state);
       } else if (expr.left->kind != Expr::Kind::Name &&
           (expr.right->kind == Expr::Kind::Range || isStaticIndex(*expr.right))) {
         const auto prefix = expression(*expr.left, state, nullptr, 0);
+        if (prefix.shape.dynamicBounds) fail("indexing runtime-dependent array bounds is unsupported");
         if (prefix.shape.ranges.empty()) fail("expression selection requires an array");
         const auto bounds = prefix.shape.ranges.front();
         if (!bounds.size()) fail("cannot index a null array");
@@ -5138,12 +6524,13 @@ class RTLConstructor {
       for (auto* bit : value.bits) readBit(bit);
     } else if (expr.kind == Expr::Kind::Conditional) {
       const auto condition = conditionValue(expression(*expr.condition, state, nullptr, usedWidth ? maximumHardwareBits : 0));
-      auto yes = expression(*expr.left, state, expected, usedWidth);
-      auto no = expression(*expr.right, state, &yes.shape, usedWidth);
+      auto yes = expression(*expr.left, state, expected, usedWidth, triStateDriver);
+      auto no = expression(*expr.right, state, &yes.shape, usedWidth, triStateDriver);
       if (!compatible(yes.shape, no.shape)) fail("conditional type mismatch");
       value.shape = yes.shape;
       const auto width = std::min(usedWidth, yes.bits.size());
-      value.bits = resize(mux(condition.bits.front(), resize(yes.bits, width), resize(no.bits, width)), yes.bits.size());
+      value.bits = resize(mux(condition.bits.front(), resize(yes.bits, width), resize(no.bits, width),
+          triStateDriver), yes.bits.size());
     } else if (expr.kind == Expr::Kind::Aggregate) {
       if (!expected || expected->ranges.empty()) fail("array aggregate requires a constrained target");
       if (expected->dynamicBounds && std::any_of(expr.elements.begin(), expr.elements.end(),
@@ -5157,18 +6544,13 @@ class RTLConstructor {
       if (expected->ranges.size() == 1) for (const auto& item : expr.elements) {
         if (item->kind != Expr::Kind::Association) continue;
         const auto& choice = *item->left;
-        if (choice.kind != Expr::Kind::Range && !arrayAttribute(choice)) continue;
+        const auto selected = sliceRange(choice, expected->ranges.front());
+        if (!selected) continue;
         const auto& rhs = *item->right;
-        if (rhs.kind == Expr::Kind::CharacterLiteral) continue;
-        const bool contextual = rhs.kind == Expr::Kind::StringLiteral || rhs.kind == Expr::Kind::BitStringLiteral ||
-            rhs.kind == Expr::Kind::Aggregate || rhs.kind == Expr::Kind::Others;
-        if (!contextual && expression(rhs, state, nullptr, 0).shape.ranges.empty()) continue;
-        const auto& bounds = expected->ranges.front();
-        const auto selected = arrayAttribute(choice) ? attributeRange(choice) :
-            Range{arrayIndex(*choice.left, bounds), arrayIndex(*choice.right, bounds), choice.text == "to"};
+        if (!arrayAggregateSlice(rhs, state, *expected)) continue;
         auto context = *expected;
-        context.ranges.front() = selected;
-        slices.emplace(&rhs, std::make_pair(selected, expression(rhs, state, &context).bits));
+        context.ranges.front() = *selected;
+        slices.emplace(&rhs, std::make_pair(*selected, expression(rhs, state, &context).bits));
       }
       std::map<const Expr*, Bits> parts;
       const auto actuals = arrayAggregateElements(expr, expected->ranges.front());
@@ -5189,11 +6571,8 @@ class RTLConstructor {
     } else if (expr.kind == Expr::Kind::CharacterLiteral || expr.kind == Expr::Kind::StringLiteral ||
                expr.kind == Expr::Kind::Others || expr.kind == Expr::Kind::BitStringLiteral) {
       if (!expected && expr.kind != Expr::Kind::Others) {
-        const auto digits = expr.kind == Expr::Kind::BitStringLiteral ?
-            std::count_if(expr.text.begin() + 1, expr.text.end() - 1, [](char c) { return c != '_'; }) :
-            expr.text.size() - 2;
-        const auto width = digits * (expr.kind == Expr::Kind::BitStringLiteral ? (expr.canonical == "x" ? 4 : expr.canonical == "o" ? 3 : 1) : 1);
-        inferred = expr.kind == Expr::Kind::CharacterLiteral ? Shape{{"std_logic"}, {}} : vectorShape(width);
+        inferred = expr.kind == Expr::Kind::CharacterLiteral ? Shape{{"std_logic"}, {}} :
+            Shape{{"std_logic_vector", "std_logic"}, {{0, int64_t(vectorLiteralWidth(expr)) - 1, true}}};
         expected = &inferred;
       }
       if (!expected) fail("literal requires a constrained target type");
@@ -5268,6 +6647,12 @@ class RTLConstructor {
         const auto result = wordGate("not", Bits(value.bits.begin() + first, value.bits.end()));
         std::copy(result.begin(), result.end(), value.bits.begin() + first);
       }
+      if (value.shape.ranges.size() == 1) {
+        const auto& type = value.shape.types.front();
+        const auto width = int64_t(value.bits.size());
+        if (type == "std_logic_vector") value.shape.ranges.front() = {1, width, true};
+        else if (numericVectorType(type)) value.shape.ranges.front() = {width - 1, 0, false};
+      }
     } else if (expr.kind == Expr::Kind::Binary) {
       const bool ordering = expr.text == "<" || expr.text == "<=" || expr.text == ">" || expr.text == ">=";
       const bool comparison = expr.text == "=" || expr.text == "/=" || ordering;
@@ -5285,6 +6670,10 @@ class RTLConstructor {
           fail("explicit X/Z operands in arithmetic are unsupported");
         value.shape = {{"integer"}, {}, 32};
         value.bits = resize(resize(std::move(operand.bits), width), 32);
+      } else if (expr.text == "&" && expected && expected->ranges.size() == 2 &&
+          expected->declarations.size() == 1 && expected->fields.empty() && !expected->enumeration &&
+          (expected->types.back() == "std_logic" || expected->types.back() == "bit")) {
+        value = concatenateVectorArray(expr, state, *expected, usedWidth);
       } else if (expr.text == "&") {
         const auto literal = [](const Expr& operand) {
           return operand.kind == Expr::Kind::Aggregate || operand.kind == Expr::Kind::CharacterLiteral ||
@@ -5302,7 +6691,7 @@ class RTLConstructor {
           if (type.ranges.empty()) type.types = {context->types.back()};
           else {
             type.types.back() = context->types.back();
-            type.types.front() = context->types.front() == "unsigned" || context->types.front() == "signed" ?
+            type.types.front() = numericVectorType(context->types.front()) ?
                 context->types.front() : context->types.back() == "bit" ? "bit_vector" : "std_logic_vector";
           }
           return type;
@@ -5317,20 +6706,22 @@ class RTLConstructor {
           fail("unsupported concatenation operands");
         value.bits = left.bits;
         value.bits.insert(value.bits.end(), right.bits.begin(), right.bits.end());
-        value.shape = vectorShape(value.bits.size(), left.shape.types.back());
-        for (const auto* numericType : {"unsigned", "signed"}) {
-          if (left.shape.types.front() == numericType || right.shape.types.front() == numericType) {
-            if ((left.shape.ranges.size() && left.shape.types.front() != numericType) ||
-                (right.shape.ranges.size() && right.shape.types.front() != numericType))
-              fail("concatenation operand type mismatch");
-            value.shape.types.front() = numericType;
-          }
+        const auto& scalar = left.shape.types.back();
+        value.shape = {{scalar == "bit" ? "bit_vector" : "std_logic_vector", scalar},
+            {{0, int64_t(value.bits.size()) - 1, true}}};
+        const auto& leftName = left.shape.types.front();
+        const auto& rightName = right.shape.types.front();
+        if (numericVectorType(leftName) || numericVectorType(rightName)) {
+          if (!left.shape.ranges.empty() && !right.shape.ranges.empty() && leftName != rightName)
+            fail("concatenation operand type mismatch");
+          value.shape.types.front() = numericVectorType(leftName) ? leftName : rightName;
         }
       } else {
         const bool numericOperation = (numeric_ || signed_) && (arithmetic || expr.text == "*" || comparison);
+        const bool legacyArithmetic = arith_ && arithmetic;
         const auto operandDemand = comparison && usedWidth ? maximumHardwareBits : usedWidth;
         const auto staticIntegerOperand = [&](const Expr& operand) -> std::optional<int64_t> {
-          if (!numeric_ || !numericOperation || !isStatic(operand)) return std::nullopt;
+          if (!(legacyArithmetic || (numeric_ && numericOperation)) || !isStatic(operand)) return std::nullopt;
           const auto value = scalar(operand);
           return value.boolean ? std::nullopt : std::optional<int64_t>{value.value};
         };
@@ -5354,7 +6745,8 @@ class RTLConstructor {
         if (leftContext) *leftContext = aggregateContext(*expr.left, *leftContext);
         auto left = leftInteger ? Value{Shape{{"integer"}, {}, 32}, {}} :
             expression(*expr.left, state, leftContext ? &*leftContext :
-                numericOperation || comparison ? nullptr : expected, operandDemand);
+                numericOperation || comparison || legacyArithmetic ? nullptr : expected, operandDemand);
+        const bool leftArith = arithmetic && arithVectorType(left.shape.types.front());
         const bool leftNumeric = numeric_ &&
             (left.shape.types.front() == "unsigned" || left.shape.types.front() == "signed");
         const bool leftSigned = left.shape.types.front() == "signed" ||
@@ -5364,10 +6756,25 @@ class RTLConstructor {
         std::optional<Shape> rightContext;
         if (comparison && (expr.right->kind == Expr::Kind::Aggregate || expr.right->kind == Expr::Kind::Others))
           rightContext = aggregateContext(*expr.right, left.shape);
+        if (leftArith && (expr.left->kind == Expr::Kind::Aggregate ||
+            rightLiteral || expr.right->kind == Expr::Kind::Aggregate))
+          fail("std_logic_arith vector literals require an explicit type");
         auto right = rightInteger ? Value{Shape{{"integer"}, {}, 32}, {}} : expression(*expr.right, state,
-            rightContext ? &*rightContext : ((leftNumeric || leftSigned) && !rightLiteral) ||
+            rightContext ? &*rightContext : ((leftNumeric || leftSigned || leftArith) && !rightLiteral) ||
             ((arithmetic || numericOperation || comparison) && (left.shape.integerWidth ||
-                (numeric_ && left.shape.types == std::vector<std::string>{"std_logic"}))) ? nullptr : &left.shape, operandDemand);
+                ((numeric_ || legacyArithmetic) && left.shape.types == std::vector<std::string>{"std_logic"}))) ?
+                nullptr : &left.shape, operandDemand);
+        const auto checkBinaryOperands = [&] {
+          const auto nonbinary = [](SNLBitNet* bit) { return bit->isConstantX() || bit->isConstantZ(); };
+          if (std::any_of(left.bits.begin(), left.bits.end(), nonbinary) ||
+              std::any_of(right.bits.begin(), right.bits.end(), nonbinary))
+            fail("explicit X/Z operands in arithmetic and comparisons are unsupported");
+        };
+        if (leftArith || (arithmetic && arithVectorType(right.shape.types.front()))) {
+          checkBinaryOperands();
+          return stdLogicArith(std::move(left), std::move(right), leftInteger, rightInteger,
+              expr.text == "-" ? ArithmeticKind::Subtract : ArithmeticKind::Add, expected, usedWidth);
+        }
         const bool rightNumeric = numeric_ &&
             (right.shape.types.front() == "unsigned" || right.shape.types.front() == "signed");
         if (leftNumeric && right.shape.integerWidth)
@@ -5394,12 +6801,7 @@ class RTLConstructor {
         const bool logicEquality = comparison && !ordering && !left.shape.integerWidth &&
             left.shape.types.back() == "std_logic" &&
             (left.shape.types.front() == "std_logic" || left.shape.types.front() == "std_logic_vector");
-        if (arithmetic || (comparison && !logicEquality) || expr.text == "*") {
-          const auto nonbinary = [](SNLBitNet* bit) { return bit->isConstantX() || bit->isConstantZ(); };
-          if (std::any_of(left.bits.begin(), left.bits.end(), nonbinary) ||
-              std::any_of(right.bits.begin(), right.bits.end(), nonbinary))
-            fail("explicit X/Z operands in arithmetic and comparisons are unsupported");
-        }
+        if (arithmetic || (comparison && !logicEquality) || expr.text == "*") checkBinaryOperands();
         const auto arithmeticKind = expr.text == "*" ? ArithmeticKind::Multiply :
             expr.text == "-" ? ArithmeticKind::Subtract : ArithmeticKind::Add;
         const bool unsignedOperands = numeric_ && left.shape.types.front() == "unsigned";
@@ -5460,8 +6862,11 @@ class RTLConstructor {
         if ((left.shape.enumeration || right.shape.enumeration) && !comparison)
           fail("enumeration operators currently support only equality and inequality");
         if (comparison) {
-          if (ordering && !left.shape.integerWidth && !left.shape.enumeration &&
-              !(unsigned_ && left.shape.types.front() == "std_logic_vector"))
+          // For equal-length binary std_logic_vectors, predefined
+          // lexicographic ordering is equivalent to an unsigned comparison.
+          const bool logicVector = left.shape.types.front() == "std_logic_vector" &&
+              left.shape.ranges.size() == 1;
+          if (ordering && !left.shape.integerWidth && !left.shape.enumeration && !logicVector)
             fail("ordering requires numeric vectors or hardware integers");
           auto* result = usedWidth ? compareBits(left.bits, right.bits, expr.text, left.shape.integerWidth != 0) : constant(false);
           value = {{{"boolean"}, {}}, {result}};
@@ -5484,6 +6889,12 @@ class RTLConstructor {
           const auto result = wordGate(expr.text, Bits(left.bits.begin() + first, left.bits.end()),
               Bits(right.bits.begin() + first, right.bits.end()));
           std::copy(result.begin(), result.end(), value.bits.begin() + first);
+          if (!value.shape.ranges.empty()) {
+            const auto& type = value.shape.types.front();
+            const auto width = int64_t(value.bits.size());
+            if (type == "std_logic_vector") value.shape.ranges.front() = {1, width, true};
+            else if (numericVectorType(type)) value.shape.ranges.front() = {width - 1, 0, false};
+          }
         }
       }
     } else fail("unsupported RTL expression");
@@ -5591,6 +7002,7 @@ class RTLConstructor {
       contained.emplace(net, safe);
       return safe;
     };
+    std::map<std::pair<size_t, std::string>, vhdl::SourceSpan> ignoredInitializers;
     for (const auto& [bit, value] : initialValues_) if (!initializedFlops_.contains(bit)) {
       // Output defaults initialize local drivers; combinational drivers replace
       // them without the startup-value proof required for internal signals.
@@ -5609,12 +7021,28 @@ class RTLConstructor {
       if (!sameConstant && (!actual || actual != constantValue(value)) && !behindRegister(behindRegister, bit)) {
         const auto found = initialDeclarations_.find(bit);
         if (found != initialDeclarations_.end()) {
-          DiagnosticScope location(found->second.second);
-          fail("signal initializer is neither registered nor provably redundant: " + found->second.first);
+          const auto& [name, span] = found->second;
+          // Combinational assignments use Assign instances or fold directly
+          // into constants. Stateful drivers must preserve their startup value.
+          const bool combinationalDriver = bit->isConstant() ||
+              std::any_of(terms.begin(), terms.end(), [](auto* term) {
+                return term->getDirection() == SNLTerm::Direction::Output &&
+                    NLDB0::isAssign(term->getInstance()->getModel());
+              });
+          if (combinationalDriver) {
+            ignoredInitializers.try_emplace({span.start.offset, name}, span);
+            continue;
+          }
+          DiagnosticScope location(span);
+          fail("signal initializer is neither registered nor provably redundant: " + name);
         }
         fail("signal initializer is neither registered nor provably redundant: " + bit->getName().getString()); // LCOV_EXCL_LINE: signal initial values carry declaration locations; retained-variable initial values belong to initialized flops.
       }
     }
+    for (const auto& [declaration, span] : ignoredInitializers)
+      libraryContext_.warn("ignored-combinational-initializer",
+          "ignoring initial value on combinationally driven signal '" + declaration.second +
+              "' during synthesis. Startup behavior may differ.", span);
   }
 
   void drive(SNLBitNet* target, SNLBitNet* source) {
@@ -5631,6 +7059,14 @@ class RTLConstructor {
   void concurrent(const vhdl::Assignment& assignment, const State& state) {
     if (libraryContext_.progress) libraryContext_.progress->checkpoint(entity_.name.spelling);
     DiagnosticScope location(assignment.span);
+    // A concurrent signal assignment is a statement; one in a process isn't.
+    struct StatementScope {
+      std::optional<SNLSourceStatement>& slot;
+      ~StatementScope() { slot.reset(); }
+    } statementScope{statement_};
+    if (!sensitivity_)
+      statement_ = SNLSourceStatement{NLName("continuous_assignment"),
+          libraryContext_.sourceMap.reference(assignment.span)};
     auto target = selection(assignment);
     const auto& object = objects_.at(target.name);
     if (object.input || object.constant || object.variable || assignment.kind != vhdl::AssignmentKind::Signal)
@@ -5642,22 +7078,75 @@ class RTLConstructor {
       value = expression(*assignment.alternatives.back(), state, &target.shape);
       for (size_t i = assignment.alternatives.size() - 1; i-- > 0;) {
         const auto branch = expression(*assignment.alternatives[i], state, &target.shape);
-        value.bits = mux(matches[i], branch.bits, value.bits);
+        value.bits = mux(matches[i], branch.bits, value.bits, object.bidirectional);
       }
-    } else value = expression(*assignment.value, state, &target.shape);
+    } else value = expression(*assignment.value, state, &target.shape, maximumHardwareBits, object.bidirectional);
     for (size_t i = 0; i < value.bits.size(); ++i) drive(object.value.bits[target.offset + i], value.bits[i]);
+  }
+
+  Value integerParameterAssignment(const Expr& expr, const State& state, const Shape& target, const Range& bounds,
+      const char* diagnostic) {
+    if (isStatic(expr)) {
+      const auto value = scalar(expr);
+      if (value.boolean) fail("integer parameter assignment requires an integer value");
+      if (value.value < bounds.left || value.value > bounds.right) fail(diagnostic);
+      return number(value.value, target);
+    }
+    // Keep the entire integer value through expression lowering, including
+    // both branches of a conditional, until the subtype check is applied.
+    return {target, checkedIntegerParameterBits(expression(expr, state, &parameterIntegerType()).bits,
+        target, bounds, diagnostic)};
+  }
+
+  static const Shape& parameterIntegerType() {
+    static const Shape type{{"integer"}, {}, 32, {}, nullptr, {}, true, false, INT32_MIN};
+    return type;
+  }
+
+  Bits convertIntegerParameter(const Value& value, const Shape& target, const char* diagnostic) {
+    if (value.shape.integerLeft >= target.integerLeft && value.shape.integerRight <= target.integerRight)
+      return integerBits(value, target.integerWidth);
+    if (std::any_of(value.bits.begin(), value.bits.end(), [](auto* bit) { return !bit; }))
+      fail("integer copy-in requires an initialized variable actual");
+    const Range bounds{target.integerLeft, target.integerRight, true};
+    return checkedIntegerParameterBits(integerBits(value, parameterIntegerType().integerWidth),
+        target, bounds, diagnostic);
+  }
+
+  Bits checkedIntegerParameterBits(const Bits& value, const Shape& target, const Range& bounds,
+      const char* diagnostic) {
+    const auto& integerType = parameterIntegerType();
+    const auto width = value.size();
+    int64_t minimum = 0, maximum = 0;
+    for (size_t i = 0; i < width; ++i) {
+      const int64_t weight = (i == 0 ? -1 : 1) * (int64_t{1} << (width - 1 - i));
+      const auto bit = constantValue(value[i]);
+      minimum += bit.value_or(weight < 0) ? weight : 0;
+      maximum += bit.value_or(weight > 0) ? weight : 0;
+    }
+    if (minimum == maximum && (minimum < bounds.left || maximum > bounds.right)) fail(diagnostic);
+    auto bits = resize(value, target.integerWidth);
+    if (minimum >= bounds.left && maximum <= bounds.right) return bits;
+    // A runtime subtype failure has no integer result. Preserve that as
+    // unknown in the netlist instead of wrapping to an in-range value.
+    auto* valid = constant(bounds.left <= bounds.right);
+    if (minimum < bounds.left)
+      valid = gate("and", valid, compareBits(value, number(bounds.left, integerType).bits, ">=", true));
+    if (maximum > bounds.right)
+      valid = gate("and", valid, compareBits(value, number(bounds.right, integerType).bits, "<=", true));
+    return mux(valid, bits, Bits(bits.size(), logicLiteral('X', {{"std_logic"}, {}})));
   }
 
   void assign(const vhdl::Assignment& assignment, State& state) {
     if (libraryContext_.progress) libraryContext_.progress->checkpoint(entity_.name.spelling);
     DiagnosticScope location(assignment.span);
     const auto [memoryName, firstIndex] = memoryTarget(assignment);
+    if (sharedMemories_.contains(memoryName) && !objects_.contains(memoryName))
+      fail("shared RAM write requires a supported clocked port: " + memoryName);
     if (memories_.contains(memoryName)) {
       const auto& name = memoryName;
       auto& write = state.memoryWrites.at(name);
-      auto element = objects_.at(name).value.shape;
-      element.ranges.erase(element.ranges.begin());
-      element.removeOuterType();
+      auto element = objects_.at(name).value.shape.element();
       auto address = expression(*assignment.indices[firstIndex], state);
       if (!address.shape.integerWidth) fail("array index must be integer");
       auto [bits, valid] = memoryAddress(name, std::move(address.bits));
@@ -5682,7 +7171,7 @@ class RTLConstructor {
       return;
     }
     const bool dynamic = std::any_of(assignment.indices.begin(), assignment.indices.end(), [&](const auto& index) {
-      return index->kind != Expr::Kind::Range && index->kind != Expr::Kind::Selected && !isStaticIndex(*index);
+      return index->kind != Expr::Kind::Range && !isFieldSelector(*index) && !isStaticIndex(*index);
     });
     if (dynamic) {
       const auto root = selection(key(assignment.target));
@@ -5760,7 +7249,8 @@ class RTLConstructor {
       }
       std::vector<std::pair<Selection, SNLBitNet*>> targets{{root, constant(true)}};
       for (const auto& indexExpression : assignment.indices) {
-        if (indexExpression->kind == Expr::Kind::Selected || indexExpression->kind == Expr::Kind::Range || isStaticIndex(*indexExpression)) {
+        if (isFieldSelector(*indexExpression) || indexExpression->kind == Expr::Kind::Range ||
+            isStaticIndex(*indexExpression)) {
           for (auto& [selected, guard] : targets) index(selected, *indexExpression);
           continue;
         }
@@ -5810,7 +7300,11 @@ class RTLConstructor {
     const auto& object = objects_.at(target.name);
     if (object.input || object.constant || object.variable != (assignment.kind == vhdl::AssignmentKind::Variable))
       fail("assignment operator does not match a writable object");
-    const auto value = expression(*assignment.value, state, &target.shape);
+    const auto bounds = integerParameterTargets_.find(target.name);
+    const auto value = bounds == integerParameterTargets_.end() ? expression(*assignment.value, state, &target.shape) :
+        integerParameterAssignment(*assignment.value, state, target.shape, bounds->second, object.variable ?
+            "integer assignment violates the variable parameter subtype" :
+            "integer assignment violates the signal parameter or actual subtype");
     auto& bits = object.variable ? state.variables.at(target.name) : state.scheduled.at(target.name);
     for (size_t i = 0; i < value.bits.size(); ++i) {
       bits[target.offset + i] = value.bits[i];
@@ -6120,13 +7614,15 @@ class RTLConstructor {
       fail("process sensitivity omits a signal bit read outside the clock guard: " + sensitivity_->signals.at(bit));
     reads_.insert(bit);
     if (processReads_) processReads_->insert(bit);
+    if (callerReadContext_) callerReadContext_->readBit(bit);
   }
 
   struct LocalBindings {
     RTLConstructor& owner;
+    bool block = false;
     std::set<std::string> names;
     std::vector<std::function<void()>> restore;
-    explicit LocalBindings(RTLConstructor& constructor): owner(constructor) {}
+    explicit LocalBindings(RTLConstructor& constructor, bool block = false): owner(constructor), block(block) {}
     ~LocalBindings() { for (auto it = restore.rbegin(); it != restore.rend(); ++it) (*it)(); }
     template<typename Map> void hide(Map& map, const std::string& name) {
       auto saved = std::make_shared<typename Map::node_type>(map.extract(name));
@@ -6137,6 +7633,16 @@ class RTLConstructor {
     }
     void declare(const std::string& name) {
       if (!names.insert(name).second) fail("duplicate local declaration: " + name);
+      if (block) {
+        if (std::any_of(owner.aliases_.begin(), owner.aliases_.end(),
+                [&](const auto& alias) { return alias.second.name == name; }))
+          fail("block declaration shadows the target of an outer alias: " + name);
+        const auto fieldPrefix = name + ".";
+        const auto field = owner.recordMemoryObjects_.lower_bound(fieldPrefix);
+        if (field != owner.recordMemoryObjects_.end() && field->starts_with(fieldPrefix))
+          fail("block declaration shadows an outer record with inferred memory: " + name);
+        hide(owner.pendingSignals_, name);
+      }
       hide(owner.intentBindings_, name);
       hide(owner.objects_, name);
       hide(owner.aliases_, name);
@@ -6206,7 +7712,7 @@ class RTLConstructor {
           if (!process.combinational && (key(name) == key(process.eventSignal) ||
               (process.resetSignal && key(name) == key(*process.resetSignal)))) fail("local variable shadows a clock/reset signal");
           bindings.declare(key(name));
-          addObject(name, type, false, false, true);
+          addObject(name, type, true);
         }
       });
     for (const auto& [offset, add] : ordered) add();
@@ -6220,6 +7726,7 @@ class RTLConstructor {
       objects_.erase(id);
       integers_.erase(id);
       booleans_.erase(id);
+      strings_.erase(id);
       integerTables_.erase(id);
       locallyStaticIntegers_.erase(id);
     }
@@ -6282,7 +7789,7 @@ class RTLConstructor {
   void lowerCombinationalProcess(const vhdl::ClockedProcess& process) {
     if (!process.allSensitivity && process.sensitivityList.empty())
       fail("process without sensitivity is not synthesizable");
-    const auto sensitivity = processSensitivity(process);
+    auto sensitivity = processSensitivity(process);
     LocalBindings bindings(*this);
     addProcessDeclarations(process, bindings);
     State state;
@@ -6324,6 +7831,10 @@ class RTLConstructor {
     if (latchGuard) {
       latchEnable = conditionValue(expression(*latchGuard->condition, state)).bits.front();
       statements(latchGuard->statements, state);
+    } else if (process.concurrentCall) {
+      const auto& call = *process.statements.front().procedureCall;
+      DiagnosticScope location(call.span);
+      callRuntime(call, state, &state, &sensitivity);
     } else statements(process.statements, state);
     sensitivity_ = nullptr;
     combinational_ = false;
@@ -6346,20 +7857,120 @@ class RTLConstructor {
     removeProcessDeclarations(process);
   }
 
+  void lowerSampledSetReset(const vhdl::ClockedProcess& process) {
+    if (!process.variables.empty() || !process.assignments.empty() ||
+        process.statements.size() != 1 || process.statements.front().kind != Statement::Kind::If)
+      fail("sampled set/reset requires one priority chain inside the edge guard");
+    const auto& first = process.statements.front();
+    if (first.alternative.size() != 1 || first.alternative.front().kind != Statement::Kind::If)
+      fail("sampled set/reset requires two priority branches");
+    const auto& second = first.alternative.front();
+    const auto directWrite = [&](const std::vector<Statement>& branch) -> const vhdl::Assignment& {
+      if (branch.size() != 1 || branch.front().kind != Statement::Kind::Assignment ||
+          branch.front().assignment.kind != vhdl::AssignmentKind::Signal ||
+          !branch.front().assignment.indices.empty() ||
+          branch.front().assignment.selector || !branch.front().assignment.value)
+        fail("each sampled set/reset branch must assign one whole signal");
+      return branch.front().assignment;
+    };
+    const auto& firstWrite = directWrite(first.statements);
+    const auto& secondWrite = directWrite(second.statements);
+    const auto& dataWrite = directWrite(second.alternative);
+    if (key(firstWrite.target) != key(dataWrite.target) || key(secondWrite.target) != key(dataWrite.target))
+      fail("sampled set/reset branches must assign the same signal");
+
+    const auto matchingEdge = [&](const Expr& condition) -> const vhdl::ProcessEdge* {
+      if (condition.kind != Expr::Kind::Binary || condition.text != "=") return nullptr;
+      const auto* signal = condition.left.get();
+      const auto* level = condition.right.get();
+      if (signal->kind == Expr::Kind::CharacterLiteral) std::swap(signal, level);
+      if (signal->kind != Expr::Kind::Name || level->kind != Expr::Kind::CharacterLiteral) return nullptr;
+      for (const auto& edge : process.sampledEdges)
+        if (key(edge.signal) == key(*signal) && edge.level == level->text) return &edge;
+      return nullptr;
+    };
+    const auto* firstEdge = matchingEdge(*first.condition);
+    const auto* secondEdge = matchingEdge(*second.condition);
+    if (!firstEdge || !secondEdge || firstEdge == secondEdge)
+      fail("sampled set/reset priority conditions must match two assertion edges");
+    const auto sensitivity = processSensitivity(process);
+    const vhdl::ProcessEdge* clock = nullptr;
+    std::set<SNLBitNet*> edgeNets;
+    for (const auto& edge : process.sampledEdges) {
+      const auto name = key(edge.signal);
+      const auto selected = selection(name);
+      const auto& object = objects_.at(selected.name);
+      if (!sensitivity.names.contains(name) || selected.shape.types != std::vector<std::string>{"bit"} ||
+          selected.shape.size() != 1 || !selected.shape.ranges.empty() ||
+          !edgeNets.insert(object.value.bits[selected.offset]).second)
+        fail("sampled set/reset edges must name distinct scalar bit signals in the sensitivity list");
+      if (&edge != firstEdge && &edge != secondEdge) {
+        clock = &edge;
+        if (!object.input) fail("sampled set/reset clock must be an input");
+      }
+    }
+
+    LocalBindings bindings(*this);
+    addProcessDeclarations(process, bindings);
+    const auto target = selection(dataWrite);
+    const auto& object = objects_.at(target.name);
+    if (object.input || object.constant || object.variable || !target.shape.size() ||
+        target.shape.types.empty() || target.shape.types.back() != "bit" || !target.shape.fields.empty())
+      fail("sampled set/reset requires a writable bit signal or packed bit array");
+    const auto read = [&](const vhdl::Assignment& assignment) {
+      const auto value = expression(*assignment.value, State{}, &target.shape);
+      if (!compatible(target.shape, value.shape)) fail("sampled set/reset assignment target type mismatch");
+      return value.bits;
+    };
+    const auto controlValue = [&](const vhdl::Assignment& assignment) {
+      const auto bits = read(assignment);
+      const auto value = constantValue(bits.front());
+      if (!value || !std::all_of(bits.begin(), bits.end(), [&](auto* bit) {
+            return constantValue(bit) == value;
+          })) fail("sampled set/reset requires uniform binary control values");
+      return *value;
+    };
+    const bool setFirst = controlValue(firstWrite);
+    if (setFirst == controlValue(secondWrite)) fail("sampled set/reset requires opposite control values");
+    const auto data = read(dataWrite);
+    const auto* set = setFirst ? firstEdge : secondEdge;
+    const auto* reset = setFirst ? secondEdge : firstEdge;
+    auto* model = NLDB0::getOrCreateAsyncSetResetDFF(data.size(),
+        {clock->level == "'0'", set->level == "'0'", reset->level == "'0'", setFirst, true});
+    auto* flop = origin(SNLInstance::create(design_, model));
+    const auto connect = [&](const char* pin, const vhdl::ProcessEdge& edge) {
+      const auto selected = selection(key(edge.signal));
+      flop->setTermNet(model->getScalarTerm(NLName(pin)), objects_.at(selected.name).value.bits[selected.offset]);
+    };
+    connect("C", *clock);
+    connect("S", *set);
+    connect("R", *reset);
+    auto* d = model->getBusTerm(NLName("D"));
+    auto* q = model->getBusTerm(NLName("Q"));
+    std::string init;
+    for (size_t i = 0; i < data.size(); ++i) {
+      auto* bit = object.value.bits[target.offset + i];
+      if (!drivers_.insert(bit).second) fail("multiple drivers for clocked signal");
+      flop->setTermNet(d->getBitAtPosition(i), data[i]);
+      flop->setTermNet(q->getBitAtPosition(i), bit);
+      const auto initial = initialValues_.try_emplace(bit, constant(false)).first;
+      init += initial->second->isConstant1() ? '1' : '0';
+      initializedFlops_.insert(bit);
+    }
+    SNLInstParameter::create(flop, model->getParameter(NLName("INIT")),
+        NLDB0::formatDFFInitValue(data.size(), init));
+    removeProcessDeclarations(process);
+  }
+
   void lowerProcess(const vhdl::ClockedProcess& process) {
     DiagnosticScope location(process.span);
     if (process.combinational) { lowerCombinationalProcess(process); return; }
+    if (!process.sampledEdges.empty()) { lowerSampledSetReset(process); return; }
     const auto clockName = key(process.eventSignal);
-    auto clock = selection(clockName);
-    if (!objects_.at(clockName).input || clock.shape.size() != 1 ||
-        !clock.shape.ranges.empty() || (process.level != "'1'" && process.level != "'0'"))
-      fail("clock must name a scalar input with a binary edge level");
     const bool falling = process.level == "'0'";
     if (falling && process.asynchronousReset)
       fail("falling-edge registers with asynchronous reset require an unsupported primitive capability");
     const auto sensitivity = processSensitivity(process);
-    if (!sensitivity.names.contains(clockName)) fail("clock is absent from process sensitivity");
-    if (key(process.levelSignal) != clockName) fail("clock event and level must match");
     if (process.asynchronousReset) {
       const auto name = key(*process.resetSignal);
       auto reset = selection(name);
@@ -6374,6 +7985,7 @@ class RTLConstructor {
     }
     LocalBindings bindings(*this);
     addProcessDeclarations(process, bindings);
+    auto* clock = processClock(process, sensitivity);
     std::map<std::string, Bits> variableStorage;
     std::map<SNLBitNet*, std::optional<bool>> variableInitials;
     std::set<SNLBitNet*> unsupportedVariableInitials;
@@ -6396,10 +8008,15 @@ class RTLConstructor {
         }
         return result;
       }
-      // Scalar integer subtype bounds are not retained by Shape yet. Leave
-      // their initial value unspecified here and reject if storage is needed.
+      if (type.integerWidth) {
+        std::vector<int> bits;
+        const auto value = static_cast<uint32_t>(type.integerLeft);
+        for (size_t i = type.integerWidth; i > 0; --i)
+          bits.push_back((value >> (i - 1)) & 1);
+        return bits;
+      }
       const bool binary = type.enumeration || type.types.back() == "bit" || type.types.back() == "boolean";
-      return std::vector<int>(type.size(), type.integerWidth ? -2 : binary ? 0 : -1);
+      return std::vector<int>(type.size(), binary ? 0 : -1);
     };
     for (const auto& declaration : process.variables) for (const auto& name : declaration.names) {
       auto& object = objects_.at(key(name));
@@ -6416,14 +8033,14 @@ class RTLConstructor {
         const auto value = expression(*declaration.initializer, State{}, &object.value.shape);
         for (size_t i = 0; i < initial.size(); ++i) {
           const auto bit = constantValue(value.bits[i]);
-          initial[i] = bit ? int(*bit) : value.bits[i]->isConstantZ() ? -3 : -1;
+          initial[i] = bit ? int(*bit) : value.bits[i]->isConstantZ() ? -2 : -1;
         }
       }
       for (size_t i = 0; i < object.value.shape.size(); ++i) {
         auto* bit = storage->getBitAtPosition(i);
         bits.push_back(bit);
         variableInitials.emplace(bit, initial[i] >= 0 ? std::optional<bool>{initial[i] != 0} : std::nullopt);
-        if (initial[i] <= -2) unsupportedVariableInitials.insert(bit);
+        if (initial[i] == -2) unsupportedVariableInitials.insert(bit);
       }
       object.value.bits = bits;
       variableStorage.emplace(key(name), std::move(bits));
@@ -6515,7 +8132,7 @@ class RTLConstructor {
           continue;
         }
         if (unsupportedVariableInitials.contains(targets[i]))
-          fail("retained variables require supported initial values; integer defaults and Z initializers are unsupported");
+          fail("retained variables do not support Z initializers");
         written[i] = true;
         if (const auto initial = variableInitials.at(targets[i])) initialValues_[targets[i]] = constant(*initial);
         resetWritten[i] = resetState.variables.at(name)[i] != targets[i];
@@ -6547,7 +8164,7 @@ class RTLConstructor {
       if (falling) fail("falling-edge memory writes require an unsupported primitive capability");
       auto& memory = memories_.at(name);
       memory.write = write;
-      memory.clock = objects_.at(clockName).value.bits.front();
+      memory.clock = clock;
     }
     for (const auto& [name, bits] : state.scheduled) {
       const auto& targets = objects_.at(name).value.bits;
@@ -6570,7 +8187,7 @@ class RTLConstructor {
             asynchronousKind == 1 ? NLDB0::getOrCreateDFFS(width) :
             process.resetLevel == "'0'" ? NLDB0::getOrCreateDFFRN(width) : NLDB0::getOrCreateDFFR(width);
         auto* flop = origin(SNLInstance::create(design_, model));
-        flop->setTermNet(model->getScalarTerm(NLName("C")), objects_.at(clockName).value.bits.front());
+        flop->setTermNet(model->getScalarTerm(NLName("C")), clock);
         if (asynchronousKind >= 0) {
           const auto* pin = asynchronousKind == 1 ? "S" : process.resetLevel == "'0'" ? "RN" : "R";
           auto* reset = asynchronousKind == 0 && process.resetLevel == "'0'" ?
@@ -6633,9 +8250,10 @@ class RTLConstructor {
   GenericValues genericOverrides_;
   GenericValues resolvedGenerics_;
   std::vector<SNLHDLParameter> specializationParameters_;
-  std::function<GenericValue(const std::string&, const Shape*)> genericActual_;
+  std::function<GenericValue(const std::string&, const Shape*, const vhdl::ArrayTypeDeclaration*)> genericActual_;
   std::function<SNLDesign*(NLLibrary*, const std::string&, const GenericValues&)> build_;
-  std::set<std::pair<NLLibrary*, std::string>> imported_;
+  std::set<std::pair<const vhdl::PackageDeclaration*, std::string>> imported_;
+  std::set<std::pair<std::string, std::string>> selectedBuiltins_;
   std::map<std::string, const vhdl::EntityDeclaration*> components_;
   bool unsigned_ = false, arith_ = false, numeric_ = false, signed_ = false;
   std::map<std::string, IntegerTable> integerTables_;
@@ -6662,10 +8280,12 @@ class RTLConstructor {
   std::map<std::string, size_t> arrayTypeOffsets_;
   std::map<std::string, Range> arrayTypeRanges_;
   std::map<std::string, Object> objects_;
+  std::map<std::string, Range> integerParameterTargets_;
   std::map<std::string, std::vector<Value>> enumLiterals_;
   std::string objectPrefix_;
   std::vector<std::pair<std::string, Object>> generatedObjects_;
   std::map<std::string, Memory> memories_;
+  std::map<std::string, SharedMemory> sharedMemories_;
   std::set<std::string> recordMemoryObjects_;
   std::set<SNLBitNet*> memoryStorageBits_;
   std::map<std::string, PendingSignal> pendingSignals_;
@@ -6679,7 +8299,7 @@ class RTLConstructor {
   std::map<std::pair<std::string, Bits>, SNLBitNet*> gates_;
   std::map<std::tuple<Bits, Bits, ArithmeticKind>, Bits> arithmetic_;
   std::map<std::pair<Bits, Bits>, SNLBitNet*> equalities_;
-  std::map<std::tuple<SNLBitNet*, Bits, Bits>, Bits> muxes_;
+  std::map<std::tuple<SNLBitNet*, Bits, Bits, bool>, Bits> muxes_;
   std::map<std::pair<SNLDesign*, Bits>, Bits> tables_;
   std::set<SNLBitNet*> drivers_, reads_;
   std::map<SNLBitNet*, SNLBitNet*> initialValues_;
@@ -6688,7 +8308,9 @@ class RTLConstructor {
   std::set<SNLBitNet*> initializedFlops_;
   std::set<std::string> libraries_{"std", "work"};
   const Sensitivity* sensitivity_ = nullptr;
+  std::optional<SNLSourceStatement> statement_;
   std::set<SNLBitNet*>* processReads_ = nullptr;
+  RTLConstructor* callerReadContext_ = nullptr;
   bool combinational_ = false;
   bool stdLogic_ = false;
   size_t steps_ = 0;
@@ -6705,7 +8327,8 @@ bool requiresVHDLRTL(const vhdl::DesignFile& syntax) {
   if (!syntax.packages.empty()) return true;
   const auto rtlContext = [](const vhdl::ContextClause& context) {
     return std::any_of(context.uses.begin(), context.uses.end(), [](const auto& use) {
-      return use.selectedName.size() == 3 && (key(use.selectedName[0]) != "ieee" ||
+      return use.selectedName.size() == 3 && (key(use.selectedName[2]) != "all" ||
+          key(use.selectedName[0]) != "ieee" ||
           key(use.selectedName[1]) == "std_logic_signed" ||
           key(use.selectedName[1]) == "std_logic_unsigned" ||
           key(use.selectedName[1]) == "std_logic_arith");
@@ -6732,6 +8355,7 @@ bool requiresVHDLRTL(const vhdl::DesignFile& syntax) {
           key(generic.type.name) == "std_ulogic_vector" || key(generic.type.name) == "unsigned" ||
           key(generic.type.name) == "signed") return true;
     for (const auto& port : entity.ports) if (port.mode == vhdl::PortMode::Buffer ||
+        port.mode == vhdl::PortMode::InOut ||
         key(port.type.name) == "boolean" || (port.type.constraint &&
         (port.type.constraint->attribute ||
          extendedExpression(extendedExpression, port.type.constraint->leftExpression.get()) ||
@@ -6756,10 +8380,10 @@ bool requiresVHDLRTL(const vhdl::DesignFile& syntax) {
       if (readsOutput(readsOutput, assignment.value.get())) return true;
     for (const auto& process : architecture.processes) for (const auto& assignment : process.assignments)
       if (readsOutput(readsOutput, assignment.value.get())) return true;
-    if (!architecture.functions.empty() || !architecture.subtypes.empty()) return true;
+    if (!architecture.functions.empty() || !architecture.subtypes.empty() || !architecture.sharedVariables.empty()) return true;
     if (!architecture.arrayTypes.empty() || !architecture.recordTypes.empty() || !architecture.enumerationTypes.empty()) return true;
     if (rtlContext(architecture.context)) return true;
-    if (!architecture.generates.empty() || !architecture.components.empty() || !architecture.constants.empty()) return true;
+    if (!architecture.generates.empty() || !architecture.blocks.empty() || !architecture.components.empty() || !architecture.constants.empty()) return true;
     for (const auto& signal : architecture.signals) if (signal.initializer || key(signal.type.name) == "boolean" || key(signal.type.name) == "std_ulogic" || key(signal.type.name) == "std_ulogic_vector" || key(signal.type.name) == "unsigned" || key(signal.type.name) == "signed") return true;
     for (const auto& instance : architecture.instantiations) {
       if (key(instance.library) != "work" || std::any_of(instance.actualOpen.begin(), instance.actualOpen.end(),
@@ -6781,6 +8405,9 @@ bool requiresVHDLRTL(const vhdl::DesignFile& syntax) {
       if (!process.constants.empty() || std::any_of(process.variables.begin(), process.variables.end(),
           [](const auto& variable) { return bool(variable.initializer); })) return true;
       if (process.combinational || !process.sensitivityList.empty()) return true;
+      for (const auto& signal : architecture.signals)
+        for (const auto& name : signal.names)
+          if (key(name) == key(process.eventSignal)) return true;
       for (const auto& assignment : process.assignments)
         if (extendedAssignment(assignment)) return true;
       for (const auto& assignment : process.resetAssignments)
@@ -6793,9 +8420,10 @@ bool requiresVHDLRTL(const vhdl::DesignFile& syntax) {
 SNLDesign* constructVHDLRTL(NLLibrary* library, const vhdl::DesignFile& syntax,
                           std::string_view top, std::string_view source,
                           const std::vector<VHDLLibrarySource>& libraries,
-                          const VHDLSourceMap& sourceMap, const VHDLIntent::SessionPtr& intentSession,
+                          const VHDLSourceMap& sourceMap, const VHDLRTLWarning& warn,
+                          const VHDLIntent::SessionPtr& intentSession,
                           NajaProgressReporter* progress) {
-  const LibraryContext context{library, libraries, syntax, sourceMap, source, intentSession, progress};
+  const LibraryContext context{library, libraries, syntax, sourceMap, warn, source, intentSession, progress};
   std::set<std::pair<NLLibrary*, std::string>> packages, bodies;
   for (const auto& package : syntax.packages) {
     DiagnosticScope location(package.name.span);
@@ -6859,6 +8487,7 @@ SNLDesign* constructVHDLRTL(NLLibrary* library, const vhdl::DesignFile& syntax,
         if (key(instance.library) == "work" ||
             context.resolve(library, key(instance.library)) == library) candidates.erase(key(instance.entity));
       for (const auto& generate : scope.generates) self(self, generate);
+      for (const auto& block : scope.blocks) self(self, block);
       if constexpr (requires { scope.alternatives; })
         for (const auto& branch : scope.alternatives) self(self, branch);
     };

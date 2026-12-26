@@ -18,6 +18,9 @@ compile_error!("this test drives `par-mux attach`: build with --features attach"
 #[path = "mux_attach/client.rs"]
 mod client;
 mod common;
+#[cfg(unix)]
+#[path = "mux_attach/stop.rs"]
+mod stop;
 // Every test in this suite is unix-only.
 #[cfg(unix)]
 #[path = "mux_attach/render_agents.rs"]
@@ -1507,14 +1510,14 @@ fn rich_like_payload(chunks: usize) -> Vec<u8> {
 }
 
 /// Strip the passthrough client's own status draws from a host capture:
-/// each is one `ESC7 … ESC8 ESC[r;cH` run written between whole `%output`
+/// each is one `ESC7 … ESC8 … ESC[r;cH` run written between whole `%output`
 /// chunks, so what remains is exactly the pane bytes the client forwarded.
 #[cfg(unix)]
 fn strip_status_draws(bytes: &[u8]) -> Vec<u8> {
     let mut out = Vec::with_capacity(bytes.len());
     let mut i = 0;
     while i < bytes.len() {
-        if bytes[i..].starts_with(b"\x1b7\x1b[1;") {
+        if bytes[i..].starts_with(b"\x1b7\x1b[?6l") {
             if let Some(close) = bytes[i..].windows(2).position(|w| w == b"\x1b8") {
                 let mut j = i + close + 2;
                 if bytes[j..].starts_with(b"\x1b[") {
@@ -1677,7 +1680,10 @@ fn passthrough_flood_round_trip(shape: HostShape) {
 
     let mut daemon_bytes = Vec::new();
     let deadline = Instant::now() + Duration::from_secs(30);
-    while marked_region(&daemon_bytes, START, END).is_none() && Instant::now() < deadline {
+    // Only the new bytes are searched: a rescan of the whole capture per
+    // notification took 7 s here, and over 20 s on a loaded host.
+    let mut ended = false;
+    while !ended && Instant::now() < deadline {
         if let Ok(par_term_emu_core::tmux_control::TmuxNotification::Output {
             pane_id, data, ..
         }) = observer
@@ -1685,7 +1691,9 @@ fn passthrough_flood_round_trip(shape: HostShape) {
             .recv_timeout(Duration::from_millis(100))
         {
             if pane_id == pane {
+                let from = daemon_bytes.len().saturating_sub(END.len());
                 daemon_bytes.extend_from_slice(&data);
+                ended = daemon_bytes[from..].windows(END.len()).any(|w| w == END);
             }
         }
     }

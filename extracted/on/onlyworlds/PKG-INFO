@@ -1,6 +1,6 @@
 Metadata-Version: 2.5
 Name: onlyworlds
-Version: 0.191.1
+Version: 0.194.0
 Summary: OnlyWorlds for Python: the world folder format (read, write, push) and a client for the v2 API.
 Project-URL: Homepage, https://docs.onlyworlds.com/docs/development/python
 Project-URL: Source, https://github.com/OnlyWorlds/python-sdk
@@ -93,7 +93,7 @@ print(folder.world["name"], len(folder.elements), "elements")
 
 An exported folder's `world.json` says where it came from and which part of the world it holds: `source` names the server, the world's id and when it was exported, and `exported_as` says whether the key read the whole world as its owner, as a member (with its role), or as one Character (a guest's slice). When the server can't say which (`GET /me` refused or missing), `exported_as` is left out rather than guessed. `producer` says which tool made the folder and from what: `{"tool": "onlyworlds", "version": "<this package's version>", "input": "server"}`. A folder written from another folder (a branch, a copy) keeps its maker's `producer` as it found it, and one with none gets none.
 
-`write_folder(root, world, elements)` writes a folder from a world dict and a dict of element lists by type, keeping every key the world dict has. Reading never changes a file, and a file without an id is skipped and left alone. A link inside the folder (a symbolic link, or a junction or mount point on Windows) is not followed: where one stands for `world.json`, `elements/`, `spatial/`, a type folder or an element's file, `folder.skipped` names it, with a reason that begins `a link:`. The path you give may itself be a link.
+`write_folder(root, world, elements)` writes a folder from a world dict and a dict of element lists by type, keeping every key the world dict has. A world's JSON download is those two things under `world` and `elements`: load it and hand both over. A group under a key that is not an element type is left out whole, the rest is written, and a `UserWarning` and the report's `left_out` name it. Reading never changes a file, and a file without an id is skipped and left alone. A download saved as a folder's `world.json` is not read as a world: `folder.world` is `None`, and `folder.skipped` says what the file is and how to make a folder of it. A link inside the folder (a symbolic link, or a junction or mount point on Windows) is not followed: where one stands for `world.json`, `elements/`, `spatial/`, a type folder or an element's file, `folder.skipped` names it, with a reason that begins `a link:`. The path you give may itself be a link.
 
 A whole world also travels as one file, an `.owworld` (a zip by another name, the folder format's §4.7):
 
@@ -452,6 +452,22 @@ family = tree.of(character_id)
 ```
 
 A person a Relation names who is not among the Characters read keeps their place with `known` False. `loop` is the shortest line that makes a person their own ancestor, else `None`, and `tree.unread` lists the `Parent` and `Marriage` Relations that could not be read, each with its reason. Room elements are never read; pass `hidden=True` or `proposed=True` to read what carries those marks too. The npm SDK's `familyTree` gives the same answers.
+
+### Who lives, holds and works where
+
+A Location has no field for its owner or the people who live and work there: each is a Relation with the supertype `Home`, `Holding` or `Staff`. `location_ties` reads them by the [location ties profile](https://github.com/OnlyWorlds/schema-dist/blob/main/profiles/location-ties.md), as they stand at the world's now.
+
+```python
+from onlyworlds import location_ties
+
+ties = location_ties(world, elements)  # the World's own keys, and a whole world as the reader is served it
+ties.home_of(character_id)  # a Location's id, or None: the world does not say
+ties.at_home(location_id)  # who lives there, and which Institutions are based there
+ties.holders_of(location_id)  # [LocationTiePair(id="...", word="Owner")]
+ties.staff_of(location_id)
+```
+
+`bases_of(institution_id)` gives where an Institution is based, `holdings_of(id)` and `works_at(id)` ask from the other side, and `ties.ties` lists every tie that counts, each with its Relation. A Character's `location` is where they are now and is never read as a home. A hidden Relation or one that is still a proposal is left out unless you ask for it (`hidden=True`, `proposed=True`).
 
 ### A book, read partway
 

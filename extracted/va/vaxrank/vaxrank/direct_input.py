@@ -85,6 +85,65 @@ def filter_unannotatable_variants(variants):
     return variants
 
 
+def resolve_variants_genome(variants, references=(), fallback_genome=None):
+    """Resolve a reference genome from a variant collection, its elements, or a fallback."""
+    direct = getattr(variants, "genome", None)
+    if direct is not None:
+        return direct
+    for variant in variants or ():
+        genome = getattr(variant, "genome", None)
+        if genome is not None:
+            return genome
+    for reference in references or ():
+        if reference is not None:
+            return reference
+    return fallback_genome
+
+
+def recombine_variant_collections(
+    small_variants,
+    sv_variants,
+    *,
+    base_collection=None,
+    variant_collection_cls=None,
+):
+    """Recombine cis-merged small variants and SVs while preserving VCF metadata."""
+    from varcode import VariantCollection
+
+    target_cls = VariantCollection if variant_collection_cls is None else variant_collection_cls
+    elements = [*small_variants, *sv_variants]
+    if not isinstance(target_cls, type) or not issubclass(target_cls, VariantCollection):
+        return target_cls(elements)
+    template = (
+        base_collection
+        if isinstance(base_collection, VariantCollection)
+        else (small_variants if isinstance(small_variants, VariantCollection) else None)
+    )
+    if template is None:
+        return target_cls(elements)
+    merged_metadata = {}
+    for collection in (base_collection, sv_variants, small_variants):
+        src_map = getattr(collection, "source_to_metadata_dict", None)
+        if isinstance(src_map, dict):
+            for source, meta_dict in src_map.items():
+                if isinstance(meta_dict, dict):
+                    merged_metadata.setdefault(source, {}).update(meta_dict)
+    sources = list(dict.fromkeys([
+        *(getattr(template, "sources", None) or ()),
+        *(getattr(small_variants, "sources", None) or ()),
+        *(getattr(sv_variants, "sources", None) or ()),
+    ]))
+    return target_cls(
+        variants=elements,
+        distinct=template.distinct,
+        sort_key=template.sort_key,
+        sources=sources or None,
+        source_to_metadata_dict=merged_metadata or None,
+        declared_samples=getattr(template, "declared_samples", ()),
+        spanning_deletion_records=getattr(template, "spanning_deletion_records", ()),
+    )
+
+
 def maybe_combine_cis_snvs(variants, args):
     """Optionally combine phased cis in-codon SNVs into MNVs via varcode (#898)."""
     if not getattr(args, "combine_cis_snvs", False) or len(variants) == 0:
@@ -273,6 +332,18 @@ def resolve_direct_dna_annotation_options(
     return enriched, output_effects_json, has_override
 
 
+def resolve_germline_window_bp(args):
+    """Resolve ``--germline-window-bp`` to an integer window or ``None`` for ``'all'``."""
+    from varcode import DEFAULT_GERMLINE_WINDOW_BP
+
+    germline_window = getattr(args, "germline_window_bp", None)
+    if germline_window is None:
+        return DEFAULT_GERMLINE_WINDOW_BP
+    if isinstance(germline_window, str) and germline_window.strip().lower() == "all":
+        return None
+    return int(germline_window)
+
+
 def build_direct_isovar_run_config(
     args,
     *,
@@ -288,15 +359,9 @@ def build_direct_isovar_run_config(
 ):
     """Build an :class:`isovar.IsovarRunConfig` mirroring the exact resolved Vaxrank run (#1192)."""
     from isovar import IsovarRunConfig, ProteinSequenceCreator, ReadCollector
-    from varcode import DEFAULT_GERMLINE_OVERLAP, DEFAULT_GERMLINE_WINDOW_BP
+    from varcode import DEFAULT_GERMLINE_OVERLAP
 
-    germline_window = getattr(args, "germline_window_bp", None)
-    if germline_window is None:
-        germline_window = DEFAULT_GERMLINE_WINDOW_BP
-    elif isinstance(germline_window, str) and germline_window.strip().lower() == "all":
-        germline_window = None
-    else:
-        germline_window = int(germline_window)
+    germline_window = resolve_germline_window_bp(args)
     kwargs: dict[str, Any] = {
         "read_collector": (
             read_collector if isinstance(read_collector, ReadCollector) else ReadCollector()
@@ -688,11 +753,18 @@ def run_direct_variants(
         len(small_variants) != len(pre_combine_small)
         or list(small_variants) != pre_combine_small
     )
-    variants = (
-        filtered_variants
-        if (len(sv_variants_from_vcf) > 0 and not getattr(args, 'bam', None))
-        else small_variants
-    )
+    if len(sv_variants_from_vcf) > 0 and not getattr(args, 'bam', None):
+        if cis_combined_applied:
+            variants = recombine_variant_collections(
+                small_variants,
+                sv_variants_from_vcf,
+                base_collection=filtered_variants,
+                variant_collection_cls=hook_variant_collection_cls,
+            )
+        else:
+            variants = filtered_variants
+    else:
+        variants = small_variants
     if getattr(args, 'host_reference', None):
         raise ValueError('Use --host-reference with native antigen inputs or saved --external-input epitopes')
     references = list({id(v.genome): v.genome for v in loaded_variants}.values())
@@ -768,10 +840,13 @@ def run_direct_variants(
             [getattr(p, '__class__', type(p)).__name__
              for p in predictors_list])
 
+    resolved_host_genome = resolve_variants_genome(
+        variants, references=references, fallback_genome=getattr(args, 'genome', None)
+    )
     host_taxon_id = (
-        resolve_host_scope(InputScope(), variants.genome).host_taxon_id
-        if getattr(variants, 'genome', None) is not None
-        else None
+        resolve_host_scope(InputScope(), resolved_host_genome).host_taxon_id
+        if resolved_host_genome is not None
+        else state.input_species_scope.get('host_taxon_id')
     )
     validate_candidate_models(mhc_predictor, host_taxon_id=host_taxon_id)
 
@@ -816,6 +891,11 @@ def run_direct_variants(
         }
     )
 
+    from varcode import DEFAULT_GERMLINE_OVERLAP
+
+    germline_window_val = resolve_germline_window_bp(args)
+    germline_overlap_val = getattr(args, "germline_overlap", DEFAULT_GERMLINE_OVERLAP)
+
     input_dna_annotation = None
     phase_refined_annotation = None
     written_upstream: dict[str, Path] = {}
@@ -827,29 +907,21 @@ def run_direct_variants(
     if need_input_dna_annotation:
         from isovar import annotate_input_dna_effects
         from isovar.main import matched_germline_context
-        from varcode import DEFAULT_GERMLINE_OVERLAP, DEFAULT_GERMLINE_WINDOW_BP
 
         if output_effects_json is not None:
             hook_ensure_parent(output_effects_json)
-        dna_genome = (
-            getattr(loaded_variants, "genome", None)
-            if len(loaded_variants) > 0
-            else (references[0] if references else getattr(args, "genome", None))
+        dna_genome = resolve_variants_genome(
+            loaded_variants,
+            references=references,
+            fallback_genome=getattr(args, "genome", None),
         )
-        germline_window_arg = getattr(args, "germline_window_bp", DEFAULT_GERMLINE_WINDOW_BP)
-        if isinstance(germline_window_arg, str) and germline_window_arg.strip().lower() == "all":
-            germline_window_val = None
-        elif germline_window_arg is None:
-            germline_window_val = DEFAULT_GERMLINE_WINDOW_BP
-        else:
-            germline_window_val = int(germline_window_arg)
         dna_germline_ctx = (
             matched_germline_context(
                 germline_variants,
                 loaded_variants,
                 dna_genome,
                 window_bp=germline_window_val,
-                overlap_policy=getattr(args, "germline_overlap", DEFAULT_GERMLINE_OVERLAP),
+                overlap_policy=germline_overlap_val,
             )
             if germline_variants is not None
             else None
@@ -876,15 +948,11 @@ def run_direct_variants(
         # Forward all inherited Isovar SV search limits and exploratory ORF flags (#1191).
         isovar_kwargs = dict(sv_kwargs_from_args(args))
         if sv_inputs:
-            sv_genome = (
-                getattr(filtered_variants, "genome", None)
-                if len(filtered_variants) > 0
-                else None
+            sv_genome = resolve_variants_genome(
+                filtered_variants,
+                references=references,
+                fallback_genome=getattr(args, "genome", None),
             )
-            if sv_genome is None and references:
-                sv_genome = references[0]
-            if sv_genome is None:
-                sv_genome = getattr(args, "genome", None)
             if sv_genome is None:
                 raise ValueError(
                     "SV RNA reconstruction requires a reference genome "
@@ -955,6 +1023,11 @@ def run_direct_variants(
                     dna_annotation_options=dna_options if has_dna_override else None,
                 )
 
+            reusable_dna = (
+                input_dna_annotation
+                if input_dna_annotation is not None and not cis_combined_applied
+                else None
+            )
             use_execute_isovar = (
                 hook_run_isovar is run_isovar
                 and (
@@ -968,11 +1041,6 @@ def run_direct_variants(
 
                 if output_phase_refined_effects is not None:
                     hook_ensure_parent(output_phase_refined_effects)
-                reusable_dna = (
-                    input_dna_annotation
-                    if input_dna_annotation is not None and not cis_combined_applied
-                    else None
-                )
                 exec_kwargs = dict(isovar_kwargs)
                 if effective_sample_id is not None:
                     exec_kwargs["sample_id"] = effective_sample_id
@@ -983,6 +1051,8 @@ def run_direct_variants(
                 isovar_results, executed_dna_annotation, phase_refined_annotation = execute_isovar_run(
                     variants=variants,
                     germline_variants=germline_variants,
+                    germline_window_bp=germline_window_val,
+                    germline_overlap=germline_overlap_val,
                     alignment_file=alignment_file,
                     read_collector=resolved_read_collector,
                     protein_sequence_creator=protein_sequence_creator,
@@ -1008,6 +1078,12 @@ def run_direct_variants(
             else:
                 if effective_sample_id and _callable_accepts_kwarg(hook_run_isovar, "sample_id"):
                     isovar_kwargs["sample_id"] = effective_sample_id
+                if _callable_accepts_kwarg(hook_run_isovar, "germline_window_bp"):
+                    isovar_kwargs["germline_window_bp"] = germline_window_val
+                if _callable_accepts_kwarg(hook_run_isovar, "germline_overlap"):
+                    isovar_kwargs["germline_overlap"] = germline_overlap_val
+                if reusable_dna is not None and _callable_accepts_kwarg(hook_run_isovar, "dna_annotation"):
+                    isovar_kwargs["dna_annotation"] = reusable_dna
                 isovar_results = hook_run_isovar(
                     variants=variants,
                     germline_variants=germline_variants,
@@ -1146,10 +1222,10 @@ def run_direct_variants(
 
     run_policy = write_run_policy(args, policy_evaluations, epitope_config, vaccine_config, state=state)
     if epitope_dataset is not None:
-        direct_genome = (
-            getattr(variants, "genome", None)
-            if len(variants) > 0
-            else (references[0] if references else getattr(args, "genome", None))
+        direct_genome = resolve_variants_genome(
+            variants,
+            references=references,
+            fallback_genome=getattr(args, "genome", None),
         )
         attach_direct_nc_orf_candidates(
             epitope_dataset,

@@ -95,8 +95,11 @@ def sync_detailed(
 
      Gated on `hosting.deploy.manage`. Reads the GitHub repository and branch of the app's latest build
     with the org's Zinn® Deploy GitHub App installation (or stored token); the token is never returned.
-    409 `NO_REPO`: the app was not built from GitHub; 409 `NO_ACCESS`: the repository cannot be reached
-    with the org's connection. 413 over 1 MiB, 415 not text, 400 a path with `..`.
+    409 `NO_REPO`: the app was not built from GitHub; 409 `STARTER_TEMPLATE`: the app runs one of our
+    public starter templates (an offer to fork it, shown as info); 409 `NO_CONNECTION`: the org's
+    connection holds no token for the repository (it may not be the customer's, e.g. our Node starter;
+    the refusal names the fork path); 409 `NO_ACCESS`: GitHub refused the token. 413 over 1 MiB, 415 not
+    text, 400 a path with `..`.
 
     Args:
         app_id (UUID):
@@ -132,8 +135,11 @@ def sync(
 
      Gated on `hosting.deploy.manage`. Reads the GitHub repository and branch of the app's latest build
     with the org's Zinn® Deploy GitHub App installation (or stored token); the token is never returned.
-    409 `NO_REPO`: the app was not built from GitHub; 409 `NO_ACCESS`: the repository cannot be reached
-    with the org's connection. 413 over 1 MiB, 415 not text, 400 a path with `..`.
+    409 `NO_REPO`: the app was not built from GitHub; 409 `STARTER_TEMPLATE`: the app runs one of our
+    public starter templates (an offer to fork it, shown as info); 409 `NO_CONNECTION`: the org's
+    connection holds no token for the repository (it may not be the customer's, e.g. our Node starter;
+    the refusal names the fork path); 409 `NO_ACCESS`: GitHub refused the token. 413 over 1 MiB, 415 not
+    text, 400 a path with `..`.
 
     Args:
         app_id (UUID):
@@ -164,8 +170,11 @@ async def asyncio_detailed(
 
      Gated on `hosting.deploy.manage`. Reads the GitHub repository and branch of the app's latest build
     with the org's Zinn® Deploy GitHub App installation (or stored token); the token is never returned.
-    409 `NO_REPO`: the app was not built from GitHub; 409 `NO_ACCESS`: the repository cannot be reached
-    with the org's connection. 413 over 1 MiB, 415 not text, 400 a path with `..`.
+    409 `NO_REPO`: the app was not built from GitHub; 409 `STARTER_TEMPLATE`: the app runs one of our
+    public starter templates (an offer to fork it, shown as info); 409 `NO_CONNECTION`: the org's
+    connection holds no token for the repository (it may not be the customer's, e.g. our Node starter;
+    the refusal names the fork path); 409 `NO_ACCESS`: GitHub refused the token. 413 over 1 MiB, 415 not
+    text, 400 a path with `..`.
 
     Args:
         app_id (UUID):
@@ -199,8 +208,11 @@ async def asyncio(
 
      Gated on `hosting.deploy.manage`. Reads the GitHub repository and branch of the app's latest build
     with the org's Zinn® Deploy GitHub App installation (or stored token); the token is never returned.
-    409 `NO_REPO`: the app was not built from GitHub; 409 `NO_ACCESS`: the repository cannot be reached
-    with the org's connection. 413 over 1 MiB, 415 not text, 400 a path with `..`.
+    409 `NO_REPO`: the app was not built from GitHub; 409 `STARTER_TEMPLATE`: the app runs one of our
+    public starter templates (an offer to fork it, shown as info); 409 `NO_CONNECTION`: the org's
+    connection holds no token for the repository (it may not be the customer's, e.g. our Node starter;
+    the refusal names the fork path); 409 `NO_ACCESS`: GitHub refused the token. 413 over 1 MiB, 415 not
+    text, 400 a path with `..`.
 
     Args:
         app_id (UUID):

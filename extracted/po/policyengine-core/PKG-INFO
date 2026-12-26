@@ -1,6 +1,6 @@
 Metadata-Version: 2.5
 Name: policyengine-core
-Version: 3.50.1
+Version: 3.54.3
 Summary: Core microsimulation engine enabling country-specific policy models.
 Project-URL: Homepage, https://github.com/policyengine/policyengine-core
 Author-email: PolicyEngine <hello@policyengine.org>
@@ -30,6 +30,7 @@ Requires-Dist: pyvis>=0.3.2
 Requires-Dist: pyyaml>=5.1
 Requires-Dist: requests<3,>=2
 Requires-Dist: sortedcontainers<3
+Requires-Dist: typing-extensions>=4.5
 Provides-Extra: dev
 Requires-Dist: build; extra == 'dev'
 Requires-Dist: coverage; extra == 'dev'
@@ -37,6 +38,7 @@ Requires-Dist: deptry<0.26,>=0.25.1; extra == 'dev'
 Requires-Dist: diff-cover<11,>=10.6; extra == 'dev'
 Requires-Dist: furo; extra == 'dev'
 Requires-Dist: hypothesis<7,>=6.62; extra == 'dev'
+Requires-Dist: import-linter<3,>=2.18; extra == 'dev'
 Requires-Dist: jupyter-book<1; extra == 'dev'
 Requires-Dist: markupsafe==2.0.1; extra == 'dev'
 Requires-Dist: pytest-cov; extra == 'dev'
@@ -47,6 +49,7 @@ Requires-Dist: sphinx-argparse==0.4.0; extra == 'dev'
 Requires-Dist: sphinx-math-dollar==1.2.1; extra == 'dev'
 Requires-Dist: sphinx==5.0.0; extra == 'dev'
 Requires-Dist: standard-imghdr; extra == 'dev'
+Requires-Dist: tables>=3.9; extra == 'dev'
 Requires-Dist: towncrier>=24.8.0; extra == 'dev'
 Requires-Dist: twine<8,>=7; extra == 'dev'
 Provides-Extra: gcs

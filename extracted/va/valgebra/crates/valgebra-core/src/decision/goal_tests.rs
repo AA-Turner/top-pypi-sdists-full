@@ -438,7 +438,7 @@ fn a_record_of_thirty_two_fields_sharing_one_schema_repeats_no_goal() {
 }
 
 // THEORY: repeated-goals-are-counted
-/// The matrix's own pairs, each counted on its own -- and two of them repeat.
+/// The matrix's own pairs, each counted on its own.
 ///
 /// The structural readings' slow set, which the three older workloads do not
 /// carry: a refinement on both sides, two sequences read as stars, a class met
@@ -446,16 +446,12 @@ fn a_record_of_thirty_two_fields_sharing_one_schema_repeats_no_goal() {
 /// Every pair is one query, so the number is per query and not a total over the
 /// matrix -- a budget is per query too.
 ///
-/// **A meet against a union repeats four goals.** The union distribution asks
-/// the meet of each branch, and the meet rule then asks the class atom against
-/// the same thing once per member with no cache between the two rules. That is
-/// word for word the shape [`super::DECISION_BUDGET`]'s argument names as what
-/// would reopen the question of a goal memo, and this workload -- written after
-/// that argument -- is where it is in hand. The numbers are recorded rather
-/// than rounded to a claim: a cache between those two rules would take them to
-/// zero, and this table is what would say so.
+/// A class met with its attributes is the row that would repeat. The union
+/// distribution asks the meet of each branch and the meet rule its members below
+/// the whole union, with no cache between the two, so the class is read by where
+/// its own instance stands before either asks a goal.
 #[test]
-fn the_matrix_repeats_a_goal_only_where_a_meet_meets_a_union() {
+fn no_pair_of_the_matrix_repeats_a_goal() {
     let long_list = refined(list_of(Schema::Int), Constraint::MinLen(2));
     let positive = refined(Schema::Int, Constraint::Ge(OperandIx::new(0)));
     let long_text = refined(Schema::Str, Constraint::MinLen(1));
@@ -473,66 +469,69 @@ fn the_matrix_repeats_a_goal_only_where_a_meet_meets_a_union() {
     let tree = Schema::Ref(DefIx::new(0));
     let none: &[Schema] = &[];
 
-    let matrix: Vec<(&str, &Schema, &Schema, &[Schema], usize)> = vec![
-        ("a bound against a sign", &long_list, &positive, none, 0),
-        ("a sign against a bound", &positive, &long_list, none, 0),
-        (
-            "a bound below a looser one",
-            &longer_list,
-            &long_list,
-            none,
-            0,
-        ),
-        ("two element kinds apart", &long_list, &strings, none, 0),
-        ("an element against a nesting", &long_list, &nested, none, 0),
+    let matrix: Vec<(&str, &Schema, &Schema, &[Schema])> = vec![
+        ("a bound against a sign", &long_list, &positive, none),
+        ("a sign against a bound", &positive, &long_list, none),
+        ("a bound below a looser one", &longer_list, &long_list, none),
+        ("two element kinds apart", &long_list, &strings, none),
+        ("an element against a nesting", &long_list, &nested, none),
         (
             "a bare sequence against a bound",
             &bare_list,
             &long_list,
             none,
-            0,
         ),
         (
             "a word bound against a list one",
             &long_text,
             &long_list,
             none,
-            0,
         ),
         (
             "a refinement below its own base",
             &long_list,
             &bare_list,
             none,
-            0,
         ),
-        // The two that repeat: a meet against a union, twice over.
-        ("a class against a union of kinds", &point, &kinds, none, 4),
-        ("a class against an optional", &point, &optional, none, 4),
-        ("a class against one kind", &point, &Schema::Int, none, 0),
+        ("a class against a union of kinds", &point, &kinds, none),
+        ("a class against an optional", &point, &optional, none),
+        ("a class against one kind", &point, &Schema::Int, none),
         (
             "a class against the class it is built on",
             &point,
             &own_class,
             none,
-            0,
         ),
-        ("a complement against a class", &not_int, &a_class, none, 0),
-        ("a complement against a meet", &not_int, &point, none, 0),
-        ("a class against a fixpoint", &point, &tree, &defs, 0),
-        ("a sequence against a fixpoint", &bare_list, &tree, &defs, 0),
+        ("a complement against a class", &not_int, &a_class, none),
+        ("a complement against a meet", &not_int, &point, none),
+        ("a class against a fixpoint", &point, &tree, &defs),
+        ("a sequence against a fixpoint", &bare_list, &tree, &defs),
     ];
 
-    let mut total = 0;
-    for (name, sub, sup, defs, expected) in matrix {
+    for (name, sub, sup, defs) in matrix {
         let (_, counts) = ask(sub, sup, defs);
         assert!(counts.asked > 0, "{name} asked no goal at all");
-        assert_eq!(counts.repeated, expected, "{name}");
-        total += counts.repeated;
+        assert_eq!(counts.repeated, 0, "{name}");
     }
-    // The matrix's whole number, so a pair that starts repeating somewhere else
-    // while one of the two stops cannot cancel out row by row.
-    assert_eq!(total, 8);
+}
+
+/// A dataclass below a union of dataclasses asks the branch its instance may be in, and
+/// one below a union it is in no branch of asks nothing: the class alone and the attributes
+/// alone, each against the whole union, prove neither pair.
+#[test]
+fn a_dataclass_below_a_union_of_dataclasses_asks_one_branch() {
+    let subject = dataclass(ClassIx::new(0), 2);
+    let others = || (1..6).map(|class| dataclass(ClassIx::new(class), 2));
+    let none_holds_it = Schema::union(others().chain([Schema::NoneType]));
+    let one_holds_it = Schema::union(others().chain([dataclass(ClassIx::new(0), 1)]));
+
+    let (refuted, counts) = ask(&subject, &none_holds_it, &[]);
+    assert_eq!((refuted, counts.asked), (Relation::Fails, 1));
+    // The pair, the branch, and its class and attributes, two goals each.
+    let (proved, counts) = ask(&subject, &one_holds_it, &[]);
+    assert_eq!(proved, Relation::Holds);
+    assert!(counts.asked <= 8, "{} goals", counts.asked);
+    assert_eq!(counts.repeated, 0);
 }
 
 /// A fixed pair of unions: the subject the product rule splits across the
@@ -567,7 +566,10 @@ fn product_split() -> Schema {
 /// refinement, which the record reading asks in its place, and the widened
 /// unfolding of each term naming a definition, which the set representation
 /// reads ([`read_widened`](crate::descr::lower::read_widened)) and the rules
-/// are asked of before it builds.
+/// are asked of before it builds. Where one of them bounds a length, the kinds a class
+/// derives from stand beside them too, each whole
+/// ([`kinds_of_copies`](super::copies::kinds_of_copies)): a member is counted by whether it
+/// holds one, and there are nine whatever the query.
 fn subterms(schema: &Schema, defs: &[Schema]) -> Vec<Schema> {
     fn collect(schema: &Schema, out: &mut Vec<Schema>) {
         if !out.contains(schema) {
@@ -600,6 +602,17 @@ fn subterms(schema: &Schema, defs: &[Schema]) -> Vec<Schema> {
         .collect();
     for record in &left {
         collect(record, &mut out);
+    }
+    let bounds_a_length = |term: &Schema| {
+        matches!(term, Schema::Refine { constraints, .. }
+        if constraints.iter().any(|bound| {
+            matches!(bound, Constraint::MinLen(_) | Constraint::MaxLen(_))
+        }))
+    };
+    if out.iter().any(bounds_a_length) {
+        for (_, whole) in super::copies::kinds_of_copies(super::copies::Of::AnyKind) {
+            collect(&whole, &mut out);
+        }
     }
     // A term naming a definition is read by the sets one unfolding deep, each
     // reference past it cut to the top, and whether that reading can be empty is
@@ -641,7 +654,7 @@ fn distinct_against_subterm_pairs(sub: &Schema, sup: &Schema, defs: &[Schema]) -
 /// drawn from.
 ///
 /// A rule asks a pair of the children of the pair it was asked, or unfolds a
-/// reference into the definition `subterms` holds, except in nine places. The
+/// reference into the definition `subterms` holds, except in twelve places. The
 /// product rule meets a component with the complement of a branch's
 /// component, one conjunct per narrowing, so what it asks is a meet of
 /// subterms and of their complements. The union rule asks the subject against
@@ -656,13 +669,21 @@ fn distinct_against_subterm_pairs(sub: &Schema, sup: &Schema, defs: &[Schema]) -
 /// any subject is, so the subject's complement there is the complement of such
 /// a meet. A sequence or a mapping below a union asks its item against the
 /// union of what the branches hold at one position, which are children of the
-/// branches ([`readings::one_item_outside`]). A meet of sequences, of sets or of
+/// branches ([`readings::an_item_outside`]). A meet of sequences, of sets or of
 /// mappings is asked as the one of its parts' meets
 /// ([`one_container_of`]), and a meet of refinements of one base as the one
 /// refinement of it ([`one_refinement_among`]). A meet's complements moved to its
-/// supertype make a union of subterms. And a complement or a meet folds to a bound,
-/// the top or the bottom. Each of the nine is a subset, a sign or a meet of the
-/// subterms, or the sign of such a meet, so the closure is finite because they are.
+/// supertype make a union of subterms. The branches of a union that agree in every part but
+/// one are asked as one branch holding the union of what they hold there
+/// ([`joined_at_a_part`](super::joined_at_a_part)). A meet read against its complements
+/// keeps of each what its other members do not settle, the complement of a meet of some of
+/// a meet's members. A container cut by length is asked at one length, a set or a mapping
+/// under both bounds there, for each length to a constant
+/// ([`counted::LONGEST_ASKED`](super::counted::LONGEST_ASKED)).
+/// And a complement or a meet folds to a bound, the top or the bottom.
+/// Each of the twelve is a subset, a sign or a meet of the subterms, the sign of such a
+/// meet, a union of those at one part, or one of them at one of those lengths, so the
+/// closure is finite because they are.
 fn in_closure(term: &Schema, subterms: &[Schema]) -> bool {
     let signed = |t: &Schema| {
         subterms.contains(t) || matches!(t, Schema::Complement(inner) if subterms.contains(inner))
@@ -680,17 +701,28 @@ fn in_closure(term: &Schema, subterms: &[Schema]) -> bool {
             _ => false,
         })
     };
+    // A branch joined at a conjunct whose union folds to the top keeps the others.
+    let a_meet_of_signed =
+        |t: &Schema| matches!(t, Schema::Intersection(members) if members.iter().all(signed));
+    let less_a_meet = |t: &Schema| {
+        matches!(t, Schema::Complement(inner)
+            if matches!(&**inner, Schema::Intersection(members) if members.iter().all(signed)))
+    };
     match term {
         _ if signed(term) || one_refinement_among(term, subterms) => true,
         Schema::Nothing | Schema::Anything(_) => true,
         Schema::Intersection(members) => members.iter().all(|m| {
-            signed(m) || built(m) || matches!(m, Schema::Union(theirs) if of_a_union(theirs))
+            signed(m)
+                || built(m)
+                || less_a_meet(m)
+                || matches!(m, Schema::Union(theirs)
+                    if of_a_union(theirs) || theirs.iter().all(signed))
         }),
-        Schema::Complement(inner) => {
-            matches!(&**inner, Schema::Intersection(members) if members.iter().all(signed))
-        }
+        Schema::Complement(_) => less_a_meet(term),
         Schema::Union(members) => {
-            members.iter().all(|member| subterms.contains(member))
+            members
+                .iter()
+                .all(|member| subterms.contains(member) || a_meet_of_signed(member))
                 || of_a_union(members)
                 || built(term)
         }
@@ -748,6 +780,11 @@ fn one_container_of(term: &Schema, subterms: &[Schema]) -> bool {
         Schema::Intersection(members) => members.iter().all(signed),
         item => signed(item),
     };
+    // A part holds one item, or the union of what several branches hold there.
+    let item = |part: &Schema| match part {
+        Schema::Union(members) => item(part) || members.iter().all(item),
+        part => item(part),
+    };
     let parts = match one {
         Schema::Seq { shape, .. } => shape.prefix.iter().chain(shape.tail.as_deref()).all(item),
         Schema::Coll { element, .. } => item(element),
@@ -759,12 +796,15 @@ fn one_container_of(term: &Schema, subterms: &[Schema]) -> bool {
         }
         _ => false,
     };
+    let at_one_length = matches!(bounds, [Constraint::MinLen(least), Constraint::MaxLen(most)]
+        if least == most && *most <= super::counted::LONGEST_ASKED);
     parts
-        && bounds.iter().all(|bound| {
-            subterms.iter().any(
+        && (at_one_length
+            || bounds.iter().all(|bound| {
+                subterms.iter().any(
                 |t| matches!(t, Schema::Refine { constraints, .. } if constraints.contains(bound)),
             )
-        })
+            }))
 }
 
 /// A union's members at every depth: each nested union itself, which a rule
@@ -811,8 +851,14 @@ fn in_the_constructors_spelling(mut subterms: Vec<Schema>) -> Vec<Schema> {
 /// The subterms a query over `sub` and `sup` draws its goals from: theirs, those of
 /// each side with its complements read against each other, as a root pair the rules
 /// decline is asked ([`Schema::complements_canceled`]), those of each side with its
-/// complements pushed to its atoms after ([`Schema::complements_pushed_to_atoms`]), and
-/// those of the pair's difference, read the same three ways.
+/// complements pushed to its atoms ([`Schema::complements_pushed_to_atoms`]), as spelled and
+/// after they are read against each other, and those of the pair's difference, read the same
+/// four ways. A meet read a complement at a time pushes the ones beside it as they are
+/// spelled, one another makes redundant among them (`Schema::below_one_complement`).
+///
+/// Beside them stand the complements of all of those pushed to their atoms, as a part's
+/// meet is read by the sets it complements (`a_meet_read_by_its_complements_below`): one for
+/// each subterm, and none of a pushed one, which holds no complement to push.
 fn drawn_from(sub: &Schema, sup: &Schema, defs: &[Schema]) -> Vec<Schema> {
     let settled = |schema: &Schema| denotes_a_set_within(schema, &PlainClasses, defs);
     // A root pair every reading leaves open is asked as its difference read empty, a
@@ -829,16 +875,19 @@ fn drawn_from(sub: &Schema, sup: &Schema, defs: &[Schema]) -> Vec<Schema> {
         .chain(differences)
         .flat_map(|side| {
             let fewer = side.complements_canceled(&settled);
-            let pushed = fewer
-                .as_ref()
-                .unwrap_or(&side)
-                .complements_pushed_to_atoms();
-            [Some(side), fewer, pushed]
+            let pushed = side.complements_pushed_to_atoms();
+            let pushed_after = fewer.as_ref().and_then(Schema::complements_pushed_to_atoms);
+            [Some(side), fewer, pushed, pushed_after]
         })
         .flatten()
         .flat_map(|side| subterms(&side, defs))
+        .collect::<Vec<_>>();
+    let outside: Vec<Schema> = found
+        .iter()
+        .filter_map(|term| term.clone().complement().complements_pushed_to_atoms())
+        .flat_map(|pushed| subterms(&pushed, &[]))
         .collect();
-    in_the_constructors_spelling(found)
+    in_the_constructors_spelling([found, outside].concat())
 }
 
 /// The goals a query asks that fall outside the closure of its subterms, and
@@ -943,25 +992,31 @@ fn every_goal_a_query_asks_is_drawn_from_the_closure_of_its_subterms() {
     assert_eq!(ask(&product, &all_but_one, &[]).0, Relation::Fails);
     // A branch refutes and another shares no value with the subject, so the
     // union rule asks the subject against the two it can meet.
-    let words = list_of(Schema::union([Schema::Int, Schema::Str]));
-    let split_by_kind =
-        Schema::union([list_of(Schema::Int), list_of(Schema::Str), Schema::NoneType]);
+    let words = Schema::set(Schema::union([Schema::Int, Schema::Str]));
+    let split_by_kind = Schema::union([
+        Schema::set(Schema::Int),
+        Schema::set(Schema::Str),
+        Schema::NoneType,
+    ]);
     assert_eq!(ask(&words, &split_by_kind, &[]).0, Relation::Fails);
     // A record whose field takes the four kinds, against the records fixing
-    // it: the record rule narrows the field by each member's.
-    let record = |field: Schema| {
+    // it: the record rule narrows the field by each member's. The members are
+    // apart in a second field too, so no two of them join into one.
+    let record = |field: Schema, beside: Schema| {
+        let named = |name: &str, schema: Schema| crate::ir::Field {
+            name: name.into(),
+            schema,
+            required: true,
+        };
         Schema::record(
-            vec![crate::ir::Field {
-                name: "a".into(),
-                schema: field,
-                required: true,
-            }],
+            vec![named("a", field), named("b", beside)],
             crate::ir::Openness::Closed,
         )
     };
-    let split = record(Schema::union(kinds.iter().cloned()));
-    let by_kind = Schema::union(kinds.iter().cloned().map(record));
-    let by_kind_but_one = Schema::union(kinds.iter().skip(1).cloned().map(record));
+    let member = |kind: &Schema| record(kind.clone(), Schema::union([Schema::Int, kind.clone()]));
+    let split = record(Schema::union(kinds.iter().cloned()), Schema::Int);
+    let by_kind = Schema::union(kinds.iter().map(member));
+    let by_kind_but_one = Schema::union(kinds.iter().skip(1).map(member));
     assert_eq!(ask(&split, &by_kind, &[]).0, Relation::Holds);
     assert_eq!(ask(&split, &by_kind_but_one, &[]).0, Relation::Fails);
     let built = [
@@ -1083,22 +1138,71 @@ fn a_pair_whose_complements_cancel_is_asked_inside_the_closure() {
     ])];
     // Whether a scalar carries the attribute is unread, so no plain value outside the two
     // meets ends the pair before a goal is built.
-    let one = Schema::attr_record(vec![Attribute {
-        name: "k".into(),
-        schema: Schema::Int,
-    }]);
+    let holding = |name: &str| {
+        Schema::attr_record(vec![Attribute {
+            name: name.into(),
+            schema: Schema::Int,
+        }])
+    };
+    let (one, two) = (holding("k"), holding("m"));
     let class = Schema::Instance(ClassIx::new(0));
-    let neither = Schema::meet([link.clone().complement(), class.clone().complement()]);
-    let sub = Schema::meet([one.clone(), neither.complement()]);
-    let sup = Schema::union([
-        Schema::meet([one.clone(), link]),
-        Schema::meet([one, class]),
+    let either = Schema::meet([link.clone().complement(), class.clone().complement()]).complement();
+    let met = |members: &[&Schema]| Schema::meet(members.iter().map(|member| (*member).clone()));
+    // Two branches apart in one conjunct join, the two halves of the texts among them, and
+    // two apart in two do not.
+    let split = Schema::union([
+        met(&[&one, &link]),
+        met(&[&one, &class, &Schema::Str]),
+        met(&[&one, &class, &Schema::Str.complement()]),
     ]);
-    for (sub, sup) in [(sub.clone(), sup.clone()), (list_of(sub), list_of(sup))] {
+    let apart = Schema::union([met(&[&one, &two, &link]), met(&[&one, &class])]);
+    let sub = met(&[&one, &either]);
+    for (sub, sup) in [
+        (sub.clone(), split.clone()),
+        (list_of(sub), list_of(split)),
+        (met(&[&one, &two, &either]), apart),
+    ] {
         assert_eq!(ask(&sub, &sup, &defs).0, Relation::Holds);
         let (outside, built) = outside_the_closure(&sub, &sup, &defs);
         assert_eq!(outside, [], "{sub:?} <= {sup:?} asked outside the closure");
         assert!(built >= 1, "{sub:?} <= {sup:?} built no goal of its own");
+    }
+}
+
+// THEORY: regularity-bounds-the-goals
+/// A field's split by a set asks what each half leaves of the field, inside the closure:
+/// with its complements canceled, and with them pushed to their atoms.
+#[test]
+fn a_field_asked_below_its_split_is_asked_inside_the_closure() {
+    use crate::ir::{Constraint, Field, Openness};
+    let json = Schema::Ref(DefIx::new(0));
+    let defs = [Schema::union([
+        Schema::NoneType,
+        Schema::Int,
+        list_of(json.clone()),
+    ])];
+    let lists = list_of(Schema::ANYTHING);
+    let short = Schema::refine(lists.clone(), vec![Constraint::MaxLen(1)]);
+    let guard = Schema::union([lists.complement(), short]);
+    let (ints, words) = (list_of(Schema::Int), Schema::Str);
+    let field = |schema: Schema| {
+        let field = Field {
+            name: "d".into(),
+            schema,
+            required: true,
+        };
+        Schema::record(vec![field], Openness::Closed)
+    };
+    for whole in [ints.clone(), Schema::union([ints, words])] {
+        for beside in [None, Some(json.clone())] {
+            let half =
+                |by: Schema| Schema::meet([whole.clone(), by].into_iter().chain(beside.clone()));
+            let split = [half(guard.clone()), half(guard.clone().complement())].map(field);
+            let (sub, sup) = (field(whole.clone()), Schema::union(split));
+            let (outside, built) = outside_the_closure(&sub, &sup, &defs);
+            assert_eq!(outside, [], "{sub:?} <= {sup:?} asked outside the closure");
+            assert!(built >= 1, "{sub:?} <= {sup:?} built no goal of its own");
+        }
     }
 }
 
@@ -1693,6 +1797,65 @@ fn a_meets_complements_are_moved_across_inside_the_closure() {
     assert!(outside.is_empty(), "asked outside the closure: {outside:?}");
 }
 
+// THEORY: regularity-bounds-the-goals
+/// What a branch leaves out of the subject is a set the supertype holds under a complement,
+/// so the subject met with it, below the branches beside, is a goal of subterms.
+#[test]
+fn a_set_a_branch_leaves_out_is_met_with_the_subject_inside_the_closure() {
+    use crate::ir::MapClause;
+    let json = Schema::Ref(DefIx::new(0));
+    let map = |value| {
+        Schema::mapping(MapClause {
+            key: Schema::Str,
+            value,
+        })
+    };
+    let defs = [Schema::union([
+        Schema::NoneType,
+        Schema::Str,
+        list_of(json.clone()),
+        map(json.clone()),
+    ])];
+    let (counts, words) = (map(Schema::Int), map(Schema::Str));
+    let other = Schema::meet([counts.clone(), words.clone(), json]);
+    let less = Schema::meet([counts.clone(), words.clone().complement()]);
+    let split = Schema::union([less, other.clone()]);
+    let (subject, supertype) = (list_of(counts.clone()), list_of(split));
+    let (answer, asked) =
+        goals::recorded(|| subject.subtype_relation_under(&supertype, &PlainClasses, &defs));
+    assert_eq!(answer, Relation::Holds);
+    let half = (Schema::meet([counts, words]), other);
+    assert!(asked.contains(&half), "the half was not asked: {asked:?}");
+    let (outside, _) = outside_the_closure(&subject, &supertype, &defs);
+    assert!(outside.is_empty(), "asked outside the closure: {outside:?}");
+}
+
+// THEORY: regularity-bounds-the-goals
+/// A member is counted under a length bound by the kinds it may hold whole, which are goals
+/// of a fixed list beside the subterms: a set of a constant that is no `str`, and one of a
+/// meet no constructor builds, of a single member. A query with no length bound asks none of them.
+#[test]
+fn a_member_counted_by_a_whole_kind_is_asked_inside_the_closure() {
+    let set_of = |element: &Schema| Schema::set(element.clone());
+    let at_least_one =
+        |element: &Schema| Schema::refine(set_of(element), vec![Constraint::MinLen(1)]);
+    let whole = Schema::meet([Schema::Int, Schema::Bool.complement()]);
+    let one = Schema::Literal(crate::ir::ConstIx::new(0));
+    let no_text = Schema::meet([one.clone(), Schema::Str.complement()]);
+    let of_one_member = Schema::Intersection(vec![one].into());
+    for element in [no_text, of_one_member] {
+        let (bounded, other) = (at_least_one(&element), set_of(&Schema::NoneType));
+        let ask = || bounded.subtype_relation_under(&other, &PlainClasses, &[]);
+        let (_, asked) = goals::recorded(ask);
+        let by_a_kind = |(narrower, _): &(Schema, Schema)| *narrower == whole;
+        assert!(asked.iter().any(by_a_kind), "{element:?} asks no kind");
+        let (outside, _) = outside_the_closure(&bounded, &other, &[]);
+        assert!(outside.is_empty(), "asked outside the closure: {outside:?}");
+        let unbounded = drawn_from(&set_of(&element), &other, &[]);
+        assert!(!in_closure(&Schema::Bytes, &unbounded));
+    }
+}
+
 /// The same bound, asked of drawn pairs over drawn definitions.
 mod drawn {
     use super::{distinct_against_subterm_pairs, outside_the_closure};
@@ -1821,6 +1984,36 @@ fn the_record_a_length_leaves_is_in_the_closure() {
         let (outside, _) = outside_the_closure(&refined, &supertype, &[]);
         assert!(outside.is_empty(), "asked outside the closure: {outside:?}");
     }
+}
+
+// THEORY: regularity-bounds-the-goals
+/// A container cut by length is asked at one length, a term no subterm is: a mapping of at
+/// most one name of no value, below a union whose mappings stand in a definition, is asked
+/// empty at a length of none. No length past the last one asked is in the closure.
+#[test]
+fn a_container_at_one_length_is_in_the_closure() {
+    use super::counted::LONGEST_ASKED;
+    let names = Schema::mapping(crate::ir::MapClause {
+        key: Schema::Str,
+        value: Schema::Nothing,
+    });
+    let at = |length| {
+        let bounds = vec![Constraint::MinLen(length), Constraint::MaxLen(length)];
+        Schema::refine(names.clone(), bounds)
+    };
+    let subject = Schema::refine(names.clone(), vec![Constraint::MaxLen(1)]);
+    let again = Schema::Ref(DefIx::new(0));
+    let empty = Schema::keyed_map(Vec::new(), Vec::new());
+    let defs = [Schema::union([empty, list_of(again.clone())])];
+    let supertype = Schema::union([Schema::NoneType, again]);
+    let (_, asked) =
+        goals::recorded(|| subject.subtype_relation_under(&supertype, &PlainClasses, &defs));
+    assert!(asked.contains(&(at(0), Schema::Nothing)), "asked {asked:?}");
+    let (outside, _) = outside_the_closure(&subject, &supertype, &defs);
+    assert!(outside.is_empty(), "asked outside the closure: {outside:?}");
+    let held = subterms(&names, &[]);
+    assert!(in_closure(&at(LONGEST_ASKED), &held));
+    assert!(!in_closure(&at(LONGEST_ASKED + 1), &held));
 }
 
 // THEORY: regularity-bounds-the-goals

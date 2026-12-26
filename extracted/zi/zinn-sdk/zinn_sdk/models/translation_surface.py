@@ -4,6 +4,7 @@ from enum import StrEnum
 class TranslationSurface(StrEnum):
     ADMIN_UI = "admin_ui"
     AFFILIATE_BANNER = "affiliate_banner"
+    AGED_DOMAIN_FACET = "aged_domain_facet"
     ALT_TEXT = "alt_text"
     BREADCRUMB = "breadcrumb"
     EMAIL = "email"

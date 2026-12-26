@@ -245,7 +245,7 @@ class BrowseMixin:
             own |= {str(result.payload[k]).lower() for k in ("run_id", "project_id") if result.payload.get(k)}
         if own & ids:
             return result
-        hidden = ids
+        hidden = ids - result.named_ids
         return dataclass_replace(
             result,
             payload=_scrub_session_work(_scrub_provenance_graph(result.payload, hidden), hidden),

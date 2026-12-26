@@ -31,9 +31,7 @@ def command_reply(response: dict[str, Any]) -> dict[str, Any]:
     """Turn Home Assistant's reply to a command into the client's result."""
     if response.get("type") == "result":
         if response.get("success") is False:
-            raise HomeAssistantCommandError.from_ws_error(
-                response.get("error", {}), "Command failed"
-            )
+            raise HomeAssistantCommandError.from_ws_error(response.get("error", {}))
         return {
             "success": response.get("success", True),
             "result": response.get("result"),
@@ -74,7 +72,7 @@ class CommandCollectingMixin:
     """``send_command_collecting``, for a class that is a ``_CollectingClient``."""
 
     async def send_command_collecting(
-        self: _CollectingClient, command_type: str, *, listen: float, **kwargs: Any
+        self: _CollectingClient, command_type: str, listen: float, /, **kwargs: Any
     ) -> dict[str, Any]:
         """Send a command, collect the events Core sends on its id, then release it.
 

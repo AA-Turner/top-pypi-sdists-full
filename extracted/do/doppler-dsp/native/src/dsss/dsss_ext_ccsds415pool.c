@@ -149,7 +149,7 @@ Ccsds415PoolObj_push (Ccsds415PoolObject *self, PyObject *args, PyObject *kwds)
 }
 
 static PyStructSequence_Field Ccsds415PoolObj_status_fields[] = {
-  { "state", "ASYNC_DSSS_RX_SEARCHING .. _LOST -- where it is." },
+  { "state", "DP_ASYNC_DSSS_RX_SEARCHING .. _LOST -- where it is." },
   { "doppler_hz", "Where the emitter is NOW: the whole carrier estimate, Hz "
                   "-- loop 1's plus what loop 2 has taken up beyond it (the "
                   "seed while refining, 0 while searching, frozen where it "
@@ -165,10 +165,13 @@ static PyStructSequence_Field Ccsds415PoolObj_status_fields[] = {
     "carrier aid; a coasting Dll's is its held rate." },
   { "cn0_dbhz_est", "C/N0 estimate, dB-Hz (the seed's)." },
   { "code_locked", "Presence flag: the Dll's lock detector." },
-  { "locked", "The symbols can be used: tracking, with `code_locked`, "
-              "`carrier_locked`, `demod_carrier_locked`, `symbol_locked` and "
-              "`sync_locked` all up. It says so of a signal at or above "
-              "`cn0_dbhz`; a weaker one can decode with this at 0." },
+  { "locked",
+    "A guide to how reliable the delivered symbols are. It has latency: those "
+    "after it rises are deemed reliable, some before it may be as well, and "
+    "some just before it falls may not be. Tracking, with `code_locked`, "
+    "`carrier_locked`, `demod_carrier_locked`, `symbol_locked` and "
+    "`sync_locked` all up. It says so of a signal at or above `cn0_dbhz`; a "
+    "weaker one can decode with this at 0." },
   { "symbol_locked", "The symbol detector alone, on `lock_metric`: what the "
                      "release and the coast act on, with `code_locked`." },
   { "carrier_locked",
@@ -180,10 +183,10 @@ static PyStructSequence_Field Ccsds415PoolObj_status_fields[] = {
   { "sync_locked",
     "The demodulator's timing (sync) lock detector, "
     "dp_mpsk_receiver_get_sync_locked(), once the loop's rate has settled too "
-    "(dp_async_dsss_receiver_settle_rule()). Only a symbol that differs from "
-    "the one before shows the rate, so on a signal that repeats one symbol "
-    "from the start this stays 0, and `locked` with it. 0 with no demodulator "
-    "built. With `symbol_locked`, `code_locked`, `carrier_locked` and "
+    "(dp_ratesync_settle_rule()). Only a symbol that differs from the one "
+    "before shows the rate, so on a signal that repeats one symbol from the "
+    "start this stays 0, and `locked` with it. 0 with no demodulator built. "
+    "With `symbol_locked`, `code_locked`, `carrier_locked` and "
     "`demod_carrier_locked`, the five flags the error-rate window opens on, "
     "each read as up only while `state` is tracking: the flags of a receiver "
     "searching or refining are not its link's (dp_ber_lock_all(); "
@@ -270,7 +273,7 @@ Ccsds415PoolObj_status (Ccsds415PoolObject *self, PyObject *args,
       PyErr_SetString (PyExc_RuntimeError, "destroyed");
       return NULL;
     }
-  async_dsss_receiver_status_t _r
+  dp_async_dsss_receiver_status_t _r
       = dp_async_dsss_pool_status (self->handle, receiver);
   PyObject *_o = PyStructSequence_New (Ccsds415PoolObj_status_type);
   if (!_o)
@@ -864,7 +867,7 @@ static PyMethodDef Ccsds415PoolObj_methods[] = {
     "Step every receiver on one block, running the controller at every\n"
     "group of code periods it completes.\n"
     "\n"
-    "Hands every whole group of ASYNC_DSSS_POOL_PERIODS_PER_JOIN code\n"
+    "Hands every whole group of DP_ASYNC_DSSS_POOL_PERIODS_PER_JOIN code\n"
     "periods it completes to the search and every receiver, one period a\n"
     "call (header steps 1 and 2), keeps each one's symbols for symbols(),\n"
     "and after each group releases the lost, resolves duplicates, releases\n"
@@ -908,7 +911,7 @@ static PyMethodDef Ccsds415PoolObj_methods[] = {
     "dp_async_dsss_receiver_status() of that receiver, as of the last whole\n"
     "code period fed, after the controller's step on it: a receiver the\n"
     "controller released reads idle. A receiver past the pool returns a\n"
-    "zeroed record with `state` ASYNC_DSSS_POOL_NO_RECEIVER.\n"
+    "zeroed record with `state` DP_ASYNC_DSSS_POOL_NO_RECEIVER.\n"
     "\n"
     "Parameters\n"
     "----------\n"
@@ -1186,6 +1189,10 @@ static PyTypeObject Ccsds415PoolObjType = {
   = "A pool of async DSSS receivers at the CCSDS 415.1-B-1 specification "
     "point, each as Ccsds415Receiver builds one; the numbers are "
     "doppler/ccsds/ccsds_415.h's. Every method is AsyncDsssPool's.\n"
+    "\n"
+    "dp_async_dsss_pool_create() with the arguments dp_ccsds_415_rx() fills, "
+    "as\n"
+    "dp_async_dsss_receiver_create_ccsds415() reads them for one receiver.\n"
     "\n"
     "Parameters\n"
     "----------\n"

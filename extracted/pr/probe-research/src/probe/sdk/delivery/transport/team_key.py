@@ -7,6 +7,7 @@ import threading
 import warnings
 from collections.abc import Mapping
 
+from ....foundation.signal_safe import post_to_caller
 from ... import errors
 
 #: Every answer to a key names whose view it reads (`creator` | `team-default`).
@@ -31,12 +32,10 @@ def warn_if_team_default(headers: Mapping[str, str]) -> None:
     if _warned.is_set() or (headers.get(READS_AS_HEADER) or "").strip().lower() != TEAM_DEFAULT:
         return
     _warned.set()
-    warnings.warn(
-        "this team API key's creator is no longer in the team, so it reads only what every member can see; "
-        "an admin can make a new key under Settings -> Access",
-        KeyReadsAsTeamWarning,
-        stacklevel=2,
-    )
+    message = ("this team API key's creator is no longer in the team, so it reads only what every member can see; "
+               "an admin can make a new key under Settings -> Access")
+    if not post_to_caller(lambda: warnings.warn(message, KeyReadsAsTeamWarning, stacklevel=2)):
+        warnings.warn(message, KeyReadsAsTeamWarning, stacklevel=2)
 
 
 def explain_key_refusal(error: errors.RosError, method: str, path: str) -> errors.RosError:

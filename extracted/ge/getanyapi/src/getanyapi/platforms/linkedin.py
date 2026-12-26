@@ -372,15 +372,13 @@ class LinkedinJobsInput(TypedDict, total=False):
     easyApply: NotRequired[bool]
     """When true, only return jobs offering LinkedIn Easy Apply."""
     employmentType: NotRequired[
-        Literal["full-time", "part-time", "contract", "internship", "temporary"]
+        Literal["full-time", "part-time", "contract", "internship"]
     ]
-    """Filter by employment type. LinkedIn no longer offers temporary: no source applies it. For the others, from December 27, 2026, 12:00 UTC, a source that applies this filter serves the request, at $0.0312 a call instead of $0.0195. Until then results can include jobs outside it."""
+    """Filter by employment type. From December 27, 2026, 12:00 UTC, a source that applies this filter serves the request, at up to $0.0312 a call instead of $0.0195. Until then results can include jobs outside it."""
     experienceLevel: NotRequired[
-        Literal[
-            "internship", "entry", "associate", "mid-senior", "director", "executive"
-        ]
+        Literal["internship", "entry", "mid-senior", "director", "executive"]
     ]
-    """Filter by required seniority/experience level. LinkedIn no longer offers internship, associate and mid-senior: no source applies them. For the others, from December 27, 2026, 12:00 UTC, a source that applies this filter serves the request, at $0.0312 a call instead of $0.0195. Until then results can include jobs outside it."""
+    """Filter by required seniority/experience level. From December 27, 2026, 12:00 UTC, a source that applies this filter serves the request, at up to $0.0312 a call instead of $0.0195. Until then results can include jobs outside it. From that day on, internship and mid-senior go only to a source that applies them: while none can answer, the request is refused without charge."""
     ignoreSources: NotRequired[list[str]]
     """Optional. Source ids to skip for this request, taken from this endpoint's `lanes[].source.id`. The cheapest remaining source serves. You are charged for the source that serves, plus any source tried before it that charged for its attempt, and never more than the most this endpoint can cost with the remaining sources. An id that does not serve this endpoint, or that is also in `source`, is rejected as invalid input with no charge; skipping every source is rejected the same way."""
     limit: NotRequired[int]
@@ -397,6 +395,8 @@ class LinkedinJobsInput(TypedDict, total=False):
     """Optional; omit it and routing is unchanged, with the cheapest source serving. Choose `best_value` to prefer the source with the lowest price per quality-weighted benchmark score, or `best_quality` to prefer the source with the highest published benchmark score, which may choose a dearer source even for a small score difference. This can raise your price: when a dearer source scores better, you are quoted and charged its price. Sources without a current benchmark are tried last, and the request is never refused for lacking one. Cannot be combined with `preferLatencyUnderMs`. Has no effect on an API without a benchmark, and on a paginated walk applies to the first page only: later pages stay with the source that page chose, at the price it was quoted."""
     query: Required[str]
     """Job title or keywords to search. Supports LinkedIn boolean operators."""
+    requireFields: NotRequired[list[Literal["applyUrl", "workplaceType"] | str]]
+    """Optional; omit it and routing is unchanged, with the cheapest source serving. Name the output fields this request must be able to return, for example `applyUrl` or `workplaceType`, and it is served only by a source that returns every one of them. Fields you do not name are still returned whenever the serving source has them. This can raise your price: when the cheapest source cannot return a named field, a dearer source serves, and you are quoted and charged its price. A named field can still be absent on a listing that genuinely lacks it. Naming a combination that no single source returns together is refused as invalid input, with no charge."""
     salary: NotRequired[
         Literal[
             "40k+", "60k+", "80k+", "100k+", "120k+", "140k+", "160k+", "180k+", "200k+"
@@ -404,13 +404,13 @@ class LinkedinJobsInput(TypedDict, total=False):
     ]
     """Filter by minimum base salary band (US dollars)."""
     sortBy: NotRequired[Literal["date", "relevance"]]
-    """Sort order: best match (relevance). The value date will be removed from December 27, 2026: no source applies it, so it changes nothing. A request that still sends it is then refused without charge. For recent jobs, set postedLimit."""
+    """Sort order: best match (relevance). The value date will be removed from December 27, 2026: no source applies it, so it changes nothing. A request that still sends it then runs without it. For recent jobs, set postedLimit."""
     source: NotRequired[list[str]]
     """Optional and experimental: its behavior may change. We recommend leaving it out and letting automatic routing choose: routing serves the cheapest source, uses cheaper sources as they are added, and fails over to another source when one fails, so your requests are not tied to the uptime of one source. To control cost, set a price ceiling instead: on requests paid from your AnyAPI wallet, the `max_cost_usd` REST query parameter or MCP `run_api` argument skips any source that would charge more, and refuses the request with no charge if none is left. Avoid pinning a single source, especially with `allowFallbacks` false: when that source has an outage your requests fail while others are served. If you send it, list source ids from this endpoint's `lanes[].source.id` in /catalog or /apis; they are tried first in the order given, then the others, unless `allowFallbacks` is false. You are charged for the source that serves, plus any source tried before it that charged for its attempt, and never more than the most this endpoint can cost with the sources that may serve. An id that does not serve this endpoint is rejected as invalid input with no charge; a listed source that is not serving right now is skipped and another source serves, or, with `allowFallbacks` false, the request is refused with no charge. On a paginated walk, later pages must include the source that served page one, or omit `source`, unless no listed source is serving right now."""
     under10Applicants: NotRequired[bool]
     """When true, only return jobs with fewer than 10 applicants (lower competition)."""
     workplaceType: NotRequired[Literal["remote", "hybrid", "onsite"]]
-    """Filter by workplace type (remote, hybrid, or onsite). From December 27, 2026, 12:00 UTC, a source that applies this filter serves the request, at $0.0312 a call instead of $0.0195. Until then results can include jobs outside it."""
+    """Filter by workplace type (remote, hybrid, or onsite). From December 27, 2026, 12:00 UTC, a source that applies this filter serves the request, at up to $0.0312 a call instead of $0.0195. Until then results can include jobs outside it."""
 
 
 class LinkedinJobsThinInput(TypedDict, total=False):
@@ -425,13 +425,13 @@ class LinkedinJobsThinInput(TypedDict, total=False):
     employmentType: NotRequired[
         Literal["full-time", "part-time", "contract", "internship", "temporary"]
     ]
-    """Filter by employment type. Will be removed from December 27, 2026: no source of this API applies it, so results can include jobs outside it. A request that still sends it is then refused without charge. From that day on, linkedin.jobs applies every value but temporary."""
+    """Filter by employment type. Until December 27, 2026, results can include jobs outside it. From that day on, full-time goes only to a source that applies it. The other values will be removed then, because no source of this API applies them: a request that still sends one then runs without it. linkedin.jobs applies all of them but temporary from that day on."""
     experienceLevel: NotRequired[
         Literal[
             "internship", "entry", "associate", "mid-senior", "director", "executive"
         ]
     ]
-    """Filter by required seniority/experience level. Will be removed from December 27, 2026: no source of this API applies it, so results can include jobs outside it. A request that still sends it is then refused without charge. From that day on, linkedin.jobs applies entry, director and executive."""
+    """Filter by required seniority/experience level. Will be removed from December 27, 2026: no source of this API applies it, so results can include jobs outside it. A request that still sends it then runs without it. From that day on, linkedin.jobs applies all of them but associate."""
     geoId: NotRequired[str]
     """LinkedIn geo id to target a precise location (e.g. 103644278 for the United States); more exact than the free-text location."""
     ignoreSources: NotRequired[list[str]]
@@ -455,7 +455,7 @@ class LinkedinJobsThinInput(TypedDict, total=False):
     source: NotRequired[list[str]]
     """Optional and experimental: its behavior may change. We recommend leaving it out and letting automatic routing choose: routing serves the cheapest source, uses cheaper sources as they are added, and fails over to another source when one fails, so your requests are not tied to the uptime of one source. To control cost, set a price ceiling instead: on requests paid from your AnyAPI wallet, the `max_cost_usd` REST query parameter or MCP `run_api` argument skips any source that would charge more, and refuses the request with no charge if none is left. Avoid pinning a single source, especially with `allowFallbacks` false: when that source has an outage your requests fail while others are served. If you send it, list source ids from this endpoint's `lanes[].source.id` in /catalog or /apis; they are tried first in the order given, then the others, unless `allowFallbacks` is false. You are charged for the source that serves, plus any source tried before it that charged for its attempt, and never more than the most this endpoint can cost with the sources that may serve. An id that does not serve this endpoint is rejected as invalid input with no charge; a listed source that is not serving right now is skipped and another source serves, or, with `allowFallbacks` false, the request is refused with no charge. On a paginated walk, later pages must include the source that served page one, or omit `source`, unless no listed source is serving right now."""
     workplaceType: NotRequired[Literal["remote", "hybrid", "onsite"]]
-    """Filter by workplace type (remote, hybrid, or onsite). Until December 27, 2026, results can include jobs outside it. From that day on, remote goes only to a source that applies it. hybrid and onsite will be removed then, because no source of this API applies them: a request that still sends one is refused without charge. linkedin.jobs applies all three from that day on."""
+    """Filter by workplace type (remote, hybrid, or onsite). Until December 27, 2026, results can include jobs outside it. From that day on, remote goes only to a source that applies it. hybrid and onsite will be removed then, because no source of this API applies them: a request that still sends one then runs without it. linkedin.jobs applies all three from that day on."""
 
 
 class LinkedinPostInput(TypedDict, total=False):
@@ -1923,15 +1923,7 @@ class LinkedinSearchPostsFullInput(TypedDict, total=False):
     authorUrls: NotRequired[list[str]]
     """Only return posts authored by these LinkedIn profile or company URLs."""
     contentType: NotRequired[
-        Literal[
-            "all",
-            "videos",
-            "images",
-            "jobs",
-            "live-videos",
-            "documents",
-            "collaborative-articles",
-        ]
+        Literal["all", "videos", "images", "jobs", "live-videos", "documents"]
     ]
     """Only return posts carrying this content type."""
     datePosted: NotRequired[
@@ -3987,7 +3979,7 @@ class LinkedinJobsItem(BaseModel):
     apply_url: str | None = Field(
         default=None,
         alias="applyUrl",
-        description="External company apply URL when the job applies off-site.",
+        description="External company apply URL when the job applies off-site. Some sources report it for few jobs only; name `applyUrl` in requireFields to leave them out.",
     )
     benefits: list[str] | None = Field(default=None, description="Listed benefits.")
     city: str | None = Field(default=None, description="City of the job location.")
@@ -4062,7 +4054,7 @@ class LinkedinJobsItem(BaseModel):
     workplace_type: str | None = Field(
         default=None,
         alias="workplaceType",
-        description="Workplace type (e.g. remote, on_site, hybrid).",
+        description="Workplace type (e.g. remote, on_site, hybrid). Some sources report it for few jobs only; name `workplaceType` in requireFields to leave them out.",
     )
 
 

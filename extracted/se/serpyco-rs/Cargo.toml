@@ -1,6 +1,6 @@
 [package]
 name = "serpyco-rs"
-version = "1.26.0"
+version = "1.27.0"
 edition = "2021"
 homepage = "https://github.com/ermakov-oleg/serpyco-rs"
 repository = "https://github.com/ermakov-oleg/serpyco-rs"
@@ -29,6 +29,7 @@ zmij = { version = "1", default-features = false }
 simdutf8 = "0.1"
 regress = { version = "0.12", default-features = false, features = ["std"] }
 thin-vec = "0.2.21"
+libc = "0.2"
 
 [build-dependencies]
 pyo3-build-config = { version = "0.30", features = ["resolve-config"] }

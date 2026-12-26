@@ -1,4 +1,5 @@
 #include "doppler/gold/gold_core.h"
+#include "dp_chunk_inv.h"
 #include "dp_test.h"
 #include <stdint.h>
 #include <stdio.h>
@@ -32,7 +33,7 @@ gold_period (dp_gold_state_t *g)
   long     per = 0;
   do
     {
-      gold_step (g);
+      dp_gold_step (g);
       per++;
       if (per > SF + 1)
         return -1;
@@ -42,7 +43,7 @@ gold_period (dp_gold_state_t *g)
 }
 
 /* Standalone single-register Fibonacci LFSR period check (same recurrence
- * as gold_step's per-register update), used to verify Register A and
+ * as dp_gold_step's per-register update), used to verify Register A and
  * Register B are each independently maximal-length -- duplicated here
  * rather than routed through the combined dp_gold_state_t so a degenerate
  * "other" register can't distort the cycle length being measured. */
@@ -95,6 +96,28 @@ static int
 is_gold_valued (int v)
 {
   return v == -1 || v == -65 || v == 63;
+}
+
+/* dp_chunk_invariance plumbing: a fresh object per partition, and one block
+   call per chunk. */
+static void *
+ci_create (void *arg)
+{
+  (void)arg;
+  return dp_gold_create (TAPS_A, SEED_A_EXAMPLE, TAPS_B, SEED_B, 10);
+}
+
+static void
+ci_destroy (void *obj)
+{
+  dp_gold_destroy (obj);
+}
+
+static size_t
+ci_process (void *obj, const void *in, size_t n, void *out, size_t out_cap)
+{
+  (void)in;
+  return dp_gold_generate (obj, n, out, out_cap);
 }
 
 int
@@ -385,8 +408,8 @@ main (void)
           memcpy (blob, before, sb);
           memcpy (blob + sizeof (dp_state_hdr_t) + reg * sizeof (uint64_t),
                   &bad[k], sizeof bad[k]);
-          DP_CHECK (dp_state_validate (blob, sb, GOLD_STATE_MAGIC,
-                                       GOLD_STATE_VERSION)
+          DP_CHECK (dp_state_validate (blob, sb, DP_GOLD_STATE_MAGIC,
+                                       DP_GOLD_STATE_VERSION)
                     == DP_OK);
           DP_CHECK (dp_gold_set_state (g, blob) == DP_ERR_INVALID);
           dp_gold_get_state (g, after);
@@ -442,6 +465,23 @@ main (void)
       }
     DP_CHECK (refused == 0);
     DP_CHECK (zeros > 0); /* non-vacuous: some config did reach zero */
+  }
+
+  /* The chips do not depend on how many are asked for at a time. */
+  {
+    enum
+    {
+      N = 5000 /* past the harness's longest chunk */
+    };
+    dp_ci_spec_t spec = {
+      .name     = "gold",
+      .create   = ci_create,
+      .destroy  = ci_destroy,
+      .process  = ci_process,
+      .out_size = sizeof (uint8_t),
+      .out_cap  = N,
+    };
+    DP_CHECK (dp_chunk_invariance (&spec, NULL, N) == 0);
   }
 
   DP_TEST_END ("test_gold_core");

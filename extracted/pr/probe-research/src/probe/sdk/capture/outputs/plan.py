@@ -8,11 +8,15 @@ import json
 import os
 from dataclasses import dataclass, field, replace
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from ...keep_secrets import get_keep_reason
 from ..logs import last_files
 from ..logs.handover import FOLDER_FD_ENV
 from ..logs.last_files import OPAQUE_POLICY_ENV
+
+if TYPE_CHECKING:
+    from .unfinished import KnownFiles
 
 
 def get_plan_path(baseline: Path) -> Path:
@@ -132,6 +136,20 @@ class RecoveryPlanMixin:
         files = rules.filter_files(plan.files)
         return replace(plan, files={rel: files[rel] for rel in sorted(files, key=_shallow_first_key)})
 
+    def _take_over_queue(self, plan: SweepPlan, known: KnownFiles, deadline: float) -> SweepPlan:
+        """The job's outbox is not the one here (`is_outbox_elsewhere`): of what the run's ledger and the plan call sent,
+        only that stays which is ``known``, to Probe's server or in this outbox. The window is this outbox's from now on."""
+        with _ledger_lock(self.run_id, deadline):
+            ledger = _Ledger(self.run_id)
+            lost = [rel for rel in plan.files if rel in ledger.files
+                    and not known.has_queued(rel, ledger.files[rel], ledger.stats.get(rel) or [0, 0])]
+            if lost:
+                ledger.forget(lost)
+        self._rewrite_record(journal_dir=str(self.journal.dir), outbox_id=ensure_id_of_outbox(self.journal), is_swept=False)
+        logged = {full: facts for full, facts in plan.logged.items()
+                  if facts.get("sha256") in known.stored | known.queued.get(full, set())}
+        return replace(plan, logged=logged)
+
     def _follow_folder(self) -> None:
         """A recovery's: the folder, or one above it, may have a new name since the job died. The helper that started
         this held it open."""
@@ -160,5 +178,6 @@ def _find_path(fd: int) -> str | None:
         return None
 
 
+from probe.sdk.capture.outputs.host_registry import _ledger_lock, ensure_id_of_outbox  # noqa: E402 -- pieces need each other; the front door loads this one first
 from probe.sdk.capture.outputs.queue import _Ledger  # noqa: E402 -- pieces need each other; the front door loads this one first
 from probe.sdk.capture.outputs.sweep import _shallow_first_key  # noqa: E402 -- pieces need each other; the front door loads this one first

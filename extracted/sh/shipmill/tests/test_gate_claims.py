@@ -16,13 +16,17 @@ from shipmill.agents import AgentsConfig, Mode
 from shipmill.autonomy import Hold
 from shipmill.domain.gate.claim import Claim, ClaimNumber, Holder, Until
 from shipmill.domain.gate.claim_hub import RefTip
+from shipmill.domain.gate.gate_records import End, Hand, Handed
+from shipmill.domain.gate.gate_session import GateSession
+from shipmill.domain.gate.walk_records import Cursor, Swept
+from shipmill.domain.gate.watch_row import WatchRow as Finding
 from shipmill.domain.reference import ItemRef
 from shipmill.errors import ReleaseError
-from shipmill.findings import Finding
-from shipmill.gate import RECORD, Action, Claimed, Decision, Launch, Process, gate, load_launch, save_launch, state_dir
-from shipmill.gitrepo import Git
+from shipmill.gate import RECORD, Action, Claimed, Decision, Launch, Process, load_launch, save_launch, state_dir
+from shipmill.host.git import Git
 from shipmill.ops.claim import HOLDER_ENV, Outcome, claim
-from shipmill.walk import CURSOR, HANDED, SWEEP, Cursor, End, Hand, Handed, Swept
+from shipmill.store.gate_records import HANDED, save_handed
+from shipmill.store.walk_records import CURSOR, SWEEP, load_cursor, load_swept, save_cursor, save_swept
 
 from .claims_hub import Commit, FakeHub, take
 from .test_gate import NO_PRUNE, FakeClaude, bg, checkout, host
@@ -30,6 +34,7 @@ from .test_gate_ended_hands import ENDS, logged
 from .test_gate_headless import PID, STARTED
 from .test_gate_walk import INCIDENT, LAND_DUE, NOW, ONE, REPO, Source, cfg
 from .test_state_from_labels import Listed4, item, listing
+from .tick_cases import gate
 
 __all__ = ["checkout"]  # the fixture, imported for the tests below
 
@@ -237,7 +242,7 @@ def test_s102_4_the_land_windows_head_another_holder_claims_is_taken_until_the_c
     assert decision.reason.startswith(
         f"every item was taken; the first, LAND_DUE #5, is claimed by {OTHER} until {until(30)}; read tiers"
     )
-    cursor = Cursor.load(state_dir(checkout) / CURSOR)
+    cursor = load_cursor(state_dir(checkout) / CURSOR)
     assert cursor is not None and cursor.claims_until == until(30).value  # S-102-7: its lapse is a change
 
 
@@ -269,7 +274,7 @@ def test_s102_7_the_cursor_records_claims_until_and_a_tick_at_it_walks_again(che
     source = Source({6: [issue(842), issue(900, state="NEEDS_PR")]})
 
     assert run(checkout, source, hub).action is Action.UNCHANGED
-    cursor = Cursor.load(state_dir(checkout) / CURSOR)
+    cursor = load_cursor(state_dir(checkout) / CURSOR)
     assert cursor is not None and cursor.claims_until == until(30).value  # the earliest of the two
     assert json.loads((state_dir(checkout) / CURSOR).read_text())["claims_until"] == until(30).value.isoformat()
 
@@ -286,9 +291,9 @@ def test_s102_7_the_cursor_records_claims_until_and_a_tick_at_it_walks_again(che
 
 def test_s102_7_a_cursor_without_claims_until_loads_and_saves_as_before(checkout: Git) -> None:
     path = state_dir(checkout) / CURSOR
-    Cursor(NOW, "sig").save(path)
+    save_cursor(path, Cursor(NOW, "sig"))
     assert json.loads(path.read_text()) == {"at": NOW.isoformat(), "signature": "sig"}
-    assert Cursor.load(path) == Cursor(NOW, "sig")
+    assert load_cursor(path) == Cursor(NOW, "sig")
 
 
 # -- S-102-8: a launch claims its subjects first, and its session's env names the holder
@@ -418,8 +423,14 @@ def test_s102_4_a_subject_a_claim_takes_loses_its_past_retry_hand(checkout: Git)
     hub = FakeHub()
     claimed(hub, 842)
     key = "ISSUES NEW #842"
-    old = Hand(str(EARLIER), NOW - dt.timedelta(days=3), ended=End.ERROR, errors=1, until=NOW - dt.timedelta(days=1))
-    Handed({key: old}).save(state_dir(checkout) / HANDED)
+    old = Hand(
+        GateSession(str(EARLIER)),
+        NOW - dt.timedelta(days=3),
+        ended=End.ERROR,
+        errors=1,
+        until=NOW - dt.timedelta(days=1),
+    )
+    save_handed(state_dir(checkout) / HANDED, Handed({key: old}))
 
     decision = run(checkout, Source({6: [issue(842)]}), hub)
 
@@ -541,7 +552,7 @@ def open_items() -> Listed4:
 
 
 def swept(git: Git) -> Swept:
-    found = Swept.load(state_dir(git) / SWEEP)
+    found = load_swept(state_dir(git) / SWEEP)
     assert found is not None
     return found
 
@@ -563,7 +574,7 @@ def test_s102_18_a_sweep_deletes_the_lapsed_claims_of_closed_items_and_keeps_the
 def test_s102_18_a_tick_that_doesnt_sweep_deletes_no_claim(checkout: Git) -> None:
     hub = FakeHub()
     five_claims(hub)
-    Swept(NOW, (), None).save(state_dir(checkout) / SWEEP)  # swept this minute: none is due
+    save_swept(state_dir(checkout) / SWEEP, Swept(NOW, (), None))  # swept this minute: none is due
     source = open_items()
 
     decision = run(checkout, source, hub)

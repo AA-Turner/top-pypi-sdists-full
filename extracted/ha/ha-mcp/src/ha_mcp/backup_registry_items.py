@@ -10,7 +10,7 @@ unique in these registries, so returning that row is right, and the alternative
 is Core's "already in use" refusal. A restore Core refuses for that reason names
 the item that holds the name, or says Core refused it. The diff finds the live
 item that holds a deleted item's name, and reports an id that differs. It
-compares the row of an entity and of a device through ``compared_row`` as well.
+compares the row of an entity and of a device through ``compare_row`` as well.
 
 Which keys a restore sends, which lists match in any order and which points in
 time a diff leaves out are asked of the component's
@@ -22,26 +22,28 @@ from __future__ import annotations
 import json
 import logging
 from collections import Counter
+from functools import partial
 from typing import Any
 
-from .backup_entity_ids import _manager
+from .backup_ha_io import require_list, ws_send
+from .backup_manager import BackupRestoreError, DomainHandler
 from .client.rest_client import (
     HomeAssistantCommandError,
-    HomeAssistantConnectionError,
 )
+from .tools.component_advice import install_hint_if_absent
+from .tools.component_api import ask_component, component_failed
+from .tools.component_registries import fetch_registries_via_component
 from .tools.no_component import no_component_only
+from .utils.registry_update_lock import registry_update_lock
 
 logger = logging.getLogger(__name__)
 
 
 async def _rows(client: Any, kind: str) -> list[Any]:
-    # Route the read through the component's ``registries`` capability when
-    # available (one in-process read of the registry) instead of dumping the
-    # whole registry via WS. Lazy import to avoid the backup_manager → tools →
-    # backup_manager cycle (same pattern as ``_fetch_device``). ``None`` from
-    # the helper means "component unavailable"; fall back to the full list.
-    from .tools.component_registries import fetch_registries_via_component
-
+    # Route the read through the component's ``registries`` command when
+    # it answers (one in-process read of the registry) instead of dumping the
+    # whole registry via WS. ``None`` from the helper means that no component
+    # answers; read the full list then.
     component_result = await fetch_registries_via_component(client, [kind])
     if component_result is not None:
         return list(component_result.get(f"{kind}s") or [])
@@ -50,17 +52,13 @@ async def _rows(client: Any, kind: str) -> list[Any]:
 
 @no_component_only
 async def _core_rows(client: Any, message: dict[str, Any]) -> list[Any]:
-    rows: list[Any] = _manager()._require_list(
-        await _manager()._ws_send(client, message), message["type"]
-    )
+    rows: list[Any] = require_list(await ws_send(client, message), message["type"])
     return rows
 
 
 async def _category_rows(client: Any, scope: str) -> list[Any]:
     # Same component-first routing as ``_rows``; categories are scoped, so the
     # requested scope rides ``category_scopes``.
-    from .tools.component_registries import fetch_registries_via_component
-
     component_result = await fetch_registries_via_component(
         client, ["category"], category_scopes=[scope]
     )
@@ -112,33 +110,16 @@ async def _registry_fields(
     client: Any, registry: str, item_id: Any = None, scope: Any = None
 ) -> dict[str, Any] | None:
     """The component's ``registry_fields`` answer for a registry and, with
-    ``item_id``, for one of its entries; None when the component cannot be asked
-    (no usable component, one without the command, command not sent or left
-    without an answer), refuses or answers in another shape.
-
-    None for a failing component only with ``legacy_component_fallback`` on; by default
-    that is the tool's error (``component_failed``).
+    ``item_id``, for one of its entries; None without the component. A failing
+    component is the tool's error (``component_failed``), and None only with
+    ``legacy_component_fallback`` on.
     """
-    from .tools.component_api import (  # import cycle, as _rows
-        ask_component,
-        component_failed,
-    )
-
     params = {"registry": registry}
     if item_id is not None:
         params["item_id"] = item_id
     if scope:
         params["scope"] = scope
-    try:
-        answer = await ask_component(client, "registry_fields", **params)
-    except HomeAssistantConnectionError as exc:
-        logger.warning(
-            "registry_fields got no answer for %s; going on without it: %r",
-            params,
-            exc,
-        )
-        component_failed("ha_mcp_tools/registry_fields", repr(exc), exc)
-        return None
+    answer = await ask_component(client, "registry_fields", **params)
     if answer is not None and not _well_formed(answer):
         logger.warning(
             "registry_fields answered %s in another shape (keys %s); going on "
@@ -151,6 +132,12 @@ async def _registry_fields(
     return answer
 
 
+@no_component_only
+def _legacy_stamps() -> frozenset[str]:
+    """Registry timestamps omitted when registry_fields is unavailable."""
+    return frozenset({"created_at", "modified_at"})
+
+
 def _only(row: dict[str, Any], keys: Any) -> dict[str, Any]:
     return {k: v for k, v in row.items() if k in (keys or ())}
 
@@ -159,33 +146,23 @@ def _without(row: dict[str, Any], *keys: str) -> dict[str, Any]:
     return {k: v for k, v in row.items() if k not in keys}
 
 
-def _get_the_component() -> str:
-    # Import cycle, as _rows.
-    from .tools.component_api import COMPONENT_VIA_MARKETPLACE
-
-    return (
-        "If the component is missing or older than this server, install or "
-        f"update it {COMPONENT_VIA_MARKETPLACE}"
-    )
-
-
-def _order_untold(what: str, lists: list[str]) -> str:
+def _order_untold(client: Any, what: str, lists: list[str]) -> str:
     """The warning for lists whose order the component did not rule on."""
     return (
         f"{what} the items in {', '.join(sorted(lists))} in another order than in "
         "the backup. Home Assistant keeps some lists of a registry entry in a "
         "set, whose order means nothing. Whether that holds for these lists only "
-        f"the ha_mcp_tools component can tell, and it did not. {_get_the_component()}"
+        f"the ha_mcp_tools component can tell, and it did not.{install_hint_if_absent(client)}"
     )
 
 
-def _stamps_untold(keys: list[str]) -> str:
+def _stamps_untold(client: Any, keys: list[str]) -> str:
     """The warning for points in time the component did not rule on."""
     return (
         f"The diff reports {', '.join(keys)} as a difference. Home Assistant "
         "sets some points in time of a registry entry itself, and no restore "
         "puts those back. Whether that holds for these only the ha_mcp_tools "
-        f"component can tell, and it did not. {_get_the_component()}"
+        f"component can tell, and it did not.{install_hint_if_absent(client)}"
     )
 
 
@@ -214,8 +191,10 @@ def _not_restored(
     if not keys:
         return []
     return [
-        f"Not restored: {', '.join(keys)}. The backup holds a value for each, and "
-        f"Home Assistant's command to {command} a {noun} does not take it."
+        (
+            f"Not restored: {', '.join(keys)}. The backup holds a value for each, and "
+            f"Home Assistant's command to {command} a {noun} does not take it."
+        )
     ]
 
 
@@ -285,13 +264,12 @@ async def _restore_item(
     an earlier restore of this backup created, and removing it takes it off
     everything that carries it.
     """
-    bm = _manager()
     extra_ids = extra_ids or {}
     noun = id_key.removesuffix("_id")
     registry = f"{noun}_registry"
     taken = await _registry_fields(client, noun)
     if taken is None:
-        update = payload = bm._strip_readonly(stored)
+        update = payload = _without(stored, *_legacy_stamps())
     else:
         update = _only(stored, taken["update_fields"])
         payload = _only(stored, taken["create_fields"])
@@ -302,7 +280,7 @@ async def _restore_item(
     else:
         rows = await _rows(client, noun)
     if any(r.get(id_key) == item_id for r in rows):
-        row = await bm._ws_send(
+        row = await ws_send(
             client,
             {
                 "type": f"config/{registry}/update",
@@ -320,6 +298,7 @@ async def _restore_item(
         )
         if entry is None:
             order_warning = _order_untold(
+                client,
                 f"The {noun} {row.get(id_key)} was taken as the one an earlier "
                 "restore created, with",
                 lists,
@@ -329,24 +308,21 @@ async def _restore_item(
     if row is None:
         fields = {k: v for k, v in payload.items() if v is not None}
         try:
-            row = await bm._ws_send(
+            row = await ws_send(
                 client, {"type": f"config/{registry}/create", **extra_ids, **fields}
             )
         except HomeAssistantCommandError as err:
-            # Import cycle, as _rows.
-            from .tools.helpers import core_error_message
-
-            core = core_error_message(err)
+            core = str(err)
             holder = (
                 _holding_name(rows, payload) if err.code == "invalid_info" else None
             )
             if holder is None:
-                raise bm.BackupRestoreError(
+                raise BackupRestoreError(
                     f"{core}: the removed {noun} {item_id} was not created again. "
                     "Nothing was changed."
                 ) from err
             held_id = holder.get(id_key)
-            raise bm.BackupRestoreError(
+            raise BackupRestoreError(
                 f"{core}: the {noun} {held_id} holds the name {payload.get('name')!r}, "
                 f"so the removed {noun} {item_id} was not created again. It can be "
                 "the one an earlier restore of this backup created. Nothing was "
@@ -417,7 +393,7 @@ async def restore_area_or_floor(client: Any, entity_id: str, config: Any) -> Any
         raise ValueError(f"Unknown area/floor kind: {kind!r}")
     # ``floor_id`` is the id of a floor but a field of an area.
     stored = _without(config, "kind", f"{kind}_id")
-    async with _manager().registry_update_lock(kind, real_id):
+    async with registry_update_lock(kind, real_id):
         row = await _restore_item(
             client,
             f"{kind}_id",
@@ -455,9 +431,6 @@ async def _area_warnings(client: Any, stored: dict[str, Any], row: Any) -> list[
     return warnings
 
 
-REGISTRY_ITEM_DOMAINS = frozenset({"label", "category", "area_or_floor"})
-
-
 async def _restored_item(client: Any, domain: str, entity_id: str, config: Any) -> Any:
     """The live item that holds a deleted snapshot item's name, None when there
     is none.
@@ -482,11 +455,30 @@ async def _restored_item(client: Any, domain: str, entity_id: str, config: Any) 
     return row and {"kind": kind, **row}
 
 
-COMPARED_ROW_DOMAINS = REGISTRY_ITEM_DOMAINS | {"device", "entity"}
+async def compare_row(
+    domain: str,
+    client: Any,
+    data: dict[str, Any],
+    current: Any,
+    *,
+    recreated: bool = False,
+) -> Any:
+    """``current`` as a diff compares it; its warnings go into ``data``.
+    ``recreated`` domains are the ones a restore creates again when deleted."""
+    if isinstance(data["config"], dict):
+        current, data["warnings"] = await _compared_row(
+            client, domain, data["entity_id"], data["config"], current, recreated
+        )
+    return current
 
 
-async def compared_row(
-    client: Any, domain: str, entity_id: str, config: dict[str, Any], current: Any
+async def _compared_row(
+    client: Any,
+    domain: str,
+    entity_id: str,
+    config: dict[str, Any],
+    current: Any,
+    recreated: bool,
 ) -> tuple[Any, list[str]]:
     """The live registry row of a snapshot's item, as a diff compares it, and
     the warnings for the comparison.
@@ -494,7 +486,8 @@ async def compared_row(
     A list Core keeps in a set gets the snapshot's order, and a point in time
     Core sets itself the snapshot's value (or is left out when the snapshot
     has none), as ``registry_fields`` names them. ``registry_fields`` is asked
-    once, and only when the rows differ.
+    once, and only when the rows differ; None when it finds that Core no longer
+    holds the entry.
     """
     if current is None:
         # A restored label, category, area or floor can carry another id.
@@ -511,13 +504,15 @@ async def compared_row(
     stamped: Any = None if entry is None else entry["stamped_fields"]
     if lists := reordered_lists(current, config):
         if sets is None:
-            warnings.append(_order_untold("The diff reports as a difference", lists))
+            warnings.append(
+                _order_untold(client, "The diff reports as a difference", lists)
+            )
         else:
             in_order = {key: config[key] for key in lists if key in sets}
             current = {**current, **in_order}
-    if stamped is None:
-        readonly = _manager()._REGISTRY_READONLY_KEYS
-        if domain in REGISTRY_ITEM_DOMAINS:
+    if entry is None:
+        readonly = _legacy_stamps()
+        if recreated:
             stamped = readonly
         else:
             stamped = ()
@@ -525,5 +520,33 @@ async def compared_row(
                 k for k in readonly if k in config and current.get(k) != config[k]
             )
             if untold:
-                warnings.append(_stamps_untold(untold))
+                warnings.append(_stamps_untold(client, untold))
+    elif stamped is None:  # Core no longer holds the entry
+        return None, []
     return {**_without(current, *stamped), **_only(config, stamped)}, warnings
+
+
+# These ids never change on a rename, so a missing id means the item was
+# deleted; the restore creates it again, or finds the one an earlier restore
+# created.
+LABEL = DomainHandler(
+    "label",
+    fetch_label,
+    restore_label,
+    stable_ids=True,
+    compare=partial(compare_row, "label", recreated=True),
+)
+CATEGORY = DomainHandler(
+    "category",
+    fetch_category,
+    restore_category,
+    stable_ids=True,
+    compare=partial(compare_row, "category", recreated=True),
+)
+AREA_OR_FLOOR = DomainHandler(
+    "area_or_floor",
+    fetch_area_or_floor,
+    restore_area_or_floor,
+    stable_ids=True,
+    compare=partial(compare_row, "area_or_floor", recreated=True),
+)

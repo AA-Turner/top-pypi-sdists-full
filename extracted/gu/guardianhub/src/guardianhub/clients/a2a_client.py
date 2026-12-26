@@ -182,11 +182,15 @@ class A2AClient:
     # ---------------------------------------------------------------- execution
     def _outbound_headers(self, session_id: Optional[str] = None) -> Dict[str, str]:
         from guardianhub.mcp.a2a_context import (CALLER_HEADER, HOP_HEADER, INBOUND_HOP, INBOUND_SESSION,
-                                                  SESSION_HEADER)
+                                                  SESSION_HEADER, TENANT_HEADER)
+        from guardianhub.tenancy import current_tenant
         headers = {HOP_HEADER: str(INBOUND_HOP.get() + 1), CALLER_HEADER: str(self.sender_name)}
         session = session_id or INBOUND_SESSION.get()
         if session:
             headers[SESSION_HEADER] = str(session)
+        tenant = current_tenant()
+        if tenant:
+            headers[TENANT_HEADER] = tenant
         tp = _traceparent()
         if tp:
             headers["traceparent"] = tp

@@ -34,8 +34,8 @@ class AdsQualityFinding:
     deadline backs only while the page read still holds it), `mixedScript` (r24: a word mixes alphabets or hides an
     invisible character, such as "Last Chance" typed with a Cyrillic Es for the C, R25a: a lookalike of any script,
     Unicode UTS #39, and only when it folds to a different Latin word, so "10kΩ" or "Ωmega" is no disguise),
-    `wrongLanguage`, or on keywords `competitorBareName` / `competitorLandsOnHome`. A `sameMeaning` named by the
-    semantic judge carries `by: judge` and the later line in `drop`.
+    `wrongLanguage`, `unsupportedSupport`, or on keywords `competitorBareName` / `competitorLandsOnHome`. A
+    `sameMeaning` named by the semantic judge carries `by: judge` and the later line in `drop`.
 
         Attributes:
             code (str):

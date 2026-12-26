@@ -422,6 +422,7 @@ class ScenarioQueue:
                 0.1 s steps (:func:`check_cooldown_seconds`),
                 or *world_reset* is neither ``"reload"`` nor ``"soft"``, or
                 *timeout_seconds* is not positive and finite, or
+                *map_name* is blank, or
                 *overwrite_xodr* is set without both *xodr_path* and
                 *map_name*, or *server_backend* is unknown, or is given with a
                 *server* whose backend is another one, or
@@ -461,6 +462,15 @@ class ScenarioQueue:
             # An output directory the traffic backend cannot write under (one
             # with a comma, for SUMO): refused before CARLA starts (#3366).
             traffic_backend.check_output_dir(output_dir)
+        # A blank map name is no map to load: refused before the server is
+        # made, not by load_map_by_name('') once CARLA is up (#4163).  None
+        # is the one that loads none.
+        if map_name is not None and not map_name.strip():
+            raise ValueError(
+                f"ScenarioQueue: map_name must name a CARLA map, got "
+                f"{map_name!r}. Pass None to keep the world the server has "
+                "loaded."
+            )
         # Refused before the server is made too, not once start() has
         # launched CARLA and connected a runner to it (#2584): a CARLA town,
         # whose OpenDRIVE is derived, has no xodr_path to install.
@@ -785,6 +795,9 @@ class ScenarioQueue:
                 for attempt in range(max_attempts):
                     # Whether this attempt reset the world a run left.
                     reset = False
+                    # Whether it restarted the server, on a freshly loaded
+                    # world that needs no cooldown (#4161).
+                    restarted = False
                     # Whether it got as far as the runner's run, whose
                     # last_rerun_recording is then this attempt's.
                     ran = False
@@ -805,6 +818,7 @@ class ScenarioQueue:
                         if self._server_down():
                             self._restart_server(i + 1, total)
                             self._world_dirty = False
+                            restarted = True
                         if not run_stem and max_attempts > 1:
                             run_stem = _run_file_stem(
                                 self._output_dir, type(scenario).__name__
@@ -862,6 +876,7 @@ class ScenarioQueue:
                         # or restarted server's).
                         if (
                             attempt == 0
+                            and not restarted
                             and (i > 0 or reset)
                             and self._cooldown_seconds > 0
                         ):

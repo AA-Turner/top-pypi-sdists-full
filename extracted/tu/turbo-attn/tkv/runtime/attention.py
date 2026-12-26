@@ -626,16 +626,21 @@ class TKVCore(_FreshDiagonalMixin, _RotationMixin, _StoreDecompressMixin, _SlotL
         is_mtp_verify = self._is_uniform_verify(attn_metadata, num_actual_tokens, num_seqs)
         is_decode_or_mtp = is_single_token_decode or is_mtp_verify
 
-        # A chain verify kept on the tensor-core verify takes no Hadamard
-        # prologue (tq_verify_mma_on), so the core rotates its Q; the OSCAR
-        # rotation stays in the verify launch, as in the decode's.
+        # A chain verify kept on the tensor-core verify (or union-page packed
+        # stream-K with _tq_page_token_mask) takes no Hadamard prologue, so
+        # the core rotates its Q; OSCAR rotation stays in the verify launch.
+        has_page_mask = getattr(attn_metadata, "_tq_page_token_mask", None) is not None
         keep = getattr(self._decode_attend, "keeps_verify_on_mma", None)
-        fuse_hadamard = self._fuse_q_rot and not (
-            is_mtp_verify
-            and keep is not None
-            and keep(
-                self._mtp_block_m,
-                **_verify_launch(num_seqs, int(self._mtp_block_m)),
+        fuse_hadamard = (
+            self._fuse_q_rot
+            and not (is_mtp_verify and has_page_mask)
+            and not (
+                is_mtp_verify
+                and keep is not None
+                and keep(
+                    self._mtp_block_m,
+                    **_verify_launch(num_seqs, int(self._mtp_block_m)),
+                )
             )
         )
         fuse_this_step = (
@@ -675,6 +680,11 @@ class TKVCore(_FreshDiagonalMixin, _RotationMixin, _StoreDecompressMixin, _SlotL
             # kernel does the WHT internally), so rotate on demand here —
             # mirroring the fallback's fb_q handling below.
             if not used_native and is_mtp_verify and self._prefill_attend is not None:
+                if has_page_mask:
+                    raise RuntimeError(
+                        "Union-page verify with _tq_page_token_mask was declined by DecodeAttend "
+                        "and cannot fall back to the prefill kernel (which ignores page_token_mask)."
+                    )
                 # Host guard against the low-block_m the Turbo prefill kernel verify footgun.
                 #
                 # the Turbo prefill kernel verify serves only the high-K band — block_m at or above

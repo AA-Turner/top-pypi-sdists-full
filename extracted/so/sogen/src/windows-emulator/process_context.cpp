@@ -6,6 +6,7 @@
 #include "registry/registry_utils.hpp"
 #include "sxs/activation_context.hpp"
 #include "syscall_utils.hpp"
+#include "token.hpp"
 #include "user_profile.hpp"
 #include "windows_emulator.hpp"
 #include "version/windows_version_manager.hpp"
@@ -460,7 +461,7 @@ namespace sogen
             p.CriticalSectionTimeout.QuadPart = critical_section_timeout;
             p.ImageSubsystemMajorVersion = 6;
 
-            // TODO: p.SessionId = 1;
+            p.SessionId = token_session_id;
             p.OSPlatformId = 2;
             p.OSMajorVersion = version.get_major_version();
             p.OSMinorVersion = version.get_minor_version();
@@ -557,7 +558,7 @@ namespace sogen
                 p32.CriticalSectionTimeout.QuadPart = critical_section_timeout;
                 p32.ImageSubsystemMajorVersion = 6;
 
-                // TODO: p32.SessionId = 1;
+                p32.SessionId = token_session_id;
                 p32.OSPlatformId = 2;
                 p32.OSMajorVersion = version.get_major_version();
                 p32.OSMinorVersion = version.get_minor_version();
@@ -840,6 +841,10 @@ namespace sogen
 
     void process_context::set_mouse_capture(const hwnd window)
     {
+        if (window != this->mouse_capture_window)
+        {
+            this->moving_window.reset();
+        }
         this->mouse_capture_window = window;
         this->user_handles.get_server_info().access([&](USER_SERVERINFO& server_info) { server_info.captureCount = window != 0 ? 1 : 0; });
     }
@@ -1271,6 +1276,7 @@ namespace sogen
         buffer.write(this->dxgk);
         buffer.write_optional(this->etw_notification_event);
         buffer.write(this->mouse_capture_window);
+        buffer.write_optional(this->moving_window);
         buffer.write(this->update_locked_window);
         buffer.write(this->update_lock_thread_id);
         buffer.write(this->foreground_window);
@@ -1301,6 +1307,7 @@ namespace sogen
         buffer.write(this->default_desktop_window_handle);
         buffer.write(this->display_width);
         buffer.write(this->display_height);
+        buffer.write(this->display_refresh_rate);
         buffer.write(this->registry_display_width);
         buffer.write(this->registry_display_height);
         buffer.write(this->events);
@@ -1419,6 +1426,7 @@ namespace sogen
         buffer.read(this->dxgk);
         buffer.read_optional(this->etw_notification_event);
         buffer.read(this->mouse_capture_window);
+        buffer.read_optional(this->moving_window);
         buffer.read(this->update_locked_window);
         buffer.read(this->update_lock_thread_id);
         buffer.read(this->foreground_window);
@@ -1449,6 +1457,7 @@ namespace sogen
         buffer.read(this->default_desktop_window_handle);
         buffer.read(this->display_width);
         buffer.read(this->display_height);
+        buffer.read(this->display_refresh_rate);
         buffer.read(this->registry_display_width);
         buffer.read(this->registry_display_height);
         buffer.read(this->events);
@@ -1668,6 +1677,7 @@ namespace sogen
                 .visible = (win.style & WS_VISIBLE) != 0,
                 .enabled = (win.style & WS_DISABLED) == 0,
                 .top_level = !child,
+                .nonclient_rendering = win.nonclient_rendering_enabled(),
             });
             created.insert(win.handle);
         };

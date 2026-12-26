@@ -130,6 +130,51 @@ class DetOnmid(tuple[int, float, int, int]):
         """consecutive blocks under threshold to drop"""
 
 @final
+class DetRate(tuple[float, float, float, float, float, float]):
+    """A rate from a fixed number of trials, with its two-sided interval. With
+    no trials `p_hat` is NaN and the limits are 0 and 1.
+
+    Attributes
+    ----------
+    p_hat : float
+        successes / trials; NAN with no trials
+    lo : float
+        lower limit, never below 0
+    hi : float
+        upper limit, never above 1
+    conf : float
+        two-sided confidence used
+    successes : float
+        as given
+    trials : float
+        as given
+    """
+
+    @property
+    def p_hat(self) -> float:
+        """successes / trials; NAN with no trials"""
+
+    @property
+    def lo(self) -> float:
+        """lower limit, never below 0"""
+
+    @property
+    def hi(self) -> float:
+        """upper limit, never above 1"""
+
+    @property
+    def conf(self) -> float:
+        """two-sided confidence used"""
+
+    @property
+    def successes(self) -> float:
+        """as given"""
+
+    @property
+    def trials(self) -> float:
+        """as given"""
+
+@final
 class LockDet:
     """LockDet component.
 
@@ -530,6 +575,10 @@ class LockDet:
 class SyncFinder:
     """Create a searcher for marker.
 
+    The marker is COPIED. A searcher outlives the array it was built from,
+    which is what lets a caller construct one from a temporary — the CCSDS
+    marker arrives from `dp_asm_bits()` as exactly that.
+
     Parameters
     ----------
     marker : NDArray[np.uint8]
@@ -565,6 +614,7 @@ class SyncFinder:
         self,
         bits: npt.NDArray[np.uint8] | bytes | bytearray | memoryview,
         max_errors: int = 0,
+        span: int = 0,
     ) -> SyncHit:
         """Find the first marker in bits, either polarity.
 
@@ -576,12 +626,22 @@ class SyncFinder:
         Choose max_errors with `max_errors_for`, against the window this caller
         actually searches — the marker length is the wrong thing to halve.
 
+        A marker that repeats, such as an alternating run ahead of a start
+        word, is within tolerance before its true offset too. Give span the
+        length of the part that repeats: the search then compares that many
+        offsets after the first acceptable one and reports the one with the
+        fewest errors, the earliest on a tie. It never changes whether a marker
+        is found, so max_errors is chosen the same way.
+
         Parameters
         ----------
         bits : npt.NDArray[np.uint8] | bytes | bytearray | memoryview
             Unpacked bits, one per byte.
         max_errors : int, default 0
             Largest tolerated Hamming distance, in bits.
+        span : int, default 0
+            Offsets compared after the first acceptable one, for a marker that
+            repeats; 0 takes the first.
 
         Returns
         -------
@@ -598,6 +658,12 @@ class SyncFinder:
         >>> hit = SyncFinder(m).find(rx, max_errors=1)
         >>> hit.found, hit.offset, hit.inverted
         (1, 20, 1)
+        >>> # an alternating run ahead of a start word comes within 4 errors early
+        >>> m = np.array([1, 0] * 8 + [1, 1, 1, 0], dtype=np.uint8)
+        >>> rx = np.concatenate([np.zeros(20, np.uint8), m])
+        >>> f = SyncFinder(m)
+        >>> f.find(rx, max_errors=4).offset, f.find(rx, 4, span=16).offset
+        (13, 20)
 
         """
 
@@ -731,6 +797,10 @@ class SyncFinder:
 class LockCombine:
     """One lock answer from several lock flags.
 
+    Watch the objects whose locks matter, then read `locked`. That needs no
+    numbers. size() is for a promise about the answer: how often it may drop on
+    a good signal, and how often a flag may declare on noise.
+
     Examples
     --------
     >>> from doppler.detection import LockCombine, LockDet
@@ -748,13 +818,13 @@ class LockCombine:
     def watch(
         self,
         a: object,
-        b: object | None,
-        c: object | None,
-        d: object | None,
-        e: object | None,
-        f: object | None,
-        g: object | None,
-        h: object | None,
+        b: object | None = None,
+        c: object | None = None,
+        d: object | None = None,
+        e: object | None = None,
+        f: object | None = None,
+        g: object | None = None,
+        h: object | None = None,
     ) -> None:
         """Choose the flags the answer is made of, replacing any before.
 
@@ -769,19 +839,19 @@ class LockCombine:
         ----------
         a : object
             The first flag: flag 0, bit 0 of `down`.
-        b : object | None
+        b : object | None, default None
             Flag 1.
-        c : object | None
+        c : object | None, default None
             Flag 2.
-        d : object | None
+        d : object | None, default None
             Flag 3.
-        e : object | None
+        e : object | None, default None
             Flag 4.
-        f : object | None
+        f : object | None, default None
             Flag 5.
-        g : object | None
+        g : object | None, default None
             Flag 6.
-        h : object | None
+        h : object | None, default None
             Flag 7.
 
         Raises
@@ -1491,6 +1561,51 @@ def det_threshold_f(pfa: float, n: int) -> float:
 
     """
 
+def det_threshold_f_dof(pfa: float, d1: int, d2: int) -> float:
+    """Threshold for a power over a noise floor ESTIMATED from other cells:
+    the upper-pfa quantile of F(d1, d2).
+
+    The statistic is a ratio of means: a test power of d1 degrees of
+    freedom over a floor averaged from reference cells holding d2 in all. A
+    complex cell counts 2, a real one 1. For one complex cell against the
+    mean of N others, `d1 = 2` and `d2 = 2 N`; for K of them summed against
+    a floor of the same N lags, `d1 = 2 K` and `d2 = 2 K N`, with the test
+    sum divided by K. The reference cells must be independent of the test
+    cell and of each other, and hold noise alone.
+
+    det_threshold_noncoherent() prices the same power over a KNOWN floor.
+    With the floor estimated the tail is heavier, and that gate delivers
+    more false alarms than it is asked for: at 1e-6, one real cell against
+    26 needs a power ratio of 40.3, not 23.9. As d2 grows the two agree.
+    `det_threshold_f(pfa, n)` is `det_threshold_f_dof(pfa, n, n)`.
+
+    Parameters
+    ----------
+    pfa : float
+        Tail probability of ONE test, in (0, 1); for the largest of many
+        cells pass det_pfa_cell() of the whole search's.
+    d1 : int
+        Degrees of freedom of the test power (>= 1).
+    d2 : int
+        Degrees of freedom of the floor (>= 1).
+
+    Returns
+    -------
+    float
+        The threshold on the ratio of means; NaN on invalid input.
+
+    Examples
+    --------
+    >>> from doppler.detection import det_threshold_f_dof
+    >>> round(det_threshold_f_dof(1e-3, 2, 2), 6)  # exact: (1 - pfa)/pfa
+    999.0
+    >>> round(det_threshold_f_dof(1e-6, 1, 26), 1)
+    40.3
+    >>> round(det_threshold_f_dof(1e-6, 1, 1000000), 1)  # the floor known
+    23.9
+
+    """
+
 def det_ratio_threshold(pfa: float, n: int) -> float:
     """The threshold on a block's ratio of sums `R = sum(I^2 - Q^2) /
     sum(I^2 + Q^2)` at a false-alarm rate, exact on noise.
@@ -1649,6 +1764,61 @@ def det_ratio_block_len(
     34
     >>> det_ratio_block_len(1.884, math.radians(4.50) ** 2, 1e-3, 0.99, 10**7)
     43
+
+    """
+
+def det_ratio_lock_len(
+    gamma: float,
+    phase_var: float,
+    pfa: float,
+    pd: float,
+    max_threshold: float,
+    max_n: int,
+) -> int:
+    """The least block that detects with probability pd and whose threshold
+    is no higher than max_threshold.
+
+    Sizes a lock that a strong signal must be able to hold. The least block
+    that detects, det_ratio_block_len(), is a few terms on a strong signal,
+    and a short block needs a high threshold (the first example: 0.935 for
+    five terms), which a steady phase error keeps a good signal under for
+    ever. The ratio of a signal theta radians off is about `cos(2 theta)`,
+    so the threshold you allow says how far off it may sit. A longer block
+    has a lower threshold and detects no worse, so both conditions hold
+    from the returned length up.
+
+    Parameters
+    ----------
+    gamma : float
+        Signal-to-noise ratio a term, linear, > 0.
+    phase_var : float
+        Phase jitter, rad^2, >= 0.
+    pfa : float
+        The false-alarm rate a block, in (0, 1).
+    pd : float
+        The detection probability a block, in (0, 1).
+    max_threshold : float
+        The highest threshold allowed, > 0. At 1 or more it asks nothing,
+        and this is det_ratio_block_len().
+    max_n : int
+        The longest block to consider (>= 2).
+
+    Returns
+    -------
+    int
+        The block length, 2 to max_n; 0 for an argument out of range, or
+        when no block that long does both.
+
+    Examples
+    --------
+    >>> from doppler.detection import det_ratio_block_len, det_ratio_lock_len
+    >>> from doppler.detection import det_ratio_threshold
+    >>> n = det_ratio_block_len(100.0, 1e-3, 1e-3, 0.99, 10**7)
+    >>> n, round(det_ratio_threshold(1e-3, n), 3)      # a strong signal
+    (5, 0.935)
+    >>> n = det_ratio_lock_len(100.0, 1e-3, 1e-3, 0.99, 0.5, 10**7)
+    >>> n, round(det_ratio_threshold(1e-3, n), 3)
+    (34, 0.498)
 
     """
 
@@ -2168,5 +2338,49 @@ def det_transition_threshold(
     >>> k, _miss = det_transition_threshold(126, 0.019, 5e-4)
     >>> k
     17
+
+    """
+
+def det_rate_interval(
+    successes: float,
+    trials: float,
+    conf: float = 0.95,
+) -> DetRate:
+    """The interval on a rate measured over a FIXED number of trials.
+
+    For a detection rate, a false-alarm rate or the share of trials that
+    locked: the number of trials was chosen, and the successes were
+    counted. It is the Wilson score interval, which stays between 0 and 1
+    and does not shrink to a point when every trial succeeds or none does.
+
+    An error rate whose run stopped on an ERROR count is the other
+    experiment, with the trials as what was counted: dp_ber_confidence().
+
+    Parameters
+    ----------
+    successes : float
+        Trials that succeeded, 0 to trials. It may be a fraction, for the
+        interval about an expected count.
+    trials : float
+        Trials made.
+    conf : float, default 0.95
+        Two-sided confidence in (0, 1); anything else selects 0.95.
+
+    Returns
+    -------
+    DetRate
+        The rate and its interval. With no trials nothing is known: `p_hat`
+        is NAN and the limits are 0 and 1. A count below 0 or above trials
+        is refused, with NAN in all three.
+
+    Examples
+    --------
+    >>> from doppler.detection import det_rate_interval
+    >>> r = det_rate_interval(95, 100)
+    >>> round(r.p_hat, 2), round(r.lo, 3), round(r.hi, 3)
+    (0.95, 0.888, 0.978)
+    >>> r = det_rate_interval(0, 100)       # none seen is not a rate of zero
+    >>> r.lo, round(r.hi, 3)
+    (0.0, 0.037)
 
     """

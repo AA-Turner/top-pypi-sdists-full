@@ -142,6 +142,38 @@ async def ci_state(request: Request) -> dict:
     return snap
 
 
+@router.get("/ci/jobs/{job}/code")
+async def ci_job_code(request: Request, job: str, repo: str = "") -> dict:
+    """What one running job executes now: its step, that step's code, and its runner's log where it can be read.
+
+    ``job`` is GitHub's job id, or the name of the runner it is on.
+    """
+    src = getattr(request.app.state, "ci_source", None)
+    if src is None:
+        raise HTTPException(
+            status_code=503,
+            detail={"code": "service_unavailable", "message": "The GitHub Actions source runs only in the web process"},
+        )
+    hits = src.running_jobs(job, repo)
+    if not hits:
+        raise HTTPException(status_code=404, detail={"code": "job_not_running", "message": "No running job has this id or runner"})
+    if len(hits) > 1:
+        raise HTTPException(
+            status_code=409,
+            detail={"code": "job_ambiguous", "message": "More than one running job matches; use the job id",
+                    "job_ids": [h[2]["id"] for h in hits]},
+        )
+    out = await src.running_code(*hits[0])
+    # A part that could not be read explains itself (Rule 26). The other reasons are plain facts the page words.
+    from agntspace.automation.remediation import annotate_remediation
+
+    failed = [m for m in (out["code_missing"], out["log_missing"]) if m and ":" in m["reason"]]
+    annotate_remediation(
+        failed, getattr(request.app.state, "remediation_catalog", None), signal_keys=("reason",), error_keys=("message",),
+    )
+    return out
+
+
 @router.get("/ci/kpi-history")
 async def ci_kpi_history(request: Request, repo: str = "", days: int = 90) -> dict:
     """The CI KPIs kept per local day: ``{repos: [{repo, items, total, has_more, window}]}``."""

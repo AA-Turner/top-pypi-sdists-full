@@ -40,10 +40,12 @@ class CdnTarget:
                 `no_own_account`, `line_is_platform_managed` (retired, no longer returned), `dns_not_proxied` (the pool row of a
                 site whose domain's DNS is on our nameservers: no edge is in front of it yet, so it is neither current nor
                 choosable; a support ticket moves it), or `edge_certificate_unsupported` (a pool network that cannot be given
-                the certificate covering a platform preview address, so visitors would get a certificate error there). A pool
-                network whose every account is full (our ceiling or the vendor's own resource quota) is not listed at all, and
-                is listed again once it has room. Empty when `available`. ⛔ A key rather than a sentence, because the sentence
-                is rendered in your language by the client.
+                the certificate covering a platform preview address, so visitors would get a certificate error there), or
+                `preview_host` (the passthrough row of a site on its platform preview address: that address is a record in our
+                zone, so it cannot be pointed at your own CDN; add your own domain first, and `startSiteCdnSwap` refuses it with
+                `refusal.cdn.passthroughNeedsOwnDomain`). A pool network whose every account is full (our ceiling or the
+                vendor's own resource quota) is not listed at all, and is listed again once it has room. Empty when `available`.
+                ⛔ A key rather than a sentence, because the sentence is rendered in your language by the client.
             is_current (bool):
             changes_nameservers (bool): Whether moving here changes the domain's **nameservers**, so your registrar must be
                 updated (or we update it, when the domain is registered with us). ⭐ True for a zone-owning CDN even when the

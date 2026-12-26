@@ -12,6 +12,7 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+import shlex
 import sys
 import time
 from collections.abc import Callable
@@ -19,6 +20,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+import httpx
 from dreamscale_core.training_data import CHECK_SCOPE
 from dreamscale_core.training_quotes import charged_usd
 from rich.text import Text
@@ -34,6 +36,7 @@ from dreamscale.checkpoints_cmd import (
 )
 from dreamscale.control import ControlPlaneClient
 from dreamscale.trainings import (
+    _POLL_FAILURES,
     ACTIVE,
     COMMAND,
     EVAL_CAVEAT,
@@ -46,18 +49,20 @@ from dreamscale.trainings import (
     close_printer,
     dataset_body,
     dataset_line,
-    default_name,
     duration,
     estimate_body,
     fingerprint,
     folder_lines,
     follow,
     forget_start,
+    health_warning_lines,
     held_out_metric,
     live_printer,
     mapping_lines,
     outcome_lines,
     parse_datasets,
+    preflight_body,
+    preflight_lines,
     problem_error,
     quote_lines,
     resolve_source,
@@ -166,8 +171,12 @@ def follow_run(
     client_factory: Callable[..., Any],
     print_fn: Callable[[str], None],
     sleep: Callable[[float], None] = time.sleep,
+    show_url: bool = True,
+    show_deploy_hint: bool = True,
 ) -> dict:
     """Follow until the run finishes; Ctrl-C detaches with the commands to come back."""
+    if show_url and (link := run_page(run["id"])):
+        print_fn(f"Dashboard: {link}")
     print_fn(
         "Ctrl-C stops following; training continues. "
         f"Stop it: {COMMAND} stop {run['id']}"
@@ -178,9 +187,31 @@ def follow_run(
         print_fn(f"Stopped following {run['id']}; training continues. "
                  f"Follow again: {COMMAND} show {run['id']}")
         return run
-    for line in outcome_lines(run):
+    for line in outcome_lines(run, show_deploy_hint=show_deploy_hint):
         print_fn(line)
     return run
+
+
+def _deploy_plan_line(
+    *, region: str | None, into: str | None, deploy_note: str | None
+) -> str:
+    if into is not None:
+        suffix = f" ({deploy_note})" if deploy_note else ""
+        return f"  After training: promote latest checkpoint into {into}{suffix}"
+    return f"  After training: deploy latest checkpoint (region: {region or AUTO_REGION})"
+
+
+def _deploy_followup_command(
+    run_id: str, *, region: str | None, into: str | None, deploy_note: str | None
+) -> str:
+    parts = [f"{COMMAND} deploy {run_id}"]
+    if into is not None:
+        parts.append(f"--into {shlex.quote(into)}")
+        if deploy_note:
+            parts.append(f"--note {shlex.quote(deploy_note)}")
+    elif region and region != AUTO_REGION:
+        parts.append(f"--region {shlex.quote(region)}")
+    return " ".join(parts)
 
 
 def run_create(
@@ -191,6 +222,7 @@ def run_create(
     max_usd: Any = None,
     rtc: bool | None = None,
     name: str | None = None,
+    notes: str | None = None,
     hf_token: str | None = None,
     learning_rate: float | None = None,
     prompt: str | None = None,
@@ -208,10 +240,17 @@ def run_create(
     lr_schedule: str | None = None,
     checkpoint_every: int | None = None,
     training_options: dict | None = None,
+    auto_deploy: bool = False,
+    auto_pause_on_guardrail: bool = False,
     yes: bool = False,
     wait: bool = True,
+    deploy: bool = False,
+    region: str | None = None,
+    into: str | None = None,
+    deploy_note: str | None = None,
     json_output: bool = False,
     quote_only: bool = False,
+    preflight: bool = True,
     client_factory: Callable[..., Any] = ControlPlaneClient,
     print_fn: Callable[[str], None] = print,
     confirm_fn: Callable[[str], bool] = ask,
@@ -219,16 +258,78 @@ def run_create(
     sleep: Callable[[float], None] = time.sleep,
 ) -> dict:
     """Read, quote, one confirm, start, follow. ``quote_only`` stops at the quote (``--yes`` or
-    not) and returns the estimate: nothing is started."""
+    not) and returns the estimate: nothing is started. With ``deploy=True``, waits for the run
+    to reach ``ready`` and then deploys the latest checkpoint (or promotes into ``into``)."""
     out = _stderr if json_output and print_fn is print else print_fn
     interactive = sys.stdin.isatty() if interactive is None else interactive
+    if not deploy:
+        if region is not None or into is not None or deploy_note is not None:
+            raise errors.DreamscaleError(
+                errors.ErrorInfo(
+                    code="invalid_deploy_option",
+                    problem="--region, --into, and --deploy-note require --deploy",
+                    cause="deployment options were passed without --deploy",
+                    fix="add --deploy, or omit the deployment option",
+                )
+            )
+    else:
+        if not wait:
+            raise errors.DreamscaleError(
+                errors.ErrorInfo(
+                    code="invalid_deploy_option",
+                    problem="--deploy cannot be combined with --no-wait",
+                    cause="--deploy waits for the run to reach ready before deploying",
+                    fix=f"omit --no-wait, or deploy later with `{COMMAND} deploy <run_id>`",
+                )
+            )
+        if into is not None:
+            into = into.strip()
+            if not into:
+                raise errors.DreamscaleError(
+                    errors.ErrorInfo(
+                        code="invalid_deploy_option",
+                        problem="--into cannot be empty",
+                        cause="no deployment name or ID was given",
+                        fix="pass a deployment (<account>/<slug>, slug, or ckpt_…), or omit --into",
+                    )
+                )
+        if deploy_note is not None and into is None:
+            raise errors.DreamscaleError(
+                errors.ErrorInfo(
+                    code="invalid_deploy_option",
+                    problem="--deploy-note requires --into",
+                    cause="revision notes only apply when promoting into an existing deployment",
+                    fix="pass --into <deployment>, or omit --deploy-note",
+                )
+            )
+        if region is not None and into is not None:
+            raise errors.DreamscaleError(
+                errors.ErrorInfo(
+                    code="invalid_deploy_option",
+                    problem="--region cannot be combined with --into",
+                    cause="an existing deployment keeps its own region",
+                    fix="omit --region (or move it with `dreamscale deployments region`)",
+                )
+            )
+        if region is not None:
+            try:
+                region = parse_region(region)
+            except ValueError as error:
+                raise errors.DreamscaleError(
+                    errors.ErrorInfo(
+                        code="invalid_region",
+                        problem=str(error),
+                        cause="invalid --region value",
+                        fix="pass a region id such as us-west or japan, or auto",
+                    )
+                ) from None
     if not base:
         raise errors.catalog("base_required", bases=_offered_bases_text(client_factory))
     source = resolve_source(
         parse_datasets(dataset if isinstance(dataset, list) else [dataset]), client_factory
     )
     body = run_settings(
-        base=base, steps=steps, max_usd=max_usd, rtc=rtc, name=name or default_name(source),
+        base=base, steps=steps, max_usd=max_usd, rtc=rtc, name=name, notes=notes,
         learning_rate=learning_rate, prompt=prompt, hardware_check=hardware_check,
         trim_idle=trim_idle, allow_high_drop_rate=allow_high_drop_rate,
         mapping=mapping, eval_fraction=eval_fraction,
@@ -236,12 +337,87 @@ def run_create(
         warmup_steps=warmup_steps, lr_schedule=lr_schedule, checkpoint_every=checkpoint_every,
         inputs=inputs, image_cache=image_cache,
         training_options=training_options,
+        auto_deploy=auto_deploy,
+        auto_pause_on_guardrail=auto_pause_on_guardrail,
     )
     fp = fingerprint(source, body)
 
     def finish(run: dict) -> dict:
         if wait and run.get("status") in ACTIVE:
-            run = follow_run(run, client_factory=client_factory, print_fn=out, sleep=sleep)
+            run = follow_run(
+                run,
+                client_factory=client_factory,
+                print_fn=out,
+                sleep=sleep,
+                show_url=False,
+                show_deploy_hint=not deploy,
+            )
+        if deploy:
+            status = run.get("status")
+            cmd = _deploy_followup_command(
+                run["id"], region=region, into=into, deploy_note=deploy_note
+            )
+            if status == "ready":
+                try:
+                    deployment = run_deploy(
+                        run_id=run["id"],
+                        region=None if into is not None else (region or AUTO_REGION),
+                        into=into,
+                        note=deploy_note,
+                        wait=True,
+                        client_factory=client_factory,
+                        print_fn=out,
+                        sleep=sleep,
+                    )
+                except KeyboardInterrupt:
+                    out(
+                        f"Stopped following deployment for {run['id']}. "
+                        f"Check deployments (`dreamscale deployments list`) or deploy later: {cmd}"
+                    )
+                    run = {
+                        **run,
+                        "deploy_error": {
+                            "code": "interrupted",
+                            "message": "Interrupted while deploying.",
+                            "fix": cmd,
+                        },
+                    }
+                except errors.DreamscaleError as error:
+                    out(error.render())
+                    out(
+                        f"Training run {run['id']} is ready, but deploying it failed. "
+                        f"Deploy it later with: {cmd}"
+                    )
+                    run = {
+                        **run,
+                        "deploy_error": {
+                            "code": error.code,
+                            "message": error.info.problem,
+                            "fix": error.info.fix or cmd,
+                        },
+                    }
+                except httpx.TransportError as error:
+                    out(f"✗ Deploying {run['id']} failed: {error}")
+                    out(
+                        f"Training run {run['id']} is ready, but deploying it failed. "
+                        f"Deploy it later with: {cmd}"
+                    )
+                    run = {
+                        **run,
+                        "deploy_error": {
+                            "code": "transport_error",
+                            "message": str(error) or type(error).__name__,
+                            "fix": cmd,
+                        },
+                    }
+                else:
+                    run = {**run, "deployment": deployment}
+            elif status in ACTIVE:
+                out(f"Skipped deploy because you stopped following. Once ready, run: {cmd}")
+            elif status == "failed":
+                out(f"Not deploying {run['id']}: training run failed.")
+            else:
+                out(f"Not deploying {run['id']}: training run ended as {status}, not ready.")
         if json_output:
             print_fn(json.dumps(run, indent=2, sort_keys=True))
         return run
@@ -249,6 +425,10 @@ def run_create(
     existing = None if quote_only else active_run(client_factory, fp)
     if existing is not None:
         out(f"{existing['id']} is already training this dataset with these settings.")
+        if link := run_page(existing["id"]):
+            out(f"  Dashboard: {link}")
+        if deploy:
+            out(_deploy_plan_line(region=region, into=into, deploy_note=deploy_note))
         return finish(existing)
     token = hf_token or os.environ.get("HF_TOKEN") or None
     extra = {"hf_token": token} if token else {}
@@ -269,18 +449,43 @@ def run_create(
     for line in [*folder_lines(summary, several=source.kind == "several"),
                  *mapping_lines(summary, picked=bool(mapping))]:
         out(f"    {line}")
-    for note in summary.get("notes") or []:
-        out(f"! {note}")
-    if hardware_check:
+    for summary_note in summary.get("notes") or []:
+        out(f"! {summary_note}")
+    preflight_report: dict[str, Any] | None = None
+    if preflight:
+        cached_pf = estimate.get("preflight")
+        if isinstance(cached_pf, dict):
+            preflight_report = cached_pf
+        else:
+            try:
+                preflight_report = call(
+                    client_factory, "preflight_training", preflight_body(request)
+                )
+            except AttributeError:
+                preflight_report = None
+            except errors.DreamscaleError as pf_err:
+                if pf_err.code not in ("not_found", "http_404"):
+                    preflight_report = {
+                        "status": "unavailable",
+                        "unavailable_reason": pf_err.info.problem,
+                    }
+    if preflight_report is not None:
+        for line in preflight_lines(preflight_report):
+            out(line)
+    elif hardware_check:
         out("  Auto-clean: runs on our side before training starts (free)")
         out(f"    {CHECK_SCOPE}")
     else:
         out("  Auto-clean: off (heuristic cleaning skipped; structural integrity checks still run)")
     demo_hours = summary.get("demo_hours")
-    question = "Start training?"
+    question = "Start training and deploy?" if deploy else "Start training?"
     if quote_only:
+        if preflight_report is not None and "preflight" not in estimate:
+            estimate = {**estimate, "preflight": preflight_report}
         for line in quote_lines(estimate, demo_hours, rtc=request.get("rtc")):
             out(line)
+        if deploy:
+            out(_deploy_plan_line(region=region, into=into, deploy_note=deploy_note))
         if not estimate.get("can_start", True):
             for problem in estimate.get("problems") or []:
                 error = problem_error(problem, f"the estimate for {source.label}")
@@ -290,9 +495,28 @@ def run_create(
             print_fn(json.dumps(estimate, indent=2, sort_keys=True))
         return estimate
 
+    if preflight_report is not None and preflight_report.get("status") == "blocking":
+        raise errors.DreamscaleError(
+            errors.ErrorInfo(
+                code="preflight_blocking",
+                problem=str(
+                    preflight_report.get("blocking_reason")
+                    or "Pre-run dataset health check found blocking structural issues"
+                ),
+                cause=f"pre-run dataset health check for {source.label}",
+                fix=str(
+                    preflight_report.get("blocking_fix")
+                    or "Inspect the findings above, fix the dataset or column mapping, or rerun "
+                    "with --allow-high-drop-rate if only the high-removal tripwire fired."
+                ),
+            )
+        )
+
     def accept(estimate: dict) -> None:
         for line in quote_lines(estimate, demo_hours, rtc=request.get("rtc")):
             out(line)
+        if deploy:
+            out(_deploy_plan_line(region=region, into=into, deploy_note=deploy_note))
         if yes:
             return
         if not interactive:
@@ -331,7 +555,7 @@ def run_create(
     )
     link = run_page(run["id"])
     if link:
-        out(f"  {link}")
+        out(f"  Dashboard: {link}")
     if not wait:
         out(f"Follow it: {COMMAND} show {run['id']}")
     return finish(run)
@@ -362,10 +586,30 @@ def describe(run: dict) -> list[str]:
     lines = [
         f"{run['id']}  {run.get('name')}  ({base_name(run.get('base') or quote.get('base'))})",
         f"  status:   {status_text(run)}",
-        f"  dataset:  {where} · {dataset_line(summary, None if preset == 'custom' else preset)}",
     ]
+    if link := run_page(run["id"]):
+        lines.append(f"  url:      {link}")
+    lines.append(
+        f"  dataset:  {where} · {dataset_line(summary, None if preset == 'custom' else preset)}"
+    )
+    lineage = run.get("lineage") or []
     parent = settings.get("parent") or {}
-    if parent:
+    if len(lineage) > 1:
+        parts = []
+        for node in lineage:
+            kind = node.get("kind")
+            if kind == "run":
+                step = node.get("step")
+                step_txt = f" (step {int(step):,})" if isinstance(step, int) else ""
+                deleted_txt = " [deleted]" if node.get("exists") is False else ""
+                parts.append(f"{node.get('name') or node.get('id')}{step_txt}{deleted_txt}")
+            elif kind == "deployment":
+                parts.append(f"deployment {node.get('name') or node.get('id')}")
+            else:
+                parts.append(str(node.get("name") or node.get("id") or ""))
+        parts.append(str(run.get("name") or run["id"]))
+        lines.append(f"  lineage:  {' → '.join(parts)}")
+    elif parent:
         if parent.get("artifact_id"):  # an imported deployment: no run, no step
             source = f" (imported from {parent['source']})" if parent.get("source") else ""
             lines.append(f"  from:     deployment {parent.get('deployment')}{source}")
@@ -376,6 +620,8 @@ def describe(run: dict) -> list[str]:
                 + f"{parent.get('name')} · step {int(parent.get('step') or 0):,} "
                 f"({parent.get('run_id')})"
             )
+    if run.get("notes"):
+        lines.append(f"  notes:    {run['notes']}")
     if dataset.get("check"):
         lines.append(f"  check:    {check_line(dataset['check'])}")
         note = (dataset["check"].get("normalization") or {}).get("note")
@@ -398,16 +644,36 @@ def describe(run: dict) -> list[str]:
     for checkpoint in run.get("checkpoints") or []:
         loss = checkpoint.get("loss")
         held_out = checkpoint.get(field)  # shown, never used to mark a checkpoint best
+        star = " ★" if checkpoint.get("starred") else ""
+        label_txt = f' · "{checkpoint["label"]}"' if checkpoint.get("label") else ""
         lines.append(
-            f"  checkpoint: step {int(checkpoint.get('step') or 0):,}"
+            f"  checkpoint: step {int(checkpoint.get('step') or 0):,}{star}"
             + (f" · loss {loss:.3g}" if isinstance(loss, int | float) else "")
             + (f" · {shown} {held_out:.3g}" if isinstance(held_out, int | float) else "")
             + (" · RTC trained" if checkpoint.get("rtc_trained") else "")
+            + label_txt
             + (f" · deployed {checkpoint['deployment_id']}"
                if checkpoint.get("deployment_id") else "")
         )
     if held:
         lines.append(f"  {EVAL_CAVEAT}")
+    progress = run.get("progress") or {}
+    auto_deploy = progress.get("auto_deploy")
+    if isinstance(auto_deploy, dict) and (
+        auto_deploy.get("enabled") or auto_deploy.get("deployment_id")
+    ):
+        dep_ref = auto_deploy.get("deployment_slug") or auto_deploy.get("deployment_id")
+        if dep_ref and auto_deploy.get("last_deployed_step"):
+            rev = auto_deploy.get("last_revision_number")
+            rev_str = f" (v{rev})" if rev else ""
+            tail = " · promoting new checkpoints" if auto_deploy.get("enabled") else ""
+            lines.append(
+                f"  auto-deploy: {dep_ref}{rev_str} at step "
+                f"{int(auto_deploy['last_deployed_step']):,}{tail}"
+            )
+        elif auto_deploy.get("enabled"):
+            lines.append(f"  auto-deploy: armed ({auto_deploy.get('mode') or 'first'})")
+    lines.extend(health_warning_lines(run))
     return lines
 
 
@@ -426,7 +692,9 @@ def run_show(
     for line in describe(run):
         print_fn(line)
     if run.get("status") in ACTIVE:
-        return follow_run(run, client_factory=client_factory, print_fn=print_fn, sleep=sleep)
+        return follow_run(
+            run, client_factory=client_factory, print_fn=print_fn, sleep=sleep, show_url=False
+        )
     for line in outcome_lines(run):
         print_fn(line)
     return run
@@ -495,12 +763,15 @@ def _list_steps(run: dict) -> Text:
 
 
 def _list_checkpoints(run: dict) -> Text:
-    """`5`, or `5 · 1 deployed`."""
+    """`5`, or `5 · ★1 · 1 deployed`."""
     checkpoints = [c for c in run.get("checkpoints") or [] if isinstance(c, dict)]
     if not checkpoints:
         return tables.none()
+    starred = sum(1 for c in checkpoints if c.get("starred"))
     deployed = sum(1 for c in checkpoints if c.get("deployment_id"))
     cell = Text(str(len(checkpoints)))
+    if starred:
+        cell.append(f" · ★{starred}", style="yellow")
     if deployed:
         cell.append(f" · {deployed} deployed", style="green")
     return cell
@@ -545,6 +816,67 @@ def list_lines(runs: list[dict], *, now: datetime, color: bool | None = None,
     )]
     return tables.render("Training runs", f"{len(runs)}, newest first", columns, rows,
                          footer=footer, color=color, width=width)
+
+
+def run_note(
+    *,
+    run_id: str,
+    notes: str | None = None,
+    clear: bool = False,
+    name: str | None = None,
+    json_output: bool = False,
+    client_factory: Callable[..., Any] = ControlPlaneClient,
+    print_fn: Callable[[str], None] = print,
+) -> dict:
+    """Set or clear notes (and optionally rename) a training run."""
+    kwargs: dict[str, Any] = {}
+    if name is not None:
+        kwargs["name"] = name
+    if clear:
+        kwargs["notes"] = None
+    elif notes is not None:
+        kwargs["notes"] = notes
+    run = call(client_factory, "update_training", run_id, **kwargs)
+    if json_output:
+        print_fn(json.dumps(run, indent=2, sort_keys=True))
+        return run
+    parts = [f"Updated {run['id']} ({run.get('name')})"]
+    if "notes" in kwargs:
+        parts.append(f"notes: {run['notes']}" if run.get("notes") else "notes cleared")
+    print_fn(" · ".join(parts))
+    return run
+
+
+def run_star(
+    *,
+    run_id: str,
+    step: int,
+    starred: bool | None = None,
+    label: str | None = None,
+    clear_label: bool = False,
+    json_output: bool = False,
+    client_factory: Callable[..., Any] = ControlPlaneClient,
+    print_fn: Callable[[str], None] = print,
+) -> dict:
+    """Star/unstar and/or label a saved checkpoint on a training run."""
+    kwargs: dict[str, Any] = {}
+    if starred is not None:
+        kwargs["starred"] = starred
+    if clear_label:
+        kwargs["label"] = None
+    elif label is not None:
+        kwargs["label"] = label
+    run = call(client_factory, "update_training_checkpoint", run_id, step, **kwargs)
+    if json_output:
+        print_fn(json.dumps(run, indent=2, sort_keys=True))
+        return run
+    ckpt = next(
+        (c for c in run.get("checkpoints") or [] if c.get("step") == step), {}
+    )
+    star_str = "★ starred" if ckpt.get("starred") else "unstarred"
+    label_str = f' · "{ckpt["label"]}"' if ckpt.get("label") else ""
+    print_fn(f"{run['id']} step {step:,}: {star_str}{label_str}")
+    return run
 
 
 def run_cancel(
@@ -604,16 +936,210 @@ def run_cancel(
 def run_checkpoint(
     *,
     run_id: str,
+    deploy: bool = False,
+    into: str | None = None,
+    region: str | None = None,
+    region_fallback: bool | None = None,
+    note: str | None = None,
     client_factory: Callable[..., Any] = ControlPlaneClient,
     print_fn: Callable[[str], None] = print,
 ) -> dict:
-    """Save a deployable checkpoint now: the run saves one at its next update and trains on."""
-    run = call(client_factory, "save_checkpoint_now", run_id)
-    print_fn(
-        f"Saving a checkpoint of {run_id} at its next step; training continues. It's listed "
-        f"once written: {COMMAND} show {run_id}"
-    )
+    """Save a deployable checkpoint now: the run saves one at its next update and trains on.
+    With ``deploy=True``, also promotes that checkpoint into ONE deployment once saved."""
+    if not deploy and into is None and region is None and region_fallback is None and note is None:
+        run = call(client_factory, "save_checkpoint_now", run_id)
+    else:
+        resolved_region = parse_region(region) if region is not None else None
+        run = call(
+            client_factory,
+            "save_checkpoint_now",
+            run_id,
+            deploy=deploy,
+            into=into,
+            region=None if into is not None else resolved_region,
+            region_fallback=region_fallback,
+            note=note,
+        )
+    if deploy:
+        auto = (run.get("progress") or {}).get("auto_deploy") or {}
+        target = auto.get("deployment_slug") or auto.get("deployment_id") or into
+        where = f" and promoting into {target}" if target else " and deploying once saved"
+        print_fn(
+            f"Saving a checkpoint of {run_id} at its next step{where}; training continues. "
+            f"Stop anytime to pay only for completed steps: {COMMAND} show {run_id}"
+        )
+    else:
+        print_fn(
+            f"Saving a checkpoint of {run_id} at its next step; training continues. It's listed "
+            f"once written: {COMMAND} show {run_id}"
+        )
     return run
+
+
+def run_auto_deploy(
+    *,
+    run_id: str,
+    enabled: bool = True,
+    mode: str = "first",
+    into: str | None = None,
+    region: str | None = None,
+    region_fallback: bool | None = None,
+    note: str | None = None,
+    client_factory: Callable[..., Any] = ControlPlaneClient,
+    print_fn: Callable[[str], None] = print,
+) -> dict:
+    """Enable or disable mid-run auto-deploy into a single versioned deployment."""
+    resolved_region = parse_region(region) if region is not None else None
+    run = call(
+        client_factory,
+        "set_auto_deploy",
+        run_id,
+        enabled=enabled,
+        mode=mode,
+        into=into,
+        region=None if into is not None else resolved_region,
+        region_fallback=region_fallback,
+        note=note,
+    )
+    auto = (run.get("progress") or {}).get("auto_deploy") or {}
+    if enabled:
+        target = auto.get("deployment_slug") or auto.get("deployment_id") or into
+        which = "every new checkpoint" if mode == "latest" else "the first usable checkpoint"
+        where = f" into {target}" if target else " into one versioned deployment"
+        print_fn(f"Auto-deploy enabled on {run_id}: {which} will deploy{where}.")
+    else:
+        print_fn(f"Auto-deploy turned off for {run_id}.")
+    return run
+
+
+def run_guardrails(
+    *,
+    run_id: str,
+    auto_pause: bool | None = None,
+    dismiss: bool | None = None,
+    client_factory: Callable[..., Any] = ControlPlaneClient,
+    print_fn: Callable[[str], None] = print,
+) -> dict:
+    """Configure silent-failure auto-pause or dismiss an active health warning."""
+    run = call(
+        client_factory,
+        "update_guardrails",
+        run_id,
+        auto_pause=auto_pause,
+        dismiss=dismiss,
+    )
+    if auto_pause is True:
+        print_fn(f"Auto-pause on silent-failure guardrail enabled for {run_id}.")
+    elif auto_pause is False:
+        print_fn(f"Auto-pause on silent-failure guardrail disabled for {run_id}.")
+    if dismiss:
+        print_fn(f"Dismissed active guardrail warning for {run_id}.")
+    return run
+
+
+def run_extend(
+    *,
+    run_id: str,
+    additional_steps: int | None = None,
+    max_usd: Any = None,
+    base_step: int | None = None,
+    learning_rate: float | None = None,
+    normalization: str | None = None,
+    name: str | None = None,
+    auto_deploy: bool = False,
+    auto_pause_on_guardrail: bool = False,
+    yes: bool = False,
+    wait: bool = True,
+    quote_only: bool = False,
+    json_output: bool = False,
+    client_factory: Callable[..., Any] = ControlPlaneClient,
+    print_fn: Callable[[str], None] = print,
+    confirm_fn: Callable[..., bool] = ask,
+    interactive: bool | None = None,
+    sleep: Callable[[float], None] = time.sleep,
+) -> dict:
+    """Extend a finished/stopped run from its latest checkpoint with an exact locked quote."""
+    import uuid
+
+    out = _stderr if json_output and print_fn is print else print_fn
+    interactive = sys.stdin.isatty() if interactive is None else interactive
+    est_payload: dict[str, Any] = {}
+    if additional_steps is not None:
+        est_payload["additional_steps"] = additional_steps
+    if max_usd is not None:
+        est_payload["max_usd"] = str(max_usd)
+    if base_step is not None:
+        est_payload["base_step"] = base_step
+    if learning_rate is not None:
+        est_payload["learning_rate"] = learning_rate
+    if normalization is not None:
+        est_payload["normalization"] = normalization
+
+    estimate = call(client_factory, "extend_estimate_training", run_id, est_payload)
+    if not (quote_only and estimate.get("quote")):
+        check_estimate(estimate, f"extending {run_id}")
+    ext = estimate.get("extend") or {}
+    quote = estimate.get("quote") or {}
+    warm_notes = []
+    if ext.get("warm_cache") is True:
+        warm_notes.append("prepared cache warm")
+    elif ext.get("warm_cache") is None:
+        warm_notes.append("reuses cached prep if still warm")
+    if ext.get("warm_optimizer_state"):
+        warm_notes.append("optimizer state warm (or use `dreamscale train resume`)")
+    warm_suffix = f" ({', '.join(warm_notes)})" if warm_notes else ""
+    out(
+        f"Extend {ext.get('parent_name') or run_id} from step "
+        f"{int(ext.get('parent_step') or 0):,} by +{int(quote.get('steps') or 0):,} steps"
+        f" → {int(ext.get('projected_total_steps') or 0):,} total{warm_suffix}"
+    )
+    bal = (
+        f" (balance {usd(estimate['balance_usd'])})"
+        if estimate.get("balance_usd") is not None
+        else ""
+    )
+    out(f"  Quote: {usd(quote.get('usd'))} · ~{duration(quote.get('eta_seconds'))}{bal}")
+    if quote_only:
+        out("Quote only: nothing started.")
+        if json_output:
+            print_fn(json.dumps(estimate, indent=2, sort_keys=True))
+        return estimate
+    if not yes:
+        if not interactive:
+            raise _confirm_required("Extending a training run")
+        if not confirm_fn("Start extension run?", default=True):
+            out("Nothing started.")
+            return {}
+    create_payload = {
+        **est_payload,
+        "accept_usd": str(quote.get("usd")),
+        **({"name": name} if name is not None else {}),
+        **({"auto_deploy": True} if auto_deploy else {}),
+        **({"auto_pause_on_guardrail": True} if auto_pause_on_guardrail else {}),
+    }
+    child = call(
+        client_factory,
+        "extend_training",
+        run_id,
+        create_payload,
+        idempotency_key=f"cli-extend-{uuid.uuid4()}",
+    )
+    out(
+        f"Started extension {child['id']} from {run_id} · "
+        f"+{int((child.get('quote') or {}).get('steps') or 0):,} steps · "
+        f"~{usd((child.get('quote') or {}).get('usd'))}, charged as it trains"
+    )
+    if link := run_page(child["id"]):
+        out(f"  Dashboard: {link}")
+    if wait and child.get("status") in ACTIVE:
+        child = follow_run(
+            child, client_factory=client_factory, print_fn=out, sleep=sleep, show_url=False
+        )
+    elif not wait:
+        out(f"Follow it: {COMMAND} show {child['id']}")
+    if json_output:
+        print_fn(json.dumps(child, indent=2, sort_keys=True))
+    return child
 
 
 def run_resume(
@@ -661,10 +1187,14 @@ def run_resume(
             return run
     run = call(client_factory, "resume_training", run_id, accept_usd=str(resume.get("usd")),
                idempotency_key=f"cli-resume-{uuid.uuid4()}")
+    if link := run_page(run_id):
+        out(f"  Dashboard: {link}")
     if json_output:
         print(json.dumps(run, indent=2, sort_keys=True))
     if wait and run.get("status") in ACTIVE:
-        run = follow_run(run, client_factory=client_factory, print_fn=out, sleep=sleep)
+        run = follow_run(
+            run, client_factory=client_factory, print_fn=out, sleep=sleep, show_url=False
+        )
     elif not wait:
         out(f"Resuming {run_id}. Follow it: {COMMAND} show {run_id}")
     return run
@@ -758,13 +1288,21 @@ def run_deploy(
         if wait and num is not None:
             from dreamscale.checkpoints_cmd import POLL_S
 
+            failures = 0
             while rev.get("status") == "building":
                 sleep(POLL_S)
-                listed = call(
-                    client_factory,
-                    "list_deployment_revisions",
-                    deployment.get("id") or into,
-                )
+                try:
+                    listed = call(
+                        client_factory,
+                        "list_deployment_revisions",
+                        deployment.get("id") or into,
+                    )
+                except (httpx.TransportError, errors.ServerError):
+                    failures += 1
+                    if failures >= _POLL_FAILURES:
+                        raise
+                    continue
+                failures = 0
                 matched = next(
                     (r for r in listed.get("revisions") or []
                      if (r.get("revision_number") or r.get("number")) == num),

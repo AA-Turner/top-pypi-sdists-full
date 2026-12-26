@@ -31,6 +31,7 @@ from cayu.tasks.continuation_claims import (
     prepare_continuation_expectation,
     require_expected_continuation,
 )
+from cayu.tasks.deletion import require_deletion_access
 from cayu.tasks.series import TaskSeries, TaskSeriesReconciliation, TaskSeriesState
 from cayu.tasks.single_worker import SingleWorkerDeclaration
 from cayu.tasks.worker_stops import TaskWorkerStop
@@ -102,7 +103,7 @@ from cayu.storage import _sqlite_support as sqlite_support
 from cayu.storage import migrations as schema
 from cayu.storage._phase_timing import TimedStoreLock
 from cayu.storage._sqlite_connection import _run_off_thread_with_connection_ownership
-from cayu.storage._task_worker_stop_schema import TASK_WORKER_STOP_REVISION
+from cayu.storage._task_first_start_schema import TASK_FIRST_START_REVISION
 from cayu.storage.targets import require_sqlite_store_allowed
 from cayu.tasks import _verified_work_policy as verified_work_support
 from cayu.tasks._cancellation import (
@@ -450,7 +451,7 @@ def _busy_concurrency_key_sql(prefix: Literal["", "busy."] = "") -> str:
     )
 
 
-_SQLITE_TASK_MIN_REQUIRED_REVISION = TASK_WORKER_STOP_REVISION
+_SQLITE_TASK_MIN_REQUIRED_REVISION = TASK_FIRST_START_REVISION
 _CONTINUATION_CANDIDATE_SAVEPOINT = "cayu_continuation_candidate"
 # Statuses whose unadmitted schedule the expiry sweep settles; the wakeup
 # observation must report exactly these.
@@ -1426,7 +1427,7 @@ class SQLiteTaskStore(TaskStore):
                 status_reason = ?, status_payload_json = ?, result_json = ?, error_json = ?,
                 updated_at = ?, started_at = ?, completed_at = ?, retry_series_json = ?,
                 work_contract_json = ?, available_at = ?, schedule_json = ?, restart_count = ?,
-                restart_history_json = ?, claim_generation = ?
+                restart_history_json = ?, claim_generation = ?, first_started_at = COALESCE(?, first_started_at)
             WHERE id = ?
             """,
             (
@@ -1459,6 +1460,7 @@ class SQLiteTaskStore(TaskStore):
                 task.restart_count,
                 sqlite_records.restart_history_json(task),
                 task.claim_generation,
+                sqlite_records.format_optional_datetime(task.first_started_at),
                 task.id,
             ),
         )
@@ -3999,13 +4001,13 @@ class SQLiteTaskStore(TaskStore):
         record_transition(self, prior, current, settled_execution=settled_execution)
         self._record_schedule_transition_unlocked(prior, current, operation_id=operation_id)
         finished = finished_occurrence(prior, current)
-        state = None if finished is None else self._load_task_series_unlocked(finished[0])
+        state = None if finished is None else self._load_task_series_unlocked(finished.series_id)
         if finished is not None and state is not None:
             next_task = (
                 None if state.next_task_id is None else self._load_task_unlocked(state.next_task_id)
             )
             if advances_after(state, current, next_task):
-                self._advance_task_series_unlocked(state, after=finished[1])
+                self._advance_task_series_unlocked(state, after=finished.at, ran_at=finished.ran_at)
 
     def _load_task_series_unlocked(self, series_id: str) -> TaskSeriesState | None:
         row = self._connection.execute(
@@ -4021,10 +4023,18 @@ class SQLiteTaskStore(TaskStore):
         )
 
     def _advance_task_series_unlocked(
-        self, state: TaskSeriesState, *, after: datetime | None
+        self,
+        state: TaskSeriesState,
+        *,
+        after: datetime | None,
+        ran_at: datetime | None = None,
     ) -> TaskSeriesState:
         state, created = advance_series(
-            state, after=after, now=self._clock(), load=self._load_task_unlocked
+            state,
+            after=after,
+            now=self._clock(),
+            load=self._load_task_unlocked,
+            ran_at=ran_at,
         )
         if created is not None:
             self._insert_task_unlocked(created)
@@ -4525,9 +4535,9 @@ class SQLiteTaskStore(TaskStore):
                     retry_series_json,
                     work_contract_json,
                     schedule_json, restartable, restart_count, concurrency_key,
-                    max_restarts, restart_history_json, claim_generation
+                    max_restarts, restart_history_json, claim_generation, first_started_at
                 )
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 sqlite_records.task_to_row_values(task),
             )
@@ -4932,11 +4942,8 @@ class SQLiteTaskStore(TaskStore):
         this method owns the SQL dependency cleanup so receipts and attempt
         records cannot outlive their task rows.
         """
-        from cayu.storage._session_closure_sql import (
-            TASK_CLOSURE_DEPENDENCIES,
-            task_closure_deletion_steps,
-        )
         from cayu.storage._sqlite_task_graphs import require_deletion_ready
+        from cayu.storage._task_deletion import delete_task_rows_sqlite
 
         session_id = require_clean_nonblank(session_id, "session_id")
         async with self._lock:
@@ -4976,43 +4983,20 @@ class SQLiteTaskStore(TaskStore):
                 ):
                     raise ValueError("Task closure requires quiescent terminal tasks.")
                 if rows:
-                    table_rows = self._connection.execute(
-                        "SELECT name FROM sqlite_master WHERE type = 'table' "
-                        "AND name NOT LIKE 'sqlite_%'"
-                    ).fetchall()
-                    discovered: set[tuple[str, str]] = set()
-                    for table_row in table_rows:
-                        table = table_row["name"]
-                        if table == "cayu_tasks":
-                            continue
-                        foreign_keys = self._connection.execute(
-                            f"PRAGMA foreign_key_list('{table.replace(chr(39), chr(39) * 2)}')"
-                        ).fetchall()
-                        for foreign_key in foreign_keys:
-                            if foreign_key["table"] != "cayu_tasks":
-                                continue
-                            column = foreign_key["from"]
-                            if (table, column) in TASK_CLOSURE_DEPENDENCIES:
-                                discovered.add((table, column))
-                    for table, column, parent in task_closure_deletion_steps(discovered):
-                        quoted_table = table.replace(chr(34), chr(34) * 2)
-                        quoted_column = column.replace(chr(34), chr(34) * 2)
-                        if parent is None:
-                            owned = f"({placeholders})"
-                        else:
-                            quoted_parent = parent.replace(chr(34), chr(34) * 2)
-                            owned = (
-                                f'(SELECT "{quoted_column}" FROM "{quoted_parent}" '
-                                f"WHERE task_id IN ({placeholders}))"
-                            )
-                        self._connection.execute(
-                            f'DELETE FROM "{quoted_table}" WHERE "{quoted_column}" IN {owned}',
-                            task_ids,
-                        )
-                    self._connection.execute(
-                        f"DELETE FROM cayu_tasks WHERE session_id = ? AND id IN ({placeholders})",
-                        (session_id, *task_ids),
-                    )
+                    delete_task_rows_sqlite(self, task_ids)
+
+    async def delete_task(
+        self, task_id: str, *, allow_repeat: bool = False, check_only: bool = False
+    ) -> tuple[str, ...]:
+        from cayu.storage._task_deletion import delete_task_sqlite
+
+        await require_deletion_access()
+        task_id = require_clean_nonblank(task_id, "task_id")
+        async with self._lock:
+            with self._verified_transaction_unlocked():
+                return delete_task_sqlite(
+                    self, task_id, allow_repeat=allow_repeat, check_only=check_only
+                )
 
     async def query_task_topology(
         self,
@@ -6571,8 +6555,8 @@ class SQLiteTaskStore(TaskStore):
                             result_json, error_json, metadata_json, created_at, updated_at,
                             started_at, completed_at, invocation_json, retry_series_json,
                             work_contract_json, schedule_json, restartable, restart_count, concurrency_key,
-                            max_restarts, restart_history_json, claim_generation
-                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                            max_restarts, restart_history_json, claim_generation, first_started_at
+                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                         """,
                         sqlite_records.task_to_row_values(successor),
                     )
@@ -7747,7 +7731,7 @@ class SQLiteTaskStore(TaskStore):
                     raise WorkAttemptExecutionClaimLost(
                         "Admitted work attempts release ownership through proposal publication."
                     )
-                available_at = event_now = None
+                available_at = event_now = first_started_at = None
                 if defer_seconds is not None:
                     event_now = self._clock()
                     available_at = deferred_availability(
@@ -7757,6 +7741,8 @@ class SQLiteTaskStore(TaskStore):
                         now=event_now,
                         event=event,
                     )
+                    # A plain release may undo a claim whose handler never ran.
+                    first_started_at = task.first_started_at or task.started_at
                 cursor = self._connection.execute(
                     """
                     UPDATE cayu_tasks
@@ -7764,6 +7750,7 @@ class SQLiteTaskStore(TaskStore):
                         worker_id = NULL,
                         lease_expires_at = NULL,
                         claim_generation = claim_generation + 1,
+                        first_started_at = COALESCE(?, first_started_at),
                         started_at = NULL,
                         available_at = COALESCE(?, available_at),
                         updated_at = ?
@@ -7778,6 +7765,7 @@ class SQLiteTaskStore(TaskStore):
                     """,
                     (
                         str(TaskStatus.PENDING),
+                        sqlite_records.format_optional_datetime(first_started_at),
                         sqlite_records.format_optional_datetime(available_at),
                         sqlite_records.format_datetime(now),
                         task_id,

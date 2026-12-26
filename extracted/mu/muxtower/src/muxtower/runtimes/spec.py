@@ -90,21 +90,19 @@ class RuleConfig(BaseModel):
     name: str
     state: AgentState
     pattern: str
-    # Search only the screen's last lines (blank ones below the last text not counted); 0: all of it. For a
-    # sign that sits at the bottom, so the same words in the conversation above it do not count. Only the dialog rules
-    # from before `last_item` and `status_bar` still do, and an owner's file may: a draft or a status line of a few
-    # lines more pushes the sign out (`scripts/check-screen-positions.py` refuses it for a new shipped rule).
-    last_lines: int = Field(default=0, ge=0)
+    # Look only from the line the conversation's last item starts on (`RuntimeConfig.layout`) to the bottom of the
+    # screen, so the same words said before it do not count. What an owner's `last_lines` is read as. For a rule of
+    # work, idle or an error; a dialog's is read where a dialog can be. Without a `[layout]` the rule is left out.
+    since_last_item: StrictBool = False
     # Look only at what is above the input box (`RuntimeConfig.prompt`), while it shows: the end of the
     # conversation, for a sign that only counts as the last thing said (an error the agent ended on).
     above_prompt: bool = False
     # Look only at the last item of the conversation (`RuntimeConfig.layout`), wherever it is and however long: for a
-    # sign that only counts as the last thing said or done. With it `last_lines` does nothing.
+    # sign that only counts as the last thing said or done.
     # An error's words are the pattern's group "detail", where it has one.
     last_item: StrictBool = False
     # Look only at the dialog at the bottom (`RuntimeConfig.layout`, its `dialog`): from the line it opens with, or,
     # when that is not known (taller than the pane, say), its choices with the question right above and what is under.
-    # With it `last_lines` does nothing.
     dialog: StrictBool = False
     # With `dialog`, for one drawn with no such line, before any conversation: the line it opens with instead.
     title: str | None = None
@@ -112,8 +110,7 @@ class RuleConfig(BaseModel):
     # what is under them. What a dialog quotes (a plan, a command, a file) names no dialog then. Without choices of
     # its own on the screen the rule does not match.
     own_words: StrictBool = False
-    # Look only at what is under the input box's edge (`LayoutConfig.closing`), all of it, while the box shows. With it
-    # `last_lines` does nothing.
+    # Look only at what is under the input box's edge (`LayoutConfig.closing`), all of it, while the box shows.
     status_bar: StrictBool = False
     takes_text: StrictBool = False
     login: StrictBool = False
@@ -122,12 +119,19 @@ class RuleConfig(BaseModel):
     replaces_prompt: StrictBool = False
     # This dialog shows under the input box, which stays drawn above it (Antigravity's quota dialog): tried only
     # while the box shows, on the lines below the box's opening (the end of the `prompt` match), never the
-    # conversation above it. With `last_lines`, the dialog is that many of those lines.
+    # conversation above it.
     below_prompt: StrictBool = False
-    # Each choice of its `choices` takes this many lines, all in one column: its label, then its description
-    # (a dialog that tells them apart only by colour). The description joins the label ("Switch model ·
-    # Continue with another model"); the cursor is only ever on a label.
-    choice_lines: int = Field(default=1, ge=1, le=4)
+    # Its choices (`pattern`'s group "choices") have a description under each, in the label's own column (a dialog that
+    # tells them apart only by colour): what a line that opens a choice looks like, the whole of it, its sign too. The
+    # lines down to the next one are its description, which joins the label ("Switch model · Continue with another
+    # model"); the cursor is only ever on a label. A second line of a description is one only where the pane's width
+    # says why it was wrapped: the next line's first word had no room on it. Else it can be a choice this does not
+    # name, and an arrow would stop there: no choices then, nor where the width is not known. A list may also have no
+    # description at all; one under some choices only is not read.
+    choice_label: str | None = None
+    # Its choices take several lines, and nothing says which of them open one: the dialog is told without choices. What
+    # an owner's `choice_lines` is read as, where there is no `choice_label`.
+    choices_unknown: StrictBool = False
     # When the limit it shows lifts (`Classification.resets_at`): a pattern searched in the text the rule
     # matched, its group "at" (else its first) the time as the screen says it, read with the first of
     # `resets_formats` (strptime) that fits (`runtimes/resets.py`).
@@ -193,9 +197,12 @@ class RuleConfig(BaseModel):
             raise ValueError("dialog is for a dialog of its own: a dialog state, not below_prompt")
         if (self.title or self.own_words) and not self.dialog:
             raise ValueError("title and own_words are for a dialog rule")
-        if (self.last_item or self.status_bar or self.dialog) and self.last_lines:  # from when it counted lines
-            logger.info("rule %s: last_lines does nothing with last_item, status_bar or dialog", self.name)
-            self.last_lines = 0
+        if self.last_item or self.status_bar or self.state in APPROVABLE_STATES:  # a place of its own already
+            self.since_last_item = False
+        if self.choice_label is not None:
+            if self.state not in APPROVABLE_STATES or self.dialog or "(?P<choices>" not in self.pattern:
+                raise ValueError('choice_label is for a dialog whose pattern has a group "choices", not with dialog')
+            self.choices_unknown = False
         # A reset time is a detail of the rule: what cannot read one drops (logged), never the rule or its file.
         self.resets_formats = usable_formats(self.resets_formats, f"rule {self.name}")
         if bool(self.resets) != bool(self.resets_formats):
@@ -325,14 +332,14 @@ class SuggestionConfig(BaseModel):
 
 class SendQueuedConfig(BaseModel):
     """Messages typed while the agent works wait in its queue; the keys that make it take them in at once, for
-    an agent that has such keys. `shown` says a message waits: searched in what is above the input box, its
-    last `last_lines` (blank lines dropped). `box_empty` matches the input box only while nothing is typed
-    in it: the keys send a half-written draft too."""
+    an agent that has such keys. `shown` says a message waits: searched from the last message drawn above the input
+    box down to the box (blank lines dropped). `box_empty` matches the input box only while nothing is typed
+    in it: the keys send a half-written draft too. For a runtime with a `[layout]`, which says what a message
+    opens with."""
 
     shown: str
     box_empty: str
     keys: Annotated[list[Step], ATOMIC]
-    last_lines: int = Field(default=30, ge=1)
 
     @field_validator("shown", "box_empty")
     @classmethod
@@ -354,9 +361,9 @@ class SubmitConfig(BaseModel):
     a box that shows a paste as a token never holds it exactly, so no Enter is pressed for it again. Nor for words
     the terminal draws as others (Codex in tmux, an emoji joined of several)."""
 
-    # The input box at the bottom of the screen, group 1 what is typed in it (searched in the last `last_lines`).
-    box: str
-    last_lines: int = Field(default=40, ge=4)
+    # The input box, down to the bottom of the screen, group 1 what is typed in it: only for a runtime whose layout does
+    # not say it (`LayoutConfig.typed`), and needed there. Two such boxes on one screen: which one shows is not known.
+    box: str | None = None
     # A picture pasted in shows in the box as this (Claude Code: "[Image #2]"); without it a message with
     # pictures is not checked.
     image: str | None = None
@@ -774,8 +781,6 @@ class RuntimeConfig(BaseModel):
     # rules for a dialog see only that framed panel, or nothing: the words a dialog uses, quoted in a reply
     # or a diff above the box, do not make one.
     prompt: str | None = None
-    # Read only by a runtime file of the owner's own that has no `[layout]`: in how many of the last lines `prompt` is.
-    prompt_last_lines: int = Field(default=12, ge=1)
     # Where the input box and the conversation's last item are, by what their lines look like (`runtimes/layout.py`):
     # with it, that is how the box is found.
     layout: Annotated[LayoutConfig | None, MERGE_TABLE] = None
@@ -852,9 +857,15 @@ class Classification:
     # A dialog whose opening line is not known to be on the screen (taller than the pane, or resized and not drawn
     # again): what it is about is not said then, which makes it no other dialog than one that says it (`asks`).
     part: bool = False
+    # It shows below what can be the input box, in a runtime whose file does not say what a draft looks like: a dialog,
+    # or a draft that quotes one (`Runtime._asked_below`). The owner is told, and nothing is pressed or typed there.
+    unsure: bool = False
     # What it shows of what it asks about, and its question (without spaces, frames and the cursor): only to tell it
     # from another (`sessions/live.py`), never shown, and never taken for its detail.
     asks: tuple[str, str] | None = field(default=None, repr=False)
+    # The text cursor shows and nothing that takes typing is up (`LayoutConfig.dialogs_hide_cursor`): what reads like a
+    # dialog is in the owner's draft, and nothing on this screen is one to answer.
+    quoted: bool = False
 
     @property
     def options(self) -> list[Option]:
@@ -1040,7 +1051,8 @@ class Runtime:
         self.queued_shown = one("send_queued.shown", queued.shown) if queued else None
         self.queued_box_empty = one("send_queued.box_empty", queued.box_empty) if queued else None
         submit = config.submit
-        self.submit_box = one("submit.box", submit.box, MULTILINE) if submit else None
+        self.submit_box = maybe("submit.box", submit.box, MULTILINE) if submit else None
+        self._two_boxes_logged = False
         self.submit_image = maybe("submit.image", submit.image) if submit else None
         self.submit_pasted = maybe("submit.pasted", submit.pasted) if submit else None
         self.submit_placeholder = maybe("submit.placeholder", submit.placeholder) if submit else None
@@ -1054,6 +1066,8 @@ class Runtime:
         self.hidden_choices = each("menu.hidden_choices", config.menu.hidden_choices)
         self.checkboxes = each("menu.checkboxes", config.menu.checkboxes)
         self.free_text = each("menu.free_text", config.menu.free_text)
+        self.choice_labels = {r.name: one(f"{r.name}.choice_label", _whole(r.choice_label))
+                              for r in config.rules if r.choice_label is not None}  # fmt: skip
         self.layout = Layout(config.name, config.layout) if config.layout else None
         self.layout_patterns = self.layout.patterns() if self.layout else []  # for what walks the patterns
         self.errors = Errors(config.name, config.errors)
@@ -1123,15 +1137,95 @@ class Runtime:
                 return None
             return span
         # One that stays drawn over a dialog or a queue can be anywhere on the screen.
-        shown = 0 if self.draws_below else max(len(lines) - self.config.prompt_last_lines, 0)
-        found = self.prompt.search("\n".join(lines[shown:])) if self.prompt else None
+        span = self._prompt_span(lines, 0) if self.draws_below else self._lowest_prompt(lines)
+        if isinstance(span, tuple) and self.footer_guard and self._footer_under_box(lines[span[1] + 1 :]):
+            return None  # a cursor row between two rules of a dialog, with the dialog's footer under it
+        return span
+
+    def _prompt_span(self, lines: list[str], start: int) -> tuple[int, int] | None | Unfinished:
+        """The first and the last line of the first `prompt` match from line `start` on."""
+        found = self.prompt.search("\n".join(lines[start:])) if self.prompt else None
         if found is None or found is TIMED_OUT:
             return found
-        first = shown + found.string.count("\n", 0, found.start())
-        last = first + found.group().count("\n")
-        if self.footer_guard and self._footer_under_box(lines[last + 1 :]):
-            return None  # a cursor row between two rules of a dialog, with the dialog's footer under it
-        return first, last
+        first = start + found.string.count("\n", 0, found.start())
+        return first, first + found.group().count("\n")
+
+    def _lowest_prompt(self, lines: list[str]) -> tuple[int, int] | None | Unfinished:
+        """The lowest `prompt` match on the whole screen: an earlier message can look like the input box. One that is a
+        cursor on a choice only when there is no other."""
+        lowest: tuple[int, int] | None = None
+        choice: tuple[int, int] | None = None
+        start = 0
+        while start < len(lines):
+            span = self._prompt_span(lines, start)
+            if span is TIMED_OUT:
+                return TIMED_OUT
+            if span is None:
+                break
+            if self._is_choice(lines[span[0]]):
+                choice = span
+            else:
+                lowest = span
+            start = span[0] + 1
+        return lowest or choice
+
+    @property
+    def draft_unknown(self) -> bool:
+        """Its file says how its input box looks and what a dialog says, but has no `[layout]`: what shows below the box
+        can be a dialog, or a draft that quotes one."""
+        asks = any(rule.state in APPROVABLE_STATES or rule.kind == PANEL for rule in self.config.rules)
+        return self.layout is None and self.prompt is not None and asks
+
+    def _asked_below(
+        self, lines: list[str], now: datetime | None = None, width: int | None = None
+    ) -> Classification | None:
+        """The dialog, or the draft that quotes it, below the lowest line that can be the input box (`draft_unknown`):
+        told, but with no choices, and `unsure`. None: nothing below it asks."""
+        if not self.draft_unknown:
+            return None
+        asks = [r for r in self.config.rules if r.state in APPROVABLE_STATES or r.kind == PANEL and r.replaces_prompt]
+        names = {INTERACTION_RULE, *(rule.name for rule in asks)}
+        if asked := self._asks_under(lines, self._lowest_prompt(lines), names, now, width):
+            return asked
+        # A dialog that shows under the input box is looked for below the first line like one, as its rule is.
+        under = {rule.name for rule in asks if rule.below_prompt}
+        return self._asks_under(lines, self._prompt_span(lines, 0), under, now, width) if under else None
+
+    def _asks_under(
+        self,
+        lines: list[str],
+        span: tuple[int, int] | None | Unfinished,
+        rules: set[str],
+        now: datetime | None,
+        width: int | None,
+    ) -> Classification | None:
+        """What one of the `rules` finds below the lines of `span`, what can be the input box."""
+        if not isinstance(span, tuple) or self._is_choice(lines[span[0]]):
+            return None
+        last = span[1]
+        found, offset = self._submit_match(lines)
+        typed = self._typed_of(found, offset)
+        if found is not None and found is not TIMED_OUT and typed and not self._is_choice(lines[typed[1]]):
+            # All its `[submit] box` says is typed there is the draft's.
+            last = max(last, offset + found.string.count("\n", 0, found.end()))
+        below = lines[last + 1 :]
+        if not any(line.strip() for line in below):
+            return None
+        asked = self._classified("\n".join(below), below, now, width, below=rules)
+        if asked.rule is None:
+            return None
+        return Classification(
+            asked.state,
+            asked.rule,
+            None,
+            asked.slowest,
+            asked.tool_name,
+            asked.detail,
+            asked.kind,
+            box_missing=True,
+            cut=True,
+            unsure=True,
+        )
 
     def dialog_lines(
         self, lines: list[str], box: int | None | Unfinished, with_frame: bool = False, width: int | None = None
@@ -1169,25 +1263,31 @@ class Runtime:
 
     def _unframed_dialog(self, lines: list[str], width: int | None) -> list[str] | None:
         lines = self._plain_box(self._without_name(lines, width))
-        if self.submit_box is None:
+        if not self.reads_box:
             return lines
+        where = self._undrafted(lines)
+        return None if self.layout is not None and self.layout.out_of_time else where
+
+    def _undrafted(self, lines: list[str]) -> list[str] | None:
+        """`lines`, or the end of them, where a dialog can be: none of it is a draft. None: nowhere, or not known."""
         if self._choice_row(lines) is not Row.BOX:
             return lines
-        draft = self._submit_match(lines)
-        if draft is TIMED_OUT:
+        message = self._draft_at(lines)
+        if message is TIMED_OUT:
             return None
         if self.layout is not None and self.layout.is_open(lines, self._is_choice):
             return None
+        if self.layout is not None and (edge := self.layout.cut_box_edge(lines)) is not None:
+            return lines[edge:]  # a dialog can open with that line; what is above it is never offered
         if self.layout is not None and self.layout.ends_in_dialog(lines):
             return lines
-        if draft is not None:
-            message = len(lines) - 1 - draft.string.count("\n", draft.start(1))
+        if isinstance(message, int):
             top = self._under_said(lines, message)
             return None if top is None else lines[top:]
         if self.prompt is None:
             return lines
-        # A quoted cursor can break the submit grammar, or the opener can be above
-        # its window. Look for prompt evidence throughout the visible capture.
+        # A quoted cursor can break the box's grammar, or the opener can be off the screen.
+        # Look for prompt evidence throughout the visible capture.
         prompt = self.prompt.search("\n".join(lines))
         if prompt is None:
             return lines
@@ -1213,6 +1313,53 @@ class Runtime:
             tail = lines[i + 2 :]
             return tail if self.prompt.search("\n".join(tail)) is None else None
         return None
+
+    def _ends_a_draft(self, lines: list[str]) -> bool:
+        """Whether what shows is the end of a draft, the top of its box above the screen (`Layout.cut_box_edge`): no
+        dialog opens below the box's edge."""
+        if self.layout is None or self.layout.cut_box_edge(lines) is None:
+            return False
+        return self.classify("\n".join(lines)).state not in APPROVABLE_STATES
+
+    def _quoting_draft(self, lines: list[str]) -> bool:
+        """Whether the dialog rules find a draft (`_undrafted`) in a box that is not read for what it quotes: from the
+        line the box opens with, all is the draft's, down to the last. For a box with no edge under it (`closing`);
+        one that has an edge is read by that."""
+        if self.layout is None or self.layout.closing is not None or not self.reads_box:
+            return False
+        lines = self._plain_box(lines)
+        opens = [at for at, line in enumerate(lines) if self.layout.opens_box(line)]
+        if not opens or any(self.layout.is_item(line) for line in lines[opens[-1] + 1 :]):
+            return False  # what is under a message sent is no draft
+        draft = self._undrafted(lines) is None
+        return draft and not self.layout.out_of_time and not (self.prompt is not None and self.prompt.resting)
+
+    def _only_footer_known(self, lines: list[str]) -> bool:
+        """Whether all that shows of a dialog below what can be a cut box (`Layout.cut_box_edge`) is a footer: what it
+        offers, if it is a dialog's, is above, where a draft can be."""
+        edge = self.layout.cut_box_edge(lines) if self.layout is not None else None
+        if edge is None or isinstance(self.box_at(lines), int):
+            return False
+        below = [line for line in self._footer_joined(lines[edge + 1 :]) if line.strip()]
+        return bool(below) and all(self.interaction.is_footer(line) for line in below)
+
+    def _draft_at(self, lines: list[str]) -> int | None | Unfinished:
+        """The line the draft in the input box starts on, whatever it says, a dialog's words too."""
+        if self.layout is not None and self.layout.typed is not None and self.layout.is_scrolled(lines):
+            return self.layout.block(lines)  # no dialog has its rules
+        found, offset = self._box_match(lines)
+        if found is TIMED_OUT:
+            return TIMED_OUT
+        typed = self._typed_of(found, offset)
+        if typed is None:
+            return None
+        if self.draws_below and self.layout is not None:
+            # Its box stays drawn over a dialog: an empty one hides none of it, nor is a cursor on a choice one, or a
+            # message with what is drawn from the pane's left edge under it.
+            flush = any(line.strip() and not line[0].isspace() for line in typed[0].split("\n")[1:])
+            if flush or not typed[0].strip() or not self.layout.opens_box(lines[typed[1]]):
+                return None
+        return typed[1]
 
     def _under_said(self, lines: list[str], message: int) -> int | None:
         """The line a dialog opens with, below what the agent said after the message on line `message`: that is no draft
@@ -1247,18 +1394,23 @@ class Runtime:
         cursors = (self.config.menu.cursor, *self.config.menu.other_cursors)
         return self._is_message(lines, at) if line.startswith(cursors) else True
 
-    def classify(self, screen: str, now: datetime | None = None, width: int | None = None) -> Classification:
+    def classify(
+        self, screen: str, now: datetime | None = None, width: int | None = None, cursor: bool | None = None
+    ) -> Classification:
         """What the screen shows; `now` (aware; None: the clock) places a reset time the screen gives; `width`: how
-        many cells wide its pane was as it was read (None: not known, and then neither is where a dialog opens)."""
+        many cells wide its pane was as it was read (None: not known, and then neither is where a dialog opens);
+        `cursor`: whether the text cursor showed in it (None: not known)."""
         screen, width = self.chat_of(screen, width)
         lines = self._plain_box(screen.rstrip().splitlines())
-        classification = self._classified(screen, lines, now, width)
+        quoted = cursor is True and self.layout is not None and self.layout.only_typed(lines)
+        classification = self._classified(screen, lines, now, width, quoted)
+        classification.quoted = quoted and not classification.takes_text
         classification.box_shown = (
             None if self.prompt is None and self.layout is None else not classification.box_missing
         )
         rule = next((r for r in self.config.rules if r.name == classification.rule), None)
         under_box = rule is not None and rule.below_prompt
-        unsure = self._row_unsure(lines)
+        unsure = self._row_unsure(lines) or self._only_footer_known(lines)
         if not under_box and isinstance(box := self.box_at(lines), int):
             unsure = unsure or self._panel_unsure(box) or self.cannot_name(classification.rule)
         if classification.state in APPROVABLE_STATES and unsure:
@@ -1273,27 +1425,45 @@ class Runtime:
         live = self._live_menu(left_of_preview(dialog)) if dialog else None
         return live is not None and live.options == found.menu.options
 
-    def _classified(self, screen: str, lines: list[str], now: datetime | None, width: int | None) -> Classification:
-        """`lines`: the screen's, its input box as `Layout.plain` draws it."""
-        span = self._box_span(lines)
+    def _classified(
+        self,
+        screen: str,
+        lines: list[str],
+        now: datetime | None,
+        width: int | None,
+        quoted: bool = False,
+        below: set[str] | None = None,
+    ) -> Classification:
+        """`lines`: the screen's, its input box as `Layout.plain` draws it. `quoted`: it shows no dialog, whatever its
+        words, but one that takes a typed answer (`Classification.quoted`). `below`: only those under what can be the
+        input box (`_asked_below`), read by these rules, its choices not read."""
+        if below is None and (unsure := self._asked_below(lines, now, width)) is not None:
+            return unsure
+        span = None if below is not None else self._box_span(lines)
         box = span if span is None or span is TIMED_OUT else span[0]
         under = lines[span[1] + 1 :] if isinstance(span, tuple) else None  # what shows below the box's opening
-        framed_dialog = self.dialog_lines(lines, box, width=width)
+        framed_dialog = self._footer_joined(lines) if below is not None else self.dialog_lines(lines, box, width=width)
         above = lines[:box] if isinstance(box, int) else lines
         read = self.layout.read(lines) if self.layout else None
         missing = read.composer is None if read else self.prompt is not None and not isinstance(box, int)
-        with_frame = self.dialog_lines(lines, box, with_frame=True, width=width)
+        with_frame = framed_dialog if below is not None else self.dialog_lines(lines, box, with_frame=True, width=width)
         place = self._place(with_frame, width) if with_frame else None
+        interacts = not quoted and (below is None or INTERACTION_RULE in below)
         slowest: tuple[str, float] | None = None
         for index, (rule, pattern) in enumerate(self.rules):
-            if index == self.interaction_at and (live := self._interaction(screen, framed_dialog, missing)):
+            if quoted and rule.state in APPROVABLE_STATES and not rule.takes_text:
+                continue
+            if (
+                index == self.interaction_at
+                and interacts
+                and (live := self._interaction(screen, framed_dialog, missing))
+            ):
                 return live
             if rule.replaces_prompt and box is not None:
                 continue
-            if rule.below_prompt:
-                dialog = under[-rule.last_lines :] if under is not None and rule.last_lines else under
-            else:
-                dialog = framed_dialog
+            if below is not None and rule.name not in below:
+                continue
+            dialog = under if rule.below_prompt and below is None else framed_dialog
             seen = dialog if rule.state in APPROVABLE_STATES else above if rule.above_prompt else lines
             here = self._titled(rule, with_frame, place) if rule.dialog else None
             if rule.dialog:
@@ -1309,6 +1479,9 @@ class Runtime:
                     if here.unknown is not None:
                         self._log_unknown(rule.name, pattern, here.unknown)
                     seen = here.own or None
+            if rule.since_last_item:
+                start = self.layout.last_item_at(lines) if self.layout else len(lines)
+                seen = seen[start:] if seen is not None else None
             if rule.last_item:
                 seen = read.last_item if read else None
             if rule.status_bar:
@@ -1316,7 +1489,7 @@ class Runtime:
             if seen is None:
                 continue
             started = time.perf_counter()
-            found = pattern.search("\n".join(seen[-rule.last_lines :]) if rule.last_lines else "\n".join(seen))
+            found = pattern.search("\n".join(seen))
             took = time.perf_counter() - started
             if slowest is None or took > slowest[1]:
                 slowest = (rule.name, took)
@@ -1324,24 +1497,27 @@ class Runtime:
                 self._log_lost(rule.name, here)  # its own by its title, whatever the screen is then read as
             if found:
                 # Choices only for a rule that asks something: an error, idle or busy screen carries none.
-                reads_menu = rule.state in APPROVABLE_STATES and not rule.takes_text and rule.kind != PANEL
+                asks = rule.state in APPROVABLE_STATES and not rule.takes_text and rule.kind != PANEL
+                reads_menu = asks and below is None
                 menu = None
                 if reads_menu and here is not None:
                     menu = here.menu
                     if menu is None:
                         self._log_lost(rule.name, here)
+                elif rule.choices_unknown:
+                    menu = None
                 elif reads_menu:
-                    if self.config.menu.rule_only:
+                    if self.config.menu.rule_only or rule.choice_label is not None:
                         rows = found.groupdict().get("choices")
                         if rows and dialog is not None:
                             asked = len(dialog) - 1 - found.string.count("\n", found.start())
-                            menu = self._captured_menu(dialog, asked, rows.splitlines(), rule.choice_lines)
+                            menu = self._captured_menu(
+                                dialog, asked, rows.splitlines(), self.choice_labels.get(rule.name), width
+                            )
                             if menu is None:
                                 continue
                     else:
-                        menu = self.parse_menu(screen, rule.menu_notes, rule.choice_lines, known=True)
-                        if menu is None and rule.choice_lines > 1:
-                            continue  # its choices, as it says they look, are not all there
+                        menu = self.parse_menu(screen, rule.menu_notes, known=True)
                 resets_at = self._resets_at(rule, found.group(), now)
                 if rule.state in APPROVABLE_STATES and dialog is not None:
                     if rule.takes_text or rule.login:
@@ -1382,7 +1558,7 @@ class Runtime:
                         rule.kind,
                         sender,
                         deliver_after=rule.deliver_after and not (here is not None and here.cut),
-                        cut=here is not None and here.cut,
+                        cut=rule.choices_unknown or (here is not None and here.cut),
                         goes_on=here is not None and here.goes_on,
                         part=whose is not None and not whose.whole,
                         asks=whose.asks if whose is not None else None,
@@ -1404,7 +1580,8 @@ class Runtime:
                     box_missing=missing,
                     resets_at=resets_at,
                 )
-        if self.interaction_at >= len(self.rules) and (live := self._interaction(screen, framed_dialog, missing)):
+        last = self.interaction_at >= len(self.rules) and interacts
+        if last and (live := self._interaction(screen, framed_dialog, missing)):
             return live
         return Classification(self.config.default_state, None, None, slowest, box_missing=missing)
 
@@ -1798,7 +1975,7 @@ class Runtime:
                 continue
             text = found.group(1).strip()
             if "faint" in style.groupdict():
-                if self.submit_box is not None:
+                if self.reads_box:
                     matched = self._typed_match(plain_lines)
                     if matched is None or matched[1] != i or matched[0].strip() != text:
                         return None
@@ -1810,13 +1987,16 @@ class Runtime:
     def queue_of(self, screen: str) -> Queue:
         """Whether a message waits in the agent's queue, and whether it can be sent in now (`SendQueuedConfig`)."""
         said = self.config.send_queued
-        if said is None or self.queued_shown is None or self.queued_box_empty is None:
+        if said is None or self.layout is None or self.queued_shown is None or self.queued_box_empty is None:
             return Queue.NONE
         lines = self.chat_of(screen)[0].rstrip().splitlines()
         box = self.box_at(lines)
         if not isinstance(box, int):
             return Queue.NONE
-        above = [line for line in lines[:box] if line.strip()][-said.last_lines :]
+        message = self.layout.said_above(lines, box)
+        if message is None:
+            return Queue.NONE
+        above = [line for line in lines[message:box] if line.strip()]
         if not self.queued_shown.search("\n".join(above)):
             return Queue.NONE
         return Queue.READY if self.queued_box_empty.match("\n".join(lines[box:])) else Queue.DRAFT
@@ -1831,16 +2011,35 @@ class Runtime:
         span = style.group("faint")
         return span is None or is_faint(span)
 
-    def _submit_match(self, lines: list[str]) -> Found:
-        if self.config.submit is None or self.submit_box is None:
-            return None
+    def _submit_match(self, lines: list[str]) -> tuple[Found, int]:
+        """The input box by `SubmitConfig.box`, and the line it was matched from: from the first line `prompt` finds
+        one on, else on the whole screen. TIMED_OUT too when there are two: which one shows is not known."""
+        if self.submit_box is None:
+            return None, 0
         lines = self._plain_box(lines)
-        found = self.submit_box.search("\n".join(lines[-self.config.submit.last_lines :]))
-        if found is None or found is TIMED_OUT or not self._guards_footer(lines):
-            return found
-        if self._choice_row(lines) is not Row.BOX:
-            return None
-        return None if self._footer_under_box(self._under(found)) else found
+        prompt = self.prompt.search("\n".join(lines)) if self.prompt is not None else None
+        if prompt is TIMED_OUT:
+            return TIMED_OUT, 0
+        offset = prompt.string.count("\n", 0, prompt.start()) if prompt is not None else 0
+        found = self.submit_box.search("\n".join(lines[offset:]))
+        if found is None or found is TIMED_OUT:
+            return found, offset
+        # What starts further down than its text does is another one; not the same one from a line of its own frame.
+        typed = self._typed_of(found, offset)
+        other = self.submit_box.search("\n".join(lines[typed[1] + 1 :])) if typed is not None else None
+        if other is not None:
+            if other is not TIMED_OUT and not self._two_boxes_logged:
+                self._two_boxes_logged = True
+                logger.warning(
+                    "%s: [submit] box finds two input boxes on a screen, so nothing is typed or approved there: say "
+                    "where its box is with a [layout] that has `typed`", self.name,
+                )  # fmt: skip
+            return TIMED_OUT, offset
+        if not self._guards_footer(lines):
+            return found, offset
+        if self._choice_row(lines) is not Row.BOX or self._footer_under_box(self._under(found)):
+            return None, offset
+        return found, offset
 
     @staticmethod
     def _under(box: re.Match[str]) -> list[str]:
@@ -1848,17 +2047,15 @@ class Runtime:
         return box.string[box.end(1) :].split("\n")[2:] if box.re.groups else []
 
     def _typed_match(self, lines: list[str]) -> tuple[str, int] | None:
-        """What is typed in the input box (`SubmitConfig.box`, group 1) and the index of its first line in `lines`;
+        """What is typed in the input box (`_box_match`, group 1) and the index of its first line in `lines`;
         None when the box does not show, or that is not known."""
         return self._typed_of(*self._box_match(lines))
 
     def _box_match(self, lines: list[str]) -> tuple[Found, int]:
         """The input box, group 1 what is typed in it, and the line it was matched from: where the layout says the box
-        is, else in the last lines."""
+        is, else by `[submit] box`."""
         if self.layout is None or self.layout.typed is None:
-            if self.config.submit is None:
-                return None, 0
-            return self._submit_match(lines), max(0, len(lines) - self.config.submit.last_lines)
+            return self._submit_match(lines)
         if self.layout.is_scrolled(lines):
             return None, 0  # only a part of what is typed shows
         at, lines = self.layout.block(lines), self.layout.plain(lines)
@@ -1875,7 +2072,7 @@ class Runtime:
     @property
     def reads_box(self) -> bool:
         """Whether it says how to read its input box (`box_state`): its layout does, or its `[submit]`."""
-        return self.config.submit is not None or (self.layout is not None and self.layout.typed is not None)
+        return self.submit_box is not None or (self.layout is not None and self.layout.typed is not None)
 
     @property
     def asks_cursor(self) -> bool:
@@ -1943,10 +2140,17 @@ class Runtime:
         ansi, cursor = captured
         raw = self.chat_of(ansi)[0].rstrip().splitlines()
         lines = [ANSI.sub("", line) for line in raw]
+        if self._asked_below(lines) is not None:
+            return BoxState.TAKEN  # by a draft, or by a dialog that would take the keys: no one's words pass either
         if self.layout is not None and self.layout.is_scrolled(lines):
             return BoxState.SHELL if self.layout.shell_at(lines) is not None else BoxState.TAKEN
         box = self._typed_of(*self._box_match(lines))
         if box is None:
+            if self._ends_a_draft(lines):
+                return BoxState.TAKEN
+            if self._quoting_draft(lines):
+                shell = self.layout is not None and self.layout.shell_at(lines) is not None
+                return BoxState.SHELL if shell else BoxState.TAKEN
             return BoxState.NOT_KNOWN
         if message and self.submit_disabled:
             takes_none = self._takes_none(raw[box[1]], lines[box[1]])
@@ -1974,19 +2178,21 @@ class Runtime:
         return found.group(1) or "", at
 
     def typed_in(self, screen: str) -> str | None:
-        """What is typed in the input box at the bottom (`SubmitConfig.box`, group 1); None when the box does not
+        """What is typed in the input box at the bottom (`_box_match`, group 1); None when the box does not
         show, or that is not known."""
         matched = self._typed_match(self.chat_of(screen)[0].rstrip().splitlines())
         return None if matched is None else matched[0]
 
     def typed_text(self, ansi: str, cursor: tuple[int, int] | None = None) -> str | None:
         """What is typed in the input box, read on a capture with colours: "" when it holds nothing, or only a
-        placeholder or a suggestion (`SubmitConfig.placeholder`, or `ghost` with tmux's `cursor` (x, y) on the
+        placeholder or a suggestion (`SubmitConfig.placeholder`, or a `ghost` with tmux's `cursor` (x, y) on the
         capture); None when no box shows."""
         raw = self.chat_of(ansi)[0].rstrip().splitlines()
         plain = [ANSI.sub("", line) for line in raw]
         while plain and not plain[-1].strip():
             plain.pop()
+        if self._asked_below(plain) is not None:
+            return None  # an Enter for what is typed there could answer a dialog
         found, offset = self._box_match(plain)
         matched = self._typed_of(found, offset)
         if matched is None:
@@ -2001,13 +2207,18 @@ class Runtime:
         if self.submit_placeholder and (style := self.submit_placeholder.search(raw[at])):
             if "faint" not in style.groupdict() or self._hint(style, typed):
                 return ""
-        ghost = self.config.submit.ghost if self.config.submit else None
-        if ghost is not None and found is not None and found is not TIMED_OUT:
+        submitted = self.config.submit.ghost if self.config.submit else None
+        own = self.layout.ghost if self.layout is not None else None
+        if (submitted or own) and found is not None and found is not TIMED_OUT:
             if self.submit_image and self.submit_image.search(typed) is not None:
                 return typed  # a picture pasted in is never a ghost
             span = self._box_text_span(offset, found)
-            if ghost_only(ghost, raw, *span, cursor):
+            if submitted is not None and ghost_only(submitted, raw, *span, cursor):
                 return ""
+            # The layout's own only where it sees its box: over a dialog it names (`not_composer`), "not known" would
+            # let more through (the owner's command) than the text it still counts as.
+            if self.layout is not None and own is not None and ghost_only(own, raw, *span, cursor, carried=True):
+                return "" if self.layout.read(plain).composer is not None else typed
         return typed
 
     def _typed_below(self, lines: list[str], at: int, cursor: tuple[int, int] | None) -> str:
@@ -2071,19 +2282,40 @@ class Runtime:
                 return detail if len(detail) <= most else detail[: most - 1].rstrip() + "…"
         return None
 
-    def _captured_menu(self, dialog: list[str], asked: int, rows: list[str], choice_lines: int = 1) -> Menu | None:
+    def _captured_menu(
+        self,
+        dialog: list[str],
+        asked: int,
+        rows: list[str],
+        label: ScreenPattern | None = None,
+        width: int | None = None,
+    ) -> Menu | None:
         """A complete list from the matched dialog, whose question is line `asked`: each choice a number and its words,
-        however they wrap, or `choice_lines` lines (its label, then its description). A redraw can leave two
-        highlights, duplicate numbers or a missing row. Never navigate a partial list."""
+        however they wrap, or a line that is a `label` and the description under it, down to the next, wrapped as the
+        pane's `width` makes it. A redraw can leave two highlights, duplicate numbers or a missing row. Never navigate a
+        partial list."""
         cursor = self.config.menu.cursor
         if sum(line.lstrip().startswith(cursor) for line in dialog[asked:]) != 1:
             return None
         if any(line.lstrip().startswith(cursor) and not self._is_message(dialog, i)
                for i, line in enumerate(dialog[:asked])):  # fmt: skip
             return None
-        if len(rows) % choice_lines:
-            return None
-        labels = rows[::choice_lines] if choice_lines > 1 else self._unwrapped(rows)
+        if label is not None:
+            read = [label.match(row.rstrip()) for row in rows]
+            opens = [n for n, found in enumerate(read) if found is not None]
+            said = [rows[n].strip().removeprefix(cursor).strip() for n in opens]
+            ends = [*opens[1:], len(rows)]
+            alone = [end == at + 1 for at, end in zip(opens, ends, strict=False)]
+            bare = any(alone) and not all(alone)  # a description under each, or under none
+            # One there twice: a description's wrapped rest can read as a label, and an arrow would stop short of it.
+            if TIMED_OUT in read or opens[:1] != [0] or bare or len(set(said)) != len(said):
+                return None
+            under = [n for n in range(1, len(rows) - 1) if n not in opens and n + 1 not in opens]
+            if under and (width is None or any(_cells(row.rstrip()) > width for row in rows)):
+                return None  # not known, or not drawn at this width: what wrapped is not known either
+            if not all(_wrapped_at(width or 0, rows[n], rows[n + 1]) for n in under):
+                return None
+        labels = self._unwrapped(rows) if label is None else [rows[n] for n in opens]
         highlighted = [i for i, row in enumerate(labels) if row.lstrip().startswith(cursor)]
         if len(highlighted) != 1 or len(labels) < 2:
             return None
@@ -2092,7 +2324,13 @@ class Runtime:
             return None
         if any(o.key != str(i) or not o.label for i, o in enumerate(menu.options, 1)):
             return None
-        return _described(menu, rows, choice_lines)
+        if label is None:
+            return menu
+        if all(alone):
+            return menu
+        told = [self._joined(rows[a + 1 : b]).lstrip() for a, b in zip(opens, ends, strict=True)]
+        options = [Option(key=o.key, label=f"{o.label} · {more}") for o, more in zip(menu.options, told, strict=True)]
+        return Menu(options=options, cursor=menu.cursor, goes_on=menu.goes_on)
 
     def _is_message(self, lines: list[str], at: int) -> bool:
         """The cursor's glyph there opens one of the owner's messages in the conversation: a blank line above it, and
@@ -2107,16 +2345,22 @@ class Runtime:
             if not choices or _NUMBERED.match(row.lstrip().removeprefix(cursor).strip()):
                 choices.append(row.rstrip())
             else:
-                said = row.strip()
-                choices[-1] += ("" if _wide(choices[-1][-1:], said[:1]) else " ") + said
+                choices[-1] = self._joined([choices[-1], row])
         return choices
 
-    def parse_menu(self, screen: str, notes: bool = False, choice_lines: int = 1, known: bool = False) -> Menu | None:
+    @staticmethod
+    def _joined(rows: list[str]) -> str:
+        """Lines a pane wrapped, as one: what is drawn wide wraps between any two characters, with no space there."""
+        text = rows[0].rstrip()
+        for row in rows[1:]:
+            said = row.strip()
+            text += ("" if _wide(text[-1:], said[:1]) else " ") + said
+        return text
+
+    def parse_menu(self, screen: str, notes: bool = False, known: bool = False) -> Menu | None:
         """The lowest block of 2+ choices around a cursor line, below the conversation's last item; with none on the
         screen, only one that surely begins there (`_is_asked`). A lone cursor line is the prompt input. With
-        `notes` (a rule's `menu_notes`: a list of settings), a line without a value is a note, not a choice. With
-        `choice_lines` (a rule's), every so many lines of the block are one choice: its label, then its
-        description, all in one column; None unless the block is whole such choices, the cursor on a label."""
+        `notes` (a rule's `menu_notes`: a list of settings), a line without a value is a note, not a choice."""
         if self.config.menu.rule_only:
             return None
         shown = self.chat_of(screen)[0].rstrip().splitlines()
@@ -2131,10 +2375,10 @@ class Runtime:
                 if not lines[at].lstrip().startswith(cursor):
                     continue
                 menu = self._menu_at(lines, at, cursor, notes)
-                if menu is not None and (len(menu.options) >= 2 or choice_lines > 1):
+                if menu is not None and len(menu.options) >= 2:
                     if menu.start is None or not self._is_asked(lines, menu, item is not None, known):
                         return None
-                    return _paired(menu, choice_lines) if choice_lines > 1 else menu
+                    return menu
                 if self.layout is None:
                     break  # what is above the lowest cursor may be long said, and nothing tells
         return None
@@ -2358,7 +2602,7 @@ class Runtime:
         return rule == INTERACTION_RULE or any(r.unnamed for r in self.config.rules if r.name == rule)
 
     def has_own_deny(self, rule: str | None) -> bool:
-        return any(r.deny is not None for r in self.config.rules if r.name == rule)
+        return any(r.deny for r in self.config.rules if r.name == rule)
 
     def deny_keys(self, rule: str | None) -> list[Step]:
         """The keys that say no to the dialog `rule` matched: its own (`deny`), else the runtime's."""
@@ -2407,36 +2651,33 @@ class Runtime:
         return [Step(key=move)] * abs(target - menu.cursor) + [Step(key=self.config.approve.confirm_key)]
 
 
-def _described(menu: Menu, rows: list[str], choice_lines: int) -> Menu:
-    """`menu`, read off every `choice_lines`-th of `rows`, each option's label with the rows under it joined."""
-    options = []
-    for n, option in enumerate(menu.options):
-        said = [r.strip() for r in rows[n * choice_lines + 1 : (n + 1) * choice_lines] if r.strip()]
-        options.append(Option(key=option.key, label=" · ".join([option.label, *said])))
-    return Menu(options=options, cursor=menu.cursor, goes_on=menu.goes_on)
-
-
-def _paired(menu: Menu, choice_lines: int) -> Menu | None:
-    """A menu whose every `choice_lines` options are one choice (its label, then its description, read as
-    options of their own because they share its column): None unless they come whole and the cursor is on a label, and
-    from the first (how many lines are hidden above is not how many choices)."""
-    if (
-        menu.start != 1
-        or len(menu.options) % choice_lines
-        or menu.cursor % choice_lines
-        or len(menu.options) < 2 * choice_lines
-    ):
-        return None
-    options: list[Option] = []
-    for start in range(0, len(menu.options), choice_lines):
-        group = menu.options[start : start + choice_lines]
-        options.append(Option(key=str(len(options) + 1), label=" · ".join(o.label for o in group)))
-    return Menu(options=options, cursor=menu.cursor // choice_lines, goes_on=menu.goes_on)
+def _wrapped_at(width: int, text: str, rest: str) -> bool:
+    """Whether a pane `width` cells wide is why `rest` is not on `text`: its first word had no room there. What is drawn
+    wide wraps between any two characters."""
+    text, said = text.rstrip(), rest.strip()
+    first = next((n for n, char in enumerate(said) if char.isspace() or _wide(char, char)), len(said))
+    space = 0 if _wide(text[-1:]) or _wide(said[:1]) else 1  # beside one there may have been none
+    return _cells(text) + space + _cells(said[: max(first, 1)]) > width
 
 
 def inherited_fields() -> list[str]:
     """The RuntimeConfig fields an override leaving them out takes from the shipped file (`Shipped`)."""
     return [name for name, info in RuntimeConfig.model_fields.items() if SHIPPED in info.metadata]
+
+
+def _with_a_box(shipped: RuntimeConfig, data: dict[str, Any], file: str) -> None:
+    """An owner's file that replaces a shipped runtime and says nowhere what is typed in its input box takes the shipped
+    `[layout]`: without it, a dialog quoted in a draft reads as one."""
+    layout, submit = data.get("layout"), data.get("submit")
+    if isinstance(layout, dict) and layout.get("typed") or isinstance(submit, dict) and submit.get("box"):
+        return
+    if shipped.layout is None or shipped.layout.typed is None:
+        return
+    logger.warning(
+        "runtime file %s says nowhere what is typed in its input box, so the shipped [layout] is used%s: give its own "
+        "[layout] a `typed`", file, " in place of its own" if layout else "",
+    )  # fmt: skip
+    data["layout"] = shipped.layout
 
 
 def _warn_replaced(shipped: RuntimeConfig, data: dict[str, object], file: str) -> None:
@@ -2463,6 +2704,10 @@ def _warn_replaced(shipped: RuntimeConfig, data: dict[str, object], file: str) -
     logger.warning("; ".join(parts))
 
 
+def _whole(pattern: str) -> str:
+    return rf"(?:{pattern})\Z"
+
+
 def checked_rule(rule: object) -> RuleConfig:
     """A rule of a runtime file as the runtime keeps it, its patterns compiled; ValueError when it cannot be."""
     parsed = RuleConfig.model_validate(rule)
@@ -2471,31 +2716,38 @@ def checked_rule(rule: object) -> RuleConfig:
         ScreenPattern(parsed.name, parsed.sender, MULTILINE)
     for pattern in parsed.detail or []:
         ScreenPattern(parsed.name, pattern)
+    if parsed.choice_label is not None:
+        ScreenPattern(parsed.name, _whole(parsed.choice_label))
     if parsed.resets:
         ScreenPattern(parsed.name, parsed.resets, MULTILINE)
     return parsed
 
 
-def without_bad_ghost(submit: dict[str, Any], file: str, shipped: object = None) -> None:
-    """A `[submit.ghost]` that fails its checks goes alone, logged: the box is still checked, with the `shipped`
-    ghost (an overlay's), else ghost text counting as typed (as with no `ghost`)."""
-    ghost = submit.get("ghost")
-    if ghost is None:
+GHOST_TABLES = ("layout", "submit")  # what can hold a `ghost`
+
+
+def without_bad_ghost(data: dict[str, Any], name: str, file: str, shipped: object = None) -> None:
+    """A ghost of the table `name` (`[submit.ghost]`, `[layout.ghost]`) that fails its checks goes alone, logged: the
+    box is still checked, with the `shipped` ghost (an overlay's), else ghost text counting as typed (as with none)."""
+    table = data.get(name)
+    ghost = table.get("ghost") if isinstance(table, dict) else None
+    if not isinstance(table, dict) or ghost is None:
         return
     try:
         GhostConfig.model_validate(ghost)
     except ValueError:
-        logger.error("ignoring [submit.ghost] in runtime file %s: it does not pass its checks", file)
+        logger.error("ignoring [%s.ghost] in runtime file %s: it does not pass its checks", name, file)
         if shipped is None:
-            del submit["ghost"]
+            del table["ghost"]
         else:
-            submit["ghost"] = copy.deepcopy(shipped)
+            table["ghost"] = copy.deepcopy(shipped)
 
 
 def check_submit(table: object) -> None:
     """ValueError unless `[submit]` can be used, its patterns compiled."""
     said = SubmitConfig.model_validate(table)
-    ScreenPattern("submit.box", said.box, MULTILINE)
+    if said.box:
+        ScreenPattern("submit.box", said.box, MULTILINE)
     for field_name, extra in (("image", said.image), ("placeholder", said.placeholder)):
         if extra:
             ScreenPattern(f"submit.{field_name}", extra)
@@ -2512,12 +2764,21 @@ def without_needs_trust(data: dict[str, Any], file: str) -> None:
         data["auto_approve_states"] = [s for s in states if s != AgentState.NEEDS_TRUST]
 
 
-# Settings that once said in how many lines to look: a dialog is read where it is now (`[layout]`).
-DROPPED_COUNTS = (("panel_lines",), ("menu", "search_last_lines"), ("context", "last_lines"), ("context", "tool_lines"))
+# Settings that once said in how many lines to look: everything is read where it is now (`[layout]`).
+DROPPED_COUNTS = (
+    ("panel_lines",),
+    ("prompt_last_lines",),
+    ("menu", "search_last_lines"),
+    ("context", "last_lines"),
+    ("context", "tool_lines"),
+    ("submit", "last_lines"),
+    ("send_queued", "last_lines"),
+)
 
 
-def without_counts(data: dict[str, Any], file: str) -> None:
-    """An owner's file from when dialogs were read by a number of lines: those settings are ignored, told once."""
+def without_counts(data: dict[str, Any]) -> list[str]:
+    """An owner's file from when screens were read by a number of lines, without those settings, which are named. A
+    rule's `last_lines` is read as `since_last_item`, its `choice_lines` as `choices_unknown`."""
     found = []
     for *tables, key in DROPPED_COUNTS:
         table: object = data
@@ -2526,11 +2787,71 @@ def without_counts(data: dict[str, Any], file: str) -> None:
         if isinstance(table, dict) and key in table:
             del table[key]
             found.append(".".join([*tables, key]))
-    if found:
-        logger.warning(
-            "ignoring %s in runtime file %s: a dialog is read whole, wherever it is, not in a number of lines",
-            ", ".join(found), file,
-        )  # fmt: skip
+    rules = data.get("rules")
+    for rule in rules if isinstance(rules, list) else []:
+        if isinstance(rule, dict) and "last_lines" in rule:
+            if rule.pop("last_lines") != 0:
+                rule.setdefault("since_last_item", True)
+            found.append(f"rules.{rule.get('name')}.last_lines")
+        if isinstance(rule, dict) and "choice_lines" in rule:
+            if rule.pop("choice_lines") != 1:
+                rule.setdefault("choices_unknown", True)
+            found.append(f"rules.{rule.get('name')}.choice_lines")
+    return found
+
+
+def _rules_since(data: dict[str, Any]) -> list[str]:
+    rules = data.get("rules")
+    named = [r for r in rules if isinstance(r, dict)] if isinstance(rules, list) else []
+    return [str(r.get("name")) for r in named if r.get("since_last_item") is True]
+
+
+def _tell_counts(runtime: "Runtime", file: str, ignored: list[str], since: list[str]) -> None:
+    """The one warning of an owner's file about what is read by its place: the settings `ignored` (`without_counts`),
+    and what a runtime without a `[layout]` cannot do. `since`: the file's rules read from the last item on."""
+    said = []
+    if ignored:
+        said.append(
+            f"ignoring {', '.join(ignored)}: dialogs, the input box and what is queued are read whole, wherever they "
+            "are, and a rule of work, idle or an error that had last_lines from the start of the conversation's last "
+            "item"
+        )
+    said += [
+        f"Rule {rule.name} tells its dialog and offers no choices: say in `choice_label` what a line that opens one "
+        "looks like"
+        for rule in runtime.config.rules
+        if rule.choices_unknown and f"rules.{rule.name}.choice_lines" in ignored
+    ]
+    if runtime.layout is None:
+        kept = {rule.name for rule in runtime.config.rules}
+        needs = [
+            f"rule {name} is left out, as nothing says where the conversation's last item starts"
+            for name in since
+            if name not in kept
+        ]
+        if runtime.draft_unknown:
+            needs.append(
+                "a dialog below what can be its input box is told, but offers no choices and stops every message, as a "
+                "draft that quotes one looks the same"
+            )
+        if runtime.panel_rule is not None:
+            needs.append(
+                "no choices are offered for a dialog above its input box, as one the conversation quotes looks the same"
+            )
+        if needs:
+            said.append(
+                f"With no [layout], {'; '.join(needs)}: add a [layout] with the `item` a line of the conversation "
+                "starts with"
+            )
+    if said:
+        logger.warning("runtime file %s: %s", file, ". ".join(said))
+
+
+def checked_since(config: RuntimeConfig) -> RuntimeConfig:
+    """`config` without the rules that need a `[layout]` it does not have (`since_last_item`); `_tell_counts` tells."""
+    if config.layout is not None or not any(rule.since_last_item for rule in config.rules):
+        return config
+    return config.model_copy(update={"rules": [rule for rule in config.rules if not rule.since_last_item]})
 
 
 def replaced_runtime(
@@ -2555,8 +2876,9 @@ def replaced_runtime(
             except ValueError:
                 logger.error("ignoring invalid rule %d in runtime file %s", i, file)
         data["rules"] = kept
+    for table in GHOST_TABLES:
+        without_bad_ghost(data, table, file)
     if isinstance(submit := data.get("submit"), dict):
-        without_bad_ghost(submit, file)
         try:
             check_submit(submit)
         except ValueError:
@@ -2588,6 +2910,7 @@ def replaced_runtime(
     elif "icon" not in data and default is not None:
         icon = default.icon
     if default is not None:
+        _with_a_box(default.config, data, file)
         if not today:
             _warn_replaced(default.config, data, file)
         if "concierge" in data:
@@ -2596,7 +2919,8 @@ def replaced_runtime(
             data["concierge"] = pinned_concierge(data["concierge"], data.get("hooks"), default.config, file)
         for name in inherited_fields():
             data.setdefault(name, getattr(default.config, name))
-    config = _checked_launch(_checked_choice_lines(RuntimeConfig.model_validate(data), file), file)
+    config = checked_box(RuntimeConfig.model_validate(data), file)
+    config = _checked_launch(checked_since(config), file)
     if (
         default is None
         and source == "user"
@@ -2656,8 +2980,8 @@ def _load_dir(
     files = _read_dir(directory)
     for file, data in _one_per_name(files) if shipped is not None else files:
         try:
-            if shipped is not None:
-                without_counts(data, file)
+            ignored = without_counts(data) if shipped is not None else []
+            since = _rules_since(data)
             named = data.get("name")
             default = shipped.get(named) if shipped and isinstance(named, str) else None
             if shipped is not None and default is None and "replace" in data:
@@ -2672,12 +2996,8 @@ def _load_dir(
                 assert isinstance(named, str) and shipped_data is not None
                 runtime = overlay_runtime(default, shipped_data[named], data, directory, file)
             found[runtime.name] = runtime
-            if shipped is not None and runtime.panel_rule is not None and runtime.layout is None:
-                logger.warning(
-                    "runtime file %s: no choices are offered for a dialog above its input box, as one the conversation "
-                    "quotes looks the same: add a [layout] with the `item` a line of the conversation starts with",
-                    file,
-                )
+            if shipped is not None:
+                _tell_counts(runtime, file, ignored, since)
         except ValueError as exc:
             # A broken user file must not take the daemon down; log and keep the shipped default.
             logger.error("ignoring runtime file %s: %s", file, exc)
@@ -2689,23 +3009,29 @@ def merge_path(path: str) -> list[str]:
     return [part for part in path.split(".") if part]
 
 
-def _checked_choice_lines(config: RuntimeConfig, file: str) -> RuntimeConfig:
-    """`config` without a rule whose choices take several lines (`choice_lines`) where its menu names checkboxes:
-    there a deeper line is a wrapped label and a shallower one the list's action row, which pairing a label with
-    the line under it would read as its description. Each such rule is dropped, logged."""
-    if not config.menu.checkboxes:
-        return config
-    kept = [r for r in config.rules if r.choice_lines == 1]
-    if len(kept) == len(config.rules):
-        return config
-    for rule in config.rules:
-        if rule.choice_lines != 1:
-            said = (
-                "choice_lines cannot be used with [menu] checkboxes "
-                "(remove choice_lines from the rule or checkboxes from [menu])"
-            )
-            logger.error("ignoring rules %s in runtime file %s: %s", rule.name, file, said)
-    return config.model_copy(update={"rules": kept})
+def checked_box(config: RuntimeConfig, file: str) -> RuntimeConfig:
+    """`config` with one way to read its input box (`[layout] typed`, else `[submit] box`), and with no queue it cannot
+    read; what goes is logged."""
+    submit, typed = config.submit, config.layout is not None and config.layout.typed is not None
+    changed: dict[str, Any] = {}
+    if submit is not None and submit.box is not None and typed:
+        logger.warning(
+            "ignoring submit.box in runtime file %s: its input box, and what is typed in it, is read by [layout]", file
+        )
+        changed["submit"] = submit.model_copy(update={"box": None})
+    elif submit is not None and submit.box is None and not typed:
+        logger.error(
+            "ignoring [submit] in runtime file %s: typed messages are not checked, as nothing says how to read its "
+            "input box: add `typed` to its [layout], or `box` to its [submit]", file,
+        )  # fmt: skip
+        changed["submit"] = None
+    if config.send_queued is not None and config.layout is None:
+        logger.warning(
+            "ignoring [send_queued] in runtime file %s: what a message opens with is said by a [layout], and it has "
+            "none", file,
+        )  # fmt: skip
+        changed["send_queued"] = None
+    return config.model_copy(update=changed) if changed else config
 
 
 def _checked_launch(config: RuntimeConfig, file: str) -> RuntimeConfig:

@@ -9,6 +9,7 @@ const modal = $("modal");
 const modalTitle = $("modal-title");
 const modalBody = $("modal-body");
 const modalCopy = $("modal-copy");
+let modalCopyTimer = null;
 const scrollTopBtn = $("scroll-top-btn");
 const SCROLL_TOP_AT = 280;
 
@@ -19,12 +20,18 @@ const state = {
     requestFilter: "",
     requestIdFilter: null,
     logLevel: "",
+    itemsSearch: "",
+    logsSearch: "",
     modalRaw: "",
     jobsLoadError: null,
     expandedItemNests: new Set(),
     scrollLoading: false,
     scrollObserver: null,
+    currentJobId: "",
+    currentJobTab: "",
 };
+
+let infiniteLoadSeq = 0;
 
 const LIVE_RECONNECT_MS = 2000;
 const live = {ws: null, key: "", timer: null};
@@ -214,18 +221,26 @@ const jobIdPath = (jobId) => String(jobId ?? "")
 
 const jobApiPath = (jobId, suffix = "") => `/api/jobs/${jobIdPath(jobId)}${suffix}`;
 
-const jobHash = (jobId, tab, {req = "", level = ""} = {}) => {
-    const q = new URLSearchParams({tab});
-    if (req) q.set("req", req);
-    if (level) q.set("level", level);
-    return `#/job/${jobIdPath(jobId)}?${q}`;
+const jobHash = (jobId, tab, {req = "", level = "", q = ""} = {}) => {
+    const params = new URLSearchParams({tab});
+    if (req) params.set("req", req);
+    if (level) params.set("level", level);
+    if (q) params.set("q", q);
+    return `#/job/${jobIdPath(jobId)}?${params}`;
 };
 
-const goJobTab = (jobId, tab, {req = "", level = ""} = {}) => {
+const jobTabHashOpts = (tab) => {
+    if (tab === "items") return {q: state.itemsSearch};
+    if (tab === "logs") return {level: state.logLevel, q: state.logsSearch};
+    if (tab === "requests") return {req: state.requestFilter};
+    return {};
+};
+
+const goJobTab = (jobId, tab, opts = null) => {
     Object.keys(state.jobPage).forEach((k) => {
         state.jobPage[k] = 1;
     });
-    setHash(jobHash(jobId, tab, {req, level}));
+    setHash(jobHash(jobId, tab, opts ?? jobTabHashOpts(tab)));
 };
 
 const statusPill = (status) => {
@@ -316,6 +331,28 @@ const HOME_JOBS_CFG = {
     },
 };
 
+const tabSearchField = (id, label, value, placeholder, {wide = false} = {}) =>
+    `<div class="field tab-search-field${wide ? " tab-search-field--wide" : ""}"><input type="search" id="${id}" aria-label="${esc(label)}" placeholder="${esc(placeholder)}" value="${esc(value)}" autocomplete="off" spellcheck="false" /></div>`;
+
+function bindTabSearch(container, reset, {inputId, getValue, setValue, jobId, tab}) {
+    if (!reset) return;
+    const input = container.querySelector(inputId);
+    if (!input || input.dataset.searchBound === "1") return;
+    input.dataset.searchBound = "1";
+    let timer;
+    input.addEventListener("input", () => {
+        clearTimeout(timer);
+        timer = setTimeout(async () => {
+            const v = input.value.trim();
+            if (v === getValue()) return;
+            setValue(v);
+            state.jobPage[tab === "items" ? "items" : "logs"] = 1;
+            syncJobHashQuiet(jobId, tab);
+            await reloadJobListTab(tab, jobId);
+        }, 300);
+    });
+}
+
 function bindJobsFilters(onChange) {
     const spiderInput = view.querySelector("#filter-spider");
     let spiderTimer;
@@ -365,12 +402,25 @@ function liveSend(msg) {
     if (live.ws?.readyState === WebSocket.OPEN) live.ws.send(JSON.stringify(msg));
 }
 
+function releaseLiveSocket(ws) {
+    if (!ws) return;
+    ws.onopen = null;
+    ws.onmessage = null;
+    ws.onerror = null;
+    if (ws.readyState === WebSocket.OPEN) {
+        ws.onclose = null;
+        ws.close();
+    } else if (ws.readyState === WebSocket.CONNECTING) {
+        ws.onclose = null;
+        ws.addEventListener("open", () => ws.close(), {once: true});
+    }
+}
+
 function liveClose() {
     clearTimeout(live.timer);
     live.timer = null;
     if (live.ws) {
-        live.ws.onclose = null;
-        live.ws.close();
+        releaseLiveSocket(live.ws);
         live.ws = null;
     }
     live.key = "";
@@ -380,6 +430,7 @@ function patchJobLive(job) {
     patchJobSummary(job);
     const statusEl = view.querySelector(".tabs-status");
     if (statusEl) statusEl.innerHTML = statusPill(job.status);
+    patchOverviewLive(job);
 }
 
 function patchHomeLive(jobs, dashboard) {
@@ -421,18 +472,30 @@ function syncLive() {
         return;
     }
     const key = JSON.stringify(sub);
-    if (live.ws?.readyState === WebSocket.OPEN) {
+    const rs = live.ws?.readyState;
+    if (rs === WebSocket.OPEN) {
         if (key !== live.key) {
             live.key = key;
             liveSend(sub);
         }
         return;
     }
-    liveClose();
+    if (rs === WebSocket.CONNECTING || rs === WebSocket.CLOSING) {
+        live.key = key;
+        return;
+    }
     live.key = key;
     const proto = location.protocol === "https:" ? "wss:" : "ws:";
     live.ws = new WebSocket(`${proto}//${location.host}/ws/live`);
-    live.ws.onopen = () => liveSend(sub);
+    live.ws.onopen = () => {
+        const current = liveSubscribePayload();
+        if (!current) {
+            liveClose();
+            return;
+        }
+        live.key = JSON.stringify(current);
+        liveSend(current);
+    };
     live.ws.onmessage = (ev) => {
         try {
             onLiveMessage(JSON.parse(ev.data));
@@ -457,11 +520,12 @@ function teardownInfiniteScroll() {
     state.scrollObserver?.disconnect();
     state.scrollObserver = null;
     state.scrollLoading = false;
+    view.querySelectorAll(".overview-chart").forEach((canvas) => destroyOverviewChart(canvas));
 }
 
-function infiniteFooter(loaded, total, {loading = false} = {}) {
-    const msg = loading ? "Loading more…" : `Showing ${fmtNum(loaded)} of ${fmtNum(total)} · scroll for more`;
-    return `<div class="infinite-footer" data-infinite-footer><span>${msg}</span><div class="infinite-sentinel" aria-hidden="true"></div></div>`;
+function infiniteFooter(loaded, total) {
+    const msg = `Showing ${fmtNum(loaded)} of ${fmtNum(total)} · scroll for more`;
+    return `<div class="infinite-footer" data-infinite-footer><span class="infinite-count">${msg}</span><span class="infinite-spinner" role="status" aria-label="Loading more"></span><div class="infinite-sentinel" aria-hidden="true"></div></div>`;
 }
 
 function setupInfiniteScroll(container, hasMore, onLoadMore) {
@@ -495,10 +559,15 @@ function patchInfiniteFooter(container, loaded, total, done) {
 
 async function loadInfinitePage(container, ctx, cfg, reset = false) {
     const {key, pageSize, url, loadingLabel, renderChunk, buildShell, afterPage} = cfg;
-    if (state.scrollLoading || (!reset && container.dataset[`${key}Done`] === "1")) return;
+    const loadId = ++infiniteLoadSeq;
+    if (!reset) {
+        if (state.scrollLoading) return;
+        if (container.dataset[`${key}Done`] === "1") return;
+    }
 
     const page = reset ? 1 : Number(container.dataset[`${key}Page`] || 0) + 1;
     if (reset) {
+        if (key === "items") syncExpandedItemNests(container, "save");
         container.dataset[`${key}Page`] = "0";
         container.dataset[`${key}Done`] = "";
         container.innerHTML = `<div class="empty">Loading ${loadingLabel}…</div>`;
@@ -509,10 +578,12 @@ async function loadInfinitePage(container, ctx, cfg, reset = false) {
     try {
         data = await api(url(ctx, page));
     } catch (err) {
+        if (loadId !== infiniteLoadSeq) return;
         if (reset) container.innerHTML = `<div class="error-banner">${esc(err.message)}</div>`;
         setInfiniteLoading(container, false);
         return;
     }
+    if (loadId !== infiniteLoadSeq) return;
 
     const pageSz = data.page_size || pageSize;
     const base = (data.page - 1) * pageSz;
@@ -527,6 +598,7 @@ async function loadInfinitePage(container, ctx, cfg, reset = false) {
         container.querySelector(`[data-infinite-list="${key}"]`)?.insertAdjacentHTML("beforeend", chunk);
         patchInfiniteFooter(container, loaded, data.total, done);
     }
+    if (key === "items") syncExpandedItemNests(container, "restore");
 
     container.dataset[`${key}Page`] = String(data.page);
     container.dataset[`${key}Done`] = done ? "1" : "";
@@ -674,6 +746,7 @@ const parseRoute = () => {
         const tab = JOB_TABS.has(tabParam) ? tabParam : "items";
         const req = params.get("req");
         const level = params.get("level");
+        const searchQ = params.get("q") || "";
         const rawId = pathPart.slice("/job/".length).replace(/\/+$/, "");
         return {
             name: "job",
@@ -681,6 +754,7 @@ const parseRoute = () => {
             tab,
             req: req === "ok" || req === "fail" ? req : "",
             logLevel: level ? level.toUpperCase() : "",
+            searchQ,
         };
     }
     return {
@@ -692,16 +766,25 @@ const setHash = (path) => {
     if (location.hash !== path) location.hash = path;
 };
 
+/** Update job hash in the URL without firing ``hashchange`` (keeps search focus). */
+function syncJobHashQuiet(jobId, tab) {
+    const path = jobHash(jobId, tab, jobTabHashOpts(tab));
+    if (location.hash === path) return;
+    history.replaceState(null, "", `${location.pathname}${location.search}${path}`);
+}
+
 function openModal(title, obj) {
     modalTitle.textContent = title;
     state.modalRaw = JSON.stringify(obj, null, 2);
     modalBody.innerHTML = highlightJson(obj);
+    modalCopy?.classList.remove("is-copied");
     modal.hidden = false;
     liveSetPaused(true);
 }
 
 function closeModal() {
     modal.hidden = true;
+    modalCopy?.classList.remove("is-copied");
     liveSetPaused(false);
 }
 
@@ -709,11 +792,11 @@ modal.querySelectorAll("[data-close]").forEach((el) => el.addEventListener("clic
 modalCopy?.addEventListener("click", async () => {
     try {
         await navigator.clipboard.writeText(state.modalRaw);
-        modalCopy.textContent = "Copied";
-        setTimeout(() => {
-            modalCopy.textContent = "Copy";
-        }, 1500);
+        modalCopy.classList.add("is-copied");
+        clearTimeout(modalCopyTimer);
+        modalCopyTimer = setTimeout(() => modalCopy.classList.remove("is-copied"), 2000);
     } catch (_) {
+        /* ignore */
     }
 });
 
@@ -725,10 +808,15 @@ document.addEventListener("keydown", (e) => {
 
 function renderConnection(info) {
     if (!connTitle || !connBody) return;
-    connTitle.textContent = info.title || "Connection";
+    connTitle.textContent = "Connection";
     const rows = [["Type", info.destination === "database" ? info.kind : "search"], ["Endpoint", info.display_url], info.schema ? ["Schema", info.schema] : null, ["Jobs table", info.jobs_table], ["Items table", info.items_table],]
         .filter(Boolean)
-        .map(([k, v]) => `<div class="conn-row"><dt>${esc(k)}</dt><dd class="mono">${esc(v)}</dd></div>`)
+        .map(([k, v]) => {
+            const val = k === "Type"
+                ? `<span class="chip chip-muted">${esc(String(v).toLowerCase())}</span>`
+                : `<span class="mono">${esc(v)}</span>`;
+            return `<div class="conn-row"><dt>${esc(k)}</dt><dd>${val}</dd></div>`;
+        })
         .join("");
     connBody.innerHTML = rows || '<p class="conn-empty">No connection info</p>';
 }
@@ -815,7 +903,6 @@ async function renderJobs({keepSpiderFocus = false} = {}) {
         }
         const listRoot = view.querySelector("[data-infinite-container]");
         await loadInfinitePage(listRoot, null, HOME_JOBS_CFG, true);
-        syncLive();
     } catch (err) {
         const message = err?.message || "Request failed";
         state.jobsLoadError = message;
@@ -839,17 +926,19 @@ async function renderJob(jobId, tab) {
         view.innerHTML = `<div class="jobs-board job-board">${breadcrumbForJob(job.spider_name || "Job", job.job_id)}${jobsBoardStack(`${renderMetricCards(job, "job")}<div class="panel panel--tabs job-detail-panel"><div class="tab-frame"><div class="tabs-row"><nav class="tabs" role="tablist" aria-label="Job sections">${tabs}</nav><div class="tabs-status">${statusPill(job.status)}</div></div><div id="tab-body" class="tab-body" role="tabpanel"></div></div></div>`)}</div>`;
         bindJobIdCopy(view);
         view.querySelectorAll(".tab").forEach((btn) => {
-            btn.addEventListener("click", () => goJobTab(jobId, btn.dataset.tab));
+            btn.addEventListener("click", () => goJobTab(jobId, btn.dataset.tab, jobTabHashOpts(btn.dataset.tab)));
         });
         const body = view.querySelector("#tab-body");
         const tabRender = {
-            overview: () => renderOverviewTab(body, job),
+            overview: async () => renderOverviewTab(body, job),
             stats: () => renderStatsTab(body, job),
             items: () => renderItemsTab(body, jobId),
             requests: () => renderRequestsTab(body, jobId),
             logs: () => renderLogsTab(body, jobId),
         };
         await tabRender[tab]?.();
+        state.currentJobId = jobId;
+        state.currentJobTab = tab;
         syncLive();
     } catch (err) {
         view.innerHTML = `<div class="error-banner">${esc(err.message)}</div>`;
@@ -1002,11 +1091,17 @@ function bindItemJsonButtons(container) {
     });
 }
 
+const itemsToolbar = () =>
+    tabToolbar(
+        tabSearchField("items-search", "Search items", state.itemsSearch, "Search…", {wide: true}),
+    );
+
 const ITEMS_TAB = {
     key: "items",
     pageSize: ITEMS_PAGE_SIZE,
     loadingLabel: "items",
-    url: (ctx, page) => `${jobApiPath(ctx)}/items?page=${page}&page_size=${ITEMS_PAGE_SIZE}`,
+    url: (ctx, page) =>
+        `${jobApiPath(ctx)}/items?${jobListQuery(page, ITEMS_PAGE_SIZE, {q: state.itemsSearch || null})}`,
     renderChunk(data, base, container) {
         if (!container._itemsData) container._itemsData = [];
         return data.items
@@ -1017,9 +1112,31 @@ const ITEMS_TAB = {
             })
             .join("");
     },
-    buildShell: (chunk, _data, footer) => `${tabToolbarSpacer()}${infiniteListBody("items", chunk, ["📦", "No items", "This job has not scraped any items yet."])}${footer}`,
-    afterPage(container) {
+    listHostHtml(chunk, data, footer) {
+        const empty = state.itemsSearch
+            ? ["📦", "No matching items", "Try a different search term."]
+            : ["📦", "No items", "This job has not scraped any items yet."];
+        const body = chunk
+            ? infiniteListBody("items", chunk, empty)
+            : data.total > 0
+              ? infiniteListBody("items", chunk, empty)
+              : emptyState(...empty);
+        return `${body}${footer}`;
+    },
+    buildShell(chunk, data, footer) {
+        return `${itemsToolbar()}<div class="tab-list-host" data-tab-list-host>${ITEMS_TAB.listHostHtml(chunk, data, footer)}</div>`;
+    },
+    afterPage(container, jobId, {reset}) {
         bindItemJsonButtons(container);
+        bindTabSearch(container, reset, {
+            inputId: "#items-search",
+            getValue: () => state.itemsSearch,
+            setValue: (v) => {
+                state.itemsSearch = v;
+            },
+            jobId,
+            tab: "items",
+        });
     },
 };
 
@@ -1065,7 +1182,190 @@ function overviewMetricLink(jobId, count, navKey) {
     return nav ? jobNavLink(jobId, label, nav, "overview-metric-link") : esc(label);
 }
 
-function renderOverviewTab(body, job) {
+function overviewChartSeriesColors(canvas) {
+    const panel = canvas?.closest?.(".overview-chart-panel") || document.documentElement;
+    const style = getComputedStyle(panel);
+    return {
+        items: style.getPropertyValue("--chart-color-items").trim() || "#0ea5e9",
+        requests: style.getPropertyValue("--chart-color-requests").trim() || "#6366f1",
+        errors: style.getPropertyValue("--chart-color-errors").trim() || "#dc2626",
+    };
+}
+
+const formatChartElapsed = (sec) => {
+    // The two largest non-zero units, e.g. "1 m 5 s", "3 h 43 m", "2 d 31 s".
+    let s = Math.max(0, Math.round(Number(sec) || 0));
+    const parts = [];
+    for (const [size, unit] of [[86400, "d"], [3600, "h"], [60, "m"], [1, "s"]]) {
+        const n = Math.floor(s / size);
+        if (n) parts.push(`${n} ${unit}`);
+        s %= size;
+    }
+    return parts.slice(0, 2).join(" ") || "0 s";
+};
+
+/** Evenly spaced X-axis labels: as many as fit the chart width, up to 18 intervals. */
+function overviewChartXTicks(duration, axisWidth) {
+    const fit = Math.floor(axisWidth / 64);
+    // Labels round to whole seconds, so very short jobs get one label per second at most.
+    const intervals = Math.max(1, Math.min(18, fit, Math.floor(duration)));
+    return Array.from({length: intervals + 1}, (_, i) => ({value: (duration * i) / intervals}));
+}
+
+function overviewChartTheme() {
+    const root = getComputedStyle(document.documentElement);
+    return {
+        muted: root.getPropertyValue("--muted").trim() || "#94a3b8",
+        border: root.getPropertyValue("--border").trim() || "#334155",
+        text: root.getPropertyValue("--text-secondary").trim() || "#cbd5e1",
+        tooltipBg: root.getPropertyValue("--surface-2").trim() || "#1e293b",
+    };
+}
+
+function destroyOverviewChart(canvas) {
+    if (!canvas) return;
+    canvas.chart?.destroy();
+    canvas.chart = null;
+}
+
+function mountOverviewActivityChart(canvas, data) {
+    const points = data?.points;
+    if (!canvas || !points?.length || typeof Chart === "undefined") return;
+    const duration = Math.max(1, Number(data.duration_seconds) || points[points.length - 1]?.t || 1);
+    const xy = (key) => points.map((p) => ({x: p.t || 0, y: p[key] || 0}));
+    if (canvas.chart) {
+        // Live refresh: swap the data in place so the hover and hidden series survive.
+        canvas.chart.data.datasets.forEach((d) => (d.data = xy(d.key)));
+        canvas.chart.options.scales.x.max = duration;
+        canvas.chart.update("none");
+        return;
+    }
+    const theme = overviewChartTheme();
+    const colors = overviewChartSeriesColors(canvas);
+    const series = (label, key, yAxisID) => ({
+        label,
+        key,
+        data: xy(key),
+        borderColor: colors[key],
+        backgroundColor: colors[key],
+        yAxisID,
+        tension: 0.35,
+        pointRadius: 0,
+        pointHoverRadius: 4,
+        borderWidth: 2,
+    });
+    canvas.chart = new Chart(canvas.getContext("2d"), {
+        type: "line",
+        data: {
+            datasets: [
+                series("Items", "items", "y1"),
+                series("Requests", "requests", "y"),
+                series("Errors", "errors", "yErrors"),
+            ],
+        },
+        options: {
+            maintainAspectRatio: false,
+            interaction: {mode: "index", intersect: false},
+            layout: {padding: {top: 6, right: 2, left: 2, bottom: 2}},
+            plugins: {
+                legend: {
+                    position: "bottom",
+                    labels: {
+                        color: theme.text,
+                        usePointStyle: true,
+                        pointStyle: "line",
+                        boxWidth: 28,
+                        padding: 14,
+                        font: {size: 11, weight: "600"},
+                    },
+                },
+                tooltip: {
+                    backgroundColor: theme.tooltipBg,
+                    titleColor: theme.text,
+                    bodyColor: theme.text,
+                    borderColor: theme.border,
+                    borderWidth: 1,
+                    padding: 10,
+                    callbacks: {
+                        title: (items) => formatChartElapsed(items[0]?.parsed?.x),
+                        label: (ctx) => `${ctx.dataset.label}: ${fmtNum(ctx.parsed.y)}`,
+                    },
+                },
+            },
+            scales: {
+                x: {
+                    type: "linear",
+                    min: 0,
+                    max: duration,
+                    grid: {color: theme.border},
+                    afterBuildTicks: (axis) => {
+                        axis.ticks = overviewChartXTicks(axis.max, axis.width);
+                    },
+                    ticks: {
+                        color: theme.muted,
+                        maxRotation: 0,
+                        autoSkip: false,
+                        padding: 10,
+                        font: {size: 11, weight: "500"},
+                        callback: (v) => formatChartElapsed(v),
+                    },
+                },
+                y: {
+                    position: "left",
+                    grid: {color: theme.border},
+                    ticks: {color: theme.muted, padding: 4},
+                    title: {
+                        display: true,
+                        text: "Requests",
+                        color: theme.muted,
+                        font: {size: 11, weight: "600"},
+                    },
+                },
+                y1: {
+                    position: "right",
+                    grid: {drawOnChartArea: false},
+                    ticks: {color: theme.muted, padding: 6, font: {size: 10}},
+                    title: {
+                        display: true,
+                        text: "Items",
+                        color: theme.muted,
+                        font: {size: 11, weight: "600"},
+                        padding: {top: 0, bottom: 6},
+                    },
+                },
+                // Errors are tiny next to requests, so they get their own unlabelled
+                // scale: the line shows when errors happened, the tooltip how many.
+                yErrors: {display: false, min: 0, suggestedMax: 1},
+            },
+        },
+    });
+}
+
+function jobActivityFallback(job) {
+    const started = parseJobTime(job.started_at);
+    const finished = parseJobTime(job.finished_at);
+    let duration = Number(job.elapsed_seconds);
+    if (!Number.isFinite(duration) || duration <= 0) {
+        duration = started && finished ? Math.max(1, (finished - started) / 1000) : 1;
+    }
+    const requests = Number(job.requests_count) || 0;
+    const items = Number(job.items_count) || 0;
+    const errors = Number(job.errors_count) || 0;
+    const steps = Math.min(48, Math.max(12, Math.max(requests, items, 4)));
+    const points = [];
+    for (let i = 0; i <= steps; i++) {
+        const t = (duration * i) / steps;
+        points.push({
+            t,
+            requests: Math.round((requests * i) / steps),
+            items: Math.round((items * i) / steps),
+            errors: Math.round((errors * i) / steps),
+        });
+    }
+    return {duration_seconds: duration, points};
+}
+
+function overviewDetailRows(job) {
     const id = job.job_id || "";
     const spider = (job.spider_name || "").trim();
     const args = job.spider_args;
@@ -1073,7 +1373,7 @@ function renderOverviewTab(body, job) {
     const argsHtml = argKeys.length
         ? `<span class="overview-args">${argKeys.flatMap((k) => overviewArgTokens(k, args[k])).join(", ")}</span>`
         : overviewPh("No arguments recorded");
-    const rows = [
+    return [
         ["ID", `<span class="mono">${esc(id || "—")}</span>`],
         ["Outcome", outcomePill(job.finish_reason, job.status)],
         ["Spider", spider ? `<a href="#/?spider=${encodeURIComponent(spider)}" class="overview-spider-link">${esc(spider)}</a>` : overviewPh()],
@@ -1088,10 +1388,48 @@ function renderOverviewTab(body, job) {
         ["Requests", overviewMetricLink(id, job.requests_count, "requests")],
         ["Stats", overviewMetricLink(id, job.stats_count, "stats")],
     ].map(([label, html]) => requestFieldRow(label, html)).join("");
-    const table = `<table class="stats-table overview-details-table"><tbody>${rows}</tbody></table>`;
-    body.innerHTML = jobStaticTabHtml(
-        `<article class="item-panel overview-panel"><header class="item-panel-head"><div class="item-panel-title"><span class="item-panel-label">Job details</span></div></header>${table}</article>`
-    );
+}
+
+async function loadOverviewChart(canvas, job) {
+    let activity = null;
+    try {
+        activity = await api(jobApiPath(job.job_id || "", "/activity"));
+    } catch (_) {
+        /* keep the current chart, or draw a straight line from the job totals */
+    }
+    if (!canvas.isConnected) return;
+    if (activity?.points?.length) mountOverviewActivityChart(canvas, activity);
+    else if (!canvas.chart) mountOverviewActivityChart(canvas, jobActivityFallback(job));
+}
+
+async function renderOverviewTab(body, job) {
+    const table = `<table class="stats-table overview-details-table"><tbody>${overviewDetailRows(job)}</tbody></table>`;
+    const details = `<article class="item-panel overview-panel"><header class="item-panel-head"><div class="item-panel-title"><span class="item-panel-label">Job details</span></div></header>${table}</article>`;
+    const chart = `<article class="item-panel overview-chart-panel"><header class="item-panel-head"><div class="item-panel-title"><span class="item-panel-label">Activity</span></div></header><div class="overview-chart-box"><canvas class="overview-chart" role="img" aria-label="Cumulative items, requests and errors over time"></canvas></div></article>`;
+    body.innerHTML = jobStaticTabHtml(`${chart}${details}`);
+    const canvas = body.querySelector(".overview-chart");
+    if (!canvas) return;
+    if (job.status !== "running") canvas.dataset.status = job.status;
+    await loadOverviewChart(canvas, job);
+}
+
+const OVERVIEW_CHART_REFRESH_MS = 5000;
+let overviewChartTimer = null;
+
+/** Live update of the Overview tab: details on every change, chart every few seconds. */
+function patchOverviewLive(job) {
+    const tbody = view.querySelector(".overview-details-table tbody");
+    if (!tbody) return;
+    tbody.innerHTML = overviewDetailRows(job);
+    const canvas = view.querySelector(".overview-chart");
+    // A finished job's chart is final; reload only while it runs or when its status changes.
+    if (!canvas || canvas.dataset.status === job.status) return;
+    if (job.status !== "running") canvas.dataset.status = job.status;
+    // The timer fires after the latest update, so the chart also catches the job's last rows.
+    overviewChartTimer ??= setTimeout(() => {
+        overviewChartTimer = null;
+        if (canvas.isConnected) loadOverviewChart(canvas, job);
+    }, OVERVIEW_CHART_REFRESH_MS);
 }
 
 function formatStatValue(v) {
@@ -1171,12 +1509,16 @@ const REQUESTS_TAB = {
     renderChunk: (data, base) => data.items.map((r, i) => requestPanelHtml(r, base + i)).join(""),
     buildShell: (chunk, _data, footer) => `${requestsToolbarHtml()}${infiniteListBody("requests", chunk, ["🌐", "No requests", "Request logging may be disabled for this crawl."])}${footer}`,
     afterPage(container, jobId, {reset}) {
-        bindOnReset(container, reset, [["#req-filter", "change", (e) => {
+        bindOnReset(container, reset, [["#req-filter", "change", async (e) => {
             state.requestFilter = e.target.value;
-            renderJob(jobId, "requests");
-        }], ["#req-clear-id", "click", () => {
+            state.jobPage.requests = 1;
+            syncJobHashQuiet(jobId, "requests");
+            await reloadJobListTab("requests", jobId);
+        }], ["#req-clear-id", "click", async () => {
             state.requestIdFilter = null;
-            renderJob(jobId, "requests");
+            state.jobPage.requests = 1;
+            syncJobHashQuiet(jobId, "requests");
+            await reloadJobListTab("requests", jobId);
         }],]);
         bindRequestParentLinks(container, jobId);
     },
@@ -1243,29 +1585,137 @@ const logRowHtml = (log, idx) => {
     return `<tr class="log-row log-row--${rowLv}"><td class="log-idx" data-label="#"><span class="log-idx-num">${idx}</span></td><td class="log-time" data-label="Time">${fmtTime(log.time)}</td><td data-label="Level"><span class="log-level level-${esc(lv)}">${esc(lv)}</span></td><td class="log-msg-cell" data-label="Message">${logMsgHtml(logLineText(log))}</td></tr>`;
 };
 
-const logsToolbar = () => tabToolbar(filterSelect("log-level", "Filter log level", state.logLevel, LOG_LEVEL_OPTS));
+const logsToolbar = () =>
+    tabToolbar(
+        `${tabSearchField("logs-search", "Search logs", state.logsSearch, "Search…", {wide: true})}${filterSelect("log-level", "Filter log level", state.logLevel, LOG_LEVEL_OPTS)}`,
+    );
 
 const LOGS_TAB = {
     key: "logs",
     pageSize: LOGS_PAGE_SIZE,
     loadingLabel: "logs",
-    url: (ctx, page) => `${jobApiPath(ctx)}/logs?${jobListQuery(page, LOGS_PAGE_SIZE, {level: state.logLevel || null})}`,
+    url: (ctx, page) =>
+        `${jobApiPath(ctx)}/logs?${jobListQuery(page, LOGS_PAGE_SIZE, {
+            level: state.logLevel || null,
+            q: state.logsSearch || null,
+        })}`,
     renderChunk: (data, base) => data.items.map((log, i) => logRowHtml(log, base + i)).join(""),
-    buildShell(chunk, data, footer) {
-        if (!data.items.length) {
-            return `${logsToolbar()}${emptyState("📋", "No logs", "No log lines were stored for this job.")}`;
+    listHostHtml(chunk, data, footer) {
+        const filtered = Boolean(state.logsSearch || state.logLevel);
+        if (!data.items.length && !chunk) {
+            const empty = filtered
+                ? ["📋", "No matching logs", "Try another search term or log level."]
+                : ["📋", "No logs", "No log lines were stored for this job."];
+            return emptyState(...empty);
         }
         const panelBody = `<table class="logs-table"><thead><tr><th class="log-idx">#</th><th>Time</th><th>Level</th><th>Message</th></tr></thead><tbody data-infinite-list="logs">${chunk}</tbody></table>`;
         const panel = `<article class="item-panel logs-panel"><header class="item-panel-head"><div class="item-panel-title"><span class="item-panel-label">Logs</span></div></header>${panelBody}</article>`;
-        return `${logsToolbar()}<div class="items-list">${panel}</div>${footer}`;
+        return `<div class="items-list">${panel}</div>${footer}`;
     },
-    afterPage: (container, jobId, {reset}) => bindOnReset(container, reset, [["#log-level", "change", (e) => {
-        state.logLevel = e.target.value;
-        renderJob(jobId, "logs");
-    },],]),
+    buildShell(chunk, data, footer) {
+        return `${logsToolbar()}<div class="tab-list-host" data-tab-list-host>${LOGS_TAB.listHostHtml(chunk, data, footer)}</div>`;
+    },
+    afterPage: (container, jobId, {reset}) => {
+        bindOnReset(container, reset, [
+            [
+                "#log-level",
+                "change",
+                async (e) => {
+                    state.logLevel = e.target.value;
+                    state.jobPage.logs = 1;
+                    syncJobHashQuiet(jobId, "logs");
+                    await reloadJobListTab("logs", jobId);
+                },
+            ],
+        ]);
+        bindTabSearch(container, reset, {
+            inputId: "#logs-search",
+            getValue: () => state.logsSearch,
+            setValue: (v) => {
+                state.logsSearch = v;
+            },
+            jobId,
+            tab: "logs",
+        });
+    },
 };
 
 const renderLogsTab = (container, jobId) => loadInfinitePage(container, jobId, LOGS_TAB, true);
+
+const JOB_LIST_TABS = {items: ITEMS_TAB, logs: LOGS_TAB, requests: REQUESTS_TAB};
+
+function syncTabSearchInputs(tab) {
+    if (tab === "logs") {
+        const el = view.querySelector("#logs-search");
+        if (el) el.value = state.logsSearch;
+        const lv = view.querySelector("#log-level");
+        if (lv) lv.value = state.logLevel;
+    } else if (tab === "items") {
+        const el = view.querySelector("#items-search");
+        if (el) el.value = state.itemsSearch;
+    }
+}
+
+async function reloadJobListHost(container, jobId, cfg) {
+    const host = container.querySelector("[data-tab-list-host]");
+    if (!host || typeof cfg.listHostHtml !== "function") {
+        await loadInfinitePage(container, jobId, cfg, true);
+        return;
+    }
+    const {key, url, loadingLabel, renderChunk, listHostHtml, pageSize, afterPage} = cfg;
+    const loadId = ++infiniteLoadSeq;
+    teardownInfiniteScroll();
+    container.dataset[`${key}Page`] = "0";
+    container.dataset[`${key}Done`] = "";
+    state.jobPage[key] = 1;
+    if (key === "items") {
+        state.expandedItemNests.clear();
+        delete container._itemsData;
+    }
+    host.innerHTML = `<div class="empty">Loading ${loadingLabel}…</div>`;
+    setInfiniteLoading(container, true);
+    let data;
+    try {
+        data = await api(url(jobId, 1));
+    } catch (err) {
+        if (loadId !== infiniteLoadSeq) return;
+        host.innerHTML = `<div class="error-banner">${esc(err.message)}</div>`;
+        setInfiniteLoading(container, false);
+        return;
+    }
+    if (loadId !== infiniteLoadSeq) return;
+    const chunk = renderChunk(data, 0, container);
+    const pageSz = data.page_size || pageSize;
+    const done = data.page >= data.pages;
+    const footer = data.total && !done ? infiniteFooter(data.items.length, data.total) : "";
+    host.innerHTML = listHostHtml(chunk, data, footer);
+    if (key === "items") syncExpandedItemNests(container, "restore");
+    container.dataset[`${key}Page`] = "1";
+    container.dataset[`${key}Done`] = done ? "1" : "";
+    afterPage?.(container, jobId, {reset: false, data});
+    setInfiniteLoading(container, false);
+    setupInfiniteScroll(container, !done, () => loadInfinitePage(container, jobId, cfg, false));
+}
+
+async function reloadJobListTab(tab, jobId) {
+    const body = view.querySelector("#tab-body");
+    const cfg = JOB_LIST_TABS[tab];
+    if (!body || !cfg) {
+        await renderJob(jobId, tab);
+        return;
+    }
+    if ((tab === "items" || tab === "logs") && body.querySelector("[data-tab-list-host]")) {
+        await reloadJobListHost(body, jobId, cfg);
+        return;
+    }
+    teardownInfiniteScroll();
+    if (tab === "items") {
+        state.expandedItemNests.clear();
+        delete body._itemsData;
+    }
+    state.jobPage[tab] = 1;
+    await loadInfinitePage(body, jobId, cfg, true);
+}
 
 async function render() {
     const route = parseRoute();
@@ -1273,6 +1723,19 @@ async function render() {
     if (route.name === "job") {
         state.requestFilter = route.req;
         state.logLevel = route.logLevel;
+        if (route.tab === "items") state.itemsSearch = route.searchQ;
+        if (route.tab === "logs") state.logsSearch = route.searchQ;
+        const sameShell =
+            state.currentJobId === route.jobId &&
+            state.currentJobTab === route.tab &&
+            JOB_LIST_TABS[route.tab] &&
+            view.querySelector("#tab-body");
+        if (sameShell) {
+            syncTabSearchInputs(route.tab);
+            await reloadJobListTab(route.tab, route.jobId);
+            syncLive();
+            return;
+        }
         await renderJob(route.jobId, route.tab);
         return;
     }

@@ -390,6 +390,24 @@ struct OptimizeParameters: packingsolver::Parameters<Instance, Solution, Output>
     Counter sequential_value_correction_maximum_number_of_iterations_without_improvement = 100;
 
     /**
+     * In anytime mode, queue size of the tree search of the subproblems of
+     * the sequential value correction algorithm from which the column
+     * generation strips algorithm also runs in them, when it is selected:
+     * with a smaller queue size, the tree search is faster than its first
+     * dive, and finds solutions as good.
+     */
+    NodeId sequential_value_correction_column_generation_strips_minimum_queue_size = 64;
+
+    /**
+     * In anytime mode, queue size of the tree search of the subproblems of
+     * the sequential value correction algorithm from which the tree search
+     * hypergraph algorithm also runs in them, when it is selected: with a
+     * smaller queue size, the tree search is much faster, and the tree search
+     * hypergraph, starting from its solution, prunes little.
+     */
+    NodeId sequential_value_correction_tree_search_hypergraph_minimum_queue_size = 64;
+
+    /**
      * Size of the queue in the tree search algorithm for the pricing knapsack subproblem of
      * the column generation algorithm.
      */
@@ -419,6 +437,17 @@ struct OptimizeParameters: packingsolver::Parameters<Instance, Solution, Output>
      * 'PricingType::Intensified' calls.
      */
     bool column_generation_intensified_subproblem_use_milp_three_spaces = true;
+
+    /**
+     * Use the column generation strips algorithm, with the tree search, for
+     * the pricing knapsack subproblem of the column generation algorithm, in
+     * the 'PricingType::Intensified' calls, on the instances that the tree
+     * search maximal spaces doesn't support.
+     *
+     * In the other calls, the automatic algorithm selection doesn't select
+     * it.
+     */
+    bool column_generation_intensified_subproblem_use_column_generation_strips = true;
 
     /**
      * Maximum number of operations per item of the tree search hypergraph
@@ -505,6 +534,23 @@ struct OptimizeParameters: packingsolver::Parameters<Instance, Solution, Output>
     NodeId not_anytime_sequential_value_correction_subproblem_tree_search_maximal_spaces_queue_size = 16;
 
     /**
+     * Automatic stop factor of the limited discrepancy search of the
+     * 'column_generation_strips' algorithm (see
+     * 'ColumnGenerationStripsParameters::automatic_stop_factor').
+     *
+     * If 0, the automatic algorithm selection doesn't select the
+     * 'column_generation_strips' algorithm in the not-anytime modes.
+     */
+    double not_anytime_column_generation_strips_automatic_stop_factor = 4;
+
+    /**
+     * Minimum number of nodes of the limited discrepancy search of the
+     * 'column_generation_strips' algorithm before its automatic stop (see
+     * 'ColumnGenerationStripsParameters::automatic_stop_minimum_number_of_nodes').
+     */
+    Counter not_anytime_column_generation_strips_automatic_stop_minimum_number_of_nodes = 128;
+
+    /**
      * Maximum number of iterations of the sequential value correction
      * algorithm. It also stops when correcting the profits can't improve the
      * solution anymore, see
@@ -523,7 +569,9 @@ struct OptimizeParameters: packingsolver::Parameters<Instance, Solution, Output>
      * Maximum number of elementary operations of the 'tree_search_hypergraph'
      * algorithm (see
      * 'TreeSearchHypergraphParameters::maximum_number_of_operations'), per
-     * item of the instance (if negative: no maximum).
+     * item of the instance, counting for each item type at most the number
+     * of copies which fit in the bin (see
+     * 'tree_search_hypergraph_number_of_items') (if negative: no maximum).
      *
      * As for the queue sizes of the other tree search algorithms, the work
      * is proportional to the number of items.

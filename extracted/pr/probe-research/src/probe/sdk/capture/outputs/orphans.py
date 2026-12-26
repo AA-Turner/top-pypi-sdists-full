@@ -8,7 +8,7 @@ import errno
 import os
 import subprocess
 import sys
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from enum import Enum
 from pathlib import Path
@@ -18,17 +18,26 @@ from ....foundation.durable.run_lock import is_run_held
 from ....foundation.os_backend.os_backend import DETACHED
 from ...held_files import mask_path
 from .host_registry import (
-    _entries, _has_files_here, _has_pids_elsewhere, _has_pids_here, _is_helper_at_work, _is_log_unseen, _record_alive,
+    _entries, _has_files_here, _has_pids_elsewhere, _has_pids_here, _is_from_another_host, _is_helper_at_work, _is_log_unseen,
+    _record_alive, is_outbox_elsewhere,
 )
+from .liveness.claims import _claim_fresh
+from .liveness.left_windows import is_left_to_outbox
+from .liveness.other_hosts import OtherHosts
 from .log import state_dir
 from .recovery import (
-    RECOVER, RECOVER_UNSAID, _claim_fresh, _forked_writer_alive, _load_plan, _can_have_helper, _say_outputs_pending,
+    RECOVER, RECOVER_UNSAID, SweepPlan, _forked_writer_alive, _load_plan, _can_have_helper,
 )
+from .unfinished import PENDING_SAID_KEY, _say_outputs_pending
 
 #: How soon a waiting command starts a recovery again that ended with files left.
 _START_AGAIN_SECONDS = 5.0
 #: How many recoveries in a row may get no file further before it stops starting them.
 MAX_FRUITLESS_RECOVERIES = 3
+#: The most recoveries one command runs at once: a shared home may have the windows of a whole cluster.
+_RECOVERIES_AT_ONCE = 8
+#: The most runs one line names.
+_NAMED_RUNS = 5
 
 
 class Obstacle(str, Enum):
@@ -38,6 +47,7 @@ class Obstacle(str, Enum):
     UNLISTED = "are not listed yet, and only the container of their job can tell more"
     UNSEEN = "are in a folder this container cannot see"
     LOG_UNSEEN = "are sent, but its console log is in a folder this container cannot see"
+    OUTBOX = "may be in an outbox this machine cannot see"
     STUCK = f"could not be picked up: the last {MAX_FRUITLESS_RECOVERIES} tries got no file further"
 
 
@@ -46,9 +56,14 @@ class Orphan:
     path: Path
     record: dict[str, Any]
 
-    def say_pending(self, client: Any) -> None:
+    def say_pending(self, client: Any, key: dict[str, str] | None = None) -> None:
+        """No ``client``: through the run's outbox, with ``key``."""
         if self.record.get("sweeps") and not self.record.get("is_close_over"):
-            _say_outputs_pending(client, str(self.record["run_id"]), self.path, self.record)
+            _say_outputs_pending(client, self.path, self.record, key=key)
+
+    @property
+    def is_from_another_host(self) -> bool:
+        return _is_from_another_host(self.record)
 
     @property
     def is_taken(self) -> bool:
@@ -64,16 +79,22 @@ class Orphan:
 
     @property
     def _needs_files(self) -> bool:
-        return bool(self.record.get("sweeps")) and not self.record.get("is_swept")
+        if not self.record.get("sweeps"):
+            return False
+        return not self.record.get("is_swept") or (is_outbox_elsewhere(self.record) and _load_plan(self.record) is not None)
 
     def count_files_left(self) -> int | None:
-        """The files of its plan that nobody has queued yet; None when nobody listed them."""
+        """The files of its plan that nobody has queued yet, and all of them while that may be another machine's outbox;
+        None when nobody listed them."""
         plan = _load_plan(self.record)
-        return len(plan.list_unsent(str(self.record["run_id"]))) if plan is not None else None
+        return len(self._list_unsent(plan)) if plan is not None else None
 
-    def find_obstacle(self) -> Obstacle | None:
+    def _list_unsent(self, plan: SweepPlan) -> list[str]:
+        return list(plan.files) if is_outbox_elsewhere(self.record) else plan.list_unsent(str(self.record["run_id"]))
+
+    def find_obstacle(self, *, has_tried: bool = False) -> Obstacle | None:
         """What keeps a recovery started here from the window's files. Only for one that may be another container's: what
-        is not here is gone from the job's own."""
+        is not here is gone from the job's own. ``has_tried``: one has looked, and left the window."""
         is_folder_here = _has_files_here(self.record)
         if is_folder_here and _has_pids_here(self.record):
             return None
@@ -83,9 +104,11 @@ class Orphan:
             return Obstacle.UNLISTED if not _has_pids_here(self.record) or _is_log_unseen(self.record) else None
         if _can_have_helper(self.record, should_trust_pid=False):
             return Obstacle.HELPER
+        if is_outbox_elsewhere(self.record):  # a recovery asks what Probe's server has of it, and sends what is here
+            return Obstacle.OUTBOX if has_tried else None
         if is_folder_here:
             return None
-        unsent = plan.list_unsent(str(self.record["run_id"])) if self._needs_files else []
+        unsent = self._list_unsent(plan) if self._needs_files else []
         if not unsent:
             return Obstacle.LOG_UNSEEN if _is_log_unseen(self.record) else None
         return Obstacle.UNSEEN if len(plan.list_unseen(str(self.record.get("root")), unsent)) == len(unsent) else None
@@ -136,7 +159,7 @@ def _list_windows(run_id: str | None, has_pids_here: Callable[[dict], bool], unr
         return []
     return [
         Orphan(path, record) for path, record in entries
-        if record.get("run_id") and run_id in (None, record["run_id"]) and not is_going(path, record)
+        if record.get("run_id") and run_id in (None, record["run_id"]) and not is_left_to_outbox(record) and not is_going(path, record)
     ]  # fmt: skip
 
 
@@ -175,34 +198,60 @@ class CaptureWait:
         self.unreadable: list[str] = []
         self._unlisted_paths: set[Path] = set()
         self._tries: dict[Path, _Try] = {}
+        self._seen_at: dict[Path, float] = {}
         self._files_left: dict[Path, int | None] = {}
+        #: Outbox -> the key it kept at the first look: a pass that empties it drops the key.
+        self._keys: dict[str, dict[str, str] | None] = {}
+        self._others = OtherHosts(
+            run_id, lambda window: not is_left_to_outbox(window.record) and is_ours(Orphan(window.path, window.record)), self._load_key
+        )
 
     def look(self, now: float, *, should_start: bool = True) -> bool:
         """Whether a recovery moved since the last look: it queued a file, or is over. A row about the run is no file.
         Read before the outbox is, or what one queued last would be missed."""
         before, unreadable = {orphan.path: orphan for orphan in self.unfinished}, []
         self.unfinished = [orphan for orphan in list_unfinished(self.run_id, unreadable=unreadable) if self._is_ours(orphan)]
+        self._keys = {folder: key for folder, key in self._keys.items() if key is not None}  # one may be there by now
+        has_moved = self._others.look(now)
+        self.unfinished += [Orphan(window.path, window.record) for window in self._others.over]
+        unreadable += self._others.unreadable
         self.unreadable = [mask_path(path) for path in unreadable if self._should_say_unreadable and self._can_hide_ours(path)]
         files_left = {orphan.path: orphan.count_files_left() for orphan in self.unfinished}
         over = [orphan for path, orphan in before.items() if path not in files_left]
         self.unlisted += [orphan for orphan in over if orphan.path in self._unlisted_paths]
         self._unlisted_paths = {orphan.path for orphan in self.unfinished if not orphan.is_listed}
-        has_moved = bool(over) or any(_is_further(self._files_left.get(path), left) for path, left in files_left.items())
+        has_moved = has_moved or bool(over) or any(_is_further(self._files_left.get(path), left) for path, left in files_left.items())
         self._files_left = files_left
         self.run_ids |= {str(orphan.record["run_id"]) for orphan in self.unfinished}
         self.obstacles = {orphan.path: why for orphan in self.unfinished if (why := self._find_obstacle(orphan)) is not None}
-        for orphan in self.list_movable() if should_start else ():
-            self._start_if_nobody_has(orphan, now)
+        for orphan in self.unfinished if should_start else ():
+            key = self._load_key(orphan.record)  # now: the pass to come may drop it
+            if orphan.path not in self.obstacles:
+                self._start_if_nobody_has(orphan, now, key)
+            # Who has it says it itself, but may have died before that, or had no network.
+            is_left = orphan.path in self.obstacles or now - self._seen_at.setdefault(orphan.path, now) >= _START_AGAIN_SECONDS
+            if is_left and orphan.path not in self._tries and not orphan.record.get(PENDING_SAID_KEY):
+                orphan.say_pending(None, key)
         return has_moved
 
     def list_movable(self) -> list[Orphan]:
         return [orphan for orphan in self.unfinished if orphan.path not in self.obstacles]
 
+    @property
+    def is_waiting(self) -> bool:
+        """Whether a later look may find more done."""
+        return bool(self.list_movable()) or any(verdict.can_change for _window, verdict in self._others.unknown.values())
+
+    @property
+    def is_server_missed(self) -> bool:
+        """Whether Probe's server could not be asked about a job of another machine."""
+        return any(verdict.is_unreachable for _window, verdict in self._others.unknown.values())
+
     def count_files(self) -> int:
-        """The files of dead jobs that are not in the outbox yet, and at least one for each job that is not over, and for
-        each record that cannot be read."""
+        """The files of dead jobs that are not in the outbox yet, and at least one for each job that is not over, or may
+        not be, and for each record that cannot be read."""
         known = sum(self._files_left.get(orphan.path) or 1 for orphan in self.unfinished)
-        return known + len(self.unlisted) + len(self.unreadable)
+        return known + len(self.unlisted) + len(self.unreadable) + len(self._others.unknown)
 
     def describe_movable(self) -> str | None:
         """What the command still waits for, in words."""
@@ -215,6 +264,11 @@ class CaptureWait:
             return f"the output files of {jobs}" if unknown else f"the last of the output files of {jobs}"
         return f"{known} output file(s) of {jobs}" + (f" and those of {unknown} not counted yet" if unknown else "")
 
+    def describe_unknown(self) -> str | None:
+        """The jobs that may still be going on another machine, in words."""
+        count = len(self._others.unknown)
+        return f"{count} job(s) of other machines are over" if count else None
+
     def explain_stopped(self, again: str) -> list[str]:
         """Why files are left that no longer wait would bring, a line for each cause. ``again``: how to go on here."""
         lines = [f"{path} cannot be read: whether a killed job left output files there is not known" for path in self.unreadable]
@@ -224,17 +278,41 @@ class CaptureWait:
                 continue
             counts = [self._files_left.get(orphan.path) for orphan in orphans]
             what = f"{sum(counts) or 'the last'} output file(s)" if None not in counts else "the output files"
-            runs = ", ".join(sorted({str(orphan.record["run_id"]) for orphan in orphans}))
+            if obstacle is Obstacle.OUTBOX and not any(count != 0 for count in counts):
+                what = "the console log"
+            runs = _join_runs(orphan.record for orphan in orphans)
+            hosts = _join_hosts(orphan.record for orphan in orphans)
             how = {
                 Obstacle.STUCK: f"{again}, and copy them if it says this again",
-                Obstacle.HELPER: "run this command where the job ran, or here again later",
-            }.get(obstacle, "run this command where the job ran")
+                Obstacle.HELPER: f"run this command where the job ran{hosts}, or here again later",
+            }.get(obstacle, f"run this command where the job ran{hosts}")
             lines.append(f"{what} of run {runs} in {_join_folders(orphans)} {obstacle.value}: {how}")
+        lines += self._explain_unknown()
         if self.unlisted:  # said once: the recovery ended, and dropped all this machine knew of the job
             lines.append("killed before Probe listed its output files, so nobody can say which files in "
                          f"{_join_folders(self.unlisted)} are the job's, and none was sent: copy what you need before this "
                          "machine ends")
         return lines
+
+    def _explain_unknown(self) -> list[str]:
+        windows: dict[str, list[dict]] = {}
+        for window, verdict in self._others.unknown.values():
+            windows.setdefault(verdict.why, []).append(window.record)
+        return [
+            f"whether run {_join_runs(records)} still goes on another machine is not known ({why}), so its output files were "
+            f"left alone: run this command where the job ran{_join_hosts(records)}, or here again later"
+            for why, records in windows.items()
+        ]
+
+    def _load_key(self, record: dict) -> dict[str, str] | None:
+        """The key the outbox of the window keeps, or kept."""
+        from ...delivery.outbox.kept_key import KeptKey
+
+        folder = str(record.get("journal_dir") or "")
+        if folder not in self._keys:
+            kept = KeptKey.find(folder) if folder else None
+            self._keys[folder] = kept.load_usable() if kept is not None else None
+        return self._keys[folder]
 
     def _can_hide_ours(self, path: str) -> bool:
         """A record's file is named after its run."""
@@ -244,23 +322,22 @@ class CaptureWait:
         last = self._tries.get(orphan.path)
         if orphan.is_taken or (last is not None and last.is_running):
             return None
-        obstacle = orphan.find_obstacle()
+        obstacle = orphan.find_obstacle(has_tried=last is not None)
         if obstacle is None and last is not None:
             is_stuck = last.count_fruitless(self._files_left[orphan.path]) >= MAX_FRUITLESS_RECOVERIES
             obstacle = Obstacle.STUCK if is_stuck else None
         return obstacle
 
-    def _start_if_nobody_has(self, orphan: Orphan, now: float) -> None:
+    def _start_if_nobody_has(self, orphan: Orphan, now: float, key: dict[str, str] | None) -> None:
         from ....foundation.service_api.env import CALLER_FENCED_ENV
-        from ...delivery.outbox.kept_key import KeptKey
 
         last = self._tries.get(orphan.path)
         if last is not None and (last.is_running or now - last.started_at < _START_AGAIN_SECONDS) or orphan.is_taken:
             return
         if os.environ.get(CALLER_FENCED_ENV) == "1":
             return  # it would read files outside the fence, as the watcher's would
-        kept = KeptKey.find(orphan.record["journal_dir"]) if orphan.record.get("journal_dir") else None
-        key = kept.load_usable() if kept is not None else None
+        if sum(started.is_running for started in self._tries.values()) >= _RECOVERIES_AT_ONCE:
+            return
         files_left = self._files_left[orphan.path]
         fruitless_count = last.count_fruitless(files_left) if last is not None else 0
         self._tries[orphan.path] = _Try(orphan.start_recovery(key, action=RECOVER_UNSAID), now, files_left, fruitless_count)
@@ -268,6 +345,17 @@ class CaptureWait:
 
 def _is_further(before: int | None, now: int | None) -> bool:
     return before is not None and now is not None and now < before
+
+
+def _join_runs(records: Iterable[dict]) -> str:
+    runs = sorted({str(record["run_id"]) for record in records})
+    return ", ".join(runs[:_NAMED_RUNS]) + (f" and {len(runs) - _NAMED_RUNS} more" if len(runs) > _NAMED_RUNS else "")
+
+
+def _join_hosts(records: Iterable[dict]) -> str:
+    """Where that is, when it is not here."""
+    hosts = sorted({str(record["host"]) for record in records if _is_from_another_host(record)})
+    return f" ({', '.join(hosts[:_NAMED_RUNS])})" if hosts else ""
 
 
 def _join_folders(orphans: list[Orphan]) -> str:

@@ -84,11 +84,12 @@ struct TqSkvShapeFor {
     static constexpr int kCols = kRows * BDY;
     static constexpr int kNT = (kCols + Ar::kColumns - 1) / Ar::kColumns;
     static constexpr int kHP = Ar::kColumns * kNT;
-    // D256 / 48 packed columns: let a warp run three n-tiles, reusing
-    // each landed K/V fragment across 24 columns instead of 16. Two
-    // groups of four warps keep the larger persistent O within the CTA's
-    // register budget without increasing shared memory or KV traffic.
-    static constexpr bool kReuseNT = kD == 256 && BDY == 6 && TQ_BLOCK_M == 8
+    // D256 / 6 n-tiles (41..48 packed columns, e.g. block_m=7..8 gqa=6 or
+    // block_m=6 gqa=8): let a warp run three n-tiles, reusing each landed K/V
+    // fragment across 24 columns instead of 16. Two groups of four warps keep
+    // the larger persistent O within the CTA's register budget without
+    // increasing shared memory or KV traffic.
+    static constexpr bool kReuseNT = kD == 256 && kNT == 6
         && TQ_SKV_OREGS == 64 && TQ_SKV_WARPS == 12 && TQ_SKV_GROUPS == 4;
     static constexpr int kORegs = kReuseNT ? 96 : TQ_SKV_OREGS;
     static constexpr int kHGLMax = kORegs / (4 * kNJ) > 0 ? kORegs / (4 * kNJ) : 1;
@@ -158,7 +159,8 @@ __device__ __forceinline__ void tq_verify_packed_piece(
     const int q_stride_h, const int b, const int kvh, const int p_start, const int seq_len,
     const int split_start, const int split_end, const int64_t o_base, const int o_stride_row,
     const int o_stride_head, const int64_t lse_base, const int lse_stride_row,
-    const int lse_stride_head, const int sliding_window)
+    const int lse_stride_head, const int sliding_window,
+    const uint16_t* __restrict__ page_token_mask = nullptr)
 {
     using namespace tq_mma;
     using Ar = Arithmetic;
@@ -387,6 +389,16 @@ __device__ __forceinline__ void tq_verify_packed_piece(
         const float upt = pscale.output, pk = pscale.weight;
         typename Ar::Probability prob[kHGL];
         float sc_a[kHGL], sc_b[kHGL];
+        uint16_t pm[4] = {0xFFFFu, 0xFFFFu, 0xFFFFu, 0xFFFFu};
+        if (page_token_mask != nullptr) {
+            #pragma unroll
+            for (int x = 0; x < 4; ++x) {
+                const int t = t0 + 2 * qd + (x & 1) + 8 * (x >> 1);
+                if (t >= split_start && t < split_end) {
+                    pm[x] = __ldg(page_token_mask + p_start + t / page_size);
+                }
+            }
+        }
         #pragma unroll
         for (int nl = 0; nl < kHGL; ++nl) {
             const int n = ns * kHGL + nl;
@@ -400,12 +412,14 @@ __device__ __forceinline__ void tq_verify_packed_piece(
                     s[0] += v0.x; s[1] += v0.y; s[2] += v1.x; s[3] += v1.y;
                 }
             }
+            const int c_col = n * 8 + g;
+            const uint16_t rbit = (uint16_t)(1u << min(c_col / BDY, Sh::kRows - 1));
             bool live[4];
             float mt = -1e30f;
             #pragma unroll
             for (int x = 0; x < 4; ++x) {
                 const int t = t0 + 2 * qd + (x & 1) + 8 * (x >> 1);
-                live[x] = t >= c_lo[nl] && t < c_hi[nl];
+                live[x] = t >= c_lo[nl] && t < c_hi[nl] && ((pm[x] & rbit) != 0u);
                 if (live[x]) mt = fmaxf(mt, s[x]);
             }
             mt = fmaxf(mt, __shfl_xor_sync(kFull, mt, 1));

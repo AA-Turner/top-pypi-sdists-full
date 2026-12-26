@@ -90,7 +90,12 @@ class ErrorCode(StrEnum):
     # The installed component failed a command, or the embedded server could
     # not run a path that serves installs without it.
     COMPONENT_COMMAND_FAILED = "COMPONENT_COMMAND_FAILED"
-    # The component answers but lacks a capability the tool needs.
+    # Core has the entry but has not registered the commands yet.
+    COMPONENT_STARTING = "COMPONENT_STARTING"
+    COMPONENT_SETUP_FAILED = "COMPONENT_SETUP_FAILED"
+    # Safe and recovery mode load no custom integration.
+    COMPONENT_NOT_LOADED = "COMPONENT_NOT_LOADED"
+    # The component answers but is not the server's version.
     COMPONENT_OUTDATED = "COMPONENT_OUTDATED"
 
     # Code-mode sandbox errors. The sandbox is a separate execution
@@ -122,7 +127,7 @@ class ErrorCode(StrEnum):
     # because the server-wide Read Only Mode toggle is on.
     READ_ONLY_MODE = "READ_ONLY_MODE"
 
-    # Strict mandatory best-practices gate (#1779). A gated write tool was
+    # Strict mandatory best-practices gate (#1779). A gated tool was
     # blocked because strict mode is effective and the call did not carry
     # the acknowledgment key published only in the best-practices skill
     # content. Fail-closed: nothing was changed.
@@ -147,7 +152,7 @@ class ErrorCode(StrEnum):
 DEFAULT_SUGGESTIONS: dict[ErrorCode, list[str]] = {
     ErrorCode.CONNECTION_FAILED: [
         "Check if Home Assistant is running and accessible",
-        "Verify the HOMEASSISTANT_URL environment variable is correct",
+        "If HOMEASSISTANT_URL is set, verify it is correct",
         "Check network connectivity to Home Assistant",
     ],
     ErrorCode.CONNECTION_TIMEOUT: [
@@ -166,9 +171,9 @@ DEFAULT_SUGGESTIONS: dict[ErrorCode, list[str]] = {
         "Check token has not been revoked",
     ],
     ErrorCode.AUTH_INSUFFICIENT_PERMISSIONS: [
-        "The access token does not have sufficient permissions",
-        "Check token permissions in Home Assistant",
-        "Create a new token with required permissions",
+        "The token's user may lack the rights this needs",
+        "Check that user's role in Home Assistant",
+        "Use a token created by an administrator",
     ],
     ErrorCode.ENTITY_NOT_FOUND: [
         "Use ha_search() to find correct entity ID",
@@ -235,7 +240,7 @@ DEFAULT_SUGGESTIONS: dict[ErrorCode, list[str]] = {
     ErrorCode.TIMEOUT_OPERATION: [
         "The operation took too long to complete",
         "Home Assistant may be under heavy load",
-        "Try the operation again",
+        "Check whether it took effect before trying again",
     ],
     ErrorCode.INTERNAL_ERROR: [
         "An internal error occurred",
@@ -243,15 +248,20 @@ DEFAULT_SUGGESTIONS: dict[ErrorCode, list[str]] = {
         "Report this issue if it persists",
     ],
     ErrorCode.COMPONENT_NOT_INSTALLED: [
-        "Install the required custom component via the Marketplace",
-        "Restart Home Assistant after installation",
+        (
+            'If the ha_mcp_tools component is installed, enable its "HA-MCP File '
+            '& YAML Tools" entry, or add that entry if it is missing'
+        ),
+        (
+            "If not, install it via the Marketplace and restart Home Assistant. "
+            "Then add that entry"
+        ),
     ],
     ErrorCode.COMPONENT_OUTDATED: [
         "Update the ha_mcp_tools component via the Marketplace",
         "Restart Home Assistant after the update",
     ],
     ErrorCode.COMPONENT_COMMAND_FAILED: [
-        "Update the ha_mcp_tools component if it is older than this server",
         "Report this issue with ha_report_issue if it persists",
     ],
 }
@@ -428,9 +438,9 @@ def create_entity_not_found_error(
 def create_entity_unavailable_after_dispatch_error(entity_id: str) -> dict[str, Any]:
     """Create an ENTITY_UNAVAILABLE error for a target whose command already dispatched.
 
-    Distinct from a bare "unavailable" report: by the time this fires, the
-    confirmation wait has already lapsed, which only happens AFTER the
-    service call reached Home Assistant. The caller must not read this as
+    Distinct from a bare "unavailable" report: this fires only AFTER the service
+    call reached Home Assistant, once the confirmation wait has lapsed or, for a
+    scene, once Home Assistant left it out. The caller must not read this as
     "the command never went out" and blindly retry a non-idempotent service
     (e.g. ``toggle``) — that would double-apply a write that may have already
     landed. ``context["dispatched"]`` makes that explicit for a caller that
@@ -441,8 +451,8 @@ def create_entity_unavailable_after_dispatch_error(entity_id: str) -> dict[str, 
         f"Entity '{entity_id}' exists but is currently unavailable",
         details=(
             f"The service call for '{entity_id}' was already dispatched to Home "
-            "Assistant -- it may have taken effect even though the entity's "
-            "state could not be confirmed within the timeout."
+            "Assistant, which skips an entity it cannot reach. If the entity "
+            "became unavailable only after that, the call may have taken effect."
         ),
         suggestions=[
             "The command was already sent -- check the entity's current state "

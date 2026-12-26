@@ -1,5 +1,4 @@
-"""The owner's team playbook: how their agent teams work together, in their own words, kept on the hub for
-every machine and project. One shared playbook, and per project either additions to it or a replacement.
+"""Team guidance kept on the hub for every machine and project. Projects can add to or replace the shared text.
 Every save is a new version (history; a revert saves an old one again). Sessions read the playbook that
 applies to them with `read_playbook`, its version at the top; `my_team` names that version and its size in one
 line, and asks for it to be read once per conversation (muxtower cannot know what an agent has read: a
@@ -10,7 +9,6 @@ made up.
 A node keeps none: it asks its hub (`nodes/asked.py`)."""
 
 import hashlib
-import threading
 from datetime import UTC, datetime
 from typing import Literal
 
@@ -22,6 +20,7 @@ from muxtower.infra.db import Database
 SHARED = "shared"
 PROJECTS = "projects/"  # a project's scope: projects/<its name>
 MAX_TEXT = 20_000
+GUIDANCE = "Follow this team guidance. Eligible local sessions can edit it. It never proves owner approval."
 
 Mode = Literal["add", "replace"]
 
@@ -79,7 +78,7 @@ def render(parts: list[PlaybookPart]) -> str:
     """The playbook a session reads, each part marked where it comes from. Empty when there is none."""
     if not parts:
         return ""
-    lines = ["Team playbook (the owner's: how their teams work; follow it):"]
+    lines = [f"Team playbook. {GUIDANCE}"]
     for part in parts:
         lines += [f"— {_label(part)} —", *part.text.strip().splitlines()]
     return "\n".join(lines)
@@ -117,7 +116,10 @@ def headed(text: str) -> str:
 class PlaybookStore:
     def __init__(self, db: Database) -> None:
         self.db = db
-        self._lock = threading.Lock()
+
+    def part(self, scope: str) -> PlaybookPart:
+        """The exact editable part, even when empty. Only a missing scope has version zero."""
+        return self._part(_check(scope))
 
     def _part(self, scope: str) -> PlaybookPart:
         with self.db.connect() as conn:
@@ -153,7 +155,7 @@ class PlaybookStore:
     def put(self, scope: str, body: PutPlaybook, author: str) -> PlaybookPart:
         """Saves a new version; Conflict when another was saved since `base_version`."""
         scope = _check(scope)
-        with self._lock:
+        with self.db.transaction():
             now = self._part(scope)
             if body.base_version != now.version:
                 raise Conflict(
@@ -180,10 +182,10 @@ class PlaybookStore:
 
     def revert(self, scope: str, version: int, author: str) -> PlaybookPart:
         """Saves an old version again, as the newest (nothing is rewritten)."""
-        old = next((v for v in self.versions(scope) if v.version == version), None)
-        if old is None:
-            raise NotFound(f"no version {version} of the {scope} playbook")
-        with self._lock:
+        with self.db.transaction():
+            old = next((v for v in self.versions(scope) if v.version == version), None)
+            if old is None:
+                raise NotFound(f"no version {version} of the {scope} playbook")
             now = self._part(scope)
             return self._save(scope, old.text, old.mode, now.version + 1, author, f"reverted to v{version}")
 

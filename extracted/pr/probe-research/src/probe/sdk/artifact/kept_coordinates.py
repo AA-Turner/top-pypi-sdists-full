@@ -24,7 +24,7 @@ _WARNED_MAX = 1000
 #: The journal file keeps the newest this many entries, the oldest going first: a queue folder outlives its runs,
 #: so a full file must never keep a later run from warning.
 _RECORDED_MAX = 1000
-_WARNED_LOCK = threading.Lock()
+_WARNED_LOCK = threading.RLock()
 
 
 def note_kept_coordinates(

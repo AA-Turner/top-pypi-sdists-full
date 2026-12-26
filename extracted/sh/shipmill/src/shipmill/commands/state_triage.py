@@ -165,7 +165,9 @@ For each open issue:
                    the tag matches --stable-tag-regex (default: vX.Y.Z, no pre-release).
                    With revisit paths, only when a file one of them matches
                    changed between the newest stable tag before the comment and the
-                   newest stable tag ("postponed before <tag>; <file> changed"), read from
+                   newest stable tag ("postponed before <tag>; <file> changed"), read with
+                   git from the checkout when its origin is the repo and it has both tags
+                   (#3167), else from
                    one `gh api repos/<repo>/compare/<base>...<newest>` per base tag, paged
                    with per_page=100. A path's ** matches across "/", * and ? within one
                    segment, anything else itself. No stable tag before the comment, or a
@@ -645,10 +647,11 @@ from shipmill.forge.plan_reads import read_plan_state
 from shipmill.forge.repo_reads import DECIDED_PRS_PAGE, PAGE_SIZES, Execute, GitHubRepoReads
 from shipmill.forge.triage_queries import DECLINED_QUERY, DECLINED_SEARCH, NATIVE_SCHEMA
 from shipmill.forge.work_reads import LiveWork
+from shipmill.host import checkout
 from shipmill.policy import role_table
 from shipmill.policy.agents import ProductConfig
 from shipmill.policy.direction import GoalForm, Section
-from shipmill.store import cache, checkout, triage_snapshot
+from shipmill.store import cache, triage_snapshot
 from shipmill.store.files import state_folder
 
 NAME = "state triage"
@@ -756,7 +759,10 @@ class Run:
         self.steered = (root / "docs" / "product.md").is_file()
         self.ids = DirectionIds(self.direction) if self.steered else None
         self.reads = triage_reads.RunReads(ahead.graphql, ahead)
-        self.revisits = item_rules.RepoRevisits(asked.repo, self.reads, asked.stable_tag, self.steered, LIVE)
+        self.tag_diffs = checkout.TagDiffs(root)
+        self.revisits = item_rules.RepoRevisits(
+            asked.repo, self.reads, asked.stable_tag, self.steered, LIVE, self.tag_diffs
+        )
 
     def say(self, text: str) -> None:
         """One note of the result: a line with no end of its own"""
@@ -965,9 +971,10 @@ class Run:
         for issue in issues:
             drop_refused(issue)
         # #2287: the compares and older tags the postponed issues' rows need, before the rules ask
-        triage_ahead.RevisitsAhead(ahead, asked.repo, data["tags"], asked.stable_tag, self.steered).start(
-            printed, setup.postponed, setup.bot_login, history_read=patch is not None
+        started = triage_ahead.RevisitsAhead(
+            ahead, asked.repo, data["tags"], asked.stable_tag, self.steered, self.tag_diffs
         )
+        started.start(printed, setup.postponed, setup.bot_login, history_read=patch is not None)
         read = OpenRead(
             asked.pair,
             issues,

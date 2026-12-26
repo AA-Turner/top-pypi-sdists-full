@@ -1,10 +1,10 @@
 [build-system]
-requires = ["uv_build>=0.12.17,<0.14"]
+requires = ["uv_build==0.13.8"]
 build-backend = "uv_build"
 
 [project]
 name = "ha-mcp"
-version = "9.5.0"
+version = "10.0.0"
 description = "Configure and automate Home Assistant with Claude, ChatGPT, and other AI assistants."
 readme = "README.md"
 requires-python = ">=3.14,<3.15"
@@ -30,6 +30,7 @@ dependencies = [
     "authlib>=1.9.5",
     "certifi>=2026.10.19",
     "cyclopts>=4.0.0",
+    "email-validator>=2.0.0",
     "exceptiongroup>=1.2.2",
     "griffelib>=2.0.0",
     "httpx2>=2.10.0",
@@ -56,55 +57,15 @@ dependencies = [
     "uncalled-for>=0.6.3",
     "uvicorn>=0.35; sys_platform != 'emscripten'",
     "watchfiles>=1.0.0",
-    "httpx[socks]>=0.28.1,<0.29",
-    "pydantic[email]>=2.13.4,<3",
-    "python-dotenv>=1.2.4,<2",
-    "truststore>=0.10.4,<0.11",
-    "ulid-transform>=2.2.9,<3",
-    "cryptography>=48.0.0,<51",
+    "httpx[socks]>=0.28.1",
+    "pydantic>=2.13.4",
+    "python-dotenv>=1.2.4",
+    "truststore>=0.10.4",
+    "ulid-transform>=2.2.9",
+    "cryptography>=48.0.0",
     "pydantic-monty==0.0.18",
     "tzdata>=2024.1",
     "packaging>=24.0",
-    "annotated-types<=0.8.0",
-    "authlib<=1.9.11",
-    "cachetools<=7.3.6",
-    "certifi<=2026.11.20",
-    "click<=8.1.8; sys_platform != 'emscripten'",
-    "colorama<=0.4.6; sys_platform != 'emscripten' and sys_platform == 'win32'",
-    "dnspython<=2.9.2",
-    "docstring-parser<=0.18.0",
-    "idna<=3.21",
-    "jaraco-classes<=3.4.0",
-    "jaraco-context<=6.1.2",
-    "jaraco-functools<=4.6.0",
-    "jeepney<=0.9.0; sys_platform == 'linux'",
-    "joserfc<=1.8.0",
-    "jsonschema<=4.26.0",
-    "jsonschema-specifications<=2025.9.1",
-    "keyring<=25.7.0",
-    "markdown-it-py<=4.3.0",
-    "mdurl<=0.1.2",
-    "more-itertools<=11.2.1",
-    "opentelemetry-api<=1.46.1",
-    "packaging<=26.4",
-    "platformdirs<=4.14.9",
-    "psutil<=7.2.2",
-    "pycparser<=3.12; implementation_name != 'PyPy' and platform_python_implementation != 'PyPy'",
-    "pydantic-settings<=2.16.4",
-    "pygments<=2.21.0",
-    "python-dotenv<=1.2.4",
-    "python-multipart<=0.0.34",
-    "referencing<=0.37.0",
-    "rich<=15.0.0",
-    "rpds-py<=2026.9.1",
-    "secretstorage<=3.5.0; sys_platform == 'linux'",
-    "socksio<=1.0.0",
-    "sse-starlette<=3.7.1",
-    "starlette<=1.10.0",
-    "typing-extensions<=4.16.0",
-    "typing-inspection<=0.4.5",
-    "tzdata<=2026.6",
-    "uvicorn<=0.56.0; sys_platform != 'emscripten'",
 ]
 
 [[project.authors]]
@@ -136,6 +97,10 @@ check_untyped_defs = true
 warn_redundant_casts = true
 warn_unused_ignores = true
 explicit_package_bases = true
+
+[[tool.mypy.overrides]]
+module = ["custom_components.ha_mcp_tools._bundled.*"]
+ignore_missing_imports = true
 
 [[tool.mypy.overrides]]
 module = ["ha_mcp._vendor.*"]
@@ -209,6 +174,7 @@ select = [
     "SIM",
     "PLE",
     "BLE001",
+    "ISC004",
     "PLC0206",
     "PLC0207",
     "PLR0402",
@@ -245,6 +211,20 @@ ignore = [
 "tests/**/*" = ["B011"]
 "homeassistant-addon-webhook-proxy/start.py" = ["BLE001"]
 "homeassistant-addon-webhook-proxy-dev/start.py" = ["BLE001"]
+"homeassistant-addon-webhook-proxy/mcp_proxy/oauth_dcr.py" = ["ISC004"]
+"src/ha_mcp/backup_manager.py" = ["ISC004"]
+"src/ha_mcp/server.py" = ["ISC004"]
+"src/ha_mcp/tools/tools_addons.py" = ["ISC004"]
+"src/ha_mcp/tools/tools_code.py" = ["ISC004"]
+"src/ha_mcp/tools/tools_config_dashboards.py" = ["ISC004"]
+"src/ha_mcp/tools/tools_config_scenes.py" = ["ISC004"]
+"src/ha_mcp/tools/tools_dev.py" = ["ISC004"]
+"src/ha_mcp/tools/tools_integrations.py" = ["ISC004"]
+"src/ha_mcp/tools/tools_registry.py" = ["ISC004"]
+"src/ha_mcp/tools/tools_service.py" = ["ISC004"]
+"src/ha_mcp/tools/tools_system.py" = ["ISC004"]
+"tests/haos_image_build/build_image.py" = ["ISC004"]
+"tests/src/haos_runtime.py" = ["ISC004"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
@@ -292,18 +272,19 @@ markers = [
     "zone: zone management tests",
     "group: entity group management tests",
     "hacs: Marketplace (store tools) tests",
-    "update_path: component (stable tag + working tree) x new-server in-process update-path e2e (dedicated lane; runs only with E2E_UPDATE_PATH=1; #1783/#1785)",
+    "update_path: released component replaced by the working tree's, then a Core restart (dedicated lane; runs only with E2E_UPDATE_PATH=1; #1783/#1785)",
     "core: core tool tests (state, service, bulk control, history, templates)",
     "config: configuration management tests (helpers, labels)",
     "filesystem: filesystem access tools tests",
     "haos_only: skip unless HAOS_TEST_IMAGE_PATH is set (HAOS-QEMU backend required; #1281)",
     "beta_haos_only: beta HAOS image lanes with Supervisor/Core version expectations configured",
     "container_only: skip when HAOS backend is active (testcontainer-specific behavior; #1281)",
-    "embedded_only: only the embedded testcontainer backend (E2E_BACKEND=embedded), the one lane that installs ha-mcp into the HA image (#2245)",
+    "embedded_only: only the embedded testcontainer backend (E2E_BACKEND=embedded), the one lane whose session Core runs the in-process server (#2245)",
     "external_only: in-process-server tiers only - skip for inaddon, stdio, container-embedded, and HAOS-embedded servers; #1349, #1527, #2233",
     "inaddon_only: HAOS inaddon mode only - exercises is_running_in_addon()=True paths; #1349",
     "haos_stdio_only: HAOS stdio mode only - exercises the installed ha-mcp command over a real stdio subprocess transport; #2233",
     "haos_tls: final HAOS embedded scenario that restarts Core with HTTPS in the existing worker VM, then restores HTTP; #2241",
+    "leaves_integration_loaded: sets up an integration Home Assistant keeps loaded until Core restarts, so it runs as the last work of its worker; #3405",
     "haos_embedded_only: HAOS embedded mode only (HAOS_TEST_MODE=embedded) - the server shares Home Assistant's process and event loop; #2357",
     "not_on_embedded: skip on the embedded backend (E2E_BACKEND=embedded) - provably redundant with the lane's own in-process ha_mcp_server session backend; #1527",
     "not_on_haos_embedded: skip on the haos_embedded backend (HAOS_TEST_MODE=embedded) - provably redundant with the lane's own session backend, which enables the entry once and drives the in-process server for the whole suite; #1527",
@@ -354,12 +335,12 @@ editable = true
 version_toml = ["pyproject.toml:project.version"]
 version_variables = [
     "custom_components/ha_mcp_tools/manifest.json:version",
-    "custom_components/ha_mcp_tools/manifest.json:ha-mcp",
     "custom_components/ha_mcp_tools/const.py:COMPONENT_VERSION",
-    "src/ha_mcp/tools/tools_filesystem.py:MIN_COMPONENT_VERSION",
 ]
 build_command = """
-pip install uv && uv lock
+pip install uv && uv lock &&
+uv run --no-project --python 3.14 --with packaging --with pyyaml python scripts/bundle_component.py --check --archives build &&
+uv run --no-project --python 3.14 --with packaging --with pyyaml python scripts/bundle_component.py --check --archives verify --zip ha_mcp_tools.zip &&
 git add uv.lock
 """
 commit_parser = "angular"
@@ -383,11 +364,10 @@ upload_to_vcs_release = false
 
 [dependency-groups]
 dev = [
-    "homeassistant==2026.12.1",
-    "pytest-homeassistant==2026.12.1",
+    "homeassistant==2026.12.3",
+    "pytest-homeassistant==2026.12.3",
     "websockets>=15.0.1",
     "docker>=7.1.0",
-    "mcp>=1.26.0,<2",
     "mypy>=1.17.0",
     "pytest>=8.4.2",
     "pytest-asyncio>=1.1.0",
@@ -413,7 +393,7 @@ dev = [
     "ha-silabs-firmware-client==0.4.0",
     "hass-nabucasa==2.9.1",
     "hassil==3.13.1",
-    "home-assistant-frontend==20261125.5",
+    "home-assistant-frontend==20261125.7",
     "home-assistant-intents==2026.12.1",
     "ical==14.3.1",
     "infrared-protocols==10.9.0",
@@ -421,9 +401,11 @@ dev = [
     "knx-telegram-store[postgres,sqlite]==0.16.0",
     "matter-ble-proxy==0.7.1",
     "matter-python-client==1.6.1",
+    "mcp==2.3.0",
     "mutagen==1.48.1",
     "numpy==2.3.2",
     "openai==3.26.0",
+    "paho-mqtt==2.1.0",
     "pygbl==1.2.0",
     "pymicro-vad==1.0.1",
     "pyotp==2.10.0",
@@ -438,4 +420,5 @@ dev = [
     "zha==2.5.2",
     "zha-quirks==2.5.1",
     "zwave-js-server-python==0.75.0",
+    "playwright>=1.66.1",
 ]

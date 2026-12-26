@@ -59,8 +59,8 @@
  * of shipped capabilities plus a handful of named configurations that exist so
  * OUR measurements are comparable; shipping them would make our choice of
  * `sps = 8` an API to keep stable. A caller measuring their own receiver wants
- * `BerMeter`, `FrameMeter`, `wfm_frame_desc_t` and `doppler_channel` — all of
- * which already ship — not our operating points.
+ * `BerMeter`, `FrameMeter`, `dp_wfm_frame_desc_t` and `doppler_channel` — all
+ * of which already ship — not our operating points.
  */
 #ifndef DP_RX_TEST_H
 #define DP_RX_TEST_H
@@ -82,6 +82,7 @@
 #include "doppler/wfm_synth/wfm_synth_core.h"
 
 #include "doppler/dp_complex.h"
+#include "doppler/dp_syncword.h"
 #include <math.h>
 #include <stddef.h>
 #include <stdint.h>
@@ -229,11 +230,11 @@ typedef struct
 
   /* Frame statistics — `frame_meter`, exact intervals, absent when the
      point's frame carries no CRC (reported as `framed == 0`, never as 0.0). */
-  int            framed;
-  int            frame_enough; /**< the FRAME error target was reached     */
-  size_t         frames, sync_detected, crc_passed;
-  size_t         prot_bits; /**< bits the CRC protects (payload + CRC)     */
-  ber_interval_t fer, sync_miss;
+  int    framed;
+  int    frame_enough; /**< the FRAME error target was reached     */
+  size_t frames, sync_detected, crc_passed;
+  size_t prot_bits; /**< bits the CRC protects (payload + CRC)     */
+  dp_ber_interval_t fer, sync_miss;
   /* The FER anchor. A rate is only defensible against a closed form, and
      FER's is the measured BER: if payload bit errors were independent, a
      frame protecting `L` bits fails with probability `1-(1-p)^L`. Errors that
@@ -345,29 +346,52 @@ dp_rx_amp (const dp_rx_point_t *pt)
 #define DP_RX_MAX_BURSTS 60
 #define DP_RX_TARGET_FRAME_ERRORS 50u
 
-/** @brief Per-frame sync confirmation half-width, symbols.
- *
- * A tracking receiver does not re-acquire every frame; it looks in a narrow
- * window where the frame is due. That is also what makes the question fair —
- * a Sidak correction over 25 lags is a very different bar from one over
- * 401, and quoting a sync miss rate from a full re-acquisition would measure
- * the SEARCH rather than the sync word. Bounded below by
- * `dp_ber_align_detect`'s CFAR, which needs 8 reference cells outside its
- * 3-lag guard band. */
-#define DP_RX_SYNC_SPAN 12L
-
-/** @brief Per-frame sync confirmation false-alarm probability, over the
- * DP_RX_SYNC_SPAN window.
- *
- * Not the record alignment's DP_BER_SYNC_PFA (1e-6): that is sized for a
- * 256-symbol marker deciding a whole record once, and a frame's sync word is
- * a dozen symbols decided every frame. Asked for 1e-6 at BPSK, a 13-symbol
- * sync word clears no frame at the operating points here once the gate
- * thresholds on BPSK's true null (doppler#2496). The circular threshold it
- * used to get ran a BPSK frame at about 9e-4: per lag P(chi2_1 > 17.05) =
- * 3.6e-5, over 25 lags. So this states the rate the confirmation actually
- * ran at, a conventional per-frame one, at every m. */
+/** @brief The chance that random bits pass for a frame's sync word at the
+ * one place it is tested. It sets how many bit errors the word may carry
+ * (dp_rx_word_tolerance()). */
 #define DP_RX_SYNC_PFA 1e-3
+
+/**
+ * @brief How many bit errors a sync word may carry and still be confirmed.
+ *
+ * The largest count that random bits reach with probability at most @p pfa,
+ * at ONE place and in ONE polarity: the record's alignment gives both.
+ * dp_syncword_max_errors() counts both polarities, each as likely as the
+ * other, so one polarity at @p pfa is both at twice it.
+ *
+ * @param n_bits  The word's length, bits.
+ * @param pfa     The chance random bits are confirmed, below 0.5.
+ * @return        Bit errors allowed; -1 when the word is too short for even
+ *                an exact match to mean anything at @p pfa.
+ */
+static inline int
+dp_rx_word_tolerance (size_t n_bits, double pfa)
+{
+  return dp_syncword_max_errors (n_bits, 1u, 2.0 * pfa);
+}
+
+/**
+ * @brief The miss rate that independent bit errors alone would give the word.
+ *
+ * P(more than @p tol errors in @p n_bits) at bit error rate @p ber. The
+ * measured miss rate is read beside this: well above it, words are being lost
+ * to something other than bit errors.
+ */
+static inline double
+dp_rx_word_miss_pred (size_t n_bits, int tol, double ber)
+{
+  if (tol < 0)
+    return 1.0;
+  if (tol == 0)
+    return dp_complement_power (ber, (double)n_bits);
+  double term = pow (1.0 - ber, (double)n_bits), ok = term;
+  for (int i = 0; i < tol; i++)
+    {
+      term *= (double)(n_bits - (size_t)i) / (i + 1.0) * ber / (1.0 - ber);
+      ok += term;
+    }
+  return ok < 1.0 ? 1.0 - ok : 0.0;
+}
 
 /** @brief How far the measured FER's LOWER limit may sit above the predicted
  * FER before the measurement is disbelieved.
@@ -483,7 +507,7 @@ dp_rx_burst (const dp_rx_iface_t *rx, const dp_rx_point_t *pt,
   int                         isps  = (int)pt->sps;
   double                      beta  = pt->beta > 0.0 ? pt->beta : DP_RX_BETA;
   int                         span  = pt->span > 0 ? pt->span : DP_RX_SPAN;
-  size_t                      ntaps = wfm_rrc_ntaps (isps, span);
+  size_t                      ntaps = dp_wfm_rrc_ntaps (isps, span);
   size_t                      nsamp = nsym * (size_t)isps;
   float                      *taps  = (float *)malloc (ntaps * sizeof *taps);
   float _Complex             *x = (float _Complex *)malloc (nsamp * sizeof *x);
@@ -508,8 +532,8 @@ dp_rx_burst (const dp_rx_iface_t *rx, const dp_rx_point_t *pt,
      against the library's own estimator. Read at the sample stream instead it
      appears 10*log10(sps) low, which is what makes a wrong convention here
      look like a plausible receiver result. */
-  tx = dp_wfm_synth_create (WFM_SYNTH_BITS, 1.0, pt->fc, esn0, 3, seed, isps,
-                            7, 0, 0, 0.0);
+  tx = dp_wfm_synth_create (DP_WFM_SYNTH_BITS, 1.0, pt->fc, esn0, 3, seed,
+                            isps, 7, 0, 0, 0.0);
   if (!tx)
     goto done;
   /* Many frames from one descriptor: the frame tiled to the record here,
@@ -517,7 +541,7 @@ dp_rx_burst (const dp_rx_iface_t *rx, const dp_rx_point_t *pt,
      `bits` modulo `nbits` the same way. A filter span past nsym, because
      the shaper reads ahead of the samples it emits, and the record's tail
      must be frames, not the silence after the data. */
-  const size_t bps  = (size_t)mpsk_bps (pt->m);
+  const size_t bps  = (size_t)dp_mpsk_bps (pt->m);
   const size_t nrec = (nsym + 2u * (size_t)span + 2u) * bps;
   rec               = dp_tx_bits_for_run (bits, nbits, nrec);
   if (!rec || dp_wfm_synth_set_bits (tx, rec, nrec, (int)bps) != 0
@@ -656,12 +680,17 @@ dp_rx_iface_missing (const dp_rx_iface_t *rx)
  * on a real capture and still catches a stable false lock, which EVM and M2M4
  * cannot see and BER can only see with truth AND an alignment.
  *
- * Two detections are in play and they are deliberately different. The RECORD
+ * Two questions are in play and they are deliberately different. The RECORD
  * alignment (`lag`, `phase`, from `dp_ber_measure`) is an ACQUISITION over
- * +-DP_BER_LAG_SPAN. The per-frame sync detection here is a CONFIRMATION over
- * +-DP_RX_SYNC_SPAN, because a tracking receiver looks where the frame is due
- * rather than re-acquiring. Accumulating the second is what turns "is this
- * sync word long enough at this Es/N0" into a number.
+ * +-DP_BER_LAG_SPAN on known data. The per-frame test here is a CONFIRMATION:
+ * the record's alignment says where each frame's sync word is due and in which
+ * polarity, and the word is compared with the decisions there and nowhere
+ * else. It is confirmed when its bit errors are within
+ * dp_rx_word_tolerance() at DP_RX_SYNC_PFA.
+ *
+ * So this is NOT a rate of finding frames. A receiver that has to find them
+ * from their own content also searches, and misses more. A record that does
+ * not align is never passed here, and is counted apart (`unaligned`).
  *
  * @param m      Constellation order.
  * @param d      The frame description — the SAME one the transmitter built
@@ -679,24 +708,15 @@ dp_rx_iface_missing (const dp_rx_iface_t *rx)
  * @param rxbits Scratch, at least `l->frame_bits` bytes.
  */
 static inline void
-dp_rx_score_frames (int m, const wfm_frame_desc_t *d,
-                    const wfm_frame_desc_layout_t *l,
+dp_rx_score_frames (int m, const dp_wfm_frame_desc_t *d,
+                    const dp_wfm_frame_desc_layout_t *l,
                     const float _Complex *out, size_t n, const uint8_t *truth,
                     size_t nsym, long lag, double phase, size_t lo,
                     dp_frame_meter_state_t *fm, uint8_t *rxbits)
 {
-  /* Shift whichever array needs it so the residual lag is zero, because
-     dp_ber_align_detect searches around lag 0 and has no centre argument.
-     After this, `rxa[i]` carries `tra[i]`. */
-  size_t                rx_skip = (lag < 0) ? (size_t)(-lag) : 0;
-  size_t                tr_skip = (lag > 0) ? (size_t)(lag) : 0;
-  const float _Complex *rxa     = out + rx_skip;
-  size_t                n_rxa   = (n > rx_skip) ? n - rx_skip : 0;
-  const uint8_t        *tra     = truth + tr_skip;
-  size_t                n_tra   = (nsym > tr_skip) ? nsym - tr_skip : 0;
-  size_t                nbits   = l->frame_bits;
-  size_t                sync_off;
-  size_t                sync_bits = dp_frame_field (d, l, "sync", &sync_off);
+  size_t nbits = l->frame_bits;
+  size_t sync_off;
+  size_t sync_bits = dp_frame_field (d, l, "sync", &sync_off);
   /* The frame layout is stated in BITS; `out` and `truth` hold SYMBOLS. At
      BPSK the two coincide, which is why this arithmetic survived unnoticed in
      `rx_frame_fer.c` — its geometry struct says "BPSK only for now" and every
@@ -705,10 +725,10 @@ dp_rx_score_frames (int m, const wfm_frame_desc_t *d,
      carrying M = 4 or 8. So the conversion is explicit, and it now matches
      what `dp_rx_run()` already does for the RECORD marker (`sync_off / bps`,
      `sync_bits / bps`, `nbits / bps`) — the two disagreeing was the tell. */
-  size_t bps  = (size_t)mpsk_bps (m);
-  size_t fsym = bps ? nbits / bps : 0;     /* symbols per frame */
-  size_t soff = bps ? sync_off / bps : 0;  /* sync, in symbols  */
-  size_t slen = bps ? sync_bits / bps : 0; /* ditto, length     */
+  size_t bps  = (size_t)dp_mpsk_bps (m);
+  size_t fsym = bps ? nbits / bps : 0; /* symbols per frame */
+  /* Bit errors the word may carry, from its length and the rate asked. */
+  const int tol = dp_rx_word_tolerance (sync_bits, DP_RX_SYNC_PFA);
   /* One rotation for the whole record, from the marker — not re-estimated per
      frame, which would be a per-frame minimisation over the answer. */
   float _Complex derot = (float)cos (-phase) + (float)sin (-phase) * I;
@@ -726,56 +746,36 @@ dp_rx_score_frames (int m, const wfm_frame_desc_t *d,
 
   for (k = 0; (k + 1) * fsym <= nsym; k++)
     {
-      size_t          t_start = k * fsym; /* truth index of the frame */
-      long            i0      = (long)t_start - lag; /* its index in `out` */
-      size_t          t0_a, a0, s, t;
-      dp_ber_marker_t m1;
-      dp_ber_sync_t   s1;
-      int             crc;
+      size_t t_start = k * fsym;            /* truth index of the frame */
+      long   i0      = (long)t_start - lag; /* its index in `out` */
+      size_t s, t;
+      int    werr = 0; /* bit errors in the sync word */
 
       if (i0 < (long)lo || (size_t)i0 + fsym > n)
         continue;
-      if (t_start < tr_skip || t_start + fsym > nsym)
-        continue;
-      t0_a = t_start + soff - tr_skip; /* marker, aligned coords */
-      a0   = (size_t)i0 - rx_skip;
-      if (t0_a + slen > n_tra || a0 + fsym > n_rxa)
-        continue;
-
-      /* Sync: the DETECTOR's own decision, in a tracking-mode window. Never a
-         threshold applied afterwards to a statistic — that is what
-         `dp_frame_meter_add` asks for and what makes the miss rate a
-         measurement of the sync word rather than of our post-processing. */
-      m1.sym    = NULL;
-      m1.n      = slen;
-      m1.t0     = t0_a;
-      m1.period = 0;
-      m1.reps   = 0;
-      s1        = dp_ber_sync (rxa, n_rxa, tra, n_tra, &m1, m, DP_RX_SYNC_SPAN,
-                               DP_RX_SYNC_PFA);
-
-      /* CRC: hard decisions over the frame, checked against nothing but the
-         frame's own trailer. No payload truth is consulted here, which is the
-         property that makes this usable on a real capture.
-         Each symbol carries `bps` bits MSB-first — the same packing
-         `dp_rx_run()` builds `truth` with, and the same one
-         `wfm_synth_bit_symbol()` transmits, so the two halves of the
-         measurement cannot disagree about bit order. */
+      /* Hard decisions over the frame. The CRC is checked against nothing but
+         the frame's own trailer. No payload truth is consulted here, which is
+         the property that makes this usable on a real capture. Each symbol
+         carries `bps` bits MSB-first — the same packing `dp_rx_run()` builds
+         `truth` with, and the same one `dp_wfm_synth_bit_symbol()` transmits,
+         so the two halves of the measurement cannot disagree about bit order.
+       */
       for (s = 0; s < fsym; s++)
         {
           float _Complex ahat;
-          unsigned lab
-              = (unsigned)mpsk_slice (out[(size_t)i0 + s] * derot, m, &ahat);
+          unsigned lab = (unsigned)dp_mpsk_slice (out[(size_t)i0 + s] * derot,
+                                                  m, &ahat);
           for (t = 0; t < bps; t++)
             rxbits[s * bps + t] = (uint8_t)((lab >> (bps - 1u - t)) & 1u);
         }
-      crc = dp_wfm_frame_desc_crc_ok (d, rxbits);
-      /* Confirmed means detected WHERE THE FRAME IS DUE: the window is
-         centred on the record's alignment, so the sync word sits at lag 0.
-         A peak elsewhere in the window is a false alarm (or a slipped
-         frame), not a confirmation, and counting it as one would turn the
-         gate's false-alarm rate into confirmed syncs. */
-      dp_frame_meter_add (fm, s1.ok && s1.lag == 0, crc);
+      /* The sync word, at the place and in the polarity the record's
+         alignment gives. A frame that slipped, or whose polarity turned over,
+         does not read the word there and is missed. */
+      for (t = sync_off; t < sync_off + sync_bits; t++)
+        werr += rxbits[t]
+                != ((truth[t_start + t / bps] >> (bps - 1u - t % bps)) & 1u);
+      dp_frame_meter_add (fm, werr <= tol,
+                          dp_wfm_frame_desc_crc_ok (d, rxbits));
     }
 }
 
@@ -794,13 +794,13 @@ dp_rx_score_frames (int m, const wfm_frame_desc_t *d,
 static inline dp_rx_result_t
 dp_rx_run (const dp_rx_iface_t *rx, const dp_rx_point_t *pt)
 {
-  dp_rx_result_t          r;
-  wfm_frame_desc_t        f = dp_frame_named (pt->frame);
-  wfm_frame_desc_layout_t l;
-  dp_ber_t                acc;
-  size_t                  nbits = dp_frame_desc_nbits (&f), nsym;
+  dp_rx_result_t             r;
+  dp_wfm_frame_desc_t        f = dp_frame_named (pt->frame);
+  dp_wfm_frame_desc_layout_t l;
+  dp_ber_t                   acc;
+  size_t                     nbits = dp_frame_desc_nbits (&f), nsym;
   size_t          sync_off = 0, sync_bits = 0, pay_bits = 0, crc_bits = 0;
-  size_t          bps  = (size_t)mpsk_bps (pt->m);
+  size_t          bps  = (size_t)dp_mpsk_bps (pt->m);
   uint8_t        *bits = NULL, *truth = NULL, *rxbits = NULL;
   float _Complex *out = NULL;
   unsigned char  *lc = NULL, *tk = NULL;
@@ -878,8 +878,8 @@ dp_rx_run (const dp_rx_iface_t *rx, const dp_rx_point_t *pt)
     }
 
   /* Truth is the frame's bits packed into symbol labels MSB-first — the same
-     packing wfm_synth_bit_symbol() uses, which is what makes the two halves of
-     the measurement agree. The pattern cycles, so the truth does too. */
+     packing dp_wfm_synth_bit_symbol() uses, which is what makes the two halves
+     of the measurement agree. The pattern cycles, so the truth does too. */
   {
     size_t i, t;
     for (i = 0; i < nsym; i++)
@@ -1021,7 +1021,7 @@ dp_rx_run (const dp_rx_iface_t *rx, const dp_rx_point_t *pt)
              reading of the discriminator's noise. The mean is the
              DISCRIMINATOR's (`last_error`), and the law is the loop's
              carrier phase: the discriminator reads the M-th power's, slope
-             CARRIER_NDA_DISC_SLOPE (2) at every M, and the loop's gain is 1
+             DP_CARRIER_NDA_DISC_SLOPE (2) at every M, and the loop's gain is 1
              since #3224 divided that slope out ahead of the filter. So the
              lag in carrier phase is the mean over the slope, as
              test_mpsk_receiver_core.c's ramp law reads it. MpskReceiver is
@@ -1029,7 +1029,8 @@ dp_rx_run (const dp_rx_iface_t *rx, const dp_rx_point_t *pt)
              carrier detector's. */
           r.ramp_law_rad = dp_rx_ramp_law (pt, zeta);
           if (r.ramp_law_rad > 0.0 && cnt)
-            r.ramp_lag_rad = fabs (s1 / (double)cnt) / CARRIER_NDA_DISC_SLOPE;
+            r.ramp_lag_rad
+                = fabs (s1 / (double)cnt) / DP_CARRIER_NDA_DISC_SLOPE;
         }
         /* Acquisition, reported only where the answer is not trivially zero:
            at foff = 0 the correct answer IS zero, so a loop that never steers
@@ -1215,7 +1216,7 @@ dp_rx_check (const dp_rx_result_t *r)
 
      WHAT IT DOES NOT COVER: the `* upd` factor in `freq_scale` (gh-765 was
      that factor missing). The carrier loop updates once per symbol
-     (mpsk_rx_updates_per_symbol() is 1, pinned in
+     (dp_mpsk_rx_updates_per_symbol() is 1, pinned in
      test_mpsk_receiver_core.c), so the factor is 1 and removing it leaves
      this gate byte-identical and green. */
   if (r->ramp_law_rad > 0.0
@@ -1267,14 +1268,14 @@ dp_rx_check (const dp_rx_result_t *r)
               : 0.0;
     if (crc_share < DP_RX_FER_ANCHOR_SHARE)
       printf ("  %-12s %-11s NOTE: FER anchor skipped — only %.0f%% of the "
-              "predicted FER is CRC failure, the rest is a sync miss of %.4g "
+              "predicted FER is CRC failure, the rest is a word miss of %.4g "
               "that this gate would merely be handing back to itself\n",
               r->rx->name, r->point->name, 100.0 * crc_share,
               r->sync_miss.p_hat);
     else if (!(r->fer.lo <= r->fer_pred * DP_RX_FER_TOL))
       {
         printf ("FAIL %s @ %s: FER lower limit %.4g exceeds %.4g predicted "
-                "from sync miss %.4g and BER over %zu protected bits "
+                "from word miss %.4g and BER over %zu protected bits "
                 "(x%.2f tolerance)\n",
                 r->rx->name, r->point->name, r->fer.lo, r->fer_pred,
                 r->sync_miss.p_hat, r->prot_bits, DP_RX_FER_TOL);
@@ -1425,7 +1426,8 @@ dp_rx_print (const dp_rx_result_t *r)
             r->rx->name, r->point->name);
   else
     printf ("  %-12s %-11s   FER %.4g [%.4g, %.4g]  %zu frames, %zu synced, "
-            "%zu crc-ok  sync miss %.4g [%.4g, %.4g]  crc fail %.4g vs %.4g "
+            "%zu crc-ok  word missed at its place %.4g [%.4g, %.4g]  crc fail "
+            "%.4g vs %.4g "
             "predicted over %zu bits\n",
             r->rx->name, r->point->name, r->fer.p_hat, r->fer.lo, r->fer.hi,
             r->frames, r->sync_detected, r->crc_passed, r->sync_miss.p_hat,

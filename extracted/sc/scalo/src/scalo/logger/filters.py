@@ -27,6 +27,9 @@ from typing import Any, ClassVar, Literal
 
 import grippo
 
+from scalo._bools import FALSE_WORDS
+from scalo._ignored import number_or_default, warn_ignored
+
 # A name whose last words spell one of these is a credential.
 SENSITIVE_FIELDS: frozenset[str] = grippo.SENSITIVE_FIELDS
 
@@ -58,31 +61,28 @@ def is_credential_name(name: str, parent: str = "", *, extra: Iterable[str] = ()
         True when the value under ``name`` must be masked.
 
     Raises:
-        ValueError: A term in ``extra`` has no ASCII letter or digit.
+        ValueError: A term in ``extra`` has no letter or digit.
     """
-    return grippo.is_credential_name(name, parent, extra=SensitiveDataFilter._custom_fields | _ascii_terms(extra))
+    terms = {term.translate(_ASCII_LOWER) for term in extra}
+    return grippo.is_credential_name(name, parent, extra=SensitiveDataFilter._custom_fields | terms)
 
 
 _ASCII_LOWER = str.maketrans(string.ascii_uppercase, string.ascii_lowercase)
 
 
-def _ascii_terms(fields: Iterable[str]) -> frozenset[str]:
+def _credential_terms_of(fields: Iterable[str]) -> frozenset[str]:
     """Return ``fields`` lower-cased by ASCII rules, as scalo-rs does.
 
-    A name with no ASCII letter or digit is refused, because grippo matches it to
-    nothing and its values would log in clear.
+    grippo raises ``ValueError`` for a name with no letter or digit, which it
+    could match to nothing.
     """
-    terms = frozenset(fields)
-    rejected = sorted(term for term in terms if not any(char.isascii() and char.isalnum() for char in term))
-    if rejected:
-        raise ValueError(
-            f"sensitive field names {rejected!r} have no ASCII letter or digit, so grippo can't match them"
-        )
-    return frozenset(term.translate(_ASCII_LOWER) for term in terms)
+    terms = frozenset(term.translate(_ASCII_LOWER) for term in fields)
+    grippo.is_credential_name("", extra=terms)
+    return terms
 
 
 def credential_terms(extra: Iterable[str] = ()) -> frozenset[str]:
-    """Return :data:`SENSITIVE_FIELDS`, every field added process-wide, and ``extra``, lower-cased.
+    """Return :data:`SENSITIVE_FIELDS`, every field added process-wide, and ``extra``, lower-cased by ASCII rules.
 
     Args:
         extra: Further terms, such as one filter's own fields.
@@ -90,7 +90,7 @@ def credential_terms(extra: Iterable[str] = ()) -> frozenset[str]:
     Returns:
         Every term a credential name may end in.
     """
-    return SENSITIVE_FIELDS | SensitiveDataFilter._custom_fields | {term.lower() for term in extra}
+    return SENSITIVE_FIELDS | SensitiveDataFilter._custom_fields | {term.translate(_ASCII_LOWER) for term in extra}
 
 
 @functools.cache
@@ -142,10 +142,10 @@ class SensitiveDataFilter(logging.Filter):
             extra_fields: Field names this filter alone also masks.
 
         Raises:
-            ValueError: A name in ``extra_fields`` has no ASCII letter or digit.
+            ValueError: A name in ``extra_fields`` has no letter or digit.
         """
         super().__init__()
-        self._instance_fields = _ascii_terms(extra_fields or ())
+        self._instance_fields = _credential_terms_of(extra_fields or ())
 
     @classmethod
     def add_sensitive_fields(cls, fields: Iterable[str]) -> None:
@@ -155,9 +155,9 @@ class SensitiveDataFilter(logging.Filter):
             fields: Field names to add to :data:`SENSITIVE_FIELDS`.
 
         Raises:
-            ValueError: A name has no ASCII letter or digit. None of ``fields`` is added.
+            ValueError: A name has no letter or digit. None of ``fields`` is added.
         """
-        cls._custom_fields.update(_ascii_terms(fields))
+        cls._custom_fields.update(_credential_terms_of(fields))
         cls._generation += 1
 
     def _scrubber(self) -> grippo.Scrubber:
@@ -225,17 +225,6 @@ def _normalise_message(message: str) -> str:
     return message
 
 
-def _env_float(name: str, default: float) -> float:
-    """Return environment variable ``name`` as a float, or ``default`` when it is unset or not a number."""
-    raw = os.environ.get(name)
-    if raw is None:
-        return default
-    try:
-        return float(raw)
-    except ValueError:
-        return default
-
-
 _DEFAULT_BURST = 50.0
 _DEFAULT_RATE = 1.0
 
@@ -252,8 +241,8 @@ class ThrottleConfig:
     Attributes:
         enabled: Throttle the console and file sinks. Off by default.
         burst: Lines one signature logs at once before throttling starts.
-        rate: Tokens a signature gets back each second. A burst or rate of 0
-            or less, or NaN, makes the filter use 50 and 1.
+        rate: Tokens a signature gets back each second. A burst below 1
+            or a rate of 0 or less makes the filter use 50 and 1.
         max_signatures: Signatures tracked at once. Past it, the least recently
             seen is dropped and starts again with a full bucket.
         excluded_fields: Fields left out of the signature, so lines that differ
@@ -280,17 +269,24 @@ class ThrottleConfig:
         """Return the settings ``LOG_THROTTLE_ENABLED``, ``LOG_THROTTLE_BURST`` and ``LOG_THROTTLE_RATE`` give.
 
         ``LOG_THROTTLE_ENABLED`` is on for ``1`` or ``true`` in any case. An
-        unset or unparsable burst or rate takes its default.
+        unset burst or rate takes its default. A burst below 1, a rate of 0 or less
+        or a value that can't be read does too, with a warning.
 
         Returns:
             The settings, the other fields at their defaults.
         """
-        enabled = os.environ.get("LOG_THROTTLE_ENABLED", "")
+        enabled = os.environ.get("LOG_THROTTLE_ENABLED", "").lower()
+        if enabled.strip() and enabled not in {"1", "true"} | FALSE_WORDS:
+            warn_ignored("LOG_THROTTLE_ENABLED", enabled, "1 or true", False)
         return cls(
-            enabled=enabled == "1" or enabled.lower() == "true",
-            burst=_env_float("LOG_THROTTLE_BURST", _DEFAULT_BURST),
-            rate=_env_float("LOG_THROTTLE_RATE", _DEFAULT_RATE),
+            enabled=enabled in ("1", "true"),
+            burst=number_or_default("LOG_THROTTLE_BURST", _env("LOG_THROTTLE_BURST"), _DEFAULT_BURST, float, low=1),
+            rate=number_or_default("LOG_THROTTLE_RATE", _env("LOG_THROTTLE_RATE"), _DEFAULT_RATE, float, low=1e-6),
         )
+
+
+def _env(name: str) -> str | None:
+    return os.environ.get(name, "").strip() or None
 
 
 class ThrottleFilter:
@@ -318,7 +314,7 @@ class ThrottleFilter:
             clock: Seconds from a monotonic clock.
         """
         burst, rate = config.burst, config.rate
-        if not (burst > 0 and rate > 0):
+        if not (burst >= 1 and rate > 0):
             burst, rate = _DEFAULT_BURST, _DEFAULT_RATE
         self._burst = burst
         self._rate = rate

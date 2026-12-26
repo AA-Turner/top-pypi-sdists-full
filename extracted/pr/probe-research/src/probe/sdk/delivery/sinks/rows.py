@@ -92,8 +92,12 @@ class RowSink:
         if promoter is None or promoter.journal is not journal:  # the first, or a sign-in gave the client another queue
             from ..journal.row_log import promoter as promoters
 
-            with promoters.start_lock:
+            if not promoters.start_lock.acquire(blocking=False):
+                return False  # another first `log()` is at it: this row goes the ordinary way
+            try:
                 promoter = self._promoter = promoters.get_promoter(client, self._promoter)
+            finally:
+                promoters.start_lock.release()
         return promoter.is_ready()
 
     def write_row(self, path: str, body: dict, points: PointText, *, queue_instead: Callable[[], Any]) -> None:

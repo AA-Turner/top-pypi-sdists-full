@@ -106,6 +106,7 @@ from cayu.runtime._model_completion_contracts import (
 )
 from cayu.runtime._model_completion_recovery import ModelCompletionRecovery, _FutureModelStage
 from cayu.runtime._outcome_decision_settlement import completed_outcome
+from cayu.runtime._peer_content_qualification import require_portable_peer_content
 from cayu.runtime._pending_tool_round_recovery import PendingToolRoundRecovery
 from cayu.runtime._policy_wire import decode as decode_policy_evidence
 from cayu.runtime._recovery_ownership import (
@@ -312,7 +313,6 @@ from cayu.execution_units import (
 )
 from cayu.messages import (
     Message,
-    MessageRole,
     detach_message,
 )
 from cayu.observability.hooks import (
@@ -423,6 +423,7 @@ from cayu.runtime._run_limits import (
 )
 from cayu.runtime._session_control import (
     ActiveSessionRun,
+    ProducerCompletedWithQueuedMessages,
     SessionControl,
     SessionInterruptedByRequest,
     clear_current_task_cancellation,
@@ -2715,14 +2716,15 @@ class SessionEngine(BeforeStopPolicies):
                 if self._session_control.is_interruption_request_active(
                     session.id
                 ) and await self._session_control.interrupt_requested(session.id):
-                    async for event in self._session_finalization.handle_session_interrupted(
+                    stop = self._session_finalization.handle_session_interrupted(
                         session=session,
                         registered_agent=registered_agent,
                         registered_environment=registered_environment,
                         environment_name=_environment_name(registered_environment),
                         execution_profile=execution_profile,
                         invocation_context=invocation_context,
-                    ):
+                    )
+                    for event in await ledger.decided_stop(stop):
                         yield event
                     return
                 raise propagated_cancellation
@@ -2908,7 +2910,11 @@ class SessionEngine(BeforeStopPolicies):
         return result
 
     async def append_peer_content(
-        self, request: PeerContentAppendRequest, *, pending_transcript_cursor: int | None = None
+        self,
+        request: PeerContentAppendRequest,
+        *,
+        pending_transcript_cursor: int | None = None,
+        text: str | None = None,
     ) -> PeerContentReceipt:
         """Admit peer content through the runtime session owner.
 
@@ -2938,37 +2944,14 @@ class SessionEngine(BeforeStopPolicies):
                 ]
             for provider_name, model in targets:
                 provider = self._get_registered_provider(provider_name).provider
-                qualification = provider.preflight_portable_messages(
-                    model=model,
-                    messages=[
-                        Message(
-                            role=MessageRole.ASSISTANT,
-                            content=(
-                                request.occurrence.to_message_part(
-                                    append_key=request.append_key,
-                                    projection_id=request.append_key.projection_id,
-                                    operation_key=request.operation_key,
-                                ),
-                            ),
-                        )
-                    ],
-                    tools=[],
-                )
-                if qualification is not None:
-                    import inspect
-
-                    from cayu.collaboration.peer_content import PeerContentUnavailable
-
-                    if inspect.iscoroutine(qualification):
-                        qualification.close()
-                    raise PeerContentUnavailable(
-                        "Peer provider qualification must complete synchronously."
-                    )
+                require_portable_peer_content(provider, model, request, text=text)
 
         return await self.session_store.append_peer_content(
             request,
             qualify_target=qualify_target,
             pending_transcript_cursor=pending_transcript_cursor,
+            # A store written before this argument existed never sees it.
+            **({} if text is None else {"text": text}),
         )
 
     async def _deliver_queued_session_messages(
@@ -3178,6 +3161,7 @@ class SessionEngine(BeforeStopPolicies):
                     interaction_started_event=interaction_started_event,
                 )
                 _activate_session_interaction(session_id, delivery_interaction_id)
+                self._foreground_gate_policy_owner.retain_invocation(invocation_context)
                 if on_successor is not None:
                     # The successor owns the run from this commit on. Install
                     # it before any await, so every exit settles the successor.
@@ -3317,7 +3301,7 @@ class SessionEngine(BeforeStopPolicies):
                 if producer_owns_invocation(producer_checkpoint):
                     # Preserve the completed producer's identity and leave queued
                     # input for separately authorized work after owner settlement.
-                    raise SessionInterruptedByRequest(session.id)
+                    raise ProducerCompletedWithQueuedMessages(session.id)
                 await self._require_participant_execution(session, participant_context)
             except asyncio.CancelledError as cancellation:
                 # This read cannot dispatch a successor. The predecessor has
@@ -6693,13 +6677,13 @@ class SessionEngine(BeforeStopPolicies):
                 causal_budget_id=outcome_state.session.causal_budget_id,
             ),
         )
-        if registered_agent.hosted_tools and any(
-            not limit.allow_unpriced for limit in hosted_search_budget_limits
-        ):
+        if any(
+            tool.billed_search_ceiling is None for tool in registered_agent.hosted_tools
+        ) and any(not limit.allow_unpriced for limit in hosted_search_budget_limits):
             raise HostedToolCapabilityError(
-                "Strict cost budgets cannot admit provider-hosted web search, which has "
-                "no hard per-response search-call ceiling. "
-                "Use an explicitly allow_unpriced budget or disable hosted search."
+                "Strict cost budgets cannot admit provider-hosted web search without a limit "
+                "on its searches. Set max_uses on the hosted tool, use an explicitly "
+                "allow_unpriced budget or disable hosted search."
             )
         retry_policy = copy_retry_policy(retry_policy)
         structured_output = copy_structured_output_spec(structured_output)
@@ -7783,7 +7767,9 @@ class SessionEngine(BeforeStopPolicies):
                 if interaction_completed_event is not None:
                     yield interaction_completed_event
                 if not session_completed:
-                    if producer_replay is not None or tool_completion_replay is not None:
+                    if producer_replay is not None:
+                        raise ProducerCompletedWithQueuedMessages(outcome_state.session.id)
+                    if tool_completion_replay is not None:
                         raise SessionInterruptedByRequest(outcome_state.session.id)
                     recovered_step = (
                         recovered_structured_outcome.payload.get("step")
@@ -8120,6 +8106,7 @@ class SessionEngine(BeforeStopPolicies):
                 request_budget_limits=budget_limits,
                 limit_gate=limit_gate,
                 budget_policy=budget_policy,
+                publish_interruption=publish_limit_interruption,
                 run_started_at=run_started_at,
                 turn_usage_tracker=turn_usage_tracker,
                 active_run=active_run,
@@ -8182,7 +8169,6 @@ class SessionEngine(BeforeStopPolicies):
                 model_step_run.rebind_queued_interaction(rebound)
                 tool_round_runner.rebind_queued_interaction(rebound)
                 invocation_context = rebound
-                self._foreground_gate_policy_owner.retain_invocation(invocation_context)
                 if run_ledger is not None:
                     run_ledger.rebind(rebound)
 
@@ -8311,6 +8297,7 @@ class SessionEngine(BeforeStopPolicies):
                         active_run=active_run,
                         execution_profile=execution_profile,
                         invocation_context=invocation_context,
+                        publish_interruption=publish_limit_interruption,
                     ):
                         yield event
                     if budget_evaluation.check is not None:
@@ -8592,7 +8579,7 @@ class SessionEngine(BeforeStopPolicies):
                         execution_profile=execution_profile,
                         invocation_context=invocation_context,
                         elapsed_stop=elapsed_stop,
-                        publish_elapsed_stop=publish_limit_interruption,
+                        publish_interruption=publish_limit_interruption,
                     ):
                         yield event
                     if budget_evaluation.check is not None or elapsed_stop is not None:
@@ -8691,7 +8678,7 @@ class SessionEngine(BeforeStopPolicies):
                             yield interaction_completed_event
                         if not session_completed:
                             if producer_replay is not None:
-                                raise SessionInterruptedByRequest(outcome_state.session.id)
+                                raise ProducerCompletedWithQueuedMessages(outcome_state.session.id)
                             queued_completion = None
                             async with contextlib.aclosing(
                                 self._handle_queued_messages_before_completion(
@@ -8839,7 +8826,9 @@ class SessionEngine(BeforeStopPolicies):
                                     yield interaction_completed_event
                                 if not session_completed:
                                     if producer_replay is not None:
-                                        raise SessionInterruptedByRequest(outcome_state.session.id)
+                                        raise ProducerCompletedWithQueuedMessages(
+                                            outcome_state.session.id
+                                        )
                                     queued_completion = None
                                     async with contextlib.aclosing(
                                         self._handle_queued_messages_before_completion(
@@ -9100,7 +9089,7 @@ class SessionEngine(BeforeStopPolicies):
                         if producer_replay is not None:
                             # A retained result may complete its own interaction,
                             # but cannot consume a queue or admit its successor.
-                            raise SessionInterruptedByRequest(outcome_state.session.id)
+                            raise ProducerCompletedWithQueuedMessages(outcome_state.session.id)
                         queued_completion = None
                         async with contextlib.aclosing(
                             self._handle_queued_messages_before_completion(
@@ -9214,7 +9203,7 @@ class SessionEngine(BeforeStopPolicies):
                         if producer_replay is not None:
                             # A retained result may complete its own interaction,
                             # but cannot consume a queue or admit its successor.
-                            raise SessionInterruptedByRequest(outcome_state.session.id)
+                            raise ProducerCompletedWithQueuedMessages(outcome_state.session.id)
                         queued_completion = None
                         async with contextlib.aclosing(
                             self._handle_queued_messages_before_completion(
@@ -9759,19 +9748,22 @@ class SessionEngine(BeforeStopPolicies):
                 # unrelated terminal session that the pending disposition cannot
                 # finish after restart.
                 raise
-            if run_ledger is not None:
-                run_ledger.failure_owned_by_body = True
             decided_outcome = self._session_outcomes.fail(
                 outcome_context(),
                 exc=exc,
                 materialize_deferred_messages_after_failure=materialize_deferred_messages_after_failure,
             )
-            try:
-                async for event in decided_outcome:
+            failure_events = self._interruption_cleanup.publish_failure(
+                decided_outcome,
+                session=outcome_state.session,
+                ledger=run_ledger,
+                settle_stop=settle_stop_that_ended_pause,
+                on_published=decided_outcome_published,
+                close_undecided=close_undecided_outcome,
+            )
+            async with contextlib.aclosing(failure_events):
+                async for event in failure_events:
                     yield event
-                decided_outcome_published()
-            finally:
-                await close_undecided_outcome(decided_outcome)
         except BaseExceptionGroup as failure:
             if preserve_failure_until_initial_provider_dispatch and (
                 not initial_provider_dispatch_started

@@ -216,6 +216,12 @@ class Limit:
     and otim commands are sent to update the engine's clock.
     """
 
+    def clock(self, color: chess.Color) -> float | None:
+        return self.white_clock if color == chess.WHITE else self.black_clock
+
+    def inc(self, color: chess.Color) -> float | None:
+        return self.white_inc if color == chess.WHITE else self.black_inc
+
     def __repr__(self) -> str:
         # Like default __repr__, but without None values.
         return "{}({})".format(
@@ -272,6 +278,13 @@ def _merge_info(aggregated: InfoDict, info: InfoDict) -> None:
         # Bound flags belong to the previous score.
         aggregated.pop("lowerbound", None)
         aggregated.pop("upperbound", None)
+    if "currline" in info or "refutation" in info:
+        # Keep each streamed update intact while accumulating lines by CPU and move.
+        info = info.copy()
+        if "currline" in info:
+            info["currline"] = aggregated.get("currline", {}) | info["currline"]
+        if "refutation" in info:
+            info["refutation"] = aggregated.get("refutation", {}) | info["refutation"]
     aggregated.update(info)
 
 
@@ -1578,8 +1591,17 @@ class UciProtocol(Protocol):
 
         return await self.communicate(UciPingCommand)
 
+    def _merge_target_config(self, options: ConfigMapping) -> UciOptionMap[ConfigValue]:
+        merged: UciOptionMap[ConfigValue] = UciOptionMap(options.items())
+        for name, value in self.target_config.items():
+            merged.setdefault(name, value)
+        if "Hash" in merged and "Threads" in merged:
+            # Move Hash after Threads, as recommended by Stockfish.
+            merged["Hash"] = merged.pop("Hash")
+        return merged
+
     def _changed_options(self, options: ConfigMapping) -> bool:
-        return any(value is None or value != self.config.get(name) for name, value in _chain_config(options, self.target_config))
+        return any(value is None or value != self.config.get(name) for name, value in self._merge_target_config(options).items())
 
     def _setoption(self, name: str, value: ConfigValue) -> None:
         try:
@@ -1602,7 +1624,7 @@ class UciProtocol(Protocol):
             self.config[name] = value
 
     def _configure(self, options: ConfigMapping) -> None:
-        for name, value in _chain_config(options, self.target_config):
+        for name, value in self._merge_target_config(options).items():
             if name.lower() in MANAGED_OPTIONS:
                 raise EngineError("cannot set {} which is automatically managed".format(name))
             self._setoption(name, value)
@@ -2026,8 +2048,12 @@ def _parse_uci_info(arg: str, root_board: chess.Board, selector: Info = INFO_ALL
                 if "currline" not in info:
                     info["currline"] = {}
 
-                cpunr_text, remaining_line = _next_token(remaining_line)
-                cpunr = int(cpunr_text)
+                token, after_token = _next_token(remaining_line)
+                if UCI_REGEX.match(token):
+                    cpunr = 1  # Single-CPU engines may omit the CPU number.
+                else:
+                    cpunr = int(token)
+                    remaining_line = after_token
                 currline, remaining_line = _create_variation_line(root_board, remaining_line)
                 info["currline"][cpunr] = currline
             except (ValueError, IndexError):
@@ -2086,18 +2112,6 @@ def _parse_uci_bestmove(board: chess.Board, args: str) -> BestMove:
             board.pop()
 
     return BestMove(move, ponder)
-
-
-def _chain_config(a: ConfigMapping, b: ConfigMapping) -> Iterable[tuple[str, ConfigValue]]:
-    merged = dict(a)
-    for k, v in b.items():
-        merged.setdefault(k, v)
-    if "Hash" in merged and "Threads" in merged:
-        # Move Hash after Threads, as recommended by Stockfish.
-        hash_val = merged["Hash"]
-        del merged["Hash"]
-        merged["Hash"] = hash_val
-    return merged.items()
 
 
 class UciOptionMap(MutableMapping[str, T]):
@@ -2173,6 +2187,7 @@ class XBoardProtocol(Protocol):
         self.board: chess.Board = chess.Board()
         self.game: object = None
         self.clock_id: object = None
+        self.depth_limited: bool = False
         self.first_game: bool = True
 
     @property
@@ -2355,6 +2370,15 @@ class XBoardProtocol(Protocol):
             self.send_line(prefix + self.board.xboard(move))
             self.board.push(move)
 
+    def _set_depth(self, depth: int | None) -> None:
+        if depth is not None:
+            self.send_line(f"sd {max(1, int(depth))}")
+        elif self.depth_limited:
+            # The previous limit stays in effect for the following searches.
+            # Crafty, HoiChess, and Fairy-Max do not even reset it on new.
+            self.send_line("sd 99")
+        self.depth_limited = depth is not None
+
     async def ping(self) -> None:
         class XBoardPingCommand(BaseCommand[None]):
             def __init__(self, engine: XBoardProtocol):
@@ -2411,8 +2435,8 @@ class XBoardProtocol(Protocol):
                 self.engine._new(board, game, options, opponent)
 
                 # Limit or time control.
-                clock = limit.white_clock if board.turn else limit.black_clock
-                increment = limit.white_inc if board.turn else limit.black_inc
+                clock = limit.clock(board.turn)
+                increment = limit.inc(board.turn)
                 if limit.clock_id is None or limit.clock_id != self.engine.clock_id:
                     self._send_time_control(clock, increment)
                 self.engine.clock_id = limit.clock_id
@@ -2427,8 +2451,7 @@ class XBoardProtocol(Protocol):
 
                     self.engine.send_line("nps 1")
                     self.engine.send_line(f"st {max(1, int(limit.nodes))}")
-                if limit.depth is not None:
-                    self.engine.send_line(f"sd {max(1, int(limit.depth))}")
+                self.engine._set_depth(limit.depth)
                 if limit.white_clock is not None:
                     self.engine.send_line("{} {}".format("time" if board.turn else "otim", max(1, round(limit.white_clock * 100))))
                 if limit.black_clock is not None:
@@ -2576,6 +2599,7 @@ class XBoardProtocol(Protocol):
                 self.final_pong: str | None = None
 
                 self.engine._new(board, game, options)
+                self.engine._set_depth(None)
 
                 if root_moves is not None:
                     if not self.engine.features.get("exclude", 0):
@@ -2686,7 +2710,11 @@ class XBoardProtocol(Protocol):
             self.send_line(f"option {name}={value}")
 
     def _configure(self, options: ConfigMapping) -> None:
-        for name, value in _chain_config(options, self.target_config):
+        # Unlike UCI options, XBoard options are case-sensitive.
+        merged = dict(options)
+        for name, value in self.target_config.items():
+            merged.setdefault(name, value)
+        for name, value in merged.items():
             if name.lower() in MANAGED_OPTIONS:
                 raise EngineError(f"cannot set {name} which is automatically managed")
             self._setoption(name, value)
@@ -2770,10 +2798,9 @@ class XBoardProtocol(Protocol):
 
 
 def _parse_xboard_option(feature: str) -> Option:
-    params = feature.split()
-
-    name = params[0]
-    type = params[1][1:]
+    # Format: name -type [value]. Names and string values can contain spaces.
+    name, type, value = re.split(r"\s+-([A-Za-z]+)(?=\s|$)", feature, maxsplit=1)
+    value = value.strip()
     default: ConfigValue | None = None
     min = None
     max = None
@@ -2781,26 +2808,22 @@ def _parse_xboard_option(feature: str) -> Option:
 
     if type == "combo":
         var = []
-        choices = params[2:]
-        for choice in choices:
-            if choice == "///":
-                continue
-            elif choice[0] == "*":
-                default = choice[1:]
-                var.append(choice[1:])
-            else:
+        for choice in value.split("///"):
+            choice = choice.strip()
+            if choice.startswith("*"):
+                choice = choice[1:]
+                default = choice
+            if choice:
                 var.append(choice)
     elif type == "check":
-        default = int(params[2])
+        default = int(value)
     elif type in ["string", "file", "path"]:
-        if len(params) > 2:
-            default = params[2]
-        else:
-            default = ""
+        default = value
     elif type == "spin":
-        default = int(params[2])
-        min = int(params[3])
-        max = int(params[4])
+        params = value.split()
+        default = int(params[0])
+        min = int(params[1])
+        max = int(params[2])
 
     return Option(name, type, default, min, max, var)
 
@@ -2972,8 +2995,11 @@ class AnalysisResult:
             self._stop = None
 
     async def wait(self) -> BestMove:
-        """Waits until the analysis is finished."""
-        return await self._finished
+        """
+        Waits until the analysis is finished. Cancelling this wait leaves
+        the analysis running and its result available to other callers.
+        """
+        return await asyncio.shield(self._finished)
 
     async def get(self) -> InfoDict:
         """
@@ -3126,10 +3152,16 @@ class SimpleEngine:
 
         self.returncode: concurrent.futures.Future[int] = concurrent.futures.Future()
 
-    def _timeout_for(self, limit: Limit | None) -> float | None:
-        if self.timeout is None or limit is None or limit.time is None:
+    def _timeout_for(self, board: chess.Board, limit: Limit | None) -> float | None:
+        if self.timeout is None or limit is None:
             return None
-        return self.timeout + limit.time
+
+        if limit.time is not None:
+            return self.timeout + limit.time
+        elif (clock := limit.clock(board.turn)) is not None:
+            return self.timeout + max(0.001, clock)
+        else:
+            return None
 
     @contextlib.contextmanager
     def _not_shut_down(self) -> Generator[None, None, None]:
@@ -3194,7 +3226,7 @@ class SimpleEngine:
                 self.protocol.play(
                     board, limit, game=game, info=info, ponder=ponder, draw_offered=draw_offered, root_moves=root_moves, options=options, opponent=opponent
                 ),
-                self._timeout_for(limit),
+                self._timeout_for(board, limit),
             )
             future = asyncio.run_coroutine_threadsafe(coro, self.protocol.loop)
         return future.result()
@@ -3247,7 +3279,8 @@ class SimpleEngine:
     ) -> InfoDict | list[InfoDict]:
         with self._not_shut_down():
             coro = asyncio.wait_for(
-                self.protocol.analyse(board, limit, multipv=multipv, game=game, info=info, root_moves=root_moves, options=options), self._timeout_for(limit)
+                self.protocol.analyse(board, limit, multipv=multipv, game=game, info=info, root_moves=root_moves, options=options),
+                self._timeout_for(board, limit),
             )
             future = asyncio.run_coroutine_threadsafe(coro, self.protocol.loop)
         return future.result()

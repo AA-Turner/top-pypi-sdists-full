@@ -11,12 +11,12 @@ const ROWS: u16 = 6;
 /// Every mode a replay names only when it is on, plus history.
 const MODES_ON: &[u8] = b"one\r\ntwo\r\nthree\r\nfour\r\nfive\r\nsix\r\nseven\r\neight\r\n\
     \x1b[3g\x1b[5G\x1bH\x1b[2;5r\x1b[?69h\x1b[3;30s\x1b[4h\x1b[20h\x1b[1\"q\x1b(0\x1b)0\x0e\
-    \x1b[?7l\x1b[?25l\x1b[?1h\x1b=\x1b[?2004h\x1b[?1004h\x1b[?1003h\x1b[?1006h\x1b[5 q\
+    \x1b[?7l\x1b[?25l\x1b[?1h\x1b=\x1b[?2004h\x1b[?2032h\x1b[?1004h\x1b[?1003h\x1b[?1006h\x1b[5 q\
     \x1b[1;31m\x1b[?1049h\x1b[?6hqqq";
 
 /// The pane turning all of that off again.
 const MODES_OFF: &[u8] = b"\x1b[?6l\x1b[?1049l\x1b[0m\x1b[0 q\x1b[?1006l\x1b[?1003l\x1b[?1004l\
-    \x1b[?2004l\x1b>\x1b[?1l\x1b[?25h\x1b[?7h\x0f\x1b(B\x1b)B\x1b[0\"q\x1b[20l\x1b[4l\
+    \x1b[?2032l\x1b[?2004l\x1b>\x1b[?1l\x1b[?25h\x1b[?7h\x0f\x1b(B\x1b)B\x1b[0\"q\x1b[20l\x1b[4l\
     \x1b[?69l\x1b[r\x1b[3g\x1b[9G\x1bH\x1b[17G\x1bH\x1b[25G\x1bH\x1b[33G\x1bH\x1b[6;1H";
 
 /// The pane's terminal before and after it turned the modes off.
@@ -352,4 +352,44 @@ fn a_redraw_turns_off_what_the_pane_turned_off() {
     redraw(&mut host, &pane);
     assert!(!host.is_alt_screen_active());
     assert_eq!(host.mouse_mode(), par_term_emu_core::mouse::MouseMode::Off);
+}
+
+/// Colors, the pointer shape and an open hyperlink a pane set do not outlive
+/// the client or a switch to another pane, and the title is restored once.
+#[test]
+fn leaving_a_pane_takes_back_its_colors_pointer_and_link() {
+    // What a host that was never changed shows after the same resets.
+    let mut fresh = Terminal::new(COLS.into(), ROWS.into());
+    fresh.process(b"\x1b]104\x07\x1b]110\x07\x1b]111\x07\x1b]112\x07");
+    let set = b"\x1b]4;1;#00ff00\x07\x1b]10;#112233\x07\x1b]11;#400000\x07\x1b]12;#445566\x07\
+        \x1b]22;pointer\x1b\\\x1b]8;;https://example.com\x1b\\";
+    for (name, reset) in [
+        ("exit", passthrough_exit_reset(COLS, false)),
+        ("switch", dead_process_reset(false)),
+    ] {
+        let mut host = Terminal::new(COLS.into(), ROWS.into());
+        host.process(set);
+        host.process(&reset);
+        assert_eq!(host.get_ansi_color(1), fresh.get_ansi_color(1), "{name}");
+        assert_eq!(host.default_fg(), fresh.default_fg(), "{name}");
+        assert_eq!(host.default_bg(), fresh.default_bg(), "{name}");
+        assert_eq!(host.cursor_color(), fresh.cursor_color(), "{name}");
+        host.process(b"\x1b[Hx");
+        let cell = host.active_grid().get(0, 0).expect("cell");
+        assert_eq!(cell.flags().hyperlink_id, None, "{name}");
+        let text = String::from_utf8_lossy(&reset);
+        assert!(text.contains("\x1b]22;text\x1b\\"), "{name}: {text:?}");
+    }
+    // A redraw of the same pane keeps them: a replay does not carry them.
+    let redraw = passthrough_replay(&[String::new()], COLS, ROWS, false);
+    assert!(!redraw.windows(2).any(|w| w == b"\x1b]"));
+
+    let count = |bytes: Vec<u8>| {
+        String::from_utf8_lossy(&bytes)
+            .matches("\x1b[23;0t")
+            .count()
+    };
+    assert_eq!(count(host_exit_bytes(COLS, true, false, true)), 1);
+    assert_eq!(count(host_exit_bytes(COLS, true, false, false)), 0);
+    assert_eq!(count(passthrough_exit_reset(COLS, false)), 0);
 }

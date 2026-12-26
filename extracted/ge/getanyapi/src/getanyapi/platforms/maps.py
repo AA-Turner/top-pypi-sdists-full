@@ -152,7 +152,7 @@ class MapsPostsInput(TypedDict, total=False):
     pages: NotRequired[int]
     """Omit for one page at the standard per-page price with nextCursor when available. Send pages: 1 for one final page without nextCursor. This unlocks first-page-only sources, full failover, more capacity and any lower single-page price. Send pages: 2 through 10 with a wallet balance to fetch up to that many pages in one final call without nextCursor. The call stops when results end. You pay only for billable pages returned, at the applicable per-page price including any multi-page discount. Note: pages cannot be combined with cursor, paginationToken, page > 1, requireCursor: true or requireFields containing nextCursor. To continue from a nextCursor, omit pages. Range: 1 to 10."""
     placeId: Required[str]
-    """The Google Maps place ID of the business (e.g. ChIJQUDJNjzEyIAR_BJ0mv20ZIg). The Google Maps Search and Place SKUs return it as placeId."""
+    """The Google Maps place ID of the business (e.g. ChIJByq0twMKlVQRL5HMcgiC2GA). The Google Maps Search and Place SKUs return it as placeId."""
     preferLatencyUnderMs: NotRequired[int]
     """Optional; omit it and routing is unchanged, with the cheapest source serving. Prefer sources whose typical response time (median over the trailing 30 days, as published on this endpoint's lane health) is under this many milliseconds; among those, the cheapest serves. This can raise your price: when the cheapest source misses the target, a faster and dearer one serves, and you are quoted and charged its price. If no source is that fast the request is still served, by whichever source offers the best speed for its price - it is never refused for being slow. Sources we have not timed are tried last. This is a preference, not a guarantee: the median describes past requests and is not a ceiling on this one, and it excludes any wait this request itself asks for. On a paginated walk it applies to the first page only: later pages stay with the source that page chose, at the price it was quoted. Minimum: 1."""
     preferQuality: NotRequired[Literal["best_value", "best_quality"]]
@@ -1084,7 +1084,7 @@ class MapsNamespace:
         event dates and the call-to-action link, a page at a time.
 
         Example:
-            res = client.maps.posts(placeId="ChIJQUDJNjzEyIAR_BJ0mv20ZIg")
+            res = client.maps.posts(placeId="ChIJByq0twMKlVQRL5HMcgiC2GA")
         """
         raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
             "maps.posts", dict(input), options
@@ -1269,7 +1269,7 @@ class AsyncMapsNamespace:
         event dates and the call-to-action link, a page at a time.
 
         Example:
-            res = client.maps.posts(placeId="ChIJQUDJNjzEyIAR_BJ0mv20ZIg")
+            res = client.maps.posts(placeId="ChIJByq0twMKlVQRL5HMcgiC2GA")
         """
         raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
             "maps.posts", dict(input), options

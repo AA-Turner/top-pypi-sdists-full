@@ -1,7 +1,7 @@
 import openpyxl
 import pytest
 
-from rustpy_xlsxwriter import write_worksheet, write_worksheets, FastExcel
+from rustpy_xlsxwriter import FastExcel, write_worksheet, write_worksheets
 
 RECORDS = [
     {"row": 1, "var": "age", "label": "Age in years"},
@@ -159,17 +159,13 @@ class TestWidthWarningsAndIndex:
     def test_list_too_long_warns(self, tmp_path):
         p = tmp_path / "toolong.xlsx"
         with pytest.warns(UserWarning, match=r"index 3 out of range"):
-            FastExcel(p, autofit=False).sheet(
-                "S", RECORDS, column_widths=[7, 22, 40, 99]
-            ).save()
+            FastExcel(p, autofit=False).sheet("S", RECORDS, column_widths=[7, 22, 40, 99]).save()
         assert widths(p)["C"] == approx_width(40)
 
     def test_invalid_width_warns(self, tmp_path):
         p = tmp_path / "invalid.xlsx"
         with pytest.warns(UserWarning, match=r"invalid width -5"):
-            FastExcel(p, autofit=False).sheet(
-                "S", RECORDS, column_widths={"row": -5}
-            ).save()
+            FastExcel(p, autofit=False).sheet("S", RECORDS, column_widths={"row": -5}).save()
         # Negative width skipped → column "A" has no explicit width applied.
         assert "A" not in widths(p)
 
@@ -178,7 +174,10 @@ class TestWidthWarningsAndIndex:
         so width indices still map to data column order."""
         p = tmp_path / "indexed.xlsx"
         write_worksheet(
-            RECORDS, p, index_columns=["row"], column_widths={"label": 40},
+            RECORDS,
+            p,
+            index_columns=["row"],
+            column_widths={"label": 40},
             autofit=False,
         )
         assert widths(p)["C"] == approx_width(40)
@@ -222,3 +221,19 @@ def test_width_above_excels_max_is_capped(tmp_path, kwargs):
     p = tmp_path / "w.xlsx"
     write_worksheet(RECORDS, p, autofit=False, **kwargs)
     assert widths(p)["B"] == approx_width(255)
+
+
+def test_none_in_a_positional_list_skips_the_column(tmp_path):
+    path = tmp_path / "w.xlsx"
+    write_worksheet(RECORDS, str(path), column_widths=[None, 20])
+    got = widths(path)
+    assert "A" not in got
+    assert got["B"] == pytest.approx(20, abs=1)
+
+
+@pytest.mark.parametrize(
+    "spec, where", [(["wide"], r"column_widths\[0\]"), ({"var": "wide"}, r"column_widths\['var'\]")]
+)
+def test_a_width_that_is_not_a_number_names_where(tmp_path, spec, where):
+    with pytest.raises(ValueError, match=where + " has the wrong type: expected a number, not str"):
+        write_worksheet(RECORDS, str(tmp_path / "w.xlsx"), column_widths=spec)

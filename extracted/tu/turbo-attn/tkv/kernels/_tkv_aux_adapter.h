@@ -178,7 +178,9 @@ py::object bind_compact_verify(const std::string& path)
             check(lse, torch::kFloat32, "LSE");
             check(cu_k, torch::kInt32, "cumulative lengths");
             TORCH_CHECK((d == 128 || d == 256) && (page == 4 || page == 128) &&
-                        q.dim() == 3 && (q.size(0) == 8 || q.size(0) == 16) &&
+                        q.dim() == 3 &&
+                        (q.size(0) == 2 || q.size(0) == 3 || q.size(0) == 4 || q.size(0) == 6 ||
+                         q.size(0) == 8 || q.size(0) == 16) &&
                         q.size(1) == 4096 / d && q.size(2) == d,
                         "compact verify: incompatible query shape for this variant");
             const int t = q.size(0), heads = q.size(1);
@@ -212,7 +214,7 @@ py::object bind_compact_verify(const std::string& path)
                             tag->numel() >= entries + 65536 + (w < 0 ? 2048 : 0) &&
                             uintptr_t(rq->data_ptr()) % 4 == 0, "compact verify: bad ring geometry");
             }
-            v.launch(0, dim3(t * heads / 64, splits), dim3(128), 0, stream.stream(),
+            v.launch(0, dim3(2 * ((t * (heads / 2) + 63) / 64), splits), dim3(128), 0, stream.stream(),
                      q.data_ptr(), cache.data_ptr(), kt.data_ptr(), vt.data_ptr(), table.data_ptr(),
                      parts.data_ptr(), lse.data_ptr(), cu_k.data_ptr(), int(cache.stride(0)), t,
                      sm, k_unit, v_unit, rq ? rq->data_ptr() : nullptr, rs ? rs->data_ptr() : nullptr,
@@ -255,6 +257,10 @@ struct TopkModule : tkv_aux::TopkVariant {
             k[kTopkIndexScore] = find_kernel(lib, "tq_sparse_index_score_kernel");
             k[kTopkIndexScoreRing] = find_kernel(lib, "tq_sparse_index_score_ring_kernel");
             k[kTopkIndexKeyStore] = find_kernel(lib, "tq_sparse_index_key_store_kernel");
+            k[kTopkIndexScoreVerify] = find_kernel(lib, "tq_sparse_index_score_verify_kernel");
+            k[kTopkIndexSelectVerify] = find_kernel(lib, "tq_sparse_index_select_verify_kernel");
+            k[kTopkIndexMergeVerify] = find_kernel(lib, "tq_sparse_index_merge_verify_kernel");
+            k[kTopkBuildUnionPages] = find_kernel(lib, "tq_build_union_pages_kernel");
         });
         return *this;
     }
@@ -288,6 +294,14 @@ py::object bind_sparse_topk(const std::string& path)
     attrs["tq_sparse_index_key_store"] = py::cpp_function(torch::wrap_pybind_function(
         [mod](std::vector<c10::optional<torch::Tensor>> tensors, std::vector<int64_t> ints) {
             tkv_aux::sparse_index_key_store(mod->ready(), tensors, ints);
+        }));
+    attrs["tq_build_union_pages"] = py::cpp_function(torch::wrap_pybind_function(
+        [mod](torch::Tensor selected_ids, torch::Tensor block_table, torch::Tensor seq_len,
+              torch::Tensor union_pages, torch::Tensor page_token_mask, torch::Tensor indptr,
+              torch::Tensor last_page_len, torch::Tensor num_union, int64_t page_size) {
+            tkv_aux::build_union_pages(mod->ready(), selected_ids, block_table, seq_len,
+                                       union_pages, page_token_mask, indptr, last_page_len,
+                                       num_union, page_size);
         }));
     attrs["meta"] = py::cpp_function([mod]() {
         const auto& v = mod->ready();

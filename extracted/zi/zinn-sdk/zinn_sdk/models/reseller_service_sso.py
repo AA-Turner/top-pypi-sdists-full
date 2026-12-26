@@ -22,11 +22,14 @@ class ResellerServiceSso:
         expires_at (datetime.datetime):
         client_org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        account_created (bool | Unset): True when this sign-on created the client's account just in time from
+            `client_email`; false when the client already had an account holder.
     """
 
     url: str
     expires_at: datetime.datetime
     client_org_id: UUID | Unset = UNSET
+    account_created: bool | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -38,6 +41,8 @@ class ResellerServiceSso:
         if not isinstance(self.client_org_id, Unset):
             client_org_id = str(self.client_org_id)
 
+        account_created = self.account_created
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
@@ -48,6 +53,8 @@ class ResellerServiceSso:
         )
         if client_org_id is not UNSET:
             field_dict["client_org_id"] = client_org_id
+        if account_created is not UNSET:
+            field_dict["account_created"] = account_created
 
         return field_dict
 
@@ -65,10 +72,13 @@ class ResellerServiceSso:
         else:
             client_org_id = UUID(_client_org_id)
 
+        account_created = d.pop("account_created", UNSET)
+
         reseller_service_sso = cls(
             url=url,
             expires_at=expires_at,
             client_org_id=client_org_id,
+            account_created=account_created,
         )
 
         reseller_service_sso.additional_properties = d

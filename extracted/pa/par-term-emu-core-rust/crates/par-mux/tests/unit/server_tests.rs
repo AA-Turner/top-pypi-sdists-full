@@ -648,15 +648,12 @@ fn a_connected_client_receives_exit_when_the_tree_empties() {
         let _ = done_tx.send(());
     });
 
-    let stream = connect_local_stream(&path).expect("connect");
-    let mut writer = stream.try_clone().expect("clone");
-    let round_trip = |writer: &mut LocalStream, command: &str| -> String {
-        let mut reader = {
-            let clone = writer.try_clone().expect("clone for reading");
-            BufReader::new(clone)
-        };
-        writeln!(writer, "{command}").expect("write");
-        writer.flush().expect("flush");
+    let mut reader = BufReader::new(connect_local_stream(&path).expect("connect"));
+    // One reader per client for the whole test: a reader dropped after each
+    // reply takes any %exit it had already buffered with it.
+    let round_trip = |reader: &mut BufReader<LocalStream>, command: &str| -> String {
+        writeln!(reader.get_mut(), "{command}").expect("write");
+        reader.get_mut().flush().expect("flush");
         let mut block = String::new();
         // One full reply block: %begin … %end, in bounded time.
         for _ in 0..16 {
@@ -674,7 +671,7 @@ fn a_connected_client_receives_exit_when_the_tree_empties() {
 
     // Registration proof: a completed round trip means the client's
     // sender is in the registry, so the shutdown reaches it.
-    let reply = round_trip(&mut writer, "list-sessions");
+    let reply = round_trip(&mut reader, "list-sessions");
     assert!(reply.contains("%end"), "first reply arrives: {reply}");
 
     // The daemon exits under the client: one idle tick plus the grace
@@ -688,7 +685,6 @@ fn a_connected_client_receives_exit_when_the_tree_empties() {
     // And the client learns through the broadcast %exit (ordering per
     // the graceful-shutdown contract: the notification precedes the
     // socket close).
-    let mut reader = BufReader::new(stream);
     let mut saw_exit = false;
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
     while std::time::Instant::now() < deadline {
@@ -703,6 +699,44 @@ fn a_connected_client_receives_exit_when_the_tree_empties() {
         }
     }
     assert!(saw_exit, "the attached client receives %exit");
+}
+
+/// The command client's liveness probe (`LIVENESS_LINE` in the binary's
+/// `runners.rs`) is answered while another thread holds the tree, which is
+/// what tells a slow daemon from a hung one.
+#[cfg(unix)]
+#[test]
+fn the_liveness_line_is_answered_while_the_tree_is_locked() {
+    use crate::mux::ipc::connect_local_stream;
+
+    let dir = temp_dir();
+    let path = dir.path().join("liveness.sock");
+    let server = MuxServer::bind(&path).expect("bind");
+    let tree = Arc::clone(&server.tree);
+    std::thread::spawn(move || server.run());
+
+    let ask = || {
+        let (tx, rx) = channel();
+        let path = path.clone();
+        std::thread::spawn(move || {
+            let mut stream = BufReader::new(connect_local_stream(&path).expect("connects"));
+            writeln!(stream.get_mut(), "{{\"id\":\"liveness\"}}").expect("write");
+            let mut line = String::new();
+            let _ = stream.read_line(&mut line);
+            let _ = tx.send(line);
+        });
+        rx.recv_timeout(std::time::Duration::from_secs(10))
+    };
+    // The daemon takes the tree lock once as it starts to serve.
+    ask().expect("the daemon serves");
+
+    let held = tree.lock();
+    let reply = ask();
+    drop(held);
+    assert!(
+        reply.as_ref().is_ok_and(|r| r.contains("error")),
+        "{reply:?}"
+    );
 }
 
 /// Card 01a1764da374: a client that stops draining its socket must not
@@ -727,19 +761,24 @@ fn cadence_advances_while_a_slow_client_holds_its_connection() {
     let flood = dir.path().join("flood.sh");
     std::fs::write(&flood, "#!/bin/sh\nyes flood-line | head -c 262144\n").expect("write flood");
     let server = MuxServer::bind(&path).expect("bind");
+    // Holds the daemon until the flood pane exists: an empty one exits after
+    // 300 ms, which a loaded host can spend between the two connects.
+    server
+        .tree
+        .lock()
+        .new_session("keepalive", 80, 24)
+        .expect("keepalive session");
     let (done_tx, done_rx) = channel();
     std::thread::spawn(move || {
         server.run_persisting(state_path);
         let _ = done_tx.send(());
     });
 
-    let round_trip = |writer: &mut LocalStream, command: &str| -> String {
-        let mut reader = {
-            let clone = writer.try_clone().expect("clone for reading");
-            BufReader::new(clone)
-        };
-        writeln!(writer, "{command}").expect("write");
-        writer.flush().expect("flush");
+    // One reader per client for the whole test: a reader dropped after each
+    // reply takes any %exit it had already buffered with it.
+    let round_trip = |reader: &mut BufReader<LocalStream>, command: &str| -> String {
+        writeln!(reader.get_mut(), "{command}").expect("write");
+        reader.get_mut().flush().expect("flush");
         // Broadcast lines (%window-add, the flood's %output) interleave
         // with the reply block, so drain until %end rather than counting
         // lines; the deadline bounds a wedged daemon.
@@ -760,19 +799,17 @@ fn cadence_advances_while_a_slow_client_holds_its_connection() {
 
     // The slow client: registers once (broadcast membership), then reads
     // and writes nothing more.
-    let slow = connect_local_stream(&path).expect("slow client connects");
-    let mut slow_writer = slow.try_clone().expect("clone");
+    let mut slow = BufReader::new(connect_local_stream(&path).expect("slow client connects"));
     assert!(
-        round_trip(&mut slow_writer, "list-sessions").contains("%end"),
+        round_trip(&mut slow, "list-sessions").contains("%end"),
         "slow client registered"
     );
 
     // The healthy client: registered, and the one whose round trips prove
     // control traffic stays instant through the stall.
-    let healthy = connect_local_stream(&path).expect("healthy client connects");
-    let mut writer = healthy.try_clone().expect("clone");
+    let mut healthy = BufReader::new(connect_local_stream(&path).expect("healthy client connects"));
     assert!(
-        round_trip(&mut writer, "list-sessions").contains("%end"),
+        round_trip(&mut healthy, "list-sessions").contains("%end"),
         "healthy client registered"
     );
 
@@ -780,7 +817,7 @@ fn cadence_advances_while_a_slow_client_holds_its_connection() {
     // draining.
     let flood_path = flood.display().to_string();
     let reply = round_trip(
-        &mut writer,
+        &mut healthy,
         &format!("new-session -s flood sh {flood_path}"),
     );
     assert!(reply.contains("%end"), "flood pane spawned: {reply}");
@@ -790,7 +827,7 @@ fn cadence_advances_while_a_slow_client_holds_its_connection() {
     // pipe, `yes` dies on SIGPIPE).
     std::thread::sleep(std::time::Duration::from_millis(700));
 
-    let reply = round_trip(&mut writer, "list-sessions");
+    let reply = round_trip(&mut healthy, "list-sessions");
     assert!(
         reply.contains("%end"),
         "control round trip stays instant through the stall: {reply}"
@@ -798,7 +835,9 @@ fn cadence_advances_while_a_slow_client_holds_its_connection() {
 
     // Empty the tree; the cadence's exit-when-empty duty then ends the
     // daemon within the test grace while the slow client stays held.
-    let reply = round_trip(&mut writer, "kill-session -t flood");
+    let reply = round_trip(&mut healthy, "kill-session -t keepalive");
+    assert!(reply.contains("%end"), "keepalive killed: {reply}");
+    let reply = round_trip(&mut healthy, "kill-session -t flood");
     assert!(reply.contains("%end"), "session killed: {reply}");
 
     // 30 s starvation bound, not a timing assertion (44d4212 class): the
@@ -809,12 +848,11 @@ fn cadence_advances_while_a_slow_client_holds_its_connection() {
         .expect("the cadence still exits the emptied daemon");
 
     // And the healthy client learns through the broadcast %exit.
-    let mut reader = BufReader::new(healthy);
     let mut saw_exit = false;
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
     while std::time::Instant::now() < deadline {
         let mut line = String::new();
-        match reader.read_line(&mut line) {
+        match healthy.read_line(&mut line) {
             Ok(0) | Err(_) => break,
             Ok(_) if line.starts_with("%exit") => {
                 saw_exit = true;
@@ -2455,7 +2493,7 @@ fn mutating_dispatch_saves_state_and_read_only_dispatch_does_not() {
 /// and the last state written is the newest one sent.
 #[test]
 fn persist_worker_coalesces_a_burst_to_the_newest_state() {
-    let (tx, rx) = crossbeam_channel::unbounded::<(SaveOrigin, PersistState)>();
+    let (tx, rx) = crossbeam_channel::unbounded::<(u64, SaveOrigin, PersistState)>();
     let (exit_tx, exit_rx) = crossbeam_channel::unbounded();
     let writes = Arc::new(std::sync::atomic::AtomicUsize::new(0));
     let last_seen = Arc::new(Mutex::new(None::<u64>));
@@ -2490,7 +2528,7 @@ fn persist_worker_coalesces_a_burst_to_the_newest_state() {
             buffers: std::collections::HashMap::new(),
             persist_nonce: None,
         };
-        tx.send((SaveOrigin::Command, state))
+        tx.send((stamp, SaveOrigin::Command, state))
             .expect("worker owns the receiver");
     }
     drop(tx);
@@ -2513,7 +2551,7 @@ fn persist_worker_coalesces_a_burst_to_the_newest_state() {
 /// back to the system when the worker hands them over after dropping it.
 #[test]
 fn persist_worker_releases_each_state_after_its_write() {
-    let (tx, rx) = crossbeam_channel::unbounded::<(SaveOrigin, PersistState)>();
+    let (tx, rx) = crossbeam_channel::unbounded::<(u64, SaveOrigin, PersistState)>();
     let (exit_tx, exit_rx) = crossbeam_channel::unbounded();
     let writes = Arc::new(std::sync::atomic::AtomicUsize::new(0));
     let releases = Arc::new(std::sync::atomic::AtomicUsize::new(0));
@@ -2546,9 +2584,18 @@ fn persist_worker_releases_each_state_after_its_write() {
             buffers: std::collections::HashMap::new(),
             persist_nonce: None,
         };
-        tx.send((SaveOrigin::Command, state))
+        tx.send((stamp, SaveOrigin::Command, state))
             .expect("worker owns the receiver");
-        std::thread::sleep(std::time::Duration::from_millis(150));
+        // The worker merges states that queue behind each other, so the next
+        // one goes out only after this one was written.
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+        while writes.load(Ordering::Relaxed) < stamp as usize {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "state {stamp} is written"
+            );
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
     }
     drop(tx);
     drop(exit_tx);
@@ -2564,7 +2611,7 @@ fn persist_worker_releases_each_state_after_its_write() {
 /// because one save hit a stall.
 #[test]
 fn persist_worker_survives_a_failed_write_and_completes_the_next() {
-    let (tx, rx) = crossbeam_channel::unbounded::<(SaveOrigin, PersistState)>();
+    let (tx, rx) = crossbeam_channel::unbounded::<(u64, SaveOrigin, PersistState)>();
     let (exit_tx, exit_rx) = crossbeam_channel::unbounded();
     let attempts = Arc::new(std::sync::atomic::AtomicUsize::new(0));
     let ok_writes = Arc::new(std::sync::atomic::AtomicUsize::new(0));
@@ -2603,7 +2650,7 @@ fn persist_worker_survives_a_failed_write_and_completes_the_next() {
         buffers: std::collections::HashMap::new(),
         persist_nonce: None,
     };
-    tx.send((SaveOrigin::Command, state(1)))
+    tx.send((1, SaveOrigin::Command, state(1)))
         .expect("worker owns the receiver");
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
     while attempts.load(Ordering::Relaxed) == 0 && std::time::Instant::now() < deadline {
@@ -2614,7 +2661,7 @@ fn persist_worker_survives_a_failed_write_and_completes_the_next() {
         1,
         "the first (failing) save ran before the second send"
     );
-    tx.send((SaveOrigin::Command, state(2)))
+    tx.send((2, SaveOrigin::Command, state(2)))
         .expect("worker owns the receiver");
     drop(tx);
     drop(exit_tx);
@@ -5185,7 +5232,7 @@ fn a_background_wake_ends_the_host_probe_and_badge_workers() {
 /// never closes under it; the signal ends the wait while one is held.
 #[test]
 fn the_persist_worker_exits_on_its_signal_while_a_sender_is_held() {
-    let (tx, rx) = crossbeam_channel::unbounded::<(SaveOrigin, PersistState)>();
+    let (tx, rx) = crossbeam_channel::unbounded::<(u64, SaveOrigin, PersistState)>();
     let (exit_tx, exit_rx) = crossbeam_channel::unbounded();
     let writes = Arc::new(AtomicUsize::new(0));
     let counted = Arc::clone(&writes);
@@ -5211,7 +5258,7 @@ fn the_persist_worker_exits_on_its_signal_while_a_sender_is_held() {
         buffers: std::collections::HashMap::new(),
         persist_nonce: None,
     };
-    tx.send((SaveOrigin::Command, state))
+    tx.send((1, SaveOrigin::Command, state))
         .expect("worker owns the receiver");
 
     exit_tx.send(()).expect("worker owns the exit receiver");
@@ -5884,4 +5931,57 @@ fn a_persist_worker_that_cannot_start_releases_the_socket() {
         .expect_err("the server cannot start");
     assert!(err.to_string().contains("persist worker"), "{err}");
     assert!(!socket.exists() || cfg!(windows), "the socket is released");
+}
+
+/// Two clients' captures finish off the tree lock and can reach the worker in
+/// the reverse of their collection order. The older one is never written
+/// over the newer, whether both are queued or the newer is already on disk.
+#[test]
+fn the_persist_worker_never_writes_an_older_capture_over_a_newer() {
+    let (tx, rx) = crossbeam_channel::unbounded::<(u64, SaveOrigin, PersistState)>();
+    let (exit_tx, exit_rx) = crossbeam_channel::unbounded();
+    let (wrote_tx, wrote_rx) = crossbeam_channel::unbounded();
+    let state = |stamp: u64| PersistState {
+        workspaces: Vec::new(),
+        active_workspace: None,
+        format_version: crate::mux::persist::FORMAT_VERSION,
+        saved_at_unix_ms: stamp,
+        next_ids: (0, 0, 0, 0),
+        sessions: Vec::new(),
+        buffers: std::collections::HashMap::new(),
+        persist_nonce: None,
+    };
+    let send = |number: u64| {
+        tx.send((number, SaveOrigin::Command, state(number)))
+            .expect("worker owns the receiver")
+    };
+    // Queued together before the worker starts.
+    send(2);
+    send(1);
+    let worker = std::thread::spawn(move || {
+        persist_worker_loop(
+            rx,
+            exit_rx,
+            Path::new("/nonexistent-par-mux-save-order-test"),
+            move |_origin: SaveOrigin, state: PersistState, _path| {
+                let _ = wrote_tx.send(state.saved_at_unix_ms);
+                Ok(())
+            },
+            || {},
+        )
+    });
+    let next = || {
+        wrote_rx
+            .recv_timeout(Duration::from_secs(10))
+            .expect("a write")
+    };
+    assert_eq!(next(), 2, "of two queued captures, the later collected");
+    // The older capture arrives after the newer one was written.
+    send(4);
+    assert_eq!(next(), 4);
+    send(3);
+    send(5);
+    exit_tx.send(()).expect("worker owns the exit receiver");
+    worker.join().expect("worker");
+    assert_eq!(wrote_rx.try_iter().collect::<Vec<_>>(), vec![5]);
 }

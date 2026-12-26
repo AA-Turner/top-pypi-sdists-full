@@ -2,9 +2,8 @@ import datetime as dt
 import inspect
 import logging
 import sys
-import threading
 import warnings
-from collections import defaultdict, deque
+from collections import defaultdict
 from dataclasses import dataclass, field
 from typing import (
     TYPE_CHECKING,
@@ -36,29 +35,55 @@ from .akquant import (
     TradingSession,
 )
 from .bar_batch import flush_at_replay_end as _flush_bars_at_replay_end
-from .chart import CANDLE_ROLES
 from .execution.base import AccountSnapshot, PositionDetail
 from .execution.receipt import OrderReceipt
 from .indicator_declaration import (
     DEFAULT_LOOKBACK,
-    UNKNOWN_LABEL,
     IndicatorBinding,
-    IndicatorComponentBinding,
     IndicatorDeclaration,
     PartialBar,
-    end_stamp_label,
-    is_reportable_value,
-    peek_indicator,
-    resolve_intrabar_default,
-    resolve_plot_defaults,
 )
-from .indicator_identity import normalize_freq_label
-from .indicator_recording import IndicatorRecorder, declare_plotted_indicators
-from .log import get_logger as _get_logger
+from .indicator_recording import IndicatorRecorder
 from .params import ParamModel, ParamSpec, legacy_init_warning_message
-from .pre_trade import exempt_next_order_from_pre_trade_checks
-from .sizer import FixedSize, Sizer
+from .sizer import Sizer
 from .state_store import STATE_SESSION_ATTR
+from .strategy_cost_config import (
+    get_commission_policy as _get_commission_policy_impl,
+)
+from .strategy_cost_config import (
+    get_commission_rate as _get_commission_rate_impl,
+)
+from .strategy_cost_config import (
+    get_lot_size as _get_lot_size_impl,
+)
+from .strategy_cost_config import (
+    get_min_commission as _get_min_commission_impl,
+)
+from .strategy_cost_config import (
+    get_stamp_tax_rate as _get_stamp_tax_rate_impl,
+)
+from .strategy_cost_config import (
+    get_transfer_fee_rate as _get_transfer_fee_rate_impl,
+)
+from .strategy_cost_config import inject_cost_config as _inject_cost_config_impl
+from .strategy_cost_config import (
+    set_commission_policy as _set_commission_policy_impl,
+)
+from .strategy_cost_config import (
+    set_commission_rate as _set_commission_rate_impl,
+)
+from .strategy_cost_config import (
+    set_lot_size as _set_lot_size_impl,
+)
+from .strategy_cost_config import (
+    set_min_commission as _set_min_commission_impl,
+)
+from .strategy_cost_config import (
+    set_stamp_tax_rate as _set_stamp_tax_rate_impl,
+)
+from .strategy_cost_config import (
+    set_transfer_fee_rate as _set_transfer_fee_rate_impl,
+)
 from .strategy_events import (
     _close_forming_drawings,
 )
@@ -86,13 +111,73 @@ from .strategy_framework_hooks import (
 from .strategy_framework_hooks import (
     ensure_framework_state as _ensure_framework_state_impl,
 )
-from .strategy_framework_hooks import is_dual_stream_symbol
 from .strategy_history import get_history as _get_history_impl
 from .strategy_history import get_history_df as _get_history_df_impl
 from .strategy_history import get_history_multi as _get_history_multi_impl
 from .strategy_history import get_rolling_data as _get_rolling_data_impl
 from .strategy_history import set_history_depth as _set_history_depth_impl
 from .strategy_history import set_rolling_window as _set_rolling_window_impl
+from .strategy_indicators import _TICK_SOURCE_ATTR as _TICK_SOURCE_ATTR
+from .strategy_indicators import (
+    _TICK_UNSUPPORTED_INPUT_MODES as _TICK_UNSUPPORTED_INPUT_MODES,
+)
+from .strategy_indicators import I as _I_impl
+from .strategy_indicators import (
+    _bootstrap_incremental_indicators as _bootstrap_incremental_indicators_impl,
+)
+from .strategy_indicators import (
+    _build_incremental_indicator_args as _build_incremental_indicator_args_impl,
+)
+from .strategy_indicators import (
+    _check_candle_key_collision as _check_candle_key_collision_impl,
+)
+from .strategy_indicators import (
+    _check_incremental_hl_bar_coverage as _check_incremental_hl_bar_coverage_impl,
+)
+from .strategy_indicators import _claim_indicator_name as _claim_indicator_name_impl
+from .strategy_indicators import (
+    _get_incremental_indicator_instance as _get_incremental_indicator_instance_impl,
+)
+from .strategy_indicators import (
+    _get_incremental_registration as _get_incremental_registration_impl,
+)
+from .strategy_indicators import _intrabar_interval_ns as _intrabar_interval_ns_impl
+from .strategy_indicators import _intrabar_label as _intrabar_label_impl
+from .strategy_indicators import (
+    _intrabar_stream_allowed as _intrabar_stream_allowed_impl,
+)
+from .strategy_indicators import _live_subscribe_logger as _live_subscribe_logger
+from .strategy_indicators import (
+    _normalize_incremental_input_mode as _normalize_incremental_input_mode_impl,
+)
+from .strategy_indicators import (
+    _normalize_indicator_symbols as _normalize_indicator_symbols_impl,
+)
+from .strategy_indicators import (
+    _note_confirmed_base_bar as _note_confirmed_base_bar_impl,
+)
+from .strategy_indicators import _peek_base_intrabar as _peek_base_intrabar_impl
+from .strategy_indicators import _peek_forming_bar as _peek_forming_bar_impl
+from .strategy_indicators import (
+    _peek_intrabar_indicators as _peek_intrabar_indicators_impl,
+)
+from .strategy_indicators import _prepare_indicators as _prepare_indicators_impl
+from .strategy_indicators import (
+    _report_declared_indicator as _report_declared_indicator_impl,
+)
+from .strategy_indicators import (
+    _resolve_incremental_indicator_symbol as _resolve_incremental_indicator_symbol_impl,
+)
+from .strategy_indicators import (
+    _resolve_indicator_name as _resolve_indicator_name_impl,
+)
+from .strategy_indicators import (
+    _track_intrabar_partial as _track_intrabar_partial_impl,
+)
+from .strategy_indicators import (
+    _update_incremental_indicators as _update_incremental_indicators_impl,
+)
+from .strategy_indicators import _verify_intrabar_label as _verify_intrabar_label_impl
 from .strategy_logging import log as _log_impl
 from .strategy_ml import auto_configure_model as _auto_configure_model_impl
 from .strategy_ml import current_validation_window as _current_validation_window_impl
@@ -105,8 +190,42 @@ from .strategy_order_events import (
 from .strategy_order_events import (
     flush_terminal_expiry_events as _flush_terminal_expiry_events_impl,
 )
+from .strategy_order_groups import (
+    _detach_oco_order as _detach_oco_order_impl,
+)
+from .strategy_order_groups import (
+    _engine_oco_group_key as _engine_oco_group_key_impl,
+)
+from .strategy_order_groups import (
+    _process_oco_trade as _process_oco_trade_impl,
+)
+from .strategy_order_groups import (
+    _process_order_groups as _process_order_groups_impl,
+)
+from .strategy_order_groups import (
+    _process_pending_bracket as _process_pending_bracket_impl,
+)
+from .strategy_order_groups import (
+    _remove_oco_group as _remove_oco_group_impl,
+)
+from .strategy_order_groups import (
+    place_bracket as _place_bracket_impl,
+)
+from .strategy_order_groups import (
+    place_oco as _place_oco_impl,
+)
 from .strategy_position import Position
-from .strategy_preload import PHASE_RUN, replay_preload_history
+from .strategy_preload import replay_preload_history
+from .strategy_recording import (
+    record_indicator as _record_indicator_impl,
+)
+from .strategy_recording import (
+    record_indicator_point as _record_indicator_point_impl,
+)
+from .strategy_recording import (
+    resolve_record_timestamp as _resolve_record_timestamp_impl,
+)
+from .strategy_recording import sink_accepts as _sink_accepts_impl
 from .strategy_replace_history import replace_history as _replace_history_impl
 from .strategy_run_info import EMPTY_RUN_INFO
 from .strategy_runtime_config import (
@@ -119,6 +238,9 @@ from .strategy_scheduler import schedule as _schedule_impl
 from .strategy_scheduler import schedule_daily as _schedule_daily_impl
 from .strategy_scheduler import schedule_monthly as _schedule_monthly_impl
 from .strategy_scheduler import schedule_weekly as _schedule_weekly_impl
+from .strategy_state import new_strategy_instance as _new_strategy_instance
+from .strategy_state import strategy_getstate as _strategy_getstate
+from .strategy_state import strategy_setstate as _strategy_setstate
 from .strategy_time import format_time as _format_time_impl
 from .strategy_time import now as _now_impl
 from .strategy_time import to_local_time as _to_local_time_impl
@@ -220,22 +342,6 @@ if TYPE_CHECKING:
     from .strategy_drawing import DrawingApi
     from .strategy_option import OptionApi
     from .strategy_stats import StrategyStats
-
-# 实盘 subscribe() 告警用: 与 strategy_logging 的 "strategy" 通道同源。
-_live_subscribe_logger = _get_logger("strategy")
-
-# Tick 只有 price / volume。指标的 source 词汇按 bar 定义(open/high/low/close/
-# volume), 故 tick 路径需名映射: 退化后 OHLC 四者都等于成交价。
-_TICK_SOURCE_ATTR = {
-    "open": "price",
-    "high": "price",
-    "low": "price",
-    "close": "price",
-    "volume": "volume",
-}
-
-# 这些模式需要真实的最高/最低价; tick 上 OHLC 恒等, 结果恒为 0。
-_TICK_UNSUPPORTED_INPUT_MODES = frozenset({"hl", "hlc", "ohlc"})
 
 
 class StrategyConfigurationError(ValueError):
@@ -404,6 +510,9 @@ class Strategy:
     _ml_pending_window_end_bar: Optional[int]
     _pending_canceled_order_ids: set[str]
     _pending_canceled_order_id_queue: Deque[str]
+    _is_restored: bool
+    _start_initialized: bool
+    _order_group_lock: Any
     timezone: str = "Asia/Shanghai"
     #: 每个 (标的, 绘图类型) 最多保留的存活对象数，超出淘汰最早创建的
     #: （同 Pine max_labels_count）
@@ -634,174 +743,7 @@ class Strategy:
 
     def __new__(cls, *args: Any, **kwargs: Any) -> "Strategy":
         """Create a new Strategy instance."""
-        instance = super().__new__(cls)
-        # 初始化默认属性，确保 pickle 恢复前也有这些字段
-        instance._is_restored = False
-        instance.ctx = None
-        instance.execution_mode = None
-
-        from .execution.sim import SimExecution
-
-        instance.execution = SimExecution(instance)
-        instance.sizer = FixedSize(100)
-        instance.current_bar = None
-        instance.current_tick = None
-        instance._precomputed_indicators = []
-        instance._incremental_indicators = {}
-        instance._window_subscriptions = []
-        instance._window_subscriptions_frozen = False
-        instance._subscriptions = []
-        # 实盘标记: LiveRunner 在 _configure_strategy_slots 里置位。subscribe()
-        # 据此告警——实盘订阅集来自 run_live(instruments=[...]), _subscriptions
-        # 仅被回测消费。
-        instance._live_market_data_owner = False
-        instance._warned_live_subscriptions = set()
-        instance._last_prices = {}
-        # 撤单意图: 必须在此初始化。三处使用点都写作
-        # ``getattr(strategy, "_pending_canceled_order_ids", set())``, 该惯用法在
-        # 属性缺失时返回一个**临时** set, 其后的 isinstance 检查恒真 ⇒ setattr 永不
-        # 执行 ⇒ add 落到临时集合上随即丢弃。字段预先存在才能让 add 真正生效。
-        instance._pending_canceled_order_ids = set()
-        instance._pending_canceled_order_id_queue = deque()
-        instance._hold_bars = defaultdict(int)
-        instance._last_position_signs = defaultdict(float)
-        # per-symbol warmup 门槛计数(与全局 _bar_count 分离, 见该字段注释)。
-        instance._symbol_bar_counts = defaultdict(int)
-        instance._symbol_bar_counts_needs_history_backfill = False
-        instance._indicator_phase = PHASE_RUN
-        instance.timezone = getattr(instance, "timezone", "Asia/Shanghai")
-        raw_runtime_config = getattr(instance, "_runtime_config", None)
-
-        def _class_attr(name: str, default: Any) -> Any:
-            # 基类 Strategy 自身的 __dict__ 里这些名字是 property（数据描述符）；
-            # 只有子类真正用普通类属性覆盖时才应采用该值，否则退回默认值。
-            value = cls.__dict__.get(name, default)
-            return default if isinstance(value, property) else value
-
-        class_portfolio_eps = _class_attr("portfolio_update_eps", 0.0)
-        class_error_mode = _class_attr("error_mode", "raise")
-        class_re_raise = _class_attr("re_raise_on_error", True)
-        if isinstance(raw_runtime_config, dict):
-            instance.runtime_config = StrategyRuntimeConfig(**raw_runtime_config)
-        elif isinstance(raw_runtime_config, StrategyRuntimeConfig):
-            instance.runtime_config = StrategyRuntimeConfig(
-                portfolio_update_eps=raw_runtime_config.portfolio_update_eps,
-                error_mode=raw_runtime_config.error_mode,
-                re_raise_on_error=raw_runtime_config.re_raise_on_error,
-            )
-        else:
-            instance.runtime_config = StrategyRuntimeConfig(
-                portfolio_update_eps=float(class_portfolio_eps),
-                error_mode=cast(
-                    Literal["raise", "continue", "legacy"], str(class_error_mode)
-                ),
-                re_raise_on_error=bool(class_re_raise),
-            )
-        instance._last_event_type = ""
-        instance._notify_emitter = None
-        instance._trading_days = []
-
-        # 历史数据配置
-        instance._history_depth = 0
-        instance.warmup_period = getattr(instance, "warmup_period", 0)
-
-        # 滚动训练配置
-        instance._rolling_train_window = 0
-        instance._rolling_step = 0
-        instance._bar_count = 0
-        instance._last_train_bar_count = 0
-        instance._symbol_whitelist = None
-        instance._symbol_data_warned = set()
-        instance._model_configured = False
-        instance._start_initialized = False
-        instance._ml_validation_lifecycle = False
-        instance._ml_model_template = None
-        instance._ml_active_model = None
-        instance._ml_pending_model = None
-        instance._ml_pending_activation_bar = None
-        instance._ml_active_window_index = 0
-        instance._ml_active_window_start_bar = None
-        instance._ml_active_window_end_bar = None
-        instance._ml_pending_window_index = 0
-        instance._ml_pending_window_start_bar = None
-        instance._ml_pending_window_end_bar = None
-
-        # 初始化通常在 __init__ 中的属性，允许子类省略 super().__init__()
-        instance.model = None
-
-        # 成本/手数配置单一真源。费率经只读 property 暴露(写入报错, 指向 run_backtest);
-        # lot_size 经可写 property 读写(照旧支持策略 __init__ 里赋值)。
-        # lot_size 可为 int(全局) 或 Dict[str, int](按标的);
-        # 默认 1(美股/加密), A股请设 100。
-        instance._cost_config = {
-            "commission_policy": {"type": "percent", "value": 0.0},
-            "min_commission": 0.0,
-            "stamp_tax_rate": 0.0,
-            "stamp_tax_schedule": [],
-            "transfer_fee_rate": 0.0,
-            "lot_size": 1,
-        }
-        instance._owner_strategy_id = None
-        instance._framework_before_trading_done_date = None
-        instance._framework_after_trading_done_date = None
-        instance._framework_pre_open_done_date = None
-        instance._framework_last_portfolio_state = None
-        instance._framework_portfolio_dirty = True
-        instance._framework_expiry_event_keys = set()
-        instance._framework_live_stop_dispatched = False
-        instance._framework_in_pre_open_phase = False
-        instance._framework_phase = None
-        instance._framework_history_cutoff_ns = None
-        instance._framework_freq = None  # 数据周期 ("1min"/"1d" 等), 拿不到时 None
-        # 运行信息: 交给引擎之前(含 __init__)为空映射, 运行入口开跑前写入
-        instance._framework_run_info = EMPTY_RUN_INFO
-        # tick/bar 双流的标的(True 为全部): 这些标的的 tick 不推进基础周期指标
-        instance._framework_dual_stream = False
-        instance._framework_use_previous_account_snapshot = False
-        instance._framework_prestart_ctx = None
-        instance._framework_live_session = None
-        instance._framework_is_live = False
-        instance._framework_in_backtest = False
-        instance._framework_previous_account_details = None
-        instance._framework_emit_previous_portfolio_snapshot = False
-        instance._framework_current_callback = None
-        instance._framework_current_order = None
-        instance._framework_current_trade = None
-        instance._framework_cross_section_done_date = None
-        instance._framework_cross_section_timers_registered = False
-        instance._trading_day_cross_section_timestamps = {}
-        instance._oco_groups = {}
-        instance._oco_order_to_group = {}
-        instance._order_group_members = {}
-        instance._use_engine_oco = False
-        instance._pending_engine_oco_groups = []
-        instance._use_engine_bracket = False
-        instance._pending_engine_bracket_plans = []
-        instance._pending_brackets = {}
-        instance._order_group_seq = 0
-        instance._order_group_lock = threading.RLock()
-        instance._pending_schedules = []
-        instance._pending_daily_timers = []
-        instance._pending_periodic_timers = []
-        instance._instrument_snapshots = {}
-        instance._indicator_recorder = None
-
-        # 参数注入：校验后 frozen 挂到 params。
-        # 声明了字段则所有 kwargs 均须经 pydantic 校验（未知字段/越界均拒绝）。
-        # 未声明任何字段时这里只建空模型——注意**不是**遗留写法豁免：engine 层的
-        # _split_strategy_kwargs 会在调用本构造函数之前就把 kwargs 全部判为
-        # unknown 并拒绝/丢弃, 故直接构造(如 MyStrategy(fast=1))与经 run_backtest
-        # 传参两条路径行为并不相同。构造函数签名自 0.3.x 起已不是参数入口。
-        # __param_model__ 恒存在：基类在类体中显式赋值，子类由 __init_subclass__
-        # 覆盖，故此处无需 None 兜底。
-        model_cls = cls.__param_model__
-        field_names = set(model_cls.model_fields)
-        if field_names:
-            instance.params = model_cls(**kwargs)
-        else:
-            instance.params = model_cls()
-
-        return instance
+        return cast("Strategy", _new_strategy_instance(cls, *args, **kwargs))
 
     def __init__(self, *args: Any, **kwargs: Any) -> None:
         """初始化（参数已在 __new__ 注入 self.params，此处吞掉多余 kwargs）."""
@@ -812,248 +754,12 @@ class Strategy:
         )
 
     def __getstate__(self) -> Dict[str, Any]:
-        """
-        Pickle 序列化支持.
-
-        排除运行时上下文 (ctx) 和临时对象 (current_bar, current_tick).
-        """
-        state = self.__dict__.copy()
-        if "ctx" in state:
-            del state["ctx"]
-        # 开跑前的账户视图同样是引擎对象, 不可 pickle; 恢复时由运行入口重新挂上。
-        state.pop("_framework_prestart_ctx", None)
-        # 实盘会话句柄与"替换历史已覆盖到哪"都只属于那一次会话。
-        state.pop("_framework_live_session", None)
-        state.pop("_framework_is_live", None)
-        state.pop("_replaced_history_tails", None)
-        # 预热序列(及其只读快照)是会话启动时注入的历史行情, 不是策略状态:
-        # 不入存档, 也不随 pickle 带到别处; 续跑时由本次运行入口重新挂上。
-        state.pop("_preload_events", None)
-        state.pop("_preload_bars", None)
-        # 运行信息属于"这一次运行", 不是策略状态: 不入存档, 也不随 pickle 带到别处;
-        # 续跑与子进程里由运行入口按本次传入的值重新写入。
-        state.pop("_framework_run_info", None)
-        # 下单前检查同样属于"这一次运行"(且可能是不可 pickle 的闭包): 续跑与子进程里
-        # 回到类上的缺省值(没有检查), 由运行入口按本次传入的值重新写入。
-        state.pop("_framework_pre_trade_checks", None)
-        # 期权访问器只是绑着策略的读取入口, 不是策略状态: 不入存档, 用到时再惰性创建。
-        state.pop("_option_api", None)
-        # 盘口缓存是行情派生态, 也不入存档: 恢复后首次读取时按当前 tick 重建。
-        state.pop("_last_quotes_store", None)
-        # 状态存储的绑定只属于那一次实盘会话(内含锁, 不可 pickle)。
-        state.pop(STATE_SESSION_ATTR, None)
-        if "current_bar" in state:
-            del state["current_bar"]
-        if "current_tick" in state:
-            del state["current_tick"]
-        # 实盘 subscribe 转发器: 闭包捕获了 LiveRunner 与行情网关, 不可 pickle
-        # (optimize.py 多进程会 pickle 策略), 且属于会话级运行时状态。
-        if "_live_subscription_forwarder" in state:
-            del state["_live_subscription_forwarder"]
-        # 模拟 tick 标记随存档保存: run_from_checkpoint 据此拒绝续跑 simulate_ticks
-        # 回测的存档(检查之后复位为 False), run_live 开始前同样复位。
-        # 已确保过的历史容量绑着上下文对象(见 strategy_history), 是会话级运行时状态;
-        # 续跑时缓冲区按存档恢复、开跑前还会重配容量, 须重新确认。
-        if "_history_capacity_ensured" in state:
-            del state["_history_capacity_ensured"]
-        # 交易日钩子的按交易日去重日期(_framework_*_done_date)随存档保存: 续跑时
-        # 同一交易日已触发过的钩子不再触发(引擎侧也会跳过存档时刻之前的生命周期事件)。
-        if "_framework_last_portfolio_state" in state:
-            del state["_framework_last_portfolio_state"]
-        # on_bars 的时间片收集状态持有 Bar 对象, 属会话内派生态。
-        if "_bar_slice_state" in state:
-            del state["_bar_slice_state"]
-        if "_framework_portfolio_dirty" in state:
-            del state["_framework_portfolio_dirty"]
-        # 实盘收尾标志同属会话内派生态: 续跑是一段新会话, 理应能再收尾一次。
-        if "_framework_live_stop_dispatched" in state:
-            del state["_framework_live_stop_dispatched"]
-        # 派生态(性能短路标志): 恢复时删除, 以强制 ensure_framework_state 重建
-        # 被重置字段。_framework_needs_portfolio_update 是按类判定的重写探测缓存,
-        # 同属派生态: 若随存档带走, 旧版本算错的 False 会在恢复后继续屏蔽钩子分发。
-        for _derived_key in (
-            "_framework_state_ready",
-            "_framework_needs_portfolio_update",
-        ):
-            if _derived_key in state:
-                del state[_derived_key]
-        if "_framework_current_callback" in state:
-            del state["_framework_current_callback"]
-        if "_framework_current_order" in state:
-            del state["_framework_current_order"]
-        if "_framework_current_trade" in state:
-            del state["_framework_current_trade"]
-        if "_indicator_recorder" in state:
-            del state["_indicator_recorder"]
-        if "_order_group_lock" in state:
-            del state["_order_group_lock"]  # RLock 不可 pickle, __setstate__ 重建
-        # binding 代理不入库: 记下"哪个属性持有哪条声明的 binding", 恢复时按
-        # 属性名重建。不能按声明名 setattr —— self.I() 返回的 binding 由用户
-        # 自己赋给任意属性, 声明名与属性名无关, 按声明名会覆盖用户的同名属性。
-        # 第三项是 .of(symbol) 固定的标的(未固定为 None)。
-        binding_attrs: Dict[str, Tuple[str, Optional[str], Optional[str]]] = {}
-        for attr, value in list(state.items()):
-            if isinstance(value, IndicatorBinding):
-                binding_attrs[attr] = (value._name, None, value._symbol)
-                del state[attr]
-            elif isinstance(value, IndicatorComponentBinding):
-                parent = value._parent
-                binding_attrs[attr] = (parent._name, value._name, parent._symbol)
-                del state[attr]
-        state["_indicator_binding_attrs"] = binding_attrs
-        # 消息出口是运行入口挂上的回调(闭包, 不可 pickle): 不入存档。
-        state.pop("_notify_emitter", None)
-        return state
+        """Pickle 序列化支持."""
+        return _strategy_getstate(self)
 
     def __setstate__(self, state: Dict[str, Any]) -> None:
         """Pickle 反序列化支持."""
-        self.__dict__.update(state)
-        # 不入存档(见 __getstate__); 即使旧对象的 state 里带着也丢弃
-        self._framework_run_info = EMPTY_RUN_INFO
-        # 恢复出来的实例不在任何实盘会话里, 直到再次交给 run_live
-        self._framework_is_live = False
-        # 消息出口由运行入口重新挂上; 不入存档(见 __getstate__), 恢复后先清空。
-        self._notify_emitter = None
-        # 不入存档(见 __getstate__); 即使旧对象的 state 里带着也丢弃
-        self.__dict__.pop("_framework_pre_trade_checks", None)
-        # 注意判 state 而非 self.__dict__: __new__ 已预置 _cost_config 默认,
-        # 故必须看"传入 snapshot 是否带 _cost_config"来区分新旧格式。
-        if "_cost_config" not in state:
-            # 兼容旧 snapshot(费率/lot 曾为裸属性, 无 _cost_config): 迁移进 _cost_config
-            self._cost_config = {
-                "commission_policy": self.__dict__.pop(
-                    "commission_policy", {"type": "percent", "value": 0.0}
-                ),
-                "min_commission": self.__dict__.pop("min_commission", 0.0),
-                "stamp_tax_rate": self.__dict__.pop("stamp_tax_rate", 0.0),
-                "stamp_tax_schedule": self.__dict__.pop("stamp_tax_schedule", []),
-                "transfer_fee_rate": self.__dict__.pop("transfer_fee_rate", 0.0),
-                "lot_size": self.__dict__.pop("lot_size", 1),
-            }
-            # 旧 snapshot 的 commission_rate 是派生量, 清掉避免遗留死数据
-            self.__dict__.pop("commission_rate", None)
-        # 兼容旧 snapshot(早于 per-symbol warmup 计数字段落地): 判 state 而非
-        # self.__dict__, 因为 __new__ 已经预置了空 _symbol_bar_counts, naive
-        # hasattr 永远为真, 只有看"传入 snapshot 是否带这个 key"才能识别出
-        # 这是一份旧存档。置位后交给 on_bar_event 首次遇到每个 symbol 时按
-        # 实际恢复的历史深度回填(见 strategy_events.py::_next_symbol_warmup_count),
-        # 而不是无条件从 0 重新计数, 也不是无条件当作已攒满放行。
-        self._symbol_bar_counts_needs_history_backfill = (
-            "_symbol_bar_counts" not in state
-        )
-        self._order_group_lock = threading.RLock()  # RLock 不入 pickle, 恢复时重建
-        raw_runtime_config = self.__dict__.pop("runtime_config", None)
-        if raw_runtime_config is not None:
-            self.runtime_config = raw_runtime_config
-        elif "_runtime_config" in self.__dict__:
-            self.runtime_config = self.__dict__["_runtime_config"]
-        else:
-            # 已删除的精确边界开关(旧存档里的实例属性)直接丢弃。
-            self.__dict__.pop("enable_precise_day_boundary_hooks", None)
-            self.runtime_config = StrategyRuntimeConfig(
-                portfolio_update_eps=float(
-                    self.__dict__.pop("portfolio_update_eps", 0.0)
-                ),
-                error_mode=cast(
-                    Literal["raise", "continue", "legacy"],
-                    str(self.__dict__.pop("error_mode", "raise")),
-                ),
-                re_raise_on_error=bool(self.__dict__.pop("re_raise_on_error", True)),
-            )
-        self.ctx = None
-        if getattr(self, "execution", None) is None:
-            from .execution.sim import SimExecution
-
-            self.execution = SimExecution(self)
-        self.current_bar = None
-        self.current_tick = None
-        self._framework_current_callback = None
-        self._framework_current_order = None
-        self._framework_current_trade = None
-        self._is_restored = True  # 标记为已恢复状态
-        self._start_initialized = False
-        if not hasattr(self, "_incremental_indicators"):
-            self._incremental_indicators = {}
-        if not hasattr(self, "_window_subscriptions"):
-            self._window_subscriptions = []
-        self._window_subscriptions_frozen = False
-        if not hasattr(self, "_pending_canceled_order_ids"):
-            self._pending_canceled_order_ids = set()
-        if not hasattr(self, "_pending_canceled_order_id_queue"):
-            self._pending_canceled_order_id_queue = deque()
-        if not hasattr(self, "_live_market_data_owner"):
-            self._live_market_data_owner = False
-        if not hasattr(self, "_warned_live_subscriptions"):
-            self._warned_live_subscriptions = set()
-        if not hasattr(self, "_oco_groups"):
-            self._oco_groups = {}
-        if not hasattr(self, "_oco_order_to_group"):
-            self._oco_order_to_group = {}
-        if not hasattr(self, "_order_group_members"):
-            self._order_group_members = {}
-        if not hasattr(self, "_use_engine_oco"):
-            self._use_engine_oco = False
-        if not hasattr(self, "_pending_engine_oco_groups"):
-            self._pending_engine_oco_groups = []
-        if not hasattr(self, "_use_engine_bracket"):
-            self._use_engine_bracket = False
-        if not hasattr(self, "_pending_engine_bracket_plans"):
-            self._pending_engine_bracket_plans = []
-        if not hasattr(self, "_pending_brackets"):
-            self._pending_brackets = {}
-        if not hasattr(self, "_order_group_seq"):
-            self._order_group_seq = 0
-        if not hasattr(self, "_pending_schedules"):
-            self._pending_schedules = []
-        if not hasattr(self, "_pending_daily_timers"):
-            self._pending_daily_timers = []
-        if not hasattr(self, "_pending_periodic_timers"):
-            self._pending_periodic_timers = []
-        if not hasattr(self, "_instrument_snapshots"):
-            self._instrument_snapshots = {}
-        self._indicator_recorder = None
-        if not hasattr(self, "_ml_validation_lifecycle"):
-            self._ml_validation_lifecycle = False
-        if not hasattr(self, "_ml_model_template"):
-            self._ml_model_template = None
-        if not hasattr(self, "_ml_active_model"):
-            self._ml_active_model = None
-        if not hasattr(self, "_ml_pending_model"):
-            self._ml_pending_model = None
-        if not hasattr(self, "_ml_pending_activation_bar"):
-            self._ml_pending_activation_bar = None
-        if not hasattr(self, "_ml_active_window_index"):
-            self._ml_active_window_index = 0
-        if not hasattr(self, "_ml_active_window_start_bar"):
-            self._ml_active_window_start_bar = None
-        if not hasattr(self, "_ml_active_window_end_bar"):
-            self._ml_active_window_end_bar = None
-        if not hasattr(self, "_ml_pending_window_index"):
-            self._ml_pending_window_index = 0
-        if not hasattr(self, "_ml_pending_window_start_bar"):
-            self._ml_pending_window_start_bar = None
-        if not hasattr(self, "_ml_pending_window_end_bar"):
-            self._ml_pending_window_end_bar = None
-        if not hasattr(self, "_last_train_bar_count"):
-            self._last_train_bar_count = 0
-        binding_attrs = self.__dict__.pop("_indicator_binding_attrs", None)
-        if isinstance(binding_attrs, dict):
-            for attr, entry in binding_attrs.items():
-                # 旧存档是 (声明名, 分量) 两项, 没有固定标的
-                decl_name, component = entry[0], entry[1]
-                pinned = entry[2] if len(entry) > 2 else None
-                binding = IndicatorBinding(self, decl_name, pinned)
-                setattr(
-                    self,
-                    attr,
-                    binding if component is None else getattr(binding, component),
-                )
-        # 早于本字段的旧存档: 退回按声明名重建(那时 register_* 就是按名 setattr 的)
-        elif binding_attrs is None:
-            for name in list(getattr(self, "_incremental_indicators", {}).keys()):
-                if not hasattr(self, name):
-                    setattr(self, name, IndicatorBinding(self, name))
-        _ensure_framework_state_impl(self)
+        _strategy_setstate(self, state)
 
     @property
     def enable_precise_day_boundary_hooks(self) -> bool:
@@ -1984,160 +1690,29 @@ class Strategy:
             不试算; 要在这两种场合试算或关闭默认, 显式传 ``True``/``False``。
         :return: 可下标回溯的绑定代理
         """
-        freq_label: Optional[str] = None
-        if freq is not None:
-            from .strategy_window import parse_window_freq, window_freqs
-
-            freq_label, _ = parse_window_freq(freq)
-            if freq_label not in window_freqs(self):
-                raise ValueError(
-                    f"I(freq={freq!r}) 未订阅该周期, "
-                    f"请先在 __init__ 里 subscribe_bars({freq_label!r})"
-                )
-        # 只归一一次: outputs 可能是生成器, 多次遍历会读到空
-        outs: Optional[Tuple[str, ...]] = (
-            None if outputs is None else tuple(str(o) for o in outputs)
-        )
-        candle = str(render_type or "").strip().lower() == "candle"
-        if candle and (
-            outs is None
-            or len(outs) != len(CANDLE_ROLES)
-            or set(outs) != set(CANDLE_ROLES)
-        ):
-            raise ValueError(
-                f"I(render_type='candle') 要求 outputs 恰好是 "
-                f"{CANDLE_ROLES!r} 这四个(顺序不限), 收到 outputs={outs!r}"
-            )
-        indicator_name = self._resolve_indicator_name(name, indicator, factory)
-        self._claim_indicator_name(indicator_name, indicator, factory)
-        # warm start 恢复: 声明照旧执行(on_start 会重跑), 但不能覆盖已恢复的
-        # 指标状态, 否则预热白做。
-        if self.is_restored and indicator_name in self._incremental_indicators:
-            restored = self._incremental_indicators[indicator_name]
-            if (
-                indicator is not None
-                and getattr(self, "_live_market_data_owner", False)
-                and isinstance(restored, IndicatorDeclaration)
-                and restored.factory is None
-                and not restored.precomputed
-            ):
-                # 存档里的实例带着状态; 这次重跑声明传进来的新实例没人用, 正好
-                # 留作初始状态副本, 供 replace_history 重建。
-                restored.pristine = indicator
-            return IndicatorBinding(self, indicator_name)
-        self._check_candle_key_collision(indicator_name, outs, candle)
-        if indicator is not None and factory is not None:
-            raise ValueError("indicator and factory cannot both be provided")
-        if indicator is None and factory is None:
-            raise ValueError("indicator or factory is required")
-        spare_instance: Any = None
-        if factory is not None:
-            # 先造一个实例看类型: 纯预计算指标(PrecomputedIndicator 且没有自己
-            # 实现 update)自己按标的缓存整段结果, 天然多标的, 按直接传实例处理
-            # ——否则会被当成增量指标, 每根 bar 调 update() 抛 NotImplementedError
-            # (#434)。继承它又实现了 update() 的类(examples/60)一直按增量用,
-            # 保持不变。增量指标把这个实例留给第一个标的, factory 不多调用一次。
-            from .precomputed import PrecomputedIndicator as _Precomputed
-
-            probe = factory()
-            if (
-                isinstance(probe, _Precomputed)
-                and type(probe).update is _Precomputed.update
-            ):
-                indicator, factory = probe, None
-            else:
-                spare_instance = probe
-        if int(warmup_bars) < 0:
-            raise ValueError("warmup_bars must be >= 0")
-        if int(lookback) < 1:
-            raise ValueError("lookback must be >= 1")
-        source_key = str(source).strip().lower()
-        # 分派: 有 update() 走增量, 是 PrecomputedIndicator 走向量化预计算。删掉
-        # 原先的互斥模式开关后, 两者可在同一个策略里共存。
-        # 局部导入避免与 precomputed.py 的循环依赖(该模块顶层只在 TYPE_CHECKING
-        # 下导入 PrecomputedIndicator, 运行期拿不到)。
-        from .precomputed import PrecomputedIndicator
-
-        is_precomputed = isinstance(indicator, PrecomputedIndicator)
-        if is_precomputed and getattr(self, "_live_market_data_owner", False):
-            # 实盘没有完整的历史 DataFrame, _prepare_indicators 永远不会跑,
-            # get_value 恒 NaN —— 静默返回是最坏的失败方式(用户以为策略在正常
-            # 运行)。run_live 装配时已打上 _live_market_data_owner 标记。
-            raise ValueError(
-                "实盘不支持向量化预计算指标 "
-                "self.I(PrecomputedIndicator(...)): 实盘没有完整的"
-                "历史 DataFrame。请改用增量指标, 如 self.I(aq.SMA(20), ...)"
-            )
-        if intrabar and is_precomputed:
-            raise ValueError(
-                "I(intrabar=True) 不支持向量化预计算指标: 它没有可试算的增量状态"
-            )
-        if is_precomputed and int(warmup_bars) > 0:
-            raise ValueError(
-                "I(warmup_bars=) 对向量化预计算指标无意义: 它在数据加载后整段算完, "
-                "没有需要预热的增量状态"
-            )
-        cls = type(self)
-        resolved_intrabar, intrabar_implicit = resolve_intrabar_default(
-            is_indicator_script=bool(cls._aq_is_indicator_script),
-            intrabar=intrabar,
-            base_freq=freq_label is None,
-            precomputed=is_precomputed,
-        )
-        if resolved_intrabar and freq_label is None:
-            self._has_base_intrabar = True
-        if is_precomputed:
-            if freq_label is not None:
-                raise ValueError(
-                    "I(freq=) 不支持向量化预计算指标: 预计算按基础数据整段计算, "
-                    "窗口周期请改用增量指标(有 update() 的对象)"
-                )
-            self._precomputed_indicators.append(indicator)
-        resolved_plot, resolved_pane = resolve_plot_defaults(
-            is_indicator_script=bool(cls._aq_is_indicator_script),
-            overlay=bool(getattr(cls, "_aq_overlay", False)),
+        return _I_impl(
+            self,
+            indicator,
+            source=source,
+            input_mode=input_mode,
+            symbols=symbols,
+            freq=freq,
+            warmup_bars=warmup_bars,
+            lookback=lookback,
+            name=name,
+            factory=factory,
+            outputs=outputs,
             plot=plot,
             pane=pane,
-        )
-        self._incremental_indicators[indicator_name] = IndicatorDeclaration(
-            source=source_key,
-            symbols=self._normalize_indicator_symbols(symbols),
-            input_mode=self._normalize_incremental_input_mode(source_key, input_mode),
-            warmup_bars=int(warmup_bars),
-            factory=factory,
-            base_indicator=indicator,
-            spare_instance=spare_instance,
-            freq=freq_label,
-            lookback=int(lookback),
-            precomputed=is_precomputed,
-            intrabar=resolved_intrabar,
-            intrabar_implicit=intrabar_implicit,
-            outputs=outs,
-            plot=resolved_plot,
-            pane=resolved_pane,
-            render_type=(
-                "candle"
-                if candle
-                else ("line" if render_type is None else str(render_type))
-            ),
+            render_type=render_type,
             color=color,
             label=label,
             unit=unit,
             precision=precision,
             reference_lines=reference_lines,
             scale_group=scale_group,
+            intrabar=intrabar,
         )
-        if getattr(self, "_live_market_data_owner", False):
-            # 只在实盘留一份初始状态, replace_history 重建指标时用(__init__ 里的
-            # 声明早于实盘标记, 由 runner 在装配时补留)。回测、网格搜索不留: 那里
-            # 用不到, 而自写指标的复制可能很贵。
-            self._incremental_indicators[indicator_name].capture_pristine(self)
-        recorder = getattr(self, "_indicator_recorder", None)
-        if resolved_plot and recorder is not None:
-            # 挂载后的声明(如 on_start 里)即时登记, 让实时流在第一个点之前
-            # 就知道同名冲突; 挂载前(__init__)的声明由挂载点补登。
-            declare_plotted_indicators(self, recorder, [indicator_name])
-        return IndicatorBinding(self, indicator_name)
 
     def _check_candle_key_collision(
         self, name: str, outs: Optional[Tuple[str, ...]], candle: bool
@@ -2149,24 +1724,7 @@ class Strategy:
 
         :raises ValueError: 重名
         """
-        if outs:
-            new_keys = {f"{name}.{out}" for out in outs}
-        else:
-            new_keys = {name}
-        for other_name, other in self._incremental_indicators.items():
-            if other_name == name:
-                continue  # 同名重声明是覆盖, 不是撞键
-            other_candle = other.render_type == "candle"
-            if not (candle or other_candle):
-                continue
-            other_keys = {entry.key for entry in other.report_entries(other_name, None)}
-            clash = sorted(new_keys & other_keys)
-            if clash:
-                group = name if candle else other_name
-                raise ValueError(
-                    f"I(name={name!r}) 的上报键 {clash!r} 与本策略 candle 指标 "
-                    f"{group!r} 的分量键重名; 请换一个 name"
-                )
+        return _check_candle_key_collision_impl(self, name, outs, candle)
 
     def _claim_indicator_name(
         self, indicator_name: str, indicator: Any, factory: Optional[Callable[[], Any]]
@@ -2178,24 +1736,7 @@ class Strategy:
         不能用 ``_incremental_indicators`` 的键判断: 恢复时字典里本来就有首跑
         的声明, 重跑 ``on_start`` 的同名声明是合法的。
         """
-        declared: Dict[str, str] = self.__dict__.setdefault(
-            "_declared_indicator_names", {}
-        )
-        if indicator is not None:
-            kind = type(indicator).__name__
-        else:
-            kind = str(getattr(factory, "__name__", "") or "factory")
-        previous = declared.get(indicator_name)
-        if previous is not None:
-            raise ValueError(
-                f"指标名 {indicator_name!r} 重复声明: 第一次是 {previous}, "
-                f"第二次是 {kind}。同名声明会互相覆盖, 两个指标读到同一组值; "
-                f"请给其中一个换一个 name=(省略 name 时按类名自动编号, "
-                f"显式名字也不能与自动编号 ema、ema_2 等撞名)。"
-                f"指标声明应放在 on_start（或 __init__）里, 不要写在 on_bar 等"
-                f"回调中: 在回调里声明会从第二根 bar 起因重名而报错"
-            )
-        declared[indicator_name] = kind
+        return _claim_indicator_name_impl(self, indicator_name, indicator, factory)
 
     def _resolve_indicator_name(
         self, name: Optional[str], indicator: Any, factory: Optional[Callable[[], Any]]
@@ -2206,26 +1747,7 @@ class Strategy:
         必须与存档里的一致才能命中 ``is_restored`` 分支。同一个策略里声明顺序
         不变, 生成的序号就不变。
         """
-        explicit = str(name or "").strip()
-        if explicit:
-            return explicit
-        if indicator is not None:
-            base = type(indicator).__name__.lower()
-        else:
-            factory_name = str(getattr(factory, "__name__", "")).strip("_").lower()
-            base = (
-                factory_name
-                if factory_name and factory_name != "<lambda>"
-                else "indicator"
-            )
-        # 按声明顺序计数而非查字典是否已占用: 后者在 warm start 恢复时(字典已
-        # 含首跑的声明)会永远追加后缀, 让恢复的状态被孤立。
-        counts: Dict[str, int] = self.__dict__.setdefault(
-            "_indicator_auto_name_counts", {}
-        )
-        ordinal = counts.get(base, 0) + 1
-        counts[base] = ordinal
-        return base if ordinal == 1 else f"{base}_{ordinal}"
+        return _resolve_indicator_name_impl(self, name, indicator, factory)
 
     def _set_live_market_data_owner(self) -> None:
         """标记本策略运行于实盘(行情订阅集由 run_live 的 instruments 决定).
@@ -2285,135 +1807,10 @@ class Strategy:
 
     def _prepare_indicators(self, data: Dict[str, pd.DataFrame]) -> None:
         """把声明过的向量化预计算指标在数据加载后整段算完并缓存."""
-        if not self._precomputed_indicators:
-            return
-
-        for ind in self._precomputed_indicators:
-            for sym, df in data.items():
-                # Calculate and cache inside indicator
-                ind(df, sym)
+        return _prepare_indicators_impl(self, data)
 
     def _update_incremental_indicators(self, bar: Union[Bar, Tick]) -> None:
-        if not self._incremental_indicators:
-            # 只画图、不声明 self.I 的策略也要维护未收盘帧的过期水位
-            if getattr(self, "_has_forming_callback", False):
-                self._note_confirmed_base_bar(bar)
-            return
-        bar_symbol = getattr(bar, "symbol", None)
-        covered = self.__dict__.get("_replaced_history_tails")
-        if covered and not isinstance(bar, Tick):
-            # replace_history 时已入账的 bar(新历史里已有的、或被换掉的旧历史里的:
-            # 排在调用方之后的策略实例收到的当前 bar、引擎里已闭合尚未派发的窗口
-            # bar、时间戳不晚于新历史末尾而行情后到的 bar): 不再推进指标。基础序列的
-            # 记录在该标的出现更晚的 bar 后由 on_bar_event 清除。
-            tail = covered.get((bar_symbol, getattr(bar, "freq", None)))
-            if tail is not None and int(bar.timestamp) <= tail:
-                # 由 tick 攒出的在形成基础 bar 仍要随这根 bar 的闭合弹掉
-                self._track_intrabar_partial(bar)
-                return
-        active_start_time_ns = getattr(self, "_active_start_time_ns", None)
-        if (
-            getattr(self, "_incremental_bootstrap_applied", False)
-            and active_start_time_ns is not None
-            and int(getattr(bar, "timestamp", active_start_time_ns))
-            < int(active_start_time_ns)
-            # 引导只覆盖基础周期指标; 窗口 bar 驱动的 freq 指标没有被引导过。
-            and getattr(bar, "freq", None) is None
-        ):
-            return
-        is_tick_payload = isinstance(bar, Tick)
-        partial = self._track_intrabar_partial(bar)
-        for name in list(self._incremental_indicators.keys()):
-            item = self._get_incremental_registration(name)
-            symbol_filter = item.symbols
-            if symbol_filter is not None and bar_symbol not in symbol_filter:
-                continue
-            payload_freq = getattr(bar, "freq", None)  # Tick 无该属性 → None
-            if item.freq != payload_freq:
-                continue
-            if (
-                is_tick_payload
-                and item.intrabar
-                and item.freq is None
-                and not item.precomputed
-                and partial is not None
-                and (
-                    not item.intrabar_implicit
-                    or (
-                        not self._framework_simulated_ticks
-                        and is_dual_stream_symbol(self, bar_symbol)
-                    )
-                )
-            ):
-                # intrabar 的基础周期指标: tick 只试算不提交, bar 闭合才 update。
-                # 放在 H/L 跳过之前——形成中 bar 有真实 H/L, ATR 之类也能试算。
-                # 指标脚本里由默认值开启的(intrabar_implicit)只在真实的双流行情上
-                # 试算: 纯 tick 会话没有 bar 来确认, tick 照旧走下面的 update;
-                # 模拟 tick 上的临时值没有显示价值, 按未开启处理(下面的双流分支跳过)。
-                self._peek_base_intrabar(name, item, cast(Tick, bar), partial)
-                continue
-            if (
-                is_tick_payload
-                and item.freq is None
-                and is_dual_stream_symbol(self, bar_symbol)
-            ):
-                # 双流标的: 基础周期指标只由 bar 推进。tick 与基础 bar 的 freq
-                # 都是 None, 不在此拦下则两者各 update() 一次, 收盘值混进逐笔价。
-                # 纯 tick 会话(无 bar)不走这里, tick 照旧推进。
-                continue
-            if is_tick_payload and item.input_mode in _TICK_UNSUPPORTED_INPUT_MODES:
-                # H/L 类指标要真实的最高/最低价, tick 的 OHLC 恒等无法提供。
-                # `freq` 聚合会话与混合 [Bar, Tick] 输入下, 这个 symbol 的合成/
-                # 原始 bar 会驱动该指标, 这一笔 tick 只需跳过, 不该让整个会话
-                # 报错——是否"这个 symbol 真的从未有过 bar"要等会话结束才能
-                # 确知(见 `_check_incremental_hl_bar_coverage`), 这里只记录、不
-                # 报错。
-                if bar_symbol is not None:
-                    item.tick_only_symbols.add(str(bar_symbol))
-                continue
-            if not is_tick_payload and bar_symbol is not None:
-                item.bar_seen_symbols.add(str(bar_symbol))
-            resolved_symbol = self._resolve_incremental_indicator_symbol(
-                item, bar_symbol
-            )
-            if item.precomputed:
-                # 预计算指标在数据加载阶段已整段算完, 运行期只按当前时间戳
-                # asof 查询, 不调 update()。
-                value = item.base_indicator.get_value(
-                    resolved_symbol, getattr(bar, "timestamp", None)
-                )
-            else:
-                ind = self._get_incremental_indicator_instance(name, bar_symbol)
-                args = self._build_incremental_indicator_args(
-                    payload=bar,
-                    source=item.source,
-                    input_mode=item.input_mode,
-                )
-                ind.update(*args)
-                # 取 `value` 而非 `update()` 的返回值: 用户自写指标常让 update
-                # 返回 None 而把结果放在 `value` 属性上(见 examples/60)。
-                value = getattr(ind, "value", None)
-            item.push_value(resolved_symbol, value)
-            item.clear_provisional(resolved_symbol)
-            if item.plot:
-                # 时间戳取事件自身的: 窗口 bar 回调里 current_bar 此刻仍是基础
-                # bar, 正常闭合时两者恰好相等, 尾部 flush 时窗口标签(ceil)与
-                # 最后一根基础 bar 不同, 不显式传会把窗口点打到错误的时间上。
-                self._report_declared_indicator(
-                    name,
-                    item,
-                    resolved_symbol,
-                    value,
-                    timestamp=int(getattr(bar, "timestamp")),
-                    interval_start=getattr(bar, "interval_start", None),
-                )
-        if isinstance(bar, Bar) and bar.freq is None:
-            if bar_symbol is not None and (
-                getattr(self, "_has_base_intrabar", False)
-                or getattr(self, "_has_forming_callback", False)
-            ):
-                self._note_confirmed_base_bar(bar)
-            self._peek_intrabar_indicators(bar)
+        return _update_incremental_indicators_impl(self, bar)
 
     def _track_intrabar_partial(
         self, payload: Union[Bar, Tick]
@@ -2425,31 +1822,12 @@ class Strategy:
         不符说明行情源不是区间末打戳, 之后该 symbol 的临时点只算不发(前端拿不到
         可覆盖的同 time 确认点), 告警一次。窗口 bar 与之无关, 不动 partial。
         """
-        if not getattr(self, "_has_base_intrabar", False):
-            return None
-        partials: Dict[str, PartialBar] = self.__dict__.setdefault(
-            "_intrabar_partials", {}
-        )
-        if isinstance(payload, Tick):
-            symbol = str(payload.symbol)
-            current = partials.get(symbol)
-            if current is None:
-                current = PartialBar.from_tick(payload)
-                partials[symbol] = current
-            else:
-                current.merge(payload)
-            return current
-        if isinstance(payload, Bar) and payload.freq is None:
-            closed = partials.pop(str(payload.symbol), None)
-            if closed is not None:
-                self._verify_intrabar_label(closed, int(payload.timestamp))
-        return None
+        return _track_intrabar_partial_impl(self, payload)
 
     def _intrabar_interval_ns(self) -> Optional[int]:
-        from .strategy_window import base_interval_minutes
-
-        minutes = base_interval_minutes(self.freq)
-        return None if minutes is None else int(minutes) * 60 * 1_000_000_000
+        return _intrabar_interval_ns_impl(
+            self,
+        )
 
     def _intrabar_label(self, symbol: str, timestamp_ns: int, interval: int) -> int:
         """时刻 ``timestamp_ns`` 的 tick 所属基础 bar 将来闭合时的时间戳.
@@ -2458,34 +1836,10 @@ class Strategy:
         回测 ``freq=`` 聚合、实盘网关接了解析器的聚合器)时按它分桶, 否则按绝对时间
         取整(:func:`end_stamp_label`)。
         """
-        resolver = self.__dict__.get("_framework_tick_bar_resolver")
-        if resolver is None:
-            return end_stamp_label(timestamp_ns, interval)
-        end, _ = resolver.tick_bar_bounds(symbol, int(timestamp_ns), int(interval))
-        return int(end)
+        return _intrabar_label_impl(self, symbol, timestamp_ns, interval)
 
     def _verify_intrabar_label(self, closed: PartialBar, bar_ts: int) -> None:
-        interval = self._intrabar_interval_ns()
-        if interval is None:
-            return
-        predicted = self._intrabar_label(
-            str(closed.symbol), int(closed.timestamp), interval
-        )
-        if predicted == bar_ts:
-            return
-        mismatched: set[str] = self.__dict__.setdefault(
-            "_intrabar_label_mismatch", set()
-        )
-        if closed.symbol not in mismatched:
-            mismatched.add(closed.symbol)
-            _live_subscribe_logger.warning(
-                "intrabar: 标的 %s 的基础 bar 时间戳 %d 与区间末打戳的预测 %d 不符"
-                "(行情源可能按区间起点打戳)。该标的的临时点不再上报绘图, 策略内 "
-                "[0] 仍可读到临时值",
-                closed.symbol,
-                bar_ts,
-                predicted,
-            )
+        return _verify_intrabar_label_impl(self, closed, bar_ts)
 
     def _peek_base_intrabar(
         self,
@@ -2495,45 +1849,11 @@ class Strategy:
         partial: PartialBar,
     ) -> None:
         """基础周期指标在一笔 tick 上的试算: 用形成中 bar 喂副本, 原状态不动."""
-        symbol = str(tick.symbol)
-        item.intrabar_symbols.add(symbol)
-        if item.input_mode in _TICK_UNSUPPORTED_INPUT_MODES:
-            # 与非 intrabar 路径同一套会话末覆盖率核验: 全程无 bar 的 H/L 指标
-            # 不能因为走了试算分支就绕过报错。
-            item.tick_only_symbols.add(symbol)
-        resolved_symbol = self._resolve_incremental_indicator_symbol(item, symbol)
-        instance = self._get_incremental_indicator_instance(name, symbol)
-        args = self._build_incremental_indicator_args(
-            payload=partial, source=item.source, input_mode=item.input_mode
-        )
-        value = peek_indicator(instance, args)
-        interval = self._intrabar_interval_ns()
-        label = (
-            UNKNOWN_LABEL
-            if interval is None
-            else self._intrabar_label(symbol, int(tick.timestamp), interval)
-        )
-        item.set_provisional(resolved_symbol, value, label)
-        if not item.plot or label == UNKNOWN_LABEL:
-            if item.plot:
-                self._intrabar_stream_allowed()  # 只为告警一次
-            return
-        if symbol in self.__dict__.get("_intrabar_label_mismatch", set()):
-            return
-        self._report_declared_indicator(
-            name, item, resolved_symbol, value, timestamp=label, confirmed=False
-        )
+        return _peek_base_intrabar_impl(self, name, item, tick, partial)
 
     def _note_confirmed_base_bar(self, bar: Any) -> None:
         """记下该标的最新已收盘基础 bar 的时间戳(未收盘帧的过期判据)."""
-        if isinstance(bar, Tick):
-            return
-        symbol = getattr(bar, "symbol", None)
-        if symbol is None or getattr(bar, "freq", None) is not None:
-            return
-        self.__dict__.setdefault("_last_confirmed_base_ts", {})[str(symbol)] = int(
-            bar.timestamp
-        )
+        return _note_confirmed_base_bar_impl(self, bar)
 
     def _peek_forming_bar(self, bar: Bar) -> bool:
         """行情源推来的未收盘基础 bar: 给 ``intrabar`` 的基础周期指标试算临时值.
@@ -2546,60 +1866,7 @@ class Strategy:
         单个指标试算失败时跳过本次并只告警一次(之后每帧仍会重试): 试算点是锦上添花,
         不能因为它中断会话(同一个错误若出在确认 bar 上, 仍按原路径报错)。
         """
-        symbol = str(bar.symbol)
-        label = int(bar.timestamp)
-        last_confirmed = self.__dict__.get("_last_confirmed_base_ts", {}).get(symbol)
-        if last_confirmed is not None and label <= int(last_confirmed):
-            logged: set[str] = self.__dict__.setdefault("_forming_stale_logged", set())
-            if symbol not in logged:
-                logged.add(symbol)
-                _live_subscribe_logger.info(
-                    "标的 %s 的未收盘 K 线时间戳 %d 不晚于最近一根已收盘 bar(%d), "
-                    "已丢弃; 该标的之后不再提示。偶发属正常(迟到的旧帧); 若一直没有"
-                    "临时点, 多半是行情源没有按这一桶的收盘时间打戳",
-                    symbol,
-                    label,
-                    int(last_confirmed),
-                )
-            return False
-        for name in list(self._incremental_indicators.keys()):
-            item = self._get_incremental_registration(name)
-            if not item.intrabar or item.freq is not None or item.precomputed:
-                continue
-            if item.symbols is not None and symbol not in item.symbols:
-                continue
-            try:
-                instance = self._get_incremental_indicator_instance(name, symbol)
-                args = self._build_incremental_indicator_args(
-                    payload=bar, source=item.source, input_mode=item.input_mode
-                )
-                value = peek_indicator(instance, args)
-                item.set_provisional(symbol, value, label)
-            except Exception:
-                failed: set[str] = self.__dict__.setdefault(
-                    "_forming_peek_failed", set()
-                )
-                if name not in failed:
-                    failed.add(name)
-                    _live_subscribe_logger.warning(
-                        "指标 %r 在未收盘 K 线上试算失败(标的 %s): 本次临时点不上报, "
-                        "确认值不受影响; 该指标之后再失败不再重复告警",
-                        name,
-                        symbol,
-                        exc_info=True,
-                    )
-                continue
-            if item.plot:
-                self._report_declared_indicator(
-                    name,
-                    item,
-                    symbol,
-                    value,
-                    timestamp=label,
-                    confirmed=False,
-                    interval_start=getattr(bar, "interval_start", None),
-                )
-        return True
+        return _peek_forming_bar_impl(self, bar)
 
     def _peek_intrabar_indicators(self, bar: Bar) -> None:
         """基础 bar 闭合后, 给开了 ``intrabar`` 的窗口指标试算临时值.
@@ -2610,59 +1877,13 @@ class Strategy:
         覆盖。基础周期未知时标签会随每根基础 bar 漂移, 只算 ``[0]`` 不发流事件,
         并告警一次。
         """
-        ctx = self.ctx
-        if ctx is None:
-            return
-        bar_symbol = str(bar.symbol)
-        for name in list(self._incremental_indicators.keys()):
-            item = self._get_incremental_registration(name)
-            if not item.intrabar or item.freq is None or item.precomputed:
-                continue
-            if item.symbols is not None and bar_symbol not in item.symbols:
-                continue
-            partial = ctx.current_window(bar_symbol, item.freq)
-            if partial is None:
-                continue
-            resolved_symbol = self._resolve_incremental_indicator_symbol(
-                item, bar_symbol
-            )
-            label = int(partial.timestamp)
-            if item.pending_confirmation(resolved_symbol, label):
-                continue
-            instance = self._get_incremental_indicator_instance(name, bar_symbol)
-            args = self._build_incremental_indicator_args(
-                payload=partial, source=item.source, input_mode=item.input_mode
-            )
-            value = peek_indicator(instance, args)
-            item.set_provisional(resolved_symbol, value, label)
-            if not item.plot:
-                continue
-            if not self._intrabar_stream_allowed():
-                continue
-            self._report_declared_indicator(
-                name,
-                item,
-                resolved_symbol,
-                value,
-                timestamp=label,
-                confirmed=False,
-            )
+        return _peek_intrabar_indicators_impl(self, bar)
 
     def _intrabar_stream_allowed(self) -> bool:
         """临时点只在基础周期已知时上报(否则窗口标签漂移, 前端无法覆盖)."""
-        from .strategy_window import base_interval_minutes
-
-        if base_interval_minutes(self.freq) is not None:
-            return True
-        if not getattr(self, "_warned_intrabar_unknown_freq", False):
-            self._warned_intrabar_unknown_freq = True
-            _live_subscribe_logger.warning(
-                "intrabar 指标的临时值不会上报绘图: 基础数据周期未知(self.freq=None), "
-                "未闭合窗口的时间标签会随每根基础 bar 漂移。回测请用 "
-                "run_backtest(data=[Tick,...], freq=), 实盘请让行情网关声明 "
-                "metadata['freq']。策略内 [0] 仍可读到临时值"
-            )
-        return False
+        return _intrabar_stream_allowed_impl(
+            self,
+        )
 
     def _report_declared_indicator(
         self,
@@ -2681,28 +1902,16 @@ class Strategy:
         ``record_indicator`` 与这里的自动上报落在同一个
         ``flush_stream_snapshot`` 周期内, 时间戳一致, 前端收到的是完整快照。
         """
-        for entry in declaration.report_entries(name, value):
-            if not is_reportable_value(entry.value):
-                continue
-            self._record_indicator_point(
-                entry.key,
-                entry.value,
-                symbol=symbol,
-                group=entry.group,
-                role=entry.role,
-                display_name=entry.display_name,
-                pane=declaration.pane,
-                render_type=declaration.render_type,
-                unit=declaration.unit,
-                precision=declaration.precision,
-                color=declaration.color,
-                reference_lines=declaration.reference_lines,
-                scale_group=declaration.scale_group,
-                freq=declaration.freq,
-                timestamp=timestamp,
-                confirmed=confirmed,
-                interval_start=interval_start,
-            )
+        return _report_declared_indicator_impl(
+            self,
+            name,
+            declaration,
+            symbol,
+            value,
+            timestamp=timestamp,
+            confirmed=confirmed,
+            interval_start=interval_start,
+        )
 
     def _check_symbol_data_coverage(self) -> None:
         """会话结束时核验: symbols 里有没有标的全程没收到过任何行情事件.
@@ -2797,170 +2006,30 @@ class Strategy:
         确知。代价是用户要等到回测/报告收尾才能看到这个错误, 而不是第一时间;
         但比起误杀合法的 freq 会话, 这个代价可接受。
         """
-        if not self._incremental_indicators:
-            return
-        for name in list(self._incremental_indicators.keys()):
-            item = self._get_incremental_registration(name)
-            never_confirmed = item.intrabar_symbols - item.bar_seen_symbols
-            if never_confirmed:
-                raise StrategyConfigurationError(
-                    f"intrabar 指标 {name!r} 的标的 {sorted(never_confirmed)!r} "
-                    "全程只收到 "
-                    'tick、从未收到任何 bar: 没有 bar 流就没有"确认", 指标会永远停在'
-                    "临时值。纯 tick 会话请去掉 intrabar=True, 或给 run_backtest 传 "
-                    "freq(如 freq='1min')把 tick 聚合成 bar"
-                )
-            never_had_bar = item.tick_only_symbols - item.bar_seen_symbols
-            if never_had_bar:
-                raise StrategyConfigurationError(
-                    f"增量指标 {name!r}(input_mode={item.input_mode!r}) 的标的 "
-                    f"{sorted(never_had_bar)!r} 全程只收到 tick、从未收到任何 bar: "
-                    "该 input_mode 需要真实的最高/最低价, tick 的 OHLC 恒等于成交价, "
-                    "ATR/振幅类指标会恒为 0。请给 run_backtest 传 freq"
-                    "(如 freq='1min')把 tick 聚合成 bar, 或改用单值模式 "
-                    "input_mode='source'"
-                )
+        return _check_incremental_hl_bar_coverage_impl(
+            self,
+        )
 
     def _bootstrap_incremental_indicators(self, data: Dict[str, pd.DataFrame]) -> None:
         """在实时增量更新前，用历史数据预热增量指标."""
-        if self.is_restored:
-            return
-        if not self._incremental_indicators:
-            return
-        available_symbols = set(data.keys())
-        active_start_time_ns = getattr(self, "_active_start_time_ns", None)
-        if active_start_time_ns is None:
-            return
-        bootstrap_applied = False
-        for name in list(self._incremental_indicators.keys()):
-            item = self._get_incremental_registration(name)
-            if item.warmup_bars <= 0 or item.precomputed:
-                continue
-            if item.freq is not None:
-                # 窗口周期指标没有可用的离线预热数据(基础数据不是它的周期),
-                # 由运行期窗口 bar 驱动。
-                continue
-            target_symbols = (
-                sorted(item.symbols)
-                if item.symbols is not None
-                else sorted(available_symbols)
-            )
-            for symbol in target_symbols:
-                df = data.get(symbol)
-                if df is None or df.empty:
-                    continue
-                if active_start_time_ns is not None and isinstance(
-                    df.index, pd.DatetimeIndex
-                ):
-                    boundary = pd.Timestamp(active_start_time_ns, unit="ns", tz="UTC")
-                    if df.index.tz is None:
-                        boundary = boundary.tz_localize(None)
-                    else:
-                        boundary = boundary.tz_convert(df.index.tz)
-                    df = df[df.index < boundary]
-                    if df.empty:
-                        continue
-                indicator = self._get_incremental_indicator_instance(name, symbol)
-                for _, row in df.tail(item.warmup_bars).iterrows():
-                    args = self._build_incremental_indicator_args(
-                        payload=row,
-                        source=item.source,
-                        input_mode=item.input_mode,
-                    )
-                    indicator.update(*args)
-                    bootstrap_applied = True
-        self._incremental_bootstrap_applied = bootstrap_applied
+        return _bootstrap_incremental_indicators_impl(self, data)
 
     def _normalize_indicator_symbols(
         self,
         symbols: Optional[Union[str, List[str], Tuple[str, ...], set[str]]],
     ) -> Optional[set[str]]:
-        if symbols is None:
-            return None
-        if isinstance(symbols, str):
-            symbol_text = symbols.strip()
-            if not symbol_text:
-                raise ValueError("symbols cannot contain empty symbol")
-            return {symbol_text}
-        if isinstance(symbols, (list, tuple, set)):
-            normalized: set[str] = set()
-            for symbol in symbols:
-                symbol_text = str(symbol).strip()
-                if not symbol_text:
-                    raise ValueError("symbols cannot contain empty symbol")
-                normalized.add(symbol_text)
-            if not normalized:
-                raise ValueError("symbols cannot be empty")
-            return normalized
-        raise TypeError("symbols must be str, list[str], tuple[str, ...], set[str]")
+        return _normalize_indicator_symbols_impl(self, symbols)
 
     def _normalize_incremental_input_mode(self, source: str, input_mode: str) -> str:
-        input_mode_key = str(input_mode).strip().lower()
-        valid_modes = {"source", "hl", "hlc", "ohlc", "close_volume"}
-        if input_mode_key not in valid_modes:
-            raise ValueError(
-                "input_mode must be one of: source, hl, hlc, ohlc, close_volume"
-            )
-        if input_mode_key == "source" and source not in {
-            "open",
-            "high",
-            "low",
-            "close",
-            "volume",
-        }:
-            raise ValueError("source must be one of: open, high, low, close, volume")
-        return input_mode_key
+        return _normalize_incremental_input_mode_impl(self, source, input_mode)
 
     def _get_incremental_registration(self, name: str) -> IndicatorDeclaration:
-        item = self._incremental_indicators[name]
-        if isinstance(item, IndicatorDeclaration):
-            return item
-        legacy_item = cast(Dict[str, Any], item)
-        registration = IndicatorDeclaration(
-            source=str(legacy_item.get("source", "close")).strip().lower(),
-            symbols=legacy_item.get("symbols"),
-            input_mode=str(legacy_item.get("input_mode", "source")).strip().lower(),
-            warmup_bars=int(legacy_item.get("warmup_bars", 0) or 0),
-            factory=legacy_item.get("indicator_factory"),
-            base_indicator=legacy_item.get("indicator"),
-        )
-        self._incremental_indicators[name] = registration
-        return registration
+        return _get_incremental_registration_impl(self, name)
 
     def _get_incremental_indicator_instance(
         self, name: str, symbol: Optional[str] = None
     ) -> Any:
-        registration = self._get_incremental_registration(name)
-        resolved_symbol = self._resolve_incremental_indicator_symbol(
-            registration, symbol, name
-        )
-        if resolved_symbol in registration.instances:
-            return registration.instances[resolved_symbol]
-        if registration.precomputed:
-            # PrecomputedIndicator 自己按 symbol 缓存整段结果, 天然多标的,
-            # 不套"共享实例"校验
-            registration.instances[resolved_symbol] = registration.base_indicator
-            return registration.base_indicator
-        if registration.factory is not None:
-            spare = registration.spare_instance
-            if spare is not None:
-                registration.spare_instance = None
-                indicator = spare
-            else:
-                indicator = registration.factory()
-        elif registration.primary_symbol is None:
-            indicator = registration.base_indicator
-            registration.primary_symbol = resolved_symbol
-        elif registration.primary_symbol == resolved_symbol:
-            indicator = registration.base_indicator
-        else:
-            raise ValueError(
-                f"Incremental indicator '{name}' was registered with a shared instance "
-                "and cannot be used across multiple symbols. Use factory= "
-                "for multi-symbol incremental indicators."
-            )
-        registration.instances[resolved_symbol] = indicator
-        return indicator
+        return _get_incremental_indicator_instance_impl(self, name, symbol)
 
     def _resolve_incremental_indicator_symbol(
         self,
@@ -2977,34 +2046,8 @@ class Strategy:
 
         :raises ValueError: 回调之外、指标跟踪多个标的
         """
-        if symbol is not None:
-            return str(symbol)
-        scope = getattr(self, "_indicator_scope_symbol", None)
-        if scope is not None:
-            return str(scope)
-        if registration.primary_symbol is not None:
-            return registration.primary_symbol
-        declared = registration.symbols
-        if declared is not None:
-            candidates = set(declared)
-        else:
-            candidates = set(registration.instances) | set(registration.history)
-            candidates |= set(getattr(self, "_last_prices", {}) or {})
-        candidates.discard("__default__")
-        if len(candidates) == 1:
-            return next(iter(candidates))
-        if not candidates:
-            # 还没有任何标的的数据(如首根 bar 之前): 取值为未就绪
-            return "__default__"
-        label = repr(name) if name else "该指标"
-        preview = sorted(candidates)
-        shown = ", ".join(repr(s) for s in preview[:5])
-        if len(preview) > 5:
-            shown += f" 等 {len(preview)} 个"
-        raise ValueError(
-            f"指标 {label} 跟踪多个标的({shown}), 在 on_bar/on_tick 之外"
-            "(如 on_timer、on_cross_section、on_order)取值必须指定标的: "
-            f"用 .of(symbol), 例如 .of({preview[0]!r})[0]"
+        return _resolve_incremental_indicator_symbol_impl(
+            self, registration, symbol, name
         )
 
     def _build_incremental_indicator_args(
@@ -3012,30 +2055,7 @@ class Strategy:
     ) -> Tuple[Any, ...]:
         # Tick 无 open/high/low/close 属性, 直接 getattr 会抛 AttributeError,
         # 故 tick payload 先走名映射; 需要真实 H/L 的模式直接拒绝。
-        if isinstance(payload, Tick):
-            if input_mode in _TICK_UNSUPPORTED_INPUT_MODES:
-                raise ValueError(
-                    f"input_mode={input_mode!r} 需要真实的最高/最低价, 而 tick 的 "
-                    "OHLC 恒等于成交价, ATR/振幅类指标会恒为 0。"
-                    "请给 run_backtest 传 freq(如 freq='1min') 把 tick 聚合成 bar, "
-                    "或改用单值模式 input_mode='source'"
-                )
-            if input_mode == "close_volume":
-                return (payload.price, payload.volume)
-            if input_mode == "source":
-                return (getattr(payload, _TICK_SOURCE_ATTR[source]),)
-            raise ValueError(f"Unsupported input_mode: {input_mode}")
-        if input_mode == "source":
-            return (getattr(payload, source),)
-        if input_mode == "hl":
-            return (payload.high, payload.low)
-        if input_mode == "hlc":
-            return (payload.high, payload.low, payload.close)
-        if input_mode == "ohlc":
-            return (payload.open, payload.high, payload.low, payload.close)
-        if input_mode == "close_volume":
-            return (payload.close, payload.volume)
-        raise ValueError(f"Unsupported input_mode: {input_mode}")
+        return _build_incremental_indicator_args_impl(self, payload, source, input_mode)
 
     def on_order(self, order: Any) -> None:
         """
@@ -3322,16 +2342,8 @@ class Strategy:
 
     def _resolve_record_timestamp(self) -> int:
         """Resolve the current runtime timestamp for indicator recording."""
-        if self.current_bar is not None:
-            return int(self.current_bar.timestamp)
-        if self.current_tick is not None:
-            return int(self.current_tick.timestamp)
-        if self.ctx is not None:
-            current_time = getattr(self.ctx, "current_time", None)
-            if current_time is not None:
-                return int(current_time)
-        raise RuntimeError(
-            "record_indicator requires an active bar/tick or context timestamp"
+        return _resolve_record_timestamp_impl(
+            self,
         )
 
     def record_indicator(
@@ -3371,13 +2383,8 @@ class Strategy:
             成组, 只能经 ``self.I(outputs=("open","high","low","close"),
             render_type="candle")`` 声明
         """
-        if str(render_type or "").strip().lower() == "candle":
-            raise ValueError(
-                "record_indicator 不支持 render_type='candle': K 线形态指标请用 "
-                'self.I(ind, outputs=("open", "high", "low", "close"), '
-                'render_type="candle") 声明, 四个分量会自动成组上报'
-            )
-        self._record_indicator_point(
+        _record_indicator_impl(
+            self,
             name,
             value,
             symbol,
@@ -3425,79 +2432,12 @@ class Strategy:
         ``group``/``role``(1.5 版协议)时不传这两个字段, 并把 candle 降级为
         ``line``: 缺了组名的分量拼不成 K 线, 四条独立的线是最接近的可用表达。
         """
-        recorder = getattr(self, "_indicator_recorder", None)
-        if recorder is None:
-            return
-        # 驱动周期只对认识 freq 的 sink 传: 1.8 及更早协议的第三方 sink 收不到, 其定义
-        # 行的 freq 保持 None(基础周期), 与不带 freq 的手写点同一口径。
-        freq_kw: Dict[str, str] = {}
-        freq_label = normalize_freq_label(freq)
-        if freq_label is not None and self._sink_accepts(recorder, "freq"):
-            freq_kw = {"freq": freq_label}
-        group_role: Dict[str, str] = {}
-        if self._sink_accepts(recorder, "group") and self._sink_accepts(
-            recorder, "role"
-        ):
-            group_role = {"group": group, "role": role}
-        elif str(render_type).strip().lower() == "candle":
-            render_type = "line"
-            # 四个分量共用 label, 降级成四条线后要靠分量键区分
-            display_name = name
-            if not getattr(self, "_warned_sink_no_group_role", False):
-                self._warned_sink_no_group_role = True
-                _live_subscribe_logger.warning(
-                    "IndicatorSink %s 的 record() 不接受 group=/role= 参数"
-                    "(1.5 版协议), render_type='candle' 的分量将以 line 送达该 "
-                    "sink; 请给 record 加上 group/role 参数或 **kwargs",
-                    type(recorder).__name__,
-                )
-        accepts_confirmed = self._sink_accepts(recorder, "confirmed")
-        if not confirmed and not accepts_confirmed:
-            # 旧协议 sink 分不清临时点与确认点, 给它临时点只会在图上留下永不被
-            # 覆盖的脏点; 跳过并告警一次, 确认点照常送达。
-            if not getattr(self, "_warned_sink_no_confirmed", False):
-                self._warned_sink_no_confirmed = True
-                _live_subscribe_logger.warning(
-                    "IndicatorSink %s 的 record() 不接受 confirmed= 参数(1.2 版协议), "
-                    "intrabar 临时点将不会送达该 sink; 请给 record 加上 confirmed "
-                    "参数或 **kwargs",
-                    type(recorder).__name__,
-                )
-            return
-
-        resolved_symbol = self._resolve_symbol(symbol)
-        resolved_timestamp = (
-            self._resolve_record_timestamp()
-            if timestamp is None
-            else int(pd.Timestamp(timestamp).value)
-        )
-        # 点由 bar 触发时带上该 bar 的区间起点, 让 sink 把毫秒时间取整到区间终点;
-        # 显式传入的优先(自动上报用事件自身的 bar), 未显式给 timestamp 时取
-        # 当前 bar 的; tick 驱动的点没有区间, 保持原样。
-        if (
-            interval_start is None
-            and timestamp is None
-            and self.current_bar is not None
-        ):
-            interval_start = getattr(self.current_bar, "interval_start", None)
-        interval_start_kw: Dict[str, int] = {}
-        if interval_start is not None and self._sink_accepts(
-            recorder, "interval_start"
-        ):
-            interval_start_kw = {"interval_start": int(interval_start)}
-        owner_strategy_id = str(
-            getattr(self, "_owner_strategy_id", "_default") or "_default"
-        )
-        # self.draw 据此判断某个附图上有没有曲线(没有时图形无处可画, 要告警)
-        recorded_panes = self.__dict__.setdefault("_recorded_indicator_panes", set())
-        if isinstance(pane, int):
-            recorded_panes.add(pane)
-        recorder.record(
-            name=name,
-            value=value,
-            symbol=resolved_symbol,
-            timestamp=resolved_timestamp,
-            owner_strategy_id=owner_strategy_id,
+        _record_indicator_point_impl(
+            self,
+            name,
+            value,
+            symbol,
+            timestamp=timestamp,
             display_name=display_name,
             pane=pane,
             render_type=render_type,
@@ -3507,17 +2447,12 @@ class Strategy:
             meta=meta,
             reference_lines=reference_lines,
             scale_group=scale_group,
+            freq=freq,
             warmup=warmup,
-            **({"confirmed": confirmed} if accepts_confirmed else {}),
-            # 旧协议 sink 收不到 phase 也无妨: 预热点都是确认值, 照常送达。
-            **(
-                {"phase": self._indicator_phase}
-                if self._sink_accepts(recorder, "phase")
-                else {}
-            ),
-            **group_role,
-            **freq_kw,
-            **interval_start_kw,
+            confirmed=confirmed,
+            group=group,
+            role=role,
+            interval_start=interval_start,
         )
 
     def _sink_accepts(self, recorder: Any, keyword: str) -> bool:
@@ -3528,21 +2463,11 @@ class Strategy:
         但按旧协议签名实现的第三方 sink 仍然合法, 不能因为一个新增关键字让它们
         首次记录就 TypeError。
         """
-        cache: Dict[Tuple[int, str], bool] = self.__dict__.setdefault(
-            "_sink_keyword_support", {}
+        return _sink_accepts_impl(
+            self,
+            recorder,
+            keyword,
         )
-        key = (id(recorder), keyword)
-        if key in cache:
-            return cache[key]
-        try:
-            params = inspect.signature(recorder.record).parameters
-            ok = keyword in params or any(
-                p.kind is inspect.Parameter.VAR_KEYWORD for p in params.values()
-            )
-        except (TypeError, ValueError):
-            ok = True  # 拿不到签名(C 扩展等)时按新协议对待
-        cache[key] = ok
-        return ok
 
     def get_position(self, symbol: Optional[str] = None) -> float:
         """
@@ -3807,10 +2732,7 @@ class Strategy:
 
     def _engine_oco_group_key(self, group_key: str) -> str:
         """引擎 OCO 组表里的组号: 多策略槽位下加上所属策略, 形如 ``<槽位>:<组号>``."""
-        owner = str(getattr(self, "_owner_strategy_id", "") or "").strip()
-        if not owner or owner == "_default":
-            return group_key
-        return f"{owner}:{group_key}"
+        return _engine_oco_group_key_impl(self, group_key)
 
     def place_oco(
         self,
@@ -3828,55 +2750,7 @@ class Strategy:
                 （传 OrderReceipt 时取 .primary）
             second_order_id: 同上
         """
-        # first_order_id/second_order_id 现可能是 buy()/sell() 返回的 OrderReceipt
-        # （回测拆腿产生多个 id 时）；取其 .primary（首腿 broker_order_id）落地为
-        # 引擎/OCO 簿实际使用的单一订单号字符串。
-        first = str(getattr(first_order_id, "primary", first_order_id)).strip()
-        second = str(getattr(second_order_id, "primary", second_order_id)).strip()
-        if not first or not second:
-            raise ValueError("OCO order ids cannot be empty")
-        if first == second:
-            raise ValueError("OCO order ids must be different")
-
-        with self._order_group_lock:
-            if group_id is None or not str(group_id).strip():
-                self._order_group_seq += 1
-                group_id = f"oco-{self._order_group_seq}"
-            group_key = str(group_id).strip()
-            # 组号 → 组内订单号, 供回测下 cancel_group 按组撤单: 组关系登记在引擎
-            # 里时 Python 侧的 _oco_groups 是空的, 拿组号查不到成员。
-            self._order_group_members[group_key] = (first, second)
-
-            engine = getattr(self, "_engine", None)
-            register_oco = getattr(engine, "register_oco_group", None)
-            if callable(register_oco):
-                # 引擎里所有策略槽位共用一张 OCO 组表, 组号按槽位各自计数(每个槽位
-                # 第一组都叫 oco-1), 用户也可能给两个槽位传同一个组号: 登记时带上
-                # 所属策略, 不同槽位的同名组才是不同的组(不互相覆盖、不误撤对方
-                # 的单、在途量不合并)。单策略(所属为空或 _default)照旧用原组号。
-                # 返回值与 cancel_group 用的仍是原组号。
-                engine_key = self._engine_oco_group_key(group_key)
-                # 引擎在回调返回后才登记: 先让本回调里的持仓投影按一组计算, 否则
-                # 紧接着的 close_position / order_target* 会把两张单各算一次。
-                note_oco = getattr(getattr(self, "ctx", None), "note_oco_group", None)
-                if callable(note_oco):
-                    note_oco(first, second)
-                try:
-                    register_oco(engine_key, first, second)
-                    self._use_engine_oco = True
-                    return group_key
-                except Exception:
-                    self._pending_engine_oco_groups.append((engine_key, first, second))
-                    self._use_engine_oco = True
-                    return group_key
-
-            self._detach_oco_order(first)
-            self._detach_oco_order(second)
-
-            self._oco_groups[group_key] = {first, second}
-            self._oco_order_to_group[first] = group_key
-            self._oco_order_to_group[second] = group_key
-            return group_key
+        return _place_oco_impl(self, first_order_id, second_order_id, group_id)
 
     def place_bracket(
         self,
@@ -3895,159 +2769,33 @@ class Strategy:
 
         先提交进场单，待进场成交后自动挂出止损/止盈，并绑定 OCO。
         """
-        if quantity <= 0:
-            raise ValueError("quantity must be > 0")
-        if stop_trigger_price is None and take_profit_price is None:
-            raise ValueError("stop_trigger_price or take_profit_price must be provided")
-
-        entry_receipt = self.buy(
-            symbol=symbol,
-            quantity=quantity,
-            price=entry_price,
-            time_in_force=time_in_force,
-            tag=entry_tag,
+        return _place_bracket_impl(
+            self,
+            symbol,
+            quantity,
+            entry_price,
+            stop_trigger_price,
+            take_profit_price,
+            time_in_force,
+            entry_tag,
+            stop_tag,
+            take_profit_tag,
         )
-        if not entry_receipt:
-            raise RuntimeError("failed to submit bracket entry order")
-        # self.buy() 现返回 OrderReceipt（回测拆腿产生多个 id 时）；取其
-        # .primary（首腿 broker_order_id）落地为下方引擎登记/挂起字典使用的
-        # 单一订单号字符串，与 trade.order_id（Rust 侧始终为 str）保持可比对。
-        entry_order_id: str = str(getattr(entry_receipt, "primary", entry_receipt))
-
-        # self.buy(入场单) 在锁外提交; 仅 bracket 记账/引擎登记在锁内(与协调器互斥).
-        with self._order_group_lock:
-            engine = getattr(self, "_engine", None)
-            register_bracket = getattr(engine, "register_bracket_plan", None)
-            if callable(register_bracket):
-                try:
-                    register_bracket(
-                        entry_order_id,
-                        stop_trigger_price,
-                        take_profit_price,
-                        time_in_force,
-                        stop_tag,
-                        take_profit_tag,
-                    )
-                    self._use_engine_bracket = True
-                    return entry_order_id
-                except Exception:
-                    self._pending_engine_bracket_plans.append(
-                        (
-                            entry_order_id,
-                            stop_trigger_price,
-                            take_profit_price,
-                            time_in_force,
-                            stop_tag,
-                            take_profit_tag,
-                        )
-                    )
-                    self._use_engine_bracket = True
-                    return entry_order_id
-
-            self._pending_brackets[entry_order_id] = {
-                "symbol": symbol,
-                "quantity": float(quantity),
-                "stop_trigger_price": stop_trigger_price,
-                "take_profit_price": take_profit_price,
-                "time_in_force": time_in_force,
-                "stop_tag": stop_tag,
-                "take_profit_tag": take_profit_tag,
-            }
-            return entry_order_id
 
     def _process_order_groups(self, trade: Any) -> None:
-        with self._order_group_lock:
-            self._process_pending_bracket(trade)
-            self._process_oco_trade(trade)
+        _process_order_groups_impl(self, trade)
 
     def _process_pending_bracket(self, trade: Any) -> None:
-        if self._use_engine_bracket:
-            return
-        order_id = str(getattr(trade, "order_id", "") or "")
-        if not order_id:
-            return
-
-        bracket = self._pending_brackets.pop(order_id, None)
-        if bracket is None:
-            return
-
-        trade_symbol = getattr(trade, "symbol", None)
-        symbol = str(trade_symbol) if trade_symbol else str(bracket["symbol"])
-
-        trade_qty = getattr(trade, "quantity", None)
-        if trade_qty is None:
-            quantity = float(bracket["quantity"])
-        else:
-            quantity = float(trade_qty)
-
-        stop_order_id = ""
-        take_order_id = ""
-        stop_trigger_price = bracket["stop_trigger_price"]
-        take_profit_price = bracket["take_profit_price"]
-        time_in_force = cast(Optional[TimeInForce], bracket["time_in_force"])
-
-        # 止损止盈子单由框架代为提交, 不经过下单前检查(与引擎生成子单的回测一致);
-        # 进场单在 place_bracket 里已经检查过。
-        if stop_trigger_price is not None:
-            # self.sell() 现返回 OrderReceipt；取其 .primary 落地为下方 place_oco
-            # 使用的单一订单号字符串（与 place_bracket 的规整方式一致）。
-            with exempt_next_order_from_pre_trade_checks():
-                stop_receipt = self.sell(
-                    symbol=symbol,
-                    quantity=quantity,
-                    trigger_price=float(stop_trigger_price),
-                    time_in_force=time_in_force,
-                    tag=cast(Optional[str], bracket["stop_tag"]),
-                )
-            stop_order_id = str(getattr(stop_receipt, "primary", stop_receipt))
-
-        if take_profit_price is not None:
-            with exempt_next_order_from_pre_trade_checks():
-                take_receipt = self.sell(
-                    symbol=symbol,
-                    quantity=quantity,
-                    price=float(take_profit_price),
-                    time_in_force=time_in_force,
-                    tag=cast(Optional[str], bracket["take_profit_tag"]),
-                )
-            take_order_id = str(getattr(take_receipt, "primary", take_receipt))
-
-        if stop_order_id and take_order_id:
-            self.place_oco(stop_order_id, take_order_id)
+        _process_pending_bracket_impl(self, trade)
 
     def _process_oco_trade(self, trade: Any) -> None:
-        if self._use_engine_oco:
-            return
-        order_id = str(getattr(trade, "order_id", "") or "")
-        if not order_id:
-            return
-
-        group_id = self._oco_order_to_group.get(order_id)
-        if not group_id:
-            return
-
-        group_orders = self._oco_groups.get(group_id, set())
-        peer_orders = [oid for oid in group_orders if oid != order_id]
-        for peer_order_id in peer_orders:
-            self.cancel_order(peer_order_id)
-
-        self._remove_oco_group(group_id)
+        _process_oco_trade_impl(self, trade)
 
     def _detach_oco_order(self, order_id: str) -> None:
-        old_group = self._oco_order_to_group.get(order_id)
-        if not old_group:
-            return
-        group_orders = self._oco_groups.get(old_group)
-        if group_orders is not None:
-            group_orders.discard(order_id)
-            if len(group_orders) <= 1:
-                self._remove_oco_group(old_group)
-        self._oco_order_to_group.pop(order_id, None)
+        _detach_oco_order_impl(self, order_id)
 
     def _remove_oco_group(self, group_id: str) -> None:
-        group_orders = self._oco_groups.pop(group_id, set())
-        for oid in group_orders:
-            self._oco_order_to_group.pop(oid, None)
+        _remove_oco_group_impl(self, group_id)
 
     def buy(
         self,
@@ -4317,19 +3065,15 @@ class Strategy:
         lot_size: Any = None,
     ) -> None:
         """框架内部写入成本/手数配置(绕过费率只读 setter)。None 表示不覆盖既有值."""
-        cfg = self._cost_config
-        if commission_policy is not None:
-            cfg["commission_policy"] = dict(commission_policy)
-        if min_commission is not None:
-            cfg["min_commission"] = float(min_commission)
-        if stamp_tax_rate is not None:
-            cfg["stamp_tax_rate"] = float(stamp_tax_rate)
-        if stamp_tax_schedule is not None:
-            cfg["stamp_tax_schedule"] = list(stamp_tax_schedule)
-        if transfer_fee_rate is not None:
-            cfg["transfer_fee_rate"] = float(transfer_fee_rate)
-        if lot_size is not None:
-            cfg["lot_size"] = lot_size
+        _inject_cost_config_impl(
+            self,
+            commission_policy=commission_policy,
+            min_commission=min_commission,
+            stamp_tax_rate=stamp_tax_rate,
+            stamp_tax_schedule=stamp_tax_schedule,
+            transfer_fee_rate=transfer_fee_rate,
+            lot_size=lot_size,
+        )
 
     @property
     def commission_policy(self) -> Dict[str, Any]:
@@ -4337,15 +3081,11 @@ class Strategy:
 
         经 run_backtest/BacktestConfig 配置。
         """
-        return cast(Dict[str, Any], self._cost_config["commission_policy"])
+        return _get_commission_policy_impl(self)
 
     @commission_policy.setter
     def commission_policy(self, value: Any) -> None:
-        raise AttributeError(
-            "commission_policy 是回测配置项，请用 "
-            'run_backtest(commission_policy={"type":"percent","value":0.0003}) '
-            "或 BacktestConfig 设置，不要写 self.commission_policy。"
-        )
+        _set_commission_policy_impl(self, value)
 
     @property
     def commission_rate(self) -> float:
@@ -4353,29 +3093,20 @@ class Strategy:
 
         写请用 run_backtest(commission_rate=)。
         """
-        policy = self._cost_config["commission_policy"]
-        if str(policy.get("type", "percent")).strip().lower() == "percent":
-            return float(policy.get("value", 0.0) or 0.0)
-        return 0.0
+        return _get_commission_rate_impl(self)
 
     @commission_rate.setter
     def commission_rate(self, value: Any) -> None:
-        raise AttributeError(
-            "commission_rate 是回测配置项，请用 run_backtest(commission_rate=0.0003) "
-            "或 BacktestConfig 设置，不要写 self.commission_rate。"
-        )
+        _set_commission_rate_impl(self, value)
 
     @property
     def min_commission(self) -> float:
         """最低佣金(只读)。经 run_backtest(min_commission=)/BacktestConfig 配置."""
-        return float(self._cost_config["min_commission"])
+        return _get_min_commission_impl(self)
 
     @min_commission.setter
     def min_commission(self, value: Any) -> None:
-        raise AttributeError(
-            "min_commission 是回测配置项，请用 run_backtest(min_commission=) "
-            "或 BacktestConfig 设置，不要写 self.min_commission。"
-        )
+        _set_min_commission_impl(self, value)
 
     @property
     def stamp_tax_rate(self) -> float:
@@ -4386,44 +3117,29 @@ class Strategy:
         查表时返回**当前 bar 成交日**适用的税率; 还没有 bar(如 ``on_start``)时
         返回时间表最新一档。
         """
-        schedule = self._cost_config.get("stamp_tax_schedule") or ()
-        now = self.now
-        if schedule and now is not None:
-            day = now.date()
-            rate = None
-            for effective, value in schedule:
-                if effective <= day:
-                    rate = float(value)
-            return rate if rate is not None else float(schedule[0][1])
-        return float(self._cost_config["stamp_tax_rate"])
+        return _get_stamp_tax_rate_impl(self)
 
     @stamp_tax_rate.setter
     def stamp_tax_rate(self, value: Any) -> None:
-        raise AttributeError(
-            "stamp_tax_rate 是回测配置项，请用 run_backtest(stamp_tax_rate=) "
-            "或 BacktestConfig 设置，不要写 self.stamp_tax_rate。"
-        )
+        _set_stamp_tax_rate_impl(self, value)
 
     @property
     def transfer_fee_rate(self) -> float:
         """过户费率(只读)。经 run_backtest(transfer_fee_rate=)/BacktestConfig 配置."""
-        return float(self._cost_config["transfer_fee_rate"])
+        return _get_transfer_fee_rate_impl(self)
 
     @transfer_fee_rate.setter
     def transfer_fee_rate(self, value: Any) -> None:
-        raise AttributeError(
-            "transfer_fee_rate 是回测配置项，请用 run_backtest(transfer_fee_rate=) "
-            "或 BacktestConfig 设置，不要写 self.transfer_fee_rate。"
-        )
+        _set_transfer_fee_rate_impl(self, value)
 
     @property
     def lot_size(self) -> Any:
         """最小交易单位(可写; int 或 Dict[str, int])。默认 1(美股/加密), A股设 100."""
-        return self._cost_config["lot_size"]
+        return _get_lot_size_impl(self)
 
     @lot_size.setter
     def lot_size(self, value: Any) -> None:
-        self._cost_config["lot_size"] = value
+        _set_lot_size_impl(self, value)
 
     @property
     def freq(self) -> Optional[str]:

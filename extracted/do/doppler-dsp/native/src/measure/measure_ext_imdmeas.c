@@ -176,9 +176,9 @@ IMDMeasureObj_analyze (IMDMeasureObject *self, PyObject *args)
   /* nogil: GIL released across the pure-C kernel. Two calls on
    * one object may run at once only if its kernel allows it; a
    * teardown waits for a running call (gh-2272). */
-  const float *_ng0 = (const float *)PyArray_DATA (in_arr);
-  imd_meas_t   _r;
-  void        *_jm_h = self->handle;
+  const float  *_ng0 = (const float *)PyArray_DATA (in_arr);
+  dp_imd_meas_t _r;
+  void         *_jm_h = self->handle;
   jm_inflight_enter (&self->_jm_inflight);
   Py_BEGIN_ALLOW_THREADS
     _r = dp_imdmeas_analyze (_jm_h, _ng0, n_in);
@@ -615,6 +615,11 @@ static PyTypeObject IMDMeasureObjType = {
   .tp_flags                               = Py_TPFLAGS_DEFAULT,
   .tp_doc
   = "Create an IMDMeasure analyser (auto Kaiser window).\n"
+    "\n"
+    "The window is always Kaiser; its shape is auto-selected so the "
+    "sidelobes\n"
+    "sit below the requested dynamic range (see dp_measure_resolve_dr()),\n"
+    "keeping the resolution bandwidth as fine as n allows.\n"
     "\n"
     "Parameters\n"
     "----------\n"

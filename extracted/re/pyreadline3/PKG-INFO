@@ -1,6 +1,6 @@
 Metadata-Version: 2.5
 Name: pyreadline3
-Version: 3.6.1
+Version: 5.0.5
 Summary: A python implementation of GNU readline.
 Project-URL: Homepage, https://github.com/pyreadline3/pyreadline3
 Project-URL: Documentation, https://pyreadline3.readthedocs.io/
@@ -17,16 +17,13 @@ Classifier: Development Status :: 5 - Production/Stable
 Classifier: Environment :: Console
 Classifier: Operating System :: Microsoft :: Windows
 Classifier: Programming Language :: Python :: 3
-Classifier: Programming Language :: Python :: 3.8
-Classifier: Programming Language :: Python :: 3.9
-Classifier: Programming Language :: Python :: 3.10
 Classifier: Programming Language :: Python :: 3.11
 Classifier: Programming Language :: Python :: 3.12
 Classifier: Programming Language :: Python :: 3.13
 Classifier: Programming Language :: Python :: 3.14
 Classifier: Programming Language :: Python :: 3.15
 Classifier: Typing :: Typed
-Requires-Python: >=3.8
+Requires-Python: >=3.11
 Description-Content-Type: text/markdown
 
 <img src="https://raw.githubusercontent.com/pyreadline3/pyreadline3/master/docs/_static/logo.png" width="96" height="96" alt="The logo: two prompts which form a 3, and a cursor">
@@ -78,10 +75,18 @@ readline.parse_and_bind("tab: complete")
 command = input("> ")  # arrow keys, Ctrl-R search, Tab completion
 ```
 
+Type `st` and press Tab:
+
+<img src="https://raw.githubusercontent.com/pyreadline3/pyreadline3/master/docs/_static/screenshot-completion.png" width="604" alt="The example in a terminal: after st and Tab, it lists start, status and stop, and the prompt shows st again">
+
+The interactive prompt of Python, with Tab after `name.is` and colors from the settings file:
+
+<img src="https://raw.githubusercontent.com/pyreadline3/pyreadline3/master/docs/_static/screenshot-prompt.png" width="604" alt="The Python prompt in green with yellow input: after name.is and Tab, it lists the methods of the text which start with is">
+
 ## Features
 
 - The functions of CPython's `readline` module, apart from a few listed in the documentation
-- Emacs (default), Notemacs and Vi editing modes
+- Emacs (default) and Vi editing modes
 - History, with incremental search, saved to and loaded from a file
 - Tab completion through the completer function of your program
 - Selection with the Shift keys, and copy and paste with the Windows clipboard
@@ -90,7 +95,7 @@ command = input("> ")  # arrow keys, Ctrl-R search, Tab completion
 
 ## Compatibility
 
-- Windows, and Python 3.8 or newer. Importing it on another system raises a `RuntimeError`.
+- Windows, and Python 3.11 or newer. Importing it on another system raises a `RuntimeError`.
 - Python 3.13 and newer have their own interactive prompt, which does not use `readline`. Set the environment variable `PYTHON_BASIC_REPL` to use `pyreadline3` at that prompt. `input()`, `pdb`, `cmd` and `code` still use it. See the [Python versions](https://pyreadline3.readthedocs.io/en/latest/guide/python-versions.html) page.
 
 ## Documentation

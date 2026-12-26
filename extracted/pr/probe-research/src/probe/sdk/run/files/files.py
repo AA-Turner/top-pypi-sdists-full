@@ -7,7 +7,6 @@ from contextlib import nullcontext
 import os
 import stat
 import threading
-from datetime import datetime, timezone
 from typing import Any
 from ...secret_gate import (
     CredentialBlocked,
@@ -20,8 +19,10 @@ from ....foundation.safe_warn import safe_warn as _diagnostics
 from ..context import context as unit_context
 from ...artifact.filetype import artifact_kind_for, name_with_extension
 from ...artifact.hashing import reference_fields
+from ...artifact.write_marks import get_changed_at, is_after_start, make_write_marks, to_timestamp
 from ....models import ArtifactCreate
 from ...values.stated_uri import get_stated_uri, is_blank_uri, make_blank_uri_warning
+from ...values.unstorable import to_step_index
 
 
 def _gate_reason(refusal: object) -> str:
@@ -94,13 +95,13 @@ def _require_artifact_name(name: str) -> None:
 #: one run's names never use up the next run's warnings (a notebook or sweep opens many in one process).
 _BARE_NAME_WARNED: dict[str, set[str]] = {}
 _BARE_NAME_WARN_CAP = 3
-_BARE_NAME_LOCK = threading.Lock()
+_BARE_NAME_LOCK = threading.RLock()
 
 
 def _reset_bare_name_warnings() -> None:
     """A forked child's own record and lock: a lock another thread held at the fork is never released there."""
     global _BARE_NAME_LOCK, _BARE_NAME_WARNED
-    _BARE_NAME_LOCK = threading.Lock()
+    _BARE_NAME_LOCK = threading.RLock()
     _BARE_NAME_WARNED = {}
 
 
@@ -170,6 +171,7 @@ class FilesMixin:
         allow_missing: bool = False,
         has_bytes: bool = True,
         span_id: str | None = None,
+        step: int | None = None,
         step_index: int | None = None,
         meta: dict | None = None,
         notes: str | None = None,
@@ -222,12 +224,16 @@ class FilesMixin:
         such as ``benchmark`` as its kind) and keeps the word in
         ``meta.kind_label`` (``artifact_kinds``).
 
+        ``step`` (or ``step_index``, which wins) is the training step the file belongs to. `probe run resume` starts
+        only from a checkpoint saved with one.
+
         ``notes`` is accepted and ignored with a DeprecationWarning, never sent:
         files no longer carry notes, so what a file IS (and where it lives) goes
         in the run's notes."""
         from ...reads.notes_cap import FILE_NOTES_REMOVED, warn_notes_ignored
 
         warn_notes_ignored(notes, FILE_NOTES_REMOVED)
+        step_index = to_step_index(step, step_index)
 
         self._progress.bump()  # 2.8: a checkpoint or output upload is work done
         # Before anything branches on it: every branch below stores `name`, and the
@@ -280,7 +286,7 @@ class FilesMixin:
         # carried onto the version the upload becomes -- which is how a file the
         # run overwrote stays recognisable as its output. A caller's own value
         # wins.
-        if path is not None:
+        if path is not None and not {"written_during_run", "written_at"} <= meta.keys():
             for key, value in self._write_marks(path).items():
                 meta.setdefault(key, value)
         # Resolve the coordinate at CALL time (the fail-open spool replays this
@@ -452,27 +458,20 @@ class FilesMixin:
         # `sync=True` asks for the row in hand (its id: a commanded checkpoint's answer), here as on the upload paths.
         return self._client.write("POST", f"/v1/runs/{self.id}/artifacts", body, strict=strict, sync=bool(sync))
 
+    #: False on `probe artifact add`'s handle: it says itself what the run wrote (`cli/commands/artifacts/run_writes.py`).
+    _is_marking_files = True
+
     def _write_marks(self, path: str | os.PathLike) -> dict[str, Any]:
         """`written_during_run` / `written_at` for a file being logged.
 
         The run's start is the server's `started_at` (or `created_at`), which
         for an attached run is the launcher's start -- the right boundary. A
         second of slack absorbs filesystem timestamp granularity."""
-        try:
-            mtime = os.stat(path).st_mtime
-        except OSError:
+        started_at = to_timestamp(self._data.get("started_at") or self._data.get("created_at"))
+        if not self._is_marking_files or started_at is None:
             return {}
-        started = self._data.get("started_at") or self._data.get("created_at")
-        start_ts: float | None = None
-        if isinstance(started, str):
-            try:
-                start_ts = datetime.fromisoformat(started.replace("Z", "+00:00")).timestamp()
-            except ValueError:
-                start_ts = None
-        if start_ts is None:
+        changed_at = get_changed_at(path, started_at)
+        if changed_at is None:
             return {}
-        return {
-            "written_during_run": mtime >= start_ts - 1.0,
-            "written_at": datetime.fromtimestamp(mtime, tz=timezone.utc).isoformat(),
-        }
+        return make_write_marks(changed_at, is_after_start(changed_at, started_at))
 from probe.sdk.run.files.uploads import _NOT_QUEUED, _fingerprint  # noqa: E402 -- pieces need each other; the front door loads this one first

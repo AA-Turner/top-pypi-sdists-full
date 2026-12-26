@@ -37,8 +37,14 @@ from cayu.collaboration._permits import (
     PermitSnapshot,
     RetiredPermitExclusion,
 )
-from cayu.collaboration._preparation import contract_bytes, prepare_contract, require_exact_contract
+from cayu.collaboration._preparation import (
+    contract_bytes,
+    prepare_contract,
+    require_checked_contract,
+    require_exact_contract,
+)
 from cayu.collaboration._request_receipts import request_receipt_metadata
+from cayu.collaboration._transaction_reads import TransactionReads
 from cayu.collaboration.clarifications import ClarificationDueCursor
 from cayu.collaboration.lifecycle import (
     CollaborationHistoryUnavailable,
@@ -79,6 +85,7 @@ from cayu.collaboration.requests import (
     RequestRef,
 )
 from cayu.collaboration.waits import wait_identity_digest
+from cayu.sessions._external_content import ExternalContent
 from cayu.vaults.redaction import SecretRedactor
 
 Table = Literal[
@@ -116,6 +123,9 @@ _ANCHOR_BYTES = 64 * 1024
 
 
 class _Repository(Protocol):
+    #: Records this transaction already checked; ``put`` and ``delete`` forget theirs.
+    reads: TransactionReads
+
     async def now_ms(self) -> int:
         """Physical owner time sampled after acquiring transaction ownership."""
         ...
@@ -123,6 +133,13 @@ class _Repository(Protocol):
     async def get(self, table: Table, key: Key) -> object | None: ...
     async def put(self, table: Table, key: Key, value: ContractValue, *, insert: bool) -> None: ...
     async def delete(self, table: Table, key: Key) -> None: ...
+
+    async def get_text(self, owner_key: str) -> str | None: ...
+    async def put_text(self, content: ExternalContent) -> None: ...
+    async def delete_texts(self, prefix: str) -> int:
+        """Delete every text whose owner key starts with this prefix; return its bytes."""
+        ...
+
     async def scan(
         self,
         table: Literal["participants", "events"],
@@ -404,7 +421,7 @@ class CollaborationStore(ABC):
         if raw is None:
             raise CollaborationNotInitialized("Collaboration owner is not initialized.")
         anchor = prepare_contract(_Anchor, raw, redactor=redactor)
-        require_exact_contract(expected, anchor.initialization, redactor=redactor)
+        require_checked_contract(expected, anchor.initialization, redactor=redactor)
         return anchor
 
     async def register_wait(self, initialized, wait, *, redactor: SecretRedactor):
@@ -650,12 +667,13 @@ class CollaborationStore(ABC):
             election_digest,
             evaluate_wait,
             ref_key,
+            retained_evidence,
             source_key,
             wait_operation_key,
         )
 
         wait = prepare_contract(CollaborationWait, wait, redactor=redactor)
-        evidence = prepare_contract(WaitEvidence, evidence, redactor=redactor)
+        evidence = retained_evidence(prepare_contract(WaitEvidence, evidence, redactor=redactor))
         key = wait_operation_key(wait)
         async with self._transaction(initialized.binding.application_scope, write=True) as tx:
             raw = await tx.get("operations", key)
@@ -676,6 +694,8 @@ class CollaborationStore(ABC):
                 None,
             )
             if prior is not None:
+                # Earlier releases retained the source's commitment verbatim.
+                prior = retained_evidence(prior)
                 prior_without_ingestion = prior.model_copy(update={"ingestion_sequence": 0})
                 if prior_without_ingestion == evidence and not (
                     snapshot.state == "pending" and now >= deadline_ms(wait.deadline)

@@ -2,7 +2,6 @@
 Protected areas from the default branch (spec 024), end to end with a stand-in gh on PATH"""
 
 import datetime as dt
-import importlib.util
 import inspect
 import io
 import json
@@ -16,7 +15,6 @@ import time
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from pathlib import Path
-from types import ModuleType
 from typing import Any, NoReturn
 
 import pytest
@@ -25,29 +23,35 @@ from shipmill import question_family
 from shipmill.agent_marker import MARKER, marked
 from shipmill.commands import decide_classify
 from shipmill.commands.decide_classify import Reads
+from shipmill.commands.script_pr__gate import once
 from shipmill.config import loads
 from shipmill.domain.gate.check_entries import newest_checks
+from shipmill.domain.gate.merge_verdict import RANK, Check, Gate, GateError
 from shipmill.domain.gate.protected import matches, protected_areas
 from shipmill.domain.gate.pull_change import FileChange, RepoPath, SpecIssue
 from shipmill.domain.gate.renumbering import log_change
 from shipmill.domain.gate.renumbering import renumbered as with_ids
+from shipmill.domain.gate.review_facts import PullCommit
 from shipmill.domain.items.pull_plan import plan_problems
-from shipmill.domain.items.pull_text import spec_refs
+from shipmill.domain.items.window import Hold, QueuedLine, queued
 from shipmill.domain.measures import thread_answers
 from shipmill.forge.check_reads import rollup_entries
 from shipmill.forge.gate_base import GAINED
-from shipmill.forge.gate_gh import issues_read
+from shipmill.forge.gate_shipmill import parse_window, parse_zones
 from shipmill.forge.gate_threads import thread_read
+from shipmill.host.merge_base import direction_ids, release_workflows
+from shipmill.host.same_change import same_change
 from shipmill.model import CommentRef, ItemRef
 from shipmill.ops import gate_specs
 from shipmill.ops.change_zones import Classification
 from shipmill.ops.classify import classify_change, classify_paths
+from shipmill.ops.gate_lines import polls
 from shipmill.policy import Policy
 from shipmill.policy.change_base import ChangeBase
-from shipmill.store.merge_base import direction_ids, release_workflows
-from shipmill.store.same_change import same_change
-from shipmill.workflows import events
+from shipmill.store.cache import Cache, NoReads
+from shipmill.store.files import NAME
 
+from . import gate_command as gate
 from . import items, questions, releases, reviews
 from . import test_decide_cli as decide_cli
 from . import threads as thread_texts
@@ -248,18 +252,6 @@ with open(os.environ["FAKE_GH_CALLS"], "a") as calls:
     + inspect.getsource(answer_gh).replace("{", "{{").replace("}", "}}")
     + "answer_gh(fake, args, sys, print)\n"
 )
-
-
-def load() -> ModuleType:
-    spec = importlib.util.spec_from_file_location("pr_gate", SCRIPT)
-    assert spec is not None and spec.loader is not None
-    module = importlib.util.module_from_spec(spec)
-    sys.modules[spec.name] = module  # dataclasses look their module up by name
-    spec.loader.exec_module(module)
-    return module
-
-
-gate = load()
 
 
 def git(cwd: Path, *args: str) -> str:
@@ -640,7 +632,7 @@ def test_2513_the_gate_in_process_reads_as_the_script_run_as_a_process(tmp_path:
         here = tmp_path / ("process" if process else "in-process")
         here.mkdir()
         work = checkout(here, {"docs/product.md": DIRECTION, "REVIEW.md": REVIEW}) if inside else None
-        proc = run_gate(here, work, prs, *args, process=process)
+        proc = run_gate(here, work, prs, *args, "--json", process=process)
         calls = gh_calls(here)
         if "--wait" in args:  # how many passes fit in its timeout is the clock's: each pass reads the same
             calls = [call for at, call in enumerate(calls) if call not in calls[:at]]
@@ -772,7 +764,7 @@ def test_s071_11_the_gate_reads_the_ids_of_a_direction_whose_goals_carry_serves_
     goals = "## Goals\n\n- G-1: Ship\n  measure: human_touch <= 20%\n  serves: G-3\n- G-3: Ship faster\n"
     assert ids_of({"docs/product.md": moved, "docs/product/goals.md": goals}) == {"U-1", "G-1", "G-3", "Q-1"}
     misplaced = SERVED.replace("  serves: G-3\n", "  serves: G-3\n  serves: G-3\n")
-    with pytest.raises(gate.GateError, match=r"^docs/product.md:16: "):  # a second one still stops it
+    with pytest.raises(GateError, match=r"^docs/product.md:16: "):  # a second one still stops it
         ids_of({"docs/product.md": misplaced})
 
 
@@ -804,9 +796,7 @@ def test_s071_11_the_gate_reads_the_ids_of_a_direction_whose_goals_carry_serves_
     ],
 )
 def test_s027_6_the_gate_still_stops_on_any_other_non_item_line(text: str, line: int) -> None:
-    with pytest.raises(
-        gate.GateError, match=rf"^(?:.*; )?docs/product.md:{line}: .*; `.* product check` lists each; .*$"
-    ):
+    with pytest.raises(GateError, match=rf"^(?:.*; )?docs/product.md:{line}: .*; `.* product check` lists each; .*$"):
         ids_of({"docs/product.md": text})
 
 
@@ -959,7 +949,7 @@ def test_a_run_in_flight_listed_before_an_older_pass_keeps_the_check_pending() -
     """The rollup's order is not the runs' order: a run not started yet still wins"""
     for started in ("0001-01-01T00:00:00Z", None):
         checks = newest_checks(rollup_entries([run_of(None, started), run_of("SUCCESS", "2026-11-08T08:00:00Z")]))
-        assert checks == (gate.Check("test", False, "", "running"),)
+        assert checks == (Check("test", False, "", "running"),)
 
 
 def test_a_start_with_a_fraction_of_any_length_is_read() -> None:
@@ -970,7 +960,7 @@ def test_a_start_with_a_fraction_of_any_length_is_read() -> None:
         ("2026-11-08T08:37:15+01:00", "2026-11-08T07:37:15.5Z"),
     ):
         checks = newest_checks(rollup_entries([run_of("SUCCESS", newer), run_of("FAILURE", older)]))
-        assert checks == (gate.Check("test", True, "SUCCESS"),), (older, newer)
+        assert checks == (Check("test", True, "SUCCESS"),), (older, newer)
 
 
 def test_two_workflows_with_one_job_name_stay_two_checks(tmp_path: Path) -> None:
@@ -987,11 +977,11 @@ def test_a_status_context_counts_its_newest_state() -> None:
     started = "2026-11-08T08:00:00Z"
     older = {"__typename": "StatusContext", "context": "ci/lint", "state": "FAILURE", "startedAt": started}
     newer = {**older, "state": "SUCCESS", "startedAt": "2026-11-08T09:00:00Z"}
-    assert newest_checks(rollup_entries([newer, older])) == (gate.Check("ci/lint", True, "SUCCESS"),)
+    assert newest_checks(rollup_entries([newer, older])) == (Check("ci/lint", True, "SUCCESS"),)
 
 
 def test_a_malformed_start_stops_the_gate() -> None:
-    with pytest.raises(gate.GateError, match="startedAt"):
+    with pytest.raises(GateError, match="startedAt"):
         newest_checks(rollup_entries([run_of("SUCCESS", "yesterday")]))
 
 
@@ -1247,8 +1237,43 @@ def test_1485_the_lanes_release_workflows_are_read_from_every_lane() -> None:
     )
     assert release_workflows(config, "cfg") == {"publish.yml", "move-major-tag.yml", "pages.yml"}
     assert release_workflows("", "cfg") == frozenset()
-    with pytest.raises(gate.GateError, match="dispatch"):
+    with pytest.raises(GateError, match="dispatch"):
         release_workflows('[lanes.stable]\ndispatch = "publish.yml"\n', "cfg")
+
+
+# #3600: a job of shipmill's own prepare or land workflow in a run of the release workflow is a
+# release failure, whatever started the run; that run's ci job tests the head's code and stays red
+
+
+@pytest.mark.parametrize("event", ["schedule", "push", "workflow_dispatch"])
+@pytest.mark.parametrize("name", ["land / land", "prepare / prepare"])
+def test_3600_a_failed_release_job_on_the_base_is_not_red(tmp_path: Path, event: str, name: str) -> None:
+    run = workflow_run(900, event, "release.yml")
+    proc = gate_on_release_base(tmp_path, [base_run("failure", name=name)], run)
+    assert (proc.returncode, proc.stdout, proc.stderr) == (0, MAIN_READY, "")
+
+
+def test_3600_a_failed_release_job_is_left_out_without_a_config(tmp_path: Path) -> None:
+    base = {
+        "check_runs": [base_run("failure", name="land / land")],
+        "runs": {"900": workflow_run(900, "schedule", "release.yml")},
+    }
+    proc = run_gate(tmp_path, None, {7: pr(body="Fixes #7", login="amy")}, base=base)
+    assert (proc.returncode, proc.stdout, proc.stderr) == (0, MAIN_READY, "")
+
+
+def test_3600_a_failed_ci_job_of_the_same_release_run_stays_red(tmp_path: Path) -> None:
+    runs = [base_run("failure", name="ci / test"), base_run("failure", name="land / land", job=902)]
+    proc = gate_on_release_base(tmp_path, runs, workflow_run(900, "schedule", "release.yml"))
+    assert proc.returncode == 1, proc.stdout + proc.stderr
+    assert proc.stdout.splitlines()[1:] == ["  base: red: ci / test failed on main@ba5e012"]
+
+
+def test_3600_a_job_named_land_in_another_workflow_stays_red(tmp_path: Path) -> None:
+    runs = [base_run("failure", name="land / land")]
+    proc = gate_on_release_base(tmp_path, runs, workflow_run(900, "schedule", "nightly.yml"))
+    assert proc.returncode == 1, proc.stdout + proc.stderr
+    assert proc.stdout.splitlines()[1:] == ["  base: red: land / land failed on main@ba5e012"]
 
 
 # #2198: land dispatches each [environments.<name>] deploy workflow on the release tag, so GitHub
@@ -1295,7 +1320,7 @@ def test_2198_the_environments_deploy_workflows_join_the_lanes_release_workflows
     ],
 )
 def test_2198_a_malformed_environments_table_stops_the_gate(config: str) -> None:
-    with pytest.raises(gate.GateError, match="environments"):
+    with pytest.raises(GateError, match="environments"):
         release_workflows(config, "cfg")
 
 
@@ -1569,7 +1594,7 @@ def test_2513_in_process_gate_does_not_read_a_repo_above_tmp_path(tmp_path: Path
     folder.mkdir()
     proc = run_gate(inner, folder, {7: pr()}, process=process)
     assert proc.returncode == 2, proc.stdout + proc.stderr
-    assert "is not a git checkout" in proc.stderr
+    assert "is not a git checkout" in proc.stdout + proc.stderr  # a process prints the refusal on stdout
 
 
 def test_s024_7_the_direction_is_read_from_the_default_branch_not_the_checkout(tmp_path: Path, directed: Path) -> None:
@@ -1661,12 +1686,17 @@ def test_630_a_pr_gh_pr_view_lists_whole_reads_no_more(tmp_path: Path, directed:
 
 
 def test_630_a_list_short_of_changed_files_stops_the_gate(tmp_path: Path, directed: Path) -> None:
-    """GitHub's files API lists at most 3000 files: the gate judges no partial list"""
+    """GitHub's files API lists at most 3000 files: the gate judges no partial list, a refusal (S-154-9)"""
     files = tuple(f"src/m{i}.py" for i in range(3001))
     proc = run_gate(tmp_path, directed, {7: pr(files=files, listed=3000)}, "--bot-login", BOT)
-    assert proc.returncode == 1
+    assert proc.returncode == 2
     assert proc.stderr.startswith("pr_gate: #7 changes 3001 files but GitHub lists 3000"), proc.stderr
     assert proc.stdout == ""
+    coded = run_gate(tmp_path, directed, {7: pr(files=files, listed=3000)}, "--bot-login", BOT, "--json")
+    found = json.loads(coded.stdout)
+    assert (coded.returncode, coded.stderr, found["ok"]) == (2, "", False)
+    [refusal] = found["refusals"]
+    assert refusal["code"] == "FAILED" and refusal["message"].startswith("#7 changes 3001 files but GitHub lists 3000")
 
 
 def test_630_a_renamed_file_is_judged_by_its_new_path_as_gh_pr_view_names_it(tmp_path: Path, directed: Path) -> None:
@@ -1924,7 +1954,7 @@ def test_s053_10_a_pr_adding_no_spec_path_reads_nothing_more(tmp_path: Path, dir
     ]
 
 
-def test_s053_9_a_failing_issue_read_exits_1(tmp_path: Path, directed: Path) -> None:
+def test_s053_9_a_failing_issue_read_exits_2(tmp_path: Path, directed: Path) -> None:
     """gh's failure is never read as a missing issue: only a NOT_FOUND for a number the gate asked.
     In process, its rerun's pause a no-op that counts it (#3141)"""
 
@@ -1945,7 +1975,7 @@ def test_s053_9_a_failing_issue_read_exits_1(tmp_path: Path, directed: Path) -> 
     failed = gate_in_process(["7", "--checkout", str(directed)], execute, env, directed, paused.append)
     rerun = "; transient GitHub API error: rerun"  # the 502 read was run once more (#2117)
     assert (failed.returncode, failed.stdout, failed.stderr) == (
-        1,
+        2,
         "",
         f"pr_gate: gh failed for #7: gh: HTTP 502{rerun}\n",
     )
@@ -2291,20 +2321,20 @@ def test_the_worst_verdict_across_prs_is_the_exit_code(tmp_path: Path, directed:
 
 
 def judged(*checks: Any, **kw: Any) -> Any:
-    return gate.Gate(7, "OPEN", "MERGEABLE", "main", HEAD_SHA, tuple(checks), **kw)
+    return Gate(7, "OPEN", "MERGEABLE", "main", HEAD_SHA, tuple(checks), **kw)
 
 
-RUNNING = gate.Check("test", False, "", "running since 10:00 UTC")
-PASSED = gate.Check("test", True, "SUCCESS")
-BROKE = gate.Check("test", True, "FAILURE")
+RUNNING = Check("test", False, "", "running since 10:00 UTC")
+PASSED = Check("test", True, "SUCCESS")
+BROKE = Check("test", True, "FAILURE")
 ASKS = ("protected: REVIEW.md: release workflows",)
 
 
 def test_1028_wait_polls_while_a_needs_decision_prs_check_is_pending() -> None:
     asking = judged(RUNNING, PASSED, asks=ASKS)
     assert asking.verdict == gate.NEEDS_DECISION  # the ranking stays: the ask outranks the running check
-    assert gate.polls([asking])
-    assert gate.polls([judged(PASSED), asking])
+    assert polls([asking])
+    assert polls([judged(PASSED), asking])
 
 
 @pytest.mark.parametrize(
@@ -2317,25 +2347,25 @@ def test_1028_wait_polls_while_a_needs_decision_prs_check_is_pending() -> None:
         [judged(RUNNING, never=("release: the release workflows",))],  # MAINTAINER_ONLY
         [judged(RUNNING, refused=("no plan",))],  # REFUSED
         [judged(RUNNING, draft=True)],  # DRAFT
-        [gate.Gate(7, "OPEN", "CONFLICTING", "main", HEAD_SHA, (RUNNING,))],  # BLOCKED
+        [Gate(7, "OPEN", "CONFLICTING", "main", HEAD_SHA, (RUNNING,))],  # BLOCKED
         [judged(RUNNING, asks=ASKS), judged(RUNNING, refused=("no plan",))],  # a worse verdict ends the wait
         [judged(PASSED)],  # READY
         [judged(BROKE)],  # FAILED
     ],
 )
 def test_1028_wait_stops_once_nothing_it_waits_on_is_pending(gates: list[Any]) -> None:
-    assert not gate.polls(gates)
+    assert not polls(gates)
 
 
 @pytest.mark.parametrize("gates", [[judged(RUNNING)], [judged()], [judged(PASSED), judged(RUNNING)]])
 def test_1028_wait_polls_a_pending_verdict_as_before(gates: list[Any]) -> None:
-    assert gate.polls(gates)
+    assert polls(gates)
 
 
 def test_1310_wait_polls_while_a_base_check_reruns_a_failure() -> None:
     rerunning = judged(PASSED, base_pending=("test rerunning on main@ba5e012",))
     assert rerunning.verdict == gate.PENDING
-    assert gate.polls([rerunning])
+    assert polls([rerunning])
 
 
 # D-52, then D-67: a person's draft pull request belongs to them; the App's own is resumed (#914)
@@ -2409,49 +2439,7 @@ def test_673_draft_ranks_above_blocked_and_below_needs_decision(tmp_path: Path, 
     assert held.returncode == 5, held.stdout + held.stderr
 
 
-def test_673_the_eval_cases_record_the_read_the_gate_makes() -> None:
-    """evals/bin/gh answers only a recorded read: a gate asking other fields is a miss in every
-    github-pr-triage case, and a recording without isDraft stops the gate"""
-    evals = Path(__file__).resolve().parents[1] / "evals" / "github-pr-triage"
-    found = 0
-    for path in sorted(evals.glob("*/fixture/gh/*.json")):
-        recording = json.loads(path.read_text(encoding="utf-8"))
-        args = recording["args"]
-        if args[:2] != ["pr", "view"] or "--json" not in args:
-            continue
-        fields = args[args.index("--json") + 1]
-        if not {"statusCheckRollup", "changedFiles"} <= set(fields.split(",")):
-            continue  # another skill step's read, not the gate's
-        found += 1
-        assert fields == gate.FIELDS, path
-        assert set(json.loads(recording["stdout"])) == set(gate.FIELDS.split(",")), path
-    assert found
-
-
-def test_s053_9_the_eval_cases_record_a_spec_prs_reads() -> None:
-    """a case whose gate read lists a spec file records the files API and the issues' GraphQL read
-    too, as the gate asks them, or the case's no-miss grader fails"""
-    evals = Path(__file__).resolve().parents[1] / "evals"
-    found = 0
-    for path in sorted(evals.glob("*/*/fixture/gh/*.json")):
-        args = json.loads(path.read_text(encoding="utf-8"))["args"]
-        if args[:2] != ["pr", "view"] or "--json" not in args or args[args.index("--json") + 1] != gate.FIELDS:
-            continue
-        shown = json.loads(json.loads(path.read_text(encoding="utf-8"))["stdout"])
-        if not any(gate.SPEC_PATH.fullmatch(f["path"]) for f in shown["files"]):
-            continue
-        found += 1
-        recorded = [json.loads(p.read_text(encoding="utf-8")) for p in path.parent.glob("*.json")]
-        files_read = ["api", "--paginate", FILES_API.replace("/7/", f"/{args[2]}/"), "--jq", ".[]"]
-        # a person's `Spec for #N` names nothing (spec 160): such a case reads no issue until its
-        # fixture records the body's reading
-        numbers = sorted({n for _, n in spec_refs(shown["body"])})
-        for read in (files_read, *([["api", *issues_read(numbers, gate.SPEC_STATE)]] if numbers else [])):
-            assert [r for r in recorded if r["args"] == read and r["exit"] == 0], (path.parent, read[:3])
-    assert found
-
-
-def test_a_gh_failure_exits_1_as_before(tmp_path: Path, directed: Path) -> None:
+def test_a_gh_failure_is_a_refusal(tmp_path: Path, directed: Path) -> None:
     """In process, every gh read failing as a gh that exits 1 (#3141)"""
 
     def answer(fake: dict[str, Any], args: list[str], sys: Any, print: Any) -> None:
@@ -2462,7 +2450,7 @@ def test_a_gh_failure_exits_1_as_before(tmp_path: Path, directed: Path) -> None:
     env = {**os.environ, "PATH": os.pathsep.join([str(fakes), "/usr/bin", "/bin"])}
     execute = in_process({}, tmp_path / "gh-calls", env, directed, answer)
     failed = gate_in_process(["9", "--checkout", str(directed)], execute, env, directed)
-    assert failed.returncode == 1
+    assert failed.returncode == 2
     assert failed.stderr == "pr_gate: gh failed for #9: no such PR\n"
 
 
@@ -2789,24 +2777,6 @@ def test_2712_a_workflow_called_only_by_others_is_no_pr_ci(tmp_path: Path) -> No
     assert (proc.returncode, proc.stdout.splitlines()[1:]) == (gate.PENDING, [NO_CHECKS, NO_CI_PARKED])
 
 
-@pytest.mark.parametrize(
-    "text",
-    [
-        "on: pull_request\n",
-        "on: [push, pull_request]\n",
-        "on: [ 'push', \"merge_group\" ]  # both\n",
-        '"on":\n  - push\n  - pull_request_target\n',
-        "on:\n- push\n- pull_request\njobs:\n  a: {}\n",
-        "on:\n  push:\n    branches: [main]\n  pull_request:\n  workflow_dispatch:\n",
-        "on:\n  # nothing yet\n  workflow_call:\n    inputs:\n      ref: {type: string}\n",
-        "name: x\njobs: {}\n",
-        "on:\n",
-    ],
-)
-def test_2712_the_scripts_trigger_reading_is_doctors(text: str) -> None:
-    assert gate.workflow_events(text) == events(text)
-
-
 def test_s030_12_an_ask_zone_needs_a_decision_until_the_maintainer_accepts(tmp_path: Path, agents: Path) -> None:
     classify_as(tmp_path, {7: [PROTECTED_ZONE]})
     proc = run_gate(tmp_path, agents, {7: pr(files=("src/land.py",))}, "--bot-login", BOT)
@@ -2919,10 +2889,10 @@ def test_s030_11_without_uvx_the_gate_stops_naming_the_fix(tmp_path: Path, agent
 
 
 def test_s030_11_a_zone_the_gate_doesnt_know_stops_it() -> None:
-    with pytest.raises(gate.GateError, match="zone 'nope' at 'never'"):
-        gate.parse_zones(json.dumps({"zones": [{"zone": "nope", "level": "never", "reason": "x"}]}), 7)
-    with pytest.raises(gate.GateError, match="no zones list"):
-        gate.parse_zones("{}", 7)
+    with pytest.raises(GateError, match="zone 'nope' at 'never'"):
+        parse_zones(json.dumps({"zones": [{"zone": "nope", "level": "never", "reason": "x"}]}), 7)
+    with pytest.raises(GateError, match="no zones list"):
+        parse_zones("{}", 7)
 
 
 def part_zones(config: str, *paths: str) -> list[dict[str, Any]]:
@@ -3406,7 +3376,6 @@ def test_s055_5_the_newest_trusted_answer_is_read(
 
 def test_s055_5_the_gate_reads_the_newest_answer_and_the_retro_the_first() -> None:
     """retro.py's answer_at keeps the first answer for the count (S-030-18); newest_answer_at is the gate's"""
-    rt = gate.retro()
     bots = frozenset({BOT})
     later = [
         relayed(option=1, refused="format"),
@@ -3415,14 +3384,14 @@ def test_s055_5_the_gate_reads_the_newest_answer_and_the_retro_the_first() -> No
         comment("2\n\n<!-- shipmill:agent -->", at(12, 30)),
     ]
     node = typed_read(thread(*later, asked(at(13)), comment("2", at(13, 10))), BOT)
-    read = rt.readings_of(node["comments"]["nodes"], bots)
+    read = thread_answers.readings_of(node["comments"]["nodes"], bots)
     later = node["comments"]["nodes"][1:5]  # less the readings comment
     # a relay its marker refuses takes nothing
     assert thread_answers.answer_at(later, bots, {"romamo"}, read=read) == (0, "")
-    assert rt.newest_answer_at(later, bots, {"romamo"}, read=read) == (2, "1")
+    assert thread_answers.newest_answer_at(later, bots, {"romamo"}, read=read) == (2, "1")
     every = node["comments"]["nodes"][1:]
-    assert rt.newest_answer_at(every, bots, {"romamo"}, read=read) == (2, "1")
-    assert rt.newest_answer_at(later[1:2], bots, {"romamo"}, read=read) is None
+    assert thread_answers.newest_answer_at(every, bots, {"romamo"}, read=read) == (2, "1")
+    assert thread_answers.newest_answer_at(later[1:2], bots, {"romamo"}, read=read) is None
 
 
 def test_s055_8_an_answer_before_a_newer_question_still_answers_nothing(tmp_path: Path, directed: Path) -> None:
@@ -3463,8 +3432,7 @@ def test_s160_21_a_persons_answer_is_read_by_its_reading(keys: dict[str, Any] | 
         asked_of = {} if "veto" in keys else {"question": CommentRef(1)}
         reply = {**reply, thread_texts.READ: {**asked_of, **keys}}
     node = thread_texts.with_readings(thread(reply), BOT, repo="demo/app")
-    rt = gate.retro()
-    read = rt.readings_of(node["comments"]["nodes"], frozenset({BOT}))
+    read = thread_answers.readings_of(node["comments"]["nodes"], frozenset({BOT}))
     assert thread_texts.answer_to(node["comments"]["nodes"][-1], frozenset({BOT}), set(), read=read) == said
 
 
@@ -4101,11 +4069,11 @@ def test_s055_13_only_a_pr_that_would_read_ready_reads_its_records(tmp_path: Pat
 
 
 def test_s055_13_unreviewed_ranks_between_pending_and_blocked_and_stops_the_wait() -> None:
-    assert gate.RANK.index(gate.PENDING) < gate.RANK.index(gate.UNREVIEWED) < gate.RANK.index(gate.BLOCKED)
+    assert RANK.index(gate.PENDING) < RANK.index(gate.UNREVIEWED) < RANK.index(gate.BLOCKED)
     held = judged(PASSED, unreviewed="no review")
     assert held.verdict == gate.UNREVIEWED
-    assert not gate.polls([held])
-    assert not gate.polls([held, judged(RUNNING)])  # the worst verdict is UNREVIEWED: --wait doesn't poll on it
+    assert not polls([held])
+    assert not polls([held, judged(RUNNING)])  # the worst verdict is UNREVIEWED: --wait doesn't poll on it
     assert judged(RUNNING, unreviewed="no review").verdict == gate.PENDING  # it only stands in for READY
 
 
@@ -4391,13 +4359,12 @@ def test_s118_15_commits_once_reads_a_head_once() -> None:
 
     def read() -> tuple[Any, ...]:
         reads.append(1)
-        return (gate.PullCommit("a" * 40, frozenset({AUTHOR}), 1),)
+        return (PullCommit("a" * 40, frozenset({AUTHOR}), 1),)
 
     pushed: dict[tuple[int, str], tuple[Any, ...]] = {}
-    first = gate.commits_once(pushed, (7, HEAD_SHA), read)
-    assert first() == first() == gate.commits_once(pushed, (7, HEAD_SHA), read)()
+    assert once(pushed, (7, HEAD_SHA), read) == once(pushed, (7, HEAD_SHA), read)
     assert len(reads) == 1
-    gate.commits_once(pushed, (7, OTHER_SHA), read)()  # a new head is read again
+    once(pushed, (7, OTHER_SHA), read)  # a new head is read again
     assert len(reads) == 2
 
 
@@ -4793,12 +4760,13 @@ def test_s056_5_a_held_pr_reads_ready_once_the_spacing_passed(tmp_path: Path, wi
 
 def test_s056_5_the_spacing_is_read_against_the_given_now() -> None:
     shown = {"configured": True, "timezone": "Asia/Nicosia", "labels": ["h"], "bypass_labels": []}
-    window = gate.parse_window(json.dumps({**shown, **OPEN, "next_merge": "2026-11-16T11:30:00+02:00"}), "origin/main")
+    window = parse_window(json.dumps({**shown, **OPEN, "next_merge": "2026-11-16T11:30:00+02:00"}), "origin/main")
     assert window is not None
-    before = gate.datetime(2026, 11, 16, 9, 29, tzinfo=gate.timezone.utc)
-    assert window.queued(("h",), before) == ("spacing: the next held merge after 11:30 Asia/Nicosia",)
-    assert window.queued(("h",), before.replace(minute=30)) == ()  # next_merge is now: no longer later
-    assert window.queued(("other",), before) == ()
+    before = dt.datetime(2026, 11, 16, 9, 29, tzinfo=dt.UTC)
+    line = QueuedLine(Hold.SPACING, "spacing: the next held merge after 11:30 Asia/Nicosia")
+    assert queued(window.now, window.held(("h",)), before) == (line,)
+    assert queued(window.now, window.held(("h",)), before.replace(minute=30)) == ()  # no longer later
+    assert queued(window.now, window.held(("other",)), before) == ()
 
 
 @pytest.mark.parametrize("labels", [(), ("docs",), ("rollout:high", "revert")])
@@ -4871,8 +4839,8 @@ def test_s056_6_queued_ranks_between_pending_and_blocked(tmp_path: Path, windowe
 def test_s056_6_wait_doesnt_poll_on_queued() -> None:
     queued = judged(PASSED, queued=("held by the land window (rollout:high); opens 2026-11-16 10:00 Asia/Nicosia",))
     assert queued.verdict == gate.QUEUED
-    assert not gate.polls([queued])
-    assert not gate.polls([queued, judged(RUNNING)])  # the worst verdict decides, as for any other
+    assert not polls([queued])
+    assert not polls([queued, judged(RUNNING)])  # the worst verdict decides, as for any other
 
 
 @pytest.mark.parametrize("data", [held(), red(), held(labels=())])
@@ -4899,12 +4867,12 @@ GIVEN = {"configured": True, "timezone": "UTC", "bypass_labels": []}
     ],
 )
 def test_s056_7_a_window_the_gate_cant_read_stops_it(text: str, error: str) -> None:
-    with pytest.raises(gate.GateError, match=re.escape(error)):
-        gate.parse_window(text, "origin/main")
+    with pytest.raises(GateError, match=re.escape(error)):
+        parse_window(text, "origin/main")
 
 
 def test_s056_7_configured_false_holds_nothing() -> None:
-    assert gate.parse_window('{"configured": false}', "origin/main") is None
+    assert parse_window('{"configured": false}', "origin/main") is None
 
 
 def test_s055_13_s056_6_an_unreviewed_held_pr_reads_unreviewed_not_queued(tmp_path: Path, windowed: Path) -> None:
@@ -4918,13 +4886,13 @@ def test_s055_13_s056_6_an_unreviewed_held_pr_reads_unreviewed_not_queued(tmp_pa
     reviewed = run_gate(tmp_path, windowed, {7: data}, "--bot-login", BOT, reviews={7: [recorded("merge")]})
     assert reviewed.returncode == 10, reviewed.stdout + reviewed.stderr
     assert "  queued: held by the land window (rollout:high)" in reviewed.stdout
-    assert gate.RANK.index(gate.QUEUED) < gate.RANK.index(gate.UNREVIEWED)
+    assert RANK.index(gate.QUEUED) < RANK.index(gate.UNREVIEWED)
 
 
 def test_s055_13_s056_6_unreviewed_outranks_queued_and_stops_the_wait() -> None:
     held_back = judged(PASSED, unreviewed="no review", queued=("spacing",))
     assert held_back.verdict == gate.UNREVIEWED
-    assert not gate.polls([held_back, judged(PASSED, queued=("spacing",))])
+    assert not polls([held_back, judged(PASSED, queued=("spacing",))])
 
 
 # S-067-7, S-067-8: the spec of accepted work lands at notify on the App's decided comment
@@ -5858,13 +5826,12 @@ def test_3166_a_ready_verdict_beside_an_open_forks_pr_is_not_kept(
 ) -> None:
     """S-159-3, D-218: with a fork's PR open into the base, the open PRs are an input no key names;
     with none (a draft fork is never read), #7's READY is kept as before"""
-    from shipmill import item_cache
 
     from . import test_s159_verdict_store as s159  # here, not at the top: it imports this module
     from .test_s158_item_cache import LOCAL, Clock
     from .test_s158_items_show import NOW
 
-    store = item_cache.Cache(tmp_path / "shipmill", item_cache.NoReads(), Clock(NOW), listed_mounts=LOCAL)
+    store = Cache(tmp_path / "shipmill", NoReads(), Clock(NOW), listed_mounts=LOCAL)
     fake: dict[str, Any] = {
         "7": s159.person(),
         "5": fork_pr(statusCheckRollup=[]),  # #5 holds nothing: no checks
@@ -5886,7 +5853,7 @@ def test_3166_a_ready_verdict_beside_an_open_forks_pr_is_not_kept(
             code = gate.main(
                 ["7"], execute=in_process(fake, run / "gh-calls", env, run), cwd=str(run), out=out, err=err, store=store
             )
-        db = sqlite3.connect(tmp_path / "shipmill" / item_cache.NAME)
+        db = sqlite3.connect(tmp_path / "shipmill" / NAME)
         rows = db.execute("SELECT pull, word FROM verdicts ORDER BY pull").fetchall()
         db.close()
     finally:

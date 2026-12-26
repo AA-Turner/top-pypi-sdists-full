@@ -4,7 +4,7 @@ requires = ["setuptools>=82.0.1"]
 
 [project]
 name = "types-tinycss2"
-version = "1.5.1.20261220"
+version = "1.5.1.20261226"
 license = "Apache-2.0"
 license-files = ["LICENSE"]
 description = "Typing stubs for tinycss2"
@@ -25,13 +25,13 @@ for more details. The source for this package can be found in the
 directory.
 
 This package was tested with the following type checkers:
-* [mypy](https://www.mypy-lang.org/) 2.4.1
+* [mypy](https://www.mypy-lang.org/) 2.5.0
 * [pyrefly](https://pyrefly.org/) 1.5.3
 * [pyright](https://microsoft.github.io/pyright/) 1.1.414
-* [ty](https://docs.astral.sh/ty/) 1.4.0
+* [ty](https://docs.astral.sh/ty/) 1.5.0
 
 It was generated from typeshed commit
-[`d121a9d399c51811ddff03efb3bdeba119191ad6`](https://github.com/python/typeshed/commit/d121a9d399c51811ddff03efb3bdeba119191ad6).
+[`410ff36bcfb977d6ed4c40e67727a8271977acf8`](https://github.com/python/typeshed/commit/410ff36bcfb977d6ed4c40e67727a8271977acf8).
 """, content-type = "text/markdown" }
 classifiers = [
   "Programming Language :: Python :: 3",

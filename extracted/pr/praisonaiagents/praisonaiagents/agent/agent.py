@@ -64,9 +64,34 @@ _stream_emitter_class = None
 _DEFAULT_USER_ID = "praison"
 
 
-def _knowledge_scope(agent) -> Dict[str, Any]:
-    """Ids that every knowledge read and write of ``agent`` is scoped to."""
-    return {"user_id": agent.user_id, "agent_id": agent.agent_id}
+def _knowledge_scope(agent: "Agent") -> Dict[str, Any]:
+    """Ids that this agent's knowledge reads are scoped to.
+
+    - ``knowledge=[...]`` sources belong to the agent, under a key that is stable
+      across restarts (``agent.agent_id`` is new for every ``Agent``), or to the
+      partition named by ``KnowledgeConfig(agent_id=...)``.
+    - A ``Knowledge`` instance passed in is shared by all agents of a user, except
+      for entries stored under an ``agent_id``: only that agent reads those.
+    - Any other object given as ``knowledge=`` receives both ids and applies them itself.
+    """
+    if getattr(agent, "_knowledge_partition", None):
+        return dict(agent._knowledge_partition)
+    from praisonaiagents.knowledge import Knowledge
+    named = getattr(agent, "_knowledge_agent_id", None)
+    if not isinstance(getattr(agent, "knowledge", None), Knowledge):
+        return {"user_id": agent.user_id, "agent_id": named or agent.agent_id}
+    scope: Dict[str, Any] = {"user_id": agent.user_id or _DEFAULT_USER_ID}
+    if named:
+        return {**scope, "agent_id": named}
+    return {**scope, "visible_to": getattr(agent, "_agent_id", None) or ""}
+
+
+def _knowledge_call(agent: "Agent", kwargs: Dict[str, Any]) -> Dict[str, Any]:
+    """``kwargs`` of a retrieval call, on top of the agent's own scope."""
+    scope = _knowledge_scope(agent)
+    if "agent_id" in kwargs:  # The caller chose, also with None: every entry of the user
+        scope.pop("visible_to", None)
+    return {**scope, **kwargs}
 
 
 _SCOPED_CHAT_HISTORY = ContextVar("praisonai_scoped_chat_history", default=None)
@@ -78,9 +103,20 @@ def _isolate_agent_histories(agents, branch_agents):
     scope = ({id(agent) for agent in agents}, branch_agents or {}, {}, _SCOPED_CHAT_HISTORY.get())
     token = _SCOPED_CHAT_HISTORY.set(scope)
     try:
-        yield
+        yield scope[0]  # an agent created in this scope joins it by its id
     finally:
         _SCOPED_CHAT_HISTORY.reset(token)
+
+
+def _agents_with_private_history(agents):
+    """The agents whose transcript is only in memory; a session or database history is shared on purpose."""
+    return [
+        agent for agent in agents
+        if isinstance(agent, Agent)
+        and getattr(agent, "_session_id", None) is None
+        and getattr(agent, "_db", None) is None
+        and not getattr(agent, "auto_save", False)
+    ]
 
 
 def _get_llm_functions():
@@ -169,7 +205,7 @@ from ..config.agent_init import (
 #   provider registry validated loudly at use time).
 def _approval_preset_names():
     """Accepted approval= strings: deny-set presets + PermissionMode aliases."""
-    from ..approval.registry import PERMISSION_PRESETS
+    from ..approval import PERMISSION_PRESETS  # the package first: see resolve_agent_approval
     from ..permissions.rules import _MODE_ALIASES
     # "true"/"false" are legacy stringified bools accepted by the branch below.
     return set(PERMISSION_PRESETS) | set(_MODE_ALIASES) | {"true", "false"}
@@ -266,6 +302,10 @@ class Agent(GoalLoopMixin, SteeringMixin, SandboxMixin, SkillReviewMixin, Unifie
     _agent_counter = 0
     # Partial result of the last cancelled run_autonomous_async(); None otherwise.
     _last_autonomy_result = None
+    # After a failed listing of the knowledge store: when to try again (monotonic).
+    # One turn asks up to three times, and concurrent turns wait for each other.
+    _knowledge_retry_at = 0.0
+    _KNOWLEDGE_RETRY_SECONDS = 5.0
     _agent_counter_lock = threading.Lock()
     # Class-level cache for environment variables (avoid repeated os.environ.get)
     # Protected by _env_cache_lock for thread safety
@@ -596,14 +636,7 @@ class Agent(GoalLoopMixin, SteeringMixin, SandboxMixin, SkillReviewMixin, Unifie
         """
         logger.debug(f"Attempting to generate tool definition for: {function_name}")
 
-        # Only declared tools: never globals() or __main__, which execution
-        # refuses too (see ToolExecutionMixin._execute_tool_impl).
-        func = None
-        for tool in self.tools:
-            if callable(tool) and getattr(tool, '__name__', '') == function_name:
-                func = tool
-                break
-
+        func = self._declared_tool(function_name)
         logger.debug(f"Looking for {function_name} in agent tools: {func is not None}")
 
         if not func or not callable(func):
@@ -1072,7 +1105,7 @@ class Agent(GoalLoopMixin, SteeringMixin, SandboxMixin, SkillReviewMixin, Unifie
         # DEPRECATION WARNINGS for params consolidated into configs
         # Old params still work but emit warnings pointing to new API
         # ============================================================
-        from ..utils.deprecation import warn_deprecated_param
+        from ..utils import warn_deprecated_param
         
         if allow_delegation:
             warn_deprecated_param(
@@ -1896,6 +1929,13 @@ class Agent(GoalLoopMixin, SteeringMixin, SandboxMixin, SkillReviewMixin, Unifie
         self._hooks_config = _hooks_config
         self._skills_config = _skills_config
         self._knowledge_config = _knowledge_config
+        # The merged settings include KnowledgeConfig.agent_id.
+        self._knowledge_agent_id = (
+            retrieval_config.get("agent_id") if isinstance(retrieval_config, dict)
+            else _knowledge_config.agent_id if isinstance(_knowledge_config, KnowledgeConfig)
+            else None  # A store passed as knowledge= may have an unrelated agent_id
+        )
+        self._knowledge_partition = None  # Fixed when the sources are indexed
         self._planning_config = _planning_config
         self._reflection_config = _reflection_config
         self._web_config = _web_config
@@ -2063,21 +2103,6 @@ Your Role: {self.role}
          self._permission_mode) = resolve_agent_approval(
             approval, self._is_interactive_session, self._resolve_default_deny_set)
         
-        # X-13: the caller turned code execution on, but the active tool-safety
-        # policy keeps execute_code from the model. The policy stays; say so once.
-        if allow_code_execution and "execute_code" in self._perm_deny:
-            import warnings
-            _policy = (f"approval={approval!r}" if isinstance(approval, str)
-                       else f"the {os.environ.get('PRAISONAI_TOOL_SAFETY') or 'default'!r} tool-safety preset")
-            warnings.warn(
-                f"Agent {self.name!r}: code execution is on, but {_policy} blocks "
-                "'execute_code', so the model is not offered it. To allow it pass "
-                "approval=True (auto-approve) or approval=\"full\", set "
-                "PRAISONAI_TOOL_SAFETY=off, or run in a terminal to be asked each time.",
-                UserWarning,
-                stacklevel=2,
-            )
-
         # Per-agent autonomy→approval bridge (G-BRIDGE-1 fix)
         # If autonomy level is full_auto and no explicit approval was set,
         # auto-approve all tools for this agent (no global env var).
@@ -2090,33 +2115,56 @@ Your Role: {self.role}
         # ``permissions:`` block was supplied (ApprovalConfig/dict). Its
         # ``deny`` rules then both hide tools from the advertised schema and
         # block them at call time (native + MCP, uniformly). Failures here are
-        # non-fatal — the frozenset tier and call-time gate remain in effect.
-        if self._approval_permissions:
+        # non-fatal — the frozenset tier and call-time gate remain in effect —
+        # except with rules of the user: no agent is built without those.
+        # Rules the user gave the whole process (``set_user_permissions``) apply
+        # to every agent, so they attach a manager even without a block.
+        from ..permissions.user_rules import get_user_permissions
+        if self._approval_permissions or get_user_permissions():
             try:
-                from ..permissions import PermissionManager, PermissionRule
+                from ..permissions.manager import PermissionManager, PermissionRule, working_folder
                 if isinstance(self._approval_permissions, PermissionManager):
                     # Reuse the caller's manager as-is (no disk I/O side-effect).
                     _mgr = self._approval_permissions
                 else:
                     _mgr = PermissionManager(
                         agent_name=self.name,
-                        workspace_root=os.getcwd(),
+                        workspace_root=working_folder(),
                     )
                     if isinstance(self._approval_permissions, dict):
                         _mgr.load_rules_from_config(self._approval_permissions)
                     elif isinstance(self._approval_permissions, (list, tuple)):
                         for _rule in self._approval_permissions:
                             if isinstance(_rule, PermissionRule):
-                                _mgr.add_rule(_rule)
+                                _mgr.add_rule(_rule, persist=False)  # for this agent only
                 self._permission_manager = _mgr
             except Exception as _e:
-                logging.getLogger(__name__).debug(
+                if get_user_permissions():
+                    raise ValueError(
+                        f"The permission rules of the user could not be applied to agent {self.name!r}: {_e}"
+                    ) from _e
+                logging.getLogger(__name__).warning(
                     "Could not initialize PermissionManager from permissions config: %s", _e
                 )
 
         # Pending approvals for async (non-blocking) mode
         self._pending_approvals = {}
         self._approvals_lock = asyncio.Lock()
+
+        # X-13: the caller turned code execution on, but the active tool-safety
+        # policy keeps execute_code from the model. The policy stays; say so once.
+        if allow_code_execution and self._denied_by_tier("execute_code", None, every_call=True):
+            import warnings
+            _policy = (f"approval={approval!r}" if isinstance(approval, str)
+                       else f"the {os.environ.get('PRAISONAI_TOOL_SAFETY') or 'default'!r} tool-safety preset")
+            warnings.warn(
+                f"Agent {self.name!r}: code execution is on, but {_policy} blocks "
+                "'execute_code', so the model is not offered it. To allow it pass "
+                "approval=True (auto-approve) or approval=\"full\", set "
+                "PRAISONAI_TOOL_SAFETY=off, or run in a terminal to be asked each time.",
+                UserWarning,
+                stacklevel=2,
+            )
         
         # Store the resolved tool_config for cloning (resolved earlier in __init__)
         self._tool_config = _tool_config
@@ -2327,7 +2375,7 @@ Your Role: {self.role}
         # CLI Backend - external CLI backend for delegating full turns (DEPRECATED)
         self._cli_backend = None
         if cli_backend is not None:
-            from ..utils.deprecation import warn_deprecated_param
+            from ..utils import warn_deprecated_param
             warn_deprecated_param(
                 "cli_backend",
                 since="1.0.0",
@@ -2553,8 +2601,27 @@ Your Role: {self.role}
         """
         import copy
         fork = copy.copy(self)
+        # Its own turn locks too: with the source's, the branches would run one by one.
+        for lock in ("_turn_lock", "_turn_loop_locks"):
+            fork.__dict__.pop(lock, None)
+        fork.__dict__.setdefault("_fork_of", self)  # a handoff tool is bound to the source
+        # Memory connections and approvals stay the source's: a collected fork must not release them.
+        fork._closed = True
         fork.__chat_history_state = AsyncSafeState(list(self.chat_history))
         return fork
+
+    def _adopt_fork(self, fork: "Agent", known) -> None:
+        """Take over the turns of an idle ``fork``. ``known`` holds the ids of the messages it began with.
+
+        A result that a background job of the fork adds later comes here too.
+        """
+        with fork.__chat_history_state.lock() as history:
+            turns = [m for m in history if id(m) not in known]
+            fork.__chat_history_state = self.__chat_history_state
+        self._append_to_chat_history(*turns)
+        for name in ("_last_stop_reason", "_last_error"):
+            if name in fork.__dict__:
+                setattr(self, name, fork.__dict__[name])
 
     def clone_for_channel(self) -> "Agent":
         """Return a fully independent copy of this agent for a gateway channel.
@@ -2712,11 +2779,33 @@ Your Role: {self.role}
         # plugin tool as a caller-declared tool and disabling the plugin could
         # leave the clone with an executable stale capability.
         clone = self.__class__(**{k: v for k, v in clone_kwargs.items() if v is not None})
+        from ..permissions.manager import attach_file_permissions
+        if getattr(self, "_file_permissions", None):
+            attach_file_permissions(clone, {}, {"permissions": self._file_permissions})
+            # The host sets the backend that the file names after construction.
+            clone._approval_backend = self._approval_backend
+            clone._approve_all_tools = self._approve_all_tools
+            clone._approval_timeout = self._approval_timeout
         # The clone receives the resolved model even when it was an SDK default.
         clone._llm_explicit = self._llm_explicit
+        # retrieval_config= is not a clone argument. Without it the clone would use
+        # another store, or rebuild the sources it shares with this agent.
+        clone._retrieval_config = copy.copy(self._retrieval_config)
+        clone._knowledge_agent_id = self._knowledge_agent_id
         # Memory and knowledge are scoped to the user.
         clone.user_id, clone._user_named = self.user_id, self._user_named
         clone._team_named_user = self._team_named_user
+        # Settings made on the agent after it was built are not in its configuration.
+        if self._policy is not None:
+            clone._policy = self._policy  # one engine for all channels; else plugin policies stay
+        if self._permission_mode is not None:
+            clone._permission_mode = self._permission_mode
+        clone._auto_memory, clone._output_style = self._auto_memory, self._output_style
+        if self._reasoning_effort is not None:
+            clone.reasoning_effort = self._reasoning_effort
+        clone._thinking_budget = self._thinking_budget
+        clone._rules_enabled = self._rules_enabled
+        clone._rules_config = copy.deepcopy(self._rules_config)
         # Team autonomy and runtime registration can change the live hook list.
         clone._verification_hooks = list(self._verification_hooks or [])
         plugin_owners = getattr(self, "_plugin_tool_owners", None)
@@ -2745,17 +2834,12 @@ Your Role: {self.role}
         if memory is not None and self._memory_config is None:
             raise ValueError("Live agent memory does not support a bound channel session")
 
-        from copy import deepcopy
-
         clone = self.clone_for_channel()
         if clone is self or clone._rules_manager_initialized or clone.__hook_runner is not None:
             raise ValueError("Agent did not create a fresh channel clone")
         if clone._db is not self._db or (memory is not None and clone._memory_instance is memory):
             raise ValueError("Agent clone did not preserve configured memory isolation")
         clone._hooks_registry_param = self._hooks_registry_param
-        clone._rules_enabled = self._rules_enabled
-        clone._rules_config = deepcopy(self._rules_config)
-        clone._reasoning_effort = self._reasoning_effort
         clone._bind_channel_session(session_id)
         if session_store_factory is not None and clone._db is None:
             clone._session_store = session_store_factory()
@@ -2804,8 +2888,8 @@ Your Role: {self.role}
         if (key in agent_ids and key not in branch_agents) or any(
             branch_agents.get(original_id) is self for original_id in agent_ids
         ):
-            states[key] = AsyncSafeState(list(baseline.get()))
-            return states[key]
+            # Two tasks of one agent may get here at once: both must use one state.
+            return states.setdefault(key, AsyncSafeState(list(baseline.get())))
         return baseline
     
     def _append_to_chat_history(self, *messages: dict):
@@ -2877,11 +2961,19 @@ Your Role: {self.role}
 
     @property
     def policy(self) -> Optional[Any]:
-        """PolicyEngine instance for execution control."""
+        """PolicyEngine instance for execution control. A ``PolicyConfig`` set here becomes one."""
         return self._policy
     
     @policy.setter
     def policy(self, value: Optional[Any]) -> None:
+        if value is not None and not (hasattr(value, "check_tool") or hasattr(value, "check_network")):
+            from ..policy import PolicyConfig, PolicyEngine
+            if not isinstance(value, PolicyConfig):
+                raise TypeError(
+                    f"agent.policy takes a PolicyEngine or a PolicyConfig, not {type(value).__name__}. "
+                    "Add a single Policy with engine.add_policy(policy)."
+                )
+            value = PolicyEngine(value)
         self._policy = value
 
     @property
@@ -3538,33 +3630,38 @@ Summary:"""
         #   string to block or ``None`` to allow, and ``arguments`` is the
         #   possibly-guardrail-rewritten kwargs dict the tool must run with. The
         #   proxy uses the returned args so a sanitising guardrail's rewrite is
-        #   honoured (not discarded) exactly as on the direct path. BYPASS mode
-        #   skips the permission-deny gate, matching the direct contract, so a
-        #   call permitted directly is not rejected only in code mode. Only runs
+        #   honoured (not discarded) exactly as on the direct path. In BYPASS mode
+        #   only the user's own deny rules count, matching the direct contract, so
+        #   a call permitted directly is not rejected only in code mode. Only runs
         #   in the tool-capable modes.
         policy_hook = None
         if code_tools and code_execution_mode in _tool_capable:
+            from ..approval import is_approval_required
+            from ..approval.utils import read_tool_paths
             from ..permissions import PermissionAction
             from ..tools.path_safety import read_filter
 
             def policy_hook(name, arguments):
                 if self._turn_is_over():  # code left behind by a cut turn may still be running
                     return self._tool_not_started(name)["error"], arguments
-                if not self._is_bypass_mode():
-                    deny = self._check_permission_manager_deny(name, arguments)
-                    if isinstance(deny, dict):
-                        return deny.get("error", "denied by permission policy"), arguments
-                    # A read that needs approval asks here too, as on the direct path.
-                    if self._permission_manager_read_action(name, arguments) == PermissionAction.ASK:
-                        decision = self._resolve_approval_decision(name, arguments, sticky=False)
-                        if decision.approved is not True:
-                            return (decision.reason or "approval denied") \
-                                + self._read_refusal_hint(name, arguments), arguments
-                        if decision.modified_args:
-                            arguments = decision.modified_args
-                            deny = self._check_permission_manager_deny(name, arguments)
-                            if isinstance(deny, dict):
-                                return deny.get("error"), arguments
+                deny = self._check_permission_manager_deny(name, arguments)
+                if isinstance(deny, dict):
+                    return deny.get("error", "denied by permission policy"), arguments
+                # A call that a rule asks about asks here too, as on the direct path.
+                # The proxy itself asks for a tool that always needs approval.
+                action = self._permission_manager_restriction(name, arguments)
+                if action == PermissionAction.DENY or action == PermissionAction.ASK and (
+                        read_tool_paths(name) is not None or not is_approval_required(name)) or (
+                        not is_approval_required(name) and self._action_approval_risk(name, arguments)):
+                    decision = self._resolve_approval_decision(name, arguments, sticky=False)
+                    if decision.approved is not True:
+                        return (decision.reason or "approval denied") \
+                            + self._read_refusal_hint(name, arguments), arguments
+                    if decision.modified_args:
+                        arguments = self._clean_tool_arguments(name, decision.modified_args)
+                        deny = self._check_permission_manager_deny(name, arguments)
+                        if isinstance(deny, dict):
+                            return deny.get("error"), arguments
                 verdict = self._check_tool_policy_and_guardrails(name, arguments)
                 if isinstance(verdict, dict):
                     return verdict.get("error", "denied by policy"), arguments
@@ -5336,15 +5433,15 @@ Summary:"""
         # default. Pass user_id=... explicitly to persist/share memory across runs.
         mem_user_id = user_id
         if not mem_user_id:
-            import uuid
-            mem_user_id = f"agent-{uuid.uuid4().hex[:12]}"
+            from ..memory.scope import new_agent_user_id
+            mem_user_id = new_agent_user_id()
             logger.warning(
                 "Agent memory enabled without an explicit user_id; using an "
                 "auto-generated, non-shared id (%s). Pass user_id=... explicitly "
                 "to persist/share memory across runs.", mem_user_id,
             )
         
-        from ..memory.adapters.registry import resolve_memory_adapter_name as _resolve_memory_adapter_name
+        from ..memory.adapters import resolve_memory_adapter_name as _resolve_memory_adapter_name
 
         if memory is True or memory == "file":
             # Use FileMemory (zero dependencies)
@@ -5622,20 +5719,37 @@ Summary:"""
         if self._knowledge_processed or not self._knowledge_sources:
             return
         with self._knowledge_lock:
-            if self._knowledge_processed:
-                return  # A concurrent caller ingested them while we waited
+            if self._knowledge_processed or time.monotonic() < self._knowledge_retry_at:
+                return  # A concurrent caller ingested them while we waited, or has just failed to
             # Initialize Knowledge with config from retrieval_config
             from praisonaiagents.knowledge import Knowledge
+            from praisonaiagents.knowledge.indexing import partition_entries, partition_key
             
             knowledge_config = None
             if self._retrieval_config is not None:
                 knowledge_config = self._retrieval_config.to_knowledge_config()
             
             self.knowledge = Knowledge(knowledge_config)
+            self._rag_instance = None  # An earlier attempt's RAG reads the store of that attempt
             
+            # Reads keep using the scope the sources were stored under, even if
+            # user_id is assigned later (AgentTeam and the gateway do that).
+            self._knowledge_partition = {
+                "user_id": self.user_id or _DEFAULT_USER_ID,
+                "agent_id": self._knowledge_agent_id or partition_key(self.name, self._knowledge_sources),
+            }
+            # This agent's per-instance id keeps working as a filter on its store.
+            self.knowledge._agent_partitions = {self.agent_id: self._knowledge_partition}
+
             # Process all knowledge sources
+            stored = partition_entries(
+                self.knowledge, self._knowledge_partition, self._knowledge_agent_id or self.agent_id)
+            if stored is None:
+                # Storing now could duplicate every source; a later use tries again
+                self._knowledge_retry_at = time.monotonic() + self._KNOWLEDGE_RETRY_SECONDS
+                return
             for source in self._knowledge_sources:
-                self._process_knowledge(source)
+                self._process_knowledge(source, stored)
             
             self._knowledge_processed = True
     
@@ -5665,8 +5779,8 @@ Summary:"""
         if not self._knowledge_sources and self.knowledge is None:
             return None
         
+        self._ensure_knowledge_processed()  # Tries again when the store could not be listed
         if self._rag_instance is None:
-            self._ensure_knowledge_processed()
             if self.knowledge:
                 try:
                     from praisonaiagents.rag import RAG, RAGConfig
@@ -5794,12 +5908,13 @@ Summary:"""
         if not self._knowledge_sources and self.knowledge is None:
             raise ValueError("No knowledge configured. Add knowledge=[] to Agent init.")
         
-        if not self.rag:
+        rag = self.rag
+        if not rag:
             raise ImportError("RAG module not available. Install with: pip install 'praisonaiagents[rag]'")
         
-        kwargs = {**_knowledge_scope(self), **kwargs}
+        kwargs = _knowledge_call(self, kwargs)
         
-        return self.rag.retrieve(query, **kwargs)
+        return rag.retrieve(query, **kwargs)
     
     def query(self, question: str, **kwargs) -> "RAGResult":
         """
@@ -5829,12 +5944,13 @@ Summary:"""
         if not self._knowledge_sources and self.knowledge is None:
             raise ValueError("No knowledge configured. Add knowledge=[] to Agent init.")
         
-        if not self.rag:
+        rag = self.rag
+        if not rag:
             raise ImportError("RAG module not available. Install with: pip install 'praisonaiagents[rag]'")
         
-        kwargs = {**_knowledge_scope(self), **kwargs}
+        kwargs = _knowledge_call(self, kwargs)
         
-        return self.rag.query(question, **kwargs)
+        return rag.query(question, **kwargs)
     
     def rag_query(self, question: str, **kwargs) -> "RAGResult":
         """
@@ -5863,13 +5979,14 @@ Summary:"""
         if not self._knowledge_sources:
             raise ValueError("No knowledge sources configured. Add knowledge=[] to Agent init.")
         
-        if not self.rag:
+        rag = self.rag
+        if not rag:
             raise ImportError("RAG module not available. Install with: pip install 'praisonaiagents[rag]'")
         
         # Pass agent context
-        kwargs = {**_knowledge_scope(self), **kwargs}
+        kwargs = _knowledge_call(self, kwargs)
         
-        return self.rag.query(question, **kwargs)
+        return rag.query(question, **kwargs)
     
     def chat_with_context(
         self,
@@ -5927,12 +6044,16 @@ Answer:"""
         
         return response
     
-    def _process_knowledge(self, knowledge_item):
-        """Process and store knowledge from a file path, URL, or string."""
+    def _process_knowledge(self, knowledge_item, stored):
+        """Process and store knowledge from a file path, URL, or string.
+
+        ``stored`` holds the partition's entries, so unchanged sources are skipped.
+        """
         try:
+            from praisonaiagents.knowledge.indexing import index_source
             if os.path.exists(knowledge_item):
                 # It's a file path
-                self.knowledge.add(knowledge_item, **_knowledge_scope(self))
+                index_source(self.knowledge, knowledge_item, self._knowledge_partition, stored)
             elif knowledge_item.startswith("http://") or knowledge_item.startswith("https://"):
                 # It's a URL. URL knowledge ingestion is not yet implemented in the
                 # core SDK, so warn instead of silently dropping the source. Log only
@@ -5949,7 +6070,7 @@ Answer:"""
                 )
             else:
                 # It's a string content
-                self.knowledge.store(knowledge_item, **_knowledge_scope(self))
+                index_source(self.knowledge, knowledge_item, self._knowledge_partition, stored)
         except Exception as e:
             logger.error(f"Error processing knowledge item: {knowledge_item}, error: {e}")
 
@@ -6018,43 +6139,19 @@ Answer:"""
                 raise ValueError("Agent guardrail function must accept exactly one parameter (TaskOutput)")
             
             # Check return annotation if present
-            from typing import get_args, get_origin
             return_annotation = sig.return_annotation
             if return_annotation != inspect.Signature.empty:
-                return_annotation_args = get_args(return_annotation)
-                if not (
-                    get_origin(return_annotation) is tuple
-                    and len(return_annotation_args) == 2
-                    and return_annotation_args[0] is bool
-                    and (
-                        return_annotation_args[1] is Any
-                        or return_annotation_args[1] is str
-                        or str(return_annotation_args[1]).endswith('TaskOutput')
-                        or str(return_annotation_args[1]).startswith('typing.Union')
-                    )
-                ):
+                from ..guardrails.guardrail_result import is_verdict_annotation
+                if not is_verdict_annotation(return_annotation):
                     raise ValueError(
-                        "If return type is annotated, it must be Tuple[bool, Any] or Tuple[bool, Union[str, TaskOutput]]"
+                        "If return type is annotated, it must be bool, GuardrailResult, GuardrailRetry or Tuple[bool, Any]"
                     )
             
             self._guardrail_fn = self.guardrail
         elif isinstance(self.guardrail, str):
             # Create LLM-based guardrail
             from ..guardrails import LLMGuardrail
-            # Prefer the configured LLM instance (with api_key/base_url/client
-            # overrides) over the bare model-name string in self.llm.
-            llm = getattr(self, 'llm_instance', None) or getattr(self, 'llm', None)
-            # Guardrail validation is an internal, non-user-facing LLM call.
-            # When it would fall back to the bare primary model-name string
-            # (no explicit LLM instance), route through the auxiliary
-            # ``small_model`` (unset -> primary model, i.e. unchanged behaviour).
-            if isinstance(llm, str):
-                try:
-                    from ..config.loader import get_small_model
-                    llm = get_small_model(primary_model=llm, fallback=llm) or llm
-                except Exception:
-                    logger.debug("Small-model lookup for the guardrail failed; using %s", llm, exc_info=True)
-            self._guardrail_fn = LLMGuardrail(description=self.guardrail, llm=llm)
+            self._guardrail_fn = LLMGuardrail(description=self.guardrail, llm=self._judge_model())
             # A string guardrail is an output-quality validator. Although the
             # resulting LLMGuardrail also exposes ``validate_input`` (via
             # GuardrailProtocol), it must NOT be invoked as an input gate here:
@@ -6271,9 +6368,21 @@ Answer:"""
 
     def _validate_with_guardrail(self, response_text):
         """Validate response with guardrail. Returns (success, result, error)."""
-        if not self._guardrail_fn:
+        from .tool_execution import _active_turn_cancel
+        turn = _active_turn_cancel.get()
+        if turn is not None and turn[0] is not self:
+            turn = None
+        outcome = turn[2] if turn and len(turn) > 2 else {}
+        notice = getattr(turn[1], "notice", None) if turn else None
+        if notice is not None and response_text == notice:
+            # The notice of a stopped turn is no answer: rewritten, it would pass for one.
+            outcome["notice"] = notice
             return True, response_text, None
-            
+
+        if not self._guardrail_fn:
+            outcome["answered"] = bool(response_text)
+            return True, response_text, None
+
         from ..main import TaskOutput
         
         task_output = TaskOutput(
@@ -6288,11 +6397,19 @@ Answer:"""
         if guardrail_result.success:
             # Return the potentially modified result
             if guardrail_result.result and hasattr(guardrail_result.result, 'raw'):
-                return True, guardrail_result.result.raw, None
-            elif guardrail_result.result:
-                return True, str(guardrail_result.result), None
+                approved = guardrail_result.result.raw
+            elif isinstance(guardrail_result.result, str):
+                approved = guardrail_result.result
+            elif guardrail_result.result is None:
+                approved = response_text
             else:
-                return True, response_text, None
+                kind = type(guardrail_result.result).__name__
+                return False, None, f"Guardrail returned {kind}, expected text or a TaskOutput"
+            outcome["answered"] = bool(response_text)
+            if approved == "" and response_text:
+                # A task tells this answer from a model that returned nothing.
+                outcome["emptied"] = True
+            return True, approved, None
         else:
             return False, None, guardrail_result.error
 
@@ -6457,7 +6574,7 @@ Answer:"""
                 # stream=False: the retry reads a complete message and nothing
                 # consumes deltas, so streaming here only costs a failed
                 # sync-adapter attempt and an ERROR log before falling back.
-                with _capture_tool_turns(enabled=tool_turns is not None) as captured:
+                with _capture_tool_turns(enabled=tool_turns is not None, replayed=tool_turns) as captured:
                     response = self._chat_completion(list(retry_messages), temperature, tools, stream=False, task_name=task_name, task_description=task_description, task_id=task_id, cancel_token=cancel_token, response_format=response_format)
                 if tool_turns is not None:
                     # Append, never replace: a retry that makes no tool call must
@@ -6466,6 +6583,7 @@ Answer:"""
                 current_response = self._completion_text(response).strip()
             except Exception as e:
                 logger.error(f"Agent {self.name}: Error during guardrail retry: {e}")
+                self._call_on_error(e)  # the turn ends with a "blocked" reply, not as a failed one
                 raise Exception(f"Agent {self.name} guardrail retry failed: {e}")
 
         return current_response
@@ -6487,6 +6605,10 @@ Answer:"""
         See ``_apply_guardrail_with_retry`` for the ``messages`` contract.
         """
         from ..llm._helpers import _capture_tool_turns, _tool_turns_for_response
+        from .tool_execution import _active_turn_cancel
+
+        turn = _active_turn_cancel.get()
+        cancel_token = turn[1] if turn and turn[0] is self else None
 
         retry_count = 0
         current_response = response_text
@@ -6550,8 +6672,8 @@ Answer:"""
                 # helper's own default is stream=True regardless of the agent's
                 # setting, which would make the retry stream when nothing reads
                 # the deltas.
-                with _capture_tool_turns(enabled=tool_turns is not None) as captured:
-                    response = await self._execute_unified_achat_completion(list(retry_messages), temperature, tools, stream=False, task_name=task_name, task_description=task_description, task_id=task_id, response_format=response_format)
+                with _capture_tool_turns(enabled=tool_turns is not None, replayed=tool_turns) as captured:
+                    response = await self._execute_unified_achat_completion(list(retry_messages), temperature, tools, stream=False, task_name=task_name, task_description=task_description, task_id=task_id, cancel_token=cancel_token, response_format=response_format)
                 if tool_turns is not None:
                     # Append, never replace: a retry that makes no tool call must
                     # not drop the evidence behind the answer it just corrected.
@@ -6559,6 +6681,7 @@ Answer:"""
                 current_response = self._completion_text(response).strip()
             except Exception as e:
                 logger.error(f"Agent {self.name}: Error during guardrail retry: {e}")
+                self._call_on_error(e)  # the turn ends with a "blocked" reply, not as a failed one
                 raise Exception(f"Agent {self.name} guardrail retry failed: {e}")
 
         return current_response

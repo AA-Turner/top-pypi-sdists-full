@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import warnings
 from pathlib import Path
 from typing import Callable
 
@@ -21,6 +22,13 @@ _FAVICON = _STATIC / "assets" / "branding" / "favicon.png"
 
 def create_app(*, db_url: str | None = None, search_url: str | None = None) -> FastAPI:
     settings = load_ingest_settings(db_url=db_url, search_url=search_url)
+    if settings.ingest_to_search:
+        # The per-call suppression in the search client is not thread-safe, and page
+        # requests overlap with the live poll, so silence the cluster's advisory
+        # warnings for the whole dashboard process.
+        from opensearchpy.exceptions import OpenSearchWarning
+
+        warnings.filterwarnings("ignore", category=OpenSearchWarning)
 
     def get_reader():
         reader = IngestReader(settings)
@@ -88,8 +96,9 @@ def create_app(*, db_url: str | None = None, search_url: str | None = None) -> F
         ingest: IngestReader = Depends(get_reader),
         page: int = Query(1, ge=1),
         page_size: int = Query(50, ge=1, le=200),
+        q: str | None = None,
     ):
-        return job_page(ingest.list_items, job_id, page, page_size, ingest)
+        return job_page(ingest.list_items, job_id, page, page_size, ingest, q=q)
 
     @app.get("/api/jobs/{job_id:path}/requests")
     def list_requests(
@@ -117,9 +126,20 @@ def create_app(*, db_url: str | None = None, search_url: str | None = None) -> F
         page: int = Query(1, ge=1),
         page_size: int = Query(25, ge=1, le=500),
         level: str | None = None,
+        q: str | None = None,
     ):
-        return job_page(ingest.list_logs, job_id, page, page_size, ingest, level=level)
+        return job_page(
+            ingest.list_logs, job_id, page, page_size, ingest, level=level, q=q
+        )
 
+    @app.get("/api/jobs/{job_id:path}/activity")
+    def job_activity(job_id: str, ingest: IngestReader = Depends(get_reader)):
+        payload = invoke_reader(ingest.job_activity, job_id)
+        if payload is None:
+            raise HTTPException(status_code=404, detail="job not found")
+        return payload
+
+    # Job ids contain "/", so this catch-all must stay after the routes above.
     @app.get("/api/jobs/{job_id:path}")
     def get_job(job_id: str, ingest: IngestReader = Depends(get_reader)):
         job = invoke_reader(ingest.get_job, job_id)

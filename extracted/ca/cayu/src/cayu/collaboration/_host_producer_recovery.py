@@ -5,13 +5,14 @@ native admission stage and blueprint, rather than inventing input or rerunning
 policy after the planner has already committed admission.
 """
 
+from dataclasses import replace
 from hashlib import sha256
 
 from cayu.collaboration._contracts import ExactMatch
 from cayu.collaboration._host_planning import lookup_host_plan
 from cayu.collaboration._planning_records import RequestPlanningRecord, RequestPlanningStageRecord
 from cayu.collaboration._planning_stages import read_stage
-from cayu.collaboration._planning_store import read_plan_in_transaction
+from cayu.collaboration._planning_store import names_retained_plan, read_plan_in_transaction
 from cayu.collaboration._preparation import contract_bytes, prepare_contract, require_exact_contract
 from cayu.collaboration._producer_contracts import ProducerOutputRegistration
 from cayu.collaboration._producer_readback import lookup_producer_registration
@@ -22,10 +23,19 @@ from cayu.collaboration.access import CollaborationAccessContext
 from cayu.collaboration.base import PLANNING_FAMILY
 from cayu.collaboration.mandates import MandateAccessContext
 from cayu.collaboration.participants import CollaborationUnavailable
-from cayu.collaboration.planning import RequestPlanningFresh, RequestPlanningRequest
-from cayu.collaboration.prepared_admission import FreshRecipientAdmissionTarget
-from cayu.collaboration.recipient_preparation import preparation_run_request
+from cayu.collaboration.planning import (
+    RequestPlanningFork,
+    RequestPlanningFresh,
+    RequestPlanningRequest,
+)
+from cayu.collaboration.prepared_admission import (
+    ForkRecipientAdmissionTarget,
+    created_recipient_selection,
+    producer_admission_target,
+    selected_view_commitment,
+)
 from cayu.collaboration.requests import RequestAdmissionReceipt
+from cayu.sessions._recipient_preparation import complete_preparation
 from cayu.sessions.context_views import ParticipantSessionExecutionRequest
 
 
@@ -99,16 +109,13 @@ async def read_admitted_producer_plan(app, admission, *, context, expected_plan=
     if expected_plan is not None:
         expected_plan = prepare_contract(RequestPlanningRequest, expected_plan, redactor=redactor)
     command = admission.command
-    prepared = command.prepared
     if (
         admission.state != "admitted"
-        or prepared is None
-        or not isinstance(prepared.target, FreshRecipientAdmissionTarget)
-        or prepared.target.resources
+        or producer_admission_target(command) is None
         or command.expected.intent.request.cancellation != "stop"
     ):
         raise CollaborationUnavailable(
-            "Host production requires qualified resource-free FRESH admission."
+            "Host production requires qualified resource-free FRESH or FORK admission."
         )
     found = await app._request_coordinator.lookup_admission(
         command, context=context, wait_for_settlement=True
@@ -134,7 +141,9 @@ async def read_admitted_producer_plan(app, admission, *, context, expected_plan=
         if raw_plan is None:
             raise CollaborationUnavailable("Host production planning owner is unavailable.")
         plan = prepare_contract(RequestPlanningRecord, raw_plan, redactor=redactor)
-        if expected_plan is not None and plan.receipt.command != expected_plan:
+        if expected_plan is not None and not names_retained_plan(
+            expected_plan, plan.receipt, redactor=redactor
+        ):
             raise CollaborationUnavailable("Producer admission belongs to another exact plan.")
         found = await read_plan_in_transaction(
             store, tx, initialized, plan.receipt.command, redactor=redactor
@@ -154,9 +163,32 @@ async def read_admitted_producer_plan(app, admission, *, context, expected_plan=
     if not isinstance(found, ExactMatch) or found.receipt != plan:
         raise CollaborationUnavailable("Host production plan readback changed.")
     decision = plan.decision
-    if not isinstance(decision, RequestPlanningFresh) or decision.resources:
+    if (
+        not isinstance(decision, (RequestPlanningFresh, RequestPlanningFork))
+        or decision.decision != command.decision
+        or decision.resources
+    ):
         raise CollaborationUnavailable("Host production plan selects an unsupported target.")
     return plan
+
+
+async def _fork_run_request(app, target, base):
+    """Rebuild the child's complete first input from its own creation receipt.
+
+    The plan freezes only the new input. The inherited messages are in the exact
+    selection the child was created with; the source pin is already released, so
+    neither the source session nor its view is read again.
+    """
+    assert isinstance(target, ForkRecipientAdmissionTarget)
+    receipt = await app.session_store.load_participant_session_creation_receipt(target.session_id)
+    if receipt is None or receipt.receipt_commitment != target.creation_receipt_commitment:
+        raise CollaborationUnavailable("Host production lacks its exact FORK creation.")
+    selected = created_recipient_selection(receipt)
+    if selected is None or selected_view_commitment(selected) != target.selected_view_commitment:
+        raise CollaborationUnavailable("Host production lacks its exact FORK selection.")
+    return replace(
+        base.creation_request, mode="fork", selected_view=selected
+    ).participant_request.request
 
 
 async def recover_planned_execution(app, admission, *, context, expected_plan=None):
@@ -167,13 +199,19 @@ async def recover_planned_execution(app, admission, *, context, expected_plan=No
     )
     command = admission.command
     prepared = command.prepared
-    assert prepared is not None and isinstance(prepared.target, FreshRecipientAdmissionTarget)
+    target = producer_admission_target(command)
+    assert prepared is not None and target is not None
     decision = plan.decision
-    assert isinstance(decision, RequestPlanningFresh)
-    request = preparation_run_request(decision.preparation.request_json)
+    assert isinstance(decision, (RequestPlanningFresh, RequestPlanningFork))
+    if isinstance(decision, RequestPlanningFork):
+        base = await complete_preparation(app, command.expected, decision.preparation.base)
+        request = await _fork_run_request(app, target, base)
+    else:
+        base = await complete_preparation(app, command.expected, decision.preparation)
+        request = base.creation_request.request
     execution = ParticipantSessionExecutionRequest(
-        request=request.model_copy(update={"session_id": prepared.target.session_id}),
-        session_instance_id=prepared.target.session_instance_id,
+        request=request.model_copy(update={"session_id": target.session_id}),
+        session_instance_id=target.session_instance_id,
         execution_key="host-producer:"
         + sha256(contract_bytes(command, redactor=redactor)).hexdigest(),
     )

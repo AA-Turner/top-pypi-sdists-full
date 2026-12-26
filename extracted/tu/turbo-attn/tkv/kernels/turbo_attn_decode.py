@@ -857,18 +857,14 @@ _VERIFY_MMA_MAX_K_BY_ARCH: dict[tuple[int, int], dict[int, int]] = {
     (12, 1): {64: 0, 128: 7, 256: 0, 512: 1},
 }
 _SM90_PLUS_STREAMK_WINS: dict[tuple[int, int, bool], dict[int, frozenset[int] | None]] = {
-    (128, 3, False): {
-        1: frozenset({8}),
-        2: frozenset({8}),
-        3: frozenset({8}),
-        5: frozenset({8}),
-        7: frozenset({8}),
-    },
+    (128, 3, False): {k: frozenset({8, 16}) for k in range(1, 8)},
+    (128, 3, True): {k: frozenset({8, 16}) for k in range(1, 8)},
     (256, 6, False): {
-        1: frozenset({8}),
-        2: frozenset({8}),
-        3: frozenset({8}),
+        1: frozenset({8, 16}),
+        2: frozenset({8, 16}),
+        3: frozenset({8, 16}),
     },
+    (256, 6, True): {k: frozenset({8, 16}) for k in range(1, 8)},
 }
 #: Where the stream-K GQA verify (the packed body at head_dim <= 256) serves, per card: GPU
 #: architecture -> device name -> ``(head_dim, gqa, ring) -> {k: batch widths}`` (None: every
@@ -1235,7 +1231,7 @@ def verify_packed_smem_bytes(
     slice_ = d if d <= 128 else 128
     dw, nj = d // slice_, slice_ // 16
     nt = (int(block_m) * int(gqa_ratio) + 7) // 8
-    reuse_nt = (d, int(block_m), int(gqa_ratio)) == (256, 8, 6)
+    reuse_nt = d == 256 and nt == 6
     hgl_max = max(1, (96 if reuse_nt else 64) // (4 * nj))
     ns = (nt + hgl_max - 1) // hgl_max
     gw = dw * ns
@@ -1259,6 +1255,7 @@ def verify_packed_block(
     logical_head_dim: int,
     score_mod: bool,
     oscar_out: bool,
+    int8: bool = False,
 ) -> bool:
     """Whether the packed stream-K verify (_turbo_attn_verify_packed.cuh) takes
     a whole block of this codec shape, on a launch whose verify is the stream-K
@@ -1275,7 +1272,8 @@ def verify_packed_block(
         and int(logical_head_dim) == d
         and mma_fast()
         and not score_mod
-        and verify_packed_smem_bytes(block_m, gqa_ratio, vec_size) <= verify_mma_smem_budget()
+        and verify_packed_smem_bytes(block_m, gqa_ratio, vec_size, int8=int8)
+        <= verify_mma_smem_budget()
     )
 
 
@@ -1322,6 +1320,7 @@ def verify_bake_builds(
                 logical_head_dim=logical_head_dim,
                 score_mod=score_mod,
                 oscar_out=oscar_out,
+                int8=streamk_int8,
             )
         ):
             rt = int(block_m)
@@ -1916,7 +1915,8 @@ torch::Tensor tq_decode_splitk_mtp(
     int ring_w,
     int ring_entries,
     int norm_stride,
-    int reduce_nwarps);
+    int reduce_nwarps,
+    c10::optional<torch::Tensor> page_token_mask_opt);
 
 torch::Tensor tq_decode_splitk_mtp_bypass(
     torch::Tensor q, torch::Tensor kv_cache,
@@ -4134,6 +4134,7 @@ def tq_splitk_batch_mtp_decode(
     alibi_slopes: torch.Tensor | None = None,
     rel_bias: RelBias | None = None,
     reduce_epilogue: ReduceEpilogue | None = None,
+    page_token_mask: torch.Tensor | None = None,
 ) -> torch.Tensor:
     """Verify a block of tokens per sequence with split-K attention.
 
@@ -4283,13 +4284,17 @@ def tq_splitk_batch_mtp_decode(
     streamk = (
         None
         if is_bypass
-        else verify_streamk_gqa(
-            vec_size,
-            block_m,
-            gqa=gqa_ratio,
-            ring=ring_build(loader),
-            device=q.device,
-            num_seqs=int(q.shape[0]),
+        else (
+            True
+            if page_token_mask is not None
+            else verify_streamk_gqa(
+                vec_size,
+                block_m,
+                gqa=gqa_ratio,
+                ring=ring_build(loader),
+                device=q.device,
+                num_seqs=int(q.shape[0]),
+            )
         )
     )
     if mma_rows:
@@ -4315,6 +4320,7 @@ def tq_splitk_batch_mtp_decode(
                 logical_head_dim=head_dim,
                 score_mod=bool(softcap) or alibi_slopes is not None or rel_bias is not None,
                 oscar_out=oscar_out is not None,
+                int8=bool(streamk) and verify_streamk_int8(vec_size, device=q.device),
             )
         ):
             row_tile = int(block_m)
@@ -4376,6 +4382,11 @@ def tq_splitk_batch_mtp_decode(
     range_policy = _RANGE_SWA if int(sliding_window) > 0 else _RANGE_FULL
 
     if not fmt.codec:
+        if page_token_mask is not None:
+            raise NotImplementedError(
+                "tq_splitk_batch_mtp_decode + BypassDecodeLoader does not "
+                "implement page_token_mask (TKV-codec packed stream-K only)."
+            )
         if emit_aging:
             raise NotImplementedError(
                 "tq_splitk_batch_mtp_decode + BypassDecodeLoader does not "
@@ -4472,6 +4483,7 @@ def tq_splitk_batch_mtp_decode(
         oscar_out_t=oscar_out,
         vec_dequant=_VEC_DEQUANT_ENABLED,
         reduce_nwarps=reduce_nwarps,
+        page_token_mask=page_token_mask,
         alibi_t=alibi_t,
         rb_t=rb_t,
         **epilogue_operands(reduce_epilogue),

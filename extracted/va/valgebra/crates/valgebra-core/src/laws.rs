@@ -371,6 +371,17 @@ impl LeafRelations for CorpusOracle {
         Some(self.constant(left)? != self.constant(right)?)
     }
 
+    /// The pool's two integers are the ones `==` joins to the booleans.
+    fn literals_counted_apart(&self, constants: &[ConstIx], booleans: bool) -> usize {
+        let named = |index: usize| {
+            constants
+                .iter()
+                .any(|constant| self.constant(*constant) == self.constant(ConstIx::new(index)))
+        };
+        let numbers = [0, 1].iter().filter(|index| booleans || named(**index));
+        numbers.count() + usize::from(named(2))
+    }
+
     /// The same relation over two sets, which is the form the finite-set rule
     /// asks it in. Answered here rather than left to the default so that rule's
     /// *refutation* is under the properties below: an oracle that declines it
@@ -3154,6 +3165,183 @@ proptest! {
         prop_assert_eq!(answer, expected, "tagged {:?} against {:?}", first, second);
     }
 
+    // THEORY: lattice-theory, a-sequence-splits-across-a-union
+    /// A container is below its split by a set of one part: `{d: R}` below `{d: R ∩ B}` and
+    /// `{d: R ∩ ¬B}` over two drawn sets, as a field, an optional one and a position. The
+    /// split of the container asks each part of `R` outside one half below the other, so a
+    /// meet it leaves holding the complement of a meet is read as the set it is. Drawn of
+    /// atoms the rules relate: a constant no oracle kinds is told from no other.
+    #[test]
+    fn a_part_is_below_its_own_split(r in scalar_or_set_schema(), b in scalar_or_set_schema()) {
+        let r = built(&r);
+        let halves = [built(&not(b.clone())), built(&b)].map(|half| Schema::meet([r.clone(), half]));
+        let record = |part: &Schema, required| {
+            Schema::keyed_map(
+                vec![Field { name: "d".into(), schema: part.clone(), required }],
+                Vec::new(),
+            )
+        };
+        let shapes: [&dyn Fn(&Schema) -> Schema; 3] = [
+            &|part| record(part, true),
+            &|part| record(part, false),
+            &|part| Schema::tuple(SeqShape::fixed([part.clone(), Schema::Int])),
+        ];
+        for shape in shapes {
+            let split = Schema::union(halves.iter().map(shape));
+            let answer = shape(&r).subtype_relation_under(&split, &NoLeafRelations, &[]);
+            prop_assert_eq!(answer, Relation::Holds, "{:?} split by {:?}", r, b);
+        }
+    }
+
+    // THEORY: a-sequence-is-a-language
+    /// A container under drawn lengths, below up to three of its kind under others: a proof
+    /// read a length at a time holds at every boundary value, no answer of it is refuted or
+    /// proved the other way by the relation, and a refutation is the relation's too where
+    /// the sets read the pair.
+    #[test]
+    fn a_container_read_at_each_length_is_the_container(
+        parts in proptest::array::uniform4(decidable_schema()),
+        first in proptest::option::of(decidable_schema()),
+        shape in 0usize..5,
+        lengths in proptest::array::uniform4((0usize..4, 0usize..5)),
+        products in proptest::array::uniform4(0usize..6),
+        branches in 1usize..4,
+    ) {
+        let pool = const_pool();
+        let first = first.as_ref().map(built);
+        let held = |at: usize| {
+            let part = built(&parts[at]);
+            let items = |length| SeqShape::fixed(vec![part.clone(); length]);
+            let base = match (shape, products[at], &first) {
+                (0, length @ 0..2, _) => return Schema::list(items(length + 1)),
+                (0, 2, Some(first)) => Schema::list(SeqShape::prefix_tail([first.clone()], part)),
+                (0, ..) => Schema::list(SeqShape::homogeneous(part)),
+                (1, ..) => Schema::tuple(SeqShape::homogeneous(part)),
+                (2, ..) => Schema::frozen_set(part),
+                (3, ..) => Schema::mapping(MapClause { key: Schema::Str, value: part }),
+                _ => Schema::mapping(MapClause { key: part, value: Schema::ANYTHING }),
+            };
+            let (least, most) = lengths[at];
+            let bounds = (least > 0).then_some(Constraint::MinLen(least)).into_iter();
+            let bounds = bounds.chain((most < 4).then_some(Constraint::MaxLen(most)));
+            Schema::refine(base, bounds.collect())
+        };
+        let subject = held(0);
+        let theirs: Vec<Schema> = (1..=branches).map(held).collect();
+        let answer = crate::decision::at_each_length(&subject, &theirs);
+        let whole = Schema::Union(theirs.clone().into());
+        if answer == Relation::Holds {
+            for value in boundary_values(&[&subject, &whole]) {
+                prop_assert!(
+                    !member_full(&subject, &value, &pool) || member_full(&whole, &value, &pool),
+                    "{:?} below {:?} at {:?}", subject, whole, value
+                );
+            }
+        }
+        let related = subject.subtype_relation_under(&Schema::union(theirs), &NoLeafRelations, &[]);
+        prop_assert!(
+            answer == related || answer == Relation::Unknown || related == Relation::Unknown,
+            "{:?} below {:?} is {:?} at each length and {:?}", subject, whole, answer, related
+        );
+    }
+
+    // THEORY: semantic-subtyping
+    /// A union one branch of which is a drawn set less another is read by what that branch
+    /// leaves out, alone and as the items of a list: a proof of either holds at every
+    /// boundary value, and no proof of one stands beside a refutation of the other.
+    #[test]
+    fn a_branch_that_leaves_a_set_out_is_read_by_what_it_leaves_out(
+        set in decidable_schema(),
+        wider in decidable_schema(),
+        left_out in decidable_schema(),
+        others in (decidable_schema(), decidable_schema()),
+        shape in 0usize..4,
+    ) {
+        let pool = const_pool();
+        let [set, wider, left_out] = [&set, &wider, &left_out].map(built);
+        let held = match shape {
+            0 => Schema::union([set.clone(), wider]),
+            1 => wider,
+            _ => set.clone(),
+        };
+        let less = Schema::Intersection(vec![held, left_out.clone().complement()].into());
+        let other = if shape == 2 {
+            Schema::union([left_out, built(&others.0)])
+        } else {
+            Schema::meet([Schema::union([left_out, built(&others.0)]), built(&others.1)])
+        };
+        let whole = Schema::Union(vec![less, other].into());
+        let list = |item: &Schema| Schema::list(SeqShape::homogeneous(item.clone()));
+        let answers = [(set.clone(), whole.clone()), (list(&set), list(&whole))]
+            .map(|(sub, sup)| sub.subtype_relation_under(&sup, &NoLeafRelations, &[]));
+        prop_assert!(
+            answers[0] == answers[1] || answers.contains(&Relation::Unknown),
+            "{:?} below {:?} is {:?}", set, whole, answers
+        );
+        if answers.contains(&Relation::Holds) {
+            for value in boundary_values(&[&set, &whole]) {
+                prop_assert!(
+                    !member_full(&set, &value, &pool) || member_full(&whole, &value, &pool),
+                    "{:?} below {:?} at {:?}", set, whole, value
+                );
+            }
+        }
+        prop_assert!(shape != 2 || !answers.contains(&Relation::Fails), "{:?} below {:?}", set, whole);
+    }
+
+    // THEORY: a-sequence-splits-across-a-union
+    /// The branches of a union that agree in every part but one are one branch: over three
+    /// drawn schemas at a field, an optional field, a position, a position before a tail, a
+    /// conjunct and a refinement's base, the joined union holds the values the union holds,
+    /// and a fourth schema is never proved below one and refuted below the other. Two of the
+    /// three are held under one and the same rest, and the third under that rest or another.
+    #[test]
+    fn branches_joined_at_a_part_hold_the_values_of_their_union(
+        parts in (decidable_schema(), decidable_schema(), decidable_schema()),
+        rest in (decidable_schema(), decidable_schema()),
+        shape in 0usize..6,
+        asked in schema(),
+    ) {
+        let pool = const_pool();
+        let held = |part: &Schema, rest: &Schema| {
+            let (part, rest) = (built(part), built(rest));
+            let field = |name: &str, schema, required| Field { name: name.into(), schema, required };
+            match shape {
+                0 => Schema::keyed_map(vec![field("a", part, true), field("b", rest, true)], Vec::new()),
+                1 => Schema::keyed_map(
+                    vec![field("a", part, false)],
+                    vec![MapClause { key: Schema::Str, value: rest }],
+                ),
+                2 => Schema::tuple(SeqShape::fixed([part, rest])),
+                3 => Schema::list(SeqShape { prefix: vec![part].into(), tail: Some(rest.into()) }),
+                4 => Schema::Intersection(vec![rest, part].into()),
+                _ => Schema::refine(part, vec![Constraint::MinLen(1)]),
+            }
+        };
+        let (one, two, three) = parts;
+        let branches = [held(&one, &rest.0), held(&two, &rest.0), held(&three, &rest.1)];
+        let Some(joined) = crate::decision::joined_at_a_part(&branches, &[]) else {
+            return Ok(());
+        };
+        let (split, one_set) = (Schema::Union(branches.to_vec().into()), Schema::union(joined));
+        for value in boundary_values(&[&split, &one_set]) {
+            prop_assert_eq!(
+                member_full(&split, &value, &pool),
+                member_full(&one_set, &value, &pool),
+                "{:?} joined to {:?} at {:?}", split, one_set, value
+            );
+        }
+        for subject in [asked, held(&one, &rest.0)] {
+            let below = [&split, &one_set].map(|supertype| {
+                subject.subtype_relation_under(supertype, &NoLeafRelations, &[])
+            });
+            prop_assert!(
+                below[0] == below[1] || below.contains(&Relation::Unknown),
+                "{:?} is {:?} below {:?} and {:?}", subject, below, split, one_set
+            );
+        }
+    }
+
     // THEORY: lattice-theory
     /// A set is below its own split: `R ⊆ (R ∩ ¬B) ∪ (R ∩ B)` over a drawn `R`,
     /// built as a caller builds it, and a drawn set `B`, the split written raw
@@ -3876,6 +4064,10 @@ enum Obj {
     /// A value of no listed kind, hashable: `object()`, the key a dict keyed
     /// by a complement of kinds may carry and a dict keyed by kinds may not.
     Object,
+    /// An instance of a subclass of the value's kind, which holds what it holds and equals
+    /// nothing else: a set keeps two of them, told apart by their number, and a literal
+    /// takes neither. `None` and a `bool` have none, no class deriving from theirs.
+    Copy(usize, Box<Obj>),
 }
 
 /// A mapping's key: a name, spelled as the exact `str` or as an instance of a
@@ -3929,6 +4121,7 @@ fn as_num(v: &Obj) -> Option<f64> {
         )]
         Obj::Int(i) => Some(*i as f64),
         Obj::Float(f) => Some(*f),
+        Obj::Copy(_, storage) => as_num(storage),
         _ => None,
     }
 }
@@ -3939,6 +4132,7 @@ fn val_len(v: &Obj) -> Option<usize> {
         Obj::Bytes(len) => Some(*len),
         Obj::List(xs) | Obj::Tuple(xs) | Obj::Set(xs) | Obj::FrozenSet(xs) => Some(xs.len()),
         Obj::Map(m) => Some(m.len()),
+        Obj::Copy(_, storage) => val_len(storage),
         _ => None,
     }
 }
@@ -4022,6 +4216,19 @@ fn is_of_kind(value: &Obj, kind: Kind) -> bool {
 }
 
 fn member_full(schema: &Schema, value: &Obj, pool: &[Obj]) -> bool {
+    // A kind and its parts read a value by what it holds, and a literal the value itself.
+    let value = match (schema, value) {
+        (
+            Schema::Literal(_)
+            | Schema::Union(_)
+            | Schema::Intersection(_)
+            | Schema::Complement(_)
+            | Schema::Refine { .. },
+            _,
+        ) => value,
+        (_, Obj::Copy(_, storage)) => storage,
+        _ => value,
+    };
     match schema {
         Schema::Anything(_) => true,
         Schema::Nothing => false,
@@ -5716,7 +5923,8 @@ fn unrefined(schema: &Schema) -> &Schema {
 ///
 /// A set holds its members once, so its `len` members are *distinct*: padding
 /// one with a repeat would claim a value the interpreter reads as shorter. Where
-/// the element cannot supply that many, there is no such set and none is built.
+/// the kinds supply fewer, a member the element takes copies of ([`Obj::Copy`])
+/// fills the rest, and where it takes none there is no such set and none is built.
 /// A union names no element of its own, and neither does a meet, so each of
 /// their members is grown. A refinement grows the schema it refines
 /// ([`unrefined`]), and its bounds are the callers': each keeps only the
@@ -5772,9 +5980,17 @@ fn sized_like(schema: &Schema, len: usize, fuel: usize) -> Vec<Obj> {
     let Some(first) = distinct.first().cloned() else {
         return Vec::new(); // an element with no member builds no container
     };
-    // A sequence repeats, so one member fills every position. A set does not,
-    // so it is built only where the element supplied that many values that
-    // differ -- which is the same reading the emptiness decision takes.
+    // A sequence repeats, so one member fills every position. A set does not, and
+    // takes copies of a member, each unequal to the rest, as the emptiness decision
+    // reads it.
+    let has_copies = |item: &&Obj| {
+        !matches!(item, Obj::None | Obj::Bool(_))
+            && member_full(element, &Obj::Copy(0, Box::new((*item).clone())), &pool)
+    };
+    if let Some(copied) = distinct.iter().find(has_copies).cloned() {
+        let copies = distinct.len()..len;
+        distinct.extend(copies.map(|number| Obj::Copy(number, Box::new(copied.clone()))));
+    }
     let repeated = vec![first.clone(); len];
     let mut built = vec![
         Obj::Str(SIZED[len.min(SIZED.len() - 1)]),
@@ -7978,6 +8194,44 @@ fn a_length_bound_met_with_a_kind_is_grown_in_that_kind() {
     assert!(a_value_parts(&subject, &other));
 }
 
+// THEORY: a-set-is-a-powerset
+/// A set of a length its element's plain values do not fill has a member of copies.
+///
+/// `frozenset[set] & MinLen(3) <= None` is refuted on three instances of a `set` subclass
+/// that equals by identity. A set of three `None` is no value, and neither is one of three
+/// texts a literal names.
+#[test]
+fn a_set_past_the_values_that_differ_is_filled_with_copies() {
+    let defs = fixpoint_defs();
+    let of_three = |element: Schema| {
+        let set = Schema::Coll {
+            container: CollKind::FrozenSet,
+            element: element.into(),
+        };
+        Schema::refine(set, vec![Constraint::MinLen(3)])
+    };
+    let sets = of_three(Schema::Coll {
+        container: CollKind::Set,
+        element: Schema::ANYTHING.into(),
+    });
+    assert_eq!(
+        sets.subtype_relation_under(&Schema::NoneType, &NoLeafRelations, &defs),
+        Relation::Fails
+    );
+    assert!(a_value_parts(&sets, &Schema::NoneType));
+    for counted in [
+        Schema::NoneType,
+        Schema::Bool,
+        Schema::Literal(ConstIx::new(3)),
+    ] {
+        assert!(
+            sized_like(&of_three(counted), 3, 4)
+                .iter()
+                .all(|value| !matches!(value, Obj::Set(_) | Obj::FrozenSet(_)))
+        );
+    }
+}
+
 proptest! {
     // THEORY: subtyping-is-inclusion
     /// A refutation stands on a value, and the universe names it.
@@ -8875,6 +9129,7 @@ fn nesting(value: &Obj) -> usize {
                 .max()
                 .unwrap_or(0)
         }
+        Obj::Copy(_, storage) => nesting(storage),
         _ => 0,
     }
 }
@@ -10064,6 +10319,89 @@ proptest! {
     }
 }
 
+/// A set and two that cover it, or that two draws make of its parts, in one container whose
+/// other part is a set of the definition: a record holding a key or not, a pair, and a list
+/// at least one long, plain, under a guard, or as the value of a key.
+fn a_set_and_two_of_its_shape() -> impl Strategy<Value = [Schema; 3]> {
+    let part = || {
+        prop_oneof![
+            Just(Schema::Int),
+            Just(Schema::Str),
+            Just(Schema::NoneType),
+            Just(Schema::list(SeqShape::homogeneous(Schema::Int))),
+            Just(Schema::Ref(DefIx::new(0))),
+        ]
+    };
+    (part(), part(), part(), 0usize..6, 0usize..3).prop_map(|(one, two, other, shape, under)| {
+        let holding = |schema: Schema| {
+            let rest = Schema::Ref(DefIx::new(0));
+            let key = |required| Field {
+                name: "t".into(),
+                schema: schema.clone(),
+                required,
+            };
+            let clause = |key, value| vec![MapClause { key, value }];
+            let shaped = match shape {
+                0 | 1 => Schema::keyed_map(vec![key(shape == 0)], clause(Schema::Str, rest)),
+                2 => Schema::list(SeqShape::fixed([schema.clone(), rest])),
+                3 => Schema::tuple(SeqShape::fixed([rest, schema.clone()])),
+                4 => Schema::keyed_map(Vec::new(), clause(Schema::Str, schema.clone())),
+                _ => {
+                    let dict =
+                        Schema::keyed_map(Vec::new(), clause(Schema::ANYTHING, Schema::ANYTHING));
+                    let record = Schema::keyed_map(vec![key(true)], clause(Schema::Str, rest));
+                    Schema::union([record, dict.complement()])
+                }
+            };
+            match under {
+                2 => Schema::list(SeqShape::homogeneous(shaped)),
+                _ => shaped,
+            }
+        };
+        let [whole, one, two] = [Schema::union([one.clone(), two.clone()]), one, two];
+        // Two parts that cover the whole, and two that need not.
+        let two = if under == 1 { other } else { two };
+        [holding(whole), holding(one), holding(two)]
+    })
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig {
+        cases: ProptestConfig::default().cases / 4,
+        ..ProptestConfig::default()
+    })]
+
+    // THEORY: semantic-subtyping, emptiness-and-the-relation-below-nothing-are-two-procedures
+    /// `s ⊆ a ∪ b` is `s ∖ a ⊆ b` and is `s ∖ a ∖ b ⊆ ∅` [FCB08, §4.1], so a proof of the
+    /// first is a proof of each, and of the second as the items of a list, and none refutes
+    /// what another proves, where the parts beside the ones that tell the sets apart are a fixpoint's,
+    /// which the set representation cuts.
+    #[test]
+    fn what_lies_below_two_sets_lies_less_one_below_the_other(
+        [set, one, two] in a_set_and_two_of_its_shape(),
+    ) {
+        let defs = nested_values();
+        let asked = |sub: &Schema, sup: &Schema| sub.subtype_relation_under(sup, &NoLeafRelations, &defs);
+        let less = |set: Schema, left: &Schema| Schema::meet_within([set, left.clone().complement()], &defs);
+        let both = asked(&set, &Schema::union([one.clone(), two.clone()]));
+        let rest = less(set.clone(), &one);
+        let none = less(rest.clone(), &two);
+        for (spelling, answer) in [
+            ("less one below the other", asked(&rest, &two)),
+            ("less both below nothing", asked(&none, &Schema::Nothing)),
+        ] {
+            // The core searches for no value, so a refutation may stay open in it.
+            let alike = answer == both || (!both.holds() && answer == Relation::Unknown);
+            prop_assert!(alike, "{}: {:?}, {:?}: {:?}, {:?}, {:?}", spelling, answer, both, set, one, two);
+        }
+        if both.holds() {
+            let listed = |item: &Schema| Schema::list(SeqShape::homogeneous(item.clone()));
+            prop_assert!(asked(&listed(&rest), &listed(&two)).holds(), "{:?} below {:?}", rest, two);
+        }
+        prop_assert_eq!(none.is_empty_with(&NoLeafRelations, &defs), both.holds());
+    }
+}
+
 proptest! {
     /// A meet of two refinements of one base holds what the one refinement holding
     /// their constraints holds, `⟦b⟧ ∩ ⟦c1⟧ ∩ ⟦c2⟧` [JV20, §3.2], wherever that one is
@@ -10440,20 +10778,121 @@ proptest! {
         let relation = |left: &Schema, right: &Schema| {
             left.subtype_relation_under(right, &NoLeafRelations, &defs)
         };
-        let assigned = |schema: &Schema| {
-            (0..).zip(takes_all).fold(schema.clone(), |read, (at, takes_all)| {
-                read.assigned(takes_all, &|atom| {
-                    !matches!(atom, Atom::Constraint(Constraint::Predicate(one)) if one.get() == at)
-                })
-                .unwrap_or(read)
-            })
+        let assignment = |atom: Atom<'_>, _: bool| match atom {
+            Atom::Constraint(Constraint::Predicate(at)) => {
+                takes_all.get(at.get()).map(|&all| every_value_or_none(all))
+            }
+            _ => None,
         };
+        let assigned =
+            |schema: &Schema| schema.assigned(&assignment).unwrap_or_else(|| schema.clone());
         let open = relation(&left, &supertype);
         let closed = relation(&assigned(&left), &assigned(&supertype));
         prop_assert!(
             open == closed || [open, closed].contains(&Relation::Unknown),
             "{left:?} <= {supertype:?}: {open:?}, and {closed:?} under {takes_all:?}"
         );
+    }
+}
+
+/// The set of a predicate that takes every value, or of one that takes none.
+fn every_value_or_none(all: bool) -> Schema {
+    if all {
+        Schema::ANYTHING
+    } else {
+        Schema::Nothing
+    }
+}
+
+/// `schema` with the predicate `at` answering `outside` where it stands under no complement
+/// and `inside` where it stands under one, a set apiece.
+fn answered_apart(schema: &Schema, at: usize, outside: bool, inside: bool) -> Schema {
+    let is_it = |atom: Atom<'_>| matches!(atom, Atom::Constraint(Constraint::Predicate(one)) if one.get() == at);
+    let read = if outside == inside {
+        schema.assigned(&|atom, _| is_it(atom).then(|| every_value_or_none(outside)))
+    } else {
+        let side = if outside {
+            Polarity::Widen
+        } else {
+            Polarity::Narrow
+        };
+        schema.materialized(side, &|atom| !is_it(atom))
+    };
+    read.unwrap_or_else(|| schema.clone())
+}
+
+/// One part in a container, the shapes a split reads part by part among them.
+fn holding(shape: usize, part: Schema) -> Schema {
+    let field = |name: &str, required: bool, schema: Schema| Field {
+        name: name.into(),
+        required,
+        schema,
+    };
+    let record = |fields: Vec<Field>| Schema::KeyedMap {
+        fields: fields.into(),
+        defaults: Vec::new().into(),
+    };
+    match shape {
+        0 => part,
+        1 => record(vec![field("a", true, part)]),
+        2 => record(vec![field("a", false, part), field("b", true, Schema::Int)]),
+        3 => Schema::tuple(SeqShape::fixed(vec![Schema::Int, part])),
+        4 => Schema::list(SeqShape::homogeneous(part)),
+        _ => record(vec![field("a", true, holding(3, part))]),
+    }
+}
+
+proptest! {
+    // THEORY: a-predicate-is-a-variable
+    /// A predicate is asked once for each place it stands in, and nothing makes its answer
+    /// in a set and its answer in that set's complement one answer. So an answer of a pair
+    /// holding predicates stands where each takes a set outside every complement and another
+    /// under one, and in every container: none is proved below its split by a predicate.
+    #[test]
+    fn an_answer_stands_where_a_predicate_answers_a_set_and_its_complement_apart(
+        left in schema_with_rules(),
+        right in schema_with_rules(),
+        beside in 0usize..5,
+        shape in 0usize..6,
+        answers in [any::<[bool; 2]>(), any::<[bool; 2]>()],
+    ) {
+        let held = |part: Schema| holding(shape, part);
+        let (subject, supertype) = match beside {
+            0 => (held(left), held(right)),
+            1 => {
+                let halves = [right.clone(), right.complement()];
+                (held(left.clone()), Schema::union(halves.map(|half| held(Schema::meet([left.clone(), half])))))
+            }
+            2 => (held(left), Schema::union([held(right.clone()), held(right.complement())])),
+            3 => {
+                let outside = Schema::meet([left.clone(), right.clone()]).complement();
+                (Schema::meet([held(left.clone()), held(right.clone()).complement()]), held(Schema::meet([left, outside])))
+            }
+            _ => (Schema::meet([held(left.clone()), held(left).complement()]), held(right)),
+        };
+        let defs = [Schema::union([
+            Schema::Int,
+            Schema::list(SeqShape::homogeneous(Schema::Ref(DefIx::new(0)))),
+        ])];
+        let relation = |left: &Schema, right: &Schema| {
+            left.subtype_relation_under(right, &NoLeafRelations, &defs)
+        };
+        let assigned = |schema: &Schema| {
+            answers.iter().enumerate().fold(schema.clone(), |read, (at, [outside, inside])| {
+                answered_apart(&read, at, *outside, *inside)
+            })
+        };
+        let open = relation(&subject, &supertype);
+        let closed = relation(&assigned(&subject), &assigned(&supertype));
+        prop_assert!(
+            open == closed || [open, closed].contains(&Relation::Unknown),
+            "{subject:?} <= {supertype:?}: {open:?}, and {closed:?} under {answers:?}"
+        );
+        if subject.is_empty_with(&NoLeafRelations, &defs) {
+            prop_assert_ne!(
+                assigned(&subject).verdict_under_defs(&defs), Verdict::Inhabited, "{:?}", subject
+            );
+        }
     }
 }
 

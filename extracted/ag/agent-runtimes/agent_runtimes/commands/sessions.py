@@ -23,7 +23,10 @@ its agent's memory first): the agent, and its other sessions, run on;
 The agent's owner lists every
 person's sessions of it (``ls --everyone``), reads them (``messages``) and
 posts in an open one as themselves (``join``); a paused or ended session is
-read as Datalayer keeps it (ai-agents), each message with who wrote it. ``--server <url>`` names a runtime to act on
+read as Datalayer keeps it (ai-agents), each message with who wrote it. A
+session is shared with the agent's collaborators (``share``), to read
+(``view``) or to read and write in (``execute``); whoever it is shared with
+lists it (``ls --shared``), reads it and, at ``execute``, joins it. ``--server <url>`` names a runtime to act on
 directly (a local server, or one on Datalayer at its address).
 
 Progress goes to standard error, the answers to standard output, as
@@ -39,7 +42,7 @@ import os
 import sys
 import threading
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Sequence, Tuple
+from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
 
 import typer
 from rich.console import Console
@@ -50,7 +53,7 @@ app = typer.Typer(
         "Your agent sessions, on this machine and on Datalayer, by address.\n\n"
         "With nothing else: `ls`, your sessions newest first, each by its address "
         "(`agent --resume` alone opens the picker). "
-        "Else: ls, show, messages, join, new, rename, pause, resume, rm, fork, export, import, each by a session's "
+        "Else: ls, show, messages, join, share, new, rename, pause, resume, rm, fork, export, import, each by a session's "
         "address <agent>:<session>."
     ),
     invoke_without_command=True,
@@ -545,7 +548,57 @@ def whose_row(row: Dict[str, Any], agent_uid: str = "") -> Dict[str, Any]:
         "turns": int(row.get("turns") or 0),
         "title": str(row.get("title") or ""),
         "runs_on": dict(row.get("runs_on") or {}),
+        **(
+            {
+                "shared": True,
+                "shared_by_uid": str(row.get("shared_by_uid") or ""),
+                "shared_level": str(row.get("shared_level") or ""),
+            }
+            if row.get("shared")
+            else {}
+        ),
     }
+
+
+#: What each level a session is shared at lets somebody do, in a word.
+SHARED_LEVELS = {"view": "read", "execute": "read and write"}
+
+#: Said to somebody a session is shared with to read, who would post in it.
+SHARED_TO_READ = (
+    "Session {address} is shared with you to read: you post nothing in it. "
+    "Its person or the agent's owner shares it with you to write in "
+    "(`agent sessions share {address} --user <you> --level execute`)."
+)
+
+
+def level_said(level: Any) -> str:
+    """A level a session is shared at, in words: ``read`` or ``read and write``."""
+    return SHARED_LEVELS.get(str(level or ""), "(unsaid)")
+
+
+def shared_rows(agent: str = "") -> List[Dict[str, Any]]:
+    """The sessions other people shared with you on Datalayer, each with
+    whose it is, who shared it and what you do in it (``shared_level``);
+    one agent's with ``agent`` (its ULID).
+
+    Raises
+    ------
+    SessionsRefused
+        Signed out, or ai-agents does not answer.
+    """
+    from agent_runtimes.agent.cloud_sessions import shared_sessions
+    from agent_runtimes.utils.ulid import is_ulid
+
+    token = _token()
+    if not token:
+        raise SessionsRefused(
+            "The sessions shared with you on Datalayer are read signed in: `datalayer sign in`."
+        )
+    if agent and not is_ulid(agent.upper()):
+        raise SessionsRefused(
+            "The sessions shared with you are narrowed to one agent by its ULID: --agent <ULID>."
+        )
+    return [whose_row(row) for row in _cloud(shared_sessions(token, agent.upper()))]
 
 
 def everyones_rows(agent: str, server: Optional[str]) -> List[Dict[str, Any]]:
@@ -592,13 +645,24 @@ def everyones_rows(agent: str, server: Optional[str]) -> List[Dict[str, Any]]:
 
 
 def print_whose_table(rows: List[Dict[str, Any]]) -> None:
-    """Print everyone's sessions as a markdown table: address, whose, state, joinable, turns, title."""
+    """Print everyone's sessions as a markdown table: address, whose, state, joinable, turns, title;
+    of those shared with you, who shared each and what you do in it.
+    """
     from agent_runtimes.commands.runtimes import _markdown_table
 
+    shared = any(row.get("shared") for row in rows)
     cells = [
         (
             row["address"],
             "you" if row["yours"] else row["owner_uid"] or "(unsaid)",
+            *(
+                (
+                    row.get("shared_by_uid") or "(unsaid)",
+                    level_said(row.get("shared_level")),
+                )
+                if shared
+                else ()
+            ),
             row["state"],
             "yes" if row["joinable"] else "",
             str(row["turns"]),
@@ -606,7 +670,15 @@ def print_whose_table(rows: List[Dict[str, Any]]) -> None:
         )
         for row in rows
     ]
-    names = ("Address", "Whose", "State", "Joinable", "Turns", "Title")
+    names = (
+        "Address",
+        "Whose",
+        *(("Shared by", "You") if shared else ()),
+        "State",
+        "Joinable",
+        "Turns",
+        "Title",
+    )
     for line in _markdown_table(names, cells):
         console.print(line, markup=False, highlight=False)
 
@@ -657,16 +729,20 @@ def ended_rows(agent: str) -> List[Dict[str, Any]]:
 def others_session(
     token: str, address: str, agent: str = ""
 ) -> Optional[Dict[str, Any]]:
-    """Another person's session of an agent you own, as everyone's listing
-    says it: of the agent ``agent`` names, else looked for among your agents
-    on Datalayer. ``None`` when none of them has it.
+    """Another person's session you may read and post in, as its listing
+    says it: one of an agent you own (everyone's listing of the agent
+    ``agent`` names, else looked for among your agents on Datalayer), else
+    one shared with you. ``None`` when it is neither.
 
     Raises
     ------
     SessionsRefused
         For the agent named, when its listing is refused (not yours).
     """
-    from agent_runtimes.agent.cloud_sessions import everyones_sessions
+    from agent_runtimes.agent.cloud_sessions import (
+        everyones_sessions,
+        shared_sessions,
+    )
     from agent_runtimes.sessions.addresses import parse_address
 
     parsed = parse_address(address)
@@ -685,6 +761,15 @@ def others_session(
         for row in rows:
             if str(row.get("address") or "").upper() == str(parsed).upper():
                 return row
+    if agent:
+        return None
+    try:
+        shared = _cloud(shared_sessions(token, parsed.agent_uid))
+    except SessionsRefused:
+        return None
+    for row in shared:
+        if str(row.get("address") or "").upper() == str(parsed).upper():
+            return row
     return None
 
 
@@ -809,6 +894,10 @@ def author_said(author: Any) -> str:
     """
     if not isinstance(author, dict) or not author.get("uid"):
         return "(author unsaid)"
+    if author.get("kind") == "channel":
+        from agent_runtimes.sessions.channels import said_by
+
+        return said_by(author)
     name = str(author.get("name") or author.get("handle") or "")
     uid = str(author["uid"])
     who = f"{name} ({uid})" if name and name != uid else uid
@@ -882,6 +971,17 @@ def thread_of(
     from agent_runtimes.sessions.places import RuntimePlace
 
     session_uid = address.rpartition(":")[2]
+
+    def shared(said: Mapping[str, Any]) -> Dict[str, Any]:
+        # Shared with you: who shared it, and what you do in it.
+        if not said.get("shared"):
+            return {}
+        return {
+            "shared": True,
+            "shared_by_uid": str(said.get("shared_by_uid") or ""),
+            "shared_level": str(said.get("shared_level") or ""),
+        }
+
     if kept is not None:
         return {
             "address": str(kept.get("address") or address),
@@ -889,6 +989,7 @@ def thread_of(
             "owner_uid": str(kept.get("owner_uid") or ""),
             "joinable": False,
             "messages": list(kept.get("messages") or []),
+            **shared(kept),
         }
     if isinstance(place, RuntimePlace):
         said = _run(place.messages(session_uid))
@@ -898,6 +999,7 @@ def thread_of(
             "owner_uid": str(said.get("owner_uid") or ""),
             "joinable": bool(said.get("joinable")),
             "messages": list(said.get("messages") or []),
+            **shared(said),
         }
     exported = _run(place.export(session_uid))
     return {
@@ -927,6 +1029,9 @@ def print_thread(thread: Dict[str, Any]) -> None:
             whose,
             "joinable" if thread.get("joinable") else "",
             "read only" if _read_only(thread) else "",
+            f"shared with you to {level_said(thread.get('shared_level'))}"
+            if thread.get("shared")
+            else "",
         )
         if part
     )
@@ -959,6 +1064,15 @@ def session_of_kept(kept: Dict[str, Any]) -> Dict[str, Any]:
         "last_activity_at": kept.get("at") or details.get("last_activity_at"),
         "owner_uid": kept.get("owner_uid") or "",
         "why": kept.get("why") or "",
+        **(
+            {
+                "shared": True,
+                "shared_by_uid": str(kept.get("shared_by_uid") or ""),
+                "shared_level": str(kept.get("shared_level") or ""),
+            }
+            if kept.get("shared")
+            else {}
+        ),
     }
 
 
@@ -1318,6 +1432,7 @@ def sessions(
             cloud=False,
             agent="",
             everyone=False,
+            shared=False,
             ended=False,
             as_json=as_json,
             server=None,
@@ -1392,10 +1507,15 @@ def ls(
         "--everyone",
         help="Every person's sessions of the agent --agent names, which you own: whose each is, and whether you join it.",
     ),
+    shared: bool = typer.Option(
+        False,
+        "--shared",
+        help="The sessions other people shared with you on Datalayer: whose each is, who shared it, and whether you read it or write in it too.",
+    ),
     ended: bool = typer.Option(
         False,
         "--ended",
-        help="Your ended sessions on Datalayer, whose conversations are kept (with --everyone, everyone's).",
+        help="Your ended sessions on Datalayer, whose conversations are kept (with --everyone or --shared, theirs).",
     ),
     as_json: bool = typer.Option(False, "--json", help="Print them as JSON."),
     server: Optional[str] = _server_option(),
@@ -1406,19 +1526,31 @@ def ls(
     (signed in). With --everyone, every person's sessions of an agent you
     own, each with whose it is (its owner_uid), its state and whether you
     join it (`agent sessions join <address>`); anybody else is refused. With
+    --shared, the sessions other people shared with you, each with what you
+    do in it: read it (`agent sessions messages <address>`), or read it and
+    write in it as yourself (`agent sessions join <address>`). With
     --ended, the ended ones, read with `agent sessions messages <address>`.
     """
     _quiet()
     try:
-        if everyone:
-            rows = everyones_rows(agent, server)
+        if everyone and shared:
+            raise SessionsRefused(
+                "--everyone lists an agent you own, --shared what others shared with you: say one."
+            )
+        if everyone or shared:
+            rows = shared_rows(agent) if shared else everyones_rows(agent, server)
             if ended:
                 rows = [row for row in rows if row["state"] == "ended"]
             if as_json:
                 print(json.dumps({"sessions": rows}, indent=1))
                 return
             if not rows:
-                console.print(f"No session of {agent} yet.", markup=False)
+                console.print(
+                    "No session is shared with you."
+                    if shared
+                    else f"No session of {agent} yet.",
+                    markup=False,
+                )
                 return
             print_whose_table(rows)
             return
@@ -1501,6 +1633,12 @@ def show(
             f"whose      {session['owner_uid']}"
             + ("  joinable" if session.get("joinable") else "")
             + ("  read only" if _read_only(session) else ""),
+            markup=False,
+        )
+    if session.get("shared"):
+        console.print(
+            f"shared     by {session.get('shared_by_uid') or '(unsaid)'}, "
+            f"to {level_said(session.get('shared_level'))}",
             markup=False,
         )
     if session.get("why"):
@@ -1850,17 +1988,22 @@ def join(
     agent: str = _agent_option(),
     server: Optional[str] = _server_option(),
 ) -> None:
-    """Join a session of an agent you own: read it, then post in it as yourself.
+    """Join a session of an agent you own, or one shared with you: read it, then post in it.
 
-    Prints its conversation so far, each message with who wrote it, then
+    You post as yourself, in a session of an agent you own or one shared
+    with you to write in; one shared with you to read is printed, and
+    nothing is posted in it. Prints its conversation so far, each message with who wrote it, then
     posts each --say in turn and prints the agent's answer. In a terminal
     with no --say, asks for each message until an empty line, and prints
     what the others in the session say as they say it — each person's
     message led by their emoji (else their handle) — and the agent's answers
     to them. A paused or ended session is read only: `agent sessions
-    messages <address>`.
+    messages <address>`. At that prompt, `/collaborators`, `/channels` and
+    `/policy` show who the session is shared with, its channels and the
+    policy in force, and post nothing.
     """
     from agent_runtimes.agent.launch import interactive
+    from agent_runtimes.commands.policy_view import session_command
     from agent_runtimes.sessions.places import RuntimePlace
 
     _quiet()
@@ -1893,6 +2036,12 @@ def join(
                 )
             )
         return
+    if thread.get("shared") and thread.get("shared_level") != "execute":
+        to_read = SessionsRefused(SHARED_TO_READ.format(address=address))
+        if say:
+            _exit(to_read)
+        console.print(str(to_read), markup=False, highlight=False)
+        return
 
     def post(text: str) -> None:
         answered = _run(place.say(text, session_uid=address.rpartition(":")[2]))
@@ -1916,9 +2065,190 @@ def join(
             text = typer.prompt("you", default="", show_default=False)
             if not text.strip():
                 break
+            # A line of the session's own (/collaborators, /channels, /policy)
+            # is answered here, never posted.
+            if session_command(console, text, address, token):
+                continue
             post(text)
     except SessionsRefused as refused:
         _exit(refused)
+
+
+def _iam(token: str) -> Tuple[Any, str]:
+    """An HTTP client signed as the person, and IAM's address: what names the
+    people, teams and organizations a session is shared with; a test's to replace.
+    """
+    import httpx
+    from datalayer_core.utils.urls import DatalayerURLs
+
+    return (
+        httpx.Client(timeout=20.0, headers={"Authorization": f"Bearer {token}"}),
+        str(DatalayerURLs.from_environment().iam_url or ""),
+    )
+
+
+def _shared_principal(
+    http: Any,
+    iam_url: str,
+    people: Any,
+    kind: str,
+    who: str,
+    kept: Mapping[str, Any],
+    remove: bool,
+) -> str:
+    """The uid of who a session is shared with, or no more with: one of the
+    agent's collaborators by the uid its listing says, else a person by
+    their handle, a team or an organization of yours by its handle.
+    """
+    from agent_runtimes.commands.agent_list import _principal
+
+    said = who.strip().lstrip("@")
+    for one in kept.get("collaborators") or []:
+        if one.get("kind") == kind and str(one.get("uid") or "") == said:
+            return said
+    return _principal(http, iam_url, people, kind, who, kept, remove)
+
+
+def collaborators_say(kept: Mapping[str, Any], people: Any = None) -> str:
+    """Who a session may be shared with, on one line: the agent's
+    collaborators, each with the most a session gives them.
+    """
+    if kept.get("everyone"):
+        return "anybody on Datalayer (the agent is open to everyone)"
+    named = [
+        f"{one.get('kind')} "
+        f"{people.name_of(str(one.get('kind')), str(one.get('uid'))) if people else one.get('uid')} "
+        f"(up to {one.get('level')})"
+        for one in kept.get("collaborators") or []
+    ]
+    return ", ".join(named) or (
+        "nobody: the agent's owner first shares the agent (`agent share <agent> --user <who>`)"
+    )
+
+
+@app.command(name="share")
+def share(
+    address: str = typer.Argument(
+        ..., help="The session's address, <agent>:<session>."
+    ),
+    team: List[str] = typer.Option(
+        [],
+        "--team",
+        "-t",
+        help="A team among the agent's collaborators, by uid or handle. Repeatable.",
+    ),
+    organization: List[str] = typer.Option(
+        [],
+        "--organization",
+        "-o",
+        help="An organization among the agent's collaborators, by uid or handle. Repeatable.",
+    ),
+    user: List[str] = typer.Option(
+        [],
+        "--user",
+        "-u",
+        help="A person among the agent's collaborators, by uid or handle. Repeatable.",
+    ),
+    level: str = typer.Option(
+        "execute",
+        "--level",
+        "-l",
+        help="What they may do: view (read it) or execute (read it and write in it).",
+    ),
+    remove: bool = typer.Option(
+        False, "--remove", help="Share it with them no more, at any level."
+    ),
+    show: bool = typer.Option(
+        False, "--show", help="Show who it is shared with, and change nothing."
+    ),
+    as_json: bool = typer.Option(
+        False, "--json", help="Print who it is shared with as JSON."
+    ),
+) -> None:
+    """Share a session with a team, an organization or a person.
+
+    Yours to say for a session you opened, and the agent's owner's for any
+    session of the agent. A session is shared within the agent's
+    collaborators — whom the agent's owner names with `agent share` — and
+    at no more than the agent gives each: somebody who only sees the agent
+    reads its sessions. Naming nobody shows who it is shared with and who
+    it may be shared with. Each is at one level: naming them again moves
+    them. They list it with `agent sessions ls --shared`, read it with
+    `agent sessions messages`, and write in it with `agent sessions join`.
+    """
+    from agent_runtimes.agent.cloud_sessions import session_sharing
+    from agent_runtimes.agents.hosted import (
+        HostedRefused,
+        read_people,
+        shared_with,
+        sharing_says,
+    )
+
+    _quiet()
+    asked = [("team", t) for t in team]
+    asked += [("organization", o) for o in organization]
+    asked += [("user", u) for u in user]
+    try:
+        if level not in SHARED_LEVELS:
+            raise SessionsRefused(f"--level is view or execute, not {level!r}.")
+        if show and (asked or remove):
+            raise SessionsRefused("--show changes nothing: say it alone.")
+        if remove and not asked:
+            raise SessionsRefused(
+                "Say who it is shared with no more: --team, --organization or --user."
+            )
+        token = _token()
+        if not token:
+            raise SessionsRefused(
+                "A session on Datalayer is shared signed in: `datalayer sign in`."
+            )
+        kept = _cloud(session_sharing(token, address))
+        http, iam_url = _iam(token)
+        try:
+            people = read_people(http, iam_url)
+            if asked:
+                named = [
+                    (
+                        kind,
+                        _shared_principal(
+                            http, iam_url, people, kind, who, kept, remove
+                        ),
+                    )
+                    for kind, who in asked
+                ]
+                said = shared_with(kept["sharing"], level, named, remove=remove)
+                kept = _cloud(session_sharing(token, address, said))
+        except HostedRefused as refused:
+            raise SessionsRefused(str(refused)) from None
+    except SessionsRefused as refused:
+        _exit(refused)
+        return
+    sharing = kept.get("sharing") or {}
+    if as_json:
+        print(
+            json.dumps(
+                {
+                    "address": address.upper(),
+                    "audience": kept.get("audience"),
+                    "shared_by_uid": kept.get("shared_by_uid"),
+                    "sharing": sharing,
+                    "collaborators": kept.get("collaborators") or [],
+                    "everyone": bool(kept.get("everyone")),
+                },
+                indent=1,
+            )
+        )
+        return
+    console.print(
+        f"Session {address.upper()} is shared with: {sharing_says(sharing, people)}.",
+        markup=False,
+        highlight=False,
+    )
+    console.print(
+        f"It may be shared with: {collaborators_say(kept, people)}.",
+        markup=False,
+        highlight=False,
+    )
 
 
 @app.command(name="import")
@@ -1973,10 +2303,19 @@ def import_(
     )
 
 
+# A session's channels: `agent sessions channels …`, a module of its own.
+from agent_runtimes.commands.session_channels import (  # noqa: E402
+    app as _channels_app,
+)
+
+app.add_typer(_channels_app)
+
+
 __all__ = [
     "SessionsRefused",
     "app",
     "everyones_rows",
+    "shared_rows",
     "reached_session",
     "said_turns",
     "delete_session",

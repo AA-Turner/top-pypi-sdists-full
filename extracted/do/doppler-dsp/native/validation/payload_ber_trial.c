@@ -3,14 +3,17 @@
  * (native/validation/lock_trials/PLAN_dttl_ber_5s.md, rev 4).
  *
  * One trial per call: --fc GHZ --esn0 DB --seed S [--secs 5] [--t0 1.333]
- * [--noiseless] [--slip K] [--no-acq] [--gap-kick D [--kick-periods N]]
- * [--no-reference] [--start-on-edge] [--tau-trace FILE] [--tlm-trace FILE].
- * Prints the
- * per-frame record as CSV on stdout (a provenance comment line first) and
- * its summary on stderr: the frames delivered, the recovery verdict and the
- * gap drift. Gates: --assert-clean, --assert-lost N,
+ * [--noiseless] [--slip K [--slip-len N]] [--other-data] [--pred-off N]
+ * [--random-out] [--no-acq] [--gap-kick D [--kick-periods N]] [--no-reference]
+ * [--start-on-edge] [--tau-trace FILE] [--tlm-trace FILE].
+ * Prints the per-frame record as CSV on stdout (a provenance comment line
+ * first) and its summary on stderr: the frames delivered, the alignment, the
+ * recovery verdict and the gap drift. Gates: --assert-clean,
+ * --assert-lost N, --assert-unaligned N, --assert-between N,
  * --assert-verdict NAME, --assert-not-recovered, --assert-slips N,
- * --assert-inverted-at-lock, --assert-pre-decl N.
+ * --assert-inverted-at-lock, --assert-pre-decl N, --assert-found N,
+ * --assert-missed N, --assert-misplaced N, --assert-fecf-failed N,
+ * --assert-by-finder N.
  *
  * The channel draw comes from the seed ALONE, so trial k has the same draw at
  * every SNR (plan §1, §2): f0 uniform +/-DP_CCSDS_415_SPAN_HZ, rate magnitude
@@ -36,12 +39,19 @@
  * recorded beside them. Each period's layout is checked against the bits it
  * carries, and a period whose TC frame cannot be placed whole is refused.
  * A frame is scored only if it is complete and starts at or after T0.
- * Receiver output j maps to truth symbol j + L. L at lock comes from a
- * full-range search over the first second of output; each frame is then
- * read at its own lag, tracked from the last placed frame's (PBT_LAG_LOCAL
- * says why, and that it is the meter's one declared deviation). A frame
- * whose lag moved is flagged. Bits are scored as delivered (the sign of the
- * real part); the complement's error count is recorded beside them.
+ * Receiver output j maps to truth symbol j + L, and each frame has its own
+ * L, detected on its own symbols through dp_ber_test.h or refused
+ * (doppler#3978): the best of a set of lags is never taken. A frame too
+ * short to be detected is read at the lag of the frames either side when
+ * they agree (pbt_align_all()), and one that has neither lag is read where
+ * the finder below put it. A frame with none of the three is "unaligned":
+ * lost, and in no error rate, since nothing says where its bits are. A
+ * frame whose lag moved is flagged. Whether a receiver FINDS its frames is a
+ * separate question, asked of the frames whose opening comes after the
+ * lock: the
+ * finder (dp_s415_find_frame()) reads the decisions alone, and the truth
+ * only judges the place it gives. Bits are scored as delivered (the sign of
+ * the real part); the complement's error count is recorded beside them.
  */
 #include "async_dsss_receiver_common.h"
 #include "doppler/async_dsss_receiver/async_dsss_receiver_core.h"
@@ -49,12 +59,15 @@
 #include "doppler/dp_complex.h"
 #include "doppler/dp_tlm/dp_tlm_core.h"
 #include "doppler/dp_tlm_capture/dp_tlm_capture_core.h"
+#include "doppler/frame_meter/frame_meter_core.h"
 #include "doppler/loop_filter/loop_filter_core.h"
 #include "doppler/mpsk/mpsk_core.h"
 #include "doppler/mpsk_receiver/mpsk_receiver_core.h"
 #include "dp_air_test.h"
+#include "dp_ber_test.h"
 #include "dp_dsss_test.h"
 #include "dp_s415_test.h"
+#include "dp_sync_test.h"
 #include "dp_test.h"
 #include <limits.h>
 #include <math.h>
@@ -75,28 +88,23 @@ enum
   PBT_START, /* the start sequence: not scored      */
   PBT_TC     /* the TC transfer frame: scored       */
 };
-/* The lag is truth symbol minus output index, and the truth counts from the
-   emitter's frame start, so the offset can span the whole trial: 20000
-   symbols covers a 5 s trial with room to spare. */
-#define PBT_LAG_MAX 20000L
-#define PBT_LAG_WIN 3000u /* outputs in the lock-time search: 1 s */
-/* The frame alignment (plan §3), the meter's one declared deviation: each
-   frame is scored at its OWN lag, searched within +-PBT_LAG_LOCAL symbols
-   of the last placed frame's lag, a flywheel on the truth. Where a frame
-   starts is given rather than found, because finding the 16-bit start
-   sequence at 4 dB is that marker's detection rate, not this receiver's
-   (exact on (1 - Pb)^16 = 72 % of frames at Pb 0.02). A frame is placed
-   when its payload's errors at the best lag in the window, undelivered bits
-   counted as errors, are within its own bound (PBT_FALSE_LOSS); a scored
-   frame that is not placed is LOST, and the flywheel keeps the last placed
-   lag. The window: the lag moves only by a whole-symbol slip, and over the
-   400 scored periods of the kick grid (seeds 980003-980007, kicks 0 to 0.3,
-   with and without the acquisition sequence, plan §3) no period moved by
-   more than one symbol net; +-4 is four times that. Pinned by
-   payload_ber_slip_count (a slip in the gap: every frame delivered) and
-   payload_ber_mapping_slip (a slip mid-payload: that frame lost, the rest
-   delivered). */
-#define PBT_LAG_LOCAL 4L
+/* How far behind its prediction an output may be, in symbols. The
+   prediction is the truth at the end of the push that delivered it, so it
+   is never ahead: a symbol is delivered after it is received (0). Behind,
+   it is the receiver's own delay and what the push held back: 3 to 6 over
+   2,862 frames of 600 trials (2.2 and 2.8 GHz; 4, 7 and 10 dB; seeds
+   980000-980099, 10 s), and a push is 1.1 symbols, so one more push either
+   way stays within 8. */
+#define PBT_LATE_MIN 0L
+#define PBT_LATE_MAX 8L
+/* The lag search's half-width, in symbols about the prediction: the one
+   that leaves the fewest frames without a detected lag. Wide, a short
+   frame's search reaches the gap and the dot pattern beside it, whose own
+   correlation lifts the detector's floor. Narrow, the floor is the mean of
+   few lags, and the threshold rises to hold its false-alarm rate on it
+   (doppler#3568). Of the 2,862 frames above, 89 had none at 16, 58 at 32,
+   46 at 64 and 66 at DP_BER_LAG_SPAN. */
+#define PBT_ALIGN_SPAN 64L
 /* The per-frame placement bound, set by the error it must catch: a frame
    read in place scores the channel's rate, one read off its place scores
    one half. It is a different statistic from PBT_SOUND_DB's pooled rate,
@@ -150,7 +158,8 @@ enum
 /* The recovery verdict's "rest sound" bound: the rest of the TC frames'
    error rate against the BPSK bound PBT_SOUND_DB below the trial's Es/N0
    (the theory floor_n_mapped_pb is read from, moved by that much). The
-   certified receiver sits 0.61 to 0.77 dB from the bound once settled
+   certified receiver's data symbols sit 0.76 to 0.87 dB from the bound
+   once settled
    (src/doppler/dsss/tests/validation/async_dsss_receiver/results.md,
    section 2.6), so 2 dB clears it with room, and a frame read one symbol
    off scores about 0.5, far over it at every Es/N0 of the plan. */
@@ -165,6 +174,11 @@ enum
    cases: the carrier off by 0.01 cycle (0.063), conjugated, or the chip
    read one late (about 1 or more). */
 #define PBT_GENIE_TOL 1e-3
+
+/* The chance that a record of random bits holds one false frame opening,
+   the search's own number (dp_syncword_max_errors_for()). A wrong repeat of
+   a real opening is priced beside it by dp_sync_misplace_pred(). */
+#define PBT_FIND_PFA 1e-6
 
 /* The four verdicts of a trial's recovery (plan §3), in precedence order:
    a whole-symbol slip in a scored period wins over everything (a symbol
@@ -223,7 +237,7 @@ sample_of_symbol (const dp_air_t *air, long target, uint64_t n_max)
 /* The genie (docs/design/payload-ber-genie.md): receive samples
    [k0, k0 + n) despread by the truth's chip under 1 - 2c, de-rotated by the
    truth's carrier phase and added into their truth symbol's sums, gy (in
-   phase) and gq (quadrature). Its decision is mpsk_bpsk_bit() on gy.
+   phase) and gq (quadrature). Its decision is dp_mpsk_bpsk_bit() on gy.
    `exact` reads dp_air_truth() at every sample: the genie's definition, at
    twice a trial's cost. Otherwise the truth is read at the block's two ends
    and interpolated between them: the transmitted chip count linearly, the
@@ -313,6 +327,16 @@ pbt_loss_bound (size_t n, double p, double alpha, double *upper)
   return k;
 }
 
+/* P(X > k) for X ~ Binomial(n, p), 0 < p < 1: the opening's miss rate. */
+static double
+pbt_binom_upper (size_t n, double p, size_t k)
+{
+  double acc = 0.0;
+  for (size_t i = n; i > k; i--)
+    acc += pbt_binom_pmf (n, p, i);
+  return acc;
+}
+
 /* P(X <= k) for X ~ Binomial(n, 1/2): the missed-loss tail of a frame read
    off its place. */
 static double
@@ -324,41 +348,137 @@ pbt_binom_lower_half (size_t n, size_t k)
   return acc;
 }
 
-/* Agreement of outputs [j0, j1) with the truth's bits at lag L: the sum of
-   sign(out_j) * (+1 for bit 0, -1 for bit 1: the library's 1 - 2b, the
-   convention of dp_bin_to_nrz), over TC-frame symbols only, the random
-   ones: the gap's constant run and the dot pattern would agree at lags a
-   few symbols off. */
-static double
-agree (const dp_air_t *air, const uint8_t *cls, long n_sym, const float *sgn,
-       size_t n_out, size_t j0, size_t j1, long L)
+/* The trial's outputs with the truth they are aligned to (doppler#3978). An
+   output's time already says which symbol it is, to about a push and the
+   receiver's delay, so the lag is DETECTED around that prediction
+   (dp_ber_align_at()) and then held to it: a peak on the span's edge, a peak
+   that does not stand out, or a lag the prediction does not allow is a
+   refusal. No lag is ever chosen. */
+typedef struct
 {
-  double acc = 0.0;
-  for (size_t j = j0; j < j1 && j < n_out; j++)
+  const float complex *out;
+  const long          *t_out; /* the truth symbol at each output's push end */
+  size_t               n_out;
+  const uint8_t       *truth; /* the transmitted bits */
+  long                 off;   /* added to the prediction: --pred-off */
+} pbt_rx_t;
+
+enum
+{
+  PBT_REFUSED,
+  PBT_DETECTED, /* on the frame's own symbols           */
+  PBT_BETWEEN,  /* from the detected frames either side */
+  PBT_FOUND     /* where the finder put its opening     */
+};
+
+typedef struct
+{
+  int         ok;   /* one of the four above */
+  long        lag;  /* output j carries truth symbol j + lag */
+  long        late; /* symbols the output is behind its prediction */
+  int         inverted;
+  const char *why;
+} pbt_align_t;
+
+/* The first output delivered once the truth had reached symbol n. */
+static size_t
+pbt_output_at (const pbt_rx_t *r, long n)
+{
+  size_t lo = 0, hi = r->n_out;
+  while (lo < hi)
     {
-      const long n = (long)j + L;
-      if (n < 0 || n >= n_sym || cls[n] != PBT_TC)
-        continue;
-      acc += (double)sgn[j] * (dp_air_symbol_bit (air, 0, n) > 0 ? -1.0 : 1.0);
+      const size_t mid = lo + (hi - lo) / 2;
+      if (r->t_out[mid] >= n)
+        hi = mid;
+      else
+        lo = mid + 1;
     }
-  return acc;
+  return lo;
 }
 
-/* |agreement| of outputs [j0, j1) at lag L, taken on each side of the
-   polarity declaration at output pol_j and summed. The receiver's outputs
-   before the declaration may read inverted and after it upright, so one
-   signed sum over a window holding the declaration cancels at the true lag,
-   and a wrong lag wins the search. With no declaration in [j0, j1) it is
-   |agree| over the whole window. */
-static double
-agree_split (const dp_air_t *air, const uint8_t *cls, long n_sym,
-             const float *sgn, size_t n_out, size_t j0, size_t j1, long L,
-             size_t pol_j)
+/* The alignment on a marker inside truth symbols [n0, n1): the earliest that
+   gives one with dir +1, the latest with -1. */
+static pbt_align_t
+pbt_align (const pbt_rx_t *r, long n0, long n1, int dir)
 {
-  if (pol_j <= j0 || pol_j >= j1)
-    return fabs (agree (air, cls, n_sym, sgn, n_out, j0, j1, L));
-  return fabs (agree (air, cls, n_sym, sgn, n_out, j0, pol_j, L))
-         + fabs (agree (air, cls, n_sym, sgn, n_out, pol_j, j1, L));
+  pbt_align_t a = { 0, 0, 0, 0, "no output" };
+  /* From the end, the prediction is made where the markers can lie, so a
+     slip earlier in the frame is not in it. */
+  const long reach = (long)DP_BER_SYNC_SYMS * (DP_BER_ALIGN_TRIES + 1) / 2;
+  if (dir < 0 && n1 - n0 > reach)
+    n0 = n1 - reach;
+  const size_t j = pbt_output_at (r, n0);
+  if (j == r->n_out || n1 <= n0)
+    return a;
+  const long base = n0 - (long)j + r->off;
+  if (base < 0 || base > n0)
+    {
+      a.why = "the prediction is outside the record";
+      return a;
+    }
+  const size_t        len = (size_t)(n1 - n0);
+  const size_t        n   = len < DP_BER_SYNC_SYMS ? len : DP_BER_SYNC_SYMS;
+  dp_ber_marker_t     mk;
+  const dp_ber_sync_t sy = dp_ber_align_at (
+      r->out, r->n_out, r->truth + base, (size_t)(n1 - base),
+      (size_t)((dir < 0 ? n1 - (long)n : n0) - base), n, PBT_ALIGN_SPAN, dir,
+      &mk, NULL);
+  a.lag      = base + sy.lag;
+  a.inverted = cos (sy.phase) < 0.0;
+  a.why      = sy.why;
+  if (!sy.ok)
+    return a;
+  const long at = base + (long)mk.t0;
+  a.late        = at - (long)pbt_output_at (r, at) + r->off - a.lag;
+  a.ok = a.late >= PBT_LATE_MIN && a.late <= PBT_LATE_MAX ? PBT_DETECTED
+                                                          : PBT_REFUSED;
+  if (!a.ok)
+    a.why = "a lag its outputs' times do not allow";
+  return a;
+}
+
+/* Period k's alignment on its start sequence and TC frame. */
+static pbt_align_t
+pbt_align_period (const pbt_rx_t *r, const dp_s415_draw_t *pd,
+                  const uint8_t *cls, size_t k, int dir)
+{
+  const long p1 = (long)(pd->period_at[k] + pd->period_len[k]);
+  long       a  = (long)pd->period_at[k];
+  while (a < p1 && cls[a] < PBT_START)
+    a++;
+  return pbt_align (r, a, p1, dir);
+}
+
+/* Every period's alignment. One too short to be detected on its own symbols
+   is read between its neighbors: at the lag detected nearest before it, at
+   that frame's end, when the nearest detected after it, at that frame's
+   start, has the same lag. The lag then comes from them and never from this
+   frame's errors, which are scored whatever they are. Where they differ,
+   the lag moved somewhere between and the frame stays refused. Their
+   polarity may differ, across the declaration: it moves no symbol, and the
+   scoring has its own rule for it. */
+static void
+pbt_align_all (const pbt_rx_t *r, const dp_s415_draw_t *pd, const uint8_t *cls,
+               pbt_align_t *al)
+{
+  for (size_t k = 0; k < pd->n_periods; k++)
+    al[k] = pbt_align_period (r, pd, cls, k, 1);
+  for (size_t k = 1; k + 1 < pd->n_periods; k++)
+    {
+      if (al[k].ok || pbt_output_at (r, (long)pd->period_at[k]) == r->n_out)
+        continue;
+      pbt_align_t before = { 0 };
+      for (size_t a = k; a > 0 && !before.ok; a--)
+        before = pbt_align_period (r, pd, cls, a - 1, -1);
+      size_t b = k + 1;
+      while (b + 1 < pd->n_periods && al[b].ok != PBT_DETECTED)
+        b++;
+      if (before.ok && al[b].ok == PBT_DETECTED && before.lag == al[b].lag)
+        {
+          al[k]    = before;
+          al[k].ok = PBT_BETWEEN;
+        }
+    }
 }
 
 /* The strobe trace, placed on the truth: one rx.sym.t record becomes one
@@ -449,6 +569,7 @@ main (int argc, char **argv)
   const double   t0        = arg_or (argc, argv, "--t0", 1.333333333);
   const int      noiseless = has_flag (argc, argv, "--noiseless");
   const long     slip      = (long)arg_or (argc, argv, "--slip", -1.0);
+  const long     slip_len  = (long)arg_or (argc, argv, "--slip-len", 1.0);
   const double   kick_syms = arg_or (argc, argv, "--gap-kick", 0.0);
   /* The integrator is a fractional rate (ctrl = integ * R, ratesync_core.c),
      so an offset d held over the window drifts the timing by d symbols per
@@ -464,8 +585,9 @@ main (int argc, char **argv)
      symbol-normalized). The full 2 % settle (778.5 symbols) outlasts the
      725-symbol payload, so it cannot split a frame; a residual left by the
      gap is largest inside the first decay time. */
-  const size_t first_n = (size_t)ceil (dp_loop_filter_settle_time (
-      ASYNC_DSSS_RX_DEMOD_BN_TIMING, ASYNC_DSSS_RX_DEMOD_ZETA, exp (-1.0)));
+  const size_t first_n = (size_t)ceil (
+      dp_loop_filter_settle_time (DP_ASYNC_DSSS_RX_DEMOD_BN_TIMING,
+                                  DP_ASYNC_DSSS_RX_DEMOD_ZETA, exp (-1.0)));
 
   uint8_t code[PBT_SF];
   dp_dsss_gold_1023 (code);
@@ -635,6 +757,7 @@ main (int argc, char **argv)
   float complex *x      = dp_xmalloc (PBT_PUSH * sizeof *x);
   float complex *out    = dp_xmalloc (cap * sizeof *out);
   uint8_t       *lock_j = dp_xmalloc (cap); /* the lock flag at each output */
+  long          *t_out  = dp_xmalloc (cap * sizeof *t_out);
   size_t         n_out  = 0;
   long           sync_blk = -1;
   /* The polarity declaration (the code-only reference): the first output
@@ -702,8 +825,12 @@ main (int argc, char **argv)
         sync_blk = (long)b;
       if (rx_note_declaration (rx, &pol_j, n_out))
         pol_blk = (long)b;
+      const long at_end = truth_sym (&air, air.n_out);
       for (size_t k = 0; k < got; k++)
-        lock_j[n_out + k] = (uint8_t)locked;
+        {
+          lock_j[n_out + k] = (uint8_t)locked;
+          t_out[n_out + k]  = at_end;
+        }
       n_out += got;
     }
   if (tcap)
@@ -723,56 +850,123 @@ main (int argc, char **argv)
   const double t_decl
       = pol_blk < 0 ? NAN : (double)(pol_blk + 1) * PBT_PUSH / DP_CCSDS_415_FS;
 
-  /* The outputs as signs of the BPSK real part, scored as delivered (plan §6).
-     The slip proof drops output `slip`, so every later output shifts by one.
-   */
+  /* The slip proof drops `slip_len` outputs from output `slip` on, so every
+     later output moves up by that many. */
+  if (slip >= 0 && slip_len > 0 && (size_t)(slip + slip_len) < n_out)
+    {
+      const size_t to = (size_t)slip, from = to + (size_t)slip_len;
+      memmove (out + to, out + from, (n_out - from) * sizeof *out);
+      memmove (lock_j + to, lock_j + from, n_out - from);
+      memmove (t_out + to, t_out + from, (n_out - from) * sizeof *t_out);
+      n_out -= (size_t)slip_len;
+      if (pol_j != SIZE_MAX && to < pol_j)
+        pol_j = pol_j > from ? pol_j - (size_t)slip_len : to;
+    }
+  /* --random-out: decisions that carry no signal. Nothing may be read. */
+  if (has_flag (argc, argv, "--random-out"))
+    {
+      uint32_t coin = 415u + seed;
+      for (size_t j = 0; j < n_out; j++)
+        out[j] = dp_uni (&coin) < 0.5 ? -1.0f : 1.0f;
+    }
+  /* The outputs as signs of the BPSK real part, scored as delivered (plan
+     §6). */
   float *sgn = dp_xmalloc (n_out * sizeof *sgn);
   for (size_t j = 0; j < n_out; j++)
     sgn[j] = crealf (out[j]) >= 0.0f ? 1.0f : -1.0f;
-  if (slip >= 0 && (size_t)slip < n_out)
-    {
-      memmove (sgn + slip, sgn + slip + 1, (n_out - slip - 1) * sizeof *sgn);
-      memmove (lock_j + slip, lock_j + slip + 1, n_out - slip - 1);
-      n_out--;
-      if (pol_j != SIZE_MAX && (size_t)slip < pol_j)
-        pol_j--;
-    }
 
-  /* The lock-time lag L: the best agreement over the first second of
-     outputs after the receiver locks, searched over the full range, its
-     magnitude taken on each side of the polarity declaration (agree_split).
-     Fixed for the trial (plan §4). With no lock there is no L and no scored
-     frame. */
+  /* The truth the outputs are aligned to. --other-data replaces it with bits
+     nobody sent: the failing case of the alignment, which must refuse. */
+  uint8_t *truth = dp_xmalloc ((size_t)n_sym);
+  uint32_t other = 3978u + seed;
+  for (long n = 0; n < n_sym; n++)
+    truth[n] = has_flag (argc, argv, "--other-data")
+                   ? (uint8_t)(dp_uni (&other) < 0.5)
+                   : (uint8_t)(dp_air_symbol_bit (&air, 0, n) > 0);
+  const pbt_rx_t rec = { out, t_out, n_out, truth,
+                         (long)arg_or (argc, argv, "--pred-off", 0.0) };
+
+  /* The lag at lock, from the first TC frame that gives one: the clean
+     mapping's reference (lag_flag). Each frame is then read at its own. */
   size_t j_lock = 0;
   while (j_lock < n_out && !lock_j[j_lock])
     j_lock++;
-  long   L     = 0;
-  int    has_L = 0;
-  double best  = -1.0;
-  if (j_lock < n_out)
-    for (long c = -PBT_LAG_MAX; c <= PBT_LAG_MAX; c++)
-      {
-        const double a = agree_split (&air, cls, n_sym, sgn, n_out, j_lock,
-                                      j_lock + PBT_LAG_WIN, c, pol_j);
-        if (a > best)
-          {
-            best  = a;
-            L     = c;
-            has_L = 1;
-          }
-      }
+  const long  n_lock   = j_lock < n_out ? t_out[j_lock] : n_sym;
+  pbt_align_t at_lock  = { 0, 0, 0, 0, "never locked" };
+  int         inv_lock = -1; /* the sense read before the declaration */
+  for (size_t k = 0; k < pd.n_periods; k++)
+    {
+      const long p1 = (long)(pd.period_at[k] + pd.period_len[k]);
+      long       a  = (long)pd.period_at[k];
+      while (a < p1 && (a < n_lock || cls[a] < PBT_START))
+        a++;
+      if (a >= p1)
+        continue;
+      if (inv_lock < 0)
+        {
+          const long  decl = pol_j < n_out ? t_out[pol_j] : n_sym;
+          pbt_align_t pre  = pbt_align (&rec, a, p1 < decl ? p1 : decl, 1);
+          if (pre.ok)
+            inv_lock = pre.inverted;
+        }
+      at_lock = pbt_align (&rec, a, p1, 1);
+      if (at_lock.ok)
+        break;
+    }
+  pbt_align_t *al = dp_xmalloc (pd.n_periods * sizeof *al);
+  pbt_align_all (&rec, &pd, cls, al);
 
-  /* The agreement's sign at lock, over the window's outputs before the
-     polarity declaration: negative when the receiver's outputs start
-     inverted. Not an orientation: the payload is read as delivered. It is
-     the premise the pins on a trial that starts inverted assert
-     (--assert-inverted-at-lock). */
-  const size_t lock_end = pol_j > j_lock && pol_j < j_lock + PBT_LAG_WIN
-                              ? pol_j
-                              : j_lock + PBT_LAG_WIN;
-  const double agree_lock
-      = has_L ? agree (&air, cls, n_sym, sgn, n_out, j_lock, lock_end, L)
-              : 0.0;
+  /* The frames a receiver finds in its own decisions from the lock on, the
+     first in each period by the outputs' times. A second one in a period, or
+     one in none, is a false frame. */
+  dp_s415_frame_hit_t *fnd     = dp_xmalloc (pd.n_periods * sizeof *fnd);
+  uint8_t             *has_fnd = calloc (pd.n_periods, 1);
+  uint8_t             *dec     = dp_xmalloc (n_out + 1);
+  dp_syncword_state_t *opening = dp_s415_opening ();
+  DP_REQUIRE (has_fnd != NULL && opening != NULL);
+  for (size_t j = 0; j < n_out; j++)
+    dec[j] = sgn[j] < 0.0f;
+  const int find_t
+      = dp_syncword_max_errors_for (opening, n_out - j_lock + 1, PBT_FIND_PFA);
+  DP_REQUIRE (find_t >= 0);
+  size_t n_false = 0;
+  for (size_t j = j_lock, k = 0; j < n_out;)
+    {
+      dp_s415_frame_hit_t h;
+      if (!dp_s415_find_frame (opening, dec + j, n_out - j, (uint32_t)find_t,
+                               &h))
+        break;
+      h.at += j;
+      while (k + 1 < pd.n_periods && (long)pd.period_at[k + 1] <= t_out[h.at])
+        k++;
+      if (has_fnd[k] || t_out[h.at] < (long)pd.period_at[k])
+        n_false++;
+      else
+        {
+          fnd[k]     = h;
+          has_fnd[k] = 1;
+        }
+      /* A length is believed only where the check passed. */
+      j = h.at
+          + (h.fecf == 1 ? DP_CCSDS_415_ACQ_BITS + DP_CCSDS_415_START_BITS
+                               + 8u * h.octets
+                         : DP_S415_KNOWN_BITS);
+    }
+  /* A frame neither its own symbols nor its neighbors gave a lag is read
+     where the finder put it. That place rests on the bits known beforehand,
+     at PBT_FIND_PFA, and never on the check or the truth. One the finder did
+     not place stays refused. */
+  for (size_t k = 0; k < pd.n_periods; k++)
+    if (al[k].ok == PBT_REFUSED && has_fnd[k])
+      {
+        long open = (long)pd.period_at[k];
+        while (open < n_sym && cls[open] < PBT_ACQ)
+          open++;
+        al[k].ok  = PBT_FOUND;
+        al[k].lag = open - (long)fnd[k].at;
+      }
+  const long L     = at_lock.lag;
+  const int  has_L = at_lock.ok;
 
   const double chip_rate = dp_ccsds_415_chip_rate (fc);
   const double drift_chips
@@ -780,6 +974,16 @@ main (int argc, char **argv)
   const double Pb = dp_ber_theory_ser (2, pow (10.0, esn0 / 10.0));
   const double p_sound
       = dp_ber_theory_ser (2, pow (10.0, (esn0 - PBT_SOUND_DB) / 10.0));
+
+  /* The finder's own rates at this Es/N0, from the opening's bits: more
+     errors in it than the search allows, and a repeat of it that fits
+     better. The summary allows the misses these predict and no more. */
+  const double find_miss
+      = noiseless ? 0.0
+                  : pbt_binom_upper (DP_S415_KNOWN_BITS, Pb, (size_t)find_t);
+  const double find_repeat
+      = dp_sync_misplace_pred (opening->marker, DP_S415_KNOWN_BITS,
+                               noiseless ? 0.0 : Pb, DP_CCSDS_415_ACQ_BITS, 1);
 
   printf ("# harness=%s build=%s host=%s argv=\"", h_sha, b_sha, host);
   for (int i = 0; i < argc; i++)
@@ -790,11 +994,11 @@ main (int argc, char **argv)
       "noiseless=%d slip=%ld t0_s=%.6f secs=%.1f drift_chips=%.3f "
       "lag_lock=%ld has_lag=%d t_sync_s=%.4f first_n=%zu "
       "gap_kick_syms=%.4f kick_periods=%zu frame=builder n_periods=%zu "
-      "no_acq=%d t_decl_s=%.4f agree_lock=%.0f\n",
+      "no_acq=%d t_decl_s=%.4f inv_lock=%d find_false=%zu find_p_miss=%.6g\n",
       fc / 1e9, esn0, seed, f0, rate, frame_off, 1e6 * e.lag_s, 8807u + seed,
       noiseless, slip, t0, secs, drift_chips, L, has_L, t_sync, first_n,
       kick_syms, kick_periods, pd.n_periods, has_flag (argc, argv, "--no-acq"),
-      t_decl, agree_lock);
+      t_decl, inv_lock, n_false, find_miss + find_repeat);
   printf ("frame,t_start_s,scored,reason,n_payload_bits,n_errors,"
           "n_err_complement,longest_error_run,floor_n_mapped_pb,"
           "sync_flag_frac,"
@@ -802,7 +1006,8 @@ main (int argc, char **argv)
           "n_first_mapped,octets,period_len,n_acq_bits,n_acq_errors,"
           "n_acq_mapped,n_slips,slip_net,gap_drift,delivered,payload_errors,"
           "loss_bound,start_errors,pre_decl,inverted,genie_errors,tau_n,"
-          "tau_sum,tau_ss\n");
+          "tau_sum,tau_ss,aligned,late,findable,found,found_lag,found_right,"
+          "fecf\n");
 
   /* Accumulators for the clean mapping's assertion (--assert-clean).
    */
@@ -822,13 +1027,27 @@ main (int argc, char **argv)
   /* Scored frames read before the declaration, those delivered, and those
      after it that read inverted (the receiver's fault: must be 0). */
   size_t d_pre = 0, d_pre_deliv = 0, d_inv = 0;
-  long   L_prev  = L; /* the flywheel: the last placed frame's lag */
+  long   L_prev    = L;     /* the last aligned frame's lag, */
+  int    L_known   = has_L; /* once there is one          */
+  size_t d_unal    = 0;     /* scored frames whose alignment was refused */
+  size_t d_between = 0;     /* and those read at their neighbors' lag */
+  size_t d_byfind  = 0;     /* and those read where the finder put them */
+  size_t d_early   = 0;     /* frames that open before the lock */
+  long   late_lo = LONG_MAX, late_hi = LONG_MIN;
   size_t r_gd_n  = 0; /* scored gaps with a drift, its sum of squares, */
   double r_gd_ss = 0.0, r_gd_max = 0.0; /* and its largest magnitude */
   /* The genie over every complete frame from T0, the band pin's set: its
      errors and bits, and the moments of its in-phase sum, sign-corrected
      by the truth (v), and of its quadrature sum. */
   size_t ge_err = 0, ge_n = 0;
+  /* The finder's frames, over those whose opening comes after the lock:
+     found at their own place, missed, found elsewhere, and of those at
+     their own place the ones whose FECF failed. Then, over the frames read
+     at their neighbors' lag, those it found and those it found there. */
+  size_t                  w_right = 0, w_miss = 0, w_off = 0, w_fecf = 0;
+  size_t                  w_btw = 0, w_btw_same = 0;
+  dp_frame_meter_state_t *fer = dp_frame_meter_create (0, 0.0);
+  DP_REQUIRE (fer != NULL);
   /* The timing-error meter over the trial (docs/design/payload-ber-genie.md
      section 3): strobes, their sum and sum of squares. */
   size_t tm_n  = 0;
@@ -847,46 +1066,24 @@ main (int argc, char **argv)
       const double   t_end
           = s1 == UINT64_MAX ? NAN : (double)s1 / DP_CCSDS_415_FS;
 
-      /* The frame's own lag, searched about the flywheel's, from the
-         outputs that fall in its symbols, and the lock flag's fraction over
-         those outputs. */
-      size_t lf_j0 = 0, lf_j1 = 0, lock_n = 0, out_n = 0;
-      for (size_t j = 0; has_L && j < n_out; j++)
-        {
-          const long n = (long)j + L_prev;
-          if (n < p0 || n >= p1)
-            continue;
-          if (out_n == 0)
-            lf_j0 = j;
-          lf_j1 = j + 1;
-          out_n++;
-          lock_n += lock_j[j];
-        }
-      long lag_frame = L_prev;
-      int  lag_flag  = 0;
-      if (out_n > 0)
-        {
-          double bestf = -1.0;
-          for (long c = L_prev - PBT_LAG_LOCAL; c <= L_prev + PBT_LAG_LOCAL;
-               c++)
-            {
-              const double a = agree_split (&air, cls, n_sym, sgn, n_out,
-                                            lf_j0, lf_j1, c, pol_j);
-              if (a > bestf)
-                {
-                  bestf     = a;
-                  lag_frame = c;
-                }
-            }
-          lag_flag = lag_frame != L_prev;
-        }
-        /* The output sign for truth symbol n at the frame's lag; 0: none. */
+      /* The outputs delivered while the frame was on the air, and the lock
+         flag's fraction over them. */
+      const size_t lf_j0  = pbt_output_at (&rec, p0);
+      const size_t lf_j1  = pbt_output_at (&rec, p1);
+      const size_t out_n  = lf_j1 - lf_j0;
+      size_t       lock_n = 0;
+      for (size_t j = lf_j0; j < lf_j1; j++)
+        lock_n += lock_j[j];
+      const pbt_align_t fa        = al[k];
+      const long        lag_frame = fa.lag;
+      const int         lag_flag  = fa.ok && L_known && lag_frame != L_prev;
+      /* The output sign for truth symbol n at the frame's lag; 0: none. */
 /* The bit an output's sign decides, under the library's 1 - 2b (the
-   convention of dp_bin_to_nrz and of agree()): negative is bit 1. Every
+   convention of dp_bin_to_nrz): negative is bit 1. Every
    sequence the trial scores reads its bits through this one mapping. */
 #define PBT_BIT_OF(x) ((x) < 0.0f)
 #define PBT_SIGN(n)                                                           \
-  (has_L && (n) - lag_frame >= 0 && (size_t)((n) - lag_frame) < n_out         \
+  (fa.ok && (n) - lag_frame >= 0 && (size_t)((n) - lag_frame) < n_out         \
        ? sgn[(n) - lag_frame]                                                 \
        : 0.0f)
       /* The period's TC-frame symbols, and what the receiver mapped to them;
@@ -897,12 +1094,12 @@ main (int argc, char **argv)
       size_t g_pb = 0, g_err = 0, g_map = 0; /* the start sequence */
       size_t g_j0 = SIZE_MAX; /* the start sequence's first output */
       /* The genie's errors over the TC frame: every symbol, delivered or
-         not, decided by mpsk_bpsk_bit() on its in-phase sum. */
+         not, decided by dp_mpsk_bpsk_bit() on its in-phase sum. */
       size_t genie_e = 0;
       for (long n = p0; n < p1 && n < n_sym; n++)
         if (cls[n] == PBT_TC)
-          genie_e
-              += mpsk_bpsk_bit (gy[n]) != (dp_air_symbol_bit (&air, 0, n) > 0);
+          genie_e += dp_mpsk_bpsk_bit (gy[n])
+                     != (dp_air_symbol_bit (&air, 0, n) > 0);
       for (long n = p0; n < p1 && n < n_sym; n++)
         {
           if (cls[n] == PBT_ACQ)
@@ -969,11 +1166,13 @@ main (int argc, char **argv)
           scored = 0;
           reason = "truncated";
         }
-      else if (n_map == 0)
+      else if (out_n == 0)
         {
           scored = 0;
           reason = "no_output";
         }
+      else if (!fa.ok)
+        reason = "unaligned";
 
 #undef PBT_SIGN
 #undef PBT_BIT_OF
@@ -995,13 +1194,72 @@ main (int argc, char **argv)
       const size_t k_n
           = n_pb ? pbt_loss_bound (n_pb, p_sound, PBT_FALSE_LOSS, &ub_n) : 0;
       const int    placed   = n_pb > 0 && e_o <= k_n;
-      const int    deliv    = scored && placed;
       const int    inverted = scored && !pre_decl && !placed && e_inv <= k_n;
       const size_t g_o      = pre_decl && e_inv < e_up
                                   ? (g_map - g_err) + (g_pb - g_map)
                                   : g_err + (g_pb - g_map);
-      if (placed)
-        L_prev = lag_frame;
+      if (fa.ok)
+        {
+          L_prev  = lag_frame;
+          L_known = 1;
+          if (fa.ok == PBT_DETECTED && fa.late < late_lo)
+            late_lo = fa.late;
+          if (fa.ok == PBT_DETECTED && fa.late > late_hi)
+            late_hi = fa.late;
+        }
+      /* The finder's place against the truth: this frame's own lag where it
+         was detected, and otherwise the frame's bits, which read about one
+         half wrong anywhere else. */
+      long open = p0;
+      while (open < p1 && open < n_sym && cls[open] < PBT_ACQ)
+        open++;
+      /* A receiver finds a frame by its opening. One that opens before the
+         lock can never be delivered, however well the rest of it reads: it
+         is lost, and lost before sync, since it starts before it too. */
+      const int  early       = scored && open < n_lock;
+      const int  findable    = scored && out_n > 0 && !early;
+      const int  found       = findable && has_fnd[k];
+      const long found_lag   = found ? open - (long)fnd[k].at : 0;
+      int        found_right = 0;
+      if (found && fa.ok == PBT_DETECTED)
+        found_right = found_lag == lag_frame;
+      else if (found)
+        {
+          size_t wrong = 0;
+          for (long n = open; n < p1 && n < n_sym; n++)
+            if (cls[n] == PBT_TC)
+              {
+                const long j = n - found_lag;
+                wrong += j < 0 || (size_t)j >= n_out
+                         || (dec[j] ^ fnd[k].inverted) != truth[n];
+              }
+          found_right = n_pb > 0 && wrong <= k_n;
+        }
+      /* A frame no receiver would have found is lost, however well its bits
+         read at the place the truth gives. */
+      const int deliv
+          = scored && placed && !early && !(findable && !found_right);
+      const int fecf = found ? fnd[k].fecf == 1 : 0;
+      if (findable)
+        {
+          /* A frame at the wrong place is an error whatever its check says. */
+          dp_frame_meter_add (fer, found, found_right && fecf);
+          w_right += found_right;
+          w_miss += !found;
+          w_off += found && !found_right;
+          w_fecf += found_right && !fecf;
+          if (fa.ok == PBT_BETWEEN)
+            {
+              w_btw++;
+              w_btw_same += found && found_lag == lag_frame;
+            }
+          if (!found || !found_right)
+            fprintf (stderr,
+                     "%s: seed %u period %ld t_start %.3f s, %zu bits, "
+                     "found lag %ld, detected lag %ld (%d)\n",
+                     found ? "misplaced" : "missed", seed, k, t_start, n_pb,
+                     found_lag, lag_frame, fa.ok);
+        }
       const double frac    = out_n ? (double)lock_n / (double)out_n : NAN;
       size_t       n_slips = 0;
       long         net     = 0;
@@ -1047,7 +1305,12 @@ main (int argc, char **argv)
               tau_s1 += tau;
               tau_s2 += tau * tau;
             }
-      if (scored && !placed)
+      if (scored && !fa.ok)
+        fprintf (stderr,
+                 "unaligned: seed %u period %ld t_start %.3f s, %zu bits: "
+                 "%s\n",
+                 seed, k, t_start, n_pb, fa.why);
+      else if (scored && !placed)
         fprintf (
             stderr,
             "lost: seed %u period %ld t_start %.3f s, lag %ld (moved %d), "
@@ -1060,7 +1323,7 @@ main (int argc, char **argv)
             {
               const int    bit = dp_air_symbol_bit (&air, 0, n) > 0;
               const double v   = bit ? -gy[n] : gy[n];
-              ge_err += mpsk_bpsk_bit (gy[n]) != bit;
+              ge_err += dp_mpsk_bpsk_bit (gy[n]) != bit;
               ge_n++;
               ge_s1 += v;
               ge_s2 += v * v;
@@ -1076,6 +1339,10 @@ main (int argc, char **argv)
                 r_gd_max = fabs (gap_drift);
             }
           d_sent++;
+          d_unal += !fa.ok;
+          d_between += fa.ok == PBT_BETWEEN;
+          d_byfind += fa.ok == PBT_FOUND;
+          d_early += early;
           d_deliv += deliv;
           tm_n += tau_n;
           tm_s1 += tau_s1;
@@ -1088,8 +1355,8 @@ main (int argc, char **argv)
               d_bits += n_pb;
               d_err += e_o;
             }
-          d_st0 += g_o == 0;
-          d_st2 += g_o <= 2;
+          d_st0 += fa.ok && g_o == 0;
+          d_st2 += fa.ok && g_o <= 2;
           r_slips += n_slips;
           r_net += net;
           a_err += n_err;
@@ -1102,12 +1369,13 @@ main (int argc, char **argv)
       printf (
           "%ld,%.6f,%d,%s,%zu,%zu,%zu,%zu,%.6g,%.4f,%ld,%d,%zu,%zu,%zu,"
           "%zu,%zu,%zu,%zu,%zu,%zu,%zu,%ld,%.4f,%d,%zu,%zu,%zu,%d,%d,%zu,%zu,"
-          "%.9g,%.9g\n",
+          "%.9g,%.9g,%d,%ld,%d,%d,%ld,%d,%d\n",
           k, t_start, scored, reason, n_pb, n_err, n_map - n_err, run_max,
           (double)n_map * Pb, frac, lag_frame, lag_flag, n_map, f_pb, f_err,
           f_map, pd.octets[k], pd.period_len[k], q_pb, q_err, q_map, n_slips,
           net, gap_drift, deliv, e_o, k_n, g_o, pre_decl, inverted, genie_e,
-          tau_n, tau_s1, tau_s2);
+          tau_n, tau_s1, tau_s2, fa.ok, fa.late, findable, found, found_lag,
+          found_right, fecf);
       if (s1 == UINT64_MAX)
         break;
     }
@@ -1115,10 +1383,12 @@ main (int argc, char **argv)
   /* The clean mapping's gate (plan §4): zero errors and no scored frame's
      lag moved. A slip's gate is --assert-lost, below. */
   int fail = 0;
-  if (has_flag (argc, argv, "--assert-clean") && (a_err || a_flag))
+  if (has_flag (argc, argv, "--assert-clean") && (a_err || a_flag || d_unal))
     {
-      fprintf (stderr, "ASSERT clean: errors=%zu flagged=%zu\n", a_err,
-               a_flag);
+      fprintf (stderr,
+               "ASSERT clean: errors=%zu flagged=%zu "
+               "unaligned=%zu\n",
+               a_err, a_flag, d_unal);
       fail = 1;
     }
   /* The recovery verdicts (plan §3, amendment D): the first N payload
@@ -1159,15 +1429,56 @@ main (int argc, char **argv)
       c = c * (double)(DP_CCSDS_415_START_BITS - e) / (double)(e + 1u);
     }
   fprintf (stderr,
-           "frames: sent %zu, delivered %zu, lost %zu, ber over delivered "
-           "%.4g; start sequence exact %zu (expect %.1f), within 2 %zu "
+           "frames: sent %zu, delivered %zu, lost %zu (%zu opened before the "
+           "lock), ber over delivered %.4g; start sequence exact %zu (expect "
+           "%.1f), within 2 %zu "
            "(expect %.1f)\n",
-           d_sent, d_deliv, d_sent - d_deliv, p_d, d_st0, b0 * (double)d_sent,
-           d_st2, b2 * (double)d_sent);
+           d_sent, d_deliv, d_sent - d_deliv, d_early, p_d, d_st0,
+           b0 * (double)d_sent, d_st2, b2 * (double)d_sent);
+  fprintf (stderr,
+           "alignment: %zu of %zu frames unaligned, %zu read at their "
+           "neighbors' lag, %zu where the finder put them; the rest %ld to "
+           "%ld symbols behind their outputs' times\n",
+           d_unal, d_sent, d_between, d_byfind,
+           late_lo > late_hi ? 0L : late_lo, late_lo > late_hi ? 0L : late_hi);
   fprintf (stderr,
            "polarity: declared at %.3f s (T0 %.3f s); pre-declaration frames "
            "%zu, %zu delivered; inverted after the declaration %zu\n",
            t_decl, t0, d_pre, d_pre_deliv, d_inv);
+  {
+    const dp_ber_interval_t r = dp_frame_meter_fer (fer);
+    fprintf (stderr,
+             "finder: %zu frames after the lock, %zu found in place, %zu "
+             "missed, %zu misplaced, %zu false; FECF failed on %zu of those "
+             "in place; frame error rate %.4g (%.4g to %.4g); %zu of %zu "
+             "read at their neighbors' lag found there; %d errors of %u bits "
+             "allowed, a false opening %.0e a record, a wrong repeat %.1e a "
+             "frame\n",
+             fer->frames, w_right, w_miss, w_off, n_false, w_fecf, r.p_hat,
+             r.lo, r.hi, w_btw_same, w_btw, find_t, DP_S415_KNOWN_BITS,
+             PBT_FIND_PFA, find_repeat);
+  }
+  {
+    const struct
+    {
+      const char *name;
+      size_t      n;
+    } want[] = { { "--assert-found", w_right },
+                 { "--assert-missed", w_miss },
+                 { "--assert-misplaced", w_off + n_false },
+                 { "--assert-fecf-failed", w_fecf },
+                 { "--assert-by-finder", d_byfind },
+                 { "--assert-early", d_early } };
+    for (size_t w = 0; w < sizeof want / sizeof want[0]; w++)
+      for (int i = 1; i + 1 < argc; i++)
+        if (strcmp (argv[i], want[w].name) == 0
+            && strtoul (argv[i + 1], NULL, 10) != want[w].n)
+          {
+            fprintf (stderr, "ASSERT %s: %s, read %zu\n", want[w].name + 9,
+                     argv[i + 1], want[w].n);
+            fail = 1;
+          }
+  }
   /* The per-frame bound at this trial's Es/N0 for the shortest and the
      longest TC frame: n, k(n) and both tails (PBT_FALSE_LOSS says why). */
   for (int e = 0; e < 2; e++)
@@ -1194,6 +1505,26 @@ main (int argc, char **argv)
                  d_sent - d_deliv, d_sent);
         fail = 1;
       }
+  /* --assert-unaligned N: scored frames whose alignment was refused. They
+     are among the lost and in no error rate. */
+  for (int i = 1; i + 1 < argc; i++)
+    if (strcmp (argv[i], "--assert-unaligned") == 0
+        && d_unal != (size_t)strtoul (argv[i + 1], NULL, 10))
+      {
+        fprintf (stderr, "ASSERT unaligned: %s, read %zu\n", argv[i + 1],
+                 d_unal);
+        fail = 1;
+      }
+  /* --assert-between N: scored frames read at their neighbors' lag, the
+     premise of the pin on that rule. */
+  for (int i = 1; i + 1 < argc; i++)
+    if (strcmp (argv[i], "--assert-between") == 0
+        && d_between != (size_t)strtoul (argv[i + 1], NULL, 10))
+      {
+        fprintf (stderr, "ASSERT between: %s, read %zu\n", argv[i + 1],
+                 d_between);
+        fail = 1;
+      }
   /* --assert-pre-decl N: scored frames read before the declaration, the
      premise of the pin on a trial that declares after T0. */
   for (int i = 1; i + 1 < argc; i++)
@@ -1207,11 +1538,9 @@ main (int argc, char **argv)
   /* --assert-inverted-at-lock: the premise of the pin on a trial whose
      outputs start inverted, so the pin cannot pass on a trial that no
      longer does. */
-  if (has_flag (argc, argv, "--assert-inverted-at-lock")
-      && !(agree_lock < 0.0))
+  if (has_flag (argc, argv, "--assert-inverted-at-lock") && inv_lock != 1)
     {
-      fprintf (stderr, "ASSERT inverted at lock: agreement %.0f\n",
-               agree_lock);
+      fprintf (stderr, "ASSERT inverted at lock: read %d\n", inv_lock);
       fail = 1;
     }
   fprintf (stderr, "gap drift: rms %.4g, max %.4g symbol over %zu gaps\n",
@@ -1341,7 +1670,7 @@ main (int argc, char **argv)
         if (gy_x[n] != 0.0)
           {
             nn++;
-            diff += mpsk_bpsk_bit (gy[n]) != mpsk_bpsk_bit (gy_x[n]);
+            diff += dp_mpsk_bpsk_bit (gy[n]) != dp_mpsk_bpsk_bit (gy_x[n]);
             const double d
                 = fmax (fabs (gy[n] - gy_x[n]), fabs (gq[n] - gq_x[n]));
             dmax = fmax (dmax, d);
@@ -1358,8 +1687,8 @@ main (int argc, char **argv)
     }
   fprintf (stderr,
            "trial seed=%u fc=%.1f esn0=%.1f lag=%ld sync=%.3f "
-           "agree=%.0f outputs=%zu\n",
-           seed, fc / 1e9, esn0, L, t_sync, best, n_out);
+           "outputs=%zu\n",
+           seed, fc / 1e9, esn0, L, t_sync, n_out);
   if (trace)
     fclose (trace);
   dp_async_dsss_receiver_destroy (rx);
@@ -1368,6 +1697,12 @@ main (int argc, char **argv)
   free (st_sym);
   free (st_dq);
   free (st_ph);
+  free (al);
+  free (fnd);
+  free (has_fnd);
+  free (dec);
+  dp_syncword_destroy (opening);
+  dp_frame_meter_destroy (fer);
   dp_air_free (&air);
   dp_s415_draw_free (&pd);
   free (cls);
@@ -1378,6 +1713,8 @@ main (int argc, char **argv)
   free (x);
   free (out);
   free (lock_j);
+  free (t_out);
+  free (truth);
   free (sgn);
   return fail;
 }

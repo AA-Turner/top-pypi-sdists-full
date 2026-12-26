@@ -14,6 +14,7 @@ from abc import ABC, abstractmethod
 from .shared import ScheduleParser, ScheduleTicker, backoff_delay, safe_call, safe_call_async
 from ._base_scheduler import (
     _BaseAgentScheduler,
+    _BlueprintCost,
     build_from_blueprint,
     build_from_recipe,
     build_from_yaml,
@@ -33,10 +34,7 @@ class AsyncRecipeExecutorAgent:
     async def astart(self, task: str) -> Any:
         from praisonai.recipe.bridge import execute_resolved_recipe
         # Run recipe execution in thread to avoid blocking async loop
-        loop = asyncio.get_running_loop()
-        return await loop.run_in_executor(
-            None, lambda: execute_resolved_recipe(self.resolved)
-        )
+        return await asyncio.to_thread(execute_resolved_recipe, self.resolved)
 
     def start(self, task: str) -> Any:
         from praisonai.recipe.bridge import execute_resolved_recipe
@@ -44,30 +42,24 @@ class AsyncRecipeExecutorAgent:
         return execute_resolved_recipe(self.resolved)
 
 
-class AsyncBlueprintAgent:
+class AsyncBlueprintAgent(_BlueprintCost):
     """Async twin of ``BlueprintAgent`` — dispatches without blocking the loop."""
 
     def __init__(self, prompt_text: str, blueprint_name: str):
+        super().__init__()
         self.prompt_text = prompt_text
         self.name = f"Blueprint:{blueprint_name}"
-        self.total_cost = 0.0
 
     async def astart(self, task: str) -> Any:
         from praisonaiagents import Agent
-        agent = Agent(instructions=self.prompt_text)
-        try:
-            return await adispatch_agent(agent, self.prompt_text)
-        finally:
-            self.total_cost += agent.total_cost
+        agent = self._watch(Agent(instructions=self.prompt_text))
+        return await adispatch_agent(agent, self.prompt_text)
 
     def start(self, task: str) -> Any:
         from praisonaiagents import Agent
         from praisonai._async_bridge import run_sync
-        agent = Agent(instructions=self.prompt_text)
-        try:
-            return run_sync(adispatch_agent(agent, self.prompt_text))
-        finally:
-            self.total_cost += agent.total_cost
+        agent = self._watch(Agent(instructions=self.prompt_text))
+        return run_sync(adispatch_agent(agent, self.prompt_text))
 
 
 class AsyncAgentExecutorInterface(ABC):
@@ -454,17 +446,16 @@ class AsyncAgentScheduler(_BaseAgentScheduler):
         last_exc: Optional[Exception] = None
         attempts_made = 0
         for attempt in range(max_retries):
+            turns = ()
             try:
                 logger.info(f"Async attempt {attempt + 1}/{max_retries}")
                 
                 # Execute with timeout if specified
-                if self.timeout:
+                with self._attempt() as turns:
                     result = await asyncio.wait_for(
-                        self._executor.execute(self.task), 
-                        timeout=self.timeout
+                        self._executor.execute(self.task),
+                        timeout=self.timeout or None
                     )
-                else:
-                    result = await self._executor.execute(self.task)
                 
                 logger.info(f"Async agent execution successful on attempt {attempt + 1}")
                 logger.info(f"Result: {result}")
@@ -508,10 +499,10 @@ class AsyncAgentScheduler(_BaseAgentScheduler):
                 last_exc = e
                 logger.error(f"Async execution timeout on attempt {attempt + 1}: {e}")
                 attempts_made = attempt + 1
-                if attempt < max_retries - 1 and not self._rerun_is_replay_safe(e):
+                if attempt < max_retries - 1 and not self._rerun_is_replay_safe(e, turns):
                     logger.error(
-                        "Not retrying: the agent was stopped, or has an effectful tool "
-                        "(restart_safe=False) that may already have run"
+                        "Not retrying: the agent was stopped, or a tool or handler that is not "
+                        "marked restart_safe=True may already have run"
                     )
                     break
                 if attempt < max_retries - 1:
@@ -523,10 +514,10 @@ class AsyncAgentScheduler(_BaseAgentScheduler):
                 last_exc = e
                 logger.error(f"Async agent execution failed on attempt {attempt + 1}: {e}")
                 attempts_made = attempt + 1
-                if attempt < max_retries - 1 and not self._rerun_is_replay_safe(e):
+                if attempt < max_retries - 1 and not self._rerun_is_replay_safe(e, turns):
                     logger.error(
-                        "Not retrying: the agent was stopped, or has an effectful tool "
-                        "(restart_safe=False) that may already have run"
+                        "Not retrying: the agent was stopped, or a tool or handler that is not "
+                        "marked restart_safe=True may already have run"
                     )
                     break
                 if attempt < max_retries - 1:

@@ -110,7 +110,7 @@ SEARCH_KEYWORDS: dict[str, str] = {
     "ha_config_set_helper": (
         "create update new add helper "
         "input_boolean input_button input_number input_text input_datetime "
-        "input_select counter timer schedule zone person tag "
+        "input_select counter timer schedule person tag "
         "template group utility_meter derivative min_max threshold "
         "integration statistics trend random filter tod "
         "generic_thermostat switch_as_x generic_hygrostat "
@@ -288,10 +288,8 @@ LITE_DOCSTRINGS: dict[str, str] = {
     "ha_config_list_helpers": (
         "List Home Assistant helpers of a given type, one page per "
         "call (`limit`/`offset`; `total_count` and `has_more` "
-        "describe the full set). The 12 storage-backed types "
-        "(input_button, input_boolean, input_select, input_number, "
-        "input_text, input_datetime, counter, timer, schedule, "
-        "zone, person, tag) are listed on every install. Flow-based "
+        "describe the full set). Use catalog=True for the available "
+        "types or describe=True for one type's schema. Flow-based "
         "types (template, group, utility_meter, derivative, and the "
         "rest) and `helper_type='all'` are served only through the "
         "ha_mcp_tools custom component.\n\n"
@@ -299,12 +297,8 @@ LITE_DOCSTRINGS: dict[str, str] = {
         "ha_get_skill_guide."
     ),
     "ha_config_set_helper": (
-        "Create or update a Home Assistant helper. Supports all "
-        "supported helper types: the simple types (input_*, "
-        "counter, timer, schedule, zone, person, tag) and the "
-        "flow-based types (template, group, utility_meter, "
-        "derivative, statistics, trend, threshold, filter, "
-        "switch_as_x, and others).\n\n"
+        "Create or update a Home Assistant helper. "
+        "ha_config_list_helpers('all', catalog=True) lists the types.\n\n"
         "A simple type is written in one call; Home Assistant "
         "validates it and its error names any mistake. A flow-based type runs "
         "Home Assistant's flow one step per call: a call without "
@@ -359,7 +353,8 @@ LITE_DOCSTRINGS: dict[str, str] = {
     "ha_call_service": (
         "Call any Home Assistant service or WebSocket command: "
         "the catch-all escape hatch. Prefer a dedicated tool when one "
-        "covers the job (automations, scripts, scenes, apps, updates and "
+        "covers the job (everyday device control with ha_call_assist, "
+        "automations, scripts, scenes, apps, updates and "
         "repairs, integration log levels). Calls `<domain>.<service>` "
         "(e.g., light.turn_on, climate.set_temperature). Use "
         "ha_search to find entity IDs and ha_get_state "
@@ -375,11 +370,12 @@ LITE_DOCSTRINGS: dict[str, str] = {
         "apply.\n\n"
         "Dedicated tools (ha_config_set_automation, "
         "ha_config_set_script, ha_config_set_scene, "
-        "ha_config_set_helper) cover almost every use case and "
+        "ha_config_set_helper, ha_config_set_dashboard) cover almost every "
+        "use case and "
         "should be preferred. Use this only for YAML-only "
         "integrations (command_line, rest, shell_command, notify), "
         "YAML-heavy integrations like knx (in package files), "
-        "registering YAML-mode dashboards via "
+        "registering a YAML-mode dashboard the user asks for via "
         "`lovelace.dashboards.<url_path>`, or editing theme files in "
         "themes/*.yaml. A write runs the reloads Home Assistant has "
         "for it (template, mqtt, group and others) and reports in "
@@ -449,12 +445,12 @@ LITE_DOCSTRINGS: dict[str, str] = {
         "parts instead; slow on a large "
         "instance — progress heartbeats are sent while waiting, so a "
         "long wait is not a hang; retrying starts a SECOND backup), "
-        "`list` (on a Supervisor install also Home Assistant's "
-        "backup-before-update settings), `configure` (changes those settings "
-        "from `update_backup_settings`; Supervisor installs only, and not "
-        "from ha-mcp running as the app, which Supervisor blocks), "
-        "`restore` (**restarts HA**; `safety_backup=True`, off "
-        "by default, first backs up what the restore replaces), `delete` (needs "
+        "`list` (also the backup settings and locations the other "
+        "actions take), `configure` (changes `backup_settings`, and on a "
+        "Supervisor install `update_backup_settings`, except from ha-mcp "
+        "running as the app, and `default_backup_mount`), "
+        "`restore` (**restarts HA**; Home Assistant makes no backup "
+        "first, so offer the user a `create`), `delete` (needs "
         "`confirm=True`; disabled until a human sets "
         "`enable_snapshot_delete` — an agent cannot enable it. Even then "
         "a delete is refused for scheduled/automatic backups, for "
@@ -517,7 +513,7 @@ LITE_DOCSTRINGS: dict[str, str] = {
 # invariant) checks the pointer and never the destination — which is how
 # an entry deferring to guide content that does not exist could pass
 # tests (#2153 review). This map names the destination so
-# tests/src/unit/test_lite_docstrings.py can resolve it against the
+# tests/src/unit/ci/test_lite_docstrings.py can resolve it against the
 # vendored skill pack.
 #
 # Three legal value forms, each with a matching check in the tests:

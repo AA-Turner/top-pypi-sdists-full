@@ -27,9 +27,13 @@ request stay refused.
 
 from __future__ import annotations
 
+import logging
 import re
 from collections.abc import Callable, Iterable
+from datetime import datetime
 from typing import TYPE_CHECKING, Any, NoReturn
+
+from packaging.version import InvalidVersion, Version
 
 from ..errors import ErrorCode, create_error_response
 from ..visibility.hidden_matcher import iter_strings
@@ -44,7 +48,7 @@ from .helpers import raise_tool_error
 if TYPE_CHECKING:
     from ..visibility.identifier_aliases import IdentifierAliases
 
-_CAPABILITY = "config_file_items"
+_COMMAND = "config_file_items"
 _LOAD_ERROR_SUGGESTIONS = [
     (
         "Fix the error in details: a whole-file ha_write_file, a confirmed "
@@ -97,28 +101,24 @@ async def refuse_reading_hidden_definitions(
         caps = await get_component_caps(client, strict=True)
     except ComponentDiscoveryError as exc:
         _refuse_unchecked(tool_name, ErrorCode.CONNECTION_FAILED, str(exc))
-    if not component_supports(caps, _CAPABILITY):
+    if not component_supports(caps):
         raise_tool_error(
             create_error_response(
                 ErrorCode.COMPONENT_NOT_INSTALLED,
                 "While enforce mode hides a script, scene or automation, reading, "
-                "changing or backing up a config file needs a newer ha_mcp_tools "
+                "changing or backing up a config file needs the ha_mcp_tools "
                 "component.",
-                suggestions=[
-                    "Update the HA-MCP integration through the Marketplace",
-                    "Restart Home Assistant after the update completes",
-                ],
                 context={"tool": tool_name},
             )
         )
-    items = await ask_component(client, _CAPABILITY, paths=paths)
+    items = await ask_component(client, _COMMAND, paths=paths)
     if items is None:
         _refuse_unchecked(
             tool_name,
             ErrorCode.SERVICE_CALL_FAILED,
             None,
             suggestions=[
-                'Look for the error in ha_get_logs(source="system")',
+                'ha_get_logs(source="system") may show the error',
                 _LOAD_ERROR_SUGGESTIONS[1],
             ],
         )
@@ -149,11 +149,22 @@ def _hides(aliases: IdentifierAliases, domain: str, key: str) -> bool:
 _RELOAD_REPORT_FIELDS = ("repair_issues", "reload_log")
 
 
-# Fields of a repairs or system_log row that cannot name an item: a short
-# config id or a key such as ``error`` would match their dates and levels.
-_CORE_FORMATTED = frozenset(
-    {"created", "breaks_in_ha_version", "dismissed_version", "severity", "level"}
-)
+def _core_formatted(value: Any) -> bool:
+    """Whether a report entry's own field holds a value Core formats: a log
+    level or repair severity (Python's level names), a date or a version.
+    Messages and placeholders are lists and mappings, always scanned."""
+    if not isinstance(value, str):
+        return False
+    if value.upper() in logging.getLevelNamesMapping():
+        return True
+    try:
+        datetime.fromisoformat(value)
+    except ValueError:
+        try:
+            Version(value)
+        except InvalidVersion:
+            return False
+    return True
 
 
 def _reload_report_filter(
@@ -188,11 +199,9 @@ def _reload_report_filter(
             return True
         if hidden_key is None:
             return False
-        # Every field Core sends but those whose values come from Core's clock,
-        # version scheme or severity scale: a traceback or a new field can name
-        # it too.
+        # Every field Core sends: a traceback or a new field can name it too.
         text = " ".join(
-            iter_strings([v for k, v in entry.items() if k not in _CORE_FORMATTED])
+            iter_strings([v for v in entry.values() if not _core_formatted(v)])
         )
         return hidden_key.search(text) is not None
 

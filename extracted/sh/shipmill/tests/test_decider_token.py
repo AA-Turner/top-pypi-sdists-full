@@ -1,5 +1,5 @@
 """Spec 051, the assisted write: with [agents] author = "decider", `shipmill gh` runs `issue
-create`, `pr create`, and `pr merge` with the decider's stored user access token, refreshed
+create` and `pr merge` with the decider's stored user access token, refreshed
 first when it has expired, and as the App after one stderr line saying why otherwise; every
 other command runs as the App. No test reaches the network: GitHub's API is UserApi, github.com
 FakeWeb, the records FakeCredit"""
@@ -11,12 +11,12 @@ import urllib.parse
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import cast
 
 import pytest
 
 from shipmill import cli_command
 from shipmill.app import Answer
-from shipmill.app_gh import GhCapture, decided_in, write_command
 from shipmill.app_login import (
     ACCESS_TOKEN,
     CLIENT_SECRET,
@@ -33,21 +33,23 @@ from shipmill.app_login import (
     save_user_token,
     user_file,
 )
-from shipmill.cli import main
-from shipmill.domain.items.credit import Actor, FiledIssue, ThreadComment, closed_by
+from shipmill.commands.gh import _issue_author
+from shipmill.domain.items.credit import Actor, FiledIssue, closed_by
 from shipmill.errors import ReleaseError
 from shipmill.forge.credit_reads import issue_of
+from shipmill.forge.gh_run import GhCapture
+from shipmill.forge.gh_text import decided_in
+from shipmill.forge.writer import App, Speaker
 from shipmill.leaks import PRIVATE_FILE
 from shipmill.model import Labels
 
-from . import questions
+from . import threads
 from .conftest import POLICY, Repo, guarded_home
+from .gh_main import main
 from .test_app import APP_ID, REPO, FakeSigner
-from .test_app_gh import HAND
 from .test_app_gh_merge import CODE, FakeGate, FakeReads, Reader, connected
 from .test_app_token import FAKE_GH, MintApi, executable
 from .test_credit import (
-    APP,
     OCTOCAT_TRAILER,
     WITH_APP,
     CreditReader,
@@ -171,14 +173,16 @@ class EnvRunner:
 
 @dataclass
 class SubIssueReads:
-    """gh's reads: an issue's open sub-issues (#1313) read as none; any other read exits 7, as
-    FAKE_GH does. Records each argv and env"""
+    """gh's reads: issue 9 with no comment (#3229) and no open sub-issue (#1313); any other read exits
+    7, as FAKE_GH does. Records each argv and env"""
 
     calls: list[tuple[list[str], dict[str, str]]] = field(default_factory=list)
 
     def __call__(self, argv: Sequence[str], env: Mapping[str, str]) -> tuple[int, str]:
         self.calls.append((list(argv), dict(env)))
-        return (0, "") if any(a.endswith("/sub_issues") for a in argv) else (7, "")
+        if argv[-1].endswith("/issues/9"):
+            return 0, threads.rest_item(9)
+        return (0, "") if any(a.endswith(("/sub_issues", "/issues/9/comments")) for a in argv) else (7, "")
 
 
 def gh(
@@ -260,33 +264,6 @@ def test_s051_7_the_first_decider_in_spec_049s_order_is_the_one_written_as(
     as_app(runner, f"`@hubot` has not run {cli_command()} app-login")
 
 
-def test_s051_7_pr_create_runs_as_the_decider_of_the_issues_its_body_closes(
-    repo: Repo, tmp_path: Path, capsys: pytest.CaptureFixture[str]
-) -> None:
-    key = connected(repo, tmp_path, ASSISTED)
-    store(tmp_path)
-    credit = FakeCredit(issues={9: filed(9), 11: None})  # #11 is a pull request: it closes nothing
-    runner = EnvRunner(capsys)
-    args = ["pr", "create", "--title", "t", "--body", f"Fixes #9\ncloses #11\nfixes other/repo#12 ({REPO})\n\n{HAND}"]
-    assert gh(repo, tmp_path, key, args, runner, CreditReader(credit)) == 0
-    as_person(runner, "filed #9")
-    assert [r for r in credit.read if r.startswith("issue")] == ["issue 9", "issue 11"]
-
-
-def test_s051_7_pr_create_takes_an_answerer_before_the_issues_author(
-    repo: Repo, tmp_path: Path, capsys: pytest.CaptureFixture[str]
-) -> None:
-    key = connected(repo, tmp_path, ASSISTED)
-    store(tmp_path)
-    question = ThreadComment(APP, "NONE", questions.question("which?", to="octocat"), True)
-    answer = ThreadComment(OCTO, "OWNER", "1", False)
-    credit = FakeCredit(issues={9: filed(9, Actor("hubot", False))}, comments={9: [question, answer]})
-    runner = EnvRunner(capsys)
-    args = ["pr", "create", "--title", "t", "--body", f"Resolves #9\n\n{HAND}"]
-    assert gh(repo, tmp_path, key, args, runner, CreditReader(credit)) == 0
-    as_person(runner, "answered the decision on #9")
-
-
 @pytest.mark.parametrize(
     "flag",
     [["--decided-in", "9"], ["--decided-in=9"], ["--decided-in", "#9"]],
@@ -305,6 +282,18 @@ def test_s051_7_issue_create_runs_as_the_decider_decided_in_names_and_the_flag_n
     [argv] = runner.calls
     assert not any(arg.startswith("--decided-in") for arg in argv)
     assert argv[1:5] == ISSUE[:4]
+
+
+def test_s051_9_an_error_of_the_decider_s_token_stops_the_issue_and_never_falls_back_to_the_app() -> None:
+    """Only a record that can't be read, or `AsApp`, sends the write as the App"""
+
+    class Broken:
+        def speaker(self, decided: object, env: object) -> Speaker:
+            raise ReleaseError("the token store broke")
+
+    reads = FakeCredit(issues={9: filed(9)})
+    with pytest.raises(ReleaseError, match="the token store broke"):
+        _issue_author(reads, lambda: "shipmill-demo[bot]", cast(App, Broken()), {}, 9)
 
 
 def test_s051_7_issue_create_decided_in_a_pull_request_takes_spec_049s_deciders(
@@ -378,27 +367,6 @@ def test_s051_7_decided_in_reads_the_flag_not_another_flags_value_nor_past_the_d
         5,
         ["issue", "new", "-t", "t", "-b", "x"],
     )
-
-
-@pytest.mark.parametrize(
-    ("args", "command"),
-    [
-        (["issue", "create", "--body", "x"], "issue create"),
-        (["issue", "new"], "issue create"),
-        (["pr", "-R", "o/r", "create"], "pr create"),
-        (["pr", "merge", "7", "--squash"], "pr merge"),
-        (["pr", "create", "--help"], None),
-        (["pr", "merge", "7", "-h"], None),
-        (["issue", "comment", "9"], None),
-        (["pr", "review", "7", "--approve"], None),
-        (["api", "repos/o/r/issues"], None),
-        ([], None),
-    ],
-)
-def test_s051_12_only_issue_create_pr_create_and_pr_merge_are_written_as_the_decider(
-    args: list[str], command: str | None
-) -> None:
-    assert write_command(args) == command
 
 
 def test_s051_7_closing_references_name_the_repos_issues_once_in_order() -> None:
@@ -712,16 +680,7 @@ def test_s051_9_a_merge_no_record_decided_goes_as_the_app_saying_so(
             FakeCredit(issues={9: filed(9, association="NONE")}),
             "no trusted person decided #9",
         ),
-        (
-            ["pr", "create", "--body", f"No reference\n\n{HAND}"],
-            FakeCredit(),
-            "the pull request's body closes no issue of the repo",
-        ),
-        (
-            ["pr", "create", "--body", f"Fixes #9\n\n{HAND}"],
-            FakeCredit(issues={9: filed(9, None)}),
-            "no trusted person decided #9",
-        ),
+        ([*ISSUE, "--decided-in", "9"], FakeCredit(issues={9: filed(9, None)}), "no trusted person decided #9"),
     ],
 )
 def test_s051_9_a_create_with_no_decider_goes_as_the_app_saying_why(
@@ -823,6 +782,14 @@ def test_s051_9_a_stored_token_of_another_login_goes_as_the_app(
         ["pr", "edit", "7", "--add-label", "bug"],
         ["pr", "create", "--help"],
         ["label", "create", "planned"],
+        [
+            "api",
+            "repos/o/r/issues",
+            "-f",
+            "title=t",
+            "-f",
+            "body=x",
+        ],  # an issue is the decider's by `issue create` alone
         ["api", "repos/o/r/issues/9/comments", "-f", "body=x"],
         ["api", "repos/o/r/issues/9/labels", "-f", "labels[]=bug"],
         ["release", "view"],

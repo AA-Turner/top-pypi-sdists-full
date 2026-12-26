@@ -8,6 +8,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from ...foundation.compat.compat import StrEnum
+from ...foundation.signal_safe import HighMark, Tally
 
 
 class LossKind(StrEnum):
@@ -38,45 +39,36 @@ class RunLosses:
     """Counts by (kind, detail), safe from any thread; no I/O, so a count never costs the training loop."""
 
     def __init__(self) -> None:
-        self._counts: dict[tuple[LossKind, str], int] = {}
-        self._lock = threading.Lock()
+        self._counts: dict[tuple[LossKind, str], Tally] = {}  # no lock: a signal handler may lose something too
         #: The client's dropped writes a caller counted as what they held (a samples op's parts), and those close
         #: counted as `writes`: each drop is counted once (`add_dropped_writes`).
-        self._drops_counted = self._drops_added = 0
+        self._drops_counted, self._drops_added = Tally(), HighMark(0)
 
     def add(self, kind: LossKind, count: int = 1, detail: str = "") -> None:
         """Count ``count`` of ``kind`` lost for ``detail``; under 1 counts nothing."""
         if count < 1:
             return
         key = (LossKind(kind), str(detail))
-        with self._lock:
-            self._counts[key] = self._counts.get(key, 0) + int(count)
+        self._counts.setdefault(key, Tally()).add(int(count))
 
     def get_losses(self) -> list[Loss]:
         """Every count so far, biggest first."""
-        with self._lock:
-            found = [Loss(kind, detail, count) for (kind, detail), count in self._counts.items()]
+        found = [Loss(kind, detail, tally.get()) for (kind, detail), tally in list(self._counts.items())]
         return sorted(found, key=lambda loss: (-loss.count, loss.kind, loss.detail))
 
     def get_total(self, kind: LossKind | None = None) -> int:
         """How many of ``kind`` (every kind when None) were lost."""
-        with self._lock:
-            return sum(count for (found, _), count in self._counts.items() if kind is None or found == kind)
+        return sum(loss.count for loss in self.get_losses() if kind is None or loss.kind == kind)
 
     def mark_drops_counted(self, count: int) -> None:
         """``count`` writes the client dropped before its outbox were already counted here as what they held."""
-        with self._lock:
-            self._drops_counted += max(0, int(count))
+        self._drops_counted.add(max(0, int(count)))
 
     def add_dropped_writes(self, dropped: int) -> None:
         """Close: ``dropped`` writes the client dropped since the run opened; those no caller counted go on `writes`
         once, however often close asks (D34: they showed as `probe_finish.dropped_writes` beside their parts too)."""
-        with self._lock:
-            new = int(dropped) - self._drops_counted - self._drops_added
-            if new < 1:
-                return
-            self._drops_added += new
-        self.add(LossKind.WRITES, new, DROPPED_DETAIL)
+        uncounted = int(dropped) - self._drops_counted.get()
+        self.add(LossKind.WRITES, uncounted - self._drops_added.raise_to(uncounted), DROPPED_DETAIL)
 
 
 #: The `writes` line of a write the client dropped before its outbox that no caller counted.

@@ -302,6 +302,7 @@ class ExecuteMixin:
                 try:
                     capture.finalize(log_path=log_path)
                     self._client._kick_drainer(force=True)
+                    capture.end_window()
                 except Exception:  # noqa: BLE001
                     pass
             failed_attributes = {"argv": scrubbed_argv, "cwd": cwd or os.getcwd(), **role}
@@ -410,6 +411,9 @@ class ExecuteMixin:
             # the child's exit code.
             if finalize:
                 self.set_status(verdict, only_if_running=True)
+            for window in (capture, existing):
+                if window is not None:
+                    window.end_window()
         if enqueued:
             self._settle_captured(can_wait=timeout is None)
         return result

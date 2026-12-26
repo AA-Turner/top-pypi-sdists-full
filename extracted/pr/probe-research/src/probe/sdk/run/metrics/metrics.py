@@ -8,6 +8,7 @@ import os
 from typing import Any
 
 from ....foundation.safe_warn import safe_warn as _diagnostics
+from ....foundation.signal_safe import HighMark
 from ..launch import preempt as _preempt
 from ..context import context as unit_context
 # What a metric point's step and key must fit (review of #2053): see
@@ -38,6 +39,10 @@ from probe.sdk.run.metrics.values import (
     _log_stamp,
 )
 
+#: How often one call sends a step's record again because another call added to it meanwhile. High: past it the server may keep a
+#: record without that call's part. A timer that logs at this very step on every send must not hold the caller for good.
+MAX_RECORD_SENDS = 100
+
 #: How many distinct flattening warnings one run remembers (#2009 review).
 _FLATTEN_WARNINGS_REMEMBERED = 256
 
@@ -55,23 +60,25 @@ _KEPT_WHOLE_REASONS = {
 }
 
 
-#: Plan (f): how many recent steps ``Run.log`` remembers the sent step-record
-#: attributes of, so a repeat write to one of them sends the union.
-_STEP_ATTRIBUTES_REMEMBERED = 64
+def _add_one(step: int) -> int:
+    return step + 1
 
 
 class MetricsMixin:
     """Part of Run: its methods run with `self` the Run; compose() folds them into Run."""
 
     def _next_step(self, kind: str) -> int:
-        with self._steps_lock:
-            # Hardware never consults the resume floor. Only a bare
-            # log(kind="hardware") counts here: the collector derives epoch
-            # steps and log_hw sends none (hardware/DESIGN.md).
-            floor = 0 if kind == "hardware" else self._auto_step_floor
-            step = self._steps.get(kind, floor)
-            self._steps[kind] = step + 1
-            return step
+        return self._get_step_mark(kind).take_next(_add_one) - 1
+
+    def _get_step_mark(self, kind: str) -> HighMark[int]:
+        """The auto counter of ``kind``: the step its next bare `log()` draws. Starts at the resume floor, so a kept key
+        below it (an eval that lagged) never pulls bare logs back into the first execution's steps."""
+        return self._steps.get(kind) or self._steps.setdefault(kind, HighMark(self._get_step_floor(kind)))
+
+    def _get_step_floor(self, kind: str) -> int:
+        # Hardware never consults the resume floor. Only a bare log(kind="hardware") counts here: the collector
+        # derives epoch steps and log_hw sends none (hardware/DESIGN.md).
+        return 0 if kind == "hardware" else self._auto_step_floor
 
     def _note_step(self, kind: str, step: int) -> None:
         """Move the auto counter past an explicitly-given step.
@@ -79,11 +86,7 @@ class MetricsMixin:
         Without this, mixing ``log(step=i)`` with a bare ``log()`` would restart
         the auto sequence at 0 and stack a second set of points on steps the loop
         already used."""
-        with self._steps_lock:
-            # From the resume floor, as `_next_step` counts: a kept key below it (an eval that lagged) never pulls
-            # bare logs back into the first execution's steps.
-            floor = 0 if kind == "hardware" else self._auto_step_floor
-            self._steps[kind] = max(self._steps.get(kind, floor), step + 1)
+        self._get_step_mark(kind).raise_to(step + 1)
 
     # -- metrics ------------------------------------------------------------
     def log(
@@ -196,7 +199,7 @@ class MetricsMixin:
             # Resume guard (research-os#364): a step at or below the resume point is a retry (DESIGN.md).
             # A bare call joins a row pending for this kind at that row's step (plan (f)): the guard judges that step.
             guard_step = step
-            if step is _UNSET and (pending := self._pending_rows.get(kind)) is not None:
+            if step is _UNSET and (pending := self._get_pending_row(kind)) is not None:
                 guard_step = pending.step
             guarded = (
                 kind != "hardware"
@@ -375,8 +378,7 @@ class MetricsMixin:
                     stacklevel=stacklevel,
                 )
             else:
-                name, attributes = self._union_step_record(step, other)
-                step_result = self.step(step, name=name, attributes=attributes, strict=strict)
+                step_result = self._add_to_step_record(step, other, strict)
                 # Only stand in when there was NOTHING numeric to write. A
                 # successful step record must never mask a metrics write that
                 # spooled: harbor.py reads None as "spooled".
@@ -384,56 +386,22 @@ class MetricsMixin:
                     result = step_result
         return result
 
-    def _union_step_record(
-        self, step: int, other: dict[str, Any]
-    ) -> tuple[str | None, dict[str, Any]]:
-        """``(name, other plus the attributes)`` this handle already sent to
-        ``step``'s record, by :meth:`log` or :meth:`step`.
-
-        The server REPLACES a step record's name and attributes on upsert
-        (``app/telemetry/spans_router.py``), so ``log({"phase": "eval"},
-        step=3)`` then ``log({"note": "x"}, step=3)`` used to leave only
-        ``note``, and a ``step(3, name="warmup")`` lost its name to the next
-        ``log(..., step=3)``. :meth:`step` remembers what it sent for the last
-        ``_STEP_ATTRIBUTES_REMEMBERED`` steps, so memory stays flat over a long
-        run. A first write to a step sends ``other`` unchanged. Never waits
-        long on the lock (a signal handler may hold it): without it, no union."""
-        if not self._pending_lock.acquire(timeout=_CLOSE_LOCK_WAIT_SECONDS):
-            return None, other
-        try:
-            name, sent = self._step_records_sent.get(step, (None, {}))
-        finally:
-            self._pending_lock.release()
-        return name, {**sent, **other}
-
-    def _remember_step_record(self, step: int, name: str | None, attributes: Any) -> None:
-        if not isinstance(attributes, dict):
-            attributes = {}
-        if not self._pending_lock.acquire(timeout=_CLOSE_LOCK_WAIT_SECONDS):
-            return
-        try:
-            sent = self._step_records_sent
-            sent.pop(step, None)
-            sent[step] = (name, dict(attributes))
-            if len(sent) > _STEP_ATTRIBUTES_REMEMBERED:
-                del sent[next(iter(sent))]
-        finally:
-            self._pending_lock.release()
+    def _add_to_step_record(self, step: int, attributes: dict[str, Any], is_strict: bool | None) -> Any:
+        """Write ``attributes`` on top of what this handle already sent to ``step``'s record, by :meth:`log` or
+        :meth:`step`: the server REPLACES a record's name and attributes on upsert (``app/telemetry/spans_router.py``),
+        so ``log({"phase": "eval"}, step=3)`` then ``log({"note": "x"}, step=3)`` used to leave only ``note``."""
+        record = self._step_records.add(step, attributes)
+        for _ in range(MAX_RECORD_SENDS):
+            name, union = record.name, record.attributes.copy()
+            result = self._send_step_record(step, name, {"attributes": union}, is_strict)
+            if record.is_as_sent(name, union):  # else a signal handler or a thread added to it meanwhile
+                break
+        return result
 
     def _peek_step(self, kind: str) -> int:
         """The step the next omitted-step call would draw, without drawing it."""
-        with self._steps_lock:
-            floor = 0 if kind == "hardware" else self._auto_step_floor
-            return self._steps.get(kind, floor)
-
-    def _claim_step(self, kind: str, step: int | None) -> None:
-        """Move the counter past a pending row's step as it is written, and
-        tell plan 2.4's resume guard, exactly as the ordinary path in
-        :meth:`log` does."""
-        if step is not None:
-            self._note_step(kind, step)
-            if self._resume_drops and kind != "hardware":
-                self._note_resumed(step)
+        mark = self._steps.get(kind)
+        return self._get_step_floor(kind) if mark is None else mark.get()
 
     def _flatten_metrics(self, metrics: Mapping[Any, Any]) -> dict[str, Any]:
         """``_flatten`` plus its warnings, each once per key per run: a loop logs
@@ -500,4 +468,3 @@ class MetricsMixin:
             strict=strict,
         )
 from probe.sdk.run.metrics.derived import _build_encoded_bodies, _build_model_bodies, _log_row, _send_metric_bodies  # noqa: E402 -- pieces need each other; the front door loads this one first
-from probe.sdk.run.metrics.pending import _CLOSE_LOCK_WAIT_SECONDS  # noqa: E402 -- pieces need each other; the front door loads this one first

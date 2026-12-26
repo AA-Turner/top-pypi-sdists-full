@@ -365,6 +365,20 @@ _bind_det_threshold_f (PyObject *self, PyObject *args, PyObject *kwds)
 }
 
 static PyObject *
+_bind_det_threshold_f_dof (PyObject *self, PyObject *args, PyObject *kwds)
+{
+  (void)self;
+  static char *_kwlist[] = { "pfa", "d1", "d2", NULL };
+  double       pfa       = 0.0;
+  int          d1        = 0;
+  int          d2        = 0;
+  if (!PyArg_ParseTupleAndKeywords (args, kwds, "dii", _kwlist, &pfa, &d1,
+                                    &d2))
+    return NULL;
+  return PyFloat_FromDouble (dp_det_threshold_f_dof (pfa, d1, d2));
+}
+
+static PyObject *
 _bind_det_ratio_threshold (PyObject *self, PyObject *args, PyObject *kwds)
 {
   (void)self;
@@ -407,6 +421,26 @@ _bind_det_ratio_block_len (PyObject *self, PyObject *args, PyObject *kwds)
     return NULL;
   return PyLong_FromLong (
       (long)dp_det_ratio_block_len (gamma, phase_var, pfa, pd, max_n));
+}
+
+static PyObject *
+_bind_det_ratio_lock_len (PyObject *self, PyObject *args, PyObject *kwds)
+{
+  (void)self;
+  static char *_kwlist[]
+      = { "gamma", "phase_var", "pfa", "pd", "max_threshold", "max_n", NULL };
+  double gamma         = 0.0;
+  double phase_var     = 0.0;
+  double pfa           = 0.0;
+  double pd            = 0.0;
+  double max_threshold = 0.0;
+  int    max_n         = 0;
+  if (!PyArg_ParseTupleAndKeywords (args, kwds, "dddddi", _kwlist, &gamma,
+                                    &phase_var, &pfa, &pd, &max_threshold,
+                                    &max_n))
+    return NULL;
+  return PyLong_FromLong ((long)dp_det_ratio_lock_len (
+      gamma, phase_var, pfa, pd, max_threshold, max_n));
 }
 
 static PyObject *
@@ -715,6 +749,54 @@ _bind_det_transition_threshold (PyObject *self, PyObject *args, PyObject *kwds)
     }
   PyTuple_SET_ITEM (_jm_outs, 1, _jm_out1);
   return _jm_outs;
+}
+
+static PyStructSequence_Field _jm_fnrec_det_rate_interval_fields[] = {
+  { "p_hat", "successes / trials; NAN with no trials" },
+  { "lo", "lower limit, never below 0" },
+  { "hi", "upper limit, never above 1" },
+  { "conf", "two-sided confidence used" },
+  { "successes", "as given" },
+  { "trials", "as given" },
+  { NULL, NULL },
+};
+static PyStructSequence_Desc _jm_fnrec_det_rate_interval_desc
+    = { "doppler.detection.DetRate",
+        "A rate from a fixed number of trials, with its two-sided interval. "
+        "With no trials `p_hat` is NaN and the limits are 0 and 1.",
+        _jm_fnrec_det_rate_interval_fields, 6 };
+static PyTypeObject *_jm_fnrec_det_rate_interval_type = NULL;
+static PyObject *
+_bind_det_rate_interval (PyObject *self, PyObject *args, PyObject *kwds)
+{
+  (void)self;
+  static char *_kwlist[] = { "successes", "trials", "conf", NULL };
+  double       successes = 0.0;
+  double       trials    = 0.0;
+  double       conf      = 0.95;
+  if (!PyArg_ParseTupleAndKeywords (args, kwds, "dd|d", _kwlist, &successes,
+                                    &trials, &conf))
+    return NULL;
+  if (!_jm_fnrec_det_rate_interval_type)
+    {
+      _jm_fnrec_det_rate_interval_type
+          = PyStructSequence_NewType (&_jm_fnrec_det_rate_interval_desc);
+      if (!_jm_fnrec_det_rate_interval_type)
+        {
+          return NULL;
+        }
+    }
+  dp_det_rate_t _r = dp_det_rate_interval (successes, trials, conf);
+  PyObject     *_o = PyStructSequence_New (_jm_fnrec_det_rate_interval_type);
+  if (!_o)
+    return NULL;
+  PyStructSequence_SET_ITEM (_o, 0, PyFloat_FromDouble (_r.p_hat));
+  PyStructSequence_SET_ITEM (_o, 1, PyFloat_FromDouble (_r.lo));
+  PyStructSequence_SET_ITEM (_o, 2, PyFloat_FromDouble (_r.hi));
+  PyStructSequence_SET_ITEM (_o, 3, PyFloat_FromDouble (_r.conf));
+  PyStructSequence_SET_ITEM (_o, 4, PyFloat_FromDouble (_r.successes));
+  PyStructSequence_SET_ITEM (_o, 5, PyFloat_FromDouble (_r.trials));
+  return _o;
 }
 
 /* ======================================================== */
@@ -1201,6 +1283,49 @@ static PyMethodDef detection_module_methods[] = {
     "53.4358\n"
     ">>> round(det_threshold_f(1e-3, 64), 4)  # hardens toward known-noise\n"
     "2.1931\n" },
+  { "det_threshold_f_dof", (PyCFunction)(void *)_bind_det_threshold_f_dof,
+    METH_VARARGS | METH_KEYWORDS,
+    "Threshold for a power over a noise floor ESTIMATED from other cells:\n"
+    "the upper-pfa quantile of F(d1, d2).\n"
+    "\n"
+    "The statistic is a ratio of means: a test power of d1 degrees of\n"
+    "freedom over a floor averaged from reference cells holding d2 in all. A\n"
+    "complex cell counts 2, a real one 1. For one complex cell against the\n"
+    "mean of N others, `d1 = 2` and `d2 = 2 N`; for K of them summed against\n"
+    "a floor of the same N lags, `d1 = 2 K` and `d2 = 2 K N`, with the test\n"
+    "sum divided by K. The reference cells must be independent of the test\n"
+    "cell and of each other, and hold noise alone.\n"
+    "\n"
+    "det_threshold_noncoherent() prices the same power over a KNOWN floor.\n"
+    "With the floor estimated the tail is heavier, and that gate delivers\n"
+    "more false alarms than it is asked for: at 1e-6, one real cell against\n"
+    "26 needs a power ratio of 40.3, not 23.9. As d2 grows the two agree.\n"
+    "`det_threshold_f(pfa, n)` is `det_threshold_f_dof(pfa, n, n)`.\n"
+    "\n"
+    "Parameters\n"
+    "----------\n"
+    "pfa : float\n"
+    "    Tail probability of ONE test, in (0, 1); for the largest of many\n"
+    "    cells pass det_pfa_cell() of the whole search's.\n"
+    "d1 : int\n"
+    "    Degrees of freedom of the test power (>= 1).\n"
+    "d2 : int\n"
+    "    Degrees of freedom of the floor (>= 1).\n"
+    "\n"
+    "Returns\n"
+    "-------\n"
+    "float\n"
+    "    The threshold on the ratio of means; NaN on invalid input.\n"
+    "\n"
+    "Examples\n"
+    "--------\n"
+    ">>> from doppler.detection import det_threshold_f_dof\n"
+    ">>> round(det_threshold_f_dof(1e-3, 2, 2), 6)  # exact: (1 - pfa)/pfa\n"
+    "999.0\n"
+    ">>> round(det_threshold_f_dof(1e-6, 1, 26), 1)\n"
+    "40.3\n"
+    ">>> round(det_threshold_f_dof(1e-6, 1, 1000000), 1)  # the floor known\n"
+    "23.9\n" },
   { "det_ratio_threshold", (PyCFunction)(void *)_bind_det_ratio_threshold,
     METH_VARARGS | METH_KEYWORDS,
     "The threshold on a block's ratio of sums `R = sum(I^2 - Q^2) /\n"
@@ -1352,6 +1477,53 @@ static PyMethodDef detection_module_methods[] = {
     ">>> det_ratio_block_len(1.884, math.radians(4.50) ** 2, 1e-3, 0.99, "
     "10**7)\n"
     "43\n" },
+  { "det_ratio_lock_len", (PyCFunction)(void *)_bind_det_ratio_lock_len,
+    METH_VARARGS | METH_KEYWORDS,
+    "The least block that detects with probability pd and whose threshold\n"
+    "is no higher than max_threshold.\n"
+    "\n"
+    "Sizes a lock that a strong signal must be able to hold. The least block\n"
+    "that detects, det_ratio_block_len(), is a few terms on a strong signal,\n"
+    "and a short block needs a high threshold (the first example: 0.935 for\n"
+    "five terms), which a steady phase error keeps a good signal under for\n"
+    "ever. The ratio of a signal theta radians off is about `cos(2 theta)`,\n"
+    "so the threshold you allow says how far off it may sit. A longer block\n"
+    "has a lower threshold and detects no worse, so both conditions hold\n"
+    "from the returned length up.\n"
+    "\n"
+    "Parameters\n"
+    "----------\n"
+    "gamma : float\n"
+    "    Signal-to-noise ratio a term, linear, > 0.\n"
+    "phase_var : float\n"
+    "    Phase jitter, rad^2, >= 0.\n"
+    "pfa : float\n"
+    "    The false-alarm rate a block, in (0, 1).\n"
+    "pd : float\n"
+    "    The detection probability a block, in (0, 1).\n"
+    "max_threshold : float\n"
+    "    The highest threshold allowed, > 0. At 1 or more it asks nothing,\n"
+    "    and this is det_ratio_block_len().\n"
+    "max_n : int\n"
+    "    The longest block to consider (>= 2).\n"
+    "\n"
+    "Returns\n"
+    "-------\n"
+    "int\n"
+    "    The block length, 2 to max_n; 0 for an argument out of range, or\n"
+    "    when no block that long does both.\n"
+    "\n"
+    "Examples\n"
+    "--------\n"
+    ">>> from doppler.detection import det_ratio_block_len, "
+    "det_ratio_lock_len\n"
+    ">>> from doppler.detection import det_ratio_threshold\n"
+    ">>> n = det_ratio_block_len(100.0, 1e-3, 1e-3, 0.99, 10**7)\n"
+    ">>> n, round(det_ratio_threshold(1e-3, n), 3)      # a strong signal\n"
+    "(5, 0.935)\n"
+    ">>> n = det_ratio_lock_len(100.0, 1e-3, 1e-3, 0.99, 0.5, 10**7)\n"
+    ">>> n, round(det_ratio_threshold(1e-3, n), 3)\n"
+    "(34, 0.498)\n" },
   { "det_pd_noncoherent", (PyCFunction)(void *)_bind_det_pd_noncoherent,
     METH_VARARGS | METH_KEYWORDS,
     "Detection probability for n_noncoh non-coherent looks.\n"
@@ -1812,6 +1984,45 @@ static PyMethodDef detection_module_methods[] = {
     ">>> k, _miss = det_transition_threshold(126, 0.019, 5e-4)\n"
     ">>> k\n"
     "17\n" },
+  { "det_rate_interval", (PyCFunction)(void *)_bind_det_rate_interval,
+    METH_VARARGS | METH_KEYWORDS,
+    "The interval on a rate measured over a FIXED number of trials.\n"
+    "\n"
+    "For a detection rate, a false-alarm rate or the share of trials that\n"
+    "locked: the number of trials was chosen, and the successes were\n"
+    "counted. It is the Wilson score interval, which stays between 0 and 1\n"
+    "and does not shrink to a point when every trial succeeds or none does.\n"
+    "\n"
+    "An error rate whose run stopped on an ERROR count is the other\n"
+    "experiment, with the trials as what was counted: dp_ber_confidence().\n"
+    "\n"
+    "Parameters\n"
+    "----------\n"
+    "successes : float\n"
+    "    Trials that succeeded, 0 to trials. It may be a fraction, for the\n"
+    "    interval about an expected count.\n"
+    "trials : float\n"
+    "    Trials made.\n"
+    "conf : float, default 0.95\n"
+    "    Two-sided confidence in (0, 1); anything else selects 0.95.\n"
+    "\n"
+    "Returns\n"
+    "-------\n"
+    "DetRate\n"
+    "    The rate and its interval. With no trials nothing is known: `p_hat`\n"
+    "    is NAN and the limits are 0 and 1. A count below 0 or above trials\n"
+    "    is refused, with NAN in all three.\n"
+    "\n"
+    "Examples\n"
+    "--------\n"
+    ">>> from doppler.detection import det_rate_interval\n"
+    ">>> r = det_rate_interval(95, 100)\n"
+    ">>> round(r.p_hat, 2), round(r.lo, 3), round(r.hi, 3)\n"
+    "(0.95, 0.888, 0.978)\n"
+    ">>> r = det_rate_interval(0, 100)       # none seen is not a rate of "
+    "zero\n"
+    ">>> r.lo, round(r.hi, 3)\n"
+    "(0.0, 0.037)\n" },
   { NULL, NULL, 0, NULL }
 };
 
@@ -1863,6 +2074,13 @@ PyInit_detection (void)
       if (!_jm_fnrec_det_size_onmid_type)
         return NULL;
     }
+  if (!_jm_fnrec_det_rate_interval_type)
+    {
+      _jm_fnrec_det_rate_interval_type
+          = PyStructSequence_NewType (&_jm_fnrec_det_rate_interval_desc);
+      if (!_jm_fnrec_det_rate_interval_type)
+        return NULL;
+    }
   PyObject *m = PyModule_Create (&detection_moduledef);
   if (!m)
     return NULL;
@@ -1908,6 +2126,14 @@ PyInit_detection (void)
       < 0)
     {
       Py_DECREF (_jm_fnrec_det_size_onmid_type);
+      Py_DECREF (m);
+      return NULL;
+    }
+  if (PyModule_AddObject (m, "DetRate",
+                          (PyObject *)_jm_fnrec_det_rate_interval_type)
+      < 0)
+    {
+      Py_DECREF (_jm_fnrec_det_rate_interval_type);
       Py_DECREF (m);
       return NULL;
     }

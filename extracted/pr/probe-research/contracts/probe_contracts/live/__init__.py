@@ -1,7 +1,10 @@
 """Live events: one push channel for Probe's data (rl-next Part E). Notices, scopes, cursors, the SSE and poll wire."""
 
 from .changes import (
+    MAX_ACTIVE_ITEMS,
     MAX_NAMED_CHANGES,
+    ActiveItem,
+    BoardChanges,
     LiveChanges,
     LiveChangesQuery,
     MovedItem,
@@ -86,6 +89,7 @@ __all__ = [
     "KEEPALIVE_SECONDS",
     "KIND_PATTERN",
     "LAST_EVENT_ID_HEADER",
+    "MAX_ACTIVE_ITEMS",
     "MAX_BEHIND_EVENTS",
     "MAX_DATA_BYTES",
     "MAX_KIND_CHARS",
@@ -106,6 +110,8 @@ __all__ = [
     "SSE_MEDIA_TYPE",
     "AccessChangedData",
     "AccessTarget",
+    "ActiveItem",
+    "BoardChanges",
     "CaptureData",
     "CheckpointBestData",
     "DocumentChangedData",

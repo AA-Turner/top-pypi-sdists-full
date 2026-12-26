@@ -15,6 +15,7 @@ from probe.sdk.delivery.journal.failures.discards import DiscardCounts
 from probe.sdk.delivery.journal.journal import Journal
 from probe.sdk.delivery.ops.ops import _lane_of
 from probe.sdk.delivery.outbox.drain.report import DrainReport, QueueSnapshot, WaitingWrite
+from probe.sdk.delivery.outbox.drain.server_check import ServerCheck
 from probe.sdk.delivery.outbox.held import (
     HELD_CAUSE, HeldCause, held_ops, lane_holds, release_all_sent, release_held, release_sweep_ends,
 )
@@ -44,11 +45,12 @@ _FAILED_POLL_SECONDS = 5.0
 
 def drain_outboxes(
     journals: list[Journal], run_ref: str | None = None, *, snapshots: list[QueueSnapshot] | None = None,
-    say: Callable[[str], None] | None = None,
+    say: Callable[[str], None] | None = None, run_id: str | None = None, started: float | None = None,
 ) -> list[DrainReport]:
     """One report per outbox. A pass over each, then more while a write queued at the start (``snapshots``) can still
-    move and `DrainLimits` allows. ``run_ref``: that run's writes alone. ``say``: told what it does meanwhile."""
-    limits = DrainLimits(run_ref)
+    move and `DrainLimits` allows. ``run_ref``: that run's writes alone. ``say``: told what it does meanwhile.
+    ``run_id``: its id, when ``run_ref`` is its slug. ``started``: when the command did, if this is not its first."""
+    limits = DrainLimits(run_ref, run_id, started)
     snapshots = snapshots or [QueueSnapshot.take(journal, run_ref) for journal in journals]
     outboxes = waiting = [_Outbox(journal, snapshot, limits, _wait_for_captures(journals, journal, run_ref))
                           for journal, snapshot in zip(journals, snapshots)]
@@ -75,9 +77,11 @@ class DrainLimits:
     """What bounds one `probe outbox drain`: one clock from its start for all its passes, its own sending and every
     outbox, and the keys Probe refused meanwhile, which it does not ask again."""
 
-    def __init__(self, run_ref: str | None = None) -> None:
+    def __init__(self, run_ref: str | None = None, run_id: str | None = None, started: float | None = None) -> None:
         self.run_ref = run_ref
-        self.started = self.moved_at = time.monotonic()
+        self._run_id = run_id
+        self.moved_at = time.monotonic()
+        self.started = self.moved_at if started is None else started
         self.waiting_since: float | None = None
         #: Fingerprint -> when it was refused.
         self.refused_keys: dict[str, str] = {}
@@ -94,6 +98,8 @@ class DrainLimits:
 
         if not isinstance(run_ref, str):
             return False
+        if run_ref == self.run_ref:
+            run_ref = self._run_id or run_ref  # a run's lock is named after its id
         now = time.monotonic()
         if run_ref not in self._going or now - self._going[run_ref][0] >= _GOING_SECONDS:
             self._going[run_ref] = now, is_run_held(run_ref)
@@ -146,6 +152,8 @@ class _Outbox:
         #: Whether another process had some of the writes in the last pass, and which runs' (None: any).
         self.is_held = False
         self.held_refs: set | None = None
+        self.is_server_missed = False
+        self._server_check = ServerCheck()
         self.released_at = limits.started
         if self.run_ref is not None:
             for queue in self.queues:
@@ -180,7 +188,16 @@ class _Outbox:
         if self._has_worker_sent_parts() or is_in_progress or gone - self.snapshot.sweep_rows:
             self.limits.note_moved()
         has_moved = bool(gone) or is_in_progress
+        self.is_server_missed = not has_moved and self._is_server_unreachable(latest)
         self.wait = self._get_wait(latest, server_wait, is_worth_a_pass=has_moved or bool(released))
+
+    def _is_server_unreachable(self, latest: DrainReport) -> bool:
+        if latest.unreachable or self.captures.is_server_missed:
+            return True
+        if self.limits.waiting_since is None or latest.auth_refusals or not (latest.lock_busy or latest.busy_runs):
+            return False  # this pass may have met the server itself
+        names = {left.queue_name for left in self._list_movable()}
+        return self._server_check.is_unreachable([queue for queue in self.queues if queue.dir.name in names])
 
     def _release_set_aside(self) -> None:
         """With a run, each of its writes that Probe's background sender set aside meanwhile goes on."""
@@ -223,7 +240,7 @@ class _Outbox:
 
     def _get_wait(self, latest: DrainReport, server_wait: float | None, *, is_worth_a_pass: bool) -> float | None:
         wait = self._get_write_wait(latest, server_wait, is_worth_a_pass=is_worth_a_pass)
-        if not self.captures.list_movable():
+        if not self.captures.is_waiting:
             return wait
         return _HELD_POLL_SECONDS if wait is None else min(wait, _HELD_POLL_SECONDS)
 
@@ -288,6 +305,8 @@ class _Outbox:
         if self.has_live_sender(movable):
             return (f"{self._describe(len(movable))} not sent yet: {self._get_run_words()} is still going and its own sender "
                     "delivers them, so there is nothing to do")
+        if self.is_server_missed:
+            return f"Probe's server cannot be reached, so {self._describe(len(movable))} not sent yet: {self._say_again()}"
         if self.is_held:
             held = [left for left in movable if self._was_held(left)]
             worker = next((name for name in map(_get_worker_name, self.queues) if name), None)
@@ -352,6 +371,7 @@ class _Voice:
         self.limits, self.outboxes, self.say = limits, outboxes, say
         self.said_at = limits.started
         self.waits_for: str | None = None
+        self.is_server_missed = False
         self.lock, self.is_over = threading.Lock(), threading.Event()
 
     @contextmanager
@@ -373,6 +393,7 @@ class _Voice:
 
     def say_waiting(self, waiting: list[_Outbox]) -> None:
         is_first = self.waits_for is None
+        self.is_server_missed = any(outbox.is_server_missed for outbox in waiting)
         self.waits_for = "another Probe process" if any(outbox.is_held for outbox in waiting) else "Probe's server"
         self._say_if_due(is_first)
 
@@ -383,12 +404,18 @@ class _Voice:
                 return
             count = sum(len(outbox.snapshot.look(self.limits.run_ref).left) for outbox in self.outboxes)
             uncaptured = [what for outbox in self.outboxes if (what := outbox.captures.describe_movable())]
-            if not (count or uncaptured) or self.is_over.is_set():
+            unknown = [what for outbox in self.outboxes if (what := outbox.captures.describe_unknown())]
+            if not (count or uncaptured or unknown) or self.is_over.is_set():
                 return
             what = _describe_writes(count, self.limits.run_ref)
             verb = {"Probe's server": "store"}.get(self.waits_for or "", "send")
             doing = f"waiting for {self.waits_for} to {verb}" if self.waits_for and not self.limits.is_sending else "sending"
-            lines = [*([f"{doing} {what}"] if count else []), *(f"picking up {what}" for what in uncaptured)]
+            if self.is_server_missed and not self.limits.is_sending:
+                doing = "waiting to send"
+            lines = [*([f"{doing} {what}"] if count else []), *(f"picking up {what}" for what in uncaptured),
+                     *(f"finding out whether {what}" for what in unknown)]
+            if self.is_server_missed:
+                lines.insert(0, "Probe's server cannot be reached")
             self.said_at = now
             self.say("; ".join(lines) + ("" if is_due else f" ({now - self.limits.started:.0f} s so far)"))
 

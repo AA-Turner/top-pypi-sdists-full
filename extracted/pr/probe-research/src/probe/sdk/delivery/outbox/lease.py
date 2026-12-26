@@ -6,6 +6,7 @@ import os
 
 from ....foundation.os_backend import os_backend as oscompat
 from ....foundation.durable import durable
+from ....foundation.signal_safe import keep_handlers_out
 
 
 def _lease_path(journal) -> str:
@@ -43,7 +44,7 @@ def _stop_path(journal):
 #: (`Journal.clear_auth_block`): runs held for a credential are tried at once, their backoff forgotten.
 WAKE_NAME = ".wake"
 #: The same ask for the runs waiting for their chat's project (daemon-files-runs D20): a chat's project was set
-#: (`probe session home set`, the rescue sweep). Its own file: it forgets no other run's 429 or 503 backoff.
+#: (`probe session project set`, the rescue sweep). Its own file: it forgets no other run's 429 or 503 backoff.
 WAITING_WAKE_NAME = ".wake-waiting"
 
 
@@ -196,6 +197,7 @@ def _asked_to_stop(journal) -> bool:
     return not kinds <= OP_KINDS | WORKER_FEATURES
 
 
+@keep_handlers_out  # it holds the lease for a moment: a signal handler's finish() would wait for a worker that is not there
 def _lease_is_free(journal, path: str | None = None) -> bool:
     """Non-blocking probe of the worker lease (or another lease `path`). True
     when nobody holds it. The journal directory is known to exist."""

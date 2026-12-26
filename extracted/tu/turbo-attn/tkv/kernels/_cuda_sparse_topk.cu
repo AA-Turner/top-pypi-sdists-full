@@ -2087,6 +2087,69 @@ __device__ void persist_select(const TqIndexScoreArgs& a, int t, int row, int r,
                         if ((kv >> above_shift) == pfx) atomicAdd(&hist[(kv >> shift) & mask], 1u);
                     }
                 }
+            } else if (!use_smem && (((uintptr_t)(srow + c0) & 15u) == 0u)) {
+                const int n4 = span >> 2;
+                const unsigned int mask = (unsigned int)(n_bins - 1);
+                const float4* s4 = (const float4*)(srow + c0);
+                if (level == 0) {
+                    unsigned int zero_cnt = 0u;
+                    const unsigned int zero_bin = 1u << (bits - 1);
+                    auto add_fv = [&](const float4& fv) {
+                        const unsigned int b0 = (tq_select::key_of(fv.x) >> shift) & mask;
+                        const unsigned int b1 = (tq_select::key_of(fv.y) >> shift) & mask;
+                        const unsigned int b2 = (tq_select::key_of(fv.z) >> shift) & mask;
+                        const unsigned int b3 = (tq_select::key_of(fv.w) >> shift) & mask;
+                        if (b0 == zero_bin) ++zero_cnt; else atomicAdd(&hist[b0], 1u);
+                        if (b1 == zero_bin) ++zero_cnt; else atomicAdd(&hist[b1], 1u);
+                        if (b2 == zero_bin) ++zero_cnt; else atomicAdd(&hist[b2], 1u);
+                        if (b3 == zero_bin) ++zero_cnt; else atomicAdd(&hist[b3], 1u);
+                    };
+                    int i4 = (int)threadIdx.x;
+                    for (; i4 + TQ_TOPK_THREADS < n4; i4 += TQ_TOPK_THREADS * 2) {
+                        const float4 fv0 = (P == 1) ? s4[i4] : __ldcg(s4 + i4);
+                        const float4 fv1 =
+                            (P == 1) ? s4[i4 + TQ_TOPK_THREADS] : __ldcg(s4 + i4 + TQ_TOPK_THREADS);
+                        add_fv(fv0);
+                        add_fv(fv1);
+                    }
+                    if (i4 < n4) {
+                        add_fv((P == 1) ? s4[i4] : __ldcg(s4 + i4));
+                    }
+                    const int tail_i = (n4 << 2) + (int)threadIdx.x;
+                    if (tail_i < span) {
+                        const unsigned int bt =
+                            (tq_select::key_of(P == 1 ? srow[c0 + tail_i] : __ldcg(srow + c0 + tail_i))
+                             >> shift)
+                            & mask;
+                        if (bt == zero_bin) ++zero_cnt; else atomicAdd(&hist[bt], 1u);
+                    }
+                    #pragma unroll
+                    for (int off = 16; off > 0; off >>= 1) {
+                        zero_cnt += __shfl_xor_sync(0xFFFFFFFFu, zero_cnt, off);
+                    }
+                    if ((threadIdx.x & 31) == 0 && zero_cnt != 0u) {
+                        atomicAdd(&hist[zero_bin], zero_cnt);
+                    }
+                } else {
+                    const unsigned int pfx = prefix >> above_shift;
+                    for (int i4 = (int)threadIdx.x; i4 < n4; i4 += TQ_TOPK_THREADS) {
+                        const float4 fv = (P == 1) ? s4[i4] : __ldcg(s4 + i4);
+                        const unsigned int k0 = tq_select::key_of(fv.x);
+                        const unsigned int k1 = tq_select::key_of(fv.y);
+                        const unsigned int k2 = tq_select::key_of(fv.z);
+                        const unsigned int k3 = tq_select::key_of(fv.w);
+                        if ((k0 >> above_shift) == pfx) atomicAdd(&hist[(k0 >> shift) & mask], 1u);
+                        if ((k1 >> above_shift) == pfx) atomicAdd(&hist[(k1 >> shift) & mask], 1u);
+                        if ((k2 >> above_shift) == pfx) atomicAdd(&hist[(k2 >> shift) & mask], 1u);
+                        if ((k3 >> above_shift) == pfx) atomicAdd(&hist[(k3 >> shift) & mask], 1u);
+                    }
+                    const int tail_i = (n4 << 2) + (int)threadIdx.x;
+                    if (tail_i < span) {
+                        const unsigned int kv =
+                            tq_select::key_of(P == 1 ? srow[c0 + tail_i] : __ldcg(srow + c0 + tail_i));
+                        if ((kv >> above_shift) == pfx) atomicAdd(&hist[(kv >> shift) & mask], 1u);
+                    }
+                }
             } else {
                 for (int i0 = c0; i0 < hi; i0 += TQ_TOPK_THREADS) {
                     const int i = i0 + (int)threadIdx.x;
@@ -2339,10 +2402,10 @@ __device__ void persist_group(const TqIndexScoreArgs& a, int g, int start, int r
     // vectorized float4/uint4 SMEM histograms. Above smem_key_cap, bound
     // selection to 16 CTAs so each CTA still caches its slice in SMEM.
     const bool fast_1tok = (P > 1) && (n_tok == 1);
+    const int max_1cta = smem_key_cap < 6144 ? smem_key_cap : 6144;
     const int active_P = fast_1tok ? (tiles < P ? tiles : P) : P;
     int sel_P = P;
     if (fast_1tok) {
-        const int max_1cta = smem_key_cap < 6144 ? smem_key_cap : 6144;
         if (max_live <= max_1cta) {
             sel_P = 1;
         } else {
@@ -2362,7 +2425,6 @@ __device__ void persist_group(const TqIndexScoreArgs& a, int g, int start, int r
     const int rows_pad = (rows + 15) & ~15;
     __nv_bfloat16* ks = (__nv_bfloat16*)tile_smem;
     float* acc_s = (float*)tile_smem;
-    unsigned int* hist = (unsigned int*)tile_smem;
     int* bar = a.counters + g;
     int* gone = a.counters + gridDim.x + (size_t)g * (size_t)a.max_chunks;
     int phase = 0;
@@ -2380,26 +2442,30 @@ __device__ void persist_group(const TqIndexScoreArgs& a, int g, int start, int r
             }
         }
     }
-    // Zero this CTA's share of the group's histograms; the first barrier
-    // orders it before any CTA adds to them. When P <= n_tok (or fast_1tok)
-    // we skip the full-P zeroing and its extra barrier.
-    const bool need_hist = !fast_1tok && (P > n_tok);
-    if (need_hist) {
+    // For multi-token persistent groups (n_tok > 1, P > n_tok), only the
+    // selecting CTAs of each token (at most 16 per token, or 1 when max_live
+    // fits in SMEM) zero that token's histogram before scoring; the single
+    // post-scoring persist_barrier orders the zeroing before persist_select,
+    // avoiding an extra full-grid barrier.
+    if (!fast_1tok && P > n_tok && max_live > max_1cta) {
         for (int j = 0; j < n_tok; ++j) {
-            unsigned int* w = persist_token_words(a, start + j);
-            const int lo = (int)(((long long)TQ_PERSIST_HIST_WORDS * p) / P);
-            const int hi = (int)(((long long)TQ_PERSIST_HIST_WORDS * (p + 1)) / P);
-            for (int i = lo + (int)threadIdx.x; i < hi; i += TQ_TOPK_THREADS) {
-                w[i] = 0u;
-            }
-            if (p == 0 && threadIdx.x == 0) {
-                *persist_token_bar(a, start + j) = 0;
+            const int lo = (int)(((long long)P * j) / n_tok);
+            const int hi = (int)(((long long)P * (j + 1)) / n_tok);
+            const int avail = hi - lo;
+            const int sel_m = avail < 16 ? avail : 16;
+            if (sel_m > 1 && p >= lo && p < lo + sel_m) {
+                const int r = p - lo;
+                unsigned int* w = persist_token_words(a, start + j);
+                const int wlo = (int)(((long long)TQ_PERSIST_HIST_WORDS * r) / sel_m);
+                const int whi = (int)(((long long)TQ_PERSIST_HIST_WORDS * (r + 1)) / sel_m);
+                for (int i = wlo + (int)threadIdx.x; i < whi; i += TQ_TOPK_THREADS) {
+                    w[i] = 0u;
+                }
+                if (r == 0 && threadIdx.x == 0) {
+                    *persist_token_bar(a, start + j) = 0;
+                }
             }
         }
-
-        // The zeroing's half of a barrier: waited on only once the scores are
-        // in, where the level-0 histogram summed while scoring is added.
-        persist_arrive(bar, phase);
     }
     // One token's level-0 histogram summed as its scores are written: its
     // selection's CTAs and column runs are the scoring's (persist_select).
@@ -2589,20 +2655,11 @@ __device__ void persist_group(const TqIndexScoreArgs& a, int g, int start, int r
     }
 
     if (P > 1) {
-        if (need_hist) {
-            persist_wait(bar, P, phase);  // histograms and token barriers zeroed
-            if (l0 != nullptr) {
-                unsigned int* gh = persist_token_words(a, start);
-                for (int b = threadIdx.x; b < (1 << TQ_TOPK_L0_BITS); b += TQ_TOPK_THREADS) {
-                    const unsigned int v = l0[b];
-                    if (v != 0u) {
-                        atomicAdd(gh + b, v);
-                    }
-                }
-            }
+        if constexpr (RING) {
+            tq_mma::cp_async_wait<0>();
         }
         __threadfence();
-        persist_barrier(bar, P, phase);  // scores written, level-0 histogram summed
+        persist_barrier(bar, P, phase);  // scores written and histograms zeroed
     } else {
         if constexpr (RING) {
             tq_mma::cp_async_wait<0>();
@@ -2610,20 +2667,18 @@ __device__ void persist_group(const TqIndexScoreArgs& a, int g, int start, int r
         __syncthreads();
     }
 
-    // Each token selects on a share of the group's CTAs of its own (all of
-    // them for one token, one CTA for several tokens when there are fewer
-    // CTAs than tokens), over the scores every CTA wrote: the scoring shares
-    // the key tiles, the selection never walks a group's tokens serially.
+    // Each token selects on a bounded share of the group's CTAs of its own
+    // (1 CTA when live columns fit in SMEM, otherwise at most 16 CTAs so each
+    // CTA still caches its slice in SMEM via smem_keys).
     for (int j = 0; j < n_tok; ++j) {
         const int lo = (int)(((long long)P * j) / n_tok);
         int hi = (int)(((long long)P * (j + 1)) / n_tok);
         hi = hi > lo ? hi : lo + 1;
-        if (p >= lo && p < hi) {
-            persist_select<RING>(a, start + j, row, p - lo, hi - lo,
-                                 (hi - lo == 1) ? sel_hist : hist, sh, *st,
-                                 P > 1 && l0 != nullptr,
-                                 (hi - lo == 1) ? smem_keys : nullptr,
-                                 (hi - lo == 1) ? smem_key_cap : 0);
+        const int avail = hi - lo;
+        const int sel_m = (avail == 1 || max_live <= max_1cta) ? 1 : (avail < 16 ? avail : 16);
+        if (p >= lo && p < lo + sel_m) {
+            persist_select<RING>(a, start + j, row, p - lo, sel_m, sel_hist, sh, *st, false,
+                                 smem_keys, smem_key_cap);
         }
     }
     // The last CTA out rewinds the group's barrier for the next launch.
@@ -3319,9 +3374,1056 @@ __global__ __launch_bounds__(TQ_TOPK_THREADS, TQ_INDEX_MIN_CTAS) void tq_sparse_
     index_score<true>(a);
 }
 
+// Non-cooperative verify scoring kernel (Kernel 1 of the 2-kernel verify path):
+// scores all tiles across gridDim.y CTAs per group with cp.async ring buffering
+// and zero grid barriers, writing final per-token scores to a.scores.
+__global__ __launch_bounds__(TQ_TOPK_THREADS, TQ_INDEX_MIN_CTAS) void tq_sparse_index_score_verify_kernel(const __grid_constant__ TqIndexScoreArgs a)
+{
+#if defined(__CUDA_ARCH__) && __CUDA_ARCH__ >= 800
+    extern __shared__ __align__(128) unsigned char tq_index_smem[];
+    const int g = (int)blockIdx.x;
+    const int p = (int)blockIdx.y;
+    const int P = (int)gridDim.y;
+    const int start = a.group_start[g];
+    if (start < 0) {
+        return;
+    }
+    const int row = a.row_of[start];
+    int n_tok = 0;
+    int max_live = 0;
+    for (int t = start; t < a.num_tokens && t < start + a.group && a.row_of[t] == row; ++t) {
+        ++n_tok;
+        const int lv = table_live(a, t);
+        if (lv > a.k && lv > max_live) {
+            max_live = lv;
+        }
+    }
+    if (max_live == 0) {
+        return;
+    }
+    const int tiles = (max_live + TQ_INDEX_COLS - 1) / TQ_INDEX_COLS;
+    const int active_P = tiles < P ? tiles : P;
+    if (p >= active_P) {
+        return;
+    }
+    const int t0 = (int)(((long long)tiles * p) / active_P);
+    const int t1 = (int)(((long long)tiles * (p + 1)) / active_P);
+    if (t0 >= t1) {
+        return;
+    }
+    const int D = a.dim;
+    const int ld = D + TQ_INDEX_PAD;
+    const int rows = n_tok * a.heads;
+    const int rows_pad = (rows + 15) & ~15;
+    __nv_bfloat16* qs = (__nv_bfloat16*)tq_index_smem;
+    unsigned char* tile_smem =
+        tq_index_smem
+        + (a.key_fmt == 2 ? (size_t)rows_pad * TQ_INDEX_S8_SLOT + 256u
+           : (size_t)rows_pad * ld * 2 + 512u);
+    unsigned char* q8 = a.key_fmt == 2 ? (unsigned char*)qs : nullptr;
+    float* q_unscale =
+        a.key_fmt == 3 ? (float*)((unsigned char*)qs + (size_t)rows_pad * ld * 2) : nullptr;
+    float* q_hw = q8 != nullptr ? (float*)(q8 + (size_t)rows_pad * TQ_INDEX_S8_SLOT)
+                                : q_unscale + TQ_INDEX_MAX_ROWS;
+    const int S = a.ring_n;
+    for (int i = 0; i < S - 1; ++i) {
+        if (t0 + i < t1) {
+            const int pg = tile_page(a, row, start, t0 + i, max_live);
+            unsigned char* dst = tile_smem + (size_t)i * (size_t)a.ring;
+            if (q8 != nullptr) {
+                fetch_keys_s8(a, dst, t0 + i, max_live, pg);
+            } else {
+                fetch_keys_fp8(a, dst, t0 + i, max_live, pg);
+            }
+        }
+        tq_mma::cp_async_commit();
+    }
+    int page = t0 + S - 1 < t1 ? tile_page_raw(a, row, start, t0 + S - 1, max_live) : 0;
+    float* acc_s = (float*)(tile_smem + (size_t)S * (size_t)a.ring);
+    if (q8 != nullptr) {
+        stage_queries_s8(a, q8, q_hw, start, rows, rows_pad);
+    } else {
+        stage_queries(a, qs, start, rows, rows_pad, ld);
+        scale_queries_f16(a, qs, q_unscale, q_hw, start, rows, rows_pad, ld);
+    }
+    const bool direct_h4 = (a.heads == 4);
+    int cur_slot = 0;
+    int nx_slot = S > 1 ? S - 1 : 0;
+    for (int c = t0; c < t1; ++c) {
+        __syncthreads();
+        const int nx = c + S - 1;
+        if (nx < t1) {
+            unsigned char* dst = tile_smem + (size_t)nx_slot * (size_t)a.ring;
+            if (q8 != nullptr) {
+                fetch_keys_s8(a, dst, nx, max_live, clamp_page(a, page));
+            } else {
+                fetch_keys_fp8(a, dst, nx, max_live, clamp_page(a, page));
+            }
+        }
+        tq_mma::cp_async_commit();
+        page = nx + 1 < t1 ? tile_page_raw(a, row, start, nx + 1, max_live) : 0;
+        if (S == 2) {
+            tq_mma::cp_async_wait<1>();
+        } else if (S == 3) {
+            tq_mma::cp_async_wait<2>();
+        } else {
+            tq_mma::cp_async_wait<3>();
+        }
+        __syncthreads();
+        const unsigned char* cur = tile_smem + (size_t)cur_slot * (size_t)a.ring;
+        if (++cur_slot == S) cur_slot = 0;
+        if (++nx_slot == S) nx_slot = 0;
+        if (direct_h4) {
+            if (q8 != nullptr) {
+                score_tile_s8<true>(a, q8, q_hw, cur, acc_s, n_tok, rows_pad, c, start);
+            } else {
+                score_tile_fp8<true>(a, (const __half*)qs, q_unscale, q_hw, cur, acc_s, n_tok,
+                                     rows_pad, ld, c, start);
+            }
+            continue;
+        }
+        if (q8 != nullptr) {
+            score_tile_s8(a, q8, q_hw, cur, acc_s, n_tok, rows_pad);
+        } else {
+            score_tile_fp8(a, (const __half*)qs, q_unscale, q_hw, cur, acc_s, n_tok, rows_pad, ld);
+        }
+        __syncthreads();
+        for (int idx = threadIdx.x; idx < n_tok * TQ_INDEX_COLS; idx += TQ_TOPK_THREADS) {
+            const int j = idx / TQ_INDEX_COLS;
+            const int n = idx - j * TQ_INDEX_COLS;
+            const int t = start + j;
+            const int w = c * TQ_INDEX_COLS + n;
+            const int lv = table_live(a, t);
+            if (lv > a.k && w < lv) {
+                a.scores[(size_t)t * (size_t)a.sc_s0 + w] = tile_score(a, acc_s, j, t, n);
+            }
+        }
+    }
+#else
+    (void)a;
+    __trap();
+#endif
+}
+
+namespace {
+// Helper: 1-CTA vectorized SMEM radix top-k over `smem_keys[0..span)` (when
+// `l0_ready` is true, `hist` already holds the level-0 histogram), calling
+// `emit_fn(rank, local_idx, key)` in ascending index order and returning n_sel.
+template <class EmitFn>
+__device__ __forceinline__ int smem_radix_select_emit(
+    const unsigned int* smem_keys, int span, int k, unsigned int* hist, tq_select::Shared& sh,
+    bool l0_ready, EmitFn emit_fn)
+{
+    const int tid = (int)threadIdx.x;
+    const int n4 = span >> 2;
+    const uint4* k4 = (const uint4*)smem_keys;
+    unsigned int prefix = 0u;
+    int above_shift = 32;
+    int need = k;
+    int cnt_gt = 0;
+    int n_sel = 0;
+    int last_shift = 0;
+    bool open = true;
+    const int level_bits[3] = {TQ_TOPK_L0_BITS, TQ_TOPK_L1_BITS, TQ_TOPK_L2_BITS};
+
+    for (int level = 0; level < 3 && open; ++level) {
+        const int bits = level_bits[level];
+        const int n_bins = 1 << bits;
+        const int shift = above_shift - bits;
+        const unsigned int mask = (unsigned int)(n_bins - 1);
+        if (!(level == 0 && l0_ready)) {
+            uint4* h4 = (uint4*)hist;
+            const int nb4 = n_bins >> 2;
+            for (int b4 = tid; b4 < nb4; b4 += TQ_TOPK_THREADS) {
+                h4[b4] = make_uint4(0u, 0u, 0u, 0u);
+            }
+            __syncthreads();
+            if (level == 0) {
+                unsigned int zero_cnt = 0u;
+                const unsigned int zero_bin = 1u << (bits - 1);
+                for (int i4 = tid; i4 < n4; i4 += TQ_TOPK_THREADS) {
+                    const uint4 kv = k4[i4];
+                    const unsigned int b0 = (kv.x >> shift) & mask;
+                    const unsigned int b1 = (kv.y >> shift) & mask;
+                    const unsigned int b2 = (kv.z >> shift) & mask;
+                    const unsigned int b3 = (kv.w >> shift) & mask;
+                    if (b0 == zero_bin) ++zero_cnt; else atomicAdd(&hist[b0], 1u);
+                    if (b1 == zero_bin) ++zero_cnt; else atomicAdd(&hist[b1], 1u);
+                    if (b2 == zero_bin) ++zero_cnt; else atomicAdd(&hist[b2], 1u);
+                    if (b3 == zero_bin) ++zero_cnt; else atomicAdd(&hist[b3], 1u);
+                }
+                const int tail_i = (n4 << 2) + tid;
+                if (tail_i < span) {
+                    const unsigned int bt = (smem_keys[tail_i] >> shift) & mask;
+                    if (bt == zero_bin) ++zero_cnt; else atomicAdd(&hist[bt], 1u);
+                }
+                #pragma unroll
+                for (int off = 16; off > 0; off >>= 1) {
+                    zero_cnt += __shfl_xor_sync(0xFFFFFFFFu, zero_cnt, off);
+                }
+                if ((tid & 31) == 0 && zero_cnt != 0u) {
+                    atomicAdd(&hist[zero_bin], zero_cnt);
+                }
+            } else {
+                const unsigned int pfx = prefix >> above_shift;
+                for (int i4 = tid; i4 < n4; i4 += TQ_TOPK_THREADS) {
+                    const uint4 kv = k4[i4];
+                    if ((kv.x >> above_shift) == pfx) atomicAdd(&hist[(kv.x >> shift) & mask], 1u);
+                    if ((kv.y >> above_shift) == pfx) atomicAdd(&hist[(kv.y >> shift) & mask], 1u);
+                    if ((kv.z >> above_shift) == pfx) atomicAdd(&hist[(kv.z >> shift) & mask], 1u);
+                    if ((kv.w >> above_shift) == pfx) atomicAdd(&hist[(kv.w >> shift) & mask], 1u);
+                }
+                const int tail_i = (n4 << 2) + tid;
+                if (tail_i < span) {
+                    const unsigned int kv = smem_keys[tail_i];
+                    if ((kv >> above_shift) == pfx) atomicAdd(&hist[(kv >> shift) & mask], 1u);
+                }
+            }
+            __syncthreads();
+        }
+        tq_select::find_digit(hist, n_bins, need, level == 0, sh);
+        const int next_need = sh.need;
+        const int digit = sh.digit;
+        const int above = sh.above;
+        const int at = sh.at;
+        if (level == 0) {
+            n_sel = next_need;
+        }
+        if (next_need == 0) {
+            need = 0;
+            open = false;
+        } else {
+            cnt_gt += above;
+            need = next_need - above;
+            prefix |= ((unsigned int)digit) << shift;
+            above_shift = shift;
+            last_shift = shift;
+            if (need == at || level == 2) {
+                open = false;
+            }
+        }
+    }
+
+    if (n_sel > 0) {
+        const unsigned int ph = prefix >> last_shift;
+        int carry_gt = 0;
+        int carry_eq = 0;
+        for (int base = 0; base < span && (carry_gt < cnt_gt || carry_eq < need);
+             base += TQ_TOPK_THREADS * 8) {
+            const int i0 = base + tid * 8;
+            unsigned int gt_bits = 0u;
+            unsigned int eq_bits = 0u;
+            unsigned int ks[8] = {0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u};
+            if (i0 + 7 < span) {
+                const uint4 v0 = k4[(i0 >> 2)];
+                const uint4 v1 = k4[(i0 >> 2) + 1];
+                ks[0] = v0.x; ks[1] = v0.y; ks[2] = v0.z; ks[3] = v0.w;
+                ks[4] = v1.x; ks[5] = v1.y; ks[6] = v1.z; ks[7] = v1.w;
+                #pragma unroll
+                for (int b = 0; b < 8; ++b) {
+                    const unsigned int hi_k = ks[b] >> last_shift;
+                    if (hi_k > ph) gt_bits |= (1u << b);
+                    else if (hi_k == ph) eq_bits |= (1u << b);
+                }
+            } else {
+                for (int b = 0; b < 8; ++b) {
+                    if (i0 + b < span) {
+                        ks[b] = smem_keys[i0 + b];
+                        const unsigned int hi_k = ks[b] >> last_shift;
+                        if (hi_k > ph) gt_bits |= (1u << b);
+                        else if (hi_k == ph) eq_bits |= (1u << b);
+                    }
+                }
+            }
+            const int packed = (__popc(gt_bits) << 16) | __popc(eq_bits);
+            const tq_select::Scan sc = tq_select::scan_sum(packed, sh.warp_sums);
+            int gt_pos = carry_gt + (sc.excl >> 16);
+            int eq_pos = carry_eq + (sc.excl & 0xFFFF);
+            unsigned int sel_bits = gt_bits | eq_bits;
+            while (sel_bits != 0u) {
+                const int b = __ffs((int)sel_bits) - 1;
+                sel_bits &= sel_bits - 1u;
+                if ((gt_bits >> b) & 1u) {
+                    emit_fn(gt_pos + (eq_pos < need ? eq_pos : need), i0 + b, ks[b]);
+                    ++gt_pos;
+                } else {
+                    if (eq_pos < need) {
+                        emit_fn(gt_pos + eq_pos, i0 + b, ks[b]);
+                    }
+                    ++eq_pos;
+                }
+            }
+            carry_gt += sc.total >> 16;
+            carry_eq += sc.total & 0xFFFF;
+        }
+    }
+    return n_sel;
+}
+}  // namespace
+
+// Non-cooperative verify selection kernel (Kernel 2a of the verify path):
+// For lv <= 9,216 (short/16k/32k), CTA (t, 0) runs single-CTA SMEM radix top-k
+// and emits directly; for lv > 9,216 (e.g. 128k), gridDim.y = C CTAs per token
+// each select top-k over their chunk (fitting 100% in SMEM up to ~220k tokens)
+// and write survivors to workspace for tq_sparse_index_merge_verify_kernel.
+__global__ __launch_bounds__(TQ_TOPK_THREADS, 4) void tq_sparse_index_select_verify_kernel(const __grid_constant__ TqIndexScoreArgs a)
+{
+#if defined(__CUDA_ARCH__) && __CUDA_ARCH__ >= 800
+    extern __shared__ __align__(128) unsigned char tq_sel_smem[];
+    __shared__ tq_select::Shared sh;
+    __shared__ PersistState s_st;
+    const int t = (int)blockIdx.x;
+    const int c = (int)blockIdx.y;
+    const int C = (int)gridDim.y;
+    if (t >= a.num_tokens) {
+        return;
+    }
+    const int row = a.row_of[t];
+    const int lv = table_live(a, t);
+    constexpr int kSmemKeyCap =
+        (44 * 1024 - TQ_TOPK_MAX_BINS * (int)sizeof(unsigned int)) / (int)sizeof(unsigned int);
+    unsigned int* hist = (unsigned int*)tq_sel_smem;
+    unsigned int* smem_keys = hist + TQ_TOPK_MAX_BINS;
+
+    if (C == 1 || lv <= kSmemKeyCap) {
+        if (c > 0) {
+            return;
+        }
+        if (lv <= a.k) {
+            emit_all_live(a, t, row);
+            return;
+        }
+        persist_select<true>(a, t, row, /*r=*/0, /*m=*/1, hist, sh, s_st, /*l0_summed=*/false,
+                             smem_keys, kSmemKeyCap);
+        return;
+    }
+
+    // Wide context (lv > 9,216, e.g. 128k): chunk c of C selects its local top-k
+    // (skew-proof: always emits <= k survivors per chunk even if all top-k are in
+    // chunk 0 or chunk C-1).
+    const int tid = (int)threadIdx.x;
+    const int tiles = (lv + TQ_INDEX_COLS - 1) / TQ_INDEX_COLS;
+    const int c0 = (int)(((long long)tiles * c) / C) * TQ_INDEX_COLS;
+    const int c1e = (int)(((long long)tiles * (c + 1)) / C) * TQ_INDEX_COLS;
+    const int hi = c1e < lv ? c1e : lv;
+    const int span = hi > c0 ? hi - c0 : 0;
+    const size_t slot_w = (size_t)(2 * a.k + 4);
+    unsigned int* surv_base = (unsigned int*)(a.scores + (size_t)a.num_tokens * (size_t)a.sc_s0);
+    unsigned int* slot = surv_base + ((size_t)t * (size_t)C + (size_t)c) * slot_w;
+    if (span <= 0) {
+        if (tid == 0) slot[2 * a.k] = 0u;
+        return;
+    }
+    const float* srow = a.scores + (size_t)t * (size_t)a.sc_s0 + c0;
+    if (span <= a.k) {
+        for (int i = tid; i < span; i += TQ_TOPK_THREADS) {
+            slot[i] = tq_select::key_of(srow[i]);
+            slot[a.k + i] = (unsigned int)(c0 + i);
+        }
+        if (tid == 0) slot[2 * a.k] = (unsigned int)span;
+        return;
+    }
+    if (span <= kSmemKeyCap) {
+        // Load chunk once into SMEM via float4 + fused level-0 histogram.
+        constexpr int l0_bins = 1 << TQ_TOPK_L0_BITS;
+        constexpr int l0_shift = 32 - TQ_TOPK_L0_BITS;
+        constexpr unsigned int l0_mask = (unsigned int)(l0_bins - 1);
+        constexpr unsigned int zero_bin = 1u << (TQ_TOPK_L0_BITS - 1);
+        uint4* h4 = (uint4*)hist;
+        for (int b4 = tid; b4 < (l0_bins >> 2); b4 += TQ_TOPK_THREADS) {
+            h4[b4] = make_uint4(0u, 0u, 0u, 0u);
+        }
+        __syncthreads();
+        unsigned int zero_cnt = 0u;
+        if (((uintptr_t)srow & 15u) == 0u) {
+            const int n4 = span >> 2;
+            const float4* s4 = (const float4*)srow;
+            uint4* k4 = (uint4*)smem_keys;
+            for (int i4 = tid; i4 < n4; i4 += TQ_TOPK_THREADS) {
+                const float4 fv = s4[i4];
+                const uint4 kv = make_uint4(tq_select::key_of(fv.x), tq_select::key_of(fv.y),
+                                            tq_select::key_of(fv.z), tq_select::key_of(fv.w));
+                k4[i4] = kv;
+                const unsigned int b0 = (kv.x >> l0_shift) & l0_mask;
+                const unsigned int b1 = (kv.y >> l0_shift) & l0_mask;
+                const unsigned int b2 = (kv.z >> l0_shift) & l0_mask;
+                const unsigned int b3 = (kv.w >> l0_shift) & l0_mask;
+                if (b0 == zero_bin) ++zero_cnt; else atomicAdd(&hist[b0], 1u);
+                if (b1 == zero_bin) ++zero_cnt; else atomicAdd(&hist[b1], 1u);
+                if (b2 == zero_bin) ++zero_cnt; else atomicAdd(&hist[b2], 1u);
+                if (b3 == zero_bin) ++zero_cnt; else atomicAdd(&hist[b3], 1u);
+            }
+            const int tail_i = (n4 << 2) + tid;
+            if (tail_i < span) {
+                const unsigned int kv = tq_select::key_of(srow[tail_i]);
+                smem_keys[tail_i] = kv;
+                const unsigned int bt = (kv >> l0_shift) & l0_mask;
+                if (bt == zero_bin) ++zero_cnt; else atomicAdd(&hist[bt], 1u);
+            }
+        } else {
+            for (int i = tid; i < span; i += TQ_TOPK_THREADS) {
+                const unsigned int kv = tq_select::key_of(srow[i]);
+                smem_keys[i] = kv;
+                const unsigned int bt = (kv >> l0_shift) & l0_mask;
+                if (bt == zero_bin) ++zero_cnt; else atomicAdd(&hist[bt], 1u);
+            }
+        }
+        #pragma unroll
+        for (int off = 16; off > 0; off >>= 1) {
+            zero_cnt += __shfl_xor_sync(0xFFFFFFFFu, zero_cnt, off);
+        }
+        if ((tid & 31) == 0 && zero_cnt != 0u) {
+            atomicAdd(&hist[zero_bin], zero_cnt);
+        }
+        __syncthreads();
+        const int kept = smem_radix_select_emit(
+            smem_keys, span, a.k, hist, sh, /*l0_ready=*/true,
+            [&](int rank, int local_i, unsigned int key) {
+                slot[rank] = key;
+                slot[a.k + rank] = (unsigned int)(c0 + local_i);
+            });
+        if (tid == 0) slot[2 * a.k] = (unsigned int)kept;
+        return;
+    }
+
+    // Ultra-wide context (span > 9,216, i.e. > ~220k tokens): direct global radix top-k per chunk.
+    const ScratchEntries entries{srow};
+    const tq_select::Threshold th = tq_select::descend(entries, span, a.k, hist, sh);
+    const int kept = tq_select::emit_index_order(
+        entries, span, th, sh, [&](int rank, int local_i, unsigned int key) {
+            slot[rank] = key;
+            slot[a.k + rank] = (unsigned int)(c0 + local_i);
+        });
+    if (tid == 0) slot[2 * a.k] = (unsigned int)kept;
+#else
+    (void)a;
+    __trap();
+#endif
+}
+
+// Non-cooperative verify merge kernel (Kernel 2b of the verify path):
+// Merges C chunks' <= C * k survivors in SMEM (vectorized uint4 loads via
+// 16-byte aligned slot_w = 2 * k + 4) and emits final sorted IDs/CSR.
+// Early-exits in ~1 us when lv <= 9,216 (already finished in 2a).
+__global__ __launch_bounds__(TQ_TOPK_THREADS, 4) void tq_sparse_index_merge_verify_kernel(const __grid_constant__ TqIndexScoreArgs a)
+{
+#if defined(__CUDA_ARCH__) && __CUDA_ARCH__ >= 800
+    extern __shared__ __align__(128) unsigned char tq_sel_smem[];
+    __shared__ tq_select::Shared sh;
+    const int t = (int)blockIdx.x;
+    if (t >= a.num_tokens) {
+        return;
+    }
+    const int lv = table_live(a, t);
+    constexpr int kSmemKeyCap =
+        (44 * 1024 - TQ_TOPK_MAX_BINS * (int)sizeof(unsigned int)) / (int)sizeof(unsigned int);
+    if (lv <= kSmemKeyCap) {
+        return;
+    }
+    const int tid = (int)threadIdx.x;
+    const int row = a.row_of[t];
+    const int C = a.n_chunks;
+    const size_t slot_w = (size_t)(2 * a.k + 4);
+    const unsigned int* surv_base =
+        (const unsigned int*)(a.scores + (size_t)a.num_tokens * (size_t)a.sc_s0);
+    unsigned int* hist = (unsigned int*)tq_sel_smem;
+    unsigned int* smem_keys = hist + TQ_TOPK_MAX_BINS;
+    unsigned int* smem_cols = smem_keys + (size_t)C * (size_t)a.k;
+
+    constexpr int l0_bins = 1 << TQ_TOPK_L0_BITS;
+    constexpr int l0_shift = 32 - TQ_TOPK_L0_BITS;
+    constexpr unsigned int l0_mask = (unsigned int)(l0_bins - 1);
+    constexpr unsigned int zero_bin = 1u << (TQ_TOPK_L0_BITS - 1);
+    uint4* h4 = (uint4*)hist;
+    for (int b4 = tid; b4 < (l0_bins >> 2); b4 += TQ_TOPK_THREADS) {
+        h4[b4] = make_uint4(0u, 0u, 0u, 0u);
+    }
+    __syncthreads();
+
+    int total = 0;
+    unsigned int zero_cnt = 0u;
+    const bool k_aligned4 = ((a.k & 3) == 0);
+    for (int c = 0; c < C; ++c) {
+        const unsigned int* slot = surv_base + ((size_t)t * (size_t)C + (size_t)c) * slot_w;
+        const int cnt = (int)slot[2 * a.k];
+        if (k_aligned4 && ((total & 3) == 0) && ((cnt & 3) == 0) && (((uintptr_t)slot & 15u) == 0u)) {
+            const int n4 = cnt >> 2;
+            const uint4* sk4 = (const uint4*)slot;
+            const uint4* sc4 = (const uint4*)(slot + a.k);
+            uint4* dk4 = (uint4*)(smem_keys + total);
+            uint4* dc4 = (uint4*)(smem_cols + total);
+            for (int i4 = tid; i4 < n4; i4 += TQ_TOPK_THREADS) {
+                const uint4 kv = sk4[i4];
+                const uint4 cv = sc4[i4];
+                dk4[i4] = kv;
+                dc4[i4] = cv;
+                const unsigned int b0 = (kv.x >> l0_shift) & l0_mask;
+                const unsigned int b1 = (kv.y >> l0_shift) & l0_mask;
+                const unsigned int b2 = (kv.z >> l0_shift) & l0_mask;
+                const unsigned int b3 = (kv.w >> l0_shift) & l0_mask;
+                if (b0 == zero_bin) ++zero_cnt; else atomicAdd(&hist[b0], 1u);
+                if (b1 == zero_bin) ++zero_cnt; else atomicAdd(&hist[b1], 1u);
+                if (b2 == zero_bin) ++zero_cnt; else atomicAdd(&hist[b2], 1u);
+                if (b3 == zero_bin) ++zero_cnt; else atomicAdd(&hist[b3], 1u);
+            }
+        } else {
+            for (int i = tid; i < cnt; i += TQ_TOPK_THREADS) {
+                const unsigned int kv = slot[i];
+                smem_keys[total + i] = kv;
+                smem_cols[total + i] = slot[a.k + i];
+                const unsigned int bt = (kv >> l0_shift) & l0_mask;
+                if (bt == zero_bin) ++zero_cnt; else atomicAdd(&hist[bt], 1u);
+            }
+        }
+        total += cnt;
+    }
+    #pragma unroll
+    for (int off = 16; off > 0; off >>= 1) {
+        zero_cnt += __shfl_xor_sync(0xFFFFFFFFu, zero_cnt, off);
+    }
+    if ((tid & 31) == 0 && zero_cnt != 0u) {
+        atomicAdd(&hist[zero_bin], zero_cnt);
+    }
+    __syncthreads();
+
+    const PageEmitter emit{&a, t, row};
+    const int kept = smem_radix_select_emit(
+        smem_keys, total, a.k, hist, sh, /*l0_ready=*/true,
+        [&](int rank, int local_i, unsigned int) { emit(rank, (int)smem_cols[local_i]); });
+    __syncthreads();
+    finish_token(a, t, row, kept);
+#else
+    (void)a;
+    __trap();
+#endif
+}
+
 __global__ __launch_bounds__(TQ_TOPK_THREADS) void tq_sparse_index_key_store_kernel(const __grid_constant__ TqIndexKeyStoreArgs a)
 {
     index_key_store(a);
+}
+
+namespace {
+__device__ __forceinline__ int lower_bound_u32(const unsigned int* arr, int n, unsigned int val)
+{
+    int lo = 0, hi = n;
+    while (lo < hi) {
+        const int mid = (lo + hi) >> 1;
+        if (arr[mid] < val) {
+            lo = mid + 1;
+        } else {
+            hi = mid;
+        }
+    }
+    return lo;
+}
+}  // namespace
+
+// Single-CTA CUDA-graph-safe union page builder for M <= 16 verify rows:
+// merges M sorted per-row selected block lists in SMEM via parallel 2-way
+// binary-search merge, deduplicates into a sorted union page list with per-page
+// 16-bit token masks, and appends the frontier pages containing the M verify
+// tokens in ascending order so causal packed verify is exact.
+__global__ __launch_bounds__(TQ_TOPK_THREADS, 4) void tq_build_union_pages_kernel(
+    const __grid_constant__ TqBuildUnionPagesArgs a)
+{
+    extern __shared__ __align__(16) unsigned int union_smem[];
+    __shared__ tq_select::Shared sh;
+    __shared__ int s_off[17];
+    __shared__ unsigned int s_fmask[32];
+
+    const int tid = (int)threadIdx.x;
+    const int seq = a.seq_len[0] > 0 ? a.seq_len[0] : 1;
+    const int first_pos = seq > a.m ? seq - a.m : 0;
+    const int last_pos = seq - 1;
+    const int first_fp = first_pos / a.page_size;
+    const int last_fp = last_pos / a.page_size;
+    const int n_fp = (last_fp - first_fp + 1) < 32 ? (last_fp - first_fp + 1) : 32;
+
+    if (tid < 32) {
+        s_fmask[tid] = 0u;
+    }
+    if (tid == 0) {
+        s_off[0] = 0;
+    }
+    __syncthreads();
+
+    // Every verify row's trailing partial page is unconditionally attended.
+    for (int r = tid; r < a.m; r += TQ_TOPK_THREADS) {
+        int vis = seq - a.m + 1 + r;
+        if (vis < 1) vis = 1;
+        const int live_r = vis / a.page_size;
+        const int tail_r = vis - live_r * a.page_size;
+        if (tail_r > 0 && live_r >= first_fp && live_r <= last_fp) {
+            atomicOr(&s_fmask[live_r - first_fp], 1u << r);
+        }
+    }
+
+    // Fast path 1 (first_fp <= 8,192, i.e. <= 32k tokens): direct SMEM uint32_t
+    // mask table (<= 32 KiB SMEM, zero adjacent-column atomicOr collisions,
+    // 128-bit vectorized selected_ids loads, coalesced uint4 compaction).
+    if (first_fp <= 8192) {
+        const int max_pre = a.max_union > n_fp ? a.max_union - n_fp : 0;
+        int u_pre = 0;
+        unsigned int* s_mask = union_smem;
+        const int wlen_v4 = (first_fp + 3) >> 2;
+        uint4* m4 = reinterpret_cast<uint4*>(s_mask);
+        for (int i4 = tid; i4 < wlen_v4; i4 += TQ_TOPK_THREADS) {
+            m4[i4] = make_uint4(0u, 0u, 0u, 0u);
+        }
+        __syncthreads();
+
+        const bool vec2 = (((a.k & 1) == 0) && (((uintptr_t)a.selected_ids & 15u) == 0u)
+                           && ((a.sel_s0 & 1) == 0));
+        if (vec2 && a.m == 8 && a.k == 512 && TQ_TOPK_THREADS == 256) {
+            // Issue all 8 rows' 128-bit loads in flight simultaneously to hide L2 latency.
+            longlong2 vs[8];
+            #pragma unroll
+            for (int r = 0; r < 8; ++r) {
+                vs[r] = reinterpret_cast<const longlong2*>(
+                    a.selected_ids + (size_t)r * (size_t)a.sel_s0)[tid];
+            }
+            #pragma unroll
+            for (int r = 0; r < 8; ++r) {
+                const unsigned int rbit = 1u << r;
+                const int c0 = (int)vs[r].x;
+                const int c1 = (int)vs[r].y;
+                if (c0 >= 0 && c0 < first_fp) {
+                    atomicOr(&s_mask[c0], rbit);
+                } else if (c0 >= first_fp && c0 <= last_fp && (c0 - first_fp) < 32) {
+                    atomicOr(&s_fmask[c0 - first_fp], rbit);
+                }
+                if (c1 >= 0 && c1 < first_fp) {
+                    atomicOr(&s_mask[c1], rbit);
+                } else if (c1 >= first_fp && c1 <= last_fp && (c1 - first_fp) < 32) {
+                    atomicOr(&s_fmask[c1 - first_fp], rbit);
+                }
+            }
+        } else if (vec2) {
+            const int k2 = a.k >> 1;
+            for (int r = 0; r < a.m; ++r) {
+                const longlong2* s2 =
+                    reinterpret_cast<const longlong2*>(a.selected_ids + (size_t)r * (size_t)a.sel_s0);
+                const unsigned int rbit = 1u << r;
+                for (int j2 = tid; j2 < k2; j2 += TQ_TOPK_THREADS) {
+                    const longlong2 v = s2[j2];
+                    const int c0 = (int)v.x;
+                    const int c1 = (int)v.y;
+                    if (c0 >= 0 && c0 < first_fp) {
+                        atomicOr(&s_mask[c0], rbit);
+                    } else if (c0 >= first_fp && c0 <= last_fp && (c0 - first_fp) < 32) {
+                        atomicOr(&s_fmask[c0 - first_fp], rbit);
+                    }
+                    if (c1 >= 0 && c1 < first_fp) {
+                        atomicOr(&s_mask[c1], rbit);
+                    } else if (c1 >= first_fp && c1 <= last_fp && (c1 - first_fp) < 32) {
+                        atomicOr(&s_fmask[c1 - first_fp], rbit);
+                    }
+                }
+            }
+        } else {
+            for (int r = 0; r < a.m; ++r) {
+                const int64_t* srow = a.selected_ids + (size_t)r * (size_t)a.sel_s0;
+                const unsigned int rbit = 1u << r;
+                for (int j = tid; j < a.k; j += TQ_TOPK_THREADS) {
+                    const int col = (int)srow[j];
+                    if (col >= 0 && col < first_fp) {
+                        atomicOr(&s_mask[col], rbit);
+                    } else if (col >= first_fp && col <= last_fp && (col - first_fp) < 32) {
+                        atomicOr(&s_fmask[col - first_fp], rbit);
+                    }
+                }
+            }
+        }
+        __syncthreads();
+
+        for (int base = 0; base < first_fp && u_pre < max_pre; base += TQ_TOPK_THREADS * 8) {
+            const int lc0 = base + tid * 8;
+            unsigned int nz_bits = 0u;
+            unsigned int ms[8] = {0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u};
+            if (lc0 < first_fp) {
+                const uint4 v0 = m4[lc0 >> 2];
+                const uint4 v1 = (lc0 + 4 < first_fp) ? m4[(lc0 >> 2) + 1]
+                                                      : make_uint4(0u, 0u, 0u, 0u);
+                ms[0] = v0.x; ms[1] = v0.y; ms[2] = v0.z; ms[3] = v0.w;
+                ms[4] = v1.x; ms[5] = v1.y; ms[6] = v1.z; ms[7] = v1.w;
+                const int rem = first_fp - lc0;
+                #pragma unroll
+                for (int b = 0; b < 8; ++b) {
+                    if (b < rem && ms[b] != 0u) nz_bits |= (1u << b);
+                }
+            }
+            const tq_select::Scan sc = tq_select::scan_sum(__popc(nz_bits), sh.warp_sums);
+            int pos = u_pre + sc.excl;
+            while (nz_bits != 0u) {
+                const int b = __ffs((int)nz_bits) - 1;
+                nz_bits &= nz_bits - 1u;
+                if (pos < max_pre) {
+                    const int col = lc0 + b;
+                    a.union_pages[pos] = a.block_table[col < a.width ? col : a.width - 1];
+                    a.page_token_mask[pos] = (uint16_t)ms[b];
+                }
+                ++pos;
+            }
+            u_pre += sc.total;
+        }
+        if (u_pre > max_pre) {
+            u_pre = max_pre;
+        }
+        for (int f = tid; f < n_fp; f += TQ_TOPK_THREADS) {
+            if (u_pre + f < a.max_union) {
+                const int col = first_fp + f;
+                a.union_pages[u_pre + f] = a.block_table[col < a.width ? col : a.width - 1];
+                a.page_token_mask[u_pre + f] = (uint16_t)s_fmask[f];
+            }
+        }
+        if (tid == 0) {
+            const int total_u = (u_pre + n_fp) < a.max_union ? (u_pre + n_fp) : a.max_union;
+            a.indptr[0] = 0;
+            a.indptr[1] = total_u;
+            a.num_union[0] = total_u;
+            a.last_page_len[0] = (seq - 1) % a.page_size + 1;
+        }
+        return;
+    }
+
+    // Fast path 2 (8,192 < first_fp <= 65,536 and M * K <= 4,096, e.g. 64k/128k/256k):
+    // 8,192-slot SMEM open-addressing hash table + SMEM bitonic sort of only the
+    // U unique pages (64 KiB SMEM total, O(U log^2 U) instead of scanning 32k cols).
+    if (first_fp <= 65536 && a.m * a.k <= 4096) {
+        constexpr int kHtCap = 8192;
+        constexpr unsigned int kHtMask = (unsigned int)(kHtCap - 1);
+        int* s_ht_key = reinterpret_cast<int*>(union_smem);
+        unsigned int* s_ht_mask32 = union_smem + kHtCap;
+        unsigned int* s_packed = s_ht_mask32 + (kHtCap >> 1);
+        int4* hk4 = reinterpret_cast<int4*>(s_ht_key);
+        for (int i4 = tid; i4 < (kHtCap >> 2); i4 += TQ_TOPK_THREADS) {
+            hk4[i4] = make_int4(-1, -1, -1, -1);
+        }
+        uint4* hm4 = reinterpret_cast<uint4*>(s_ht_mask32);
+        for (int i4 = tid; i4 < (kHtCap >> 3); i4 += TQ_TOPK_THREADS) {
+            hm4[i4] = make_uint4(0u, 0u, 0u, 0u);
+        }
+        __syncthreads();
+
+        auto insert_col = [&](int col, unsigned int rbit) {
+            if (col >= 0 && col < first_fp) {
+                unsigned int h = ((unsigned int)col * 2654435761u) >> 19;
+                while (true) {
+                    const int prev = atomicCAS(&s_ht_key[h], -1, col);
+                    if (prev == -1 || prev == col) {
+                        atomicOr(&s_ht_mask32[h >> 1], rbit << ((h & 1) << 4));
+                        break;
+                    }
+                    h = (h + 1u) & kHtMask;
+                }
+            } else if (col >= first_fp && col <= last_fp && (col - first_fp) < 32) {
+                atomicOr(&s_fmask[col - first_fp], rbit);
+            }
+        };
+
+        const bool vec2 = (((a.k & 1) == 0) && (((uintptr_t)a.selected_ids & 15u) == 0u)
+                           && ((a.sel_s0 & 1) == 0));
+        if (vec2 && a.m == 8 && a.k == 512 && TQ_TOPK_THREADS == 256) {
+            longlong2 vs[8];
+            #pragma unroll
+            for (int r = 0; r < 8; ++r) {
+                vs[r] = reinterpret_cast<const longlong2*>(
+                    a.selected_ids + (size_t)r * (size_t)a.sel_s0)[tid];
+            }
+            #pragma unroll
+            for (int r = 0; r < 8; ++r) {
+                const unsigned int rbit = 1u << r;
+                insert_col((int)vs[r].x, rbit);
+                insert_col((int)vs[r].y, rbit);
+            }
+        } else {
+            for (int r = 0; r < a.m; ++r) {
+                const int64_t* srow = a.selected_ids + (size_t)r * (size_t)a.sel_s0;
+                const unsigned int rbit = 1u << r;
+                for (int j = tid; j < a.k; j += TQ_TOPK_THREADS) {
+                    insert_col((int)srow[j], rbit);
+                }
+            }
+        }
+        __syncthreads();
+
+        // Compact non-empty hash slots into s_packed[0..U) as (col << 16) | mask.
+        int U = 0;
+        for (int base = 0; base < kHtCap; base += TQ_TOPK_THREADS * 4) {
+            const int h0 = base + tid * 4;
+            const int4 kv = hk4[h0 >> 2];
+            const int ks[4] = {kv.x, kv.y, kv.z, kv.w};
+            unsigned int nz_bits = 0u;
+            #pragma unroll
+            for (int b = 0; b < 4; ++b) {
+                if (ks[b] >= 0) nz_bits |= (1u << b);
+            }
+            const tq_select::Scan sc = tq_select::scan_sum(__popc(nz_bits), sh.warp_sums);
+            int pos = U + sc.excl;
+            while (nz_bits != 0u) {
+                const int b = __ffs((int)nz_bits) - 1;
+                nz_bits &= nz_bits - 1u;
+                const int h = h0 + b;
+                const unsigned int mw = s_ht_mask32[h >> 1];
+                const unsigned int mk = (h & 1) ? (mw >> 16) : (mw & 0xFFFFu);
+                s_packed[pos] = (((unsigned int)ks[b]) << 16) | mk;
+                ++pos;
+            }
+            U += sc.total;
+        }
+        int P = 32;
+        while (P < U) P <<= 1;
+        for (int i = U + tid; i < P; i += TQ_TOPK_THREADS) {
+            s_packed[i] = 0xFFFFFFFFu;
+        }
+        __syncthreads();
+
+        // Warp-register bitonic sort for k = 2..32 (0 barriers!), then SMEM
+        // outer steps j >= 32 + warp-register inner merge j = 16..1 (3.7x fewer barriers).
+        const int lane = tid & 31;
+        const int warp = tid >> 5;
+        for (int base = warp * 32; base < P; base += (TQ_TOPK_THREADS >> 5) * 32) {
+            unsigned int v = s_packed[base + lane];
+            #pragma unroll
+            for (int k_w = 2; k_w <= 32; k_w <<= 1) {
+                const bool asc_w = (((base + lane) & k_w) == 0);
+                #pragma unroll
+                for (int j_w = k_w >> 1; j_w > 0; j_w >>= 1) {
+                    const unsigned int other = __shfl_xor_sync(0xFFFFFFFFu, v, j_w);
+                    const bool hi = (lane & j_w) != 0;
+                    const bool want_max = (hi == asc_w);
+                    v = want_max ? (v > other ? v : other) : (v < other ? v : other);
+                }
+            }
+            s_packed[base + lane] = v;
+        }
+        __syncthreads();
+
+        for (int k_sz = 64; k_sz <= P; k_sz <<= 1) {
+            for (int j_sz = k_sz >> 1; j_sz >= 32; j_sz >>= 1) {
+                for (int i = tid; i < (P >> 1); i += TQ_TOPK_THREADS) {
+                    const int lo = (i & ~(j_sz - 1)) << 1;
+                    const int idx = lo | (i & (j_sz - 1));
+                    const int ixj = idx | j_sz;
+                    const unsigned int av = s_packed[idx];
+                    const unsigned int bv = s_packed[ixj];
+                    const bool asc = ((idx & k_sz) == 0);
+                    if ((av > bv) == asc) {
+                        s_packed[idx] = bv;
+                        s_packed[ixj] = av;
+                    }
+                }
+                __syncthreads();
+            }
+            for (int base = warp * 32; base < P; base += (TQ_TOPK_THREADS >> 5) * 32) {
+                unsigned int v = s_packed[base + lane];
+                const bool asc_w = ((base & k_sz) == 0);
+                #pragma unroll
+                for (int j_w = 16; j_w > 0; j_w >>= 1) {
+                    const unsigned int other = __shfl_xor_sync(0xFFFFFFFFu, v, j_w);
+                    const bool hi = (lane & j_w) != 0;
+                    const bool want_max = (hi == asc_w);
+                    v = want_max ? (v > other ? v : other) : (v < other ? v : other);
+                }
+                s_packed[base + lane] = v;
+            }
+            __syncthreads();
+        }
+
+        const int max_pre = a.max_union > n_fp ? a.max_union - n_fp : 0;
+        const int u_pre = U < max_pre ? U : max_pre;
+        for (int u = tid; u < u_pre; u += TQ_TOPK_THREADS) {
+            const unsigned int pk = s_packed[u];
+            const int col = (int)(pk >> 16);
+            a.union_pages[u] = a.block_table[col < a.width ? col : a.width - 1];
+            a.page_token_mask[u] = (uint16_t)(pk & 0xFFFFu);
+        }
+        for (int f = tid; f < n_fp; f += TQ_TOPK_THREADS) {
+            if (u_pre + f < a.max_union) {
+                const int col = first_fp + f;
+                a.union_pages[u_pre + f] = a.block_table[col < a.width ? col : a.width - 1];
+                a.page_token_mask[u_pre + f] = (uint16_t)s_fmask[f];
+            }
+        }
+        if (tid == 0) {
+            const int total_u = (u_pre + n_fp) < a.max_union ? (u_pre + n_fp) : a.max_union;
+            a.indptr[0] = 0;
+            a.indptr[1] = total_u;
+            a.num_union[0] = total_u;
+            a.last_page_len[0] = (seq - 1) % a.page_size + 1;
+        }
+        return;
+    }
+
+    // Fallback (> 262k tokens or M * K > 4,096): O(M * K) parallel 2-way merge.
+    const int cap = a.m * a.k > 0 ? a.m * a.k : 1;
+    unsigned int* buf_a = union_smem;
+    unsigned int* buf_b = union_smem + cap;
+
+    // Each row r is sorted ascending with -1 padding at the end: binary-search
+    // the pre-frontier prefix length per row in parallel (1 thread per row).
+    if (tid < a.m) {
+        const int64_t* srow = a.selected_ids + (size_t)tid * (size_t)a.sel_s0;
+        int lo = 0, hi = a.k;
+        while (lo < hi) {
+            const int mid = (lo + hi) >> 1;
+            const int64_t v = srow[mid];
+            if (v >= 0 && v < first_fp) {
+                lo = mid + 1;
+            } else {
+                hi = mid;
+            }
+        }
+        s_off[tid + 1] = lo;
+        // Scan trailing frontier elements (at most n_fp <= 32).
+        const unsigned int rbit = 1u << tid;
+        for (int j = lo; j < a.k; ++j) {
+            const int col = (int)srow[j];
+            if (col < 0 || col > last_fp) break;
+            if (col >= first_fp && (col - first_fp) < 32) {
+                atomicOr(&s_fmask[col - first_fp], rbit);
+            }
+        }
+    }
+    __syncthreads();
+    if (tid == 0) {
+        int acc = 0;
+        s_off[0] = 0;
+        for (int r = 0; r < a.m; ++r) {
+            acc += s_off[r + 1];
+            s_off[r + 1] = acc;
+        }
+    }
+    __syncthreads();
+    const int total = s_off[a.m];
+    // Flat parallel copy of all M rows into buf_a.
+    for (int r = 0; r < a.m; ++r) {
+        const int r0 = s_off[r];
+        const int rlen = s_off[r + 1] - r0;
+        const int64_t* srow = a.selected_ids + (size_t)r * (size_t)a.sel_s0;
+        for (int j = tid; j < rlen; j += TQ_TOPK_THREADS) {
+            buf_a[r0 + j] = (((unsigned int)srow[j]) << 4) | (unsigned int)r;
+        }
+    }
+    __syncthreads();
+
+    // Parallel all-pairs 2-way binary-search merge (all pairs in parallel per stage!).
+    unsigned int* src = buf_a;
+    unsigned int* dst = buf_b;
+    int n_runs = a.m;
+    while (n_runs > 1) {
+        const int pairs = n_runs >> 1;
+        const int tpp = TQ_TOPK_THREADS / pairs;
+        const int p = tid / tpp;
+        const int ltid = tid - p * tpp;
+        if (p < pairs) {
+            const int a0 = s_off[2 * p];
+            const int a1 = s_off[2 * p + 1];
+            const int b1 = s_off[2 * p + 2];
+            const int nA = a1 - a0;
+            const int nB = b1 - a1;
+            const unsigned int* A = src + a0;
+            const unsigned int* B = src + a1;
+            unsigned int* out = dst + a0;
+            for (int i = ltid; i < nA; i += tpp) {
+                const unsigned int x = A[i];
+                out[i + lower_bound_u32(B, nB, x)] = x;
+            }
+            for (int i = ltid; i < nB; i += tpp) {
+                const unsigned int y = B[i];
+                out[i + lower_bound_u32(A, nA, y)] = y;
+            }
+        }
+        if (n_runs & 1) {
+            const int c0 = s_off[n_runs - 1];
+            const int c1 = s_off[n_runs];
+            for (int i = c0 + tid; i < c1; i += TQ_TOPK_THREADS) {
+                dst[i] = src[i];
+            }
+        }
+        __syncthreads();
+        if (tid == 0) {
+            const int next_runs = (n_runs + 1) >> 1;
+            for (int q = 0; q < pairs; ++q) {
+                s_off[q + 1] = s_off[2 * q + 2];
+            }
+            if (n_runs & 1) {
+                s_off[next_runs] = s_off[n_runs];
+            }
+        }
+        __syncthreads();
+        n_runs = (n_runs + 1) >> 1;
+        unsigned int* tmp = src;
+        src = dst;
+        dst = tmp;
+    }
+
+    // Deduplicate sorted src[0..total) in ONE scan_sum pass!
+    const int max_pre = a.max_union > n_fp ? a.max_union - n_fp : 0;
+    const int per = (total + TQ_TOPK_THREADS - 1) / TQ_TOPK_THREADS;
+    const int s0 = tid * per;
+    const int s1 = (s0 + per < total) ? (s0 + per) : total;
+    int my_new = 0;
+    for (int i = s0; i < s1; ++i) {
+        if (i == 0 || (src[i] >> 4) != (src[i - 1] >> 4)) {
+            ++my_new;
+        }
+    }
+    const tq_select::Scan sc = tq_select::scan_sum(my_new, sh.warp_sums);
+    const int u_pre = sc.total < max_pre ? sc.total : max_pre;
+    for (int u = tid; u < u_pre; u += TQ_TOPK_THREADS) {
+        dst[u] = 0u;
+    }
+    __syncthreads();
+    if (s0 < s1) {
+        int u = sc.excl;
+        int i = s0;
+        // If s0 continues the previous thread's column, atomicOr into u - 1.
+        if (i > 0 && (src[i] >> 4) == (src[i - 1] >> 4)) {
+            const unsigned int prev_col = src[i] >> 4;
+            unsigned int m = 0u;
+            while (i < s1 && (src[i] >> 4) == prev_col) {
+                m |= 1u << (src[i] & 15u);
+                ++i;
+            }
+            if (u - 1 < max_pre) {
+                atomicOr(&dst[u - 1], m);
+            }
+        }
+        while (i < s1) {
+            const unsigned int col = src[i] >> 4;
+            unsigned int m = 0u;
+            while (i < s1 && (src[i] >> 4) == col) {
+                m |= 1u << (src[i] & 15u);
+                ++i;
+            }
+            if (u < max_pre) {
+                atomicOr(&dst[u], m);
+                a.union_pages[u] = a.block_table[(int)col < a.width ? (int)col : a.width - 1];
+            }
+            ++u;
+        }
+    }
+    __syncthreads();
+
+    for (int u = tid; u < u_pre; u += TQ_TOPK_THREADS) {
+        a.page_token_mask[u] = (uint16_t)dst[u];
+    }
+    for (int f = tid; f < n_fp; f += TQ_TOPK_THREADS) {
+        if (u_pre + f < a.max_union) {
+            const int col = first_fp + f;
+            a.union_pages[u_pre + f] = a.block_table[col < a.width ? col : a.width - 1];
+            a.page_token_mask[u_pre + f] = (uint16_t)s_fmask[f];
+        }
+    }
+    if (tid == 0) {
+        const int total_u = (u_pre + n_fp) < a.max_union ? (u_pre + n_fp) : a.max_union;
+        a.indptr[0] = 0;
+        a.indptr[1] = total_u;
+        a.num_union[0] = total_u;
+        a.last_page_len[0] = (seq - 1) % a.page_size + 1;
+    }
 }
 
 #ifdef TQ_DEVICE_ONLY
@@ -3337,9 +4439,13 @@ template __global__ void tkv_sparse_topk_meta_kernel<TKV_TOPK_META_FIELDS(TKV_AU
 
 // Taking the kernels' addresses instantiates them, as the in-process launch does.
 [[maybe_unused]] static const void* const tkv_sparse_topk_kernel_table[] = {
-    (const void*)tq_sparse_topk_kernel, (const void*)tq_sparse_index_plan_kernel,
+    (const void*)tq_sparse_topk_kernel,        (const void*)tq_sparse_index_plan_kernel,
     (const void*)tq_sparse_index_score_kernel, (const void*)tq_sparse_index_score_ring_kernel,
-    (const void*)tq_sparse_index_key_store_kernel};
+    (const void*)tq_sparse_index_key_store_kernel,
+    (const void*)tq_sparse_index_score_verify_kernel,
+    (const void*)tq_sparse_index_select_verify_kernel,
+    (const void*)tq_sparse_index_merge_verify_kernel,
+    (const void*)tq_build_union_pages_kernel};
 #else
 #include "_tkv_aux_host.h"
 
@@ -3353,6 +4459,10 @@ const tkv_aux::TopkVariant& in_process_topk()
         t->k[kTopkIndexScore] = (const void*)tq_sparse_index_score_kernel;
         t->k[kTopkIndexScoreRing] = (const void*)tq_sparse_index_score_ring_kernel;
         t->k[kTopkIndexKeyStore] = (const void*)tq_sparse_index_key_store_kernel;
+        t->k[kTopkIndexScoreVerify] = (const void*)tq_sparse_index_score_verify_kernel;
+        t->k[kTopkIndexSelectVerify] = (const void*)tq_sparse_index_select_verify_kernel;
+        t->k[kTopkIndexMergeVerify] = (const void*)tq_sparse_index_merge_verify_kernel;
+        t->k[kTopkBuildUnionPages] = (const void*)tq_build_union_pages_kernel;
         t->stubs = true;
         t->m = TkvTopkMeta{TKV_AUX_META_ABI, TQ_TOPK_THREADS,  TQ_TOPK_MAX_BINS,
                            TQ_INDEX_COLS,    TQ_INDEX_MAX_DIM, TQ_INDEX_MAX_ROWS};
@@ -3389,5 +4499,14 @@ void tq_sparse_index_key_store(std::vector<c10::optional<torch::Tensor>> tensors
                                std::vector<int64_t> ints)
 {
     tkv_aux::sparse_index_key_store(in_process_topk(), tensors, ints);
+}
+
+void tq_build_union_pages(torch::Tensor selected_ids, torch::Tensor block_table,
+                          torch::Tensor seq_len, torch::Tensor union_pages,
+                          torch::Tensor page_token_mask, torch::Tensor indptr,
+                          torch::Tensor last_page_len, torch::Tensor num_union, int64_t page_size)
+{
+    tkv_aux::build_union_pages(in_process_topk(), selected_ids, block_table, seq_len, union_pages,
+                               page_token_mask, indptr, last_page_len, num_union, page_size);
 }
 #endif

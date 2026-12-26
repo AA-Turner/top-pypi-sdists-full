@@ -3,6 +3,7 @@
 
 from __future__ import unicode_literals
 from collections import namedtuple
+from collections.abc import Sequence
 
 from cli_helpers.compat import (
     text_type,
@@ -19,8 +20,6 @@ from . import (
     tsv_output_adapter,
     json_output_adapter,
 )
-
-import itertools
 
 MISSING_VALUE = "<null>"
 MAX_FIELD_WIDTH = 500
@@ -138,7 +137,7 @@ class TabularOutputFormatter(object):
         format_name=None,
         preprocessors=(),
         column_types=None,
-        **kwargs
+        **kwargs,
     ):
         r"""Format the headers and data using a specific formatter.
 
@@ -151,6 +150,7 @@ class TabularOutputFormatter(object):
             :class:`TabularOutputFormatter` object has a default format set).
         :param tuple preprocessors: Additional preprocessors to call before
                                     any formatter preprocessors.
+        :param iterable column_types: Column types, inferred from the data if omitted.
         :param \*\*kwargs: Optional arguments for this call to the formatter.
         :return: An iterator of formatted strings for built-in formats, or the
                  return value of the registered handler for custom formats.
@@ -167,6 +167,9 @@ class TabularOutputFormatter(object):
         if column_types is None:
             data = materialize_rows(data)
             column_types = self._get_column_types(data)
+        elif not isinstance(column_types, Sequence):
+            # Each preprocessor and the formatter need the same column types.
+            column_types = list(column_types)
         for f in unique_items(preprocessors + _preprocessors):
             data, headers = f(data, headers, column_types=column_types, **fkwargs)
         return formatter(list(data), headers, column_types=column_types, **fkwargs)
@@ -238,16 +241,18 @@ for delimited_format in delimited_output_adapter.supported_formats:
     )
 
 for tabulate_format in tabulate_adapter.supported_formats:
-    TabularOutputFormatter.register_new_formatter(
-        tabulate_format,
-        tabulate_adapter.adapter,
-        tabulate_adapter.get_preprocessors(tabulate_format),
-        {
-            "table_format": tabulate_format,
-            "missing_value": MISSING_VALUE,
-            "max_field_width": MAX_FIELD_WIDTH,
-        },
-    ),
+    (
+        TabularOutputFormatter.register_new_formatter(
+            tabulate_format,
+            tabulate_adapter.adapter,
+            tabulate_adapter.get_preprocessors(tabulate_format),
+            {
+                "table_format": tabulate_format,
+                "missing_value": MISSING_VALUE,
+                "max_field_width": MAX_FIELD_WIDTH,
+            },
+        ),
+    )
 
 for tsv_format in tsv_output_adapter.supported_formats:
     TabularOutputFormatter.register_new_formatter(

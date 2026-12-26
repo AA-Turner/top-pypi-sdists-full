@@ -53,7 +53,7 @@ _OLD_CODE_FOLDER_SECONDS = 6 * 3600
 _QUEUE_MARKS = (".append.lock", ".drain.lock", "producers", "progress.json", "status.json", "delivery-v1")
 _FINGERPRINT = re.compile(r"[0-9a-f]{16}")
 
-_lock = threading.Lock()
+_lock = threading.RLock()
 #: Every outbox a `Client` of this process queued in, both spellings.
 _noted: set[str] = set()
 _cached: tuple[tuple, Owned] | None = None
@@ -254,7 +254,7 @@ def current() -> Owned:
         getattr(journal, "_private_fallback", None),
     )
     cached = _cached
-    if cached is not None and cached[0] == key:
+    if cached is not None and cached[0] == (key, len(_noted)):
         return cached[1]
     dirs: set[str] = set()
     named = [os.environ.get("PROBE_OUTBOX_DIR"), os.environ.get("PROBE_SPOOL_DIR"), key[5], key[6]]
@@ -267,9 +267,10 @@ def current() -> Owned:
             except (OSError, TypeError, ValueError):
                 continue
     with _lock:
+        n_noted = len(_noted)  # part of the key: a signal handler may note one before `_cached` is set
         dirs |= _noted
         owned = Owned(dirs, _spellings(key[4]))
-        _cached = (key, owned)
+        _cached = ((key, n_noted), owned)
     return owned
 
 

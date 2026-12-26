@@ -16,8 +16,8 @@ from ...client.rest_client import (
 )
 from ...client.websocket_client import get_websocket_client
 from ...errors import create_validation_error
+from ..component_advice import rest_last_reported_warning
 from ..component_api import (
-    REST_LAST_REPORTED_WARNING,
     component_failed,
     component_supports,
     get_component_caps,
@@ -57,17 +57,13 @@ async def fetch_states_via_component(
 
     Returns ``{states, missing}``: ``states`` maps each id as requested (Core
     also finds a differently cased one) to ``State.as_dict()`` with the live
-    ``last_reported``. ``None`` when the component lacks the ``states``
-    capability, was downgraded (``unknown_command`` → invalidate the cached
-    caps), or errored or returned a malformed payload (both logged at warning
-    level, as the caller's REST read hides them). A WS transport failure
-    (``HomeAssistantConnectionError``: a pooled-WS drop or a failed connect)
-    returns ``None`` too: REST rides a separate transport, so an install whose
-    REST API still works keeps answering, and if REST is down too the caller's
-    REST read raises the same connection error itself.
+    ``last_reported``. ``None`` when no component answers. An outdated
+    component, a refused or unanswered command and a malformed payload are the
+    tool's error (``component_failed``), and ``None`` only with
+    ``legacy_component_fallback`` on.
     """
     caps = await get_component_caps(client)
-    if not component_supports(caps, "states"):
+    if not component_supports(caps):
         return None
     try:
         raw = await _send_component_states(client, entity_ids)
@@ -78,9 +74,7 @@ async def fetch_states_via_component(
         return None
     except Exception as exc:  # noqa: BLE001
         # Mostly HomeAssistantConnectionError (a pooled-WS drop or a failed
-        # (re)connect); a WS auth failure or a raw socket error lands here
-        # too. Legacy REST rides a separate transport, so an install whose
-        # REST API still works keeps answering.
+        # (re)connect); a WS auth failure or a raw socket error lands here too.
         component_failed("ha_mcp_tools/states", f"not answered: {exc!r}", exc)
         return None
     result = raw.get("result")
@@ -135,7 +129,6 @@ def _build_bulk_states_response(
     states: dict[str, Any],
     errors: list[dict[str, Any]],
     attr_warns: list[str],
-    attribute_keys_no_effect: bool,
 ) -> dict[str, Any]:
     """Build the bulk-state response dict from accumulated states, errors, and warnings."""
     response: dict[str, Any] = {
@@ -143,12 +136,6 @@ def _build_bulk_states_response(
         "count": len(states),
         "states": states,
     }
-    if attribute_keys_no_effect:
-        response.setdefault("warnings", []).append(
-            "attribute_keys was ignored because 'attributes' is not in "
-            "fields=. Add 'attributes' to fields= (or omit fields=) to "
-            "apply attribute_keys."
-        )
     for _w in attr_warns:
         response.setdefault("warnings", []).append(_w)
     if errors:
@@ -171,7 +158,6 @@ class StateMixin(SearchToolsBase):
         entity_id: str,
         parsed_fields: list[str] | None,
         parsed_attribute_keys: list[str] | None,
-        attribute_keys_no_effect: bool,
     ) -> dict[str, Any]:
         """Fetch and return state for a single entity ID."""
         try:
@@ -182,21 +168,12 @@ class StateMixin(SearchToolsBase):
             # Always wrap (include_metadata=True); callers and tests rely on
             # the ``result["data"]`` envelope even when fields= is active.
             wrapped = await add_timezone_metadata(self._client, entity_record)
-            # ``attribute_keys`` was specified but ``attributes`` is not in the
-            # projected ``fields=`` set. Attach the warning at the outer wrapper
-            # level (sibling of ``data``/``metadata``) — the FIELDS PROJECTION
-            # contract: ``fields=`` filters the keys of the returned record;
-            # ``warnings`` is not a record key.
-            if attribute_keys_no_effect:
-                wrapped.setdefault("warnings", []).append(
-                    "attribute_keys was ignored because 'attributes' is not in "
-                    "fields=. Add 'attributes' to fields= (or omit fields=) to "
-                    "apply attribute_keys."
-                )
             if attr_warn:
                 wrapped.setdefault("warnings", []).append(attr_warn)
             if not live and "last_reported" in (entity_record or {}):
-                wrapped.setdefault("warnings", []).append(REST_LAST_REPORTED_WARNING)
+                wrapped.setdefault("warnings", []).append(
+                    rest_last_reported_warning(self._client)
+                )
             return wrapped
         except ToolError:
             raise
@@ -217,7 +194,6 @@ class StateMixin(SearchToolsBase):
         entity_ids: list[str],
         parsed_fields: list[str] | None,
         parsed_attribute_keys: list[str] | None,
-        attribute_keys_no_effect: bool,
     ) -> dict[str, Any]:
         """Fetch states for multiple entity IDs in parallel."""
         MAX_ENTITIES = 100
@@ -259,10 +235,8 @@ class StateMixin(SearchToolsBase):
                 unique_ids, results, parsed_fields, parsed_attribute_keys
             )
             if not live and any("last_reported" in (s or {}) for s in states.values()):
-                attr_warns.append(REST_LAST_REPORTED_WARNING)
-            response = _build_bulk_states_response(
-                states, errors, attr_warns, attribute_keys_no_effect
-            )
+                attr_warns.append(rest_last_reported_warning(self._client))
+            response = _build_bulk_states_response(states, errors, attr_warns)
             return await add_timezone_metadata(self._client, response)
 
         except ToolError:

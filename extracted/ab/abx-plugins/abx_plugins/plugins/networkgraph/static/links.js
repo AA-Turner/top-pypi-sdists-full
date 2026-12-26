@@ -13,7 +13,8 @@ const stored = (i) => i >= 0 && rows[i][4] === "sealed" && rows[i][3] > 0;
 const typeName = { archived: "Archived", record: "Record only", indexed: "Index only" };
 const typeColor = { archived: "#007769", record: "#bd6717", indexed: "#536da0" };
 const statusOf = (i) => (i < 0 ? "indexed" : stored(i) ? "archived" : "record");
-const domLink = (u) => u[5] === "parse_dom_outlinks";
+const pageLink = (method) => method === "parse_dom_outlinks" || method.endsWith(".html");
+const domLink = (u) => pageLink(u[5]);
 const scanned = new Set(),
   linkCounts = [];
 function resetLinks() {
@@ -83,20 +84,26 @@ function followLink(e, key) {
   highlight(key);
   connectionText(e);
 }
-function connectionText(e) {
+function connectionText(e, title) {
   $("edgeText")?.remove();
-  if (!e) return;
-  const original = e.u ? e.u[1] + e.u[2] : url(e.t);
-  const redirect = e.u?.[7] != null ? proofs[e.u[7]].find((p) => p[3] === e.u[6] || p[4] === e.u[6]) : null;
-  const line = redirect ? redirect[1] + " → " + redirect[2] : url(e.s) + " → " + original;
+  if (!e && !title) return;
+  let line = title;
+  if (e) {
+    const original = e.u ? e.u[1] + e.u[2] : url(e.t);
+    const redirect = e.u?.[7] != null ? proofs[e.u[7]].find((p) => p[3] === e.u[6] || p[4] === e.u[6]) : null;
+    line = redirect ? redirect[1] + " → " + redirect[2] : url(e.s) + " → " + original;
+    line += " · " + typeName[e.status];
+    if (e.u?.[5].endsWith(".html")) line += " · " + e.u[5];
+    if (e.other >= 0) line += " · " + rows[e.other][6] + (rows[e.other][3] ? " · " + formatSize(rows[e.other][3]) : "");
+  }
   const text = el($("caption"), "span", "edgeText", line);
   text.id = "edgeText";
   text.title = line;
 }
-function trackLink(node, e, key) {
+function trackLink(node, e, key, title) {
   const enter = () => {
     highlight(key);
-    connectionText(e);
+    connectionText(e, title);
   };
   const leave = () => {
     highlight(null);
@@ -110,7 +117,7 @@ function trackLink(node, e, key) {
 let branch = null;
 function zoomFromSnapshot() {
   if (parent.history.state?.networkgraph) return goBack();
-  navigate(route(-1, "domains") + "?zoom=" + encodeURIComponent(domain(focus)));
+  navigate(route() + "?zoom=" + encodeURIComponent(domain(focus)));
 }
 function focusLinks(next) {
   branch =
@@ -184,7 +191,7 @@ function detailGraph() {
     top = $("direct");
   if (!cachedLinks) {
     cachedLinks = directLinks(focus);
-    if (!options().has("relation") && !cachedLinks.some((e) => e.kind === "links")) {
+    if (!cachedLinks.some((e) => e.kind === "links" && !background(e.u))) {
       relation = cachedLinks.some((e) => e.kind === "crawl")
         ? "crawl"
         : cachedLinks.some((e) => e.kind === "other")
@@ -193,8 +200,10 @@ function detailGraph() {
       if (relation === "other") showAux = true;
     }
   }
-  const valid = (e) => showAux || !e.u || !background(e.u);
-  const direct = cachedLinks.filter((e) => e.kind === relation);
+  // Keep parent IDs as fallback evidence. Mixing them into extracted
+  // link counts would count a crawled hyperlink twice.
+  const valid = (e) => (e.kind === relation ? showAux || !e.u || !background(e.u) : showAux && e.kind !== "crawl");
+  const direct = cachedLinks.filter((e) => e.kind !== "crawl" || relation === "crawl");
   const visible = direct.filter(valid);
   const filtered = visible.filter((e) => linkFilter === "all" || e.status === linkFilter);
   const redirects = filtered.filter((e) => e.dir === "in" && redirected(e));
@@ -209,31 +218,9 @@ function detailGraph() {
   if (branch) $("back").disabled = false;
   const incoming = items.filter((e) => e.dir === "in"),
     outgoing = items.filter((e) => e.dir === "out");
-  $("filter").hidden = !direct.some((e) => !valid(e) || (e.u && background(e.u)));
+  $("filter").hidden = !showAux && !direct.some((e) => !valid(e) || (e.u && background(e.u)));
   $("filter").textContent = showAux ? "Hide noise" : "Show all URLs";
   top.replaceChildren();
-  const type = $("layer");
-  type.replaceChildren();
-  for (const [key, title] of [
-    ["links", "Page links"],
-    ["other", "Other references"],
-    ["crawl", "Crawl history"],
-  ]) {
-    const n = cachedLinks.filter(
-      (e) => e.kind === key && (key === relation ? valid(e) : key !== "links" || !background(e.u))
-    ).length;
-    const option = el(type, "option", "", title + " (" + num(n) + ")");
-    option.value = key;
-    option.selected = relation === key;
-    option.disabled = !cachedLinks.some((e) => e.kind === key) && key !== relation;
-  }
-  type.onchange = () => {
-    branch = null;
-    relation = type.value;
-    linkFilter = "all";
-    showAux = relation === "other";
-    rebuild();
-  };
   for (const key of ["archived", "record", "indexed"]) {
     const list = visible.filter(
       (e) =>
@@ -299,7 +286,6 @@ function detailGraph() {
         for (const e of directLinks(i)) {
           if (
             e.dir !== prior.dir ||
-            e.kind !== relation ||
             !valid(e) ||
             visited.has(e.other) ||
             (linkFilter !== "all" && e.status !== linkFilter)
@@ -342,7 +328,7 @@ function detailGraph() {
     text: name(focus),
     color: tone.main,
     cls: "source root",
-    d: rows[focus][1],
+    d: iconDomain(focus),
     open: () => (branch ? focusLinks(null) : zoomFromSnapshot()),
   });
   const max = Math.max(1, Math.floor((h - 106) / (small ? 36 : 31)));
@@ -369,7 +355,8 @@ function detailGraph() {
     const list = side ? outgoing : incoming;
     const direction = side ? "Outgoing" : "Incoming";
     let count = num(list.length) + " " + direction.toLowerCase();
-    const total = direct.filter((e) => e.dir === (side ? "out" : "in")).length;
+    if (relation === "crawl" && !showAux) count += " via crawl";
+    const total = direct.filter((e) => (showAux || e.kind === relation) && e.dir === (side ? "out" : "in")).length;
     if (relation === "links" && !branch && linkFilter === "all") {
       // A compact collection record verifies some destinations even if
       // the complete outgoing list cannot be read from archive storage.
@@ -549,14 +536,14 @@ function detailGraph() {
     } else {
       pt.b.title = p.title;
       label(pt, p.sign * (p.size / 2 + 3), 0, Math.max(12, width - p.size - 3), p.sign > 0 ? "right" : "left", p.count);
-      if (p.e) trackLink(pt.b, p.e, key);
     }
+    trackLink(pt.b, p.e, key, root ? snapshotInfo(focus) : p.title);
   }
   for (const arc of graph.edges()) {
     const { key, level } = graph.edge(arc),
       p = graph.node(key);
     connect(arc.v, arc.w, p.color, p.open, level);
-    if (p.e) trackLink(layout.edges.at(-1).e, p.e, key);
+    trackLink(layout.edges.at(-1).e, p.e, key, p.title);
   }
   if (!items.length) {
     blank(
@@ -582,6 +569,10 @@ function detailGraph() {
     "All connections",
     () => (branch ? focusLinks(null) : zoomFromSnapshot()),
   ]);
+  // Keep the focused capture in the same place as hover details, without
+  // competing with the direction filters and pagination on small screens.
+  const meta = el($("caption").querySelector(".spacer"), "span", "snapshotInfo", snapshotInfo(focus));
+  meta.title = meta.textContent;
   if (!branch && direct.length > visible.length)
     btn($("caption"), "Show all URLs", () => {
       showAux = true;

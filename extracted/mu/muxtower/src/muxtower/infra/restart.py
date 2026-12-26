@@ -18,26 +18,24 @@ import time
 from collections.abc import Callable
 from pathlib import Path
 
+from muxtower.infra.procfs import Children, read_afresh
+from muxtower.updates.putback import RESTARTED_ENV as RESTARTED_ENV
+from muxtower.updates.putback import self_command as self_command
+
 logger = logging.getLogger("muxtower.restart")
 
 WATCHDOG_SECONDS = 30.0  # uvicorn's graceful 10 s, the lifespan's end and the children's 7 s, with room
-RESTARTED_ENV = "MUXTOWER_RESTARTED"  # set for the new process: it waits for its port to be free
 CHILD_WAIT_SECONDS = 5.0
 CHILD_GRACE_SECONDS = 2.0
 
 
-def children(pid: int | None = None) -> list[int]:
-    """This process's direct children (Linux: /proc; elsewhere `pgrep -P`)."""
+def children(pid: int | None = None, proc: Path = Path("/proc")) -> list[int]:
+    """This process's direct children (Linux: /proc, also where the kernel keeps no list of them; elsewhere
+    `pgrep -P`)."""
     pid = pid or os.getpid()
-    tasks = Path(f"/proc/{pid}/task")
-    if tasks.is_dir():
-        found: set[int] = set()
-        for task in tasks.iterdir():
-            try:
-                found.update(int(c) for c in (task / "children").read_text().split())
-            except (OSError, ValueError):
-                continue
-        return sorted(found)
+    if proc.is_dir():
+        with read_afresh():
+            return sorted(set(Children(proc)(pid)))
     try:
         done = subprocess.run(["pgrep", "-P", str(pid)], capture_output=True, text=True, timeout=5, check=False)  # noqa: S603, S607 - a fixed argv
     except (OSError, subprocess.SubprocessError):
@@ -90,30 +88,6 @@ def sweep_children(
                 continue
             _reap(pid)
     return left
-
-
-def self_command(argv: list[str] | None = None, python: str | None = None) -> list[str]:
-    """How this daemon starts itself again, as it was started: by its console script (`bin/muxtower`, which pipx
-    and uv keep at the same path across an install) when that is what started it and it is still there, so tools
-    and owners find it by its name (a process named "muxtower", not "python"); else `python -m muxtower`. Its
-    arguments as they were."""
-    argv = sys.argv if argv is None else argv
-    python = python or sys.executable
-    script = os.path.abspath(argv[0]) if argv and argv[0] else ""
-    if _console_script(script):
-        return [script, *argv[1:]]
-    return [python, "-m", "muxtower", *argv[1:]]
-
-
-def _console_script(path: str) -> bool:
-    """An executable script with a `#!` line, not a Python file (`-m` gives argv[0] as `…/__main__.py`)."""
-    if not path or path.endswith(".py") or not os.path.isfile(path) or not os.access(path, os.X_OK):
-        return False
-    try:
-        with open(path, "rb") as f:
-            return f.read(2) == b"#!"
-    except OSError:
-        return False
 
 
 def exec_self(main_thread: bool = True) -> None:

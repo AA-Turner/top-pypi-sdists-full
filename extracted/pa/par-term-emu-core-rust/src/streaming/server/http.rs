@@ -76,6 +76,10 @@ pub(super) fn rfc6455_handshake_header_error(
 /// `HttpResponse<Option<String>>` — we cannot box or shrink it without
 /// violating the external API contract.
 #[allow(clippy::type_complexity, clippy::result_large_err)]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "one argument per auth setting the callback captures"
+)]
 pub(super) fn build_ws_header_callback(
     api_key: Option<String>,
     basic_auth: Option<HttpBasicAuthConfig>,
@@ -84,6 +88,9 @@ pub(super) fn build_ws_header_callback(
     allow_legacy_password_hashes: bool,
     auth_throttle: Arc<Mutex<AuthFailureThrottle>>,
     peer: Option<std::net::SocketAddr>,
+    // The Basic credentials' verdict, when they were hashed off the runtime
+    // before the handshake.
+    basic_verdict: Option<bool>,
 ) -> (
     impl FnOnce(
         &WsHandshakeRequest,
@@ -132,13 +139,16 @@ pub(super) fn build_ws_header_callback(
 
         // Validate auth if configured
         if api_key.is_some() || basic_auth.is_some() {
-            if validate_ws_handshake_auth(
-                req,
-                api_key.as_deref(),
-                basic_auth.as_ref(),
-                allow_api_key_in_query,
-                allow_legacy_password_hashes,
-            ) {
+            let unhashed = basic_auth.as_ref().filter(|_| basic_verdict.is_none());
+            if basic_verdict == Some(true)
+                || validate_ws_handshake_auth(
+                    req,
+                    api_key.as_deref(),
+                    unhashed,
+                    allow_api_key_in_query,
+                    allow_legacy_password_hashes,
+                )
+            {
                 auth_throttle
                     .lock()
                     .record_success(peer.map(|addr| addr.ip()));
@@ -397,29 +407,24 @@ pub(super) async fn api_auth_middleware(
 
     // Check HTTP Basic Auth
     if let Some(ref basic_config) = auth_config.http_basic_auth {
-        if let Some(ref auth_value) = auth_header {
-            if let Some(credentials) = auth_value.strip_prefix("Basic ") {
-                if let Ok(decoded) = base64::Engine::decode(
-                    &base64::engine::general_purpose::STANDARD,
-                    credentials.trim(),
-                ) {
-                    if let Ok(credentials_str) = String::from_utf8(decoded) {
-                        if let Some((username, password)) = credentials_str.split_once(':') {
-                            if basic_config.verify_with_policy(
-                                username,
-                                password,
-                                auth_config.allow_legacy_password_hashes,
-                            ) {
-                                auth_throttle.lock().record_success(peer_ip);
-                                let mut response = next.run(req).await;
-                                response
-                                    .extensions_mut()
-                                    .insert(super::page_session::BasicAuthPassed);
-                                return response;
-                            }
-                        }
-                    }
-                }
+        let credentials = auth_header
+            .as_deref()
+            .and_then(super::verify::basic_credentials);
+        if let Some((username, password)) = credentials {
+            if super::verify::verify_basic(
+                basic_config,
+                username,
+                password,
+                auth_config.allow_legacy_password_hashes,
+            )
+            .await
+            {
+                auth_throttle.lock().record_success(peer_ip);
+                let mut response = next.run(req).await;
+                response
+                    .extensions_mut()
+                    .insert(super::page_session::BasicAuthPassed);
+                return response;
             }
         }
     }
@@ -735,6 +740,14 @@ pub fn validate_csp_connect_origin(origin: &str) -> std::result::Result<(), Stri
     if rest.is_empty() {
         return Err(invalid("empty host"));
     }
+    if !rest.is_ascii() {
+        return Err(invalid(
+            "not ASCII; give the punycode (xn--) form of the host",
+        ));
+    }
+    if rest.contains(';') {
+        return Err(invalid("';' would start another policy directive"));
+    }
     if rest.chars().any(|c| {
         matches!(c, '/' | '?' | '#' | '@' | '\\' | '%') || c.is_whitespace() || c.is_ascii_control()
     }) {
@@ -796,6 +809,24 @@ pub(super) fn csp_header_value(csp_connect_origins: Option<&[String]>) -> String
     let (connect, rest) = tail
         .split_once(';')
         .expect("connect-src terminator in the CSP constant");
+    // Embedders set the config directly, past the validator. An entry that
+    // cannot go in a header, or would add a directive, is left out.
+    let origins: Vec<&str> = origins
+        .iter()
+        .map(String::as_str)
+        .filter(|origin| {
+            let usable = origin
+                .bytes()
+                .all(|b| (b' '..=b'~').contains(&b) && b != b';');
+            if !usable {
+                log::warn!(
+                    "[STREAMING] ignoring unusable CSP connect-src origin '{}'",
+                    escape_ctl(origin)
+                );
+            }
+            usable
+        })
+        .collect();
     format!("{head}connect-src {connect} {};{rest}", origins.join(" "))
 }
 
@@ -1162,6 +1193,7 @@ pub(super) async fn ws_handler(
     axum::extract::Query(query): axum::extract::Query<HashMap<String, String>>,
     headers: axum::http::HeaderMap,
     connect_info: Option<axum::Extension<axum::extract::ConnectInfo<std::net::SocketAddr>>>,
+    progress: Option<axum::Extension<Progress>>,
     axum::extract::State(server): axum::extract::State<Arc<StreamingServer>>,
 ) -> impl axum::response::IntoResponse {
     use axum::http::StatusCode;
@@ -1207,10 +1239,14 @@ pub(super) async fn ws_handler(
         );
         return (axum::http::StatusCode::SERVICE_UNAVAILABLE, "server full").into_response();
     }
+    let progress = progress.map(|axum::Extension(p)| p).unwrap_or_default();
     ws.max_message_size(WS_MAX_MESSAGE_SIZE)
         .max_frame_size(WS_MAX_FRAME_SIZE)
         .on_upgrade(move |socket| async move {
-            if let Err(e) = server.handle_axum_websocket(socket, params, peer).await {
+            if let Err(e) = server
+                .handle_axum_websocket(socket, params, progress, peer)
+                .await
+            {
                 crate::debug_error!("STREAMING", "WebSocket handler error: {}", e);
             }
         })
@@ -1231,6 +1267,15 @@ pub(super) async fn sessions_handler(
     let origin = headers.get("origin").and_then(|v| v.to_str().ok());
     if !check_ws_origin(origin, server.config.allowed_origins.as_deref()) {
         return (StatusCode::FORBIDDEN, "Origin not allowed").into_response();
+    }
+
+    // A same-origin GET sends no Origin, so without auth a rebound DNS name
+    // is told apart only by its Host. With auth configured the Host is left
+    // alone, for proxies that forward their public one.
+    let authenticated = server.config.api_key.is_some() || server.config.http_basic_auth.is_some();
+    let host = headers.get("host").and_then(|v| v.to_str().ok());
+    if !authenticated && !StaticHostGuard::from_bind_addr(&server.addr).allows(host) {
+        return (StatusCode::FORBIDDEN, "Host not allowed").into_response();
     }
 
     // The `?metadata=1` listener state is a routing shell, not a pane
@@ -1506,6 +1551,7 @@ mod handshake_validation_tests {
             false,
             false,
             Arc::new(Mutex::new(http::AuthFailureThrottle::default())),
+            None,
             None,
         );
         let mut builder = Request::builder().uri("/?session=pane-0");

@@ -13,14 +13,16 @@ from typing import Any
 
 import pytest
 
-from shipmill import item_cache, item_facts, item_rules, model, question_family
+from shipmill import item_facts, item_rules, model, question_family
 from shipmill.agent_marker import carries, marked
-from shipmill.decision_label import WITHDRAWN
 from shipmill.domain.items import item_text, readings, triage_text
 from shipmill.errors import ReleaseError
 from shipmill.forge import triage_facts
-from shipmill.item_cache import Cache
+from shipmill.ops.label_move import WITHDRAWN
 from shipmill.ops.relay import relay_body
+from shipmill.store.cache import Cache, NoReads
+from shipmill.store.codec import encode
+from shipmill.store.files import state_folder
 
 from . import configs, questions, threads
 from .conftest import inited_checkout
@@ -136,6 +138,13 @@ def issue(
     return node
 
 
+APP_BODY: dict[str, Any] = {
+    "labels": ("needs-decision",),
+    "by": author(BOT, bot=True),
+    "association": "NONE",
+    "body": QUESTION,
+}
+
 # Every path of the gate, each as the node's text reads it
 NODES: dict[str, dict[str, Any]] = {
     "plain": issue(said("Looks right")),
@@ -182,6 +191,14 @@ NODES: dict[str, dict[str, Any]] = {
         said(QUESTION, minute=0), said("--x", "bob", "MEMBER", 1), labels=("needs-decision",)
     ),
     "an outsider's question": issue(said(QUESTION, "eve", "NONE"), labels=("needs-decision",)),
+    # #3612, S-150-4: `decision ask --new` files the question as the issue's body
+    "the App's body asks": issue(**APP_BODY),
+    "the App's body answered": issue(said("--x", "bob", "MEMBER", 1), **APP_BODY),
+    "the App's body answered by a relay": issue(said(ANSWER_RELAY, minute=1), **APP_BODY),
+    "the App's body, then a comment question": issue(said("--x", "bob", "MEMBER", 1), asked(2), **APP_BODY),
+    "an outsider's body asks": issue(
+        said("--x", "bob", "MEMBER", 1), labels=("needs-decision",), by=author("eve"), association="NONE", body=QUESTION
+    ),
     "decided, no veto": issue(said(DECIDED, BOT, "NONE"), labels=("decided",)),
     "vetoed": issue(said(DECIDED, BOT, "NONE"), said("Veto: keep --y", "bob", "MEMBER", 1), labels=("decided",)),
     "vetoed by an outsider": issue(said(DECIDED, BOT, "NONE"), said("veto", "eve", "NONE", 1), labels=("decided",)),
@@ -230,7 +247,7 @@ FLAGS = [(bot, only) for bot in (None, BOT) for only in (False, True)]
 
 def round_trip(folder: Path, facts: model.ItemFacts) -> model.ItemFacts:
     """The facts written to the item cache's row and read back by its codec"""
-    cache = Cache(folder, item_cache.NoReads(), lambda: T0, listed_mounts=LOCAL)
+    cache = Cache(folder, NoReads(), lambda: T0, listed_mounts=LOCAL)
     try:
         assert cache.write(facts, T0)
         known = cache.known(facts.ref)
@@ -273,6 +290,21 @@ def test_3386_a_withdrawn_question_is_gone_for_the_gate(name: str, found: tuple[
     assert triage_text.gated(NODES[name], BOT, False, None, MAINTAINERS) == found
 
 
+@pytest.mark.parametrize(
+    ("name", "found"),
+    [
+        ("the App's body asks", ("NEEDS_DECISION", "waits on a reply")),
+        ("the App's body answered", ("DECIDED", "answered by @bob")),
+        ("the App's body answered by a relay", ("DECIDED", "answered by @amy")),
+        ("the App's body, then a comment question", ("NEEDS_DECISION", "waits on a reply")),
+        ("an outsider's body asks", ("NEEDS_DECISION", "labelled, no question")),
+    ],
+)
+def test_3612_a_body_question_reads_alike_by_facts_and_by_text(name: str, found: tuple[str, str]) -> None:
+    assert gate(item_facts.issue_facts(NODES[name], REPO, BOT), BOT, False) == found
+    assert triage_text.gated(NODES[name], BOT, False, None, MAINTAINERS) == found
+
+
 def test_the_fixtures_reach_every_state_of_the_gate() -> None:
     found = {
         (triage_text.gated(node, bot, only, None, MAINTAINERS) or ("none", ""))[0]
@@ -311,7 +343,7 @@ def test_the_gate_reads_what_only_the_text_said_before() -> None:
 
 def test_the_facts_hold_no_text_of_a_relay_or_a_veto(tmp_path: Path) -> None:
     facts = item_facts.issue_facts(NODES["a relayed veto"], REPO)
-    row = item_cache.encode(facts, T0).row
+    row = encode(facts, T0).row
     stored = json.dumps(row)
     for text in ("keep it open", "Basis", "Decided at notify", "Decision by"):
         assert text not in stored
@@ -363,9 +395,9 @@ def test_the_triage_read_prints_the_gate_its_rows_facts_give(tmp_path: Path) -> 
     assert proc.returncode in (0, 1), proc.stderr
     printed = {line["number"]: (line["state"], line["note"]) for line in map(json.loads, proc.stdout.splitlines())}
     assert len(printed) == len(nodes), (proc.stdout, proc.stderr)
-    folder = item_cache.state_folder(top)
+    folder = state_folder(top)
     assert folder is not None
-    cache = Cache(folder, item_cache.NoReads(), lambda: T0, listed_mounts=LOCAL)
+    cache = Cache(folder, NoReads(), lambda: T0, listed_mounts=LOCAL)
     try:
         rows = {n: cache.known(model.ItemRef("o/r", n)) for n in printed}
     finally:
@@ -398,9 +430,9 @@ def test_a_refused_issue_leaves_no_row_an_earlier_read_wrote(tmp_path: Path) -> 
     top = checkout(tmp_path / "clone")
     earlier = issue(said("Looks right"), number=1)
     keep_facts([earlier], REPO, T0, top)
-    folder = item_cache.state_folder(top)
+    folder = state_folder(top)
     assert folder is not None
-    cache = Cache(folder, item_cache.NoReads(), lambda: T0, listed_mounts=LOCAL)
+    cache = Cache(folder, NoReads(), lambda: T0, listed_mounts=LOCAL)
     try:
         assert cache.known(model.ItemRef("o/r", 1)) is not None
     finally:
@@ -409,7 +441,7 @@ def test_a_refused_issue_leaves_no_row_an_earlier_read_wrote(tmp_path: Path) -> 
     refused["comments"] = {"nodes": [*earlier["comments"]["nodes"], said("+1", REFUSED_LOGIN, "NONE", 5)]}
     assert triage_facts.readable_facts(refused, REPO) is None
     keep_facts([refused], REPO, T0 + dt.timedelta(hours=1), top)
-    cache = Cache(folder, item_cache.NoReads(), lambda: T0 + dt.timedelta(hours=1), listed_mounts=LOCAL)
+    cache = Cache(folder, NoReads(), lambda: T0 + dt.timedelta(hours=1), listed_mounts=LOCAL)
     try:
         assert cache.known(model.ItemRef("o/r", 1)) is None
     finally:
@@ -431,9 +463,9 @@ def test_the_triage_read_goes_on_past_an_issue_whose_facts_are_refused(tmp_path:
         1: ("UNTRUSTED", f"opened by @{REFUSED_LOGIN} (none)"),
         2: ("NEEDS_DECISION", "waits on a reply"),
     }, proc.stderr
-    folder = item_cache.state_folder(top)
+    folder = state_folder(top)
     assert folder is not None
-    cache = Cache(folder, item_cache.NoReads(), lambda: T0, listed_mounts=LOCAL)
+    cache = Cache(folder, NoReads(), lambda: T0, listed_mounts=LOCAL)
     try:
         rows = {n: cache.known(model.ItemRef("o/r", n)) for n in printed}
     finally:

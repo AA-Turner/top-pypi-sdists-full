@@ -15,6 +15,7 @@ from typing import TYPE_CHECKING, Any, Callable, ContextManager, TypeVar
 from ....foundation.durable import removal
 from ....foundation.os_backend import os_backend as oscompat
 from ....foundation.compose.compose import fold_parts
+from ....foundation.signal_safe import keep_handlers_out, log_on_caller
 # scanning disabled: from .redaction import default_scrub, scrub_string, scrub_text
 # scanning disabled: from .stamp_scrub import scrub_body, scrub_envelope, scrub_op
 
@@ -29,6 +30,7 @@ _folder_rebuilds: Counter[str] = Counter()
 _folder_rebuilds_lock = threading.Lock()
 
 
+@keep_handlers_out
 def take_folder_rebuilds() -> dict[str, int]:
     """The rebuilds counted since the last take, cleared: each goes on one `sdk.delivery.summary`
     (`queue_folder_remade_by_kind`), whichever of the process's clients reports first."""
@@ -71,8 +73,9 @@ def warn_if_on_network_drive(directory: Path) -> None:
             _diagnostics.warn(
                 f"probe: the outbox {directory} is on a network filesystem ({fstype}); every log() "
                 "takes a file lock there, which can wait on other machines. Set PROBE_OUTBOX_DIR to "
-                "a local disk (on Kubernetes a ReadWriteOnce block volume or pod-local /tmp, not "
-                "NFS/EFS/RWX)."
+                "a local disk. On Kubernetes: an emptyDir volume (a pod that is killed loses what is not "
+                "sent yet), or a ReadWriteOnce block volume when nothing may be lost; never NFS, EFS or "
+                "another ReadWriteMany volume."
             )
     except Exception:  # noqa: BLE001 -- a hint, never a failure
         pass
@@ -431,3 +434,16 @@ fold_parts(
     StatusFileMixin,
     RunOpsMixin,
 )
+
+#: These take the queue's lock files, or locks its threads take: on the main thread they run where no signal handler can
+#: come in, for one that logs would wait for the lock the frame it interrupted holds (DESIGN.md).
+for _name in ("append_http", "append_upload", "_append", "append_note_change", "append_tag_change",
+              "append_catalog_manifest", "append_catalog_host", "append_diagnostic_bundle", "release_held_writes",
+              "register_producer", "seal_producer", "note_capture_gap", "promote_waiting", "promote_for_close",
+              "write_status"):  # fmt: skip
+    setattr(Journal, _name, keep_handlers_out(getattr(Journal, _name)))
+
+#: What these methods, and a drain run in this process, log: the thread that waits for them writes it.
+log_on_caller(__name__, "probe.outbox", "probe.sdk.delivery.outbox.stall.stall", "probe.foundation.service_api.handoff",
+              "probe.foundation.credential_http.credential_http", "httpx", "httpcore.connection", "httpcore.http11",
+              "httpcore.http2", "httpcore.proxy")  # fmt: skip

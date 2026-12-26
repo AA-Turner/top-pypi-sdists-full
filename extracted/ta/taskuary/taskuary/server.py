@@ -308,6 +308,8 @@ async def _lifespan(_app):
     hub_term.recover_after_restart(store)
     try: from . import verdicts as _verdicts; _verdicts.resume_queued(store)      # ...and a press queued behind a turn the restart ended runs now (locked rule 7)
     except Exception as e: logger.warning(f'queued presses not resumed: {e}')
+    try: from . import workflows as _workflows; _workflows.resume_owed(store)      # ...and a routine's run that waited for one
+    except Exception as e: logger.warning(f'a routine run that waited for a turn was not started - {e}')
     # ...and a command his press started that ran on through the restart is followed again to its end - or settled, ended meanwhile (serve.resume)
     from . import serve as _serve
     try: _serve.resume(store)
@@ -1570,7 +1572,13 @@ def tasks(status: str = None, active: bool = False, q: str = None):
 @app.get('/api/search')
 def search_everything(q: str = ''):
     """Tasks, mail, chats, pull requests, Advisor posts and sources for the words typed - each with its pill (search.py)."""
-    return search.everything(store, q)
+    return search.box(store, q)
+
+
+@app.get('/api/search/words')
+def search_words():
+    """The channels and people the box's filter words can name (search.suggestable)."""
+    return search.suggestable(store)
 
 
 def _rail_tids() -> set:
@@ -1651,6 +1659,11 @@ class Partner(BaseModel):
 
 
 class StartBody(BaseModel):
+    swarm: bool = False
+    vision: str = ''
+    interview: bool = False
+    perspectives: list[str] = []
+    saveSwarmSkill: bool = False
     partner: Partner | None = None
     text: str = ''
     images: list[str] = []           # ...the files on his box: saved uploads only (prompt_images)
@@ -1658,6 +1671,15 @@ class StartBody(BaseModel):
     model: str = ''
     picked: list[dict] = []          # the things he picked in the box: facts under his words for its agent (suggest.facts)
     yolo: bool = False               # ...his "Run without asking" (yolo.py): every card of the task pressed for him but what sends or pays
+
+@app.get('/api/swarm-available')
+def swarm_available(pick: str):
+    import threading
+    from . import swarm
+    try: swarm.verified(store, pick, threading.Event())
+    except Exception: return {'available': False}
+    return {'available': True, 'perspectives': [{k: p[k] for k in ('name', 'title', 'description')} for p in swarm.perspectives()]}
+
 
 @app.post('/api/start')
 def start_from_words(body: StartBody):
@@ -1671,6 +1693,16 @@ def start_from_words(body: StartBody):
     # ...ON THE AI HE PICKED (the owner, 2026-11-24: "in New I asked for a certain model ... the agent did not start with it"): the task
     # header's chooser, checked the same way (_ready_ai), the session opened on it. His words are the agent's, never read here for a model
     debate = {}
+    if body.swarm:
+        if body.partner: raise HTTPException(422, 'Choose Dual or Agent Swarms, not both.')
+        from . import swarm
+        try: body.pick, body.model = swarm.choose(general.brain_options(store), body.pick, body.model)
+        except ValueError as exc: raise HTTPException(422, str(exc)) from exc
+        if not swarm_available(body.pick)['available']: raise HTTPException(422, swarm.NEED)
+        if len(body.vision) > 4000: raise HTTPException(422, 'Keep the success criteria under 4,001 characters.')
+        try: brief = swarm.skill(body.vision, body.interview, body.perspectives, body.saveSwarmSkill)
+        except ValueError as exc: raise HTTPException(422, str(exc)) from exc
+        debate['swarm'] = {'pick': body.pick, 'skill': brief}
     if body.partner:
         from .debate import pair
         try:
@@ -3891,6 +3923,8 @@ def _take_ai(task_id: int, pick: str, model: str | None) -> str | None:
     from . import agents as hub_agents, general
     task = store.get_task(task_id)
     if not task: raise HTTPException(404, 'task not found')
+    if task.get('SwarmPick') and task['SwarmPick'] != pick:
+        raise HTTPException(422, 'Agent Swarms requires its original subscription.')
     coding = str(task.get('Kind') or '').lower() in hub_agents.CODING_KINDS
     o = _ready_ai(pick, coding)
     from . import workerstate as ws
@@ -4569,6 +4603,12 @@ def split_task_api(task_id: int, body: TaskSplitBody):
     except ValueError as e:
         raise HTTPException(404 if 'no task' in str(e) else 422, str(e))
     return {'taskId': new, 'ref': task_ref(new)}
+
+@app.post('/api/tasks/{task_id}/split/undo')
+def split_undo(task_id: int, body: SkillUndoBody):
+    "Undo on the line a part its agent moved out left in the task's chat (reshape.undo_split): what moved comes back - once; the line says it."
+    if not store.get_task(task_id): raise HTTPException(404, 'task not found')
+    return reshape.undo_split(store, task_id, body.key)
 
 @app.get('/api/tasks/{task_id}/merge-candidates')
 def merge_candidates_api(task_id: int, q: str = ''):
@@ -6870,12 +6910,15 @@ class AgentDraftBody(BaseModel):
 @app.post('/api/agent/draft')
 def agent_draft(body: AgentDraftBody, request: Request):
     """`taskuary --draft` from inside an agent's own shell: one of the emails that closes the task (slots.draft). Nothing is sent."""
-    from . import slots
+    from . import batch, slots
     _own_task_only(request, body.task_id, body)
     if not store.get_task(body.task_id): raise HTTPException(404, 'no such task')
     from . import wrapup
     files = _agent_files(body.files, body.task_id)
     with _raising(body.task_id, body.then), store.one_poke():     # ...the card and its files wake the screen once (wrapup.agent_reply)
+        listed = lambda x: [x] if isinstance(x, str) else list(x or ())
+        if (why := batch.file_astray(store, body.task_id, [slots.split(a)[1] or a for a in (*listed(body.to), *listed(body.cc), *listed(body.bcc)) if a], files)):
+            return {'ok': False, 'why': f'a file of one item may not go to another item\'s people - {why}'}
         out = slots.draft(store, body.task_id, body.text, body.to, body.subject, body.slot, body.agent, cc=body.cc, bcc=body.bcc, mailbox=body.mailbox, guessed=body.guessed, carries=files, replaces=body.replaces)
         if out.get('ok') and files: out = {**out, **wrapup.attach_files(store, out['review_id'], files, body.agent)}
     return {**out, **wrapup.carries(store, out['review_id'])} if out.get('ok') and out.get('review_id') else out
@@ -7069,6 +7112,7 @@ def new_task_from(from_tid: int, title: str, ask: str, kind: str = 'general', mo
             # ...the owner's ask, made at the door they asked from - the task they spoke on's ("agent" is no door: the Assistant named it one)
             from . import asks
             via = asks.of(store.get_task(from_tid)) or 'desktop'
+            ask += _came_from(from_tid)
             new = store.create_task({'Title': title, 'Summary': ask, 'Kind': kind, 'AskedVia': via, 'OriginBase': 'owner'}, agent)
             from . import selfclose
             selfclose.claim(store, new, ACTOR)           # the owner's own work
@@ -7084,6 +7128,12 @@ def new_task_from(from_tid: int, title: str, ask: str, kind: str = 'general', mo
     if res['started']: store.add_comment(from_tid, agent, 'agent', f'Started {task_ref(new)}: {title}')
     elif made: store.add_comment(from_tid, agent, 'agent', f"Made {task_ref(new)}: {title} - its agent did not start: {res['why']}")
     return {**out, **res}
+
+def _came_from(tid: int) -> str:
+    """Where a task made from task `tid` came from, for the end of its brief: that task and the link to what opened it (a mail, a meeting) - '' for
+    the owner's own. Never its subject: that is the sender's words, and this brief is read as the owner's."""
+    m = next((x for x in store.list_messages(tid) if str(x.get('SourceLink') or '').startswith('http') or x.get('Channel') == 'meeting'), None)
+    return f"\n\nFrom {task_ref(tid)} {m.get('SourceLink') or ''}".rstrip() if m else ''
 
 def _start_new_task(new: int, kind: str, ask: str, model: str) -> dict:
     "The new_task tool's start of task `new` by the task page's own dispatch door: {started, why?, next}."
@@ -7368,10 +7418,9 @@ def agent_propose(body: AgentProposeBody, request: Request):
     if not store.get_task(body.task_id): raise HTTPException(404, 'no such task')
     try: p = agenttools.proposal_of(body.model_dump())
     except ValueError as e: raise HTTPException(403, str(e))
-    # ...a push, a deploy, a land or a pull request on a task with work in a checkout: the landing card's buttons (landing.from_proposal)
-    from . import landing
+    # ...a push, a deploy, a land or a pull request on a task with work in a checkout: the landing card's buttons - and what runs with no card
     try:
-        if (out := landing.from_proposal(store, body.task_id, p)): return {'queued': True, **out}
+        if (out := proposals.unasked(store, body.task_id, p)): return {'queued': not {'done', 'pr'} & out.keys(), **out}
     except ValueError as e: raise HTTPException(422, str(e))
     q = proposals.queue(store, body.task_id, p, 'agent', refused=(miss := []))
     if not q: raise HTTPException(422, proposals.refusal_line(miss[0] if miss else ''))
@@ -7856,14 +7905,6 @@ def dispatch_cancel(tid: int):
     store.add_comment(tid, ACTOR, 'human', 'Cancelled the queued start - the task stays on your list.')
     store.audit('task', tid, 'dispatch_cancel', ACTOR)
     return {'ok': True}
-
-@app.get('/api/funnel/waiting')
-def funnel_waiting():
-    """What is ranked and still waiting to be judged - what the rail's "250 more" opens. Subjects
-    and senders straight off the arrivals, so looking costs no model call."""
-    from . import rank
-    return rank.waiting(store)
-
 
 @app.post('/api/funnel/rerank')
 def funnel_rerank(): return {'updated': rank.rerank(store, force=True)}
@@ -8413,7 +8454,7 @@ def _rerun_report(sid: int, asked: dict | None = None, by: str = 'manual') -> di
     from . import workflows
     if workflows.is_workflow(src) and workflows.definition(store, src)['type'] == 'agent':
         out = workflows.run(store, src, actor=ACTOR, trigger='phone' if asked else by, background=True)
-        return {'queued': True, 'sourceId': sid, 'title': title, 'workflow': True, 'task_id': out['task_id'], 'ref': out['ref'],
+        return {'queued': not out.get('busy'), 'sourceId': sid, 'title': title, 'workflow': True, 'task_id': out['task_id'], 'ref': out['ref'],
                 'busy': bool(out.get('busy')), 'link': f"#task={out['task_id']}"}
     def work():
         # the one road (reports.run_one): a manual run is extra - it never uses up the report's schedule
@@ -10135,12 +10176,14 @@ def google_calendar_callback(code: str = None, state: str = '', error: str = Non
 
 
 @app.get('/api/connectors/{cid}/ms/adminlink')
-def ms_adminlink(cid: int):
-    """The admin-approval link on demand - for the person who knows in advance that IT has to say yes."""
-    from . import msauth
+def ms_adminlink(cid: int, meetings: bool = False):
+    """The admin-approval link on demand - for the person who knows in advance that IT has to say yes.
+    `meetings`: with the transcripts' scopes as well, on the sign-in this Teams card reads with (its own, or the Outlook card's)."""
+    from . import channels, meetings as mt, msauth
     c = _ms_card(cid)
-    ccfg = json.loads(c.get('ConfigJson') or '{}')
-    try: return {'url': msauth.admin_consent_url(ccfg, msauth.scopes_for(c['Type'], bool(ccfg.get('allow_files'))))}
+    ccfg = channels.graph_creds(store, store.get_connector(cid, with_secret=True))[0] if meetings else json.loads(c.get('ConfigJson') or '{}')
+    want = msauth.scopes_for(ccfg.get('_kind') or c['Type'], bool(ccfg.get('allow_files'))) + (f' {mt.SCOPES}' if meetings else '')
+    try: return {'url': msauth.admin_consent_url(ccfg, want)}
     except RuntimeError as e: raise HTTPException(409, str(e))
 
 @app.get('/api/connectors/{cid}/ms/access')
@@ -11208,22 +11251,24 @@ class FirstRunConnBody(BaseModel): cid: int
 
 
 class FirstRunAboutBody(BaseModel):
-    name: str = ''; org: str = ''; role: str = ''; systems: list = []; job: str = ''; signature: str | None = None
-    docs: list[str] = []            # learn: which drafts to write (job, style, soul) - all three when none is named
+    # ...None is a box he never touched, and '' one he emptied
+    name: str | None = None; org: str | None = None; role: str | None = None; systems: list | None = None; job: str | None = None; signature: str | None = None
+    docs: list[str] = []            # learn: which drafts to write (firstrun.DRAFTS) - all of them when none is named
 
-class FirstRunDraftBody(BaseModel): doc: str; text: str = ''
+class FirstRunDraftBody(BaseModel): doc: str; text: str | None = None
 
-# ABOUT YOUR WORK: one question a screen - name, organisation, title, systems, suggested from the mail - then the job description
-# written from the mail with those in hand, for the owner to correct (firstrun.about / suggest_about / learn / job_state / save_about)
+# IS THIS YOU?: one page of what the mail says about him - name, organisation, title, signature, systems, then his job, what he works on, how he
+# writes and how he likes to work - his to correct, kept by one press (firstrun.about / read_me / learn / accept / save_about)
 @app.get('/api/setup/first-run/about')
 def first_run_about():
     from . import firstrun
     return firstrun.about(store)
 
-@app.post('/api/setup/first-run/about/suggest')
-def first_run_about_suggest():
+@app.post('/api/setup/first-run/about/read')
+def first_run_about_read(body: FirstRunAboutBody):
+    """The page opened, or left for his tasks with something typed: that is kept, and the read of his mail goes on behind it."""
     from . import firstrun
-    return firstrun.suggest_about(store)
+    return firstrun.read_me(store, body.model_dump(exclude={'docs', 'job'}, exclude_none=True))
 
 @app.get('/api/capabilities')
 def capabilities():
@@ -11262,27 +11307,15 @@ def signature_mailbox(body: MailboxSignatureBody):
 
 @app.post('/api/setup/first-run/about/learn')
 def first_run_about_learn(body: FirstRunAboutBody):
-    """The title answered or the mailboxes in: who they are saved, and the drafts named - JOB.md, STYLE.md, SOUL.md - written from the
-    mail with it in the background (Write it again, too)."""
+    """Write it again: what he typed so far kept, and the drafts named written from the mail with it in the background."""
     from . import firstrun
     docs = [d for d in body.docs if d in firstrun.DRAFTS] or list(firstrun.DRAFTS)
-    firstrun.learn(store, body.model_dump(exclude={'docs'}), docs=docs)
-    return {**firstrun.job_state(store), 'drafts': firstrun.drafts(store)}
-
-@app.get('/api/setup/first-run/about/job')
-def first_run_about_job():
-    from . import firstrun
-    return firstrun.job_state(store)
-
-@app.get('/api/setup/first-run/about/drafts')
-def first_run_about_drafts():
-    """Each setup draft's state - {job, style, soul}: none, running, ready (with its text) or failed (with why)."""
-    from . import firstrun
+    firstrun.learn(store, body.model_dump(exclude={'docs', 'job'}), docs=docs)
     return firstrun.drafts(store)
 
 @app.post('/api/setup/first-run/about/accept')
 def first_run_about_accept(body: FirstRunDraftBody):
-    """A draft's Looks right: the text as the owner left it, kept in its doc."""
+    """A draft as the owner left it, kept in its doc."""
     from . import firstrun
     try: return firstrun.accept(store, body.doc, body.text)
     except ValueError as e: raise HTTPException(404, str(e))
@@ -11291,12 +11324,6 @@ def first_run_about_accept(body: FirstRunDraftBody):
 def first_run_about_save(body: FirstRunAboutBody):
     from . import firstrun
     firstrun.save_about(store, body.model_dump(exclude_none=True))
-    return firstrun.state(store)
-
-@app.post('/api/setup/first-run/about/skip')
-def first_run_about_skip():
-    from . import firstrun
-    firstrun.skip_about(store)
     return firstrun.state(store)
 
 @app.post('/api/setup/first-run/finish')

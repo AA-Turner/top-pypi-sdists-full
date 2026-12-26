@@ -9,14 +9,17 @@ import json
 from collections.abc import Callable
 from typing import Any
 
-from shipmill import command_marks, walk
+from shipmill import command_marks
 from shipmill.agent_marker import marked
+from shipmill.domain.gate.change_check import Changes, Pull
+from shipmill.domain.gate.gate_records import WaitedItem
 from shipmill.domain.items import item_rules
+from shipmill.forge import item_facts
 from shipmill.forge.chain_reads import item_of
+from shipmill.forge.change_check import CONNECTIONS, change_query, changes_of, waits_on
 from shipmill.gate import cleared_pulls, held_items, pull_waits
 from shipmill.model import ItemRef
 from shipmill.state import triage
-from shipmill.walk import Changes, Pull, WaitedItem
 
 from . import items, threads
 from . import watch_out as watch
@@ -85,13 +88,13 @@ def fact_node(pull: dict[str, Any]) -> dict[str, Any]:
 
 def test_s160_23_a_depends_on_line_alone_holds_nothing() -> None:
     assert depends(node()) == []
-    assert triage.pull_facts(fact_node(node()), ("o", "r"), bot_login=BOT).waits_on == ()
+    assert item_facts.pull_facts(fact_node(node()), ("o", "r"), bot_login=BOT).waits_on == ()
 
 
 def test_s160_23_a_persons_pull_request_depends_on_what_its_reading_says() -> None:
     pull = read(node(body="Adds the parser."), "#12", "x/y#3")
     assert depends(pull) == ["o/r#12", "x/y#3"]
-    facts = triage.pull_facts(fact_node(pull), ("o", "r"), bot_login=BOT)
+    facts = item_facts.pull_facts(fact_node(pull), ("o", "r"), bot_login=BOT)
     assert [str(r) for r in facts.waits_on] == ["o/r#12", "x/y#3"]
     assert [str(r) for r in item_rules.recorded_facts(facts, BOT)] == ["o/r#12", "x/y#3"]
 
@@ -113,7 +116,7 @@ def test_s160_23_the_newest_own_pair_alone_holds_as_walk_waits_on_reads_it() -> 
     pull = {**own, "comments": {"nodes": [on_50, on_60]}}
     assert depends(pull) == ["o/r#60"]  # the newer pair replaces the older one
     answer = {"data": {"repository": {"i7": pull}}}
-    assert walk.waits_on(REPO, [7], BOT, lambda query, variables: answer) == {7: ItemRef(REPO, 60)}
+    assert waits_on(REPO, [7], BOT, lambda query, variables: answer) == {7: ItemRef(REPO, 60)}
     turn = comment(threads.waits_on("o/r#50", turn=True, repo=REPO))
     assert depends({**own, "comments": {"nodes": [on_50, turn]}}) == []  # a newer turn holds nothing
 
@@ -161,7 +164,7 @@ def checked(*pulls: dict[str, Any]) -> Changes:
     default = {"name": "main", "target": {"oid": "b" * 40, "statusCheckRollup": None, "history": {"nodes": []}}}
     data = {"defaultBranchRef": default, "latestRelease": None}
     nodes = {"pulls": [change_node(p) for p in pulls], "incidents": [], "updated": [], "closed": []}
-    return walk.changes_of(data, nodes, [], None, ("o", "r"), BOT)
+    return changes_of(data, nodes, [], None, ("o", "r"), BOT)
 
 
 def test_s160_23_the_change_check_passes_what_each_pull_request_depends_on() -> None:
@@ -169,7 +172,7 @@ def test_s160_23_the_change_check_passes_what_each_pull_request_depends_on() -> 
     prs: list[dict[str, Any]] = json.loads(json.dumps(changes.known["prs"]))
     assert [(p["number"], p["depends"]) for p in prs] == [(7, []), (8, ["x/y#3"])]
     assert all("body" not in p for p in prs)
-    assert "body createdAt lastEditedAt" in walk.change_query(tuple(walk.CONNECTIONS))
+    assert "body createdAt lastEditedAt" in change_query(tuple(CONNECTIONS))
 
 
 def known(**depends: list[str]) -> Changes:

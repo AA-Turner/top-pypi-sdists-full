@@ -1509,13 +1509,12 @@ class ResultCache:
             load_experiments=load_experiments,
         )
 
-        task_names: dict[str, AbsTask | None] = {}
+        # benchmarks can select different subsets and splits of the same task
+        task_selections: dict[str, list[AbsTask]] = defaultdict(list)
         if tasks is not None:
             for task in tasks:
                 if isinstance(task, AbsTask):
-                    task_names[task.metadata.name] = task
-                else:
-                    task_names[task] = None
+                    task_selections[task.metadata.name].append(task)
 
         experiment_names = set()
         if isinstance(experiment_kwargs, Mapping):
@@ -1550,24 +1549,31 @@ class ResultCache:
             task_result = TaskResult.from_disk(path, only_main_score=only_main_score)
 
             if validate_and_filter:
-                task_instance = task_names.get(task_result.task_name)
-                if task_instance is None:
+                selections = task_selections.get(task_result.task_name)
+                if selections is None:
                     from mteb.get_tasks import get_task
 
                     try:
-                        task_instance = get_task(task_result.task_name)
+                        selections = [get_task(task_result.task_name)]
                     except KeyError as e:
                         logger.info("Skipping unregistered task: %s", e)
                         continue
                 try:
-                    task_result = task_result.validate_and_filter_scores(
-                        task=task_instance
-                    )
+                    filtered = [
+                        task_result.validate_and_filter_scores(task=task)
+                        for task in selections
+                    ]
                 except ValidationError as e:
                     logger.info(
                         f"Validation failed for {task_result.task_name} in {model_meta.name} {model_meta.revision}: {e}"
                     )
                     continue
+                task_result = filtered[0]
+                for other in filtered[1:]:
+                    for split, scores in other.scores.items():
+                        task_result.scores[split] = TaskResult._merge_split_scores(
+                            task_result.scores.get(split, []), scores
+                        )
 
             # Local paths come first, so keep the first score for each task.
             runs[model_meta].setdefault(task_result.task_name, task_result)
@@ -1614,7 +1620,7 @@ def _prepare_pr_body(
 
     checklist = """### Checklist
 - [ ] My model has a model sheet, report, or similar
-- [ ] My model has a reference implementation in [`mteb/models/model_implementations/`](https://github.com/embeddings-benchmark/mteb/tree/main/mteb/models/model_implementations), this can be as an API. Instruction on how to add a model can be found [here](https://embeddings-benchmark.github.io/mteb/contributing/adding_a_model/)
+- [ ] My model has a reference implementation in [`mteb/models/model_implementations/`](https://github.com/embeddings-benchmark/mteb/tree/main/mteb/models/model_implementations), this can be as an API. Instruction on how to add a model can be found [here](https://docs.mteb.org/contributing/adding_a_model/)
   - [ ] No, but there is an existing PR ___
 - [ ] The results submitted are obtained using the reference implementation
 - [ ] My model is available, either as a publicly accessible API or publicly on e.g., Huggingface
@@ -1627,7 +1633,7 @@ def _prepare_pr_body(
 
 ---
 
-*This PR was created automatically using [`ResultCache.submit_results()`](https://embeddings-benchmark.github.io/mteb/contributing/submitting_results/). Please check the results carefully before merging.*
+*This PR was created automatically using [`ResultCache.submit_results()`](https://docs.mteb.org/contributing/submitting_results/). Please check the results carefully before merging.*
 
 {checklist}"""
 

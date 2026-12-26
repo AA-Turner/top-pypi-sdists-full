@@ -1,6 +1,6 @@
 [project]
 name = "muxtower"
-version = "0.1.387"
+version = "0.1.399"
 description = "Approve and drive coding agents running in tmux on a remote machine, from your phone. Headless daemon + API, one Bearer token, works behind any reverse proxy."
 readme = "README.md"
 license = "Apache-2.0"
@@ -24,7 +24,7 @@ Homepage = "https://muxtower.dev"
 Source = "https://github.com/jiaton/muxtower"
 
 [project.scripts]
-muxtower = "muxtower.cli.main:main"
+muxtower = "muxtower.__main__:main"
 
 [tool.poetry]
 packages = [{ include = "muxtower", from = "src" }]

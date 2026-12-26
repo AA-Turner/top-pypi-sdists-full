@@ -18,11 +18,8 @@ from ..client.exceptions import (
 from ..client.journal_window import fetch_range
 from ..client.rest_client import MIN_LOG_WINDOW_LINES
 from ..errors import ErrorCode, create_error_response
-from .component_api import (
-    ask_component,
-    component_unusable_warning,
-    get_component_caps,
-)
+from .component_advice import component_unusable_warning, raise_component_unusable
+from .component_api import ask_component, get_component_caps
 from .helpers import exception_to_structured_error, raise_tool_error
 from .log_common import (
     DEFAULT_LOG_LIMIT,
@@ -70,12 +67,7 @@ def _byte_limited(exc: HomeAssistantAPIError) -> bool:
 
 
 def _raise_component_required(caps: Any) -> NoReturn:
-    raise_tool_error(
-        create_error_response(
-            ErrorCode.COMPONENT_NOT_INSTALLED,
-            component_unusable_warning(caps, "exact log windows are unavailable"),
-        )
-    )
+    raise_component_unusable(caps, "exact log windows are unavailable")
 
 
 def _window_sources(
@@ -149,35 +141,26 @@ async def exact_log_window(
     limit: int | None,
     offset: int | str,
     search: str | None,
-    order: str | None,
+    level: str | None = None,
+    log_format: str | None = None,
 ) -> dict[str, Any]:
     """An exact raw window of one source, or a merged timeline of several."""
     raw = sources is None
-    if (
-        not start
-        or not end
-        or not isinstance(offset, int)
-        or offset < 0
-        or (not raw and offset)
-    ):
-        raise_tool_error(
-            create_error_response(
-                ErrorCode.VALIDATION_INVALID_PARAMETER,
-                "Supply start_time and end_time with UTC offsets. Raw reads accept a non-negative offset; continue a timeline with next_start_time.",
-            )
-        )
     sources = _window_sources(source, slug, sources)
     effective = _coerce_limit(limit, default=DEFAULT_LOG_LIMIT)
     reply = await _window_reply(
         client,
         sources,
         {
-            "start_time": start,
-            "end_time": end,
+            # One left out is named by the component's own schema.
+            **({"start_time": start} if start else {}),
+            **({"end_time": end} if end else {}),
             "raw": raw,
             "limit": effective,
             "offset": offset,
             "search": search or "",
+            **({"level": level} if level else {}),
+            **format_params(log_format),
         },
     )
     if "error" in reply:
@@ -190,11 +173,8 @@ async def exact_log_window(
             create_error_response(ErrorCode.SERVICE_CALL_FAILED, reply["error"])
         )
     if raw and reply["has_more"]:
-        reply.setdefault("next_offset", offset + effective)
-    if order == "newest":
-        reply.setdefault("warnings", []).append(
-            "Exact windows are served oldest first."
-        )
+        # The component answers only a numeric offset.
+        reply.setdefault("next_offset", int(offset) + effective)
     return {
         "success": True,
         "source": source if raw else "timeline",
@@ -205,10 +185,19 @@ async def exact_log_window(
     }
 
 
+def format_params(log_format: str | None) -> dict[str, str]:
+    """The component's request field for a chosen line format."""
+    return {"format": log_format} if log_format else {}
+
+
 async def component_journal(
     client: Any, source: str, **params: Any
 ) -> dict[str, Any] | None:
     result = await ask_component(client, "supervisor_log", source=source, **params)
+    if result is None and "format" in params:
+        raise_component_unusable(
+            await get_component_caps(client), "a log line format cannot be chosen"
+        )
     if result is None or result.get("unavailable"):
         return None
     if "error" in result:
@@ -266,16 +255,13 @@ async def _proxy_listing(client: Any, listing: str) -> dict[str, Any]:
         )
         result = response.json()
     else:
-        reply = await client.send_websocket_message(
+        result = await client.run_ws_command(
             {
                 "type": "supervisor/api",
                 "method": "get",
                 "endpoint": f"/host/logs/{listing}",
             }
         )
-        if not reply.get("success"):
-            raise HomeAssistantAPIError(str(reply.get("error")))
-        result = reply["result"]
     payload = result.get("data", result) if isinstance(result, dict) else None
     if not isinstance(payload, dict) or listing not in payload:
         raise HomeAssistantAPIError(
@@ -409,6 +395,7 @@ async def selected_journal(
     limit: int | None,
     search: str | None,
     order: str | None,
+    log_format: str | None = None,
 ) -> dict[str, Any]:
     """Read a selected boot, service start, host identifier, or discovery list."""
     journal = _selected_name(source, slug, boot, latest, identifier, listing)
@@ -419,6 +406,8 @@ async def selected_journal(
         if v is not None
     }
     args["latest"] = latest
+    if not listing:
+        args.update(format_params(log_format))
     result: dict[str, Any] = {"success": True, "source": source, "slug": slug}
     warnings: list[str] = []
     context = {"source": source, "slug": slug}

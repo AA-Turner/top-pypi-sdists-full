@@ -54,6 +54,8 @@ class ExternalLink(SubWikiText):
         if string[0] == '[':
             text = self.text
             if text:
+                if string[-len(text) - 2] != ' ':
+                    newtext = ' ' + newtext
                 self[-len(text) - 1 : -1] = newtext
                 return
             self.insert(-1, ' ' + newtext)
@@ -68,7 +70,11 @@ class ExternalLink(SubWikiText):
             return
         text = self.text
         if text:
-            del self[-len(text) - 2 : -1]
+            start = -len(text) - 1
+            # the space between the URL and the text is optional
+            if string[start - 1] == ' ':
+                start -= 1
+            del self[start:-1]
 
     @property
     def in_brackets(self) -> bool:

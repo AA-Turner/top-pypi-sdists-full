@@ -14,8 +14,13 @@ from ..client.exceptions import (
     HomeAssistantNotReached,
     http_failure_status,
 )
-from ..client.rest_client import HomeAssistantConnectionError
+from ..client.rest_client import (
+    HomeAssistantCommandError,
+    HomeAssistantConnectionError,
+)
 from ..errors import ErrorCode, create_error_response
+from .core_refusals import failure_warning
+from .flow_translations import configured_language, fetch_flow_strings, flow_text
 from .helpers import exception_to_structured_error, raise_tool_error
 
 logger = logging.getLogger(__name__)
@@ -73,16 +78,30 @@ def _schedule_embedded_restart(client: Any, data: dict[str, Any]) -> None:
     task.add_done_callback(RESTART_TASKS.discard)
 
 
-async def _core_info(client: Any, msg_type: str) -> dict[str, Any] | None:
-    """Core's reply to an info command, or None when Core does not answer it."""
+async def _core_info(client: Any, msg_type: str, warnings: list[str]) -> dict[str, Any]:
+    """Core's reply to an info command; empty, with the reason in
+    ``warnings``, when Core refused or did not answer it."""
     try:
-        info = await client.send_websocket_message({"type": msg_type})
-    except HomeAssistantConnectionError:
-        return None
-    if not info.get("success"):
-        return None
-    result = info.get("result")
-    return result if isinstance(result, dict) else None
+        info: dict[str, Any] = await client.run_ws_command({"type": msg_type})
+    except (HomeAssistantConnectionError, HomeAssistantCommandError) as exc:
+        warnings.append(failure_warning(f"{msg_type} failed", exc))
+        return {}
+    return info
+
+
+async def _safe_mode_description(client: Any) -> str | None:
+    """Core's description of the restart service's ``safe_mode`` field, in
+    Home Assistant's language; None when Core's strings could not be read."""
+    language, _ = await configured_language(client, "safe_mode")
+    strings = await fetch_flow_strings(
+        client, "homeassistant", "services", language=language
+    )
+    return flow_text(
+        strings or {},
+        "homeassistant",
+        "services.restart.fields.safe_mode.description",
+        None,
+    )
 
 
 async def _embedded_precheck(client: Any, *, safe_mode: bool) -> list[str]:
@@ -91,15 +110,16 @@ async def _embedded_precheck(client: Any, *, safe_mode: bool) -> list[str]:
         "Calls may fail while this server starts. Try again after a few seconds."
     ]
     if safe_mode:
+        described = await _safe_mode_description(client)
         warnings.append(
-            "Safe mode loads no custom integrations, and this server is "
-            "one: it stays down until Home Assistant is next "
-            "restarted normally."
+            f"safe_mode: {described or 'no description could be read.'} "
+            "This server is a custom integration, so it stays down until "
+            "Home Assistant is next restarted normally."
         )
     # A missing field (a renamed key) means the check was not made,
     # so it warns like an unanswered command instead of passing silently.
-    recorder = await _core_info(client, "recorder/info")
-    if recorder is None or not isinstance(recorder.get("migration_in_progress"), bool):
+    recorder = await _core_info(client, "recorder/info", warnings)
+    if not isinstance(recorder.get("migration_in_progress"), bool):
         warnings.append(
             "Could not read the recorder status to check for a database "
             "upgrade; Home Assistant refuses to restart during one."
@@ -115,13 +135,15 @@ async def _embedded_precheck(client: Any, *, safe_mode: bool) -> list[str]:
                 ),
                 context={"recorder": recorder},
                 suggestions=[
-                    "Wait for the upgrade to finish, then call "
-                    "ha_restart(confirm=True) again"
+                    (
+                        "Wait for the upgrade to finish, then call "
+                        "ha_restart(confirm=True) again"
+                    )
                 ],
             )
         )
-    backup = await _core_info(client, "backup/info")
-    state = backup.get("state") if backup else None
+    backup = await _core_info(client, "backup/info", warnings)
+    state = backup.get("state")
     if not isinstance(state, str):
         warnings.append(
             "Could not read the backup status to check for a running "
@@ -138,8 +160,10 @@ async def _embedded_precheck(client: Any, *, safe_mode: bool) -> list[str]:
                 ),
                 context={"backup_state": state},
                 suggestions=[
-                    "Wait for the backup to finish, then call "
-                    "ha_restart(confirm=True) again"
+                    (
+                        "Wait for the backup to finish, then call "
+                        "ha_restart(confirm=True) again"
+                    )
                 ],
             )
         )
@@ -160,7 +184,7 @@ async def restart_home_assistant(
                     "This is a safety measure to prevent accidental restarts."
                 ),
                 suggestions=[
-                    'Pre-check config via ha_get_system_health(include="config_check")',
+                    'Pre-check config via ha_get_system_health(include=["config_check"])',
                     "Call ha_restart(confirm=True) to proceed with restart",
                     "Consider using ha_reload_core() for config-only changes",
                 ],
@@ -202,7 +226,7 @@ async def restart_home_assistant(
                 "message": (
                     "Home Assistant restart scheduled. This MCP server runs "
                     "inside Home Assistant and goes down with it; calls fail "
-                    "until it is back (1-5 minutes)."
+                    "until it is back."
                 ),
                 "warnings": warnings,
             }
@@ -212,13 +236,12 @@ async def restart_home_assistant(
 
         return {
             "success": True,
-            "message": (
-                "Home Assistant restart initiated. "
-                "The system will be unavailable for 1-5 minutes."
-            ),
+            "message": "Home Assistant restart initiated.",
             "warnings": [
-                "Connection will be lost during restart. "
-                "Wait for Home Assistant to become available again."
+                (
+                    "Connection will be lost during restart. "
+                    "Wait for Home Assistant to become available again."
+                )
             ],
         }
 
@@ -232,7 +255,6 @@ async def restart_home_assistant(
                     "Home Assistant restart initiated. "
                     "Connection was closed as expected during restart."
                 ),
-                "warnings": ["Wait 1-5 minutes for Home Assistant to restart."],
             }
 
         exception_to_structured_error(e)

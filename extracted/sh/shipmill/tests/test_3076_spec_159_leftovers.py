@@ -14,14 +14,17 @@ from typing import Any
 
 import pytest
 
-from shipmill import item_cache, model, verdict_row
+from shipmill import model, verdict_row
 from shipmill.commands.items_show import verdict_inputs
 from shipmill.errors import ReleaseError
-from shipmill.item_cache import Cache
 from shipmill.model import BaseHead, GateRecord, Rollup
 from shipmill.ops import item_answer
+from shipmill.store.answers import ANSWER_AGE
+from shipmill.store.cache import Cache
+from shipmill.store.files import NAME
 
 from . import answer_shown
+from . import gate_command as gate
 from . import test_pr_gate as pg
 from . import watch_out as watch
 from .test_s158_item_cache import LOCAL, Clock, Forge, pull
@@ -40,7 +43,6 @@ from .test_s159_verdict_store import (
     stored_ready,
 )
 
-gate = pg.gate
 ROOT = Path(model.__file__).parent.parent.parent
 SRC = ROOT / "src" / "shipmill"
 SHA7 = "a" * 7  # pull(9)'s head, as NOT_JUDGED names it
@@ -142,7 +144,7 @@ def test_3076_f5_a_corrupt_row_names_what_failed_in_verdict_error(tmp_path: Path
     cache = Cache(tmp_path / "shipmill", forge, Clock(NOW), listed_mounts=LOCAL)
     try:
         cache.put(PULL_REF, pull_key(), stored_ready())
-        db = sqlite3.connect(tmp_path / "shipmill" / item_cache.NAME)
+        db = sqlite3.connect(tmp_path / "shipmill" / NAME)
         db.execute("UPDATE verdicts SET key = ?", ("{not json",))
         db.commit()
         db.close()
@@ -180,9 +182,9 @@ def test_3076_f5_a_base_read_that_failed_says_so(clone: Path, tmp_path: Path) ->
             S149_3,
             NOW,
             dt.timedelta(days=1),
-            start_of=lambda facts, known, now: None,
+            start_of=lambda derivation: lambda facts: None,
             listed=cache.refresh,
-            later=item_cache.ANSWER_AGE,
+            later=ANSWER_AGE,
             open_age=dt.timedelta(days=1),
             verdicts=failing,
         )

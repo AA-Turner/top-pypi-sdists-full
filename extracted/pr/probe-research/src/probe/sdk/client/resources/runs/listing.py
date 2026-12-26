@@ -191,6 +191,10 @@ class RunListingMixin:
         latest_metrics: Sequence[str] | None = None,
         view: str | None = None,
         limit: int | None = None,
+        owner: str | None = None,
+        since: str | None = None,
+        until: str | None = None,
+        query: str | None = None,
     ) -> Iterator[dict]:
         """Every run `list_runs` would list with these filters, page after page (200 a page unless ``limit``
         says otherwise), each page checked as `list_runs` checks it.
@@ -199,7 +203,10 @@ class RunListingMixin:
         run newest first and sorts them here, as the server would (no value last, ``id`` breaks ties): it
         LOADS EVERY MATCHING ROW before yielding the first (``view="light"`` keeps that small). A
         ``metric.<key>`` order asks for that key in ``latest_metrics``, so each row carries the value it
-        sorted by; a ``config.<path>`` order reads full rows, since light ones carry no config."""
+        sorted by; a ``config.<path>`` order reads full rows, since light ones carry no config.
+
+        ``query`` (a loose name match) has no second page: more matches than the one page holds raise a
+        ``RosError`` that says how many there are, rather than pass the best 200 off as every run."""
         run_order = None if order in (None, "", DEFAULT_ORDER) else parse_run_order(order)
         if run_order is not None:
             metric_key = run_order.metric_key
@@ -207,14 +214,17 @@ class RunListingMixin:
                 latest_metrics = [*(latest_metrics or ()), metric_key]
             if run_order.field is OrderField.CONFIG:
                 view = None
-        query = self._build_runs_query(
+        parameters = self._build_runs_query(
             experiment_id=experiment_id, project_id=project_id, direct=direct, tags=tags, status=status,
             active=active, name=name, foreign_key=foreign_key, created_by_kind=created_by_kind,
             exclude_origin_session=exclude_origin_session, include_lineage_descendants=include_lineage_descendants,
             filter=filter, order=None, latest_metrics=latest_metrics, view=view,
+            owner=owner, since=since, until=until, name_query=query,
         )
-        query["limit"] = limit or RUN_PAGE_LIMIT
-        rows = self._walk_run_pages(query)
+        if "query" in parameters:
+            rows = self._read_every_name_match(parameters)
+        else:
+            rows = self._walk_run_pages(parameters | {"limit": limit or RUN_PAGE_LIMIT})
         if run_order is None:
             yield from rows
         else:
@@ -224,6 +234,19 @@ class RunListingMixin:
         for row in iter_pages(self.transport, "/v1/runs", query):
             self._check_run_rows([row], query)
             yield row
+
+    def _read_every_name_match(self, query: dict) -> Iterator[dict]:
+        """The runs a name `query` matches, best first: one page, checked against the count when it came back full."""
+        rows = list(self._walk_run_pages(query | {"limit": RUN_PAGE_LIMIT}))
+        if len(rows) >= RUN_PAGE_LIMIT:
+            asked = {name: value for name, value in query.items() if name not in ("view", "latest_metrics")}
+            total = self.transport.get("/v1/runs/counts", params=asked)["total"]
+            if total > len(rows):
+                raise errors.RosError(
+                    f"{total} runs are named like {query['query']!r}, and a name search lists only the best {len(rows)}; "
+                    "add another filter to narrow it"
+                )
+        return iter(rows)
 
     def count_runs(
         self,

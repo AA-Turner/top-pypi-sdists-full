@@ -74,6 +74,9 @@ class S7UserDataSubfunction(IntEnum):
     SET_CLOCK = 0x02
 
 
+# Most replies a client accepts for one USERDATA answer, such as an SZL or a block list.
+MAX_USERDATA_FRAGMENTS = 1000
+
 # USER_DATA services whose reply is never fragmented: block info, session passwords and the
 # clock. In the public captures every clock, set-clock and block-info reply has the
 # last-data-unit flag clear; only SZL and block-list replies set it.
@@ -149,22 +152,25 @@ class S7Protocol:
         self.sequence = (self.sequence + 1) & 0xFFFF
         return self.sequence
 
-    def validate_pdu_reference(self, response_sequence: int) -> None:
+    def validate_pdu_reference(self, response_sequence: int, expected: Optional[int] = None) -> None:
         """Validate the PDU reference number from a response.
 
-        Compares the response sequence number against the expected (current) sequence.
+        Compares the response sequence number against the expected sequence.
 
         Args:
             response_sequence: Sequence number from the response PDU.
+            expected: Sequence number of the request; the last one issued if not given.
 
         Raises:
             ~snap7.error.S7StalePacketError: If response is older than expected (stale).
             ~snap7.error.S7PacketLostError: If response is ahead of expected (packet loss).
         """
-        if response_sequence < self.sequence:
-            raise S7StalePacketError(f"Stale packet: expected sequence {self.sequence}, got {response_sequence}")
-        elif response_sequence > self.sequence:
-            raise S7PacketLostError(f"Packet lost: expected sequence {self.sequence}, got {response_sequence}")
+        if expected is None:
+            expected = self.sequence
+        if response_sequence < expected:
+            raise S7StalePacketError(f"Stale packet: expected sequence {expected}, got {response_sequence}")
+        elif response_sequence > expected:
+            raise S7PacketLostError(f"Packet lost: expected sequence {expected}, got {response_sequence}")
 
     def build_read_request(self, area: S7Area, db_number: int, start: int, word_len: S7WordLen, count: int) -> bytes:
         """

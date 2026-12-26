@@ -661,13 +661,14 @@ LINT_TOOLS   = conflict ruff ruff-format mdformat clang-format \
                test-registration \
                complex-include \
                why-param header-file-blocks doc-claims public-symbols \
+               namespace-list \
                curl-fail apt-stall \
                warnings-exempt stock-images uv-pin uv-lock tlm-name-join \
                ring-internals size-mul named-args acq-pfa-split \
                budget-windows \
                finding-citations test-all-ci changelog-fragments dup-include \
                windows-macro-names source-fields fixed-tmp-paths \
-               bench-threads one-body repo-root
+               bench-threads one-body repo-root python-floor
 FORMAT_TOOLS = ruff-format ruff mdformat named-args clang-format
 
 # ruff reads its own excludes from pyproject's [tool.ruff] extend-exclude
@@ -1029,6 +1030,11 @@ LINT_cmake-script-policy = $(PY3) scripts/check_cmake_script_policy.py
 # imports nothing outside the standard library.
 LINT_repo-root = $(PY3) scripts/check_repo_root.py
 
+# A call argument newer than requires-python, zip(strict=) so far. ruff's
+# target-version holds the syntax to the floor and not the library. PY3: the
+# script imports nothing outside the standard library.
+LINT_python-floor = $(PY3) scripts/check_python_floor.py
+
 # A test registered under an if() is registered in every branch, as a
 # reported skip, dp_test_not_here(), where it cannot run: a configuration
 # that drops one without a word passes without it (#3821, #3816). PY3: the
@@ -1088,6 +1094,11 @@ LINT_header-file-blocks = $(PY3) scripts/check_header_file_blocks.py \
 # rewrites it. PY3: stdlib only.
 LINT_public-symbols = $(PY3) scripts/gen_public_symbols.py --check
 
+# The list of public C names without the dp_ prefix only shrinks (#4099).
+# This half asks git and needs no compiler; `namespace-check` reads the
+# headers with clang and runs in the C job.
+LINT_namespace-list = $(PY3) scripts/check_namespace.py --list-only
+
 public-symbols: ## Rewrite cmake/public-symbols.txt from native/inc (the export list's source)
 	@$(PY3) scripts/gen_public_symbols.py
 
@@ -1111,7 +1122,7 @@ LINT_doc-claims = $(PY3) scripts/check_doc_claims.py
 # Design: docs/design/waveform-enum-ssot.md
 LINT_wfm-enum-tables = $(UV) run python scripts/check_wfm_enum_tables.py
 
-# Every owned Field of wfm_source_t (a wfm_seq_t member) is mentioned at each
+# Every owned Field of dp_wfm_source_t (a dp_wfm_seq_t member) is mentioned at each
 # of the four hand-written sites that own a source's arrays, so a new one
 # cannot be missed in a fourth file (mac_header was missed by the Plan).
 # Why not one shared list: the sites own different subsets on purpose.
@@ -1221,7 +1232,7 @@ endef
 LINT_rust-abi = $(UV) run python scripts/check_rust_abi.py
 
 # Stimulus and its measurement have ONE home, and it is the library: wfmgen
-# (wfm_synth_*/Synth) generates signal, ber_* measures it. A private copy in a
+# (dp_wfm_synth_*/Synth) generates signal, dp_ber_* measures it. A private copy in a
 # test, harness or example does not merely duplicate code -- it invents a
 # CONVENTION, and the convention is what goes wrong silently. Measured: a
 # 0.25-of-peak backoff in ratesync_demo under-drove RateSync ~40x in loop gain
@@ -1553,7 +1564,7 @@ GATES_DEPS    = lint lint-dft-isolation changelog-check release-notes-size-check
                 test-all test-sweep test-stubs test-snippets \
                 test-rust bench-run-check bench-labels-pr-check \
                 abi-check link-check installed-headers-check \
-                cxx-headers-check \
+                cxx-headers-check namespace-check \
                 exported-link-check symbol-prefix-check export-check \
                 vendored-collision-check \
                 test-asan test-ubsan test-tsan warnings-check \
@@ -1564,16 +1575,7 @@ GATES_DEPS    = lint lint-dft-isolation changelog-check release-notes-size-check
                 vendor-notices-check \
                 coverage coverage-gate \
                 docker-examples ci-run-check package-linux-smoke \
-                issues-check check-artifact-licenses check-wheel-tags
-
-# Gates whose execution home is a workflow other than ci.yml, which is all
-# gates-home-check scans. `issues-check` is the live tier-map reconcile; it
-# runs DAILY in .github/workflows/issues.yml and on no pull request, because
-# the drift it finds is made by filing or closing an issue rather than by a
-# diff (doppler#1716). Naming a target here is a CLAIM, so
-# gates-extra-home-check (on lint) holds it: every name must be a `make`
-# line in some workflow, or gates-home-check would pass on the declaration.
-GATES_CI_EXTRA = issues-check
+                check-artifact-licenses check-wheel-tags
 
 # ── Build ────────────────────────────────────────────────────────────────────
 # The vendored nats.c is configured from an EMPTY directory (#1936), because
@@ -2063,7 +2065,13 @@ BENCH_ARGS        ?=
 # A ROW still runs its whole component or file: that script is the one code
 # path to delete when jm gains a row filter (doppler-dsp/doppler#3680).
 # With neither GROUP nor ROW, it runs `jm bench $(BENCH_ARGS)` unchanged.
-BENCH_CMD         = BENCH_JM="$(UV) run just-makeit" \
+# The two folders of the file benchmarks, chosen and checked in one place
+# (scripts/bench_media.py) and handed to the C ones as environment. A prefix
+# on every recipe that starts a C benchmark. A refused folder is exported
+# empty and its rows are left out, with the reason on stderr.
+BENCH_MEDIA       = _media="$$($(PY3) scripts/bench_media.py --env)" \
+                    && eval "$$_media" &&
+BENCH_CMD         = $(BENCH_MEDIA) BENCH_JM="$(UV) run just-makeit" \
                     $(UV) run python -u scripts/bench_select.py \
                     $(if $(GROUP),--group $(GROUP),) $(if $(ROW),--row '$(ROW)',) \
                     -- $(BENCH_ARGS)
@@ -2371,7 +2379,7 @@ set +e; \
 # written, the numbers collapse and `coverage-gate`'s threshold fails, which
 # is the gate that exists for exactly that.
 # The test executables are objects too, not only the libraries. A `static`
-# function in a header (correlator_private.h's det_peak_list, dp_state.h's
+# function in a header (correlator_private.h's dp_det_peak_list, dp_state.h's
 # cursors) is instantiated per translation unit and carries that unit's name
 # in the profile, so the copy a C test calls DIRECTLY never merges into the
 # library's copies -- and an export over the libraries alone reports the
@@ -2630,19 +2638,19 @@ LOCAL_TARGETS = specan record-demo pool-record-write acq-surface-record \
                 bench-coverage-check bench-run-check bench-labels-pr-check \
                 bench-groups bench-groups-assign bench-groups-rows \
                 kwarg-parity-check \
-                issues issues-check \
-                gates-extra-home-check \
                 doc-sections-check doc-symbols-check retired-words-check \
                 state-versions-check \
                 installed-headers-check cxx-headers-check \
+                namespace-check namespace-shrink \
                 exported-link-check symbol-prefix-check \
                 export-check public-symbols \
                 vendored-collision-check \
                 ci-image-refs-check \
                 ccsds-isolation-check lint-dft-isolation instrumented-sweep-check mem-guard-check \
                 container-mount-check \
-                cargo-lock-check design-pages-check wfmgen-flag-matrix \
-                gallery-scripts-check user-docs-check surface-check bench-commits-check \
+                cargo-lock-check design-pages-check evidence-check \
+                wfmgen-flag-matrix \
+                gallery-scripts-check user-docs-check surface-check ber-names-check bench-commits-check \
                 bench-assemble \
                 spine-check \
                 nats-vendor-fresh-check nats-vendor-flags-check \
@@ -2763,7 +2771,6 @@ docs-check docs-invariants: export DOCS_CHECK_PRE_CMDS := $(DOCS_CHECK_PRE_CMDS)
 lint: tests-ssot characterization-check validation-report-check changelog-check \
       workflow-syntax-check release-runners-check ci-aggregator-check \
       python-versions-check \
-      gates-extra-home-check \
       release-notes-size-check \
       issue-link-check bootstrap-cmd-check bootstrap-tools-check \
       deps-budget-check \
@@ -2773,9 +2780,10 @@ lint: tests-ssot characterization-check validation-report-check changelog-check 
       ccsds-isolation-check lint-commit-hostnames lint-tracked-hostnames \
       container-mount-check cargo-lock-check lint-dft-isolation \
       instrumented-sweep-check mem-guard-check \
-      design-pages-check gallery-scripts-check user-docs-check \
+      design-pages-check evidence-check \
+      gallery-scripts-check user-docs-check \
       spine-check \
-      surface-check bench-commits-check validate-spellings-check \
+      surface-check ber-names-check bench-commits-check validate-spellings-check \
       limits-tests-check \
       drift-check doxygen-check \
       vendor-notices-check
@@ -2824,7 +2832,7 @@ bench-commits-check: ## Fail when a published benchmark names a commit main cann
 # built tree and runs in CI right after `make test` (#2675). Stdlib-only,
 # so PY3: the build-and-test-linux container has no uv.
 bench-run-check: ## Run every built C benchmark; fail on any nonzero exit
-	@$(PY3) scripts/check_bench_runs.py $(BUILD_DIR) --rows $(BENCH_ROWS_C)
+	@$(BENCH_MEDIA) $(PY3) scripts/check_bench_runs.py $(BUILD_DIR) --rows $(BENCH_ROWS_C)
 
 # The pull request half of the label gate (#2390). bench-coverage-check holds
 # the rows the newest RELEASE measured, so a row a PR adds was seen first at
@@ -2973,7 +2981,7 @@ installed-headers-check: build ## Verify installed headers declare only what the
 # (doppler#3108). Two halves, because parsing is not meaning:
 #
 #   1. every installed header parses as C++ under g++ AND clang++, bar the
-#      shrink-only list scripts/.cxx-headers-exempt and the private or
+#      shrink-only list scripts/.cxx-headers-exempt and the
 #      Python-only headers of scripts/.cxx-headers-not-cxx, which the gate
 #      checks no consumer's include reaches;
 #   2. a C++ program that includes the headers bare, hands std::complex
@@ -3011,6 +3019,17 @@ cxx-headers-check: build ## Verify installed headers parse as C++, and a C++ con
 	 [ $$rc -ne 0 ] || echo "cxx-headers-check: OK -- the C++ consumer" \
 	     "matches its C twin under $(CXX_HEADER_COMPILERS)."; \
 	 rm -rf "$$t"; exit $$rc
+
+# symbol-prefix-check's other half (#4099): what the headers DECLARE. Every
+# macro, type, tag, enum value and function an installed header gives a C
+# program starts with dp_ / DP_; the names that do not yet are listed in
+# scripts/.unprefixed-names, which only shrinks. clang reads the headers, so
+# nothing has to be built.
+namespace-check: ## Verify every name the installed headers declare carries dp_ / DP_
+	@$(PY3) scripts/check_namespace.py
+
+namespace-shrink: ## Take renamed names off scripts/.unprefixed-names (adds none)
+	@$(PY3) scripts/check_namespace.py --write
 
 # The TEXT of the exported doppler-targets.cmake, because nothing that builds
 # a consumer on the build machine can see the defect: an absolute library path
@@ -3397,6 +3416,8 @@ GALLERY_SCRIPTS := \
     src/doppler/examples/ccsds_link_demo.py \
     src/doppler/examples/agc_settling_design_demo.py \
     src/doppler/examples/ber_awgn_demo.py \
+    src/doppler/examples/frame_error_rate_demo.py \
+    src/doppler/examples/wfm_receiver_ber.py \
     src/doppler/examples/timing_mcrb_demo.py \
     src/doppler/examples/cic_demo.py \
     src/doppler/examples/corr_demo.py \
@@ -3487,6 +3508,11 @@ USER_DOCS_FLAGS ?=
 # what its package re-exports) and docs/.surface-unrendered's ratchet.
 surface-check: ## Python surface: every package declares __all__; the unrendered list only shrinks
 	@$(UV) run python scripts/check_surface.py --no-site --base $(USER_DOCS_BASE)
+
+# #4110: the C tools for an error rate each have a Python name, and the guide
+# names every one. Exceptions, with reasons: scripts/.ber-names-exempt.
+ber-names-check: ## Every error-rate tool in C is bound, and the guide names it
+	@$(UV) run python scripts/check_ber_names.py
 
 user-docs-check: ## Verify every class has API, guide and example, and every example a gallery decision
 	@$(UV) run python scripts/check_user_docs.py --base $(USER_DOCS_BASE) \
@@ -3837,10 +3863,27 @@ TSAN_EXCLUDE ?=
 # The -E flag is emitted only when an exclusion is set, so the default run is
 # the whole suite and no empty regex is ever handed to ctest.
 TSAN_EXCLUDE_ARG = $(if $(TSAN_EXCLUDE),-E '$(TSAN_EXCLUDE)')
+# CI runs the suite in parts, one runner each: ctest runs these tests one at
+# a time, and the ones named here take most of its time (#3642).
+# TSAN_PART is one of the names, or `rest`: every test that is not one of
+# them, a new or renamed test included. Empty runs the whole suite.
+# src/doppler/tests/test_tsan_parts.py holds that CI runs every part.
+TSAN_LONG     = test_async_dsss_receiver_core test_async_dsss_pool_core
+TSAN_PART    ?=
+tsan_empty   :=
+tsan_space   := $(tsan_empty) $(tsan_empty)
+TSAN_LONG_RE  = ^($(subst $(tsan_space),|,$(strip $(TSAN_LONG))))$$
+TSAN_PART_ARG = $(if $(TSAN_PART),$(if $(filter rest,$(TSAN_PART)),-E '$(TSAN_LONG_RE)',-R '^$(TSAN_PART)$$'))
 TSAN_FLAGS    = -fsanitize=thread -fno-omit-frame-pointer -g
 TSAN_OPTS     = halt_on_error=1:second_deadlock_stack=1
 
-test-tsan: ## Run the C suite under TSan; any data race fails
+test-tsan: ## Run the C suite under TSan; any data race fails [TSAN_PART=<test>|rest]
+	@case " $(TSAN_LONG) rest " in *" $(or $(TSAN_PART),rest) "*) ;; *) \
+	   echo "test-tsan: TSAN_PART=$(TSAN_PART) is not one of: $(TSAN_LONG) rest"; \
+	   exit 1;; esac
+	@if [ -n "$(TSAN_PART)" ] && [ -n '$(TSAN_EXCLUDE)' ]; then \
+	   echo "test-tsan: TSAN_PART and TSAN_EXCLUDE cannot both be set"; \
+	   exit 1; fi
 	$(CMAKE) -B $(TSAN_DIR) -S . \
 		-DCMAKE_BUILD_TYPE=Debug $(DP_TEST_TOOLS_FLAG) \
 		-DCMAKE_EXPORT_COMPILE_COMMANDS=ON \
@@ -3853,7 +3896,7 @@ test-tsan: ## Run the C suite under TSan; any data race fails
 # gates were both caught by, and the one this target's old name-pattern was
 # nearly caught by: a pattern that matches almost nothing still matches
 # something, so the guard fires only in the total case.
-	@n=$$($(CTEST) --test-dir $(TSAN_DIR) $(TSAN_EXCLUDE_ARG) $(SAN_EXCLUDE_SWEEP) -N \
+	@n=$$($(CTEST) --test-dir $(TSAN_DIR) $(TSAN_EXCLUDE_ARG) $(TSAN_PART_ARG) $(SAN_EXCLUDE_SWEEP) -N \
 	      | sed -n 's/^Total Tests: //p'); \
 	 if [ "$$n" = "0" ] || [ -z "$$n" ]; then \
 	   echo "test-tsan: the suite registered no tests — nothing ran,"; \
@@ -3861,7 +3904,7 @@ test-tsan: ## Run the C suite under TSan; any data race fails
 	 fi; \
 	 echo "test-tsan: $$n test(s) under ThreadSanitizer"
 	TSAN_OPTIONS=$(TSAN_OPTS) \
-		$(NATS_LEAK) $(CTEST) --test-dir $(TSAN_DIR) $(TSAN_EXCLUDE_ARG) $(SAN_EXCLUDE_SWEEP) \
+		$(NATS_LEAK) $(CTEST) --test-dir $(TSAN_DIR) $(TSAN_EXCLUDE_ARG) $(TSAN_PART_ARG) $(SAN_EXCLUDE_SWEEP) \
 		--output-on-failure
 
 # ── -Wall -Wextra (#1658) ────────────────────────────────────────────────────
@@ -4781,54 +4824,6 @@ endif
 # Regenerates every generated doc region: README.md's synced body from
 # docs/index.md, the per-distro install scripts from bootstrap.toml, and the
 # release version stamped into doc-version regions.
-# NOT part of docs-relink, and not on any pull request, for one reason: this
-# is the only generator whose input is off the machine. `--write` reads the
-# live issue list through `gh`, and the drift it can find is made by filing
-# or closing an issue, not by any diff -- as a PR gate it would turn every
-# open PR red the moment anyone filed one.
-#
-# Two halves are gated, each where it can be. `--check` re-renders from the
-# committed docs/dev/issue-tiers.toml and diffs the page, offline and
-# deterministic, so a hand-edit of a generated page is caught (docs-check).
-# `issues-check` reconciles the map against the live list and fails on an
-# open issue with no tier or a tier naming a closed one; it runs daily in
-# .github/workflows/issues.yml. Until doppler#1716 nothing ran it, and the
-# map drifted to 66 untiered and 3 stale in ten days. The fix for a red run
-# is always: tier the new issues, then `make issues`, which drops a closed
-# issue's row itself (no judgement) and refuses while one is untiered.
-issues: ## Refresh docs/dev/issues.md from the live issue list (needs gh)
-	$(UV) run python scripts/gen_issue_tracker.py --write
-
-issues-check: ## Fail if the tier map has drifted from the live issues (needs gh)
-	$(UV) run python scripts/gen_issue_tracker.py --reconcile $(if $(ISSUES_LIVE),--live $(ISSUES_LIVE),)
-
-# GATES_CI_EXTRA is a declaration gates-home-check takes on trust. This holds
-# it: each name must be a `make <name>` line -- comments stripped -- in some
-# workflow. WORKFLOW_DIR is overridable so the check can be sabotaged on a
-# copy of the workflows. A PRIVATE copy of a check that belongs in the
-# vendored standard.mk: filed upstream as just-buildit/just-makeit#1768, and
-# deleted here on the re-vendor that carries it.
-WORKFLOW_DIR ?= .github/workflows
-gates-extra-home-check: ## Verify each GATES_CI_EXTRA target is run by a workflow
-	@rc=0; n=0; \
-	 for t in $(GATES_CI_EXTRA); do \
-	     n=$$((n+1)); home=""; \
-	     for w in $(WORKFLOW_DIR)/*.yml; do \
-	         if sed -E 's/(^|[[:space:]])#.*$$//' "$$w" \
-	            | grep -qE "(^|[[:space:];&|]|run:)[[:space:]]*make[[:space:]]+$$t([[:space:]]|$$)"; \
-	         then home="$$w"; break; fi; \
-	     done; \
-	     if [ -z "$$home" ]; then \
-	         echo "ERROR: GATES_CI_EXTRA names '$$t', and no workflow in $(WORKFLOW_DIR) runs 'make $$t'"; \
-	         rc=1; \
-	     else echo "  $$t <- $$home"; fi; \
-	 done; \
-	 if [ $$rc -ne 0 ]; then \
-	     echo "  gates-home-check counts it as having a home; it has none."; \
-	     exit 1; \
-	 fi; \
-	 echo "gates-extra-home-check: $$n declared home(s), each a real workflow line"
-
 # The wfmgen flag-matrix golden is GATED by ctest (`wfmgen_flag_matrix`,
 # native/src/wfmcompose/CMakeLists.txt, which runs the script with --check)
 # and REGENERATED only here: the same script, through uv, against the binary
@@ -4858,7 +4853,6 @@ docs-drift-check: ## Check the generated doc regions are up to date
 	$(UV) run python scripts/gen_readme.py --check
 	$(UV) run python scripts/gen_install_scripts.py --check
 	$(UV) run python scripts/gen_validation_log.py --check
-	$(UV) run python scripts/gen_issue_tracker.py --check
 
 # Every object certified under the validation campaign owns
 # src/doppler/<module>/tests/validation/<object>/, and `results.md` there is
@@ -6242,7 +6236,7 @@ CI_RUN_EXTRA ?=
 # UV_PROJECT_ENVIRONMENT (/w/<build>/.venv) earlier on the docker line; this
 # later -e wins, since docker keeps the last value of a repeated name. A bench
 # run never reads or writes the checkout's .venv.
-CI_BENCH_EXTRA = -v $$HOME/.cache/doppler-bench-ccache:/ccache -e CCACHE_DIR=/ccache -e DOPPLER_FETCHED_ON_HOST=1 -e BENCH_PLATFORM_PROFILE=$$(cat /sys/firmware/acpi/platform_profile 2>/dev/null || echo absent) -e BENCH_UV_BIN=/w/$(CI_BUILD_DIR)/uv-bin -e UV_PROJECT_ENVIRONMENT=/tmp/doppler-bench-venv
+CI_BENCH_EXTRA = --shm-size=2g -v $$HOME/.cache/doppler-bench-ccache:/ccache -e CCACHE_DIR=/ccache -e DOPPLER_FETCHED_ON_HOST=1 -e BENCH_PLATFORM_PROFILE=$$(cat /sys/firmware/acpi/platform_profile 2>/dev/null || echo absent) -e BENCH_UV_BIN=/w/$(CI_BUILD_DIR)/uv-bin -e UV_PROJECT_ENVIRONMENT=/tmp/doppler-bench-venv
 # The outcome a watcher waits on (release.md). The container's inner recipe
 # writes the same path, and scripts/ci_bench_run.py writes it last, so a
 # failure before the container starts still leaves a nonzero code (#3709).
@@ -6463,6 +6457,14 @@ mem-guard-check: ## Fail when a parallel pytest or a docs build runs outside the
 # entry too, so it can only shrink.
 design-pages-check: ## Fail when a design page narrates its own construction
 	@$(UV) run python scripts/check_design_pages.py
+
+# Evidence is a command that runs, not a folder of one run's output (#4112).
+# The rule is docs/dev/contributing/adding-algorithms.md's, "Four places
+# evidence lives". The files that came before it are listed, and the list only
+# shrinks against this base.
+EVIDENCE_BASE ?= origin/main
+evidence-check: ## Fail when a run's saved output is added under docs/**/*-measurements/
+	@$(UV) run python scripts/check_evidence.py --base $(EVIDENCE_BASE)
 
 # The recorded specan demo frames used to be gated by `specan-check`, which
 # asked whether `docs/specan/frames.json` moved whenever anything under the
@@ -6850,6 +6852,7 @@ ifndef B
 	@exit 2
 endif
 	$(if $(or $(GROUP),$(ROW)),set -e; BENCH_ARGS="$$(BENCH_JM='$(UV) run just-makeit' $(UV) run python -u scripts/bench_select.py --print-args $(if $(GROUP),--group $(GROUP),) $(if $(ROW),--row '$(ROW)',))"; export BENCH_ARGS;,) \
+	$(BENCH_MEDIA) \
 	DOPPLER_BENCH_RUN_DIR=$(BENCH_RUN_DIR) $(UV) run python scripts/bench_ab.py $(A) $(B) $(if $(K),-k $(K),) \
 	    $(if $(BUILD),--build $(BUILD),) \
 	    $(if $(filter 1,$(PARALLEL)),--parallel,$(if $(filter-out 0,$(PARALLEL)),$(error PARALLEL is 1 or 0, not '$(PARALLEL)'),)) \
@@ -6875,6 +6878,7 @@ bench-levels-table: ## Regenerate benchmarks/levels.toml from the committed raw 
 
 bench-levels: ## Measure C rows with more than one per-start level (VARIANT=portable|native N= COMPONENTS=)
 	@test -n "$(VARIANT)" || { echo "usage: make bench-levels VARIANT=portable|native"; exit 1; }
+	$(BENCH_MEDIA) \
 	DOPPLER_BENCH_RUN_DIR=$(BENCH_RUN_DIR) $(UV) run python scripts/bench_levels.py --variant $(VARIANT) $(if $(N),--starts $(N),) $(COMPONENTS)
 
 bench-docs: ## Render docs/benchmarks.md from the published numbers

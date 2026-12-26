@@ -1,9 +1,19 @@
-"""Import/export any formats supported by meshio."""
+"""Import/export any formats supported by meshio.
+
+.. deprecated::
+    This module is deprecated and will be removed in scikit-fem 14.0.0
+    together with :meth:`skfem.mesh.Mesh.load` and
+    :meth:`skfem.mesh.Mesh.save`.  Use the native readers and writers
+    :meth:`skfem.mesh.Mesh.load_gmsh`, :meth:`skfem.mesh.Mesh.save_gmsh`,
+    :meth:`skfem.mesh.Mesh.load_vtk` and :meth:`skfem.mesh.Mesh.save_vtk`,
+    or meshio directly together with the constructors of the meshes.
+
+"""
 
 import logging
+import warnings
 from pathlib import Path
 
-import meshio
 import numpy as np
 
 from skfem.mesh import (MeshTet1, MeshTet2, MeshHex1, MeshHex2, MeshWedge1,
@@ -12,6 +22,15 @@ from skfem.generic_utils import OrientedBoundary
 
 
 logger = logging.getLogger(__name__)
+
+DEPRECATION = ("skfem.io.meshio and Mesh.load/Mesh.save are deprecated and "
+               "will be removed in scikit-fem 14.0.0.  Use Mesh.load_gmsh, "
+               "Mesh.save_gmsh, Mesh.load_vtk and Mesh.save_vtk, or meshio "
+               "directly together with the constructors of the meshes.")
+
+
+def _deprecated():
+    warnings.warn(DEPRECATION, DeprecationWarning, stacklevel=3)
 
 
 MESH_TYPE_MAPPING = {
@@ -51,12 +70,12 @@ INV_HEX_MAPPING = [HEX_MAPPING.index(i)
                    for i in range(len(HEX_MAPPING))]
 
 
-def from_meshio(m,
-                out=None,
-                int_data_to_sets=False,
-                force_meshio_type=None,
-                ignore_orientation=False,
-                ignore_interior_facets=False):
+def _from_meshio(m,
+                 out=None,
+                 int_data_to_sets=False,
+                 force_meshio_type=None,
+                 ignore_orientation=False,
+                 ignore_interior_facets=False):
 
     if ignore_interior_facets:
         logger.warning("kwarg ignore_interior_facets is unused.")
@@ -115,12 +134,13 @@ def from_meshio(m,
 
     subdomains = {}
     boundaries = {}
+    paths = {}
 
     # parse any subdomains from cell_sets
     if m.cell_sets:
         subdomains = {k: v[meshio_type].astype(np.int32)
                       for k, v in m.cell_sets_dict.items()
-                      if meshio_type in v}
+                      if meshio_type in v and k.split(":")[0] != "gmsh"}
 
     # create temporary mesh for matching boundary elements
     mtmp = mesh_type(p, t, validate=False)
@@ -218,9 +238,11 @@ def from_meshio(m,
 
     # attempt parsing skfem tags
     if m.cell_data:
-        _boundaries, _subdomains = mtmp._decode_cell_data(m.cell_data)
+        _boundaries, _subdomains, _paths = mtmp._decode_cell_data(
+            m.cell_data)
         boundaries.update(_boundaries)
         subdomains.update(_subdomains)
+        paths.update(_paths)
 
     # export mesh data
     if out is not None and isinstance(out, list):
@@ -232,18 +254,20 @@ def from_meshio(m,
         t,
         None if len(boundaries) == 0 else boundaries,
         None if len(subdomains) == 0 else subdomains,
+        _paths=None if len(paths) == 0 else paths,
     )
 
 
-def from_file(filename, out, **kwargs):
-    return from_meshio(meshio.read(filename), out, **kwargs)
+def _from_file(filename, out, **kwargs):
+    import meshio
+    return _from_meshio(meshio.read(filename), out, **kwargs)
 
 
-def to_meshio(mesh,
-              point_data=None,
-              cell_data=None,
-              encode_cell_data=True,
-              encode_point_data=False):
+def _to_meshio(mesh,
+               point_data=None,
+               cell_data=None,
+               encode_cell_data=True,
+               encode_point_data=False):
 
     t = mesh.dofs.element_dofs.copy()
     if isinstance(mesh, MeshHex2):
@@ -255,15 +279,12 @@ def to_meshio(mesh,
     cells = {mtype: t.T}
 
     if encode_cell_data:
-        if cell_data is None:
-            cell_data = {}
-        cell_data.update(mesh._encode_cell_data())
+        cell_data = {**(cell_data or {}), **mesh._encode_cell_data()}
 
     if encode_point_data:
-        if point_data is None:
-            point_data = {}
-        point_data.update(mesh._encode_point_data())
+        point_data = {**(point_data or {}), **mesh._encode_point_data()}
 
+    import meshio
     mio = meshio.Mesh(
         mesh.p.T,
         cells,
@@ -274,22 +295,47 @@ def to_meshio(mesh,
     return mio
 
 
-def to_file(mesh,
-            filename,
-            point_data=None,
-            cell_data=None,
-            encode_cell_data=True,
-            encode_point_data=False,
-            **kwargs):
+def _to_file(mesh,
+             filename,
+             point_data=None,
+             cell_data=None,
+             encode_cell_data=True,
+             encode_point_data=False,
+             **kwargs):
 
     path = Path(filename)
     if 'file_format' not in kwargs and path.suffix == '.msh':
         kwargs.update({'file_format': 'gmsh'})
 
+    import meshio
     meshio.write(path,
-                 to_meshio(mesh,
-                           point_data,
-                           cell_data,
-                           encode_cell_data,
-                           encode_point_data),
+                 _to_meshio(mesh,
+                            point_data,
+                            cell_data,
+                            encode_cell_data,
+                            encode_point_data),
                  **kwargs)
+
+
+def from_meshio(*args, **kwargs):
+    """Create :class:`~skfem.mesh.Mesh` from ``meshio.Mesh`` (deprecated)."""
+    _deprecated()
+    return _from_meshio(*args, **kwargs)
+
+
+def from_file(*args, **kwargs):
+    """Load :class:`~skfem.mesh.Mesh` using meshio (deprecated)."""
+    _deprecated()
+    return _from_file(*args, **kwargs)
+
+
+def to_meshio(*args, **kwargs):
+    """Create ``meshio.Mesh`` from :class:`~skfem.mesh.Mesh` (deprecated)."""
+    _deprecated()
+    return _to_meshio(*args, **kwargs)
+
+
+def to_file(*args, **kwargs):
+    """Save :class:`~skfem.mesh.Mesh` using meshio (deprecated)."""
+    _deprecated()
+    return _to_file(*args, **kwargs)

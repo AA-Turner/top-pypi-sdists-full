@@ -895,11 +895,9 @@ class ThreeCheckBoard(chess.Board):
         else:
             return self.copy(stack=False)
 
-    def mirror(self) -> Self:
-        board = super().mirror()
-        board.remaining_checks[chess.WHITE] = self.remaining_checks[chess.BLACK]
-        board.remaining_checks[chess.BLACK] = self.remaining_checks[chess.WHITE]
-        return board
+    def apply_mirror(self) -> None:
+        super().apply_mirror()
+        self.remaining_checks[chess.WHITE], self.remaining_checks[chess.BLACK] = self.remaining_checks[chess.BLACK], self.remaining_checks[chess.WHITE]
 
 
 class _CrazyhouseBoardState:
@@ -908,8 +906,8 @@ class _CrazyhouseBoardState:
         self.pockets_b = board.pockets[chess.BLACK].copy()
 
     def restore(self, board: CrazyhouseBoard) -> None:
-        board.pockets[chess.WHITE] = self.pockets_w
-        board.pockets[chess.BLACK] = self.pockets_b
+        board.pockets[chess.WHITE] = self.pockets_w.copy()
+        board.pockets[chess.BLACK] = self.pockets_b.copy()
 
 
 class CrazyhousePocket:
@@ -957,6 +955,7 @@ class CrazyhouseBoard(chess.Board):
     aliases: ClassVar[list[str]] = ["Crazyhouse", "Crazy House", "House", "ZH"]
     uci_variant: ClassVar[str | None] = "crazyhouse"
     packed_variants: ClassVar[list[int]] = [1]
+    has_drops: ClassVar[bool] = True
     xboard_variant: ClassVar[str | None] = "crazyhouse"
     starting_fen = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR[] w KQkq - 0 1"
 
@@ -1176,11 +1175,9 @@ class CrazyhouseBoard(chess.Board):
         else:
             return self.copy(stack=False)
 
-    def mirror(self) -> Self:
-        board = super().mirror()
-        board.pockets[chess.WHITE] = self.pockets[chess.BLACK].copy()
-        board.pockets[chess.BLACK] = self.pockets[chess.WHITE].copy()
-        return board
+    def apply_mirror(self) -> None:
+        super().apply_mirror()
+        self.pockets[chess.WHITE], self.pockets[chess.BLACK] = self.pockets[chess.BLACK], self.pockets[chess.WHITE]
 
     def status(self) -> chess.Status:
         status = super().status()

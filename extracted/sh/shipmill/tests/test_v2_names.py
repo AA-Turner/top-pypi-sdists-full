@@ -65,6 +65,49 @@ REPEATED: tuple[tuple[str, str, tuple[str, ...], str], ...] = (
         "a repo's kept listing as the graph builds from it (`graph_build`) and the open items as the query read"
         " them (`listing`): `graph_build` added since the spec was read",
     ),
+    (
+        "gate",
+        "Snapshot",
+        ("walk_records", "watch_snapshot"),
+        "what a tick reads of `snapshot.json` for its items (`walk_records`) and the rows a session's first watch"
+        " prints from it (`watch_snapshot`): the first lifted from `walk.py` by spec 173's slice 9",
+    ),
+    (
+        "gate",
+        "Wait",
+        ("gate_records", "session_waits"),
+        "a subject's wait from ready to its session's start (`gate_records`, spec 136) and a blocked session's or"
+        " an item's entry in `waiting.json` or `needs-decision.json` (`session_waits`, spec 003): the second lifted"
+        " from `gate.py` by spec 173's slice 9",
+    ),
+    (
+        "gate",
+        "Asked",
+        ("session_waits", "start"),
+        "an item waiting on a decision as one tick recorded it (`session_waits`, spec 005) and the questions limit"
+        " reached (`start`, spec 120): the second lifted from the start predicate by spec 173's slice 10",
+    ),
+    (
+        "gate",
+        "Candidate",
+        ("decision_log", "start"),
+        "a decision whose scope a change touches (`decision_log`) and an issue the start predicate is asked about"
+        " (`start`, spec 130): the second lifted by spec 173's slice 10",
+    ),
+    (
+        "gate",
+        "Hand",
+        ("gate_records", "start"),
+        "a subject's hand to a session as `handed.json` keeps it (`gate_records`) and what a take reads of it"
+        " (`start`, spec 162): the second lifted by spec 173's slice 10",
+    ),
+    (
+        "items",
+        "Kind",
+        ("clause", "kind"),
+        "what a start record's hold is (`clause`, spec 130) and what an item is (`kind`): the first came from the"
+        " gate area with spec 173's slice 10, which left one copy of a start record's words",
+    ),
 )
 """`(area, class name, modules, reason)`: the names an area of `domain` may declare more than once,
 the modules sorted, one per `class` statement, each module named within its area"""

@@ -61,6 +61,18 @@ UTILITY_WORLD = "__ctx_aux__"
 #: `content/FrameTree.js`, `_createGlobal`). Needs firefox-49.
 CALLER_WORLD = "__ctx_caller__"
 
+#: The declaration of the two worlds, as entries of an init script list. Every list that replaces the engine's
+#: starts with these: the context's (`Browser.setInitScripts`, so that a page is born with its worlds and nothing
+#: has to ask the page for them) and a page's (`Page.setInitScripts`).
+WORLD_SCRIPTS = ({"script": "", "worldName": UTILITY_WORLD},
+                 {"script": "", "worldName": CALLER_WORLD, "worldKind": "caller"})
+
+
+def init_script_list(sources) -> list:
+    """The whole list `Browser.setInitScripts` and `Page.setInitScripts` take, which the command replaces: the two worlds, then
+    the caller's scripts in the order they were added."""
+    return [dict(world) for world in WORLD_SCRIPTS] + [{"script": source} for source in sources]
+
 _SOURCE = pathlib.Path(__file__).with_name("injected.js")
 
 
@@ -369,14 +381,7 @@ class InjectedScript:
                 self.contexts.clear()
 
     # ── the world ───────────────────────────────────────────────────────────
-    def install(self) -> None:
-        """Creates the utility world. An EMPTY script is enough: what
-        matters is the `worldName`, which is the only thing that makes
-        the context come into being."""
-        with self._scripts_lock:
-            self._push_scripts()
-
-    def _push_scripts(self) -> None:
+    def _push_scripts(self, timeout: Optional[float] = 30.0) -> None:
         """Send the WHOLE list, because the command replaces it.
 
         ⛔ ONE PLACE OWNS THIS LIST. `Page.setInitScripts` takes the complete
@@ -386,12 +391,8 @@ class InjectedScript:
         this package runs in. The failure would not look like a lost init
         script: it would look like the browser having no DOM.
         """
-        scripts = [{"script": "", "worldName": UTILITY_WORLD},
-                   {"script": "", "worldName": CALLER_WORLD,
-                    "worldKind": "caller"}]
-        scripts += [{"script": s} for s in self._init_scripts]
-        self.c.send("Page.setInitScripts", {"scripts": scripts},
-                    session=self.session)
+        self.c.send("Page.setInitScripts", {"scripts": init_script_list(self._init_scripts)},
+                    session=self.session, timeout=timeout)
 
     def add_init_script(self, source: str) -> None:
         """A script the caller wants run before anything on every document.
@@ -517,8 +518,8 @@ class InjectedScript:
             worlds = self._worlds_seen(frame_id)
             raise TimeoutError(
                 "the utility world (%s) has not been born for frame "
-                "%s in %.0fs. Worlds seen for that frame: %s. Did "
-                "you call install()?" % (UTILITY_WORLD, frame_id,
+                "%s in %.0fs. Worlds seen for that frame: %s. Was "
+                "the context's script list declared?" % (UTILITY_WORLD, frame_id,
                                          timeout, worlds or "none"))
         return context
 
@@ -752,12 +753,13 @@ class InjectedScript:
         caller expects the page's own additions (`window.__APP_STATE__`, a
         node's expandos, the page's functions), which the utility world's Xray
         hides. And `set_content` needs it: the utility world has an EXTENDED
-        principal (deliberately, so closed shadow roots are reachable), and
-        Gecko requires `document.open()` to run under a principal EQUAL to the
-        document's; from the utility world it answers `The operation is
-        insecure` every time (measured on 2026-08-27). The caller's world has
-        the page's principal, so both hold, and its hybrid Xrays keep the
-        page's replacements of standard APIs out of the caller's way.
+        principal (its own view of the DOM, where closed shadow roots are
+        reachable), and Gecko requires `document.open()` to run under a
+        principal EQUAL to the document's; from the utility world it answers
+        `The operation is insecure` every time (measured on 2026-08-27). The
+        caller's world has the page's principal, so both hold, and its hybrid
+        Xrays keep the page's replacements of standard APIs out of the caller's
+        way.
 
         ⛔ SENT ONCE BY DEFAULT. What runs here is the caller's code
         (`page.evaluate`, `evaluate_handle`, `set_content`, a script tag): a
@@ -869,6 +871,15 @@ class InjectedScript:
             params["rect"] = rect
         self.c.send("Page.scrollIntoViewIfNeeded", params,
                     session=self.session)
+
+    def scroll_element(self, frame_id: str, element: str, align: str) -> None:
+        """Scroll the whole element to `align` ("end", "center" or "start") on both axes, instantly, whether or not it is in view:
+        what Playwright's server does from its second attempt at a pointer action on. It is the element's own `scrollIntoView` called
+        from the utility world, whose Xray reaches Gecko's method, so a page that replaced it is not called.
+        """
+        self.call(frame_id,
+                  "(injected, el, at) => { if (el.nodeType === 1) el.scrollIntoView({block: at, inline: at, behavior: 'instant'}); }",
+                  {"objectId": element}, align)
 
     def frame_origin(self, frame_id: str) -> dict:
         """Where this frame's viewport starts, in the css pixels of the MAIN
@@ -1070,10 +1081,12 @@ class InjectedScript:
           serialises roots it is HANDED, or ones the page marked `serializable`,
           so the list has to be collected first.
         - Collecting them is possible because this runs in the UTILITY world,
-          where `element.shadowRoot` answers for a closed root too. That is our
-          C++ patch in `Element::GetShadowRootForBindings`, gated on the
-          ExpandedPrincipal, so the PAGE still gets `null` and nothing about
-          this is observable from content. Measured both ways in the same run.
+          which has `closedShadowRoots()`: a Map of host to root of the
+          document's closed roots, asked once for the whole walk. Juggler
+          gives that world the function when it creates it
+          (juggler/content/FrameTree.js); the engine's own `shadowRoot` getter
+          is Mozilla's, so the PAGE gets `null` and nothing about this is
+          observable from content.
         - The walk is recursive: a shadow root can contain hosts of its own,
           and stopping at depth one would produce a document that looks
           complete and is not.
@@ -1097,10 +1110,11 @@ class InjectedScript:
         return self.evaluate(
             frame_id,
             "(() => {"
+            "  const closed = closedShadowRoots();"
             "  const roots = [];"
             "  const walk = (root) => {"
             "    for (const el of root.querySelectorAll('*')) {"
-            "      const sr = el.shadowRoot;"
+            "      const sr = el.shadowRoot || closed.get(el);"
             "      if (sr) { roots.push(sr); walk(sr); }"
             "    }"
             "  };"
@@ -1252,15 +1266,15 @@ class InjectedScript:
     def caller_context(self, frame_id: str, *, timeout: Optional[float] = 30.0) -> str:
         """The id of the caller's world for a frame [B322].
 
-        ⛔ IT EXISTS ONLY BECAUSE `install()` DECLARED IT. Until firefox-49 the
+        ⛔ IT EXISTS ONLY BECAUSE `WORLD_SCRIPTS` DECLARES IT. Until firefox-49 the
         caller's code ran in the page's own context, the one with the empty
         name; nothing here asks for that one any more.
         """
         context = self._world(frame_id, CALLER_WORLD, Deadline(timeout))
         if context is None:
             raise TimeoutError(
-                "the caller's world never appeared for frame %s - did "
-                "you call install()? Worlds seen: %s"
+                "the caller's world never appeared for frame %s - was "
+                "the context's script list declared? Worlds seen: %s"
                 % (frame_id, self._worlds_seen(frame_id)))
         return context
 

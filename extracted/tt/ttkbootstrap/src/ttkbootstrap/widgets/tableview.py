@@ -21,6 +21,30 @@ ASCENDING = 0
 DESCENDING = 1
 
 
+def _is_nan(value):
+    """Return whether the value is NaN, which never equals itself."""
+    try:
+        return bool(value != value)
+    except (TypeError, ValueError):
+        return False
+
+
+def _sort_key(value):
+    """Order NaN cells, then other values by their own comparison."""
+    return (0, 0) if _is_nan(value) else (1, value)
+
+
+def _mixed_sort_key(value):
+    """Order blank and NaN cells, then numbers and numeric strings, then text."""
+    if value is None or value == "" or _is_nan(value):
+        return 0, 0
+    try:
+        number = float(value)
+    except (TypeError, ValueError, OverflowError):
+        return 2, str(value)
+    return (0, 0) if _is_nan(number) else (1, number)
+
+
 class TableColumn:
     """Represents a column in a Tableview object."""
 
@@ -1226,7 +1250,7 @@ class Tableview(ttk.Frame):
         for row in self._tablerows:
             var = colcount - len(row._values)
             if var <= 0:
-                return
+                continue
             else:
                 for _ in range(var):
                     row._values.append(fillvalue)
@@ -1475,15 +1499,17 @@ class Tableview(ttk.Frame):
 
         try:
             sortedrows = sorted(
-                tablerows, reverse=columnsort, key=lambda x: x.values[index]
+                tablerows,
+                reverse=columnsort,
+                key=lambda x: _sort_key(x.values[index]),
             )
-        except:
-            # when data is missing, or sometimes with numbers
-            # this is still not right, but it works most of the time
-            # fix sometime down the road when I have time
+        except (TypeError, IndexError):
+            # mixed types, missing values or short rows
             self.fill_empty_columns()
             sortedrows = sorted(
-                tablerows, reverse=columnsort, key=lambda x: int(x.values[index])
+                tablerows,
+                reverse=columnsort,
+                key=lambda x: _mixed_sort_key(x.values[index]),
             )
         if self.is_filtered:
             self._tablerows_filtered = sortedrows

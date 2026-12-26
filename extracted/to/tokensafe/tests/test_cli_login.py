@@ -156,6 +156,65 @@ class TestCliLogin(unittest.TestCase):
             self.assertFalse(os.path.exists(test_global))
             self.assertEqual(LicenseManager.get_device_token(), "")
 
+    def _make_fake_cli(self, isatty: bool):
+        fake_stdin = mock.MagicMock()
+        fake_stdin.isatty.return_value = isatty
+        fake_sys = mock.MagicMock()
+        fake_sys.stdin = fake_stdin
+        fake_cli = mock.MagicMock()
+        fake_cli.sys = fake_sys
+        fake_cli.os = os
+        return fake_cli
+
+    def test_handle_setup_prompts_login_on_all_and_nontty(self):
+        from tokensafe.commands.install import handle_setup
+        fake_res = {"agents": {}, "project_rules": []}
+        for args, isatty in [(["setup", "--all"], True), (["setup", "--all-detected"], True), (["setup"], False)]:
+            with self.subTest(args=args, isatty=isatty), \
+                 mock.patch("tokensafe.installer.AgentInstaller.install_all", return_value=fake_res), \
+                 mock.patch("tokensafe.installer.AgentInstaller.print_team_cloud_notice"), \
+                 mock.patch("tokensafe.installer.AgentInstaller.maybe_prompt_account_login") as m_prompt:
+                handle_setup("setup", args, self._make_fake_cli(isatty=isatty))
+                m_prompt.assert_called_once_with(context="install")
+
+    def test_handle_setup_skips_login_prompt_with_no_login_flag(self):
+        from tokensafe.commands.install import handle_setup
+        fake_res = {"agents": {}, "project_rules": []}
+        for flag in ("--no-login", "--non-interactive"):
+            with self.subTest(flag=flag), \
+                 mock.patch("tokensafe.installer.AgentInstaller.install_all", return_value=fake_res), \
+                 mock.patch("tokensafe.installer.AgentInstaller.print_team_cloud_notice"), \
+                 mock.patch("tokensafe.installer.AgentInstaller.maybe_prompt_account_login") as m_prompt:
+                handle_setup("setup", ["setup", "--all", flag], self._make_fake_cli(isatty=True))
+                m_prompt.assert_not_called()
+
+    def test_is_ci_environment_detection(self):
+        from tokensafe.installer import AgentInstaller
+        self.assertFalse(AgentInstaller._is_ci_environment({}))
+        self.assertFalse(AgentInstaller._is_ci_environment({"CI": "false"}))
+        self.assertTrue(AgentInstaller._is_ci_environment({"CI": "true"}))
+        self.assertTrue(AgentInstaller._is_ci_environment({"GITHUB_ACTIONS": "true"}))
+        self.assertTrue(AgentInstaller._is_ci_environment({"TF_BUILD": "1"}))
+        self.assertTrue(AgentInstaller._is_ci_environment({"JENKINS_URL": "https://ci.example"}))
+
+    def test_noninteractive_overrides_test_prompt_and_tty(self):
+        from tokensafe.installer import AgentInstaller
+        with mock.patch("tokensafe.license_manager.LicenseManager.get_active_license", return_value=("free", {"email": "community@tokensafe.dev"})), \
+             mock.patch.dict(os.environ, {"TOKENSAFE_NONINTERACTIVE": "1", "TOKENSAFE_TEST_PROMPT": "1"}), \
+             mock.patch("sys.stdin.isatty", return_value=True), \
+             mock.patch("sys.stdout.isatty", return_value=True), \
+             mock.patch("sys.stdin.readline") as m_readline:
+            AgentInstaller.maybe_prompt_account_login(context="install")
+            m_readline.assert_not_called()
+
+    def test_windows_bootstrap_disables_interactive_login(self):
+        bootstrap_path = os.path.join(PROJECT_ROOT, "installer", "bootstrap.ps1")
+        with open(bootstrap_path, "r", encoding="utf-8") as fh:
+            content = fh.read()
+        self.assertIn("$env:TOKENSAFE_NONINTERACTIVE = '1'", content)
+        self.assertIn("install --all-detected --no-login", content)
+        self.assertIn("setup --all --no-login", content)
+
 
 if __name__ == "__main__":
     unittest.main()

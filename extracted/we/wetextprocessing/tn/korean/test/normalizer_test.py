@@ -116,6 +116,8 @@ def test_grouped_cardinals_do_not_consume_numeric_prefixes(normalizer, written):
 @pytest.mark.parametrize("written, spoken", [
     ("20 !", "이십 !"),
     ("20!", "이십!"),
+    ("1/2.", "이분의 일."),
+    ("3분의1.", "삼분의 일."),
     ("20 , 30", "이십 , 삼십"),
     ("[ 20 ]", "[ 이십 ]"),
 ])
@@ -144,3 +146,132 @@ def test_whitespace_only_input(normalizer, written):
     mapped = normalizer.normalize_with_mapping(written, nbest=3, include_identity=True)
     assert [result.output_text for result in mapped] == [""]
     assert all(mapping.output_text == "" for mapping in mapped[0].mappings)
+
+
+@pytest.mark.parametrize("written, spoken", [
+    ("(50 mi)", "오십"),
+    ("(50", "오십"),
+    ("(50)", "마이너스 오십"),
+    ("( 50 )", "마이너스 오십"),
+    ("-50", "마이너스 오십"),
+    ("+50", "오십"),
+])
+def test_cardinal_signs(normalizer, written, spoken):
+    output = normalizer.normalize(written)
+    assert output == normalizer.normalize_with_mapping(written).output_text
+    if written in ("(50 mi)", "(50"):
+        assert "마이너스" not in output
+        assert spoken in output
+    else:
+        assert output == spoken
+
+
+@pytest.mark.parametrize("written, spoken", [
+    ("얻을 수 있는", "얻을 수 있는"),
+    ("(수)", "수요일"),
+    ("28일수", "이십팔일 수요일"),
+    ("수요일", "수요일"),
+])
+def test_weekday_context(normalizer, written, spoken):
+    assert normalizer.normalize(written) == spoken
+    assert normalizer.normalize_with_mapping(written).output_text == spoken
+
+
+@pytest.mark.parametrize("written", ["46㎞", "46km"])
+def test_kilometer_spellings(normalizer, written):
+    assert normalizer.normalize(written) == "사십육 킬로미터"
+    assert normalizer.normalize_with_mapping(written).output_text == "사십육 킬로미터"
+
+
+@pytest.mark.parametrize("written, spoken", [
+    ("H5N1", "H 오 N 일"),
+    ("H5N1으로", "H 오 N 일 으로"),
+    ("H3N2", "H 삼 N 이"),
+    ("H5N10", "H 오 N 십"),
+    ("H10N1", "H 십 N 일"),
+    ("300N", "삼백 뉴턴"),
+])
+def test_influenza_subtypes_and_newtons(normalizer, written, spoken):
+    assert normalizer.normalize(written) == spoken
+    assert normalizer.normalize_with_mapping(written).output_text == spoken
+
+
+@pytest.mark.parametrize("written, spoken", [
+    ("0.25%p", "영점이오 퍼센트포인트"),
+    ("0.25%", "영점이오 퍼센트"),
+])
+def test_percentage_points(normalizer, written, spoken):
+    assert normalizer.normalize(written) == spoken
+    assert normalizer.normalize_with_mapping(written).output_text == spoken
+
+
+@pytest.mark.parametrize("written, spoken", [
+    ("2-4%의 저금리", "이 퍼센트에서 사 퍼센트의 저금리"),
+    ("2-4%", "이 퍼센트에서 사 퍼센트"),
+    ("2.5-4.75%", "이점오 퍼센트에서 사점칠오 퍼센트"),
+    ("-4%", "마이너스 사 퍼센트"),
+])
+def test_percentage_range(normalizer, written, spoken):
+    assert normalizer.normalize(written) == spoken
+    assert normalizer.normalize_with_mapping(written).output_text == spoken
+
+
+@pytest.mark.parametrize("written, spoken", [
+    ("7.75kg나", "칠점칠오 킬로그램이나"),
+    ("7.75kg", "칠점칠오 킬로그램"),
+    ("2kg이나", "이 킬로그램이나"),
+    ("3km나", "삼 킬로미터나"),
+    ("60km/h나", "육십 킬로미터 퍼 시간이나"),
+])
+def test_measure_particle(normalizer, written, spoken):
+    assert normalizer.normalize(written) == spoken
+    assert normalizer.normalize_with_mapping(written).output_text == spoken
+
+
+@pytest.mark.parametrize("written, spoken", [
+    ("1명이", "한명이"),
+    ("4명이", "네명이"),
+    ("1명", "한명"),
+    ("220명이", "이백이십 명이"),
+    ("2시간 만에", "두시간 만에"),
+    ("12시간", "열두시간"),
+    ("102시간", "백이 시간"),
+    ("2시", "두시"),
+    ("2", "이"),
+    ("20개", "스무개"),
+    ("110개", "백십 개"),
+    ("120개", "백이십 개"),
+    ("121개", "백이십일 개"),
+    ("220명", "이백이십 명"),
+    ("520개", "오백이십 개"),
+    ("1020개", "천이십 개"),
+    ("1,020개", "천이십 개"),
+    ("1 20개", "일 스무개"),
+    ("20개21명", "스무개 스물한명"),
+    ("21개", "스물한개"),
+    ("20", "이십"),
+    ("20번째", "스무번째"),
+    ("5번째에", "다섯번째에"),
+])
+def test_native_counters(normalizer, written, spoken):
+    assert normalizer.normalize(written) == spoken
+    assert normalizer.normalize_with_mapping(written).output_text == spoken
+
+
+@pytest.mark.parametrize("written, spoken", [
+    ("4,892m입니다.", "사천팔백구십이 미터입니다."),
+    ("4,892m입니다", "사천팔백구십이 미터입니다"),
+    ("2kg입니다", "이 킬로그램입니다"),
+])
+def test_measure_copula(normalizer, written, spoken):
+    assert normalizer.normalize(written) == spoken
+    assert normalizer.normalize_with_mapping(written).output_text == spoken
+
+
+@pytest.mark.parametrize("written, spoken", [
+    ("6월에서", "유월에서 "),
+    ("10월에서", "시월에서 "),
+])
+def test_month_with_particle(normalizer, written, spoken):
+    assert normalizer.normalize(written) == spoken
+    assert normalizer.normalize_with_mapping(written).output_text == spoken

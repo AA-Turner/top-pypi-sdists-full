@@ -58,6 +58,7 @@ class View(StrEnum):
     PICKS = "picks"
     EDITS = "edits"
     COMMANDS = "commands"
+    COMPARE = "compare"
     PANES = "panes"
     DECISIONS = "decisions"
     PLAN = "plan"
@@ -121,6 +122,7 @@ VIEW_MATRIX: dict[ViewKind, frozenset[View]] = {
             View.CARD,
             View.CODE,
             View.COMMANDS,
+            View.COMPARE,
             View.DECISIONS,
             View.DIFF,
             View.EDITS,
@@ -152,6 +154,7 @@ VIEW_PURPOSE: dict[View, str] = {
     View.CARD: "identity, status, and this kind's available_views",
     View.CODE: "the GitHub resolution at this grain; diff with view_options.compare_to",
     View.COMMANDS: "what was asked of the running script (checkpoint, config, stop...), what happened, what it accepts (first page)",
+    View.COMPARE: "what differs between runs: changed settings, final numbers, data versions, code, and what is missing; view_options.compare_to names the others",
     View.CONTENT: "the artifact's own bytes",
     View.DECISIONS: "why the work changed: each choice, its reason, who, when, what it touched; oldest first",
     View.DIFF: "what changed, against the comparison this kind defines",

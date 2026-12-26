@@ -57,27 +57,27 @@ ReaderObj_init (ReaderObject *self, PyObject *args, PyObject *kwds)
     }
   int sample_type = 0;
   if (strcmp (sample_type_str, "auto") == 0)
-    sample_type = WFM_READER_STYPE_AUTO;
+    sample_type = DP_WFM_READER_STYPE_AUTO;
   else if (strcmp (sample_type_str, "cf32") == 0)
-    sample_type = WFM_READER_STYPE_CF32;
+    sample_type = DP_WFM_READER_STYPE_CF32;
   else if (strcmp (sample_type_str, "cf64") == 0)
-    sample_type = WFM_READER_STYPE_CF64;
+    sample_type = DP_WFM_READER_STYPE_CF64;
   else if (strcmp (sample_type_str, "ci32") == 0)
-    sample_type = WFM_READER_STYPE_CI32;
+    sample_type = DP_WFM_READER_STYPE_CI32;
   else if (strcmp (sample_type_str, "ci16") == 0)
-    sample_type = WFM_READER_STYPE_CI16;
+    sample_type = DP_WFM_READER_STYPE_CI16;
   else if (strcmp (sample_type_str, "ci8") == 0)
-    sample_type = WFM_READER_STYPE_CI8;
+    sample_type = DP_WFM_READER_STYPE_CI8;
   else if (strcmp (sample_type_str, "f32") == 0)
-    sample_type = WFM_READER_STYPE_F32;
+    sample_type = DP_WFM_READER_STYPE_F32;
   else if (strcmp (sample_type_str, "f64") == 0)
-    sample_type = WFM_READER_STYPE_F64;
+    sample_type = DP_WFM_READER_STYPE_F64;
   else if (strcmp (sample_type_str, "i32") == 0)
-    sample_type = WFM_READER_STYPE_I32;
+    sample_type = DP_WFM_READER_STYPE_I32;
   else if (strcmp (sample_type_str, "i16") == 0)
-    sample_type = WFM_READER_STYPE_I16;
+    sample_type = DP_WFM_READER_STYPE_I16;
   else if (strcmp (sample_type_str, "i8") == 0)
-    sample_type = WFM_READER_STYPE_I8;
+    sample_type = DP_WFM_READER_STYPE_I8;
   else
     {
       PyErr_Format (PyExc_ValueError,
@@ -909,7 +909,7 @@ Reader_getprop_annotations (ReaderObject *self, void *Py_UNUSED (closure))
   return _v;
 }
 static PyObject *
-Reader_decode_keywords (const wfm_keyword_t *_e)
+Reader_decode_keywords (const dp_wfm_keyword_t *_e)
 {
   size_t _esz      = 0;
   int    _is_float = 0, _is_bytes = 0;
@@ -1079,7 +1079,7 @@ Reader_getprop_keywords (ReaderObject *self, void *Py_UNUSED (closure))
   return _c;
 }
 static PyObject *
-Reader_decode_header (const wfm_keyword_t *_e)
+Reader_decode_header (const dp_wfm_keyword_t *_e)
 {
   size_t _esz      = 0;
   int    _is_float = 0, _is_bytes = 0;
@@ -1604,7 +1604,7 @@ static PyMethodDef ReaderObj_methods[] = {
     "NDArray[np.complex64]\n"
     "    samples written (at most min(n, max_out)), or 0 when the capture\n"
     "    ended -- then ::dp_wfm_reader_get_ending says why. Also 0, with\n"
-    "    ending ::WFM_FOLLOW_NONE, if n or max_out is 0.\n"
+    "    ending ::DP_WFM_FOLLOW_NONE, if n or max_out is 0.\n"
     "\n"
     "Examples\n"
     "--------\n"
@@ -1848,6 +1848,34 @@ static PyTypeObject ReaderObjType = {
   .tp_flags                               = Py_TPFLAGS_DEFAULT,
   .tp_doc
   = "Open a capture, auto-detecting its file type from its content.\n"
+    "\n"
+    "This is the constructor the Python `Reader` calls: it opens exactly as\n"
+    "::dp_wfm_reader_create does, then installs `dp_interrupted` as the stop\n"
+    "predicate (::dp_wfm_reader_set_stop_fn), so Ctrl-C ends a following "
+    "read.\n"
+    "Without a predicate a follow read has no escape at all, because both\n"
+    "budgets default to \"forever\" on purpose. A C consumer that wants a\n"
+    "different predicate, or none, keeps ::dp_wfm_reader_create. The link "
+    "cost\n"
+    "is nil: this object already links `dp_interrupt_guard_core`, and only a\n"
+    "caller of this function pulls `dp_interrupted` out of an archive.\n"
+    "\n"
+    "Detection order, first match wins: the BLUE magic at byte 0; a first "
+    "line\n"
+    "that scans as `I,Q`; otherwise headerless raw. Two suffixes are decided "
+    "by\n"
+    "name instead, because neither has content that identifies it — `.det`, "
+    "a\n"
+    "detached payload described by its header sibling, and `.sigmf-data`, "
+    "half\n"
+    "of a pair whose other half carries the datatype.\n"
+    "\n"
+    "Nothing is refused for looking unfamiliar: an unrecognised file opens "
+    "as\n"
+    "raw at the caller's sample_type, because a truncated or partial "
+    "recording\n"
+    "is a real thing and a reader that rejects it is useless. What you get\n"
+    "instead of a refusal is ::dp_wfm_reader_get_trailing_bytes.\n"
     "\n"
     "Parameters\n"
     "----------\n"

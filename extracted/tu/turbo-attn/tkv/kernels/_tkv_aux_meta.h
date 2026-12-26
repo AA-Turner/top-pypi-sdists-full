@@ -61,6 +61,10 @@ enum TkvTopkRole : int {
     kTopkIndexScore,   // tq_sparse_index_score_kernel
     kTopkIndexScoreRing,  // tq_sparse_index_score_ring_kernel
     kTopkIndexKeyStore,   // tq_sparse_index_key_store_kernel
+    kTopkIndexScoreVerify,   // tq_sparse_index_score_verify_kernel
+    kTopkIndexSelectVerify,  // tq_sparse_index_select_verify_kernel
+    kTopkIndexMergeVerify,   // tq_sparse_index_merge_verify_kernel
+    kTopkBuildUnionPages,    // tq_build_union_pages_kernel
     kTopkRoleCount
 };
 

@@ -15,7 +15,7 @@ import serpyco_rs
 from serpyco_rs import JSON, MSGPACK, SchemaValidationError, Serializer, ValidationError
 from serpyco_rs._impl import ErrorItem
 from serpyco_rs._custom_types import CustomType
-from serpyco_rs.metadata import CustomEncoder, Discriminator, Flatten, Max, MaxLength, Min, MinLength, Pattern
+from serpyco_rs.metadata import Alias, CustomEncoder, Discriminator, Flatten, Max, MaxLength, Min, MinLength, Pattern
 
 from tests._codecs import dump_any, load_any, parametrize_codec, parametrize_codec_or_dict
 
@@ -944,7 +944,7 @@ def test_discriminated_union_codec(codec):
 
     Pet = Annotated[Union[Cat, Dog], Discriminator('kind')]
     s = Serializer(Pet, codec=codec)
-    # discriminator NOT first key -> requires scan-ahead over the captured span
+    # discriminator NOT first key -> requires scan-ahead
     assert s.load(dump_any(codec, {'meow': 'm', 'kind': 'cat'})) == Cat(kind='cat', meow='m')
     assert s.load(s.dump(Dog(kind='dog', bark='woof'))) == Dog(kind='dog', bark='woof')
 
@@ -1277,6 +1277,45 @@ def test_parity_dump_json_oracle(typ, value):
     s = Serializer(typ)
     sc = Serializer(typ, codec=JSON)
     assert json.loads(sc.dump(value)) == s.dump(value)
+
+
+class _StrSubclass(str):
+    pass
+
+
+@pytest.mark.parametrize('fill', ['a', 'é', 'ж', '漢', '😀'])
+@pytest.mark.parametrize('special', ['"', '\\', '\x00', '\n', '\x1f', '\x7f', ' '])
+def test_json_str_dump_escapes_at_every_position(fill, special):
+    texts = [fill * n + special + fill * m for n in range(18) for m in range(18)]
+    texts += [fill * n for n in range(34)]
+    data = {text: [text, _StrSubclass(text)] for text in texts}
+    expected = json.dumps(data, ensure_ascii=False, separators=(',', ':')).encode()
+    for typ in (dict[str, list[str]], Any):
+        assert Serializer(typ, codec=JSON).dump(data) == expected
+
+
+@pytest.mark.parametrize('name', ['', 'a"', 'abcdefgh', 'abcdefgh"\x00', 'abcdefghijk\\ж\n'])
+def test_json_field_name_is_escaped(name):
+    @dataclass
+    class Model:
+        x: Annotated[int, Alias(name)]
+
+    expected = json.dumps({name: 1}, ensure_ascii=False, separators=(',', ':')).encode()
+    assert Serializer(Model, codec=JSON).dump(Model(1)) == expected
+
+
+@parametrize_codec
+def test_rendered_names_and_members_of_any_length(codec):
+    # They are copied in one 32-byte block plus the rest.
+    for n in range(70):
+        name = 'k' * n
+
+        @dataclass
+        class Model:
+            x: Annotated[Literal[name], Alias(name)]
+            y: int = 5
+
+        assert load_any(codec, Serializer(Model, codec=codec).dump(Model(name))) == {name: name, 'y': 5}
 
 
 @dataclass
@@ -1613,6 +1652,74 @@ def test_recursion_depth_codec():
     deep = b'[' * 2000 + b'1' + b']' * 2000
     with pytest.raises(RecursionError):
         s.load(deep)
+
+
+@dataclass
+class TreeLeaf:
+    kind: Literal['leaf'] = 'leaf'
+
+
+@dataclass
+class TreeNode:
+    kind: Literal['node']
+    child: Annotated[Union['TreeNode', TreeLeaf], Discriminator('kind')]
+
+
+@parametrize_codec
+def test_nested_discriminated_union_depth(codec):
+    # The variant is loaded in place: cutting each object out first hit the JSON parser's own limit near 100 levels.
+    s = Serializer(TreeNode, codec=codec)
+    tree = TreeLeaf()
+    for _ in range(300):
+        tree = TreeNode(kind='node', child=tree)
+
+    data = s.dump(tree)
+    assert s.dump(s.load(data)) == data
+
+    raw = {'kind': 'leaf'}
+    for _ in range(900):
+        raw = {'kind': 'node', 'child': raw}
+    with pytest.raises(RecursionError):
+        Serializer(TreeNode, codec=codec, max_recursion_depth=500).load(dump_any(codec, raw))
+
+
+@pytest.mark.parametrize(
+    'raw',
+    [
+        b'{"kind": "node", "child": {"kind": "leaf" !}}',  # inside a selected variant
+        b'{"kind": "node", "child": {"kind": "oak", "x": !}}',  # after an unknown tag
+        b'{"kind": "node", "child": {"kind": 1, "x": !}}',  # after a tag of a wrong type
+        b'{"kind": "node", "child": {"x": 1 !}}',  # before any tag
+    ],
+)
+def test_nested_discriminated_union_syntax_error_position(raw):
+    with pytest.raises(serpyco_rs.DecodeError) as e:
+        Serializer(TreeNode, codec=JSON).load(raw)
+    assert e.value.position == raw.index(b'!')
+
+
+@pytest.mark.parametrize(
+    ['codec', 'raw', 'position'],
+    [
+        (JSON, b'{"kind": "node", "child": {"kind": "\xff"}}', 36),
+        (JSON, b'{"kind": "node", "child": {"\xff": 1, "kind": "leaf"}}', 28),
+        (JSON, b'{"kind": "node", "child": {"x": "\xff"}}', 33),
+        (MSGPACK, b'\x82\xa4kind\xa4node\xa5child\x81\xa4kind\xd4\x01\x02', 23),
+    ],
+)
+def test_nested_discriminated_union_invalid_value_position(codec, raw, position):
+    # Skipping a value accepts these; only reading it fails.
+    with pytest.raises(serpyco_rs.DecodeError) as e:
+        Serializer(TreeNode, codec=codec).load(raw)
+    assert e.value.position == position
+
+
+@pytest.mark.parametrize('t', [TreeNode, Annotated[Union[TreeNode, TreeLeaf], Discriminator('kind')]])
+def test_first_error_wins(t):
+    # A tagged variant reports a wrong field ahead of a syntax error behind it, as any entity does.
+    with pytest.raises(serpyco_rs.SchemaValidationError) as e:
+        Serializer(t, codec=JSON).load(b'{"kind": "node", "child": 1, "x": !}')
+    assert [error.instance_path for error in e.value.errors] == ['child']
 
 
 def test_load_json_accepts_str():
@@ -1995,3 +2102,53 @@ def test_load_codec_dict_key_pattern(codec):
     with pytest.raises(SchemaValidationError) as e:
         s.load(dump_any(codec, {'ab': 1, 'A1': 2}))
     assert e.value.errors[0].message == '"A1" does not match "^[a-z]+$"'
+
+
+@pytest.mark.parametrize('codec', [None, JSON, MSGPACK])
+@pytest.mark.parametrize('typ', [Literal[1, True, 0, False], Literal[False, 0, True, 1]])
+def test_literal_dump_tells_bool_from_int(typ, codec):
+    data = [1, True, 0, False]
+    assert repr(Serializer(list[typ], codec=codec).dump(data)) == repr(_wire(codec, data))
+
+
+class _Scalars(Enum):
+    TEXT = 'a"\x00ж' * 5
+    BIG = 2**63
+    SMALL = -(2**63)
+    FLOAT = 1.5
+    NONE = None
+    LIST = (1, 'a')
+    STR_SUBCLASS = _StrSubclass('sub"')
+
+
+@parametrize_codec
+def test_enum_and_literal_dump_match_any(codec):
+    plain = Serializer(Any, codec=codec)
+    for member in _Scalars:
+        expected = plain.dump(member.value)
+        assert Serializer(_Scalars, codec=codec).dump(member) == expected
+        if isinstance(member.value, (str, int)):
+            assert Serializer(Literal[member], codec=codec).dump(member) == expected
+            assert Serializer(Literal[member.value], codec=codec).dump(member.value) == expected
+
+
+@parametrize_codec
+def test_literal_dump_accepts_an_equal_object(codec):
+    text = 'long "text" ж'
+    copy = ''.join(list(text))
+    assert copy is not text
+    serializer = Serializer(Literal[text, 7], codec=codec)
+    assert serializer.dump(copy) == serializer.dump(_StrSubclass(text)) == serializer.dump(text)
+    assert load_any(codec, serializer.dump(copy)) == text
+
+
+@parametrize_codec
+def test_enum_member_that_a_format_rejects_fails_on_dump(codec):
+    class Values(Enum):
+        SURROGATE = '\ud800'
+        OK = 'ok'
+
+    serializer = Serializer(Values, codec=codec)
+    assert load_any(codec, serializer.dump(Values.OK)) == 'ok'
+    with pytest.raises(UnicodeEncodeError):
+        serializer.dump(Values.SURROGATE)

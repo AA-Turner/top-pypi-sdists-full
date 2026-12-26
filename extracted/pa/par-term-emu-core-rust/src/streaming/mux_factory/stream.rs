@@ -2,22 +2,20 @@
 //! applies `%output` and layout changes to the mirror and forwards them,
 //! and the `send-keys -H` input path back to the pane.
 
-use super::control::MuxLines;
+use super::control::{InputConn, MuxLines};
 use super::mirror::{
     apply_polled_row, apply_resize_seed, cwd_changed_message, follow_active_workspace,
     publish_process_state, query_viewer_status, record_cwd, reseed_after_respawn, MirrorLink, Sink,
 };
 use super::MUX_REPLY_TIMEOUT;
 use crate::cell_borders::CellBorderFeatures;
-use crate::mux::LocalStream;
 use crate::streaming::inline_image_frame_struct;
-use crate::streaming::protocol::ServerMessage;
+use crate::streaming::protocol::{terminal_event_to_server_message, ServerMessage};
 use crate::streaming::server::StreamingServer;
 use crate::streaming::session::OutputChunk;
 use crate::streaming::session::RESIZE_UNIT;
 use crate::terminal::TerminalEvent;
 use crate::tmux_control::{TmuxControlParser, TmuxNotification};
-use parking_lot::Mutex;
 use std::collections::VecDeque;
 use std::io::{self, Write};
 use std::path::PathBuf;
@@ -89,44 +87,51 @@ fn send_keys_line_reference(pane: u32, chunk: &[u8]) -> String {
     line
 }
 
-/// A `Write` that turns bytes into `send-keys -t %N -H <hex>` commands.
-/// Hex bypasses the command grammar's quoting entirely. The pane is read
-/// at write time so a `workspace-active` mirror's input follows its
-/// retarget; one write() call stays on one pane even across a mid-paste
-/// switch.
+/// A `Write` that turns bytes into `send-keys -t %N -H <hex>` commands on
+/// its own daemon connection, opened by the first input. Hex bypasses the
+/// command grammar's quoting entirely. The pane is read at write time so a
+/// `workspace-active` mirror's input follows its retarget; one write() call
+/// stays on one pane even across a mid-paste switch.
 pub(super) struct SendKeysWriter {
     pub(super) link: Arc<MirrorLink>,
-    pub(super) stream: Arc<Mutex<Option<LocalStream>>>,
+    pub(super) socket: PathBuf,
+    pub(super) conn: Option<InputConn>,
 }
 
 impl Write for SendKeysWriter {
     fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
-        let pane = self.link.pane();
-        let mut guard = self.stream.lock();
-        let stream = guard
-            .as_mut()
-            .ok_or_else(|| io::Error::from(io::ErrorKind::BrokenPipe))?;
-        for chunk in buf.chunks(INPUT_CHUNK) {
-            writeln!(stream, "{}", send_keys_line(pane, chunk))?;
+        let link = &self.link;
+        let gone = || link.closed.load(Ordering::Relaxed) || !link.alive.load(Ordering::Relaxed);
+        if gone() {
+            return Err(io::ErrorKind::BrokenPipe.into());
         }
-        stream.flush()?;
+        let pane = link.pane();
+        let conn = match &mut self.conn {
+            Some(conn) => conn,
+            none => none.insert(InputConn::open(&self.socket)?),
+        };
+        for chunk in buf.chunks(INPUT_CHUNK) {
+            let mut line = send_keys_line(pane, chunk);
+            line.push('\n');
+            if let Err(err) = conn.send(line.as_bytes(), gone) {
+                // Part of a line may be out: the connection is done for.
+                self.conn = None;
+                return Err(err);
+            }
+        }
         Ok(buf.len())
     }
 
     fn flush(&mut self) -> io::Result<()> {
-        self.stream
-            .lock()
-            .as_mut()
-            .ok_or_else(|| io::Error::from(io::ErrorKind::BrokenPipe))?
-            .flush()
+        Ok(())
     }
 }
 
 // Bound lookahead when the socket reader has not delivered the adjacent
-// damage line. Generous on purpose: recv_timeout returns early on arrival,
-// so the full window elapses only when the link is genuinely silent — the
-// reader thread merely being descheduled must not cost the pairing hint.
-const DAMAGE_PAIR_WINDOW: Duration = Duration::from_millis(200);
+// damage line. The daemon writes the pair at once, so it is short: a chunk
+// that changes no row has no damage line, and a cursor move must not wait for
+// one (STREAMSTATE-09). A missed pair costs the client a full scan.
+const DAMAGE_PAIR_WINDOW: Duration = Duration::from_millis(5);
 
 /// Read the daemon connection in order: apply the pane's `%output` to the
 /// mirror and forward it to viewers, re-fit on `%layout-change`, and mark the
@@ -156,6 +161,7 @@ pub(super) fn spawn_drain(
         reported_borders: None,
         next_status: Instant::now(),
         reseed: Reseed::default(),
+        hold: Hold::default(),
         // Reused scratch for the Output guard's live pane-id comparison so
         // the per-notification check allocates nothing (QA-004).
         pane_guard_buf: String::new(),
@@ -256,6 +262,56 @@ impl Reseed {
     }
 }
 
+/// How long pane output waits for the size a layout change asked for.
+const RESIZE_HOLD: Duration = Duration::from_secs(1);
+/// Lines held at most, so a lost reply cannot hold output without bound.
+const RESIZE_HOLD_LINES: usize = 512;
+
+/// Pane output behind a layout change, kept until the pane's size is known:
+/// a program's redraw beats the reply, and belongs to the new size.
+#[derive(Default)]
+struct Hold {
+    until: Option<Instant>,
+    lines: Vec<String>,
+    /// A screen replay answered meanwhile: it shows the pane at its new
+    /// size, so it is applied behind the resize.
+    seed: Option<(Vec<String>, u64)>,
+}
+
+impl Hold {
+    /// Full or timed out. What is held goes out before anything later.
+    fn is_over(&self) -> bool {
+        self.until
+            .is_some_and(|until| self.lines.len() >= RESIZE_HOLD_LINES || Instant::now() >= until)
+    }
+
+    /// Keep `line` when it is `pane`'s output or damage and a size is awaited.
+    fn keeps(&mut self, pane: u32, line: String) -> Option<String> {
+        if self.until.is_none() {
+            return Some(line);
+        }
+        let of_pane = ["%output %", "%pane-damage %"].iter().any(|kind| {
+            line.strip_prefix(kind)
+                .and_then(|rest| rest.split(' ').next())
+                .and_then(|id| id.parse::<u32>().ok())
+                == Some(pane)
+        });
+        if of_pane {
+            self.lines.push(line);
+            return None;
+        }
+        Some(line)
+    }
+
+    /// Put what was held back at the front of `queue`, in order.
+    fn release(&mut self, queue: &mut VecDeque<String>) {
+        self.until = None;
+        for line in self.lines.drain(..).rev() {
+            queue.push_front(line);
+        }
+    }
+}
+
 /// What one wait for daemon lines produced.
 enum Pull {
     /// Every line the socket had delivered, in order.
@@ -281,6 +337,7 @@ struct Drain {
     reported_borders: Option<(u32, CellBorderFeatures)>,
     next_status: Instant,
     reseed: Reseed,
+    hold: Hold,
     pane_guard_buf: String,
 }
 
@@ -304,15 +361,29 @@ impl Drain {
             }
             let mut queue = match self.pull_batch() {
                 Pull::Batch(queue) => queue,
-                Pull::Idle => continue,
+                Pull::Idle => VecDeque::new(),
                 Pull::Stop => break,
             };
+            // No reply came: what was held goes out at the old size. Inside a
+            // reply block the released lines would read as its body.
+            if !self.reply_scan.in_reply && self.hold.is_over() {
+                self.release_held(&mut queue);
+            }
             while let Some(line) = queue.pop_front() {
                 self.handle_line(&pane_prefix, line, &mut queue);
             }
             if !self.link.alive.load(Ordering::Relaxed) {
                 break;
             }
+        }
+        // The stream ended with a size still awaited: the output is not lost.
+        // A reply block left open never ends.
+        self.reply_scan = ReplyScan::default();
+        let mut held = VecDeque::new();
+        self.release_held(&mut held);
+        let pane_prefix = format!("%{} ", self.link.pane());
+        while let Some(line) = held.pop_front() {
+            self.handle_line(&pane_prefix, line, &mut held);
         }
     }
 
@@ -422,6 +493,23 @@ impl Drain {
     /// Run one line through the reply scan, then dispatch the notifications
     /// it parses into.
     fn handle_line(&mut self, pane_prefix: &str, line: String, queue: &mut VecDeque<String>) {
+        let line = if self.reply_scan.in_reply {
+            line
+        } else if self.hold.is_over() {
+            queue.push_front(line);
+            self.release_held(queue);
+            return;
+        } else {
+            match self.hold.keeps(self.link.pane(), line) {
+                Some(line) => line,
+                None => {
+                    if self.hold.is_over() {
+                        self.release_held(queue);
+                    }
+                    return;
+                }
+            }
+        };
         let Some(line) = self.reply_scan.consume(
             &self.link,
             &self.server,
@@ -429,12 +517,23 @@ impl Drain {
             pane_prefix,
             line,
         ) else {
+            let size = self.reply_scan.size.take();
+            let resized = size.is_some_and(|(cols, rows)| self.resize_mirror(cols, rows));
+            // A new size is the one awaited. A reply that keeps the size is,
+            // once no other query is out.
+            let answered = resized
+                || (size.is_some() && self.link.cwd_polls.lock().is_answered(self.link.pane()));
+            if answered || self.reply_scan.failed {
+                self.release_held(queue);
+            }
             if std::mem::take(&mut self.reply_scan.failed) {
                 self.reseed.failed();
             }
-            if let Some((body, generation)) = self.reply_scan.seed.take() {
-                if self.reseed.answered(self.link.pane()) {
-                    apply_resize_seed(&self.link, &body, generation);
+            if let Some(seed) = self.reply_scan.seed.take() {
+                if self.hold.until.is_some() {
+                    self.hold.seed = Some(seed);
+                } else {
+                    self.apply_seed(seed);
                 }
             }
             return;
@@ -444,6 +543,21 @@ impl Drain {
         for notification in self.parser.parse(&framed) {
             self.on_notification(notification, queue);
         }
+    }
+
+    fn apply_seed(&mut self, (body, generation): (Vec<String>, u64)) {
+        if self.reseed.answered(self.link.pane()) {
+            apply_resize_seed(&self.link, &body, generation);
+        }
+    }
+
+    /// Stop holding output: the replay first, whose stamp drops what it
+    /// already shows of the held lines.
+    fn release_held(&mut self, queue: &mut VecDeque<String>) {
+        if let Some(seed) = self.hold.seed.take() {
+            self.apply_seed(seed);
+        }
+        self.hold.release(queue);
     }
 
     fn on_notification(&mut self, notification: TmuxNotification, queue: &mut VecDeque<String>) {
@@ -575,15 +689,25 @@ impl Drain {
         forward_pane_events(&self.link, &self.server, &self.session_id, events);
     }
 
-    /// Re-fit the mirror to the window's new layout, or mark the link dead
-    /// when the layout no longer holds the pane.
+    /// Ask for the pane's size after a layout change, or mark the link dead
+    /// when the layout no longer holds the pane. The layout's rectangle is
+    /// not the pane's grid: borders and zoom change that without moving it
+    /// (STREAMSTATE-01). The reply is ordered with `%output`.
     fn on_layout_change(&mut self, window_layout: &str) {
-        let Some((cols, rows)) = pane_size_in_layout(window_layout, self.link.pane()) else {
+        if pane_size_in_layout(window_layout, self.link.pane()).is_none() {
             // The window's new layout no longer holds the
             // pane: it was killed or reaped.
             self.link.alive.store(false, Ordering::Relaxed);
             return;
-        };
+        }
+        if query_viewer_status(&self.link).is_ok() {
+            self.next_status = Instant::now() + Duration::from_secs(1);
+            self.hold.until = Some(Instant::now() + RESIZE_HOLD);
+        }
+    }
+
+    /// Re-fit the mirror to the grid the daemon reports for its pane.
+    fn resize_mirror(&mut self, cols: usize, rows: usize) -> bool {
         // Observer delivery waits for the guard to drop
         // (ARC-001).
         let dispatch_batch = {
@@ -596,6 +720,7 @@ impl Drain {
                 term.resize_deferred(cols, rows)
             })
         };
+        let resized = dispatch_batch.is_some();
         if let Some(batch) = dispatch_batch {
             batch.deliver();
             // A daemon that stamps no replay cannot be re-seeded safely.
@@ -606,6 +731,7 @@ impl Drain {
             // the mirror applied them.
             send_chunk(&self.link, OutputChunk::resize(cols as u16, rows as u16));
         }
+        resized
     }
 
     /// End of the pane's byte stream: flush a held partial sequence so a
@@ -651,6 +777,10 @@ struct ReplyScan {
     seed: Option<(Vec<String>, u64)>,
     /// An `%error` reply just ended.
     failed: bool,
+    /// The pane grid of the last row read in the open reply.
+    row_size: Option<(usize, usize)>,
+    /// The pane grid a finished `pane-info` reply reported.
+    size: Option<(usize, usize)>,
 }
 
 impl ReplyScan {
@@ -674,6 +804,7 @@ impl ReplyScan {
         if line.starts_with("%begin") {
             self.in_reply = true;
             self.body.clear();
+            self.row_size = None;
             return None;
         }
         if !self.in_reply {
@@ -687,6 +818,8 @@ impl ReplyScan {
                 .and_then(|value| value.parse().ok());
             if let Some(stamp) = stamp {
                 self.seed = Some((std::mem::take(&mut self.body), stamp));
+            } else if self.body.len() == 1 {
+                self.size = self.row_size.take();
             }
         } else if line.starts_with("%error") {
             self.in_reply = false;
@@ -699,7 +832,9 @@ impl ReplyScan {
                 self.body.join(" | ")
             );
         } else {
-            if let Some(update) = apply_polled_row(link, &line, pane_prefix) {
+            let row = apply_polled_row(link, &line, pane_prefix);
+            self.row_size = row.size;
+            if let Some(update) = row.cwd {
                 if let Some(server) = upgrade_server(server) {
                     server.send_to_session(session_id, cwd_changed_message(&update));
                 }
@@ -710,7 +845,8 @@ impl ReplyScan {
     }
 }
 
-/// Forward the events one `%output` batch raised on the pane's terminal.
+/// Forward the events one `%output` batch raised on the pane's terminal,
+/// queued behind that output.
 fn forward_pane_events(
     link: &MirrorLink,
     server: &Option<std::sync::Weak<StreamingServer>>,
@@ -723,9 +859,13 @@ fn forward_pane_events(
             // drain thread owns one session_id per pane, so the frame
             // reaches exactly the clients subscribed to it (per-client
             // EventType filters apply in ws_session's should_send).
-            TerminalEvent::BellRang(_) => {
-                if let Some(server) = upgrade_server(server) {
-                    server.send_to_session(session_id, ServerMessage::bell());
+            TerminalEvent::BellRang(_)
+            | TerminalEvent::TitleChanged(_)
+            | TerminalEvent::BadgeChanged(_)
+            | TerminalEvent::PointerShapeChanged(_)
+            | TerminalEvent::ModeChanged(..) => {
+                if let Some(msg) = terminal_event_to_server_message(event) {
+                    send_chunk(link, OutputChunk::event(msg));
                 }
             }
             // Mirror terminals never set `accept_osc7`, so they do not raise
@@ -734,44 +874,46 @@ fn forward_pane_events(
             // with the SEC-128 locality verdict and keep the link's copy.
             TerminalEvent::CwdChanged(cwd) => {
                 record_cwd(link, cwd.new_cwd.clone(), cwd.hostname.clone());
-                let is_local = par_term_emu_core::shell_integration::osc7_host_is_local(
-                    cwd.hostname.as_deref(),
-                );
                 if let Some(server) = upgrade_server(server) {
-                    server.send_to_session(
-                        session_id,
-                        ServerMessage::cwd_changed_full(
-                            cwd.old_cwd,
-                            cwd.new_cwd,
-                            cwd.hostname,
-                            cwd.username,
-                            cwd.timestamp,
-                            is_local,
-                        ),
-                    );
+                    if let Some(msg) =
+                        terminal_event_to_server_message(TerminalEvent::CwdChanged(cwd))
+                    {
+                        server.send_to_session(session_id, msg);
+                    }
                 }
             }
             TerminalEvent::GraphicsAdded { image_id, row } => {
-                forward_graphics_added(link, server, session_id, image_id, row);
+                forward_graphics_added(link, image_id, row);
             }
-            // Mirrors stream text via %output itself; only the
-            // frame-bearing event needs converting.
+            // Mirrors stream text via %output itself.
             _ => {}
         }
     }
 }
 
-/// Send the inline-image frame for a newly added graphic, once per image.
-fn forward_graphics_added(
-    link: &MirrorLink,
-    server: &Option<std::sync::Weak<StreamingServer>>,
-    session_id: &str,
-    image_id: u64,
-    row: usize,
-) {
+/// Forget images the mirror no longer stores, once they outnumber the stored
+/// ones, so the cost per image stays constant.
+fn prune_evicted_images(link: &MirrorLink) {
+    let live: std::collections::HashSet<u64> = {
+        let term = link.terminal.read();
+        let stored = term.all_graphics().len() + term.all_scrollback_graphics().len();
+        if link.sent_images.lock().len() <= 2 * stored + 64 {
+            return;
+        }
+        let placed = term.all_graphics().iter();
+        let gone = term.all_scrollback_graphics().iter();
+        placed.chain(gone).map(|g| g.id).collect()
+    };
+    link.sent_images.lock().retain(|id| live.contains(id));
+    link.graphics_panes.lock().retain(|id, _| live.contains(id));
+}
+
+/// Queue the inline-image frame for a newly added graphic, once per image.
+fn forward_graphics_added(link: &MirrorLink, image_id: u64, row: usize) {
     if !link.claim_image(image_id) {
         return;
     }
+    prune_evicted_images(link);
     let pane_label = link.pane_label();
     link.graphics_panes
         .lock()
@@ -782,13 +924,9 @@ fn forward_graphics_added(
         return;
     };
     frame.pane = Some(pane_label.clone());
-    if let Some(server) = upgrade_server(server) {
-        server.send_to_session(
-            session_id,
-            ServerMessage::graphics_added_with_pane(row as u16, Some(pane_label)),
-        );
-        server.send_to_session(session_id, ServerMessage::from(frame));
-    }
+    let announce = ServerMessage::graphics_added_with_pane(row as u16, Some(pane_label));
+    send_chunk(link, OutputChunk::event(announce));
+    send_chunk(link, OutputChunk::event(ServerMessage::from(frame)));
 }
 
 /// Incrementally decode pane bytes into text, holding back a trailing
@@ -951,7 +1089,7 @@ pub(super) mod tests {
     use super::*;
     use crate::streaming::mux_factory::mirror::MirrorTarget;
     use crate::terminal::Terminal;
-    use parking_lot::RwLock;
+    use parking_lot::{Mutex, RwLock};
     use std::collections::{HashMap, HashSet};
     use std::sync::atomic::AtomicBool;
 
@@ -1399,6 +1537,17 @@ pub(super) mod tests {
             self.daemon.flush().expect("daemon flush");
         }
 
+        /// What a daemon sends for a resize: the layout, then the reply to
+        /// the size query the drain answers it with.
+        fn resize_pane(&mut self, cols: usize, rows: usize) {
+            self.send(&[
+                &format!("%layout-change @0 f00d,{cols}x{rows},0,0,1 f00d,{cols}x{rows},0,0,1 *"),
+                "%begin 0 5 1",
+                &format!("%1 @0 {cols}x{rows}"),
+                "%end 0 5 1",
+            ]);
+        }
+
         /// Send `lines` then `%exit`, and wait for the drain to observe the
         /// exit: every earlier line has been applied by then.
         fn run(&mut self, lines: &[&str]) {
@@ -1459,6 +1608,7 @@ pub(super) mod tests {
             match &*self.link.sink.lock() {
                 Sink::Buffering(v) => v
                     .iter()
+                    .filter(|c| c.event.is_none())
                     .map(|c| {
                         (
                             c.data.clone(),
@@ -1672,6 +1822,9 @@ pub(super) mod tests {
             // Another window's layout is ignored.
             "%layout-change @9 abc,10x10,0,0,1 abc,10x10,0,0,1 *",
             "%layout-change @0 abc,100x30,0,0,1 abc,100x30,0,0,1 *",
+            "%begin 0 5 1",
+            "%1 @0 100x30",
+            "%end 0 5 1",
         ]);
         h.wait_for("the layout refit", |h| {
             h.link.terminal.read().size() == (100, 30)
@@ -1682,12 +1835,130 @@ pub(super) mod tests {
         assert_eq!(h.link.terminal.read().size(), (100, 30));
     }
 
+    /// The redraw a program sends on SIGWINCH follows the layout line and
+    /// beats the size reply. It belongs to the new size.
+    #[test]
+    fn drain_applies_output_behind_a_layout_change_at_the_new_size() {
+        let mut h = DrainHarness::start();
+        h.send(&[
+            "%layout-change @0 abc,100x30,0,0,1 abc,100x30,0,0,1 *",
+            "%output %1 \\033[1;90HX",
+            "%pane-damage %1 4 0-0",
+            "%begin 0 5 1",
+            "%1 @0 100x30",
+            "%end 0 5 1",
+        ]);
+        h.run(&[]);
+        let term = h.link.terminal.read();
+        assert_eq!(term.content().lines().next().unwrap().trim_end().len(), 90);
+    }
+
+    /// STREAMSTATE-09: a chunk that changes no row has no damage line, and
+    /// must not wait long for one.
+    #[test]
+    fn drain_forwards_an_unpaired_chunk_without_delay() {
+        let mut h = DrainHarness::start();
+        let mut best = Duration::MAX;
+        // The best of several, so one descheduling does not decide it.
+        for sent in 1..=8 {
+            let start = Instant::now();
+            h.send(&["%output %1 \\010"]);
+            while buffered_text(&h.link).len() < sent {
+                assert!(start.elapsed() < Duration::from_secs(10), "never sent");
+                std::thread::sleep(Duration::from_millis(1));
+            }
+            best = best.min(start.elapsed());
+        }
+        assert!(best < Duration::from_millis(100), "{best:?}");
+        h.run(&[]);
+    }
+
+    /// STREAMSTATE-13: entries for images the store evicted go.
+    #[test]
+    fn drain_prunes_the_entries_of_evicted_images() {
+        let mut h = DrainHarness::start();
+        let image = "%output %1 \\033_Ga=T,f=32,q=2,s=1,v=1;AAAAAA==\\033\\134";
+        for _ in 0..3000 {
+            h.send(&[image]);
+        }
+        h.run(&[]);
+        let stored = h.link.terminal.read().all_graphics().len();
+        assert!(stored > 0 && stored <= 1000, "{stored} stored");
+        for (len, what) in [
+            (h.link.sent_images.lock().len(), "sent_images"),
+            (h.link.graphics_panes.lock().len(), "graphics_panes"),
+        ] {
+            assert!(len >= stored && len <= 2300, "{what}: {len}");
+        }
+    }
+
+    const LAYOUT: &str = "%layout-change @0 abc,100x30,0,0,1 abc,100x30,0,0,1 *";
+
+    fn numbered(count: usize) -> (Vec<String>, String) {
+        let lines = (0..count).map(|i| format!("%output %1 {i};")).collect();
+        (lines, (0..count).map(|i| format!("{i};")).collect())
+    }
+
+    /// A pane that floods output while its size is awaited keeps its order.
+    #[test]
+    fn a_full_resize_hold_releases_in_order() {
+        let mut h = DrainHarness::start();
+        let (lines, sent) = numbered(RESIZE_HOLD_LINES + 100);
+        h.send(&[LAYOUT]);
+        h.send(&lines.iter().map(String::as_str).collect::<Vec<_>>());
+        h.wait_for("every line", |h| buffered_text(&h.link).len() >= sent.len());
+        assert_eq!(buffered_text(&h.link), sent);
+        h.run(&[]);
+    }
+
+    /// A hold that expires between two lines of one batch keeps their order.
+    #[test]
+    fn an_expired_resize_hold_releases_ahead_of_the_next_line() {
+        let dir = tempfile::Builder::new()
+            .prefix("par-hold-")
+            .tempdir()
+            .expect("temp dir");
+        let socket = dir.path().join("s");
+        let listener = crate::mux::ipc::bind_local_listener(&socket).expect("bind");
+        let reader = crate::mux::connect_local_stream(&socket).expect("connect");
+        let (_daemon, _) = crate::mux::ipc::accept_connection(&listener).expect("accept");
+        let mut drain = Drain {
+            link: buffering_link(),
+            reader: MuxLines::spawn(reader).expect("reader"),
+            session_id: "pane-1".to_string(),
+            socket,
+            server: None,
+            parser: TmuxControlParser::new(true),
+            reply_scan: ReplyScan::default(),
+            cell_border_reports: false,
+            reported_borders: None,
+            next_status: Instant::now(),
+            reseed: Reseed::default(),
+            hold: Hold::default(),
+            pane_guard_buf: String::new(),
+        };
+        let (lines, sent) = numbered(3);
+        drain.hold.until = Some(Instant::now() + RESIZE_HOLD);
+        let mut queue = VecDeque::new();
+        drain.handle_line("%1 ", lines[0].clone(), &mut queue);
+        drain.handle_line("%1 ", lines[1].clone(), &mut queue);
+        drain.hold.until = Some(Instant::now());
+        queue.push_back(lines[2].clone());
+        while let Some(line) = queue.pop_front() {
+            drain.handle_line("%1 ", line, &mut queue);
+        }
+        assert_eq!(buffered_text(&drain.link), sent);
+    }
+
     #[test]
     fn drain_queues_a_resize_behind_the_output_that_preceded_it() {
         let mut h = DrainHarness::start();
         h.run(&[
             "%output %1 before",
             "%layout-change @0 abc,100x30,0,0,1 abc,100x30,0,0,1 *",
+            "%begin 0 5 1",
+            "%1 @0 100x30",
+            "%end 0 5 1",
             "%output %1 after",
         ]);
         let Sink::Buffering(chunks) = &*h.link.sink.lock() else {
@@ -1788,10 +2059,6 @@ pub(super) mod tests {
             format!("%output %1 gen={stamp} {escaped}")
         }
 
-        fn layout_line(cols: usize, rows: usize) -> String {
-            format!("%layout-change @0 f00d,{cols}x{rows},0,0,1 f00d,{cols}x{rows},0,0,1 *")
-        }
-
         /// What a viewer joining at 80x24 makes of the chunks sent so far.
         fn viewer_of(h: &DrainHarness, seed: &str) -> Terminal {
             let mut viewer = Terminal::with_scrollback(80, 24, 100);
@@ -1824,11 +2091,13 @@ pub(super) mod tests {
                 pane.resize(size.0, size.1);
                 pane.process(output.as_bytes());
             }
-            let mut lines = [output_line(output, 2), layout_line(size.0, size.1)];
             if output_first_in_pane {
-                lines.reverse();
+                h.resize_pane(size.0, size.1);
+                h.send(&[&output_line(output, 2)]);
+            } else {
+                h.send(&[&output_line(output, 2)]);
+                h.resize_pane(size.0, size.1);
             }
-            h.send(&[&lines[0], &lines[1]]);
             h.wait_for("both applied", |h| h.chunks().len() == 2);
             assert_ne!(
                 h.link.terminal.read().content(),
@@ -1874,7 +2143,7 @@ pub(super) mod tests {
             let seed = numbered(40) + "$ ";
             let (mut h, mut pane) = resize_rig(&seed);
             pane.resize(80, 10);
-            h.send(&[&layout_line(80, 10)]);
+            h.resize_pane(80, 10);
             h.reseed_request(Duration::from_secs(10))
                 .expect("a re-seed");
             h.reply_seed(&pane, 5);
@@ -1895,7 +2164,7 @@ pub(super) mod tests {
             for (step, (rows, chunks)) in [(24, 2), (10, 3), (12, 4)].into_iter().enumerate() {
                 let stamp = step as u64 + 5;
                 pane.resize(40, rows);
-                h.send(&[&layout_line(40, rows)]);
+                h.resize_pane(40, rows);
                 h.reseed_request(Duration::from_secs(10))
                     .expect("a re-seed");
                 h.reply_seed(&pane, stamp);
@@ -1946,7 +2215,7 @@ pub(super) mod tests {
                             .contains("cell-border"));
                     }
                     pane.resize(80, 10);
-                    h.send(&[&layout_line(80, 10)]);
+                    h.resize_pane(80, 10);
                     h.reseed_request(Duration::from_secs(10))
                         .expect("a re-seed");
                     h.reply_seed(&pane, 5);
@@ -1981,7 +2250,8 @@ pub(super) mod tests {
         #[test]
         fn a_burst_that_ends_at_the_starting_size_still_asks() {
             let (mut h, _pane) = resize_rig("$ ");
-            h.send(&[&layout_line(80, 12), &layout_line(80, 24)]);
+            h.resize_pane(80, 12);
+            h.resize_pane(80, 24);
             assert!(h.reseed_request(Duration::from_secs(10)).is_some());
             h.run(&[]);
         }
@@ -1997,7 +2267,7 @@ pub(super) mod tests {
             let process = format!("{:?}", h.link.target.lock().process);
             pane.resize(80, 10);
             pane.process(b"new\x1b[?2026h");
-            h.send(&[&layout_line(80, 10)]);
+            h.resize_pane(80, 10);
             h.reseed_request(Duration::from_secs(10))
                 .expect("a re-seed");
             h.reply_seed(&pane, 3);
@@ -2071,12 +2341,13 @@ pub(super) mod tests {
         #[test]
         fn a_failed_reseed_leaves_the_mirror_usable() {
             let (mut h, _pane) = resize_rig("$ ");
-            h.send(&[&layout_line(80, 10)]);
+            h.resize_pane(80, 10);
             h.reseed_request(Duration::from_secs(10))
                 .expect("a re-seed");
             h.send(&["%begin 0 9 1", "no such pane: %1", "%error 0 9 1"]);
             // The next resize is not held back by the failed request.
-            h.send(&[&layout_line(80, 10), &layout_line(80, 12)]);
+            h.resize_pane(80, 10);
+            h.resize_pane(80, 12);
             h.reseed_request(Duration::from_secs(5))
                 .expect("a re-seed after a failed one");
             h.run(&[&output_line("after", 2)]);

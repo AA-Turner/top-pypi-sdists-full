@@ -234,9 +234,9 @@ ToneMeasureObj_analyze (ToneMeasureObject *self, PyObject *args)
   /* nogil: GIL released across the pure-C kernel. Two calls on
    * one object may run at once only if its kernel allows it; a
    * teardown waits for a running call (gh-2272). */
-  const float *_ng0 = (const float *)PyArray_DATA (in_arr);
-  tone_meas_t  _r;
-  void        *_jm_h = self->handle;
+  const float   *_ng0 = (const float *)PyArray_DATA (in_arr);
+  dp_tone_meas_t _r;
+  void          *_jm_h = self->handle;
   jm_inflight_enter (&self->_jm_inflight);
   Py_BEGIN_ALLOW_THREADS
     _r = dp_tonemeas_analyze (_jm_h, _ng0, n_in);
@@ -347,7 +347,7 @@ ToneMeasureObj_analyze_complex (ToneMeasureObject *self, PyObject *args)
    * one object may run at once only if its kernel allows it; a
    * teardown waits for a running call (gh-2272). */
   const float _Complex *_ng0 = (const float _Complex *)PyArray_DATA (in_arr);
-  tone_meas_t           _r;
+  dp_tone_meas_t        _r;
   void                 *_jm_h = self->handle;
   jm_inflight_enter (&self->_jm_inflight);
   Py_BEGIN_ALLOW_THREADS
@@ -437,7 +437,7 @@ ToneMeasureObj_time_stats (ToneMeasureObject *self, PyObject *args)
       PyErr_SetString (PyExc_RuntimeError, "destroyed");
       return NULL;
     }
-  time_stats_t _r = dp_tonemeas_time_stats (
+  dp_time_stats_t _r = dp_tonemeas_time_stats (
       self->handle, (const float *)PyArray_DATA (in_arr), n_in);
   Py_DECREF (in_arr);
   PyObject *_o = PyStructSequence_New (ToneMeasureObj_time_stats_type);
@@ -1020,6 +1020,12 @@ static PyTypeObject ToneMeasureObjType = {
   .tp_doc
   = "Create a ToneMeasure analyser (auto Kaiser window).\n"
     "\n"
+    "The window is always Kaiser; its shape is chosen automatically so the\n"
+    "sidelobes sit below the requested dynamic range (see\n"
+    "dp_measure_resolve_dr()), keeping the resolution bandwidth as fine as n\n"
+    "allows. The realised RBW is reported back in every result\n"
+    "(::dp_tone_meas_t::rbw_hz).\n"
+    "\n"
     "Parameters\n"
     "----------\n"
     "n : int, default 8192\n"
@@ -1042,6 +1048,10 @@ static PyTypeObject ToneMeasureObjType = {
     "    derived from bits (or a deep default when both are 0).\n"
     "dc_guard : int, default 0\n"
     "    Extra bins excluded beyond L around DC.\n"
+    "\n"
+    "Notes\n"
+    "-----\n"
+    "Caller must dp_tonemeas_destroy() when done.\n"
     "\n"
     "Examples\n"
     "--------\n"

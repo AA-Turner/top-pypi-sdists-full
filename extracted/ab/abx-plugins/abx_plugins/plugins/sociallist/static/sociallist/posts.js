@@ -30,7 +30,7 @@ function thread(rows) {
     return roots;
 }
 
-function forum(records) {
+export function forum(records) {
     const groups = new Map();
     for (const {type, item, extractor} of objects(records)) {
         if (!item || !['thread', 'post'].includes(type)) continue;
@@ -50,33 +50,41 @@ function forum(records) {
             const path = entry.subpath || [];
             const id = path.at(-1) ?? data.id;
             return {
+                path: 'forumdl/forum.jsonl',
                 ids: [id, data.id, data.post_id, data.post_number, entry.url],
                 parent: data.reply_to_post_number ?? data.parent ?? data.parent_id ?? path.at(-2),
-                author: nameOf(entry.author || data.by || data.username),
+                author: nameOf(entry.author || data.by || data.username || data.display_username || data.details?.created_by?.username),
                 date: entry.creation_time || data.created_at || data.time,
-                html: entry.content || data.cooked || data.text || data.body,
+                html: entry.content || data.cooked || data.text || data.raw || data.body,
                 url: extractor === 'hackernews' && id ? 'https://news.ycombinator.com/item?id=' + id : entry.url,
                 score: data.score ?? data.upvoteCount ?? entry.score ?? data.votes, likes: data.like_count ?? data.likes_count ?? entry.like_count ?? data.actions_summary?.find?.(a => a?.id === 2)?.count, replies: [],
             };
         };
         const top = item(opening);
-        top.title = topic.title || topic.data?.title || opening.data?.title;
+        top.title = topic.title || topic.data?.title || topic.data?.topic_title || topic.data?.subject || opening.data?.title;
         top.url = topic.url || top.url;
         top.link = topic.data?.url;
         top.score ??= topic.data?.score;
         top.replies = thread(rows.filter(row => row !== opening).map(item));
-        top.path = 'forumdl/forum.jsonl';
+        top.extractor = extractor;
+        top.id = topic.data?.id ?? topic.path?.at(-1);
         return top;
     });
 }
 
-function post(node) {
+export function post(node) {
     const author = node.author || node.owner || node.user || node.uploader || node.channel;
+    let score = node.score ?? node.upvoteCount ?? node.ups;
     const counters = objects(node.interactionStatistic).map(counter => {
         const action = String(counter.interactionType?.['@type'] ?? counter.interactionType ?? '').split('/').pop();
         const label = {ViewAction:'views', WatchAction:'views', LikeAction:'likes', VoteAction:'votes', DislikeAction:'dislikes', ShareAction:'shares', CommentAction:'comments', ReactAction:'reactions'}[action];
         const value = counter.userInteractionCount ?? counter.description;
         if (!value && value !== 0) return '';
+        if (action === 'VoteAction' && Number.isFinite(Number(value))) {
+            score ??= value;
+            return '';
+        }
+        if (action === 'ReactAction' && counter.name) return counter.name + ' ' + value.toLocaleString();
         if (action === 'ReactAction' && counter.description) return counter.description;
         const formatted = typeof value === 'number' ? value.toLocaleString() : value;
         const unit = counter.description === 'Saves' ? 'saves' : label;
@@ -104,7 +112,7 @@ function post(node) {
         author: nameOf(author) || node.author_name,
         date: node.datePublished || node.dateCreated || node.uploadDate || node.timestamp || node.date || node.created_utc || node.createTime,
         text: node.articleBody || node.text || node.selftext || node.body || node.full_text || node.content || node.caption?.text || node.caption || node.description || node.desc,
-        score: node.score ?? node.upvoteCount ?? node.ups, downvotes: node.downvoteCount ?? node.downs,
+        score, downvotes: node.downvoteCount ?? node.downs,
         likes: node.like_count ?? node.comment_like_count ?? node.likeCount ?? node.likes_count ?? node.favorite_count ?? node.stats?.diggCount ?? node.digg_count ?? (typeof node.likes === 'number' ? node.likes : null),
         views: node.view_count ?? node.stats?.playCount,
         count: node.commentCount ?? node.comment_count ?? node.num_comments ?? node.reply_count ?? node.stats?.commentCount,
@@ -132,6 +140,7 @@ function structured(graph) {
 
 async function read(url, signal) {
     if (!url) return null;
+    if (typeof url === 'object') return url; // Already parsed by the portable export.
     try {
         const response = await fetch(url, {mode: 'same-origin', signal});
         return response.ok ? await response.json() : null;
@@ -161,6 +170,17 @@ async function downloads(files, paths, signal) {
     return thread([...groups.values()]);
 }
 
+// yt-dlp canonicalizes watch links, dropping timestamps and share parameters.
+function youtubeId(value) {
+    try {
+        const url = new URL(value);
+        if (url.hostname === 'youtu.be') return url.pathname.split('/')[1];
+        if (/(^|\.)youtube\.com$/.test(url.hostname)) {
+            return url.pathname === '/watch' ? url.searchParams.get('v') : url.pathname.match(/^\/(?:shorts|live|embed)\/([^/]+)/)?.[1];
+        }
+    } catch { return null; }
+}
+
 export async function loadPosts(files, signal, source) {
     const paths = Object.keys(files);
     const host = new URL(source).hostname.replace(/^www\./, '');
@@ -170,9 +190,12 @@ export async function loadPosts(files, signal, source) {
     const [records, entry] = await Promise.all(['forumdl/forum.jsonl', channel].map(path => read(files[path], signal)));
     const pointers = typeof entry?.isBasedOn === 'string' || channel?.startsWith('whatsapp/');
     const [graph, meta] = !records?.length && (!entry || pointers)
-        ? await Promise.all(['seo/jsonld.json', 'seo/seo.json'].map(path => read(files[path], signal))) : [];
+        ? await Promise.all(['seo/jsonld.json', 'seo/seo.json'].map(path => read(files[path], signal)))
+        : channel === 'comments/comments.json' && !entry?.articleBody ? [null, await read(files['seo/seo.json'], signal)] : [];
     const seo = key => first(meta?.[key]);
-    let rows = forum(records);
+    // Generic forum exports flatten inline reviews and lose emoji counts.
+    const conversation = /^(github|gitlab|gitea|mastodon|bluesky|comments)\//.test(channel);
+    let rows = conversation && entry?.comment?.length ? [] : forum(records);
     if (!rows.length && entry) {
         // Resolve only local graph pointers emitted by the capture hooks.
         const ref = entry.isBasedOn;
@@ -180,18 +203,25 @@ export async function loadPosts(files, signal, source) {
             ? ref.split('#/')[1].split('/').reduce((obj, key) => obj?.[key], graph) : null;
         rows = objects(entry.itemListElement || [{...source, ...entry}]).map(item => {
             const row = post(item.item || item);
-            row.author ||= seo('og:title');
+            if (pointers) row.author ||= seo('og:title');
             if (ref === '../seo/seo.json') row.text ||= seo('og:description');
             row.path = channel;
             return row;
         });
     }
     const sidecars = paths.filter(p => /^(?:gallerydl\/.+\.json|ytdlp\/.+\.info\.json)$/i.test(p));
-    if (channel && rows.length === 1 && !rows[0].replies.length && sidecars.length === 1) {
+    const video = channel === 'youtube/youtube.json' && youtubeId(source);
+    if (channel && rows.length === 1 && (video || !rows[0].replies.length) && sidecars.length === 1) {
         // Media downloads can finish after the post hook. Only attach a
         // download's comments to the exact post they were captured from.
         const [saved] = await downloads(files, sidecars, signal);
-        if (saved && (saved.url === source || saved.url === rows[0].url)) rows[0].replies = saved.replies;
+        if (saved?.replies.length && (saved.url === source || saved.url === rows[0].url || (video && video === youtubeId(saved.url)))) {
+            // YouTube often renders only the pinned comment. Keep any
+            // distinct DOM comments alongside the complete downloaded tree.
+            const key = reply => JSON.stringify([reply.author, reply.text]);
+            const seen = new Set(saved.replies.map(key));
+            rows[0].replies = saved.replies.concat(rows[0].replies.filter(reply => !seen.has(key(reply))));
+        }
     }
     if (!rows.length) {
         rows = await downloads(files, sidecars, signal);
@@ -237,7 +267,10 @@ export async function loadPosts(files, signal, source) {
         row.date ||= seo('article:published_time');
         row.author ||= seo('author');
         if (!row.media?.length) row.media = media.filter(p => !p.startsWith('seo/'));
-        if (!row.media.length && cover) row.media.push(cover);
+        // A fragment jumps to a reply inside the same page. Its Open
+        // Graph cover still illustrates the post, not the reply.
+        const page = rows[0].url === source.split('#')[0] ? rows[0] : row;
+        if (!page.media?.length && cover) page.media = [cover];
     }
     // Associate named attachments with their own post, even in a gallery.
     const names = new Map(media.map(path => [path.split('/').pop(), path]));

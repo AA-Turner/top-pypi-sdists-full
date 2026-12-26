@@ -370,9 +370,8 @@ class HeldOutputsMixin:
         return replace(file.hold, sha256=self._reference_hash(file.full, file.hold.size, file.mtime_ns, budget, deadline))
 
     def _queue_row(self, body: dict[str, Any], *, tag: str | None = None) -> None:
-        self.journal.append_http(
+        self._note_queued(self.journal.append_http(
             "POST", f"/v1/runs/{self.run_id}/artifacts", body, run_ref=self.run_id, blocking=False,
             should_wait_for_lock=True,  # on disk before the ledger says so
             tag=tag,
-        )
-        self.enqueued += 1
+        ))

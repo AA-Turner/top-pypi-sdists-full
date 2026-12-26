@@ -231,10 +231,10 @@ static PyMethodDef estimation_module_methods[] = {
     "normalized mean-square bandwidth as the receiver samples it\n"
     "(docs/design/timing-estimator.md, 4.5):\n"
     "\n"
-    "- RC_PULSE_RRC, roll-off beta: `1/12 + beta^2 (1/4 - 2/pi^2)`, the\n"
+    "- DP_RC_PULSE_RRC, roll-off beta: `1/12 + beta^2 (1/4 - 2/pi^2)`, the\n"
     "  raised-cosine spectrum's second moment; sps is not read.\n"
-    "- RC_PULSE_IANDD, the rectangle averaged over each sample's interval at\n"
-    "  sps samples a symbol: only the two samples a symbol edge falls in\n"
+    "- DP_RC_PULSE_IANDD, the rectangle averaged over each sample's interval\n"
+    "  at sps samples a symbol: only the two samples a symbol edge falls in\n"
     "  move with the timing, sps each per symbol, so `2 sps / (4 pi^2)`,\n"
     "  against the transmitted symbol's unit energy that Es/N0 is referenced\n"
     "  to; beta is not read.\n"
@@ -245,7 +245,7 @@ static PyMethodDef estimation_module_methods[] = {
     "Parameters\n"
     "----------\n"
     "pulse : int\n"
-    "    RC_PULSE_IANDD (0, the rectangle) or RC_PULSE_RRC (1).\n"
+    "    DP_RC_PULSE_IANDD (0, the rectangle) or DP_RC_PULSE_RRC (1).\n"
     "beta : float\n"
     "    The RRC's roll-off, from 0 to 1.\n"
     "sps : float\n"
@@ -319,6 +319,13 @@ PyInit_estimation (void)
       if (!PolynomialPhaseEstimatorObj_estimate_type)
         return NULL;
     }
+  if (!PolynomialPhaseEstimatorObj_performance_type)
+    {
+      PolynomialPhaseEstimatorObj_performance_type = PyStructSequence_NewType (
+          &PolynomialPhaseEstimatorObj_performance_desc);
+      if (!PolynomialPhaseEstimatorObj_performance_type)
+        return NULL;
+    }
   if (PyType_Ready (&MatchedSymbolTimingEstimatorObjType) < 0)
     return NULL;
   MatchedSymbolTimingEstimatorObj_estimate_type
@@ -359,6 +366,15 @@ PyInit_estimation (void)
       < 0)
     {
       Py_DECREF (PolynomialPhaseEstimatorObj_estimate_type);
+      Py_DECREF (m);
+      return NULL;
+    }
+  if (PyModule_AddObject (
+          m, "PolynomialPhasePerformance",
+          (PyObject *)PolynomialPhaseEstimatorObj_performance_type)
+      < 0)
+    {
+      Py_DECREF (PolynomialPhaseEstimatorObj_performance_type);
       Py_DECREF (m);
       return NULL;
     }

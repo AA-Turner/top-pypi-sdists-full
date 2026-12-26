@@ -20,10 +20,8 @@
  */
 
 #include <doppler/doppler.h>
-#include <doppler/fft/fft_core.h>
 #include <doppler/stream/stream.h>
 
-#include "doppler/dp_complex.h"
 #include <math.h>
 #include <signal.h>
 #include <stdio.h>
@@ -257,13 +255,13 @@ main (int argc, char *argv[])
       void            *raw  = dp_msg_data (msg);
       size_t           N    = n < fft_size ? n : fft_size;
 
-      if (type == CF64)
+      if (type == DP_CF64)
         {
           const double _Complex *src = (const double _Complex *)raw;
           for (size_t i = 0; i < N; i++)
             win_buf[i] = src[i];
         }
-      else if (type == CI32)
+      else if (type == DP_CI32)
         {
           const int32_t *src = (const int32_t *)raw;
           const double   sc  = 1.0 / 2147483647.0;

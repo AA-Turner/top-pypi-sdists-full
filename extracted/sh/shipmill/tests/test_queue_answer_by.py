@@ -8,9 +8,8 @@ from types import ModuleType
 
 import pytest
 
-from shipmill import item_status
+from shipmill.domain.gate import item_status
 from shipmill.domain.items import plan_rows
-from shipmill.state import intake as intake_module
 from shipmill.status import Row
 
 from . import watch_out
@@ -21,11 +20,6 @@ from .test_status_plan_waits import BOT, intake_lines
 @pytest.fixture(scope="module")
 def ws() -> ModuleType:
     return watch_out
-
-
-@pytest.fixture(scope="module")
-def ist() -> ModuleType:
-    return intake_module
 
 
 def plan(

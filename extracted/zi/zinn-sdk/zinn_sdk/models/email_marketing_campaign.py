@@ -61,6 +61,9 @@ class EmailMarketingCampaign:
         updated_at (datetime.datetime):
         blocks (list[EmailMarketingCampaignBlock] | None | Unset): F32 block designer layout (cleaned); null when the
             campaign was never designed in blocks.
+        scheduled_at (datetime.datetime | None | Unset): When a scheduled campaign starts sending (UTC); null unless
+            status is scheduled.
+        scheduled_tz (None | str | Unset): The IANA time zone the schedule was picked in (shown back to the customer).
         sent (int | Unset): List rows only: recipients the campaign was sent to (sent + bounced), the denominator of the
             two rates. Same maths as the campaign's report.
         open_rate_bps (int | Unset): List rows only. Distinct openers per sent, in basis points.
@@ -98,6 +101,8 @@ class EmailMarketingCampaign:
     created_at: datetime.datetime
     updated_at: datetime.datetime
     blocks: list[EmailMarketingCampaignBlock] | None | Unset = UNSET
+    scheduled_at: datetime.datetime | None | Unset = UNSET
+    scheduled_tz: None | str | Unset = UNSET
     sent: int | Unset = UNSET
     open_rate_bps: int | Unset = UNSET
     click_rate_bps: int | Unset = UNSET
@@ -201,6 +206,20 @@ class EmailMarketingCampaign:
         else:
             blocks = self.blocks
 
+        scheduled_at: None | str | Unset
+        if isinstance(self.scheduled_at, Unset):
+            scheduled_at = UNSET
+        elif isinstance(self.scheduled_at, datetime.datetime):
+            scheduled_at = self.scheduled_at.isoformat()
+        else:
+            scheduled_at = self.scheduled_at
+
+        scheduled_tz: None | str | Unset
+        if isinstance(self.scheduled_tz, Unset):
+            scheduled_tz = UNSET
+        else:
+            scheduled_tz = self.scheduled_tz
+
         sent = self.sent
 
         open_rate_bps = self.open_rate_bps
@@ -245,6 +264,10 @@ class EmailMarketingCampaign:
         )
         if blocks is not UNSET:
             field_dict["blocks"] = blocks
+        if scheduled_at is not UNSET:
+            field_dict["scheduled_at"] = scheduled_at
+        if scheduled_tz is not UNSET:
+            field_dict["scheduled_tz"] = scheduled_tz
         if sent is not UNSET:
             field_dict["sent"] = sent
         if open_rate_bps is not UNSET:
@@ -424,6 +447,32 @@ class EmailMarketingCampaign:
 
         blocks = _parse_blocks(d.pop("blocks", UNSET))
 
+        def _parse_scheduled_at(data: object) -> datetime.datetime | None | Unset:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            try:
+                if not isinstance(data, str):
+                    raise TypeError()
+                scheduled_at_type_0 = datetime.datetime.fromisoformat(data)
+
+                return scheduled_at_type_0
+            except (TypeError, ValueError, AttributeError, KeyError):
+                pass
+            return cast(datetime.datetime | None | Unset, data)
+
+        scheduled_at = _parse_scheduled_at(d.pop("scheduled_at", UNSET))
+
+        def _parse_scheduled_tz(data: object) -> None | str | Unset:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            return cast(None | str | Unset, data)
+
+        scheduled_tz = _parse_scheduled_tz(d.pop("scheduled_tz", UNSET))
+
         sent = d.pop("sent", UNSET)
 
         open_rate_bps = d.pop("open_rate_bps", UNSET)
@@ -462,6 +511,8 @@ class EmailMarketingCampaign:
             created_at=created_at,
             updated_at=updated_at,
             blocks=blocks,
+            scheduled_at=scheduled_at,
+            scheduled_tz=scheduled_tz,
             sent=sent,
             open_rate_bps=open_rate_bps,
             click_rate_bps=click_rate_bps,

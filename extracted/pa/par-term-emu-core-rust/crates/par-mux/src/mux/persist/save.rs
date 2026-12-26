@@ -745,6 +745,7 @@ pub(crate) fn save_owned_state(
             use std::os::unix::fs::OpenOptionsExt;
             options.mode(0o600);
         }
+        super::read::clear_non_regular(&tmp);
         options.open(&tmp)?
     };
     // Buffer the encoder: `to_writer` into a bare File issues one write
@@ -887,7 +888,13 @@ fn maintain_lastgood(origin: SaveOrigin, state: &PersistState, target: &Path) {
     }
     let lastgood = lastgood_path(target);
     if state_has_panes(state) {
-        if let Err(err) = fs::copy(target, &lastgood) {
+        // The copy opens an existing destination, which blocks on a FIFO.
+        if fs::metadata(&lastgood).is_ok_and(|meta| !meta.is_file()) {
+            log::warn!(
+                "par-mux: last-good snapshot {} is not a regular file; not updated",
+                lastgood.display()
+            );
+        } else if let Err(err) = fs::copy(target, &lastgood) {
             log::warn!(
                 "par-mux: last-good snapshot update to {} failed: {err}",
                 lastgood.display()

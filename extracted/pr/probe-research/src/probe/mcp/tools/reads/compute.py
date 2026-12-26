@@ -15,7 +15,7 @@ from ....foundation.compat.compat import StrEnum
 from ....foundation.token_budget.token_budget import Budget
 from ....sdk import errors
 from ...delivery import accounting
-from probe.sdk.client import summarize_series
+from probe.sdk.client import describe_idle_action, summarize_series
 from ....shared.reads.search_contract import EnvelopeState, MissingMarker
 from probe.mcp.tools.reads.metrics import _CURSOR_TOKEN_SLACK
 from probe.mcp.tools.shaping.cursors import _delivery_cursor_stand_in
@@ -122,7 +122,8 @@ def _read_idle(client: Any, query: ComputeQuery) -> dict:
         raise ToolError(IDLE_OFF) from None
     shown = [_hide_idle_fields(alert) for alert in alerts or ()]
     cut = {"note": IDLE_CUT} if len(shown) >= SERVER_IDLE_ALERTS else {}
-    return {"alerts": shown, **cut, "idle_action": client.get_idle_action()}
+    action = client.get_idle_action()
+    return {"alerts": shown, **cut, "idle_action": {**action, "means": describe_idle_action(action)}}
 
 
 def _hide_idle_fields(alert: dict) -> dict:
