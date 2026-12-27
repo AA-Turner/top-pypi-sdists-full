@@ -369,10 +369,9 @@ def _hand_over(argv: list[str], version: str, *, connect=None) -> tuple[socket.s
             if reason == RefusedReason.SANDBOXED:  # D30: the same exit and line as through the drop folder
                 raise SandboxedError(exc.message, status=SANDBOXED_EXIT) from None
             raise ShimError(f"the Probe service refused this command: {exc.message}") from None
-        except TimeoutError:
+        except TimeoutError as exc:
             connection.close()
-            raise ShimError(f"the Probe service did not answer within {ANSWER_TIMEOUT_S:.0f} s: it may be stuck.\n"
-                            f"{_get_hints()}") from None
+            raise ShimError(_explain_silence(exc)) from None
         except OSError:
             connection.close()
             if attempt == 0:
@@ -494,6 +493,18 @@ def _record_install(version: str) -> None:
         start.write_runtime(sys.executable, version)
 
 
+def _explain_silence(exc: TimeoutError) -> str:
+    """What a service that took this command and did not answer is doing. Safe to run again: a command nobody waits
+    for at its door never starts."""
+    from probe.foundation.service_state import PASSING_STATES, STATE_WORDS, load_service_state
+
+    state = load_service_state(exc, has_greeted=getattr(exc, "has_greeted", False))
+    said = f"the Probe service is {STATE_WORDS[state]}: it did not answer within {ANSWER_TIMEOUT_S:.0f} s."
+    # The hints either way: with no status line to keep the silence, a stuck service reads "busy" every time.
+    again = "  Run this again in a minute. If it says the same:\n" if state in PASSING_STATES else ""
+    return f"{said}\n{again}{_get_hints()}"
+
+
 def _explain(outcome: str, exc: OSError) -> str:
     if outcome == start.Ensured.UNINSTALLING and start.is_uninstall_orphaned():
         return HALFWAY_UNINSTALL
@@ -573,7 +584,11 @@ def _call_pipelined(connection: Connection, version: str, parameters: dict) -> t
     connection._next_id = 2  # noqa: SLF001 -- the next call (a signal) numbers after these
     answers: dict = {}
     while len(answers) < 2:
-        message = connection._read_message()  # noqa: SLF001
+        try:
+            message = connection._read_message()  # noqa: SLF001
+        except TimeoutError as exc:
+            exc.has_greeted = 1 in answers  # it runs: only late
+            raise
         if message.get("id") not in (1, 2):
             continue
         if "error" in message:

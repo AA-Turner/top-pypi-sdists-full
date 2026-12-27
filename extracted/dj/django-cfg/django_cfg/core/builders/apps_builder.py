@@ -70,6 +70,10 @@ class InstalledAppsBuilder:
         # Step 4: Add auto-discovered extensions
         apps.extend(self._get_extension_apps())
 
+        # Step 4b: Apps of the installed extensions the config lists (DjangoConfig.extensions)
+        for extension in self.config.extensions:
+            apps.extend(extension.apps())
+
         # Step 5: Add project-specific apps
         apps.extend(self.config.project_apps)
 
@@ -175,6 +179,12 @@ class InstalledAppsBuilder:
         # Notion lead mirror (outbox table + delivery)
         if self.config.notion and self.config.notion.enabled:
             apps.append("django_cfg.modules.django_notion")
+
+        # Leads on their way to a CRM elsewhere (table + delivery)
+        if self.config.form_checks:
+            apps.append("django_cfg.modules.django_form_check")
+        if self.config.lead_receiver or self.config.lead_receivers:
+            apps.append("django_cfg.modules.django_leads")
 
         # WebSocket topics: topic autodiscovery (`realtime.py`) and the `realtime` command
         if self.config.realtime and self.config.realtime.enabled:

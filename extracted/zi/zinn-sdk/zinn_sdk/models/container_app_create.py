@@ -23,6 +23,7 @@ class ContainerAppCreate:
     Attributes:
         name (str):
         plan (ContainerAppCreatePlan):
+        location (str | Unset): A `code` of `listContainers`' `locations`; Nuremberg (`nbg1`) without it.
         port (int | Unset):
         health_path (str | Unset):
         volume (bool | Unset):
@@ -34,6 +35,7 @@ class ContainerAppCreate:
 
     name: str
     plan: ContainerAppCreatePlan
+    location: str | Unset = UNSET
     port: int | Unset = UNSET
     health_path: str | Unset = UNSET
     volume: bool | Unset = UNSET
@@ -46,6 +48,8 @@ class ContainerAppCreate:
         name = self.name
 
         plan = self.plan.value
+
+        location = self.location
 
         port = self.port
 
@@ -73,6 +77,8 @@ class ContainerAppCreate:
                 "plan": plan,
             }
         )
+        if location is not UNSET:
+            field_dict["location"] = location
         if port is not UNSET:
             field_dict["port"] = port
         if health_path is not UNSET:
@@ -96,6 +102,8 @@ class ContainerAppCreate:
         name = d.pop("name")
 
         plan = ContainerAppCreatePlan(d.pop("plan"))
+
+        location = d.pop("location", UNSET)
 
         port = d.pop("port", UNSET)
 
@@ -122,6 +130,7 @@ class ContainerAppCreate:
         container_app_create = cls(
             name=name,
             plan=plan,
+            location=location,
             port=port,
             health_path=health_path,
             volume=volume,

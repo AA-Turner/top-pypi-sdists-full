@@ -240,6 +240,8 @@ class EntityReadsMixin:
             return kind, self._sub_note_entity(value)
         if kind == EntityType.PAPER.value:
             return kind, self._load_paper_entity(value)
+        if kind == EntityType.THREAD.value:
+            return kind, self.fetch_thread(value)
         getters = {
             EntityType.RUN.value: self.client.get_run,
             EntityType.EXPERIMENT.value: self.client.get_experiment,
@@ -271,6 +273,7 @@ class EntityReadsMixin:
                     EntityType.SESSION.value,
                     EntityType.SUB_NOTE.value,
                     EntityType.PAPER.value,
+                    EntityType.THREAD.value,
                 ]
             )
             raise errors.ValidationError(

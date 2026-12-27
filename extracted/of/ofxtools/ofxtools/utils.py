@@ -7,23 +7,44 @@ import calendar
 import datetime
 import math
 import os
+import sys
+import warnings
 import xml.etree.ElementTree as ET
-from collections.abc import Callable, Iterable, Iterator, Sequence
+from collections.abc import Callable, Hashable, Iterable, Iterator, Sequence
 from itertools import filterfalse, groupby, tee
 from itertools import pairwise as pairwise
-from typing import Any
+from typing import TYPE_CHECKING, Any, TypeVar, final
 from xml.etree.ElementTree import indent as indent
 from xml.sax.saxutils import escape
 
 # local imports
 from ofxtools.lib import NUMBERING_AGENCIES
 
+if sys.version_info >= (3, 12):
+    from typing import override as override
+elif TYPE_CHECKING:
+    from typing_extensions import override as override
+else:
+
+    def override(method):
+        """Stand-in for ``typing.override`` (Python 3.12+), which only marks
+        methods for type checkers and does nothing at runtime."""
+        return method
+
+
+_T = TypeVar("_T")
+
 
 class classproperty(property):
     """Descriptor that makes a classmethod behave like a property."""
 
-    def __get__(self, cls: Any, owner: type) -> Any:  # type: ignore[override]
-        return self.fget.__get__(None, owner)()  # type: ignore[union-attr]
+    # Unlike property, also returns the value when read from the class
+    @override
+    def __get__(self, cls: Any, owner: type) -> Any:  # type: ignore[override]  # pyright: ignore[reportIncompatibleMethodOverride]
+        fget = self.fget
+        if fget is None:
+            raise AttributeError("classproperty has no getter")
+        return fget.__get__(None, owner)()
 
 
 def fixpath(path: str) -> str:
@@ -35,7 +56,11 @@ def fixpath(path: str) -> str:
     return path
 
 
-def collapseToSingle(items: Sequence[Any], label: str) -> Any:
+# Item type for collapseToSingle(), which puts the items in a set
+_H = TypeVar("_H", bound=Hashable)
+
+
+def collapseToSingle(items: Sequence[_H], label: str) -> _H:
     """
     Given a sequence of repeated items, return the item that's repeated.
     Throw an error if sequence is empty or contains >1 distinct item.
@@ -84,8 +109,8 @@ def all_equal(iterable: Iterable[Any]) -> bool:
 
 
 def partition(
-    pred: Callable[..., Any], iterable: Iterable[Any]
-) -> tuple[Iterator[Any], Iterator[Any]]:
+    pred: Callable[[_T], object], iterable: Iterable[_T]
+) -> tuple[Iterator[_T], Iterator[_T]]:
     """
     Use a predicate to partition entries into false entries and true entries
     """
@@ -137,7 +162,9 @@ def cusip_checksum(base: str) -> str:
     """
 
     def encode(index: int, char: str) -> str:
-        num = {"*": 36, "@": 37, "#": 38}.get(char, int(char, 36))
+        # int() only knows digits and letters, so handle these separately
+        special = {"*": 36, "@": 37, "#": 38}
+        num = special[char] if char in special else int(char, 36)
         return str(num * 2) if index % 2 else str(num)
 
     if len(base) != 8:
@@ -222,35 +249,30 @@ def sedol2isin(sedol: str, nation: str | None = None) -> str:
     return base + isin_checksum(base)
 
 
-UTC: datetime.tzinfo
-try:
-    # If pytz is installed then use that.
-    import pytz
+# The standard library's UTC.  (ofxtools used pytz's UTC when pytz was installed,
+# and its own tzinfo class otherwise.)
+UTC = datetime.UTC
 
-    UTC = pytz.UTC
-except ImportError:
-    # Otherwise create our own UTC tzinfo.
-    class _UTC(datetime.tzinfo):
-        def tzname(self, dt: datetime.datetime | None) -> str | None:
-            """datetime -> string name of time zone."""
-            return "UTC"
 
-        def utcoffset(self, dt: datetime.datetime | None) -> datetime.timedelta | None:
-            """datetime -> minutes east of UTC (negative for west of UTC)"""
-            return datetime.timedelta(0)
+# Directory of the ofxtools package, with a trailing separator
+_PACKAGE_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "")
 
-        def dst(self, dt: datetime.datetime | None) -> datetime.timedelta | None:
-            """datetime -> DST offset in minutes east of UTC.
 
-            Return 0 if DST not in effect.  utcoffset() must include the DST
-            offset.
-            """
-            return datetime.timedelta(0)
-
-        def __repr__(self) -> str:
-            return "<UTC>"
-
-    UTC = _UTC()
+def warn_caller(message: str, category: type[Warning]) -> None:
+    """
+    Issue a warning attributed to the first caller outside ofxtools, rather
+    than to the ofxtools code that noticed the problem, which may be several
+    calls deep (e.g. in parsing nested aggregates).  This is what
+    ``warnings.warn(skip_file_prefixes=...)`` does, from Python 3.12.
+    """
+    stacklevel = 2  # The caller of warn_caller()
+    frame = sys._getframe(1)
+    while frame.f_back is not None and frame.f_code.co_filename.startswith(
+        _PACKAGE_DIR
+    ):
+        frame = frame.f_back
+        stacklevel += 1
+    warnings.warn(message, category, stacklevel=stacklevel)
 
 
 def findEaster(year: int) -> datetime.date:
@@ -282,6 +304,7 @@ def findEaster(year: int) -> datetime.date:
     return datetime.date(y, m, d)
 
 
+@final
 class NYSEcalendar:
     """
     NYSE holiday calendar.

@@ -14,15 +14,15 @@ import pytest
 
 from shipmill.agents import AgentsConfig
 from shipmill.autonomy import Hold
-from shipmill.cli import _gate_exit
 from shipmill.config import Table
-from shipmill.domain.gate.gate_records import CatchUp, How
+from shipmill.domain.gate.gate_records import Action, CatchUp, How
 from shipmill.domain.gate.session_waits import Waiting
 from shipmill.domain.gate.worktrees import Judged
 from shipmill.errors import ReleaseError
-from shipmill.gate import Action, Decision, state_dir, tick_lines, tick_record
-from shipmill.host.git import Git
+from shipmill.host.git import Git, state_dir
 
+from .gate_wiring import exit_of
+from .old_tick import Decision, tick_lines, tick_record
 from .test_gate import ISSUES, FakeClaude, cfg, host, on_hold
 from .test_worktrees import run
 from .tick_cases import gate
@@ -231,7 +231,7 @@ def test_886_a_failed_catch_up_prints_one_line_and_leaves_the_tick_as_it_was(rep
     assert dataclasses.replace(failed[0], catch_up=None) == clean[0]
     assert lines(failed) == [*lines(clean), f"  catch-up failed: {catch.error}"]
     assert record(failed) == {"branch": None, "behind": 0, "how": None, "error": catch.error}
-    assert _gate_exit(failed[0]) == _gate_exit(clean[0]) == 0
+    assert exit_of(failed[0]) == exit_of(clean[0]) == 0
     # #2484: tick.json's second write records the catch-up's failure, as --json does, and nothing else changes
     written = json.loads((state_dir(repo.git(repo.root / GATE)) / "tick.json").read_text(encoding="utf-8"))
     assert written["catch_up"] == record(failed) and written["action"] == clean[0].action.value

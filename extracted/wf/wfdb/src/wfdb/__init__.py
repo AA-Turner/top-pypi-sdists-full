@@ -1,3 +1,4 @@
+from wfdb.io._frame_rate import frame_rate
 from wfdb.io._segment_write import write_segments
 from wfdb.io.annotation import (
     Annotation,
@@ -66,12 +67,14 @@ from wfdb.io.record import (
     write_record,
     wrsamp,
 )
+from wfdb.io.segment_split import TimedSegment, split_segments
 from wfdb.io.segment_values import (
     SegmentData,
     SegmentedRecordData,
     SegmentedRecordMetadata,
     read_segments,
 )
+from wfdb.io.segment_writer import SegmentedRecordWriter
 from wfdb.io.signal_values import ExpandedSignals, RecordData, UniformSignals
 from wfdb.io.signal_write import write_signals
 from wfdb.plot.plot import plot_all_records, plot_items, plot_wfdb

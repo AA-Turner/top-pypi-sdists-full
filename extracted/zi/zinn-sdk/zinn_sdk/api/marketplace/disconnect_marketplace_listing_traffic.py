@@ -8,6 +8,7 @@ import httpx
 from ... import errors
 from ...client import AuthenticatedClient, Client
 from ...models.error import Error
+from ...models.marketplace_traffic_verification import MarketplaceTrafficVerification
 from ...types import Response
 
 
@@ -25,7 +26,14 @@ def _get_kwargs(
     return _kwargs
 
 
-def _parse_response(*, client: AuthenticatedClient | Client, response: httpx.Response) -> Any | Error | None:
+def _parse_response(
+    *, client: AuthenticatedClient | Client, response: httpx.Response
+) -> Any | Error | MarketplaceTrafficVerification | None:
+    if response.status_code == 202:
+        response_202 = MarketplaceTrafficVerification.from_dict(response.json())
+
+        return response_202
+
     if response.status_code == 204:
         response_204 = cast(Any, None)
         return response_204
@@ -46,7 +54,9 @@ def _parse_response(*, client: AuthenticatedClient | Client, response: httpx.Res
         return None
 
 
-def _build_response(*, client: AuthenticatedClient | Client, response: httpx.Response) -> Response[Any | Error]:
+def _build_response(
+    *, client: AuthenticatedClient | Client, response: httpx.Response
+) -> Response[Any | Error | MarketplaceTrafficVerification]:
     return Response(
         status_code=HTTPStatus(response.status_code),
         content=response.content,
@@ -59,14 +69,14 @@ def sync_detailed(
     listing_id: UUID,
     *,
     client: AuthenticatedClient | Client,
-) -> Response[Any | Error]:
+) -> Response[Any | Error | MarketplaceTrafficVerification]:
     """Disconnect Google Analytics from your listing.
 
-     Forgets the stored token (Vault) and deletes the figures, and takes the badge off the public
-    listing. It does NOT revoke at Google, because Google's revoke withdraws the whole account's grant
-    to Zinn®'s one Google app (every other listing, Zinn® SEO site and report sink connected with that
-    account would stop). Remove Zinn®'s access at Google, if wanted, at
-    myaccount.google.com/permissions.
+     Requires `marketplace.sell` in the seller's organisation. Forgets the stored token (Vault) and
+    deletes the figures, and takes the badge off the public listing. It does NOT revoke at Google,
+    because Google's revoke withdraws the whole account's grant to Zinn®'s one Google app (every other
+    listing, Zinn® SEO site and report sink connected with that account would stop). Remove Zinn®'s
+    access at Google, if wanted, at myaccount.google.com/permissions.
 
     Args:
         listing_id (UUID):
@@ -76,7 +86,7 @@ def sync_detailed(
         httpx.TimeoutException: If the request takes longer than Client.timeout.
 
     Returns:
-        Response[Any | Error]
+        Response[Any | Error | MarketplaceTrafficVerification]
     """
 
     kwargs = _get_kwargs(
@@ -94,14 +104,14 @@ def sync(
     listing_id: UUID,
     *,
     client: AuthenticatedClient | Client,
-) -> Any | Error | None:
+) -> Any | Error | MarketplaceTrafficVerification | None:
     """Disconnect Google Analytics from your listing.
 
-     Forgets the stored token (Vault) and deletes the figures, and takes the badge off the public
-    listing. It does NOT revoke at Google, because Google's revoke withdraws the whole account's grant
-    to Zinn®'s one Google app (every other listing, Zinn® SEO site and report sink connected with that
-    account would stop). Remove Zinn®'s access at Google, if wanted, at
-    myaccount.google.com/permissions.
+     Requires `marketplace.sell` in the seller's organisation. Forgets the stored token (Vault) and
+    deletes the figures, and takes the badge off the public listing. It does NOT revoke at Google,
+    because Google's revoke withdraws the whole account's grant to Zinn®'s one Google app (every other
+    listing, Zinn® SEO site and report sink connected with that account would stop). Remove Zinn®'s
+    access at Google, if wanted, at myaccount.google.com/permissions.
 
     Args:
         listing_id (UUID):
@@ -111,7 +121,7 @@ def sync(
         httpx.TimeoutException: If the request takes longer than Client.timeout.
 
     Returns:
-        Any | Error
+        Any | Error | MarketplaceTrafficVerification
     """
 
     return sync_detailed(
@@ -124,14 +134,14 @@ async def asyncio_detailed(
     listing_id: UUID,
     *,
     client: AuthenticatedClient | Client,
-) -> Response[Any | Error]:
+) -> Response[Any | Error | MarketplaceTrafficVerification]:
     """Disconnect Google Analytics from your listing.
 
-     Forgets the stored token (Vault) and deletes the figures, and takes the badge off the public
-    listing. It does NOT revoke at Google, because Google's revoke withdraws the whole account's grant
-    to Zinn®'s one Google app (every other listing, Zinn® SEO site and report sink connected with that
-    account would stop). Remove Zinn®'s access at Google, if wanted, at
-    myaccount.google.com/permissions.
+     Requires `marketplace.sell` in the seller's organisation. Forgets the stored token (Vault) and
+    deletes the figures, and takes the badge off the public listing. It does NOT revoke at Google,
+    because Google's revoke withdraws the whole account's grant to Zinn®'s one Google app (every other
+    listing, Zinn® SEO site and report sink connected with that account would stop). Remove Zinn®'s
+    access at Google, if wanted, at myaccount.google.com/permissions.
 
     Args:
         listing_id (UUID):
@@ -141,7 +151,7 @@ async def asyncio_detailed(
         httpx.TimeoutException: If the request takes longer than Client.timeout.
 
     Returns:
-        Response[Any | Error]
+        Response[Any | Error | MarketplaceTrafficVerification]
     """
 
     kwargs = _get_kwargs(
@@ -157,14 +167,14 @@ async def asyncio(
     listing_id: UUID,
     *,
     client: AuthenticatedClient | Client,
-) -> Any | Error | None:
+) -> Any | Error | MarketplaceTrafficVerification | None:
     """Disconnect Google Analytics from your listing.
 
-     Forgets the stored token (Vault) and deletes the figures, and takes the badge off the public
-    listing. It does NOT revoke at Google, because Google's revoke withdraws the whole account's grant
-    to Zinn®'s one Google app (every other listing, Zinn® SEO site and report sink connected with that
-    account would stop). Remove Zinn®'s access at Google, if wanted, at
-    myaccount.google.com/permissions.
+     Requires `marketplace.sell` in the seller's organisation. Forgets the stored token (Vault) and
+    deletes the figures, and takes the badge off the public listing. It does NOT revoke at Google,
+    because Google's revoke withdraws the whole account's grant to Zinn®'s one Google app (every other
+    listing, Zinn® SEO site and report sink connected with that account would stop). Remove Zinn®'s
+    access at Google, if wanted, at myaccount.google.com/permissions.
 
     Args:
         listing_id (UUID):
@@ -174,7 +184,7 @@ async def asyncio(
         httpx.TimeoutException: If the request takes longer than Client.timeout.
 
     Returns:
-        Any | Error
+        Any | Error | MarketplaceTrafficVerification
     """
 
     return (

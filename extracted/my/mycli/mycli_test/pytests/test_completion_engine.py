@@ -1003,6 +1003,7 @@ def test_suggest_type_handles_parser_results_shorter_than_cursor(monkeypatch):
         ('/redirectformat ', [{'type': 'table_format'}]),
         ('/f ', [{'type': 'favoritequery'}]),
         ('/fs ', [{'type': 'favoritequery'}]),
+        ('/fs rep', [{'type': 'favoritequery'}]),
         ('/fd ', [{'type': 'favoritequery'}]),
         ('/f report', [{'type': 'favoritequery'}]),
         ('/f report ', [{'type': 'favoritequery_template_key', 'name': 'report', 'used_keys': set()}]),
@@ -1176,8 +1177,9 @@ def test_suggest_type_handles_parser_results_shorter_than_cursor(monkeypatch):
         ('/once ', [{'type': 'file_name', 'all_files': True}]),
         ('tee ', [{'type': 'file_name', 'all_files': True}]),
         ('/tee ', [{'type': 'file_name', 'all_files': True}]),
-        ('/e ', [{'type': 'file_name'}]),
-        ('/edit ', [{'type': 'file_name'}]),
+        ('/e ', [{'type': 'file_name', 'quote_spaces': True, 'source_filename': ''}]),
+        ('/edit ', [{'type': 'file_name', 'quote_spaces': True, 'source_filename': ''}]),
+        ('\\e "my queries/r', [{'type': 'file_name', 'quote_spaces': True, 'source_filename': '"my queries/r'}]),
         ('/llm ', [{'type': 'llm'}]),
         ('/ai ', [{'type': 'llm'}]),
         ('/config ', [{'type': 'special_subcommand', 'subcommands': ['help', 'get', 'search', 'edit']}]),
@@ -1295,6 +1297,9 @@ def test_short_format_commands_suggest_table_formats(command: str, argument: str
         ('/favorite save report ', ''),
         ('/favorite save report SELECT * FROM ', 'SELECT * FROM '),
         (r'\favorite SAVE report SELECT col', 'SELECT col'),
+        ('/fs report ', ''),
+        ('/fs report SELECT * FROM ', 'SELECT * FROM '),
+        (r'\fs report SELECT col', 'SELECT col'),
     ],
 )
 def test_suggest_special_routes_favorite_save_query_to_sql_completion(monkeypatch, text: str, query: str) -> None:
@@ -1746,6 +1751,84 @@ def test_revoke_from_suggests_users(text: str) -> None:
     assert suggest_type(text, text) == [{'type': 'user'}]
 
 
+@pytest.mark.parametrize(
+    'text',
+    [
+        'ALTER TABLE a ADD FOREIGN KEY (b_id) REFERENCES ',
+        'CREATE TABLE a (b_id INT REFERENCES ',
+        'CREATE TABLE a (b_id INT, FOREIGN KEY (b_id)\nREFERENCES us',
+    ],
+)
+def test_references_suggests_tables(text: str) -> None:
+    assert suggest_type(text, text) == [{'type': 'table', 'schema': []}, {'type': 'database'}]
+
+
+def test_references_suggests_tables_of_schema() -> None:
+    text = 'CREATE TABLE a (b_id INT REFERENCES test.'
+    assert suggest_type(text, text) == [{'type': 'table', 'schema': 'test'}]
+
+
+def test_references_privilege_does_not_suggest_tables() -> None:
+    text = 'GRANT SELECT, REFERENCES '
+    assert suggest_type(text, text) == [{'type': 'keyword'}]
+
+
+@pytest.mark.parametrize('columns', ['', 'i', 'id, ', 'id, na', 'id DESC, ', 'name(10), ', '(LOWER('])
+@pytest.mark.parametrize(
+    ('start', 'table'),
+    [
+        ('ALTER TABLE a ADD FOREIGN KEY (b_id) REFERENCES b (', (None, 'b', None)),
+        ('ALTER TABLE a ADD FOREIGN KEY (b_id) REFERENCES test.b(', ('test', 'b', None)),
+        ('CREATE TABLE a (b_id INT REFERENCES b (', (None, 'b', None)),
+        ('CREATE TABLE a (c_id INT REFERENCES c (id), b_id INT REFERENCES b (', (None, 'b', None)),
+        ('CREATE INDEX i ON b (', (None, 'b', None)),
+        ('CREATE INDEX i ON `my b` (', (None, 'my b', None)),
+        ('CREATE INDEX i ON user (', (None, 'user', None)),
+        ('CREATE UNIQUE INDEX i USING BTREE\nON test.b\n(', ('test', 'b', None)),
+    ],
+)
+def test_column_list_suggests_columns_of_its_table(start: str, columns: str, table: tuple[str | None, str, None]) -> None:
+    text = start + columns
+    for full_text in (text, text + ') COMMENT "c"'):
+        assert suggest_type(full_text, text) == [{'type': 'column', 'tables': [table]}]
+
+
+@pytest.mark.parametrize(
+    ('text', 'tables'),
+    [
+        # The list of b is closed.
+        ('ALTER TABLE a ADD FOREIGN KEY (b_id) REFERENCES b (id), ADD INDEX (', ['a']),
+        # This ON belongs to a join, so LOWER is not a table.
+        ('CREATE VIEW v AS SELECT * FROM a JOIN b ON LOWER (', ['a', 'b']),
+        ('CREATE VIEW v AS SELECT * FROM a USE INDEX (i), b JOIN c ON LOWER (', ['a']),
+    ],
+)
+def test_other_parentheses_suggest_columns_of_statement_tables(text: str, tables: list[str]) -> None:
+    (suggestion,) = suggest_type(text, text)
+    assert suggestion['type'] == 'column'
+    assert [table for _schema, table, _alias in suggestion['tables']] == tables
+
+
+@pytest.mark.parametrize('text', ['CREATE INDEX i ON b (id ', 'CREATE INDEX i ON b (id DE', 'CREATE INDEX i ON b (id) '])
+def test_index_column_is_followed_by_keywords(text: str) -> None:
+    assert suggest_type(text, text) == [{'type': 'keyword'}]
+
+
+@pytest.mark.parametrize(
+    'text',
+    [
+        "LOAD DATA INFILE 'f' INTO TABLE a (",
+        "LOAD DATA INFILE 'f' INTO TABLE a FIELDS TERMINATED BY ',' (",
+        "LOAD DATA LOCAL INFILE 'f' INTO TABLE a (id, @name) SET ",
+    ],
+)
+def test_load_data_suggests_columns_of_its_table(text: str) -> None:
+    (suggestion,) = suggest_type(text, text)
+    assert suggestion['type'] == 'column'
+    # sqlparse mistakenly takes the word after the table as its alias.
+    assert suggestion['tables'][0][:2] == (None, 'a')
+
+
 def test_distinct_suggests_cols():
     suggestions = suggest_type("SELECT DISTINCT ", "SELECT DISTINCT ")
     assert suggestions == [{"type": "column", "tables": []}]
@@ -1911,6 +1994,44 @@ def test_outer_table_reference_in_exists_subquery_suggests_columns():
         {"type": "view", "schema": "f"},
         {"type": "function", "schema": "f"},
     ]
+
+
+@pytest.mark.parametrize(
+    'text',
+    [
+        'SELECT id FROM foo UNION SELECT | FROM bar b',
+        'SELECT id FROM foo UNION SELECT id FROM bar b WHERE |',
+        'SELECT id FROM foo UNION SELECT id FROM bar b WHERE id = 1 AND |',
+        'SELECT * FROM foo JOIN (SELECT | FROM bar b) d ON d.id = foo.id',
+    ],
+)
+def test_suggests_cols_of_the_current_query(text: str) -> None:
+    before_cursor, after_cursor = text.split('|')
+    suggestions = suggest_type(before_cursor + after_cursor, before_cursor)
+    assert sorted_dicts(suggestions) == sorted_dicts([
+        {'type': 'column', 'tables': [(None, 'bar', 'b')]},
+        {'type': 'function', 'schema': []},
+        {'type': 'introducer'},
+        {'type': 'alias', 'aliases': ['b']},
+    ])
+
+
+def test_sub_select_suggests_cols_of_both_queries() -> None:
+    before_cursor = 'SELECT * FROM foo f WHERE id IN (SELECT '
+    suggestions = suggest_type(before_cursor + ' FROM bar b)', before_cursor)
+    assert sorted_dicts(suggestions) == sorted_dicts([
+        {'type': 'column', 'tables': [(None, 'bar', 'b'), (None, 'foo', 'f')]},
+        {'type': 'function', 'schema': []},
+        {'type': 'introducer'},
+        {'type': 'alias', 'aliases': ['b', 'f']},
+    ])
+
+
+def test_union_suggests_enum_values_of_its_query() -> None:
+    text = "SELECT id FROM foo UNION SELECT id FROM bar WHERE status = '"
+    (suggestion,) = suggest_type(text, text)
+    assert suggestion['type'] == 'enum_value'
+    assert suggestion['tables'] == [(None, 'bar', None)]
 
 
 @pytest.mark.parametrize(
@@ -2538,6 +2659,39 @@ def test_inside_quotes_05():
 def test_inside_quotes_06():
     text = 'select ""'
     assert is_inside_quotes(text, len(text)) is False
+
+
+@pytest.mark.parametrize(
+    ['text', 'expected'],
+    [
+        ("-- don't\nselect ",          False),
+        ("# don't\nselect ",           False),
+        ("/* don't */ select ",        False),
+        ("select 1 -- don't",          False),
+        ("select 1 /* don't",          False),
+        ('-- the `id\nselect ',        False),
+        ("-- don't\nselect '",         'single'),
+        ("/* don't */ select `",       'backtick'),
+        ("select '-- ",                'single'),
+        ("select '# ",                 'single'),
+        ('select "/* ',                'double'),
+        ('select `# ',                 'backtick'),
+        ("select '-- a' '",            'single'),
+        ("select 5--'",                'single'),
+        ("/*!80000 select '",          'single'),
+    ]
+)  # fmt: skip
+def test_inside_quotes_skips_comments(text: str, expected: str | bool) -> None:
+    assert is_inside_quotes(text, len(text)) == expected
+
+
+@pytest.mark.parametrize('comment', ["-- don't\n", "# don't\n", "/* don't */ ", '-- 5" wide\n'])
+def test_suggestions_after_comment_with_quote(comment: str) -> None:
+    text = comment + 'select * from us'
+    assert suggest_type(text, text) == suggest_type('select * from us', 'select * from us')
+
+    text = 'select * from users where ' + comment + 'na'
+    assert suggest_type(text, text) == suggest_type('select * from users where na', 'select * from users where na')
 
 
 @pytest.mark.parametrize(

@@ -16,7 +16,7 @@ __all__ = [
 ]
 
 # set by CI
-flet_version = "1.2.0"
+flet_version = "1.2.1"
 """
 The Flet version in use.
 

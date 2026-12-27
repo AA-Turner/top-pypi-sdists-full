@@ -42,20 +42,23 @@ pub fn inline_image_frame_struct(
 ) -> Option<InlineImageFrame> {
     // Either screen: it may have switched since the image was placed.
     let graphic = term.graphics_store().placement_by_id(image_id)?;
-    if graphic.pixels.len() > MAX_INLINE_IMAGE_BYTES {
+    // The frame has no field for a source crop or for rows that scrolled off
+    // the top: send only the pixels on screen.
+    let (width, height, data) = graphic.visible_rgba(term.cell_dimensions())?;
+    if data.len() > MAX_INLINE_IMAGE_BYTES {
         crate::debug_error!(
             "STREAMING",
             "inline image {} ({}x{}) not streamed: {} payload bytes exceed the {} wire cap",
             image_id,
-            graphic.width,
-            graphic.height,
-            graphic.pixels.len(),
+            width,
+            height,
+            data.len(),
             MAX_INLINE_IMAGE_BYTES
         );
         return None;
     }
-    let width = u32::try_from(graphic.width).ok()?;
-    let height = u32::try_from(graphic.height).ok()?;
+    let width = u32::try_from(width).ok()?;
+    let height = u32::try_from(height).ok()?;
     let (col, row) = graphic.position;
     let col = u32::try_from(col).unwrap_or(0);
     let row = u32::try_from(row).unwrap_or(0);
@@ -67,7 +70,7 @@ pub fn inline_image_frame_struct(
         height,
         // One copy per event, never per subscriber: the broadcaster hands
         // the finished frame to each matched client by reference.
-        data: graphic.pixels.as_ref().clone(),
+        data: data.into_owned(),
         col,
         row,
         pane: None,
@@ -198,6 +201,63 @@ mod tests {
 
         // An unknown id fetches nothing rather than fabricating a frame.
         assert!(inline_image_frame(&term, id + 999, None).is_none());
+    }
+
+    /// R3-038: the rows of an image that scrolled off the top are not sent;
+    /// the frame's first pixel row is the one the terminal shows at `row`.
+    #[test]
+    fn rows_scrolled_off_the_top_are_cut_from_the_frame() {
+        use base64::Engine as _;
+        // Ten 20-pixel bands, each a different shade.
+        let pixels: Vec<u8> = (0..200u32)
+            .flat_map(|y| [(y / 20) as u8 * 20, 0, 0, 255].repeat(8))
+            .collect();
+        let data = base64::engine::general_purpose::STANDARD.encode(pixels);
+        // Native size, scaled by r=, scaled by c= alone: (keys, first band).
+        for (keys, rows_high) in [("", 10usize), (",r=20", 20), (",c=2", 25)] {
+            let mut term = Terminal::new(20, 6);
+            term.set_cell_dimensions(10, 20);
+            term.process(format!("\x1b_Ga=T,f=32,s=8,v=200{keys};{data}\x1b\\").as_bytes());
+            let graphic = term.all_graphics()[0].clone();
+            let hidden = graphic.scroll_offset_rows;
+            assert!(hidden > 0, "{keys}: the image did not scroll");
+            let frame = inline_image_frame_struct(&term, graphic.id, None).expect(keys);
+            let cut = 200 * hidden / rows_high;
+            assert_eq!((frame.row, frame.height as usize), (0, 200 - cut), "{keys}");
+            assert_eq!(frame.data.len(), 8 * (200 - cut) * 4, "{keys}");
+            assert_eq!(frame.data[0], (cut / 20) as u8 * 20, "{keys}");
+        }
+    }
+
+    /// R3-038: a placement's source crop (`x=`, `y=`, `w=`, `h=`) is what
+    /// the terminal shows, and rows scrolled off are cut from the crop.
+    #[test]
+    fn the_frame_holds_the_placements_source_crop() {
+        use base64::Engine as _;
+        // 40x80: each pixel's red is its column, green its row.
+        let pixels: Vec<u8> = (0..80u8)
+            .flat_map(|y| (0..40u8).flat_map(move |x| [x, y, 0, 255]))
+            .collect();
+        let data = base64::engine::general_purpose::STANDARD.encode(pixels);
+        for (keys, scroll, expected) in [
+            (",x=10,y=20,w=15,h=40", false, (15, 40, 10, 20)),
+            (",y=20,h=40", false, (40, 40, 0, 20)),
+            (",x=10,y=20,w=15,h=40", true, (15, 20, 10, 40)),
+            // r=4 stretches the crop over four rows.
+            (",y=20,h=40,r=4", true, (40, 30, 0, 30)),
+        ] {
+            let mut term = Terminal::new(20, 4);
+            term.set_cell_dimensions(10, 20);
+            term.process(format!("\x1b_Ga=T,f=32,s=40,v=80,C=1{keys};{data}\x1b\\").as_bytes());
+            if scroll {
+                term.process(b"\x1b[4;1H\n");
+            }
+            let id = term.all_graphics()[0].id;
+            let frame = inline_image_frame_struct(&term, id, None).expect(keys);
+            let got = (frame.width, frame.height, frame.data[0], frame.data[1]);
+            assert_eq!(got, expected, "{keys} scroll {scroll}");
+            assert_eq!(frame.data.len() as u32, frame.width * frame.height * 4);
+        }
     }
 
     /// criterion (a): an oversize payload is dropped with a diagnostic, not

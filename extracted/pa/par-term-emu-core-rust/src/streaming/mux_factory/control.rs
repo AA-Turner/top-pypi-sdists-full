@@ -22,6 +22,7 @@ pub(super) struct InputConn {
 
 impl InputConn {
     pub(super) fn open(socket: &std::path::Path) -> io::Result<Self> {
+        #[cfg(unix)]
         use interprocess::local_socket::traits::Stream as _;
         let mut writer = crate::mux::connect_local_stream(socket)?;
         let reader = writer.try_clone()?;
@@ -268,6 +269,16 @@ pub(super) fn parse_cwd_token(line: &str) -> Option<String> {
         .split_whitespace()
         .find_map(|t| t.strip_prefix("cwd="))?;
     decode_b64(value)
+}
+
+/// The `cell=WxH` token: the pane terminal's cell pixel size. A daemon that
+/// does not report it runs its panes at 10x20.
+pub(super) fn parse_cell_token(line: &str) -> (u32, u32) {
+    line.split_whitespace()
+        .find_map(|t| t.strip_prefix("cell="))
+        .and_then(|value| value.split_once('x'))
+        .and_then(|(w, h)| Some((w.parse().ok()?, h.parse().ok()?)))
+        .unwrap_or((10, 20))
 }
 
 /// Whether the row carries `reflow=1` (ENH-045): the daemon-side pane

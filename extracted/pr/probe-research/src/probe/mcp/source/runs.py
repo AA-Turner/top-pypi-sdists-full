@@ -172,8 +172,7 @@ class RunReadsMixin:
         query: RunListQuery = RunListQuery(),
         people: PeopleFilters = PeopleFilters(),
     ) -> RunsPage:
-        """``GET /v1/runs``: one page of the lab's runs, NEWEST FIRST (or in ``query.order``, one top-N page and no
-        cursor), the keyset cursor past it, and the keys ``latest_metrics=["*"]`` resolved to. ``active`` is the
+        """``GET /v1/runs``: one page of the lab's runs, NEWEST FIRST (or in ``query.order``), the keyset cursor past it, and the keys ``latest_metrics=["*"]`` resolved to. ``active`` is the
         server's liveness filter (status running AND a heartbeat inside the window), not a status."""
         page = self.client.list_runs(
             project_id=project_id,

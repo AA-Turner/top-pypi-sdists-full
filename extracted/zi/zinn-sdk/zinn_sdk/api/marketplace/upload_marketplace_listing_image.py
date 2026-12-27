@@ -83,10 +83,10 @@ def sync_detailed(
 ) -> Response[Error | MarketplaceImage]:
     """Upload one image to a listing.
 
-     The bytes are decoded to decide the format — the declared `Content-Type` and the filename are both
-    caller-chosen — checked against the listing type's policy, stripped of EXIF and re-encoded with
-    orientation applied, and only then stored. A rejected upload leaves nothing behind: no object, no
-    row.
+     Requires `marketplace.sell` in the seller's organisation. The bytes are decoded to decide the format
+    — the declared `Content-Type` and the filename are both caller-chosen — checked against the listing
+    type's policy, stripped of EXIF and re-encoded with orientation applied, and only then stored. A
+    rejected upload leaves nothing behind: no object, no row.
 
     ⛔⛔ **EXIF is removed before storage, not on the way out.** A phone photo of a house for sale carries
     the GPS coordinates of the house.
@@ -130,10 +130,10 @@ def sync(
 ) -> Error | MarketplaceImage | None:
     """Upload one image to a listing.
 
-     The bytes are decoded to decide the format — the declared `Content-Type` and the filename are both
-    caller-chosen — checked against the listing type's policy, stripped of EXIF and re-encoded with
-    orientation applied, and only then stored. A rejected upload leaves nothing behind: no object, no
-    row.
+     Requires `marketplace.sell` in the seller's organisation. The bytes are decoded to decide the format
+    — the declared `Content-Type` and the filename are both caller-chosen — checked against the listing
+    type's policy, stripped of EXIF and re-encoded with orientation applied, and only then stored. A
+    rejected upload leaves nothing behind: no object, no row.
 
     ⛔⛔ **EXIF is removed before storage, not on the way out.** A phone photo of a house for sale carries
     the GPS coordinates of the house.
@@ -172,10 +172,10 @@ async def asyncio_detailed(
 ) -> Response[Error | MarketplaceImage]:
     """Upload one image to a listing.
 
-     The bytes are decoded to decide the format — the declared `Content-Type` and the filename are both
-    caller-chosen — checked against the listing type's policy, stripped of EXIF and re-encoded with
-    orientation applied, and only then stored. A rejected upload leaves nothing behind: no object, no
-    row.
+     Requires `marketplace.sell` in the seller's organisation. The bytes are decoded to decide the format
+    — the declared `Content-Type` and the filename are both caller-chosen — checked against the listing
+    type's policy, stripped of EXIF and re-encoded with orientation applied, and only then stored. A
+    rejected upload leaves nothing behind: no object, no row.
 
     ⛔⛔ **EXIF is removed before storage, not on the way out.** A phone photo of a house for sale carries
     the GPS coordinates of the house.
@@ -217,10 +217,10 @@ async def asyncio(
 ) -> Error | MarketplaceImage | None:
     """Upload one image to a listing.
 
-     The bytes are decoded to decide the format — the declared `Content-Type` and the filename are both
-    caller-chosen — checked against the listing type's policy, stripped of EXIF and re-encoded with
-    orientation applied, and only then stored. A rejected upload leaves nothing behind: no object, no
-    row.
+     Requires `marketplace.sell` in the seller's organisation. The bytes are decoded to decide the format
+    — the declared `Content-Type` and the filename are both caller-chosen — checked against the listing
+    type's policy, stripped of EXIF and re-encoded with orientation applied, and only then stored. A
+    rejected upload leaves nothing behind: no object, no row.
 
     ⛔⛔ **EXIF is removed before storage, not on the way out.** A phone photo of a house for sale carries
     the GPS coordinates of the house.

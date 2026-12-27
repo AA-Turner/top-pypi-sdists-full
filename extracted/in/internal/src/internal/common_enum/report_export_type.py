@@ -6,3 +6,4 @@ class ReportExportTypeEnum(str, Enum):
     SERVICE_TICKET = "service_ticket"
     CUSTOMER = "customer"
     CAR_TRANSFER_ORDER = "car_transfer_order"
+    DAILY_OVERDUE_SUMMARY = "daily_overdue_summary"

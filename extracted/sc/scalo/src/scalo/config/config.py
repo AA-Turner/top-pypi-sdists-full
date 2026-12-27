@@ -1,12 +1,9 @@
-"""scalo Config: enterprise configuration with an automatic cascade.
-
-Provides zero-configuration, automatic cascade for Python applications.
-Just import and use - no cascade implementation needed!
+"""scalo Config: one settings object read from a seven-layer cascade.
 
 Configuration Cascade (7 Layers, highest wins)
 ====================================================
 
-ALL configuration automatically follows this priority (highest to lowest):
+Every setting follows this priority (highest to lowest):
 
     1. CLI args/switches  -> --host=X --port=Y (runtime, apps/CLIs only)
     2. ENV variables      -> MYAPP_DATABASE__HOST=prod.db.com (deployment)
@@ -40,16 +37,14 @@ ALL configuration automatically follows this priority (highest to lowest):
     6. defaults defaults.yaml               "localhost"         Safe default
     7. code     settings.get("db.host", "localhost")           Fallback
 
-**Zero Configuration Required - Automatic Cascade:**
+**Reading a setting:**
 
-    # Just import and use - cascade is AUTOMATIC via Dynaconf!
+    # An environment variable reaches settings once ENV_PREFIX names its prefix.
     from scalo.config import settings
 
-    # Direct attribute access (Pythonic)
-    host = settings.database.host         # Cascade automatic!
-    port = settings.database.port         # ENV > .env > files > defaults
+    host = settings.database.host
 
-    # Dict-style with fallback
+    # With a fallback
     host = settings.get("database.host", "localhost")
     timeout = settings.get("api.timeout", 30)
 
@@ -84,24 +79,12 @@ ALL configuration automatically follows this priority (highest to lowest):
     Each candidate is trimmed, and a blank value is treated as unset. The
     settings files are picked from the three variables alone.
 
-Quick Start
-===========
-
-    # Install
-    pip install scalo
-
-    # Use in your app (cascade automatic!)
-    from scalo.config import settings
-
-    db_host = settings.database.host    # No cascade logic needed!
-    api_key = settings.api.key          # ENV > .env > yaml > defaults
-
 Container-Aware Features
 ========================
 
 Beyond configuration, this module provides:
 - Auto-detection of container environments (K8s, Docker, bare metal)
-- Smart defaults for mount paths based on detected environment
+- Mount paths for the detected environment
 - Container deployment patterns (daemon, API, one-shot)
 - Standard path discovery (/config, /secrets, /data, /logs)
 
@@ -112,7 +95,6 @@ import logging
 import os
 import re
 import sys
-import tempfile
 import warnings
 from collections.abc import Collection, Mapping
 from dataclasses import dataclass, field
@@ -126,6 +108,7 @@ from dynaconf import Dynaconf
 from scalo._bools import TRUE_WORDS, read_bool
 from scalo._env_compat import control_flag, control_var, env_prefix
 from scalo._loguru_guard import install as guard_loguru
+from scalo._temp import system_temp_dir
 from scalo.config.env_layer import EnvLayer, warn_no_prefix
 from scalo.config.env_layer import loader_module as env_loader_module
 from scalo.config.file_layer import FileLayer
@@ -369,8 +352,7 @@ def detect_standard_mounts() -> dict[str, Path]:
             "/var/log",  # Fallback to general log dir
         ],
         "temp_dir": [
-            tempfile.gettempdir(),  # Universal standard
-            f"{tempfile.gettempdir()}/{app_name}",  # App-specific temp
+            str(system_temp_dir()),  # Universal standard
             "/app/tmp",  # Docker app temp
             "/var/tmp",  # Alternative system temp (checked, not created)  # noqa: S108  # nosec B108
             "/run/tmp",  # Runtime temp (tmpfs)
@@ -417,13 +399,14 @@ def get_default_mounts(environment: str, app_name: str, auto_detect: bool = True
     Returns:
         MountConfig with appropriate paths for the environment
     """
+    temp_dir = system_temp_dir()
     if not auto_detect:
         # Use generic paths when auto-detection is disabled
         return MountConfig(
             config_dir=Path("/app/config"),
             secrets_dir=Path("/app/secrets"),
             data_dir=Path("/app/data"),
-            temp_dir=Path(tempfile.gettempdir()),
+            temp_dir=temp_dir,
             logs_dir=Path("/app/logs"),
         )
 
@@ -440,7 +423,7 @@ def get_default_mounts(environment: str, app_name: str, auto_detect: bool = True
                 config_dir=detected.get("config_dir", Path("/config")),
                 secrets_dir=detected.get("secrets_dir", Path("/secrets")),
                 data_dir=detected.get("data_dir", Path("/data")),
-                temp_dir=detected.get("temp_dir", Path(tempfile.gettempdir())),
+                temp_dir=detected.get("temp_dir", temp_dir),
                 logs_dir=detected.get("logs_dir", Path("/logs")),
                 cache_dir=detected.get("cache_dir"),  # Optional
                 run_dir=detected.get("run_dir"),  # Optional
@@ -452,7 +435,7 @@ def get_default_mounts(environment: str, app_name: str, auto_detect: bool = True
                 config_dir=detected.get("config_dir", Path("/app/config")),
                 secrets_dir=detected.get("secrets_dir", Path("/app/secrets")),
                 data_dir=detected.get("data_dir", Path("/app/data")),
-                temp_dir=detected.get("temp_dir", Path(tempfile.gettempdir())),
+                temp_dir=detected.get("temp_dir", temp_dir),
                 logs_dir=detected.get("logs_dir", Path("/app/logs")),
                 cache_dir=detected.get("cache_dir"),  # Optional
                 run_dir=detected.get("run_dir"),  # Optional
@@ -465,7 +448,7 @@ def get_default_mounts(environment: str, app_name: str, auto_detect: bool = True
             config_dir=detected.get("config_dir", Path("/app/config")),
             secrets_dir=detected.get("secrets_dir", Path("/run/secrets")),
             data_dir=detected.get("data_dir", Path("/app/data")),
-            temp_dir=detected.get("temp_dir", Path(tempfile.gettempdir()) / app_name),
+            temp_dir=detected.get("temp_dir", temp_dir / app_name),
             logs_dir=detected.get("logs_dir", Path("/app/logs")),
             cache_dir=detected.get("cache_dir", Path("/app/cache")),
             run_dir=detected.get("run_dir", Path(f"/run/{app_name}")),
@@ -479,7 +462,7 @@ def get_default_mounts(environment: str, app_name: str, auto_detect: bool = True
             config_dir=home / f".config/{app_name}",
             secrets_dir=home / f".{app_name}/secrets",
             data_dir=home / f".local/share/{app_name}",
-            temp_dir=Path(tempfile.gettempdir()) / app_name,
+            temp_dir=temp_dir / app_name,
             logs_dir=home / f".local/share/{app_name}/logs",
             cache_dir=home / f".cache/{app_name}",
             run_dir=Path(f"/run/user/{os.getuid()}/{app_name}") if hasattr(os, "getuid") else None,
@@ -1271,9 +1254,8 @@ def get_logging_config():
     - LOG_LEVEL: Log level (DEBUG, INFO, WARNING, ERROR, CRITICAL)
     - LOG_FORMAT: Output format (auto, json, text; console, pretty and human
       are aliases of text)
-    - LOG_COLOR / NO_COLOR: Colour control; unset, ``logging.color`` decides,
+    - LOG_COLOR / NO_COLOR: Colour control. Unset or empty, ``logging.color`` decides,
       and with that unset too colour is on only when stderr is a TTY
-    - LOG_OUTPUT: Destination (stdout, stderr, file)
     - LOG_TIMESTAMP_FORMAT: Timestamp format (iso8601, rfc3339, unix, epoch)
     - LOG_CALLER: Include source location (true/false)
     - LOG_STACKTRACE_LEVEL: Minimum level for stack traces (ERROR, CRITICAL)
@@ -1305,18 +1287,13 @@ def get_logging_config():
     if not log_format:
         log_format = logging_config.get("format", "auto")
 
-    # LOG_OUTPUT: Destination (stdout, stderr, file)
-    log_output = os.getenv("LOG_OUTPUT")
-    if not log_output:
-        log_output = logging_config.get("output", "stderr")
-
     # LOG_COLOR, then NO_COLOR (https://no-color.org/), then logging.color, then the TTY check.
-    log_color = os.getenv("LOG_COLOR")
+    log_color = os.getenv("LOG_COLOR", "").strip()
     no_color = os.getenv("NO_COLOR")
     configured_color = logging_config.get("color")
-    if log_color is not None:
-        use_color = log_color.strip().lower() in TRUE_WORDS
-    elif no_color is not None:
+    if log_color:
+        use_color = log_color.lower() in TRUE_WORDS
+    elif no_color:
         use_color = False
     elif configured_color is not None:
         use_color = read_bool(configured_color, "logging.color")
@@ -1330,9 +1307,9 @@ def get_logging_config():
         timestamp_format = logging_config.get("timestamp_format", "rfc3339")
 
     # LOG_CALLER: Include source location
-    log_caller = os.getenv("LOG_CALLER")
-    if log_caller is not None:
-        include_caller = log_caller.strip().lower() in TRUE_WORDS
+    log_caller = os.getenv("LOG_CALLER", "").strip()
+    if log_caller:
+        include_caller = log_caller.lower() in TRUE_WORDS
     else:
         include_caller = read_bool(logging_config.get("caller"), "logging.caller", default=True)
 
@@ -1365,7 +1342,6 @@ def get_logging_config():
     resolved = {
         "level": log_level,
         "format": log_format,
-        "output": log_output,
         "color": use_color,
         "timestamp_format": timestamp_format,
         "caller": include_caller,
@@ -1592,7 +1568,7 @@ __all__ = [
     "detect_standard_mounts",
     # Helper functions
     "get_api_config",
-    "get_config",  # Get config with additional files (NEW!)
+    "get_config",  # Get config with additional files
     "get_container_config",
     "get_default_mounts",
     "get_environment",

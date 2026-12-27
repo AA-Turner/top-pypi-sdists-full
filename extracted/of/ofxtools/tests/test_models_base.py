@@ -4,14 +4,18 @@
 import copy
 import pickle
 import unittest
+import warnings
 import xml.etree.ElementTree as ET
 
 # local imports
-from ofxtools import Types, models
+from ofxtools import Types
 from ofxtools.models.base import (
     Aggregate,
     ElementList,
     OFXSpecError,
+    PrivateTagWarning,
+    UnknownTagWarning,
+    _models_by_tag,
 )
 from ofxtools.Types import (
     Bool,
@@ -62,16 +66,14 @@ class TESTELEMENTLIST(ElementList):
 class AggregateTestCase(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        # monkey-patch ofxtools.models so Aggregate.from_etree() picks up
-        # our fake OFX aggregates/elements
-        models.TESTSUBAGGREGATE = TESTSUBAGGREGATE
-        models.TESTAGGREGATE = TESTAGGREGATE
+        # Register our fake OFX aggregates so Aggregate.from_etree() finds them
+        _models_by_tag["TESTSUBAGGREGATE"] = TESTSUBAGGREGATE
+        _models_by_tag["TESTAGGREGATE"] = TESTAGGREGATE
 
     @classmethod
     def tearDownClass(cls):
-        # Remove monkey patch
-        del models.TESTSUBAGGREGATE
-        del models.TESTAGGREGATE
+        del _models_by_tag["TESTSUBAGGREGATE"]
+        del _models_by_tag["TESTAGGREGATE"]
 
     @property
     def instance_no_subagg(self):
@@ -299,6 +301,46 @@ class AggregateTestCase(unittest.TestCase):
     def testFromEtreeBadArg(self):
         with self.assertRaises(TypeError):
             Aggregate.from_etree(None)
+
+    def testFromEtreeUnknownRoot(self):
+        with self.assertRaises(ValueError):
+            Aggregate.from_etree(ET.Element("NOTAREALOFXTAG"))
+
+    def _withChild(self, tag, index):
+        """A valid TESTAGGREGATE with an extra child ``tag`` at ``index``"""
+        root = ET.Element("TESTAGGREGATE")
+        ET.SubElement(root, "METADATA").text = "metadata"
+        ET.SubElement(root, "REQ00").text = "Y"
+        ET.SubElement(root, "REQ11").text = "N"
+        extra = ET.Element(tag)
+        extra.text = "garbage"
+        root.insert(index, extra)
+        return root
+
+    def testFromEtreeUnknownTag(self):
+        #  OFXv1 Section 2.3.1: clients and servers must skip over tags they
+        #  don't recognize.  Skip one anywhere, with a warning.
+        for index in (0, 2, 3):
+            with self.subTest(index=index):
+                with self.assertWarns(UnknownTagWarning):
+                    instance = Aggregate.from_etree(self._withChild("FAKE", index))
+                self.assertEqual(instance.metadata, "metadata")
+                self.assertIs(instance.req00, True)
+                self.assertIs(instance.req11, False)
+
+    def testFromEtreePrivateTag(self):
+        # OFX section 2.7.1: tags containing '.' are private vendor extensions;
+        # skip them with PrivateTagWarning, not UnknownTagWarning
+        for index in (0, 2, 3):
+            with self.subTest(index=index):
+                with warnings.catch_warnings(record=True) as caught:
+                    warnings.simplefilter("always")
+                    instance = Aggregate.from_etree(
+                        self._withChild("VENDOR.PRIVATE", index)
+                    )
+                categories = [w.category for w in caught]
+                self.assertEqual(categories, [PrivateTagWarning])
+                self.assertEqual(instance.metadata, "metadata")
 
     def testGroom(self):
         pass
@@ -537,20 +579,18 @@ class UnsupportedTestCase(unittest.TestCase):
 class ListTestCase(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        # monkey-patch ofxtools.models so Aggregate.from_etree() picks up
-        # our fake OFX aggregates/elements
-        models.TESTSUBAGGREGATE = TESTSUBAGGREGATE
-        models.TESTAGGREGATE = TESTAGGREGATE
-        models.TESTAGGREGATE2 = TESTAGGREGATE2
-        models.TESTLIST = TESTLIST
+        # Register our fake OFX aggregates so Aggregate.from_etree() finds them
+        _models_by_tag["TESTSUBAGGREGATE"] = TESTSUBAGGREGATE
+        _models_by_tag["TESTAGGREGATE"] = TESTAGGREGATE
+        _models_by_tag["TESTAGGREGATE2"] = TESTAGGREGATE2
+        _models_by_tag["TESTLIST"] = TESTLIST
 
     @classmethod
     def tearDownClass(cls):
-        # Remove monkey patch
-        del models.TESTSUBAGGREGATE
-        del models.TESTAGGREGATE
-        del models.TESTAGGREGATE2
-        del models.TESTLIST
+        del _models_by_tag["TESTSUBAGGREGATE"]
+        del _models_by_tag["TESTAGGREGATE"]
+        del _models_by_tag["TESTAGGREGATE2"]
+        del _models_by_tag["TESTLIST"]
 
     def assertElement(self, elem, tag, text, len):
         self.assertIsInstance(elem, ET.Element)
@@ -593,6 +633,25 @@ class ListTestCase(unittest.TestCase):
         ET.SubElement(agg2, "METADATA").text = "dumbo"
 
         return root
+
+    def testFromEtreeUnknownAndPrivateTags(self):
+        # Skip them among list items too, keeping the items in order
+        root = copy.deepcopy(self.root)
+        fake = ET.Element("FAKE")
+        private = ET.Element("VENDOR.PRIVATE")
+        root.insert(2, fake)
+        root.insert(4, private)
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter("always")
+            instance = Aggregate.from_etree(root)
+        self.assertEqual(
+            sorted(w.category.__name__ for w in caught),
+            ["PrivateTagWarning", "UnknownTagWarning"],
+        )
+        self.assertEqual(
+            [type(item) for item in instance],
+            [type(item) for item in Aggregate.from_etree(self.root)],
+        )
 
     def testFromEtree(self):
         instance = Aggregate.from_etree(self.root)
@@ -720,14 +779,12 @@ class ElementListTestCase(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls):
-        # monkey-patch ofxtools.models so Aggregate.from_etree() picks up
-        # our fake OFX aggregates/elements
-        models.TESTELEMENTLIST = TESTELEMENTLIST
+        # Register our fake OFX aggregates so Aggregate.from_etree() finds them
+        _models_by_tag["TESTELEMENTLIST"] = TESTELEMENTLIST
 
     @classmethod
     def tearDownClass(cls):
-        # Remove monkey patch
-        del models.TESTELEMENTLIST
+        del _models_by_tag["TESTELEMENTLIST"]
 
     def assertElement(self, elem, tag, text, len):
         self.assertIsInstance(elem, ET.Element)
@@ -827,17 +884,17 @@ class ListWrongTypeMemberTestCase(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls):
-        models.TESTSUBAGGREGATE = TESTSUBAGGREGATE
-        models.TESTAGGREGATE = TESTAGGREGATE
-        models.TESTAGGREGATE2 = TESTAGGREGATE2
-        models.TESTLIST = TESTLIST
+        _models_by_tag["TESTSUBAGGREGATE"] = TESTSUBAGGREGATE
+        _models_by_tag["TESTAGGREGATE"] = TESTAGGREGATE
+        _models_by_tag["TESTAGGREGATE2"] = TESTAGGREGATE2
+        _models_by_tag["TESTLIST"] = TESTLIST
 
     @classmethod
     def tearDownClass(cls):
-        del models.TESTSUBAGGREGATE
-        del models.TESTAGGREGATE
-        del models.TESTAGGREGATE2
-        del models.TESTLIST
+        del _models_by_tag["TESTSUBAGGREGATE"]
+        del _models_by_tag["TESTAGGREGATE"]
+        del _models_by_tag["TESTAGGREGATE2"]
+        del _models_by_tag["TESTLIST"]
 
     def testWrongAggregateType(self):
         # TESTLIST only accepts TESTAGGREGATE and TESTAGGREGATE2 as list members

@@ -99,6 +99,11 @@ DASH_VIDEO = {
     700: ("1440p", None),  # MP4
     701: ("2160p", None),  # MP4
     702: ("4320p", None),  # MP4
+    # Portrait videos (Shorts), 608x1080
+    779: ("480p", None),  # WEBM
+    780: ("480p", None),  # WEBM
+    787: ("480p", None),  # MP4
+    788: ("480p", None),  # MP4
 }
 
 DASH_AUDIO = {
@@ -123,7 +128,8 @@ ITAGS = {
     **DASH_AUDIO,
 }
 
-HDR = [330, 331, 332, 333, 334, 335, 336, 337]
+# VP9 profile 2 (330-337, 144p-2160p) and AV1 10-bit (694-702, 144p-4320p)
+HDR = [*range(330, 338), *range(694, 703)]
 _3D = [82, 83, 84, 85, 100, 101, 102]
 LIVE = [91, 92, 93, 94, 95, 96, 132, 151]
 

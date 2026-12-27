@@ -95,11 +95,11 @@ def sync_detailed(
 ) -> Response[Error | UploadMarketplaceListingDataRoomDocumentResponse201]:
     """Add a document to your listing's data room (seller).
 
-     multipart/form-data with `file` (PDF, PNG, JPEG or CSV, at most 25 MB, checked against its bytes)
-    and `title`. Scanned for malware BEFORE it is stored — anything but clean is refused. Needs the
-    listing's NDA policy on (409 `ndaPolicyRequired`). Waits for staff review before any buyer sees it.
-    503 `storageUnavailable` when the private bucket is not configured — nothing is stored. Audited as
-    `marketplace.data_room.document_uploaded`.
+     Requires `marketplace.sell` in the seller's organisation. multipart/form-data with `file` (PDF, PNG,
+    JPEG or CSV, at most 25 MB, checked against its bytes) and `title`. Scanned for malware BEFORE it is
+    stored — anything but clean is refused. Needs the listing's NDA policy on (409 `ndaPolicyRequired`).
+    Waits for staff review before any buyer sees it. 503 `storageUnavailable` when the private bucket is
+    not configured — nothing is stored. Audited as `marketplace.data_room.document_uploaded`.
 
     Args:
         listing_id (UUID):
@@ -133,11 +133,11 @@ def sync(
 ) -> Error | UploadMarketplaceListingDataRoomDocumentResponse201 | None:
     """Add a document to your listing's data room (seller).
 
-     multipart/form-data with `file` (PDF, PNG, JPEG or CSV, at most 25 MB, checked against its bytes)
-    and `title`. Scanned for malware BEFORE it is stored — anything but clean is refused. Needs the
-    listing's NDA policy on (409 `ndaPolicyRequired`). Waits for staff review before any buyer sees it.
-    503 `storageUnavailable` when the private bucket is not configured — nothing is stored. Audited as
-    `marketplace.data_room.document_uploaded`.
+     Requires `marketplace.sell` in the seller's organisation. multipart/form-data with `file` (PDF, PNG,
+    JPEG or CSV, at most 25 MB, checked against its bytes) and `title`. Scanned for malware BEFORE it is
+    stored — anything but clean is refused. Needs the listing's NDA policy on (409 `ndaPolicyRequired`).
+    Waits for staff review before any buyer sees it. 503 `storageUnavailable` when the private bucket is
+    not configured — nothing is stored. Audited as `marketplace.data_room.document_uploaded`.
 
     Args:
         listing_id (UUID):
@@ -166,11 +166,11 @@ async def asyncio_detailed(
 ) -> Response[Error | UploadMarketplaceListingDataRoomDocumentResponse201]:
     """Add a document to your listing's data room (seller).
 
-     multipart/form-data with `file` (PDF, PNG, JPEG or CSV, at most 25 MB, checked against its bytes)
-    and `title`. Scanned for malware BEFORE it is stored — anything but clean is refused. Needs the
-    listing's NDA policy on (409 `ndaPolicyRequired`). Waits for staff review before any buyer sees it.
-    503 `storageUnavailable` when the private bucket is not configured — nothing is stored. Audited as
-    `marketplace.data_room.document_uploaded`.
+     Requires `marketplace.sell` in the seller's organisation. multipart/form-data with `file` (PDF, PNG,
+    JPEG or CSV, at most 25 MB, checked against its bytes) and `title`. Scanned for malware BEFORE it is
+    stored — anything but clean is refused. Needs the listing's NDA policy on (409 `ndaPolicyRequired`).
+    Waits for staff review before any buyer sees it. 503 `storageUnavailable` when the private bucket is
+    not configured — nothing is stored. Audited as `marketplace.data_room.document_uploaded`.
 
     Args:
         listing_id (UUID):
@@ -202,11 +202,11 @@ async def asyncio(
 ) -> Error | UploadMarketplaceListingDataRoomDocumentResponse201 | None:
     """Add a document to your listing's data room (seller).
 
-     multipart/form-data with `file` (PDF, PNG, JPEG or CSV, at most 25 MB, checked against its bytes)
-    and `title`. Scanned for malware BEFORE it is stored — anything but clean is refused. Needs the
-    listing's NDA policy on (409 `ndaPolicyRequired`). Waits for staff review before any buyer sees it.
-    503 `storageUnavailable` when the private bucket is not configured — nothing is stored. Audited as
-    `marketplace.data_room.document_uploaded`.
+     Requires `marketplace.sell` in the seller's organisation. multipart/form-data with `file` (PDF, PNG,
+    JPEG or CSV, at most 25 MB, checked against its bytes) and `title`. Scanned for malware BEFORE it is
+    stored — anything but clean is refused. Needs the listing's NDA policy on (409 `ndaPolicyRequired`).
+    Waits for staff review before any buyer sees it. 503 `storageUnavailable` when the private bucket is
+    not configured — nothing is stored. Audited as `marketplace.data_room.document_uploaded`.
 
     Args:
         listing_id (UUID):

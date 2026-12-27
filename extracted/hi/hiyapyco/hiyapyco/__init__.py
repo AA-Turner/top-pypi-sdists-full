@@ -9,7 +9,7 @@ A simple python lib allowing hierarchical config files in YAML syntax.
 License
 -------
 
-(c) 2014 - 2024 Klaus Zerwes zero-sys.net
+(c) 2014 - 2025 Klaus Zerwes zero-sys.net
 This package is free software.
 This software is licensed under the terms of the
 GNU GENERAL PUBLIC LICENSE version 3 or later,
@@ -65,9 +65,14 @@ METHOD_SIMPLE = METHODS['METHOD_SIMPLE']
 METHOD_MERGE = METHODS['METHOD_MERGE']
 METHOD_SUBSTITUTE = METHODS['METHOD_SUBSTITUTE']
 
-NONE_BEHAVIORS = {"NONE_BEHAVIOR_DEFAULT": 0x0001, "NONE_BEHAVIOR_OVERRIDE": 0x0002}
+NONE_BEHAVIORS = {
+    "NONE_BEHAVIOR_DEFAULT": 0x0001,
+    "NONE_BEHAVIOR_OVERRIDE": 0x0002,
+    "NONE_BEHAVIOR_IGNORE": 0x0003,
+    }
 NONE_BEHAVIOR_DEFAULT = NONE_BEHAVIORS["NONE_BEHAVIOR_DEFAULT"]
 NONE_BEHAVIOR_OVERRIDE = NONE_BEHAVIORS["NONE_BEHAVIOR_OVERRIDE"]
+NONE_BEHAVIOR_IGNORE = NONE_BEHAVIORS["NONE_BEHAVIOR_IGNORE"]
 
 
 class HiYaPyCo:
@@ -81,7 +86,10 @@ class HiYaPyCo:
             hiyapyco.METHOD_SIMPLE | hiyapyco.METHOD_MERGE | hiyapyco.METHOD_SUBSTITUTE
           * mergelists: boolean (default: True) try to merge lists
             (only makes sense if hiyapyco.METHOD_MERGE or hiyapyco.METHOD_SUBSTITUTE)
-          * none_behavior: one of hiyapyco.NONE_BEHAVIOR_DEFAULT | hiyapyco.NONE_BEHAVIOR_OVERRIDE
+          * none_behavior: one of:
+             * hiyapyco.NONE_BEHAVIOR_DEFAULT
+             * hiyapyco.NONE_BEHAVIOR_OVERRIDE
+             * hiyapyco.NONE_BEHAVIOR_IGNORE
           * interpolate: boolean (default: False)
           * castinterpolated: boolean (default: False) try to cast values after interpolating
           * usedefaultyamlloader: boolean (default: False)
@@ -354,8 +362,12 @@ class HiYaPyCo:
         if b is None:
             # override -> None replaces object, no matter what.
             if self.none_behavior == NONE_BEHAVIOR_OVERRIDE:
-                logger.debug('b is None + none_behavior in use => return None')
+                logger.debug('b is None + NONE_BEHAVIOR_OVERRIDE in use => return None')
                 return None
+            # IGNORE -> None will just preserve the original value
+            if self.none_behavior == NONE_BEHAVIOR_IGNORE:
+                logger.debug('b is None + NONE_BEHAVIOR_IGNORE in use => return a')
+                return a
             # default behavior is to attempt merge or fail
             logger.debug('pass as b is None')
             pass
@@ -399,8 +411,12 @@ class HiYaPyCo:
             logger.debug('pass as b is None')
             # override -> None replaces object, no matter what.
             if self.none_behavior == NONE_BEHAVIOR_OVERRIDE:
-                logger.debug('b is None + none_behavior in use => return None')
+                logger.debug('b is None + NONE_BEHAVIOR_OVERRIDE in use => return None')
                 return None
+            # IGNORE -> None will just preserve the original value
+            if self.none_behavior == NONE_BEHAVIOR_IGNORE:
+                logger.debug('b is None + NONE_BEHAVIOR_IGNORE in use => return a')
+                return a
             # default behavior is to attempt merge or fail
             logger.debug('pass as b is None')
             pass
@@ -460,11 +476,16 @@ class HiYaPyCo:
             logger.debug('pass as b is None')
             # override -> None replaces object, no matter what.
             if self.none_behavior == NONE_BEHAVIOR_OVERRIDE:
+                logger.debug('b is None + NONE_BEHAVIOR_OVERRIDE in use => return None')
                 return None
+            # IGNORE -> None will just preserve the original value
+            if self.none_behavior == NONE_BEHAVIOR_IGNORE:
+                logger.debug('b is None + NONE_BEHAVIOR_IGNORE in use => return a')
+                return a
             # default behavior is to attempt merge or fail
             logger.debug('pass as b is None')
             pass
-        if a is None or isinstance(b, primitiveTypes):
+        if a is None or isinstance(a, primitiveTypes) or isinstance(b, primitiveTypes):
             if self.mergeprimitive is None:
                 logger.debug('deepmerge: replace a "%s"  w/ b "%s"' % (a, b,))
                 a = b

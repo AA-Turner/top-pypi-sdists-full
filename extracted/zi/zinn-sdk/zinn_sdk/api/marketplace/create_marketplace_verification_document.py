@@ -77,9 +77,10 @@ def sync_detailed(
 ) -> Response[Error | MarketplaceDocumentUpload]:
     """Reserve a document slot and get a short-lived upload URL.
 
-     **The bytes never pass through the engine.** The response carries a presigned `PUT` the browser
-    uploads straight to object storage with; a 10 MB scan routed through an API worker is 10 MB of a
-    request thread and a request that outlives its timeout on a poor connection.
+     Requires `marketplace.sell` in the seller's organisation. **The bytes never pass through the
+    engine.** The response carries a presigned `PUT` the browser uploads straight to object storage
+    with; a 10 MB scan routed through an API worker is 10 MB of a request thread and a request that
+    outlives its timeout on a poor connection.
 
     ⛔ The stored object key is deliberately absent from the response — the seller needs the signed URL,
     never the address of an object in a bucket of identity documents.
@@ -117,9 +118,10 @@ def sync(
 ) -> Error | MarketplaceDocumentUpload | None:
     """Reserve a document slot and get a short-lived upload URL.
 
-     **The bytes never pass through the engine.** The response carries a presigned `PUT` the browser
-    uploads straight to object storage with; a 10 MB scan routed through an API worker is 10 MB of a
-    request thread and a request that outlives its timeout on a poor connection.
+     Requires `marketplace.sell` in the seller's organisation. **The bytes never pass through the
+    engine.** The response carries a presigned `PUT` the browser uploads straight to object storage
+    with; a 10 MB scan routed through an API worker is 10 MB of a request thread and a request that
+    outlives its timeout on a poor connection.
 
     ⛔ The stored object key is deliberately absent from the response — the seller needs the signed URL,
     never the address of an object in a bucket of identity documents.
@@ -152,9 +154,10 @@ async def asyncio_detailed(
 ) -> Response[Error | MarketplaceDocumentUpload]:
     """Reserve a document slot and get a short-lived upload URL.
 
-     **The bytes never pass through the engine.** The response carries a presigned `PUT` the browser
-    uploads straight to object storage with; a 10 MB scan routed through an API worker is 10 MB of a
-    request thread and a request that outlives its timeout on a poor connection.
+     Requires `marketplace.sell` in the seller's organisation. **The bytes never pass through the
+    engine.** The response carries a presigned `PUT` the browser uploads straight to object storage
+    with; a 10 MB scan routed through an API worker is 10 MB of a request thread and a request that
+    outlives its timeout on a poor connection.
 
     ⛔ The stored object key is deliberately absent from the response — the seller needs the signed URL,
     never the address of an object in a bucket of identity documents.
@@ -190,9 +193,10 @@ async def asyncio(
 ) -> Error | MarketplaceDocumentUpload | None:
     """Reserve a document slot and get a short-lived upload URL.
 
-     **The bytes never pass through the engine.** The response carries a presigned `PUT` the browser
-    uploads straight to object storage with; a 10 MB scan routed through an API worker is 10 MB of a
-    request thread and a request that outlives its timeout on a poor connection.
+     Requires `marketplace.sell` in the seller's organisation. **The bytes never pass through the
+    engine.** The response carries a presigned `PUT` the browser uploads straight to object storage
+    with; a 10 MB scan routed through an API worker is 10 MB of a request thread and a request that
+    outlives its timeout on a poor connection.
 
     ⛔ The stored object key is deliberately absent from the response — the seller needs the signed URL,
     never the address of an object in a bucket of identity documents.

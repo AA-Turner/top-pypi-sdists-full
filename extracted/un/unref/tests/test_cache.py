@@ -74,6 +74,25 @@ def test_reuse_and_repair(tmp_path: Path) -> None:
     assert entry.read_bytes() == data
 
 
+def test_many_sources(tmp_path: Path) -> None:
+    """Sources share the files of the cache, and an edit keeps the entries of the others."""
+    for index in range(300):
+        (tmp_path / f"module_{index}.py").write_text(f"def function_{index}(): pass\n")
+    assert run(cwd=tmp_path, cache=True) == run(cwd=tmp_path)
+    (findings,) = (tmp_path / ".unref_cache").rglob("findings")
+    before = {path: path.read_bytes() for path in findings.parent.glob("sources-*")}
+    assert len(before) <= 64
+
+    edited = tmp_path / "module_7.py"
+    edited.write_text("def changed(): pass\n")
+    assert run(cwd=tmp_path, cache=True) == run(cwd=tmp_path)
+    assert sum(path.read_bytes() != data for path, data in before.items()) == 1
+
+    edited.write_text("def function_7(): pass\n")
+    assert run(cwd=tmp_path, cache=True) == run(cwd=tmp_path)
+    assert {path: path.read_bytes() for path in before} == before
+
+
 def test_edit_with_same_facts(tmp_path: Path) -> None:
     """Reuse the analysis through a local rename and comments that move definitions."""
     source = tmp_path / "example.py"
@@ -87,8 +106,67 @@ def test_edit_with_same_facts(tmp_path: Path) -> None:
         expected = run(cwd=tmp_path)
         hit = run(cwd=tmp_path, cache=True, timings=True)
         assert "cached findings" in hit.stderr
-        assert hit.stdout == expected.stdout
         assert run(cwd=tmp_path, cache=True) == expected
+        # The JSON format has the ends of the findings too.
+        assert run(cwd=tmp_path, cache=True, output_format="json") == run(cwd=tmp_path, output_format="json")
+
+
+def test_timings_notes(tmp_path: Path) -> None:
+    """The timings tell how much of the cache a check can reuse, without naming any file."""
+    source = tmp_path / "example.py"
+    source.write_text("def unused(): pass\n")
+
+    def notes() -> str:
+        return (
+            run(cwd=tmp_path, cache=True, timings=True)
+            .stderr.splitlines()[0]
+            .split("files: ")[1]
+            .split(", findings")[0]
+        )
+
+    assert notes() == "1, no earlier check to reuse"
+    assert notes() == "1, changed: 0"
+    source.write_text("def other(): pass\n")
+    assert notes() == "1, changed: 1"
+    (tmp_path / "added.py").touch()
+    assert notes() == "2, files added or removed"
+
+
+def test_edits_with_same_facts(tmp_path: Path) -> None:
+    """Reuse the analysis through edits to several files, unless one of them changes what it uses."""
+    sources = [tmp_path / f"module_{index}.py" for index in range(3)]
+    for source in sources:
+        source.write_text("def used(): pass\ndef unused(): pass\nused()\n")
+    assert run(cwd=tmp_path, cache=True) == run(cwd=tmp_path)
+
+    for index, source in enumerate(sources):
+        source.write_text("# comment\n" * index + source.read_text())
+    expected = run(cwd=tmp_path)
+    assert "module_2.py:4:5: unused-function 'unused'" in expected.stdout
+    hit = run(cwd=tmp_path, cache=True, timings=True)
+    assert "cached findings" in hit.stderr
+    assert run(cwd=tmp_path, cache=True) == expected
+
+    sources[0].write_text("# comment\n" + sources[0].read_text())
+    sources[1].write_text(sources[1].read_text().replace("\nused()", "\nunused()"))
+    expected = run(cwd=tmp_path)
+    assert "module_1.py:2:5: unused-function 'used'" in expected.stdout
+    assert run(cwd=tmp_path, cache=True) == expected
+
+
+def test_moved_definitions_keep_uses(tmp_path: Path) -> None:
+    """A new call above the definitions of a file leaves what the other files use as it was."""
+    library = tmp_path / "library.py"
+    library.write_text("def one(): pass\ndef two(): pass\n")
+    (tmp_path / "main.py").write_text("import library\nlibrary.one()\n")
+    assert run(cwd=tmp_path, cache=True) == run(cwd=tmp_path)
+
+    library.write_text("print(two)\n\ndef one(): pass\ndef two(): pass\n")
+    expected = run(cwd=tmp_path)
+    assert expected.stdout == ""
+    hit = run(cwd=tmp_path, cache=True, timings=True)
+    assert "cached uses" in hit.stderr
+    assert run(cwd=tmp_path, cache=True) == expected
 
 
 def test_moved_definition_with_ignore(tmp_path: Path) -> None:
@@ -131,7 +209,6 @@ def test_changed_caller(tmp_path: Path) -> None:
     assert "unused-function 'one'" in expected.stdout
     hit = run(cwd=tmp_path, cache=True, timings=True)
     assert "cached uses" in hit.stderr
-    assert hit.stdout == expected.stdout
     assert run(cwd=tmp_path, cache=True) == expected
 
     caller.write_text("def broken(\n")
@@ -157,7 +234,7 @@ def test_cached_uses(tmp_path: Path) -> None:
     assert "unused-function 'one'" not in expected.stdout
     hit = run(cwd=tmp_path, cache=True, timings=True)
     assert "cached uses" in hit.stderr
-    assert hit.stdout == expected.stdout
+    assert run(cwd=tmp_path, cache=True) == expected
 
     bridge.write_text("from library import two as target\n")
     expected = run(cwd=tmp_path)
@@ -192,7 +269,7 @@ def test_damaged_uses(tmp_path: Path) -> None:
     caller.write_text("import library\nlibrary.two()\n")
     hit = run(cwd=tmp_path, cache=True, timings=True)
     assert "cached uses" in hit.stderr
-    assert hit.stdout == run(cwd=tmp_path).stdout
+    assert run(cwd=tmp_path, cache=True) == run(cwd=tmp_path)
 
 
 def test_changed_framework_files(tmp_path: Path) -> None:
@@ -252,8 +329,8 @@ def test_reuse_findings(tmp_path: Path) -> None:
     hit = run(cwd=tmp_path, cache=True, timings=True, exit_zero=True)
     assert "cached findings" in hit.stderr
     assert "parse and walk" not in hit.stderr
-    assert hit.stdout == expected.stdout
     assert hit.exit_code == 0
+    assert run(cwd=tmp_path, cache=True, exit_zero=True).stdout == expected.stdout
     assert run(cwd=tmp_path, cache=True, output_format="github") == run(cwd=tmp_path, output_format="github")
     assert run(cwd=tmp_path, cache=True, output_format="json") == run(cwd=tmp_path, output_format="json")
 

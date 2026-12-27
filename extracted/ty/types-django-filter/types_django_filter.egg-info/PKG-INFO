@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: types-django-filter
-Version: 26.2.0.20261220
+Version: 26.2.0.20261227
 Summary: Typing stubs for django-filter
 License-Expression: Apache-2.0
 Project-URL: Homepage, https://github.com/python/typeshed
@@ -36,13 +36,13 @@ for more details. The source for this package can be found in the
 directory.
 
 This package was tested with the following type checkers:
-* [mypy](https://www.mypy-lang.org/) 2.4.1
+* [mypy](https://www.mypy-lang.org/) 2.5.0
 * [pyrefly](https://pyrefly.org/) 1.5.3
 * [pyright](https://microsoft.github.io/pyright/) 1.1.414
-* [ty](https://docs.astral.sh/ty/) 1.4.0
+* [ty](https://docs.astral.sh/ty/) 1.5.0
 
 It was generated from typeshed commit
-[`d121a9d399c51811ddff03efb3bdeba119191ad6`](https://github.com/python/typeshed/commit/d121a9d399c51811ddff03efb3bdeba119191ad6).
+[`9e96552cfb9a7e38372d7c219686ecf6c0ddca17`](https://github.com/python/typeshed/commit/9e96552cfb9a7e38372d7c219686ecf6c0ddca17).
 
 ## Optional dependencies
 

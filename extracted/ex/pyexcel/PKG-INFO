@@ -1,9 +1,9 @@
 Metadata-Version: 2.4
 Name: pyexcel
-Version: 0.7.6
+Version: 0.7.8
 Summary: A wrapper library that provides one API to read, manipulate and writedata in different excel formats
 Home-page: https://github.com/pyexcel/pyexcel
-Download-URL: https://github.com/pyexcel/pyexcel/archive/0.7.6.tar.gz
+Download-URL: https://github.com/pyexcel/pyexcel/archive/0.7.7.tar.gz
 Author: C.W.
 Author-email: info@pyexcel.org
 License: New BSD
@@ -1216,35 +1216,78 @@ New BSD License
 
 
 
-21 contributors
+28 contributors
 ================================================================================
 
 In alphabetical order:
 
+* `2000gautammehta-cell <https://github.com/2000gautammehta-cell>`_
 * `Akshaya Kumar Sharma <https://github.com/akshayakrsh>`_
 * `Andre Almar <https://github.com/andrealmar>`_
 * `Arunkumar Rajendran <https://github.com/arunkumar-ra>`_
 * `Ayan Banerjee <https://github.com/ayan-b>`_
+* `Chorispora <https://github.com/Chorispora>`_
 * `Chris Hill-Scott <https://github.com/quis>`_
 * `Craig Anderson <https://github.com/craiga>`_
 * `D. Yu <https://github.com/darylyu>`_
+* `grumpyboomer <https://github.com/grumpyboomer>`_
 * `J Harley <https://github.com/julzhk>`_
 * `Joel Nothman <https://github.com/jnothman>`_
 * `John Vandenberg <https://github.com/jayvdb>`_
 * `Linghui Zeng <https://github.com/mathsyouth>`_
 * `Mark Mayo <https://github.com/marksmayo>`_
 * `Mateusz Konieczny <https://github.com/matkoniecz>`_
+* `Mrunmayee Daware <https://github.com/Mrun25>`_
+* `Nash Aschenbath <https://github.com/Aschenbath>`_
 * `nikolas <https://github.com/nikolas>`_
+* `peterolkhov <https://github.com/peterolkhov>`_
 * `Rintze M. Zelle, PhD <https://github.com/rmzelle>`_
 * `Simeon Visser <https://github.com/svisser>`_
 * `Simon Allen <https://github.com/garfunkel>`_
 * `simon klemenc <https://github.com/hiaselhans>`_
-* `Tim Gates <https://github.com/timgates42>`_
+* `Wang Xizhang <https://github.com/codeofwxz>`_
 * `Wesley A. Cheng <https://github.com/wesleyacheng>`_
 * `William Jamir Silva <https://github.com/williamjamir>`_
+* `xieliii <https://github.com/xieliii>`_
 
 Change log
 ================================================================================
+
+0.7.7 - 26.12.2026
+--------------------------------------------------------------------------------
+
+**Updated**
+
+#. Honor reverse row and column slices and reject a zero step before changing
+   cells.
+#. Avoid collisions with existing names when suffixing duplicate row and column
+   names.
+#. Preserve live data, row and column names, and sheet name when cloning or deep
+   copying a Sheet.
+#. Group numeric column selections using data rows without treating headers or
+   row labels as data.
+#. Preserve row names when selecting or excluding columns with Sheet.project.
+#. Accept the first row and column through their valid negative indices.
+#. Reject row-zero and incomplete Excel-style cell references before accessing
+   data.
+#. preserve row and column labels when deleting a named row or column by integer
+   index
+#. keep row and column names when combining sheets into a book
+#. group rows by columns that hold numbers, dates or booleans instead of text
+#. count negative row and column slice bounds from the end, so `del
+   sheet.row[-1:]` removes only the last row
+#. `#282 <https://github.com/pyexcel/pyexcel/issues/282>`_: document that
+   formula writing depends on the spreadsheet plugin
+
+**Fixed**
+
+#. `#310 <https://github.com/pyexcel/pyexcel/issues/310>`_: fix broken
+   indentation in iget_records memory-reduction patch
+#. `#285 <https://github.com/pyexcel/pyexcel/issues/285>`_: display timedelta
+   values as strings without JSON serialization errors
+#. group rows by columns that hold numbers, dates or booleans instead of text
+#. count negative row and column slice bounds from the end, so `del
+   sheet.row[-1:]` removes only the last row
 
 0.7.6 - 29.06.2026
 --------------------------------------------------------------------------------

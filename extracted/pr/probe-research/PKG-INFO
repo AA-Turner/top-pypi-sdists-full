@@ -1,6 +1,6 @@
 Metadata-Version: 2.5
 Name: probe-research
-Version: 0.1006.0
+Version: 0.1017.0
 Summary: Probe: an agent-native Weights & Biases alternative for ML teams and their coding agents (SDK, CLI, hosted read-only MCP server).
 Project-URL: Homepage, https://www.useprobe.ai
 Project-URL: Documentation, https://docs.prbe.ai
@@ -36,7 +36,7 @@ Requires-Dist: anyio>=4.5; extra == 'all'
 Requires-Dist: cryptography>=3.4; extra == 'all'
 Requires-Dist: mcp<3,>=1.30; extra == 'all'
 Requires-Dist: pillow>=10.3; extra == 'all'
-Requires-Dist: probe-research-cli==0.1006.0; extra == 'all'
+Requires-Dist: probe-research-cli==0.1017.0; extra == 'all'
 Requires-Dist: questionary<3,>=2.0; extra == 'all'
 Requires-Dist: tiktoken<0.15,>=0.8; extra == 'all'
 Requires-Dist: tomlkit>=0.12; extra == 'all'
@@ -45,13 +45,13 @@ Requires-Dist: zstandard>=0.23; extra == 'all'
 Provides-Extra: cli
 Requires-Dist: cryptography>=3.4; extra == 'cli'
 Requires-Dist: pillow>=10.3; extra == 'cli'
-Requires-Dist: probe-research-cli==0.1006.0; extra == 'cli'
+Requires-Dist: probe-research-cli==0.1017.0; extra == 'cli'
 Requires-Dist: questionary<3,>=2.0; extra == 'cli'
 Requires-Dist: tomlkit>=0.12; extra == 'cli'
 Requires-Dist: typer<0.29,>=0.12; extra == 'cli'
 Requires-Dist: zstandard>=0.23; extra == 'cli'
 Provides-Extra: daemon
-Requires-Dist: probe-research-cli==0.1006.0; extra == 'daemon'
+Requires-Dist: probe-research-cli==0.1017.0; extra == 'daemon'
 Requires-Dist: pydantic-ai-harness[skills]==0.59.0; extra == 'daemon'
 Requires-Dist: pydantic-ai-skills==2.0.0; extra == 'daemon'
 Requires-Dist: pydantic-ai-slim[mcp,openai]==2.59.0; extra == 'daemon'
@@ -76,7 +76,7 @@ Requires-Dist: safetensors>=0.4; extra == 'dev'
 Requires-Dist: zstandard>=0.23; extra == 'dev'
 Provides-Extra: harbor
 Requires-Dist: harbor<0.28,>=0.20; (python_version >= '3.12') and extra == 'harbor'
-Requires-Dist: probe-research-cli==0.1006.0; extra == 'harbor'
+Requires-Dist: probe-research-cli==0.1017.0; extra == 'harbor'
 Requires-Dist: semver>=3.1.3; (python_version >= '3.12') and extra == 'harbor'
 Provides-Extra: huggingface
 Requires-Dist: transformers[torch]>=4.46; extra == 'huggingface'
@@ -394,9 +394,9 @@ Pass `strict=True` to make a write raise.
 code is the last pushed commit plus one compressed diff of what differs from it, submodules
 included; `probe.init()` and `probe exec` do it by themselves at the start.
 Your repository is only read. A new or binary file over 1 MB, a text change over 1 MB, a file
-git ignores and one that looks like a key are named, not stored. A folder that is not in git stores no code: the run says
-"code not tracked" until you fix it, during or after the run. The same when ten code files or
-more are new, and more than in git: `git add` and commit them first.
+git ignores and one that looks like a key are named, not stored. Data over 1 MB is only a note. A folder that is not in
+git stores no code: the run says "code not tracked" until you fix it, during or after the run. The same when ten code
+files or more are new, and more than in git: `git add` and commit them first.
 
 | the run's code | what clears the mark |
 |---|---|
@@ -516,7 +516,7 @@ transport does not need the split, so this is a shaping layer on `Client`.
 ## CLI (`probe`)
 
 ```bash
-probe project create folding
+probe project create folding --kind training --group "Protein folding"
 probe experiment create dockq --question "does a lower sampling temperature improve DockQ?" --project folding
 RUN=$(probe run start --experiment dockq --name run-1 \
         --project folding --source runpod --external-id rp-9931 \
@@ -582,7 +582,7 @@ wizard -- and otherwise tries again later; `probe doctor` and `probe service
 status` say why.
 
 ```bash
-probe service status --json   # service.status, or {"running": false} (exit 1)
+probe service status --json   # service.status, or {"running": ..., "state": "busy"} when it gives none (exit 1)
 probe service start           # start it now, whatever the switch says
 probe service stop            # stop it now; sessions start it again when needed
 probe service check-now       # check for updates now (deferred on a busy machine)
@@ -831,6 +831,7 @@ the flat modes each read one route and refuse arguments they do not read:
 | `sources` | external sources (Hub ids, buckets, URLs) with how many runs use each | `query`, `provider`, `kind` |
 | `people` | the team's members with the user ids `owner` takes | — |
 | `sessions` | agent sessions team-wide, newest activity first: title, whose, the agent, when last active, the projects and runs touched; each row is an address `entity` opens | `project` (a slug or a uuid) |
+| `threads` | research threads: open, in progress, then resolved; each row's `ref` is an address `entity` and `probe thread` take | `project`, `experiment`, `run` or `ref` (the record a thread links to), `status`, `kind`, `owner` (who is assigned, or `none`), `query` (every word), `since`, `until`, `order="recent"` |
 
 Every mode that lists work (`projects`, `runs`, `notes`, `files`, `datasets`, `checkpoints`,
 `sessions`) also takes `owner` (a user id, an email, a name or `me`), `since` / `until` (an ISO
@@ -865,10 +866,14 @@ or UUID returned by browse/search; `team-note` addresses the shared team documen
 | session | `card` · `record` · `transcript` |
 | team note | `card` · `record` |
 | sub-note (`sub_note:<uuid>`) | `card` — the whole document |
+| research thread (`thread:<uuid>`, `thread:PROJECT#12`) | `card` — the whole thread with its newest history · `events` (all of its history, newest first) |
 | saved paper (`paper:<uuid>`, its Probe id; a `find_papers` id is not one) | `card` — the row, each text capped |
 | dataset (`dataset:<name>[@<N>\|@latest]`, `dataset:<uuid>`) | `card` · `record` · `versions` · `lineage` |
 | checkpoint (`checkpoint:<uuid>`, `checkpoint:<run ref>@best[:<callback>]\|latest\|step<N>`) | `card` · `record` · `versions` (the run's other saves) · `lineage` |
 | source (`source:<uuid>`, `source:<canonical_key>[@<revision>]`) | `card` · `record` · `lineage` |
+
+A project's `threads` is its board; an experiment's or run's, every research thread that links to it
+(`view_options={"status": "open"}` keeps one column). Read-only: `probe thread` writes.
 
 A run's `diff` is one rollout's sandbox filesystem diff: `view_options.trial` names the
 attempt its sandbox-state bundle was captured under (Harbor's trial name), optionally

@@ -1,12 +1,16 @@
 mod context;
+mod python_function;
+mod stdlib;
 
+use ::cel::common::value::CowVal;
 use ::cel::context::VariableResolver;
+use ::cel::extensions;
 use ::cel::objects::{Key, OptionalValue, TryIntoValue};
-use ::cel::{Context as CelContext, Env, ExecutionError, FunctionContext, Program, Value};
+use ::cel::{Context as CelContext, Env, ExecutionError, Interrupt, Program, Value};
 use log::warn;
 use pyo3::exceptions::{
-    PyIndexError, PyKeyError, PyOverflowError, PyRuntimeError, PyTypeError, PyValueError,
-    PyZeroDivisionError,
+    PyIndexError, PyKeyError, PyOverflowError, PyRuntimeError, PyTimeoutError, PyTypeError,
+    PyValueError, PyZeroDivisionError,
 };
 use pyo3::prelude::*;
 use pyo3::BoundObject;
@@ -19,10 +23,16 @@ use pyo3::PyTypeInfo;
 use std::collections::HashMap;
 use std::error::Error;
 use std::fmt;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, LazyLock};
+use std::time::{Duration, Instant};
 
 /// The CEL standard-library environment (built-in functions, overloads and
-/// macros), built once and shared across every evaluation.
+/// macros), built once and shared across every parse and evaluation.
+///
+/// It also declares the extensions that work through macros: `cel.bind` and the
+/// two-variable comprehensions. A macro is expanded while parsing, when there is no
+/// `Context` to opt in from, so these are always available.
 ///
 /// `Context::default()` rebuilds `Env::stdlib()` on each call, which re-registers
 /// every built-in overload. Since the standard library never changes, we build it
@@ -30,7 +40,13 @@ use std::sync::{Arc, LazyLock};
 /// `evaluate()` and `Program.execute()` reuse the same environment. User-supplied
 /// variables and functions still live on the per-call `Context`, so this sharing
 /// is safe and has no observable effect beyond being faster.
-static STDLIB_ENV: LazyLock<Arc<Env>> = LazyLock::new(|| Arc::new(Env::stdlib()));
+static STDLIB_ENV: LazyLock<Arc<Env>> = LazyLock::new(|| {
+    let mut env = Env::stdlib();
+    env.add_extension(extensions::bindings)
+        .and_then(|()| env.add_extension(extensions::two_var_comprehensions))
+        .expect("the extensions do not clash with the standard library");
+    Arc::new(env)
+});
 
 /// Returns a cheap `Arc` clone of the shared standard-library [`Env`].
 fn stdlib_env() -> Arc<Env> {
@@ -38,9 +54,24 @@ fn stdlib_env() -> Arc<Env> {
 }
 
 /// Builds a fresh execution environment backed by the shared standard library.
-pub(crate) fn new_environment() -> CelContext<'static> {
+pub(crate) fn new_environment() -> CelContext<'static, 'static> {
     CelContext::with_env(stdlib_env())
 }
+
+/// Compile-time proof that the cel-rust types this module shares between threads
+/// are `Send + Sync`. Free-threaded Python loads this module without a GIL (see the
+/// `gil_used` declaration on the module), so a `Context` cached in an `Arc` and a
+/// `Program` held by several threads must be sound to share. cel-rust guarantees
+/// this today (`Val`, `Function` and `VariableResolver` all require it); if an
+/// upstream release drops the bound, this fails to build instead of letting a data
+/// race into a `cp314t` wheel.
+const _: fn() = || {
+    fn assert_send_sync<T: Send + Sync>() {}
+    assert_send_sync::<Program>();
+    assert_send_sync::<CelContext<'static, 'static>>();
+    assert_send_sync::<Value>();
+    assert_send_sync::<Env>();
+};
 
 /// A compiled CEL program that can be executed multiple times with different contexts.
 ///
@@ -60,7 +91,9 @@ pub(crate) fn new_environment() -> CelContext<'static> {
 /// result1 = program.execute({"price": 10, "quantity": 20})  # True
 /// result2 = program.execute({"price": 5, "quantity": 10})   # False
 /// ```
-#[pyclass(name = "Program")]
+// `frozen`: a compiled program never changes after construction, so Python may share
+// it between threads without PyO3's per-access borrow tracking.
+#[pyclass(name = "Program", frozen)]
 struct PyProgram {
     program: Program,
     source: String,
@@ -72,12 +105,24 @@ impl PyProgram {
     ///
     /// Args:
     ///     context: Optional evaluation context (dict or Context object)
+    ///     timeout: Longest time to evaluate for, in seconds
+    ///     max_iterations: Most macro iterations to run, over the whole expression
     ///
     /// Returns:
     ///     The result of the expression evaluation
-    #[pyo3(signature = (context=None))]
-    fn execute(&self, context: Option<&Bound<'_, PyAny>>) -> PyResult<Py<PyAny>> {
-        execute_compiled_program(&self.program, &self.source, context)
+    ///
+    /// Raises:
+    ///     TimeoutError: If `timeout` seconds pass before the evaluation finishes
+    ///     RuntimeError: If the evaluation needs more than `max_iterations`
+    #[pyo3(signature = (context=None, *, timeout=None, max_iterations=None))]
+    fn execute(
+        &self,
+        context: Option<&Bound<'_, PyAny>>,
+        timeout: Option<f64>,
+        max_iterations: Option<u64>,
+    ) -> PyResult<Py<PyAny>> {
+        let limits = Limits::new(timeout, max_iterations)?;
+        execute_compiled_program(&self.program, &self.source, context, limits)
     }
 
     /// The variable names referenced by this expression.
@@ -89,8 +134,8 @@ impl PyProgram {
     /// touch.
     ///
     /// Note: names bound by comprehension macros (the ``x`` in
-    /// ``[1, 2].map(x, x * 2)``) are reported as variables, since they appear
-    /// as identifiers in the expression.
+    /// ``[1, 2].map(x, x * 2)``) or by ``cel.bind`` are left out, since the
+    /// context does not supply them.
     ///
     /// Returns:
     ///     A sorted list of referenced variable names.
@@ -152,7 +197,7 @@ impl PyProgram {
 }
 
 /// A CEL optional value wrapper for Python.
-#[pyclass(name = "OptionalValue")]
+#[pyclass(name = "OptionalValue", frozen)]
 struct PyOptionalValue {
     value: Option<Value>,
 }
@@ -250,18 +295,43 @@ impl PyOptionalValue {
 ///     >>> program.execute({"x": 10, "y": 20})
 ///     30
 #[pyfunction]
-fn compile(expression: String) -> PyResult<PyProgram> {
-    let program = compile_program(&expression)?;
+fn compile(py: Python<'_>, expression: String) -> PyResult<PyProgram> {
+    let program = compile_program(py, &expression)?;
     Ok(PyProgram {
         program,
         source: expression,
     })
 }
 
+/// Expressions shorter than this (in bytes) are parsed with the GIL held.
+///
+/// A short parse costs about as much as re-acquiring a contended GIL, so
+/// releasing it for one is a net loss under contention. Parse time grows with
+/// expression length, which makes length a safe gate: erring long only forgoes a
+/// speedup. Benchmarks behind the bound are in issue #45.
+const PARSE_DETACH_MIN_LEN: usize = 32;
+
 /// Parses `expression`, turning both parse errors and parser panics into
 /// `ValueError` so callers can rely on one exception type for a bad expression.
-fn compile_program(expression: &str) -> PyResult<Program> {
-    panic::catch_unwind(|| Program::compile(expression))
+///
+/// The parse is pure Rust and cannot call back into Python, so it runs with the
+/// GIL released unless the expression is too short for that to pay off.
+/// `catch_unwind` sits inside the detached region so a parser panic is caught
+/// before control crosses back through PyO3's re-attach guard. Errors are rendered
+/// inside it too.
+fn compile_program(py: Python<'_>, expression: &str) -> PyResult<Program> {
+    let env = &*STDLIB_ENV;
+    let parse = || {
+        panic::catch_unwind(AssertUnwindSafe(|| {
+            env.compile(expression).map_err(|e| e.to_string())
+        }))
+    };
+    let parsed = if expression.len() >= PARSE_DETACH_MIN_LEN {
+        py.detach(parse)
+    } else {
+        parse()
+    };
+    parsed
         .map_err(|_| {
             warn!("CEL parser panic for expression: '{}'", expression);
             PyValueError::new_err(format!(
@@ -451,8 +521,13 @@ struct PyVariableResolver {
 }
 
 impl VariableResolver for PyVariableResolver {
-    fn resolve(&self, variable: &str) -> Option<Value> {
-        Python::attach(|py| {
+    fn resolve<'b>(&'b self, variable: &str) -> Option<CowVal<'b, 'b>> {
+        // For `a.b.c` CEL looks up the qualified names `a.b.c` and `a.b` before `a`.
+        // The callback is documented to receive plain variable names only.
+        if variable.contains('.') {
+            return None;
+        }
+        let value: Value = Python::attach(|py| {
             let result = match self.callback.call1(py, (variable,)) {
                 Ok(r) => r,
                 Err(e) => {
@@ -471,77 +546,15 @@ impl VariableResolver for PyVariableResolver {
                     None
                 }
             }
-        })
+        })?;
+        match value.try_into() {
+            Ok(value) => Some(CowVal::Owned(value)),
+            Err(e) => {
+                warn!("Variable resolver for '{variable}' returned an unsupported value: {e}");
+                None
+            }
+        }
     }
-}
-
-/// Registers a Python callable as the CEL function `function_name` on `environment`.
-///
-/// The wrapper takes the raw `FunctionContext` (rather than the `Arguments`
-/// extractor) so that method-call syntax works: when an expression calls
-/// `target.func(a, b)`, CEL puts `target` in `ftx.this` and `[a, b]` in
-/// `ftx.args`. Prepending `this` to the argument list means the Python function
-/// receives `(target, a, b)`, so a Python function `f(x, y)` can be invoked as
-/// either `f(x, y)` or `x.f(y)` — matching CEL's "receiver call is sugar for a
-/// function call with the receiver as the first argument" semantics and the way
-/// the standard library extensions (e.g. `list.contains(x)`, `"s".charAt(i)`)
-/// are written.
-pub(crate) fn register_python_function(
-    environment: &mut CelContext<'_>,
-    function_name: &str,
-    py_func: Py<PyAny>,
-) {
-    let func_name = function_name.to_string();
-    environment.add_function(
-        function_name,
-        move |ftx: &FunctionContext| -> Result<Value, ExecutionError> {
-            // Collect the CEL argument values: the method target (if this was a
-            // receiver-style call) first, then the explicit arguments.
-            let mut cel_args: Vec<Value> = Vec::with_capacity(ftx.args.len() + 1);
-            if let Some(this) = &ftx.this {
-                cel_args.push(this.as_ref().try_into()?);
-            }
-            for arg in ftx.args.iter() {
-                cel_args.push(arg.as_ref().try_into()?);
-            }
-
-            Python::attach(|py| {
-                let mut py_args = Vec::with_capacity(cel_args.len());
-                for cel_value in cel_args {
-                    let py_arg = RustyCelType(cel_value)
-                        .into_pyobject(py)
-                        .map_err(|e| ExecutionError::FunctionError {
-                            function: func_name.clone(),
-                            message: format!("Failed to convert argument to Python: {e}"),
-                        })?
-                        .into_any()
-                        .unbind();
-                    py_args.push(py_arg);
-                }
-
-                let py_args_tuple =
-                    PyTuple::new(py, py_args).map_err(|e| ExecutionError::FunctionError {
-                        function: func_name.clone(),
-                        message: format!("Failed to create arguments tuple: {e}"),
-                    })?;
-
-                let py_result = py_func.call1(py, py_args_tuple).map_err(|e| {
-                    warn!("Python function '{}' failed: {}", func_name, e);
-                    ExecutionError::FunctionError {
-                        function: func_name.clone(),
-                        message: format!("Python function call failed: {e}"),
-                    }
-                })?;
-
-                RustyPyType(py_result.bind(py))
-                    .try_into_value()
-                    .map_err(|e| ExecutionError::FunctionError {
-                        function: func_name.clone(),
-                        message: format!("Failed to convert Python result to CEL value: {e}"),
-                    })
-            })
-        },
-    );
 }
 
 /// The cel environment an evaluation runs against.
@@ -552,12 +565,12 @@ pub(crate) fn register_python_function(
 /// callback may mutate the `Context` during evaluation without disturbing the
 /// evaluation already in flight.
 enum Root {
-    Owned(CelContext<'static>),
-    Shared(Arc<CelContext<'static>>),
+    Owned(CelContext<'static, 'static>),
+    Shared(Arc<CelContext<'static, 'static>>),
 }
 
 impl Root {
-    fn as_cel(&self) -> &CelContext<'static> {
+    fn as_cel(&self) -> &CelContext<'static, 'static> {
         match self {
             Root::Owned(environment) => environment,
             Root::Shared(environment) => environment,
@@ -575,6 +588,31 @@ struct Environment {
     resolver: Option<PyVariableResolver>,
 }
 
+/// Takes the shared borrow of a `Context` that an evaluation needs.
+///
+/// On a free-threaded interpreter another thread may be inside a mutator
+/// (`add_variable`, `update`, ...) at this moment, holding the exclusive borrow.
+/// A mutator holds it only for the duration of one call, so yield a few times
+/// before giving up, which lets readers ride out a concurrent update. If it
+/// still cannot be borrowed, report that rather than the misleading "must be a
+/// Context or a dict" that a failed `extract` would otherwise fall through to.
+fn borrow_context<'py>(
+    bound: &Bound<'py, context::Context>,
+) -> PyResult<PyRef<'py, context::Context>> {
+    const ATTEMPTS: usize = 64;
+    for _ in 0..ATTEMPTS {
+        match bound.try_borrow() {
+            Ok(context) => return Ok(context),
+            Err(_) => std::thread::yield_now(),
+        }
+    }
+    Err(PyRuntimeError::new_err(
+        "Context is being modified by another thread (already mutably borrowed). \
+         Finish building a Context before sharing it between threads, or guard \
+         mutation with a lock.",
+    ))
+}
+
 /// Turns the `evaluation_context` argument of `evaluate()`/`Program.execute()`
 /// into an [`Environment`], so the two entry points behave identically.
 fn prepare_environment(evaluation_context: Option<&Bound<'_, PyAny>>) -> PyResult<Environment> {
@@ -586,10 +624,11 @@ fn prepare_environment(evaluation_context: Option<&Bound<'_, PyAny>>) -> PyResul
     };
     let py = evaluation_context.py();
 
-    if let Ok(py_context) = evaluation_context.extract::<PyRef<context::Context>>() {
+    if let Ok(bound_context) = evaluation_context.cast::<context::Context>() {
         // The borrow of the Python object ends when `py_context` drops at the end
         // of this block, before any Python callback can run, so a callback that
         // mutates the Context mid-evaluation does not hit a "borrowed" error.
+        let py_context = borrow_context(bound_context)?;
         let resolver = py_context
             .resolver
             .as_ref()
@@ -616,24 +655,96 @@ fn prepare_environment(evaluation_context: Option<&Bound<'_, PyAny>>) -> PyResul
     }
 }
 
+/// The bounds a caller puts on one evaluation.
+///
+/// cel polls its interrupt once per iteration of a macro, and only macros can make an
+/// expression run for long, so this one hook enforces both bounds. The iteration limit
+/// built into cel belongs to the environment, which every evaluation here shares.
+struct Limits {
+    timeout: Option<Duration>,
+    max_iterations: Option<u64>,
+}
+
+impl Limits {
+    fn new(timeout: Option<f64>, max_iterations: Option<u64>) -> PyResult<Self> {
+        let timeout = timeout
+            .map(|seconds| {
+                Duration::try_from_secs_f64(seconds).map_err(|_| {
+                    PyValueError::new_err(format!(
+                        "timeout must be a non-negative, finite number of seconds, not {seconds}"
+                    ))
+                })
+            })
+            .transpose()?;
+        Ok(Self {
+            timeout,
+            max_iterations,
+        })
+    }
+
+    fn is_unlimited(&self) -> bool {
+        self.timeout.is_none() && self.max_iterations.is_none()
+    }
+
+    /// Starts the clock.
+    fn start(&self) -> RunningLimits {
+        RunningLimits {
+            // A deadline too far away to represent can't be reached.
+            deadline: self.timeout.and_then(|t| Instant::now().checked_add(t)),
+            max_iterations: self.max_iterations.unwrap_or(u64::MAX),
+            iterations: AtomicU64::new(0),
+        }
+    }
+}
+
+struct RunningLimits {
+    deadline: Option<Instant>,
+    max_iterations: u64,
+    /// Atomic only because `Interrupt` must be `Sync`; one thread evaluates.
+    iterations: AtomicU64,
+}
+
+impl RunningLimits {
+    fn out_of_iterations(&self) -> bool {
+        self.iterations.load(Ordering::Relaxed) > self.max_iterations
+    }
+}
+
+impl Interrupt for RunningLimits {
+    fn is_interrupted(&self) -> bool {
+        self.iterations.fetch_add(1, Ordering::Relaxed);
+        self.out_of_iterations() || self.deadline.is_some_and(|at| Instant::now() >= at)
+    }
+}
+
 /// Executes `program` against `environment`, mapping interpreter panics and
 /// execution errors to Python exceptions.
 ///
-/// A registered resolver is attached to a child scope of the root rather than
-/// to the root itself. Lookups in the child consult the resolver first and then
+/// A registered resolver, and any limits, are attached to a child scope of the root
+/// rather than to the root itself. Lookups in the child consult the resolver first and then
 /// fall through to the parent's variables, which is the same order the resolver
 /// had when it lived on the root, and the root stays untouched and reusable.
-fn run_program(program: &Program, src: &str, environment: &Environment) -> PyResult<Value> {
+fn run_program(
+    program: &Program,
+    src: &str,
+    environment: &Environment,
+    limits: &Limits,
+) -> PyResult<Value> {
     let root = environment.root.as_cel();
+    let running = limits.start();
     let scoped;
-    let ctx: &CelContext<'_> = match &environment.resolver {
-        Some(resolver) => {
-            let mut scope = root.new_inner_scope();
+    let ctx: &CelContext<'_, '_> = if environment.resolver.is_none() && limits.is_unlimited() {
+        root
+    } else {
+        let mut scope = root.new_inner_scope();
+        if let Some(resolver) = &environment.resolver {
             scope.set_variable_resolver(resolver);
-            scoped = scope;
-            &scoped
         }
-        None => root,
+        if !limits.is_unlimited() {
+            scope.set_interrupt(&running);
+        }
+        scoped = scope;
+        &scoped
     };
 
     // AssertUnwindSafe is needed because the environment contains function closures.
@@ -644,7 +755,28 @@ fn run_program(program: &Program, src: &str, environment: &Environment) -> PyRes
         ))
     })?;
 
-    result.map_err(|error| map_execution_error_to_python(&error))
+    result.map_err(|error| match (&error, limits) {
+        (
+            ExecutionError::Interrupted,
+            Limits {
+                max_iterations: Some(limit),
+                ..
+            },
+        ) if running.out_of_iterations() => PyRuntimeError::new_err(format!(
+            "Evaluation stopped: it needs more than max_iterations={limit} macro iterations."
+        )),
+        (
+            ExecutionError::Interrupted,
+            Limits {
+                timeout: Some(timeout),
+                ..
+            },
+        ) => PyTimeoutError::new_err(format!(
+            "Evaluation stopped: it took longer than timeout={} seconds.",
+            timeout.as_secs_f64()
+        )),
+        _ => map_execution_error_to_python(&error),
+    })
 }
 
 /// Human-readable CEL type name for a value (e.g. `int`, `uint`, `string`).
@@ -773,14 +905,20 @@ fn map_execution_error_to_python(error: &ExecutionError) -> PyErr {
                 "Function '{function}' error: {message}. Check function arguments and their types."
             ))
         },
-        ExecutionError::NoSuchOverload => {
-            PyTypeError::new_err(
-                "No such overload: the operation is not defined for the given operand types. \
+        ExecutionError::NoSuchOverload(details) => {
+            PyTypeError::new_err(format!(
+                "No such overload: {details}. \
                  CEL does not coerce between types, so common causes are mixing int with uint or \
                  double (1 + 2u, 1 + 2.5), indexing into a string, or calling a function with the \
                  wrong argument types. Convert explicitly with int(x), uint(x), double(x) or \
                  string(x), or check the CEL specification."
-            )
+            ))
+        },
+        ExecutionError::Overflow("negate", operand, _) => {
+            PyOverflowError::new_err(format!(
+                "Arithmetic overflow when negating {}.",
+                cel_value_display(operand)
+            ))
         },
         ExecutionError::Overflow(op, left, right) => {
             PyOverflowError::new_err(format!(
@@ -982,6 +1120,11 @@ fn nesting_depth(
 ///         - A `cel.Context` object (recommended for reusable contexts)
 ///         - A standard Python dictionary containing variables and functions
 ///         - None (for expressions that don't require external variables)
+///     timeout (Optional[float]): Longest time to evaluate for, in seconds. It is
+///         checked before each iteration of a macro such as `map` or `all`, so it does
+///         not interrupt parsing or a Python function.
+///     max_iterations (Optional[int]): Most macro iterations to run, counted over the
+///         whole expression, nested macros included.
 ///
 /// Returns:
 ///     Union[bool, int, float, str, list, dict, datetime.datetime, bytes, None]:
@@ -997,6 +1140,8 @@ fn nesting_depth(
 ///         - None: For null values
 ///
 /// Raises:
+///     TimeoutError: If `timeout` seconds pass before the evaluation finishes
+///     RuntimeError: If the evaluation needs more than `max_iterations`
 ///     ValueError: If the expression has a syntax error, fails to parse, or
 ///         is malformed. This includes issues such as:
 ///         - Unclosed quotes or parentheses
@@ -1095,13 +1240,20 @@ fn nesting_depth(
 ///     - cel.Context: For managing reusable evaluation contexts
 ///     - CEL Language Guide: For comprehensive language documentation
 ///     - Python API Reference: For detailed API documentation
-#[pyfunction(signature = (src, evaluation_context=None))]
-fn evaluate(src: String, evaluation_context: Option<&Bound<'_, PyAny>>) -> PyResult<RustyCelType> {
+#[pyfunction(signature = (src, evaluation_context=None, *, timeout=None, max_iterations=None))]
+fn evaluate(
+    py: Python<'_>,
+    src: String,
+    evaluation_context: Option<&Bound<'_, PyAny>>,
+    timeout: Option<f64>,
+    max_iterations: Option<u64>,
+) -> PyResult<RustyCelType> {
+    let limits = Limits::new(timeout, max_iterations)?;
     // Validate the context before parsing so a bad context and a bad expression
     // report in the same order they always have.
     let environment = prepare_environment(evaluation_context)?;
-    let program = compile_program(&src)?;
-    run_program(&program, &src, &environment).map(RustyCelType)
+    let program = compile_program(py, &src)?;
+    run_program(&program, &src, &environment, &limits).map(RustyCelType)
 }
 
 /// Internal helper to execute a pre-compiled program with the given context.
@@ -1110,9 +1262,10 @@ fn execute_compiled_program(
     program: &Program,
     src: &str,
     evaluation_context: Option<&Bound<'_, PyAny>>,
+    limits: Limits,
 ) -> PyResult<Py<PyAny>> {
     let environment = prepare_environment(evaluation_context)?;
-    let value = run_program(program, src, &environment)?;
+    let value = run_program(program, src, &environment, &limits)?;
     Python::attach(|py| {
         RustyCelType(value)
             .into_pyobject(py)
@@ -1120,9 +1273,18 @@ fn execute_compiled_program(
     })
 }
 
-#[pymodule]
+// `gil_used = false` has been PyO3's default since 0.28; spelling it out records the
+// decision. Every pyclass here is `Send + Sync` (PyO3 asserts that at compile time),
+// the shared standard-library `Env` is immutable behind a `LazyLock`, and the
+// `Context` environment cache sits behind a `Mutex`, so a free-threaded interpreter
+// may load this module without re-enabling the GIL. CI runs the test suite on
+// `python3.14t` with `PYTHON_GIL=0` to keep that true.
+#[pymodule(gil_used = false)]
 fn cel(_py: Python<'_>, m: &Bound<'_, PyModule>) -> PyResult<()> {
-    pyo3_log::init();
+    // The module can be initialised more than once in one process (a
+    // sub-interpreter, for instance). `init()` panics when a logger is already
+    // installed; a second installation failing is harmless, so tolerate it.
+    let _ = pyo3_log::try_init();
 
     m.add_function(wrap_pyfunction!(evaluate, m)?)?;
     m.add_function(wrap_pyfunction!(compile, m)?)?;

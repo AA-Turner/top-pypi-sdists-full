@@ -72,6 +72,8 @@ def sync_detailed(
 ) -> Response[Error | MarketplaceProject]:
     """Post a project for freelancers to quote on.
 
+     Requires `billing.payment.manage` in your organisation.
+
     Args:
         body (CreateMarketplaceProjectBody):
 
@@ -101,6 +103,8 @@ def sync(
 ) -> Error | MarketplaceProject | None:
     """Post a project for freelancers to quote on.
 
+     Requires `billing.payment.manage` in your organisation.
+
     Args:
         body (CreateMarketplaceProjectBody):
 
@@ -124,6 +128,8 @@ async def asyncio_detailed(
     body: CreateMarketplaceProjectBody,
 ) -> Response[Error | MarketplaceProject]:
     """Post a project for freelancers to quote on.
+
+     Requires `billing.payment.manage` in your organisation.
 
     Args:
         body (CreateMarketplaceProjectBody):
@@ -151,6 +157,8 @@ async def asyncio(
     body: CreateMarketplaceProjectBody,
 ) -> Error | MarketplaceProject | None:
     """Post a project for freelancers to quote on.
+
+     Requires `billing.payment.manage` in your organisation.
 
     Args:
         body (CreateMarketplaceProjectBody):

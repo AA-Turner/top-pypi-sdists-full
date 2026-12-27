@@ -131,6 +131,26 @@ def _write_origin_header(session: Mapping[str, str]) -> dict[str, str]:
     return {WRITE_ORIGIN_HEADER: RUN_WRITE_ORIGIN} if recorded == RUN_WRITE_ORIGIN else {}
 
 
+_KNOWN_SURFACES = frozenset(surface.value for surface in Surface)
+_queued_surface: ContextVar[str | None] = ContextVar("probe_queued_surface", default=None)
+
+
+@contextmanager
+def use_queued_surface(recorded: Any):
+    """Send every request in this block as the surface an outbox op was typed on (its journal's); as the
+    drainer's own for an op that names none (an older version's) or one this version does not know."""
+    token = _queued_surface.set(recorded if isinstance(recorded, str) and recorded in _KNOWN_SURFACES else None)
+    try:
+        yield
+    finally:
+        _queued_surface.reset(token)
+
+
+def get_queued_surface() -> str | None:
+    """The surface of the queued op being sent, or None."""
+    return _queued_surface.get()
+
+
 #: Surfaces that run ON the machine they report. Not the MCP: the hosted one shares a transport per
 #: token across people, so a device identity would name our pod as every caller's machine.
 _DEVICE_REPORTING_SURFACES = frozenset({Surface.CLI.value, Surface.SDK.value})

@@ -11,7 +11,9 @@ that added it; the server declares every version up to `LIST_VERSION` in `/v1/se
 from __future__ import annotations
 
 import re
-from typing import NamedTuple
+from typing import Any, NamedTuple
+from urllib.parse import unquote
+from uuid import uuid4
 
 #: The newest list version. Bump it when appending; the new entries take it as `since`.
 LIST_VERSION = 2
@@ -39,6 +41,10 @@ class ReplaySafeRoute(NamedTuple):
     method: str
     pattern: re.Pattern[str]
     why: str
+    #: The body field that makes it so. A write without one gets one (`add_body_key`).
+    body_key: str | None = None
+    #: Its pattern's group 1 may be a name, which another record can hold later: such a write never waits (`can_wait`).
+    is_by_name: bool = False
 
 
 def _make_keyed(method: str, pattern: str, since: int = 1) -> KeyedRoute:
@@ -124,6 +130,11 @@ def _make_safe(method: str, pattern: str, why: str) -> ReplaySafeRoute:
     return ReplaySafeRoute(method, re.compile(pattern), why)
 
 
+def _make_thread_write(method: str, pattern: str, why: str) -> ReplaySafeRoute:
+    """A thread is private text, and `PROJECT` or `PROJECT#12` can be another team project's by the time it is sent."""
+    return ReplaySafeRoute(method, re.compile(pattern), why, body_key="request_key", is_by_name=True)
+
+
 #: Routes off the list on purpose, each safe to send twice: the drain resends them after a lost
 #: reply as it always has. Hot telemetry stays off the list (a key costs a row per request).
 REPLAY_SAFE: tuple[ReplaySafeRoute, ...] = (
@@ -142,7 +153,20 @@ REPLAY_SAFE: tuple[ReplaySafeRoute, ...] = (
                "one preemption notice per attempt (run_interruptions_attempt_uq): a resend answers it (outbox T9.19)"),
     _make_safe("POST", r"^/v1/runs/[^/]+/execution-record$",
                "content-addressed: a resend answers the same record and sets the run's env_ref to the same hash"),
+    _make_thread_write("POST", r"^/v1/projects/([^/]+)/threads$",
+                       "its own `request_key`, kept on the thread's history: a resend answers that thread as it is now"),
+    _make_thread_write("PATCH", r"^/v1/threads/([^/]+)$", "its own `request_key`: a resend changes nothing"),
+    _make_thread_write("POST", r"^/v1/threads/([^/]+)/(?:comments|attempts)$",
+                       "its own `request_key`: a resend adds nothing"),
 )
+
+
+_ID = re.compile(r"[0-9a-fA-F]{8}(?:-?[0-9a-fA-F]{4}){3}-?[0-9a-fA-F]{12}")
+#: The texts of a link that stay one record's: an id (the link's own, to take it off), a file at a version, what a run
+#: holds, a session. A run's best, newest or step-400 checkpoint moves.
+_FIXED_LINK = re.compile(
+    rf"(?:[a-z_]+:)?{_ID.pattern}|artifact:{_ID.pattern}@(?:[0-9]+|{_ID.pattern})|session:.+"
+    rf"|(?:job|episode|task|sample|span|metric):{_ID.pattern}/.+", re.DOTALL)
 
 
 def _strip_query(path: str) -> str:
@@ -161,10 +185,54 @@ def is_covered(method: str, path: str) -> bool:
     return find_keyed_route(method, path) is not None
 
 
+def read_path(path: str) -> str:
+    """The path a client sends as the server matches it: decoded, no query string."""
+    return unquote(_strip_query(path))
+
+
+def _find_safe_route(method: str, path: str) -> ReplaySafeRoute | None:
+    method, path = method.upper(), read_path(path)
+    return next((route for route in REPLAY_SAFE if route.method == method and route.pattern.match(path)), None)
+
+
 def is_replay_safe(method: str, path: str) -> bool:
     """Is this request safe to send twice with no key?"""
-    method, path = method.upper(), _strip_query(path)
-    return any(route.method == method and route.pattern.match(path) for route in REPLAY_SAFE)
+    return _find_safe_route(method, path) is not None
+
+
+def can_wait(method: str, path: str, body: Any = None) -> bool:
+    """May this write sit in the outbox? Not one that names its target, or anything in its body, by a name another may
+    hold by then."""
+    route = _find_safe_route(method, path)
+    if route is None or not route.is_by_name:
+        return True
+    [target] = route.pattern.findall(read_path(path))
+    places = [body.get(field) for field in ("before_id", "after_id")] if isinstance(body, dict) else []
+    return (
+        all(_ID.fullmatch(one) for one in (target, *places) if isinstance(one, str))
+        and not list_links_by_name(body)
+        and all(person == "me" or _ID.fullmatch(person) for person in _list_texts(body, "assignees"))
+    )
+
+
+def list_links_by_name(body: Any) -> list[str]:
+    """The links of a thread write whose text may be another record's later (`_FIXED_LINK`)."""
+    return [link for link in _list_texts(body, "links") if not _FIXED_LINK.fullmatch(link)]
+
+
+def _list_texts(body: Any, field: str) -> list[str]:
+    """The texts `links` or `assignees` holds: a list, or what an edit adds and removes."""
+    held = body.get(field) if isinstance(body, dict) else None
+    lists = held.values() if isinstance(held, dict) else [held]
+    return [one for listed in lists if isinstance(listed, (list, tuple)) for one in listed if isinstance(one, str)]
+
+
+def add_body_key(method: str, path: str, body: Any) -> Any:
+    """`body`, with a key of its own where the route is replay-safe only by one and `body` has none."""
+    route = _find_safe_route(method, path)
+    if route is None or route.body_key is None or not isinstance(body, dict) or body.get(route.body_key):
+        return body
+    return {**body, route.body_key: str(uuid4())}
 
 
 def get_feature_name(version: int) -> str:

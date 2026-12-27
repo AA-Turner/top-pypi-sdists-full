@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: rdflib-turbo
-Version: 0.2.35
+Version: 0.2.49
 Requires-Dist: rdflib>=7.3,<8
 Requires-Dist: packaging>=26.3 ; extra == 'test'
 Requires-Dist: owlrl==7.6.2 ; extra == 'test'
@@ -36,6 +36,7 @@ License-File: vendor/sparopt-0.3.9/LICENSE-APACHE
 License-File: vendor/sparopt-0.3.9/LICENSE-MIT
 License-File: vendor/w3c-rdf-canon/LICENSE.md
 License-File: vendor/w3c-rdf-tests/LICENSE.md
+License-File: vendor/w3c-rdf-tests/json-ld-api/tests/LICENSE.md
 License-File: vendor/w3c-rdf-tests/rdf/rdf11/rdf-trig/LICENSE
 License-File: vendor/w3c-rdf-tests/rdf/rdf11/rdf-turtle/LICENSE
 Summary: Native exact-term RDF datasets, parsing and SPARQL for Python
@@ -304,6 +305,27 @@ covers each complete native read or write. Parsing and inference commit only on
 success. Parsing separate documents gives blank nodes separate scopes.
 
 Supported native format names: turtle, nt, nquads, trig, xml, n3, json-ld.
+A JSON-LD document nests at most 2,048 JSON levels deep, and a deeper one raises
+`ValueError`. A nested object or array is one level and a nested `@list` is two.
+The text of the contexts in use at one time, and the text that `@vocab`, prefixes and
+base IRIs add to names, may each take 16 MiB and another 32 bytes for each byte of
+the document. More raises `ValueError` too.
+
+**A document that needs far more work than its size raises `ValueError`.** Processing
+the contexts may take 1,048,576 steps and two for each byte of the document, where one
+term definition is about one step. Large vocabularies and a small `@context` in every
+node fit. What does not fit is a large property-scoped or type-scoped context that is
+processed again for thousands of nodes, because each node has a `@context` of its own.
+Up to the limit, such a document can take about one second, and two more for each MB.
+
+**A term whose IRI is not valid is ignored**, as in `{"@context": {"t": "x"}}` without a
+`@vocab`. The rest of the document is read, without the statements that need the term.
+The logger `rdflib_turbo` gets a warning with the position of up to five such terms, and
+the number of others.
+
+N3 input has two gaps compared with RDFLib. A formula (`{ ... }`) is not kept as a
+`QuotedGraph`: a Dataset puts its statements in a named graph, and a Graph raises
+`ValueError` instead of losing them. Variables (`?x`) raise `ValueError` everywhere.
 Store accepts UTF-8 text, bytes or a local path; its source URL and file-object
 inputs are not implemented. Graph and Dataset use RDFLib input-source handling.
 Dataset queries use the default graph unless `default_union=True` is selected.
@@ -491,6 +513,11 @@ Python execution cost. JSON-LD preserves explicitly supplied blank-node IDs;
 generated IDs remain fresh. Other document syntaxes, including Turtle, scope
 blank-node labels to each parse operation.
 
+Parsing binds the prefixes that a document declares, as RDFLib does. For RDF/XML
+this includes a prefix that later elements declare for another namespace: `ex`
+then also gives `ex1`. One difference remains: for `xmlns=""` RDFLib binds a
+made-up prefix, `default1`, to an empty namespace, and rdflib-turbo binds nothing.
+
 SPARQL uses the native processor. Queries accept strings or supported prepared
 RDFLib queries; updates require strings. Both accept RDFLib `initBindings`,
 including variables hidden by nested projections. Parameter terms remain native;
@@ -520,8 +547,56 @@ Intentional differences from RDFLib:
 | Lexical forms of parsed typed literals | Normalized by default: `"2020-04-22T17:56:44Z"^^xsd:dateTime` becomes `"2020-04-22T17:56:44+00:00"` | Kept as written in the document, including when read back, queried and serialized. Two spellings of one value are two RDF terms, so compare values (`literal.value`, SPARQL `=`) rather than terms when matching against graphs parsed by plain RDFLib |
 | `Graph.isomorphic(other)` | Heuristic: compares sizes and ground triples only, so it can return `True` for graphs that differ in blank-node structure | Exact, the same answer as `rdflib.compare.isomorphic` |
 | Canonical blank-node labels (`to_canonical_graph`, `graph_diff`) | `cb<hash>` from RGDA1 | RDFC-1.0 `c14n0`, `c14n1`, ...; equally deterministic, not equal to RDFLib's labels; `stats` holds only `triple_count` |
+| JSON-LD with a `@base` that is no IRI, such as `http://e.org/{x}/` | Uses it | Raises `ValueError`, because relative IRIs would have no base |
+| `<x/y>` in Turtle or TriG against a base with dot segments, such as `http://e.org/a/../b` | `http://e.org/a/../x/y` | `http://e.org/x/y`, as RFC 3986 says and RDFLib reads it in RDF/XML |
+| An RDF/XML entity that contains markup, refers to itself, or could only be declared in an external DTD | Reads the document; leaves out an entity it does not know | Raises `ValueError`. Nothing external is ever fetched |
+| Namespace declarations in an XML literal | Those that its elements use | All that are in scope |
+| JSON-LD that expands far beyond its own size, such as a `@vocab` of 500 KB with 400 names | Reads it, with as much memory as that takes | Raises `ValueError` and leaves the graph unchanged |
+| Turtle, TriG and N3 names that the grammar forbids, such as `e:µm`, a prefix `1`, or a namespace cut inside `%E6` | Written, and refused by other readers | Written as full IRIs |
+| RDF/XML predicates and types that XML does not allow as a name, such as `e:µm` or `e:a%20b` | Written, and refused by every XML parser | Split later, as in `p1:m`, or `ValueError` with nothing written if that is impossible |
 | Pathological ("poison") inputs | Runs without a limit | Raises `CanonicalizationBudgetExceeded` (a `RuntimeError`) once `work_budget` (default 1,000,000 units) is spent; pass a larger budget to continue |
 | Datasets passed to `isomorphic` | Fails on 4-tuples | Compared quad by quad, including graph names |
+| A relative path against a base without a path, as in `@base <urn:x> . <y> ...` | Refused in Turtle; RDF/XML keeps `y` | Raises `ValueError` in both |
+| An RDF/XML language tag that repeats a variant, as in `sl-rozaj-rozaj` | Read | Raises `ValueError`: the tag is not valid |
+| U+EFFFF in a Turtle or TriG name | Read | Raises `ValueError`, because RFC 3987 does not allow it in an IRI |
+
+JSON-LD differs from releases up to 0.2.37 where an object repeats a member. The
+last one counts, as in RDFLib. Those releases raised an error for a repeated
+`@id`, `@value`, `@language`, `@context` or `@graph`, and kept all values of a
+repeated property or `@type`.
+
+**The scope of a JSON-LD context is RDFLib's**, also where the JSON-LD 1.1 specification
+says something else:
+
+- The context of a type also applies in the value of a term that has a `@context` of its
+  own, and inside `@reverse`. It does not apply inside `@nest` or in the values of a term
+  with `"@container": "@index"`.
+- The `@context` of a term does not apply to the nodes in its value if it has
+  `"@propagate": false`. Version 0.2.32 did apply it.
+
+This has a price: 414 of the 426 W3C tests for reading JSON-LD 1.1 pass, and 421 did
+before. The seven come from following RDFLib, which passes 276 of the 426 itself: four from
+the scope of contexts, and three from ignoring terms without a valid IRI.
+
+Versions 0.2.38 to 0.2.46 followed the specification in the first point. They read some
+statements with another property, or dropped them, **without an error**.
+
+Some rare JSON-LD documents are still read differently:
+
+| Input | RDFLib | rdflib-turbo |
+| --- | --- | --- |
+| A node with several types | Uses the context of the first type only | Uses the contexts of all types, in alphabetical order |
+| A type whose `@context` is `null` or contains `null` | Ignores that context | Removes the outer context |
+| A type with a `@protected` context, and a term with its own `@context` that defines the same name | The protected definition wins | The definition of the term wins |
+| A list item that names a term defined as `null` | Reads a relative IRI | Leaves a list node without `rdf:first` |
+| A value of a term with `"@type": "@vocab"` that names a term without a valid IRI | Reads an IRI from the name | Leaves the statement out, with the warning |
+| A term with `"@container": "@list"` and an IRI that is not valid | Uses the IRI | Leaves the list out, with the warning |
+| A `@list` as the value of a reverse property | Reads it | Raises `ValueError` |
+| `"@type"` of a value names something that is neither a term nor an IRI, such as `{"@value": "v", "@type": "x"}` | Gives a plain string | Resolves the name against the base IRI, as 0.2.32 did. If only the context rules above make the name undefined, RDFLib and the specification both give another literal |
+| A list item, or a datatype, that needs a term without a valid IRI | Reads something that is no IRI | Raises `ValueError` |
+
+RDF/XML is read as UTF-8 only. RDFLib also reads files in ISO-8859-1, Windows-1252 and
+UTF-16; rdflib-turbo raises an error for them, as it always has.
 
 ## Transactional storage
 

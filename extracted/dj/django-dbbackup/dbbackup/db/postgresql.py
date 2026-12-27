@@ -13,7 +13,7 @@ from urllib.parse import quote
 from django.db import Error as DjangoDBError
 
 from dbbackup import settings
-from dbbackup.db.base import BaseCommandDBConnector, _split_command
+from dbbackup.db.base import BaseCommandDBConnector
 from dbbackup.db.exceptions import CommandConnectorError
 
 logger = logging.getLogger("dbbackup.command")
@@ -250,6 +250,20 @@ def _host_requires_uri_quoting(host: str) -> bool:
     )
 
 
+def _is_bare_ipv6_host(host: str) -> bool:
+    """Return whether *host* is an unbracketed IPv6 literal.
+
+    Django/psycopg carry IPv6 addresses without brackets (``::1``,
+    ``2001:db8::1234``), but the URI hostspec requires brackets, so they are
+    added here. Hosts which already carry brackets are left untouched.
+    """
+    if host.startswith("["):
+        return False
+    if ":" not in host:
+        return False
+    return all(char in "0123456789abcdefABCDEF:." for char in host)
+
+
 def parse_postgres_options_env(connector: PgDumpBinaryConnector | PgDumpConnector) -> dict[str, str]:
     """
     Translate the ``OPTIONS`` setting of a Postgres connection into the ``libpq``
@@ -287,8 +301,13 @@ def parse_postgres_settings(connector: PgDumpBinaryConnector | PgDumpConnector) 
         host = "localhost"
     elif _host_requires_uri_quoting(host):
         host = quote(host, safe="")
-    cmd_part = connector.settings.get("NAME", "")
-    user = quote(connector.settings.get("USER") or "")
+    elif _is_bare_ipv6_host(host):
+        host = f"[{host}]"
+    # The database name and the user are percent-encoded with ``safe=""`` so
+    # URI-reserved characters (spaces, ``/``, ``?``, ``#``, ``%``, quotes)
+    # cannot corrupt the libpq URI nor split the shell command line.
+    cmd_part = quote(str(connector.settings.get("NAME") or ""), safe="")
+    user = quote(str(connector.settings.get("USER") or ""), safe="")
     password = connector.settings.get("PASSWORD", -1)
     if user:
         host = f"@{host}"
@@ -321,19 +340,26 @@ class PgDumpConnector(BaseCommandDBConnector):
         cmd = f"{self.dump_cmd} {cmd_part}"
 
         for table in self.exclude:
-            cmd += f" --exclude-table-data={table}"
+            cmd += f" --exclude-table-data={shlex.quote(table)}"
 
         if self.drop:
             cmd += " --clean"
 
-        if self.if_exists or self.drop:
+        # ``pg_dump`` rejects ``--if-exists`` without ``--clean`` (fatal:
+        # "option --if-exists requires option -c/--clean").
+        if self.drop and self.if_exists:
             cmd += " --if-exists"
 
         if self.schemas:
-            # First schema is not prefixed with -n
-            # when using join function so add it manually.
-            cmd += " -n " + " -n ".join(self.schemas)
+            # ``pg_dump -n`` selects a schema; quote it so names with spaces
+            # or quotes survive the shell-style command splitting.
+            for schema in self.schemas:
+                cmd += f" -n {shlex.quote(schema)}"
 
+        if dump_options := self._format_dump_options():
+            cmd += f" {dump_options}"
+        if self.dump_suffix:
+            self._warn_deprecated_setting("dump_suffix")
         cmd = f"{self.dump_prefix} {cmd} {self.dump_suffix}"
         stdout, _stderr = self.run_command(cmd, env={**self.dump_env, **pg_env})
         return stdout
@@ -374,11 +400,17 @@ class PgDumpConnector(BaseCommandDBConnector):
         # without this, psql terminates with an exit value of 0 regardless of errors
         cmd += " --set ON_ERROR_STOP=on"
 
-        if self.schemas:
-            cmd += " -n " + " -n ".join(self.schemas)
+        # ``psql`` has no schema filter: its ``-n`` is ``--no-readline`` and
+        # takes no argument. The schema selection already happened at dump
+        # time, so the restore runs against the dumped schema set as is.
 
         if self.single_transaction:
             cmd += " --single-transaction"
+
+        if restore_options := self._format_restore_options():
+            cmd += f" {restore_options}"
+        if self.restore_suffix:
+            self._warn_deprecated_setting("restore_suffix")
 
         prelude = b""
         if self._target_has_identity_columns():
@@ -388,7 +420,9 @@ class PgDumpConnector(BaseCommandDBConnector):
             dump.seek(0)
 
         if not prelude:
-            cmd += f" {self.settings['NAME']}"
+            # The database name is already carried by the ``--dbname=`` URI;
+            # a leftover positional argument would be consumed by ``psql`` as
+            # the login username whenever the URI has no user component.
             cmd = f"{self.restore_prefix} {cmd} {self.restore_suffix}"
             stdout, stderr = self.run_command(
                 cmd, stdin=dump, env={**self.restore_env, **pg_env}
@@ -399,7 +433,7 @@ class PgDumpConnector(BaseCommandDBConnector):
         # the identity properties are dropped inside the same transaction as the
         # restore and rolled back if the restore fails.
         with _identity_prelude_file(prelude) as prelude_path:
-            cmd += f" -f {shlex.quote(prelude_path)} -f - {self.settings['NAME']}"
+            cmd += f" -f {shlex.quote(prelude_path)} -f -"
             cmd = f"{self.restore_prefix} {cmd} {self.restore_suffix}"
             stdout, stderr = self.run_command(
                 cmd, stdin=dump, env={**self.restore_env, **pg_env}
@@ -420,8 +454,18 @@ class PgDumpGisConnector(PgDumpConnector):
         cmd += f" --username={shlex.quote(self.settings['ADMIN_USER'])}"
         cmd += " --no-password"
 
+        # Without ``--dbname`` psql connects to the database named after the
+        # ``--username`` role (e.g. 'postgres') instead of the database being
+        # backed up, which would enable PostGIS in the wrong database.
+        if self.settings.get("NAME"):
+            cmd += f" --dbname={shlex.quote(str(self.settings['NAME']))}"
+
         if self.settings.get("HOST"):
-            cmd += f" --host={shlex.quote(self.settings['HOST'])}"
+            host = str(self.settings["HOST"])
+            if host.startswith("[") and host.endswith("]"):
+                # Brackets are URI-only syntax; ``psql --host`` wants the bare address.
+                host = host[1:-1]
+            cmd += f" --host={shlex.quote(host)}"
 
         if self.settings.get("PORT"):
             cmd += f" --port={shlex.quote(str(self.settings['PORT']))}"
@@ -465,24 +509,31 @@ class PgDumpBinaryConnector(PgDumpConnector):
 
         cmd += " --format=custom"
         for table in self.exclude:
-            cmd += f" --exclude-table-data={table}"
+            cmd += f" --exclude-table-data={shlex.quote(table)}"
 
         if self.schemas:
-            cmd += " -n " + " -n ".join(self.schemas)
+            # Quote each schema so names with spaces or quotes survive the
+            # shell-style command splitting.
+            for schema in self.schemas:
+                cmd += f" -n {shlex.quote(schema)}"
 
+        if dump_options := self._format_dump_options():
+            cmd += f" {dump_options}"
+        if self.dump_suffix:
+            self._warn_deprecated_setting("dump_suffix")
         cmd = f"{self.dump_prefix} {cmd} {self.dump_suffix}"
         stdout, _ = self.run_command(cmd, env={**self.dump_env, **pg_env})
         return stdout
 
     def _pg_options_allow_sql_generation(self) -> bool:
         """
-        Return whether ``pg_options`` can be combined with ``pg_restore -f``.
+        Return whether restore options can be combined with ``pg_restore -f``.
 
         ``--jobs``, ``--dbname``, ``--file`` and ``--role`` are incompatible with
         writing the archive to standard output, which the identity-column restore
         requires.  ``--role`` would be silently ignored by ``pg_restore -f``.
         """
-        for option in self._pg_options_tokens():
+        for option in self._restore_option_tokens():
             if option in (
                 "-j",
                 "--jobs",
@@ -506,20 +557,25 @@ class PgDumpBinaryConnector(PgDumpConnector):
 
     def _pg_options_tokens(self) -> list[str]:
         """Return ``pg_options`` as a list of command line arguments."""
-        options = self.pg_options or []
-        if isinstance(options, str):
-            return _split_command(options)
-        return list(options)
+        return self._normalize_options(self.pg_options)
+
+    def _restore_suffix_tokens(self) -> list[str]:
+        """Return ``restore_suffix`` as a list of command line arguments."""
+        return self._normalize_options(self.restore_suffix)
+
+    def _restore_option_tokens(self) -> list[str]:
+        """Return combined ``restore_options``, ``pg_options``, and ``restore_suffix`` arguments."""
+        return [*self._get_restore_option_tokens(), *self._pg_options_tokens(), *self._restore_suffix_tokens()]
 
     def _pg_options_select_pre_data(self) -> bool:
         """
-        Return whether ``pg_options`` restores the pre-data section.
+        Return whether restore options include the pre-data section.
 
         Only the pre-data section contains the clean statements which drop
         serial defaults, so the identity-column workaround is unnecessary when
         the caller restores data or post-data only.
         """
-        options = self._pg_options_tokens()
+        options = self._restore_option_tokens()
         if "-a" in options or "--data-only" in options:
             return False
 
@@ -534,10 +590,10 @@ class PgDumpBinaryConnector(PgDumpConnector):
         return not sections or "pre-data" in sections
 
     def _pg_options_single_transaction(self) -> bool:
-        """Return whether ``pg_options`` asks for a single transaction."""
+        """Return whether restore options ask for a single transaction."""
         return any(
             option in ("-1", "--single-transaction")
-            for option in self._pg_options_tokens()
+            for option in self._restore_option_tokens()
         )
 
     def _build_pg_restore_sql_cmd(self, pre_data: bool = False) -> str:
@@ -555,7 +611,16 @@ class PgDumpBinaryConnector(PgDumpConnector):
                 if isinstance(self.restore_cmd, list)
                 else [self.restore_cmd]
             )
+        if self.restore_options:
+            options = [
+                option
+                for option in self._get_restore_option_tokens()
+                if option not in ("-1", "--single-transaction")
+            ]
+            if options:
+                cmd.append(self._format_options(options))
         if self.pg_options:
+            self._warn_deprecated_setting("pg_options")
             # ``--single-transaction`` only wraps the generated SQL in
             # BEGIN/COMMIT. The prelude has to run in the same transaction as
             # the dump, so the psql invocation owns transaction handling.
@@ -565,7 +630,7 @@ class PgDumpBinaryConnector(PgDumpConnector):
                 if option not in ("-1", "--single-transaction")
             ]
             if options:
-                cmd.append(" ".join(shlex.quote(option) for option in options))
+                cmd.append(self._format_options(options))
 
         cmd.extend(["-f", "-"])
 
@@ -576,18 +641,21 @@ class PgDumpBinaryConnector(PgDumpConnector):
             for schema in self.schemas:
                 cmd.extend(["-n", shlex.quote(schema)])
 
-        if self.if_exists or self.drop:
+        # ``pg_restore`` rejects ``--if-exists`` without ``--clean`` (fatal:
+        # "option --if-exists requires option -c/--clean").
+        if self.drop and self.if_exists:
             cmd.append("--if-exists")
 
         if pre_data:
             cmd.append("--section=pre-data")
 
         if self.restore_suffix:
-            cmd.extend(
-                self.restore_suffix
-                if isinstance(self.restore_suffix, list)
-                else [self.restore_suffix]
-            )
+            self._warn_deprecated_setting("restore_suffix")
+            suffix_options = [
+                option for option in self._restore_suffix_tokens() if option not in ("-1", "--single-transaction")
+            ]
+            if suffix_options:
+                cmd.append(self._format_options(suffix_options))
 
         return " ".join(cmd)
 
@@ -683,8 +751,17 @@ class PgDumpBinaryConnector(PgDumpConnector):
         if self.restore_cmd:
             cmd.extend(self.restore_cmd if isinstance(self.restore_cmd, list) else [self.restore_cmd])
 
+        if restore_options := self._format_restore_options():
+            cmd.append(restore_options)
+
         if self.pg_options:
-            cmd.extend(self.pg_options if isinstance(self.pg_options, list) else [self.pg_options])
+            self._warn_deprecated_setting("pg_options")
+            if isinstance(self.pg_options, list):
+                # Quote each option so values with spaces or quotes survive
+                # the shell-style command splitting.
+                cmd.extend(shlex.quote(option) for option in self.pg_options)
+            else:
+                cmd.append(self.pg_options)
 
         cmd.extend([cmd_part])
 
@@ -698,10 +775,12 @@ class PgDumpBinaryConnector(PgDumpConnector):
             for schema in self.schemas:
                 cmd.extend(["-n", shlex.quote(schema)])
 
-        if self.if_exists or self.drop:
+        # ``pg_restore`` rejects ``--if-exists`` without ``--clean``.
+        if self.drop and self.if_exists:
             cmd.extend(["--if-exists"])
 
         if self.restore_suffix:
+            self._warn_deprecated_setting("restore_suffix")
             cmd.extend(self.restore_suffix if isinstance(self.restore_suffix, list) else [self.restore_suffix])
 
         cmd_str = " ".join(cmd)

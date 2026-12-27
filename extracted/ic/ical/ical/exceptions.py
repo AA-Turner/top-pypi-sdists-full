@@ -8,6 +8,7 @@ __all__ = [
     "RecurrenceError",
     "StoreError",
     "EventStoreError",
+    "JournalStoreError",
     "TodoStoreError",
 ]
 
@@ -84,11 +85,9 @@ class ParameterValueError(ValueError):
 class RecurrenceError(CalendarError):
     """Exception raised when evaluating a recurrence rule.
 
-    Recurrence rules have complex logic and it is common for there to be
-    invalid dates or bugs, so this special exception exists to help
-    provide additional debug data to find the source of the issue. Often
-    `dateutil.rrule` has limitations and ical has to work around them
-    by providing special wrapping libraries.
+    Recurrence rules have complex logic and invalid date or bound
+    combinations, so this exception provides additional debug context
+    about the rule that failed.
     """
 
 
@@ -105,6 +104,13 @@ class EventStoreError(StoreError):
     """Exception raised by EventStore operations.
 
     Raised by :class:`ical.store.EventStore` when an event operation fails.
+    """
+
+
+class JournalStoreError(StoreError):
+    """Exception raised by JournalStore operations.
+
+    Raised by :class:`ical.store.JournalStore` when a journal operation fails.
     """
 
 

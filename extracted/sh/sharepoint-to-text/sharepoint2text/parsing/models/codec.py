@@ -7,11 +7,15 @@ import binascii
 import json
 import math
 from dataclasses import dataclass
-from typing import Literal, cast
+from typing import cast
 
+from sharepoint2text.parsing.exceptions import InvalidConfigurationError
 from sharepoint2text.parsing.models.core import (
     Annotation,
     Attachment,
+)
+from sharepoint2text.parsing.models.core import BinaryMode as BinaryMode
+from sharepoint2text.parsing.models.core import (
     ContentUnit,
     DocumentMetadata,
     ExtractedDocument,
@@ -19,10 +23,11 @@ from sharepoint2text.parsing.models.core import (
     JsonValue,
     SourceMetadata,
     Table,
+    TableOfContents,
+    TocEntry,
     UnitKind,
 )
 
-BinaryMode = Literal["omit", "base64"]
 SCHEMA_NAME = "sharepoint2text.extraction"
 SCHEMA_VERSION = 2
 DEFAULT_MAX_BINARY_BYTES: int | None = None
@@ -212,12 +217,35 @@ def _attachment_to_dict(
     return values
 
 
+def _encode_toc_entries(entries: list[TocEntry]) -> list[JsonValue]:
+    """Encode the displayed labels and hierarchy of a table of contents."""
+    return [
+        {
+            "name": entry.name,
+            "text": entry.text,
+            "footnote": list(entry.footnote),
+            "level": entry.level,
+            "start_page": entry.start_page,
+            "sections": _encode_toc_entries(entry.sections),
+        }
+        for entry in entries
+    ]
+
+
+def _toc_to_dict(table: TableOfContents) -> dict[str, JsonValue]:
+    """Encode one complete table of contents for document and TOC-only output."""
+    return {"name": table.name, "entries": _encode_toc_entries(table.entries)}
+
+
 def _document_body_to_dict(
     document: ExtractedDocument, binary: BinaryMode
 ) -> dict[str, JsonValue]:
     """Encode the document body shared by envelopes and attachments."""
     return {
         "format": document.format,
+        "tables_of_contents": [
+            _toc_to_dict(table) for table in document.tables_of_contents
+        ],
         "source": _source_to_dict(document.source),
         "metadata": _metadata_to_dict(document.metadata),
         "units": [_unit_to_dict(unit, binary) for unit in document.units],
@@ -241,15 +269,19 @@ def document_to_dict(
         Versioned, JSON-compatible extraction envelope.
 
     Raises:
-        ValueError: If ``binary`` is unsupported or properties are not valid JSON.
+        TypeError: If ``binary`` is not a string.
+        InvalidConfigurationError: If ``binary`` is an unsupported mode.
+        ValueError: If document properties are not valid JSON.
 
     Example:
         >>> payload = document_to_dict(ExtractedDocument(format="txt"))
         >>> payload["version"]
         2
     """
+    if not isinstance(binary, str):
+        raise TypeError("binary must be a string")
     if binary not in ("omit", "base64"):
-        raise ValueError(f"Unsupported binary mode: {binary}")
+        raise InvalidConfigurationError(f"Unsupported binary mode: {binary}")
     return {
         "schema": SCHEMA_NAME,
         "version": SCHEMA_VERSION,
@@ -498,6 +530,40 @@ def _decode_attachments(
     return [_attachment_from_dict(item, path, state) for item, path in values]
 
 
+def _decode_toc_entries(value: JsonValue) -> list[TocEntry]:
+    """Validate and restore nested table of contents entries."""
+    entries = []
+    for item in _as_list(value, "table.entries"):
+        data = _as_mapping(item, "toc entry")
+        entries.append(
+            TocEntry(
+                name=_required_string(data.get("name"), "toc.name"),
+                text=_required_string(data.get("text", ""), "toc.text"),
+                footnote=_string_list(data.get("footnote", []), "toc.footnote"),
+                level=_required_string(data.get("level", ""), "toc.level"),
+                start_page=_required_string(
+                    data.get("start_page", ""), "toc.start_page"
+                ),
+                sections=_decode_toc_entries(data.get("sections", [])),
+            )
+        )
+    return entries
+
+
+def _decode_tables_of_contents(value: JsonValue) -> list[TableOfContents]:
+    """Restore each table with its own hierarchy of entries."""
+    tables = []
+    for item in _as_list(value, "document.tables_of_contents"):
+        data = _as_mapping(item, "table of contents")
+        tables.append(
+            TableOfContents(
+                name=_required_string(data.get("name", ""), "table.name"),
+                entries=_decode_toc_entries(data.get("entries", [])),
+            )
+        )
+    return tables
+
+
 def _document_body_from_dict(
     data: dict[str, JsonValue], state: _DecodeState
 ) -> ExtractedDocument:
@@ -509,6 +575,9 @@ def _document_body_from_dict(
         source=_source_from_dict(source),
         metadata=_metadata_from_dict(metadata),
         units=_decode_units(data, state),
+        tables_of_contents=_decode_tables_of_contents(
+            data.get("tables_of_contents", [])
+        ),
         attachments=_decode_attachments(data, state),
         properties=_properties(data, "document"),
     )
@@ -530,6 +599,7 @@ def document_from_dict(
         Validated normalized document.
 
     Raises:
+        InvalidConfigurationError: If ``max_binary_bytes`` is negative.
         ValueError: If the schema is invalid, unsupported, or exceeds an
             explicitly configured binary limit.
 
@@ -539,7 +609,7 @@ def document_from_dict(
         True
     """
     if max_binary_bytes is not None and max_binary_bytes < 0:
-        raise ValueError("max_binary_bytes must not be negative")
+        raise InvalidConfigurationError("max_binary_bytes must not be negative")
     if data.get("schema") != SCHEMA_NAME:
         raise ValueError(f"Unsupported extraction schema: {data.get('schema')!r}")
     if data.get("version") != SCHEMA_VERSION:
@@ -561,6 +631,11 @@ def document_to_json(
 
     Returns:
         Compact JSON with recursively sorted object keys.
+
+    Raises:
+        TypeError: If ``binary`` is not a string.
+        InvalidConfigurationError: If ``binary`` is an unsupported mode.
+        ValueError: If document properties are not valid JSON.
     """
     payload = _sorted_json(document_to_dict(document, binary=binary))
     return json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
@@ -582,6 +657,7 @@ def document_from_json(
         Validated normalized document.
 
     Raises:
+        InvalidConfigurationError: If ``max_binary_bytes`` is negative.
         ValueError: If JSON or the extraction schema is invalid, or an
             explicitly configured binary limit is exceeded.
     """

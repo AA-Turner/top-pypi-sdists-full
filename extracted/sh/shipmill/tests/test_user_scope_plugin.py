@@ -14,8 +14,8 @@ import pytest
 
 from shipmill import requires, status
 from shipmill.doctor import Check, PluginRow, doctor, plugin_checks
+from shipmill.domain.gate.gate_records import Action
 from shipmill.domain.gate.watch_row import ACTION
-from shipmill.gate import Action, tick_record
 from shipmill.host.git import Git
 from shipmill.plugin import USER_INSTALL, USER_UPDATE
 from shipmill.requires import Requires
@@ -24,6 +24,7 @@ from tests.test_gate_plugin import READS, FakeRunner, agents, plugin_host, plugi
 from tests.test_status_picture import facts, lines
 
 from . import watch_out
+from .old_tick import tick_record
 
 ROOT = Path(__file__).resolve().parents[1]
 SKILLS = ROOT / "skills"
@@ -83,7 +84,11 @@ def test_s039_1_no_file_names_a_project_or_local_install_or_update() -> None:
 
 
 def test_s039_1_the_gate_runs_no_plugin_install_update_or_uninstall(tmp_path: Path) -> None:
-    for name in ("gate.py", "domain/gate/launch_preflight.py", "host/claude_session.py"):  # spec 173 moved two out
+    for name in (
+        "commands/gate.py",
+        "domain/gate/launch_preflight.py",
+        "host/claude_session.py",
+    ):
         source = (ROOT / "src" / "shipmill" / name).read_text(encoding="utf-8")
         assert not re.search(r"plugin\W+(?:install|update|uninstall)\b", source), name
     root = tmp_path / "demo"

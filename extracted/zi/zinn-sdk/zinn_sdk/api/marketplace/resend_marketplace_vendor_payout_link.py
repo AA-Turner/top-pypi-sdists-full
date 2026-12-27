@@ -73,6 +73,8 @@ def sync_detailed(
 ) -> Response[Error | MarketplacePayoutMethod]:
     """E-mail the confirmation link for a PayPal or crypto destination again.
 
+     Requires `billing.payment.manage` in your organisation.
+
     Args:
         method_id (UUID):
 
@@ -102,6 +104,8 @@ def sync(
 ) -> Error | MarketplacePayoutMethod | None:
     """E-mail the confirmation link for a PayPal or crypto destination again.
 
+     Requires `billing.payment.manage` in your organisation.
+
     Args:
         method_id (UUID):
 
@@ -125,6 +129,8 @@ async def asyncio_detailed(
     client: AuthenticatedClient | Client,
 ) -> Response[Error | MarketplacePayoutMethod]:
     """E-mail the confirmation link for a PayPal or crypto destination again.
+
+     Requires `billing.payment.manage` in your organisation.
 
     Args:
         method_id (UUID):
@@ -152,6 +158,8 @@ async def asyncio(
     client: AuthenticatedClient | Client,
 ) -> Error | MarketplacePayoutMethod | None:
     """E-mail the confirmation link for a PayPal or crypto destination again.
+
+     Requires `billing.payment.manage` in your organisation.
 
     Args:
         method_id (UUID):

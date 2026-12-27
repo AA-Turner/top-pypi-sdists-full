@@ -2,9 +2,10 @@ use ::cel::objects::TryIntoValue;
 use ::cel::{Context as CelContext, Value};
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
+use pyo3::sync::MutexExt;
 use pyo3::types::PyDict;
 use pyo3::IntoPyObjectExt;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex, PoisonError};
 
 #[pyo3::pyclass]
@@ -38,8 +39,14 @@ use std::sync::{Arc, Mutex, PoisonError};
 ///         ``add_function()`` or ``update()``.
 ///
 /// Thread Safety:
-///     Context objects are not thread-safe. Create separate Context instances
-///     for concurrent use or implement your own synchronization.
+///     Evaluating against one Context from several threads at once is safe:
+///     each evaluation uses a consistent snapshot of the variables and
+///     functions, and a change made from another thread applies from the next
+///     evaluation (an evaluation that starts mid-mutation briefly waits for
+///     it). Mutating one Context from several threads at the same time is not
+///     supported; on a free-threaded interpreter it raises
+///     ``RuntimeError: Already borrowed`` rather than corrupting state. Build
+///     the context before sharing it, or guard mutation with your own lock.
 ///
 /// Performance Tips:
 ///     - Reuse Context objects for multiple evaluations when possible: the
@@ -51,6 +58,9 @@ use std::sync::{Arc, Mutex, PoisonError};
 pub struct Context {
     pub variables: HashMap<String, Value>,
     pub functions: HashMap<String, Py<PyAny>>,
+    /// The names in `functions` that `cel.stdlib` added, which call the native
+    /// implementation where there is one: see [`crate::stdlib`].
+    stdlib_functions: HashSet<String>,
     /// Optional Python callable for lazy variable resolution. Invoked with a
     /// variable name; returns the value (or None to fall through to `variables`).
     pub resolver: Option<Py<PyAny>>,
@@ -63,19 +73,24 @@ pub struct Context {
     /// (the CLI registers the whole extended stdlib). The resolver is
     /// deliberately not part of it: it is bound per call in a child scope, so
     /// setting one does not invalidate the cache.
-    cel: Mutex<Option<Arc<CelContext<'static>>>>,
+    cel: Mutex<Option<Arc<CelContext<'static, 'static>>>>,
 }
 
 impl Context {
     /// Materialises a fresh cel environment from the registered variables and
     /// functions. Used for the cache and, on every call, for dict contexts.
-    pub(crate) fn build_cel_context(&self, py: Python<'_>) -> CelContext<'static> {
+    pub(crate) fn build_cel_context(&self, py: Python<'_>) -> CelContext<'static, 'static> {
         let mut environment = crate::new_environment();
         for (name, value) in &self.variables {
             environment.add_variable_from_value(name.clone(), value.clone());
         }
         for (name, function) in &self.functions {
-            crate::register_python_function(&mut environment, name, function.clone_ref(py));
+            let function = function.clone_ref(py);
+            if self.stdlib_functions.contains(name) {
+                crate::stdlib::register(&mut environment, name, function);
+            } else {
+                crate::python_function::register_python(&mut environment, name, function);
+            }
         }
         environment
     }
@@ -85,8 +100,15 @@ impl Context {
     /// The `Arc` lets a caller keep evaluating against a consistent snapshot
     /// even if a Python callback mutates this `Context` mid-evaluation; the
     /// mutation simply takes effect from the next evaluation.
-    pub(crate) fn cel_context(&self, py: Python<'_>) -> Arc<CelContext<'static>> {
-        let mut cached = self.cel.lock().unwrap_or_else(PoisonError::into_inner);
+    pub(crate) fn cel_context(&self, py: Python<'_>) -> Arc<CelContext<'static, 'static>> {
+        // `lock_py_attached` rather than `lock`: Python API runs under this lock
+        // (`clone_ref` in `build_cel_context`), and on a free-threaded
+        // interpreter a thread that blocks on a plain mutex while attached can
+        // stall a stop-the-world pause that the lock holder is waiting for.
+        let mut cached = self
+            .cel
+            .lock_py_attached(py)
+            .unwrap_or_else(PoisonError::into_inner);
         if let Some(existing) = cached.as_ref() {
             return Arc::clone(existing);
         }
@@ -184,6 +206,7 @@ impl Context {
         let mut context = Context {
             variables: HashMap::new(),
             functions: HashMap::new(),
+            stdlib_functions: HashSet::new(),
             resolver: None,
             cel: Mutex::new(None),
         };
@@ -265,6 +288,17 @@ impl Context {
     ///     >>> # Note: This would need proper error handling in practice
     fn add_function(&mut self, name: String, function: Py<PyAny>) {
         self.invalidate();
+        self.stdlib_functions.remove(&name);
+        self.functions.insert(name, function);
+    }
+
+    /// Registers a function of `cel.stdlib`, for `add_stdlib_to_context()`.
+    ///
+    /// Calls use cel's native implementation where it has one for the argument
+    /// types, and `function` otherwise.
+    fn _add_stdlib_function(&mut self, name: String, function: Py<PyAny>) {
+        self.invalidate();
+        self.stdlib_functions.insert(name.clone());
         self.functions.insert(name, function);
     }
 
@@ -512,6 +546,7 @@ impl Context {
             if value.is_callable() {
                 // Value is a function, add it to the functions hashmap
                 let py_function = value.unbind();
+                self.stdlib_functions.remove(&key);
                 self.functions.insert(key, py_function);
             } else {
                 // Value is a variable, add it to the variables hashmap

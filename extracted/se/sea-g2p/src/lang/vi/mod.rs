@@ -329,6 +329,13 @@ static RE_HOTLINE: Lazy<Regex> = Lazy::new(|| Regex::new(r"\b(1800|1900)[\s.\-�
 // (?<![\d.,]) prevents matching inside a dot-separated amount (1.000.000.000).
 static RE_LANDLINE: Lazy<FRegex> = Lazy::new(|| FRegex::new(r"(?<![\d.,])\(?(?:\+84\s?|0)\d{1,3}\)?\s\d{3,4}\s\d{3,4}(?!\d)").unwrap());
 
+// "+84-28-1234-5678", "+84.28.1234.5678". The "+84" is what proves this is a
+// phone number, so any separator is accepted. A bracketed "(+84)" keeps its
+// existing reading. Runs before the date and
+// arithmetic stages, which otherwise read "84-28-1234" as a date or fraction
+// and the last dash as a minus sign.
+static RE_PHONE_VN_INTL: Lazy<FRegex> = Lazy::new(|| FRegex::new(r"(?<![\d.,(])\+84[\s.\-–—]\d{1,3}[\s.\-–—]\d{3,4}[\s.\-–—]\d{3,4}(?![.,\-–—]?\d)").unwrap());
+
 // Colloquial money: "1tr"/"15tr" -> millions, "1tr5" -> one and a half million.
 // Restricted to lowercase "tr" and at most four digits, which avoids uppercase
 // model suffixes ("i9-14900K", "RTX"), while the (?!\w) lookahead stops it
@@ -336,6 +343,20 @@ static RE_LANDLINE: Lazy<FRegex> = Lazy::new(|| FRegex::new(r"(?<![\d.,])\(?(?:\
 static RE_MONEY_TR: Lazy<FRegex> = Lazy::new(|| FRegex::new(r"\b(\d{1,4})tr(\d)?(?![\w])").unwrap());
 
 // ── Tier 2: fancy_regex (REQUIRED for look-around assertions) ────────────────
+// A range with the unit written on both ends ("20°C-25°C", "10%-20%",
+// "$5-$10", "8h30-17h"). The later range rules only know a dash that sits
+// between two digits, so here the unit hid the range: the dash was read as a
+// sign ("âm hai mươi phần trăm"), taken as part of a code ("độ câm"), or lost.
+// Only the tight spelling with the same unit twice is claimed.
+static RE_RANGE_SAME_UNIT: Lazy<FRegex> = Lazy::new(|| {
+    FRegex::new(r"(?<![\p{L}\d.,/_–—-])(-?\d+(?:[.,]\d+)*(°[CF]?|%|km/h|m/s|km[2²]|m[23²³]|kWh|km|cm|mm|kg|mg|ml|tr|GB|MB|TB|m|g|l|L|k))[-–—](?=-?\d+(?:[.,]\d+)*\2(?![\p{L}\d²³]))").unwrap()
+});
+static RE_RANGE_CLOCK: Lazy<FRegex> = Lazy::new(|| {
+    FRegex::new(r"(?<![\p{L}\d.,/_–—-])(\d{1,2}h(?:\d{2})?)[-–—](?=\d{1,2}h(?:\d{2})?(?![\p{L}\d]))").unwrap()
+});
+static RE_RANGE_CURRENCY: Lazy<FRegex> = Lazy::new(|| {
+    FRegex::new(r"(([$€¥£₩₫])\d+(?:[.,]\d+)*[KMB]?)[-–—](?=\2\d)").unwrap()
+});
 // RE_COMBINED_TECH_EMAIL removed — two separate passes are faster (mirrors Python)
 // The trailing lookahead `(?![a-zA-Z])` catches a second number glued to a
 // letter ("5 - 2i", "1 - 2sin²x"). That is subtraction inside a formula, not a
@@ -351,6 +372,11 @@ static RE_NEG_COMMA_DECIMAL: Lazy<FRegex> = Lazy::new(|| {
 // the dash ("5 -10 kg") is left alone, since that is as likely a loose range.
 static RE_NEG_NUMBER: Lazy<FRegex> = Lazy::new(|| {
     FRegex::new(r"(?<![\w.,/^–—-])(?<!\d\s)-(?=[0-9]+(?:\.[0-9]+)*(?![0-9]|[.,/-][0-9]))").unwrap()
+});
+// A sign in front of a currency symbol ("-$5", "-€2,5 triệu"). The currency
+// pass moves the symbol after the amount, which strands the hyphen.
+static RE_NEG_CURRENCY: Lazy<FRegex> = Lazy::new(|| {
+    FRegex::new(r"(?<![\w.,/^–—-])(?<!\d\s)-(?=[$€¥£₩₫]\s?[0-9])").unwrap()
 });
 // U+2212 with a space on both sides is a subtraction; anywhere else it is a sign
 // or a range and folds to the ASCII hyphen.
@@ -646,6 +672,10 @@ fn stage_detect_context(text: &str, force_vi: bool) -> Ctx {
 /// no-ops for English sentences.
 fn stage_early_lexical(text: &str, ctx: Ctx) -> String {
     let mut out = expand_weekday_abbr(text);
+    // Before the code pass, which takes "C-10" for an identifier.
+    if !ctx.en_ctx {
+        out = expand_unit_ranges(&out);
+    }
     // "text2text" / "sale4u": a 2 or 4 wedged between lowercase letters reads
     // as "two" / "four" regardless of sentence language.
     out = crate::lang::vi::num2en::expand_sandwich_digits(&out);
@@ -653,6 +683,17 @@ fn stage_early_lexical(text: &str, ctx: Ctx) -> String {
         out = crate::lang::vi::num2en::english_prenormalize(&out);
     }
     out
+}
+
+/// "20°C-25°C" -> "20°C đến 25°C". A line with "=" is arithmetic, where the
+/// dash is a subtraction, so it is left alone.
+fn expand_unit_ranges(text: &str) -> String {
+    if text.contains('=') {
+        return text.to_string();
+    }
+    let out = RE_RANGE_SAME_UNIT.replace_all(text, "$1 đến ");
+    let out = RE_RANGE_CLOCK.replace_all(&out, "$1 đến ");
+    RE_RANGE_CURRENCY.replace_all(&out, "$1 đến ").into_owned()
 }
 
 /// Stage 3 — Unicode superscripts.
@@ -764,6 +805,20 @@ fn stage_percent_scores(text: &str) -> String {
     expand_scores(&out)
 }
 
+/// A Vietnamese number written with its country code, read figure by figure.
+fn stage_intl_phones(text: &str) -> String {
+    use crate::lang::vi::num2vi::n2w_single;
+
+    RE_PHONE_VN_INTL.replace_all(text, |caps: &FCaps| {
+        let groups: Vec<String> = caps.get(0).unwrap().as_str()
+            .split(|c: char| !c.is_ascii_digit())
+            .filter(|s: &&str| !s.is_empty())
+            .map(n2w_single)
+            .collect();
+        format!(" cộng {} ", groups.join(", "))
+    }).into_owned()
+}
+
 /// Stage 11 — digit runs that are identifiers rather than quantities.
 ///
 /// Phone numbers, hotlines and dash-separated groups are read figure by figure.
@@ -832,6 +887,7 @@ fn stage_ranges_signs(text: &str) -> String {
     out = RE_SPACED_MINUS.replace_all(&out, " trừ ").into_owned();
     out = RE_NEG_COMMA_DECIMAL.replace_all(&out, " âm ").into_owned();
     out = RE_NEG_NUMBER.replace_all(&out, " âm ").into_owned();
+    out = RE_NEG_CURRENCY.replace_all(&out, " âm ").into_owned();
 
     out = RE_RANGE.replace_all(&out, |caps: &FCaps| {
         let n1_raw = caps.get(1).unwrap().as_str();
@@ -1021,6 +1077,7 @@ pub fn clean_vietnamese_text_ctx(text: &str, force_vi: bool) -> String {
     };
     current_text = mask_brands(&current_text, &mut mask_map);
 
+    current_text = stage_intl_phones(&current_text);
     current_text = stage_early_lexical(&current_text, ctx);
     current_text = stage_superscripts(&current_text);
     current_text = stage_math(&current_text, ctx);

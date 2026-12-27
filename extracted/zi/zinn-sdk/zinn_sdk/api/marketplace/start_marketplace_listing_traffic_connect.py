@@ -75,10 +75,10 @@ def sync_detailed(
 ) -> Response[Error | StartMarketplaceListingTrafficConnectResponse200]:
     """Start connecting Google Analytics (GA4) to your listing.
 
-     Returns Google's consent URL (scope `analytics.readonly`, offline access) with a signed state naming
-    the listing, your organisation and you; it expires in ten minutes. The listing must be for a site
-    (it has a domain to match). ⚠️ Google allows 100 users of an unverified app's sensitive scope until
-    its consent screen is verified.
+     Requires `marketplace.sell` in the seller's organisation. Returns Google's consent URL (scope
+    `analytics.readonly`, offline access) with a signed state naming the listing, your organisation and
+    you; it expires in ten minutes. The listing must be for a site (it has a domain to match). ⚠️ Google
+    allows 100 users of an unverified app's sensitive scope until its consent screen is verified.
 
     Args:
         listing_id (UUID):
@@ -109,10 +109,10 @@ def sync(
 ) -> Error | StartMarketplaceListingTrafficConnectResponse200 | None:
     """Start connecting Google Analytics (GA4) to your listing.
 
-     Returns Google's consent URL (scope `analytics.readonly`, offline access) with a signed state naming
-    the listing, your organisation and you; it expires in ten minutes. The listing must be for a site
-    (it has a domain to match). ⚠️ Google allows 100 users of an unverified app's sensitive scope until
-    its consent screen is verified.
+     Requires `marketplace.sell` in the seller's organisation. Returns Google's consent URL (scope
+    `analytics.readonly`, offline access) with a signed state naming the listing, your organisation and
+    you; it expires in ten minutes. The listing must be for a site (it has a domain to match). ⚠️ Google
+    allows 100 users of an unverified app's sensitive scope until its consent screen is verified.
 
     Args:
         listing_id (UUID):
@@ -138,10 +138,10 @@ async def asyncio_detailed(
 ) -> Response[Error | StartMarketplaceListingTrafficConnectResponse200]:
     """Start connecting Google Analytics (GA4) to your listing.
 
-     Returns Google's consent URL (scope `analytics.readonly`, offline access) with a signed state naming
-    the listing, your organisation and you; it expires in ten minutes. The listing must be for a site
-    (it has a domain to match). ⚠️ Google allows 100 users of an unverified app's sensitive scope until
-    its consent screen is verified.
+     Requires `marketplace.sell` in the seller's organisation. Returns Google's consent URL (scope
+    `analytics.readonly`, offline access) with a signed state naming the listing, your organisation and
+    you; it expires in ten minutes. The listing must be for a site (it has a domain to match). ⚠️ Google
+    allows 100 users of an unverified app's sensitive scope until its consent screen is verified.
 
     Args:
         listing_id (UUID):
@@ -170,10 +170,10 @@ async def asyncio(
 ) -> Error | StartMarketplaceListingTrafficConnectResponse200 | None:
     """Start connecting Google Analytics (GA4) to your listing.
 
-     Returns Google's consent URL (scope `analytics.readonly`, offline access) with a signed state naming
-    the listing, your organisation and you; it expires in ten minutes. The listing must be for a site
-    (it has a domain to match). ⚠️ Google allows 100 users of an unverified app's sensitive scope until
-    its consent screen is verified.
+     Requires `marketplace.sell` in the seller's organisation. Returns Google's consent URL (scope
+    `analytics.readonly`, offline access) with a signed state naming the listing, your organisation and
+    you; it expires in ten minutes. The listing must be for a site (it has a domain to match). ⚠️ Google
+    allows 100 users of an unverified app's sensitive scope until its consent screen is verified.
 
     Args:
         listing_id (UUID):

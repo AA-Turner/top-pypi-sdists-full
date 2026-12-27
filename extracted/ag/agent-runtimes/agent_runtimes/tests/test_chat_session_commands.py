@@ -100,6 +100,12 @@ def _make(agent_id: str, model: Said) -> None:
     agents._agentspecs[agent_id] = {"agent_spec_id": SPEC, "name": "The Marketer"}
 
 
+@pytest.fixture(autouse=True)
+def adas_runtime(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The runtime is Ada's: a session of an agent run as such is its owner's."""
+    monkeypatch.setenv("DATALAYER_USER_UID", "ada")
+
+
 @pytest.fixture()
 def marketer(runtime: Runtime) -> Iterator[Said]:  # noqa: F811 - the fixture
     """An agent made as such — no agent spec — its sessions in its store."""
@@ -351,7 +357,7 @@ def test_on_datalayer_pause_leaves_the_agent_running_without_asking(
     assert lead.startswith(
         "The cloud agent runtime-1 runs on with its other sessions, "
     )
-    assert commands[-1].strip() == "agent runtimes pause runtime-1"
+    assert commands[-1].strip().startswith("agent runtimes pause RUNTIME-1   ")
     assert launch._SESSION_PAUSED == set()
 
 
@@ -393,11 +399,11 @@ def test_on_datalayer_transfer_leaves_the_agent_running_without_asking(
     [lead, *commands] = told[0].splitlines()
     assert lead == (
         "The cloud agent runtime-1 runs on without the session transferred, "
-        "billed until its reservation ends. Open a new session on it, or pause it:"
+        "billed until its reservation ends."
     )
     # The session is gone from it: it is not offered there.
     assert not any(uid in command for command in commands)
-    assert commands[-1].strip() == "agent runtimes pause runtime-1"
+    assert commands[-1].strip().startswith("agent runtimes pause RUNTIME-1   ")
     assert launch._SESSION_MOVED == set()
 
 

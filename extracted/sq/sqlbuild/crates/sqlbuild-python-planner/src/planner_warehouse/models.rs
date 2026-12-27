@@ -522,18 +522,20 @@ impl SyncedReads {
             .map(|at| at.to_rfc3339_opts(SecondsFormat::AutoSi, true))
     }
 
-    /// What the preview could not know, in a stable order.
+    /// What a build's preview could not know, in a stable order.
     pub fn unknowns(&self) -> Vec<String> {
-        let mut unknowns: Vec<String> = PREVIEW_UNKNOWNS
-            .iter()
-            .map(|item| (*item).to_owned())
-            .collect();
+        self.unknowns_after(&PREVIEW_UNKNOWNS)
+    }
+
+    /// What the preview could not know: the `always` unknown items, then each other it noted, in a stable order.
+    pub fn unknowns_after(&self, always: &[&str]) -> Vec<String> {
+        let mut unknowns: Vec<String> = always.iter().map(|item| (*item).to_owned()).collect();
         unknowns.extend(
             self.unknowns
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner)
                 .iter()
-                .filter(|item| !PREVIEW_UNKNOWNS.contains(&item.as_str()))
+                .filter(|item| !always.contains(&item.as_str()))
                 .cloned(),
         );
         unknowns
@@ -545,6 +547,45 @@ impl SyncedReads {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .clone()
+    }
+
+    /// The synced facts these reads answer from.
+    pub fn state(&self) -> &WarehouseState {
+        &self.state
+    }
+
+    /// Every relation the copy lists for `filter`, state tables and work relations included, as `RelationInfo`s.
+    pub fn janitor_relations<'py>(
+        &self,
+        py: Python<'py>,
+        filter: &RelationFilter<'_>,
+    ) -> PyResult<Bound<'py, PyTuple>> {
+        count_stage(py, SYNCED_CATALOG_LOOKUPS, 1)?;
+        let relations: Vec<Bound<'py, PyAny>> = self
+            .state
+            .janitor_relations(filter)
+            .into_iter()
+            .map(|relation| relation_info(py, relation))
+            .collect::<PyResult<_>>()?;
+        PyTuple::new(py, relations)
+    }
+
+    /// The newest fingerprint of every node stored in `(database, schema)`, as a `FingerprintSet`.
+    pub fn every_fingerprint<'py>(
+        &self,
+        py: Python<'py>,
+        (database, schema): (Option<String>, &str),
+    ) -> PyResult<Bound<'py, PyAny>> {
+        self.fingerprints(
+            py,
+            FingerprintRead {
+                database,
+                schema,
+                table_exists: true,
+                node_names: None,
+                filtered_node_types: Vec::new(),
+            },
+        )
     }
 
     /// Every synced consumption row of the table in `(database, schema)`.
@@ -666,8 +707,14 @@ impl WarehouseReads for SyncedReads {
                 schemas: schemas.as_deref(),
                 names: Some(&names),
             });
-            if let Some(listed) = listed.first() {
-                found.set_item((database, schema, name), relation_columns(py, listed)?)?;
+            match listed.first() {
+                Some(listed) if listed.columns.is_none() => {
+                    self.note_unknown(format!("columns of {}.{}", listed.schema, listed.name));
+                }
+                Some(listed) => {
+                    found.set_item((database, schema, name), relation_columns(py, listed)?)?;
+                }
+                None => {}
             }
         }
         Ok(found.into_any())

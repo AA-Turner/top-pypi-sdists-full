@@ -13364,6 +13364,8 @@ def register_generated_tools(mcp, _get_client):
 
             By default it provisions the whole hierarchy (campaign, ad set, ad).
 
+            A top-level field this endpoint does not accept does not fail the request: the response lists it in `ignoredFields`, with a `warnings` entry, and nothing is applied from it.
+
             ### Attach shape (Meta)
 
             Send `adSetId` to put the ad under an EXISTING ad set instead, so that ad set keeps its learning phase.
@@ -13376,11 +13378,7 @@ def register_generated_tools(mcp, _get_client):
 
             `accountId` may be a Facebook, Instagram or Meta ads (business login) connection.
 
-            A business-login connection has no posting account, so pass the post as `platformPostId` (Facebook `pageId_postId` or an Instagram media id). A Zernio `postId` is a 400 there.
-
-            ### X
-
-            `accountId` may be the posting X account or its X Ads connection: either ...
+            A business-login connection has no posting account, so pass the post as `platformPostId` ...
 
             Platforms: meta, tiktok, linkedin, pinterest, x, reddit
 
@@ -26780,9 +26778,9 @@ def register_generated_tools(mcp, _get_client):
 
             Keys are retained for 24 hours and are scoped to the credential and to this exact path. Reusing a key against a different postId returns 422 rather than replaying the other post's response.
 
-            Only successful (2xx) responses are stored for replay. If the request throws or returns a non-2xx status the key is released, so the header protects the \"request succeeded but the response was lost\" case.
+            Successful (2xx) responses are stored for replay. A `502` or `503` that says the comment may already be posted is stored too, so the same key never posts it twice. Any other failure releases the key.
 
-            After an ambiguous failure (a 5xx or a network timeout), list the post's comments before retrying with the same key. Treat an empty result as inconclusive rather than as ...
+            After such an answer, list the post's comments. If yours isn't there, send it again with a new key. After any other `5xx`, list them before you retry. Treat an empty list as ...
 
             Args:
                 post_id: Zernio post ID or platform-specific post ID. On LinkedIn, pass the post id exactly as the feed returns it (urn:li:share:<id> or urn:li:ugcPost:<id>); a bare number is read as an activity id (urn:li:activity:<n>). (required)
@@ -34231,11 +34229,9 @@ def register_generated_tools(mcp, _get_client):
 
         ### Warning: webhook delivery moves to Zernio
 
-        Connecting subscribes your own Meta app to this WABA with an override callback that redirects its webhook delivery to Zernio.
+        Zernio requests a callback override for your Meta app's subscription to this WABA. Once it succeeds, events for this WABA go to Zernio immediately and stop reaching that app's previous callback.
 
-        This WABA's events stop reaching any callback URL you had configured before, immediately and with no overlap window.
-
-        Do not unsubscribe your app from the WABA afterward: that also cuts off Zernio's delivery, and ...
+        Do not unsubscribe your app from the WABA afterward: that also cuts off Zernio's delivery, and recovery requires calling this endpoint again.
 
         Args:
             profile_id: Your Zernio profile ID (required)
@@ -34243,7 +34239,7 @@ def register_generated_tools(mcp, _get_client):
             waba_id: WhatsApp Business Account ID from Meta (required)
             phone_number_id: Phone Number ID from Meta WhatsApp Manager (required)
             pin: The 6-digit two-step verification PIN set on the number. Required if you enabled two-step verification for it, otherwise Meta rejects the Cloud API registration with error 133005 and the number cannot send messages.
-            oauth_app_id: Your own WhatsApp OAuth app (see /v1/connect/oauth-apps) holding the Meta app the access token belongs to. The WABA's webhooks then go to that app's own callback URL and every delivery is checked against its app secret. Without it, deliveries come to Zernio's shared Meta webhook."""
+            oauth_app_id: The issuing WhatsApp app's Zernio ID (see /v1/connect/oauth-apps). Zernio verifies webhook signatures with that app's secret. Without oauthAppId, Zernio authenticates the callback with a signed WABA-specific URL and filters events by WABA ID without verifying the Meta app's body signature."""
         client = _get_client()
         try:
             response = client.connect.connect_whats_app_credentials(
@@ -61278,23 +61274,15 @@ def register_generated_tools(mcp, _get_client):
     ) -> str:
         """Estimate call cost
 
-        Pre-call cost estimate for an outbound phone call, placed through the Voice API or through a [SIP trunk](/platforms/voice/integrations/elevenlabs).
-
-        Rates come from the carrier's live price list. The carrier prices a route by the caller ID, so pass the number you will call from (`from` or `fromNumberId`).
-
-        - **Caller-ID rates.** A caller in the destination country gets local rates. EEA callers get cheaper rates to EEA destinations, and some caller prefixes pay a surcharge. `rates.*.origination` names the band used.
-        - **Mobile and landline.** `rates.mobile` and `rates.landline` are quoted separately, with every network the carrier lists. `lineType` says which one `to` is, and `perMinuteUsd` follows it.
-        - **Trunk or Voice API.** Trunk calls bill twice the carrier rate. Voice API calls add a $0.002/min call-control fee before the markup, plus optional forward, recording and transcription legs.
-
-        `via` defaults to `trunk` when the caller number is attached to a SIP trunk (or `trunkId` is ...
+        Quote an outbound call with `to` and `from` or `fromNumberId`. Voice API calls include $0.004 per minute per leg for call control. SIP trunks skip this fee. Check `trunk.wouldBlock` for restrictions. The final price depends on the destination network.
 
         Args:
             to: Destination number, E.164 (leading + optional). (required)
-            from_: Caller ID the call would present, E.164. Picks the carrier's caller-ID rates, and prices a trunk call when the number is attached to a SIP trunk. A verified Branded Calling number calling the US adds the per-call surcharge.
+            from_: Caller ID in E.164 format. Determines the route price and selects trunk pricing when attached to a SIP trunk. A verified Branded Calling number calling the US adds the per-call surcharge.
             from_number_id: Id of one of your numbers to use as the caller ID, instead of `from`.
             trunk_id: SIP trunk the call goes through. Prices it as a trunk call and checks that trunk's limits. Without `from`, a number attached to the trunk is the caller ID.
             via: Force trunk or Voice API pricing. Defaults from the caller number, see above. `trunk` without a caller ID quotes the dearest caller band.
-            forward_to: Voice API only. Destination the call bridges to: `tel:+E164`, `sip:...` or `wss://...`. Defaults to the dialing number's configured forward. A `tel:` destination adds a second carrier leg to the quote. Encode the `+` as `%2B`.
+            forward_to: Voice API only. Overrides the number's forwarding setting. A `sip:` leg adds $0.004 per minute. A `tel:` leg adds its route rate plus $0.004 per minute. A `wss://` stream adds no leg. Encode `+` as `%2B`.
             minutes
             recording: Voice API only.
             transcription: Voice API only."""
@@ -64896,9 +64884,7 @@ def register_generated_tools(mcp, _get_client):
     ) -> str:
         """Estimate per-minute cost
 
-        Returns a zero-markup estimated cost for an outbound call to the
-        given destination, broken down by Meta + Telnyx + recording line
-        items. Costs are pass-through, no margin applied.
+        Estimates an outbound WhatsApp call. Use `breakdown.billableCostUSD` for the Zernio charge, including optional recording at $0.004 per minute. Meta bills its outbound minutes separately.
 
         Args:
             account_id: (required)

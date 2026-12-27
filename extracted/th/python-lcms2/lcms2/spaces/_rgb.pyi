@@ -8,7 +8,6 @@ __all__ = ["RGBSpace", "mat3"]
 def mat3(matrix: np.ndarray, values: Any) -> Any: ...
 
 class RGBSpace(ColorSpace):
-    n_channels: int
     matrix: np.ndarray
     @staticmethod
     def decode(v: np.ndarray, /) -> np.ndarray: ...

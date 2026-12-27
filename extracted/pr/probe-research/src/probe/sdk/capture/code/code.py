@@ -10,6 +10,7 @@ import unicodedata
 import re
 from typing import Any
 from probe.foundation.key_files import get_key_file_kind
+from probe.generated.code_state import LOCKFILE_NAMES
 from probe.foundation.walk_skips import (  # noqa: F401 -- CACHEDIR_* served here as before
     CACHEDIR_SIGNATURE,
     CACHEDIR_TAG,
@@ -171,15 +172,6 @@ class _Ignored:
         records = [r for path, r in sorted(self.records.items()) if path not in captured]
         self.count = len(records)
         return records[:PROBEIGNORE_REPORT_LIMIT]
-
-
-#: Root-level dependency descriptors captured as FILES, not just as the
-#: enumerated interpreter packages — the lockfile is what a rebuild consumes,
-#: and a dirty/gitignored one was previously lost with no record.
-LOCKFILE_NAMES = (
-    "uv.lock", "poetry.lock", "pyproject.toml", "environment.yml",
-    "package-lock.json", "Cargo.lock",
-)
 
 
 def _is_lockfile(name: str) -> bool:

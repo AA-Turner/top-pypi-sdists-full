@@ -32,10 +32,7 @@ _MASK_BINARIZE_THRESHOLD: float = 0.5
 # ---------------------------------------------------------------------------
 
 
-def collate_boxes(
-    targets: list[dict[str, Any]],
-    device: torch.device,
-) -> tuple[Tensor, Tensor]:
+def collate_boxes(targets: list[dict[str, Any]], device: torch.device) -> tuple[Tensor, Tensor]:
     """Pack variable-length xyxy boxes into a padded tensor and valid mask.
 
     Kornia ``AugmentationSequential`` expects boxes as ``[B, N_max, 4]``. This function zero-pads each image's boxes to
@@ -82,11 +79,7 @@ def collate_boxes(
 
 
 def collate_masks(
-    targets: list[dict[str, Any]],
-    device: torch.device,
-    n_max: int,
-    image_height: int,
-    image_width: int,
+    targets: list[dict[str, Any]], device: torch.device, n_max: int, image_height: int, image_width: int
 ) -> Tensor:
     """Pack variable-length instance masks into a zero-padded ``[B, N_max, H, W]`` tensor.
 
@@ -161,7 +154,10 @@ def collate_keypoints(targets: list[dict[str, Any]], device: torch.device, n_max
     """
     if not targets:
         return torch.zeros(0, 0, 2, device=device), torch.zeros(0, 0, 0, device=device)
-    k = targets[0]["keypoints"].shape[1]
+    first_shape = targets[0]["keypoints"].shape
+    if len(first_shape) != 3:
+        raise ValueError(f"Expected keypoints with shape (N <= {n_max}, K, 3), got {tuple(first_shape)}")
+    k = first_shape[1]
     points = torch.zeros(len(targets), n_max, k, 2, dtype=torch.float32, device=device)
     visibility = torch.zeros(len(targets), n_max, k, dtype=torch.float32, device=device)
     for i, target in enumerate(targets):
@@ -416,11 +412,7 @@ def _check_keypoint_inputs(keypoints_aug: Tensor | None, keypoint_visibility: Te
 
 
 def _unpack_image_keypoints(
-    xy: Tensor,
-    visibility: Tensor,
-    image_height: int,
-    image_width: int,
-    flip_permutation: list[int] | None,
+    xy: Tensor, visibility: Tensor, image_height: int, image_width: int, flip_permutation: list[int] | None
 ) -> Tensor:
     """Rebuild one image's ``[N, K, 3]`` keypoints after augmentation.
 

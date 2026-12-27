@@ -54,6 +54,8 @@ class Project(Record):
         default=None,
         validation_alias=AliasChoices("governed_by", "governing_node_id"),
     )
+    # 0752. The NAME of the one group it is in, for the whole team. None = no group (always, on an experiment).
+    group: str | None = None
     tags: list[str] = Field(default_factory=list)
     metadata: dict = Field(default_factory=dict)
     # 0118. DERIVED from the `[README](repo url)` embed in the project document.

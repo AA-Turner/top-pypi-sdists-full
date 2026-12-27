@@ -1215,11 +1215,13 @@ class NewsWatcher:
             return None
         try:
             site = router.site(_TYPED_SITE)
+            # Only what a person would look at to answer: the publisher helps
+            # tell a press-release wire from a newsroom; a raw URL and a date
+            # (already gated in code) answer none of the questions.
             state = {
                 "topic": topic.name,
                 "title": candidate.get("title") or "",
-                "url": candidate.get("url") or "",
-                "published_at": candidate.get("published_at") or "",
+                "publisher": urlparse(candidate.get("url") or "").netloc,
                 "excerpt": site.excerpt(candidate.get("content") or ""),
             }
             return await router.decide(
@@ -1246,9 +1248,9 @@ class NewsWatcher:
         if p is None:
             return {"verdict": "reject", "score": 0.0, "reason": "typed_no_relevance_answer", "error": "typed_no_relevance_answer"}
         try:
-            flag_threshold = self._decision_router.site(_TYPED_SITE).threshold("flag", 0.5)
+            flag_threshold = self._decision_router.site(_TYPED_SITE).threshold("flag", 0.7)
         except Exception:
-            flag_threshold = 0.5
+            flag_threshold = 0.7
         flags = {
             qid: outcome.probability(qid)
             for qid, ans in outcome.answers.items()

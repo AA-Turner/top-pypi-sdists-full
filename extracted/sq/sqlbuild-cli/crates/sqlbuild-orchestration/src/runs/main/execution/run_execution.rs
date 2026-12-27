@@ -8,13 +8,13 @@ use crate::declarations::main::definitions::frozen_definitions::frozen_definitio
 use crate::discovered_sets::constants::DISCOVERED_DOCUMENT;
 use crate::discovered_sets::types::DiscoveredSets;
 use crate::runs::models::{ExecutionMetadata, RunClaim, RunExecution, RunRequest};
-use crate::snapshots::main::reads::read_snapshot_documents::read_snapshot_documents;
 use dagnet_server::lost_runs::models::StaleClaimTimeout;
 use dagnet_server::runs::main::claims::job_group_key::job_group_key;
 use dagnet_server::runs::main::claims::waiting_nodes::waiting_nodes;
 use dagnet_server::runs::main::groups::upstream_outcomes::upstream_outcomes;
 use dagnet_server::runs::main::lifecycle::held_takeovers::held_takeovers;
 use dagnet_server::runs::models::RunKind;
+use dagnet_server::snapshots::main::read_snapshot_documents::read_snapshot_documents;
 use dagnet_store::store::errors::ControlError;
 use dagnet_store::store::main::begin::begin;
 use dagnet_store::store::main::commit::commit;
@@ -31,7 +31,7 @@ pub async fn run_execution(
     let transaction = begin(store, TransactionMode::Read).await?;
     let (transaction, rows) = query(
         transaction,
-        "SELECT r.request_json, s.environment_hash, s.sqb_version FROM {prefix}runs r \
+        "SELECT r.request_json, s.environment_hash, s.sqb_version, r.claimed_at FROM {prefix}runs r \
          JOIN {prefix}snapshots s ON s.snapshot_id=r.snapshot_id \
          WHERE r.run_id=$1 AND r.worker_instance=$2",
         vec![Parameter::Id(run_id), Parameter::Id(claim_id)],
@@ -90,6 +90,7 @@ pub async fn run_execution(
         },
         environment_hash: metadata.environment_hash,
         sqb_version: metadata.sqb_version,
+        claimed_at: Some(metadata.claimed_at),
         node_hashes,
         upstream_outcomes,
         discovered,

@@ -33,6 +33,7 @@ class PageSection(StrEnum):
     SESSIONS = "sessions"
     PLANS = "plans"
     DECISIONS = "decisions"
+    THREADS = "threads"  # a project's research threads; in `team`: of any project this reader can open
     ACCESS = "access"  # who may read or edit, sharing, contributors
     SOURCES = "sources"  # code, documents and trackers attached to a project
     EDITS = "edits"  # a run's History

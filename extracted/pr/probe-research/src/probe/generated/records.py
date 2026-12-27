@@ -471,6 +471,7 @@ class Project(BaseModel):
     write_setting: str = "inherit"
     writable: bool | None = None
     governed_by: UUID | None = None
+    group: str | None = None
     tags: list[str] = Field(default_factory=list)
     metadata: dict = Field(default_factory=dict)
     repo: str | None = None

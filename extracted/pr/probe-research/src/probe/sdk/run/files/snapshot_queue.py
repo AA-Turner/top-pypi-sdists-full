@@ -100,12 +100,14 @@ class PendingSnapshot(BackgroundCapture):
 
     def __init__(
         self, code: CodeSnapshot, queue_again: Callable[[bool], None], *, say: Callable[[], None],
-        deliver: Callable[[], None] | None = None,
+        note: Callable[[], None] = lambda: None, deliver: Callable[[], None] | None = None,
     ) -> None:  # fmt: skip
         super().__init__()
         self._code = code
         self._queue_again = queue_again
         self._say = say
+        #: Says what is no warning, once, as soon as the changes are known: never when the run ends.
+        self._note: Callable[[], None] | None = note
         self._deliver = deliver
         self._say_lock = threading.Lock()
         self._said: tuple[str, str | None] | None = None
@@ -116,6 +118,7 @@ class PendingSnapshot(BackgroundCapture):
         is_open = is_waiting and state.state in (NOT_PUSHED, NOT_CHECKED) and state.is_checked is False
         if not (is_open or self._code.has_unread_changes):
             self._say_state()
+        self._say_note()
         is_known = bool(self._code.repositories) and not is_waiting and not self._code.has_unread_changes
         if is_known and self._deliver is None:
             self._finish()
@@ -141,6 +144,11 @@ class PendingSnapshot(BackgroundCapture):
             self._said = said
         self._say()
 
+    def _say_note(self) -> None:
+        if self._note is not None and not self._code.has_unread_changes:
+            note, self._note = self._note, None
+            note()
+
     def _capture_rest(self) -> None:
         code = self._code
         if self._deliver is not None:
@@ -149,6 +157,7 @@ class PendingSnapshot(BackgroundCapture):
             self._read_again()
         if self._is_shut:
             return
+        self._say_note()
         if not code.repositories:
             self._run_question(lambda: code.list_files(should_stop=lambda: self._is_shut))
         if code.is_waiting_for_remote:

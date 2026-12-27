@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: scrapli
-Version: 2026.11.12
+Version: 2026.12.26
 Summary: Fast, flexible, sync/async, Python 3.10+ screen scraping client specifically for network devices
 Author-email: Carl Montanari <carl.r.montanari@gmail.com>
 License-Expression: MIT
@@ -22,7 +22,7 @@ Requires-Python: >=3.10
 Description-Content-Type: text/markdown
 License-File: LICENSE
 Provides-Extra: dev
-Requires-Dist: nox==2026.8.17; extra == "dev"
+Requires-Dist: nox==2026.12.24; extra == "dev"
 Requires-Dist: black<27.0.0,>=25.1.0; extra == "dev"
 Requires-Dist: isort<10.0.0,>=6.0.1; extra == "dev"
 Requires-Dist: ruff<1.0.0,>=0.11.8; extra == "dev"

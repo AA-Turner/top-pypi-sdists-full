@@ -136,12 +136,17 @@ fn render_session_inner(
     // With `kitty-graphics` on, the probe also asks the host whether it
     // speaks the kitty graphics protocol; nothing is drawn unless it
     // answers OK (a late answer arrives through the stdin parser).
-    let probe =
-        crate::mux::attach::conn::probe_host_terminal(crate::mux::attach::conn::ProbeQueries {
-            frame: true,
-            kitty: chords.kitty_graphics,
-            cell_borders: true,
-        });
+    let tmux = std::env::var("TMUX").ok();
+    let sty = std::env::var("STY").ok();
+    let term = std::env::var("TERM").ok();
+    let probe = crate::mux::attach::conn::probe_host_terminal(
+        crate::mux::attach::conn::render_probe_queries(
+            chords.kitty_graphics,
+            tmux.as_deref(),
+            sty.as_deref(),
+            term.as_deref(),
+        ),
+    );
     session.observe_host_borders(&mut conn, probe.cell_borders);
     if let Some(ok) = probe.kitty_graphics {
         session.set_kitty_supported(ok);
@@ -160,6 +165,9 @@ fn render_session_inner(
     // Keystrokes the probe consumed get back into the stream instead of
     // being eaten.
     session.stdin_primer = probe.primer;
+    if probe.awaiting_border_da1 {
+        session.expect_host_replies();
+    }
 
     let result = session
         .run(&mut conn, target.as_deref(), &mut StdoutSink)

@@ -1,13 +1,16 @@
-"""machine_slot: which key in a shared Probe config is this computer's (F1 D22). STDLIB ONLY: copied by PR4."""
+"""machine_slot: which keys in a Probe config this computer may read (F1 D22). STDLIB ONLY: copied by PR4."""
 
 from probe.foundation.machine_slot.machine_slot import (
     MACHINE_TOKEN_KIND,
     MACHINES_KEY,
+    PERSON_MCP_TOKEN_KEY,
     SLOT_FIELDS,
     TOKEN_DEVICE_KEY,
     TOKEN_KEY,
     KeyPlace,
+    drop_moved_mcp_token,
     find_key_place,
+    get_person_token_server,
     get_slot,
     has_other_machine_key,
     is_machine_marked,
@@ -26,13 +29,16 @@ from probe.foundation.machine_slot.writes import (
 __all__ = [
     "MACHINE_TOKEN_KIND",
     "MACHINES_KEY",
+    "PERSON_MCP_TOKEN_KEY",
     "SLOT_FIELDS",
     "TOKEN_DEVICE_KEY",
     "TOKEN_KEY",
     "KeyPlace",
     "SignInPlace",
     "choose_sign_in_place",
+    "drop_moved_mcp_token",
     "find_key_place",
+    "get_person_token_server",
     "get_slot",
     "has_other_machine_key",
     "is_machine_marked",

@@ -4,12 +4,24 @@ International support - OFX Section 5
 
 from __future__ import annotations
 
-__all__ = ["LANG_CODES", "CURRENCY_CODES", "COUNTRY_CODES", "CURRENCY", "ORIGCURRENCY"]
+__all__ = [
+    "LANG_CODES",
+    "LangCode",
+    "CURRENCY_CODES",
+    "CurrencyCode",
+    "COUNTRY_CODES",
+    "CountryCode",
+    "CURRENCY",
+    "ORIGCURRENCY",
+]
 
 
 # stdlib imports
-from collections.abc import Sequence
-from typing import TYPE_CHECKING
+import decimal
+from typing import TYPE_CHECKING, Annotated, final
+
+from ofxtools.models.base import typed_init
+from ofxtools.Types import OneOf
 
 if TYPE_CHECKING:
     import decimal
@@ -17,10 +29,11 @@ if TYPE_CHECKING:
 from ofxtools.models.base import Aggregate
 
 # local imports
-from ofxtools.Types import Decimal, OneOf
+from ofxtools.utils import override
 
 # 3-letter language codes
-ISO639_2 = (
+# Over 256 entries, pyright infers this as tuple[Unknown, ...]
+ISO639_2: tuple[str, ...] = (
     "AAR",
     "ABK",
     "ACE",
@@ -495,7 +508,8 @@ ISO639_2 = (
     "ZZA",
 )
 
-LANG_CODES = ISO639_2
+# Typed as str: pyright infers Any for a OneOf of this many literals
+LANG_CODES: tuple[str, ...] = ISO639_2
 
 # Currency codes
 ISO4217 = (
@@ -695,7 +709,8 @@ ISO4217 = (
     "CNH",
 )
 
-CURRENCY_CODES = ISO4217
+# Typed as str: pyright infers Any for a OneOf of this many literals
+CURRENCY_CODES: tuple[str, ...] = ISO4217
 
 # 2-letter Country codes
 ISO3166_1a2 = (
@@ -1204,21 +1219,32 @@ ISO3166_1a3 = (
     "ZWE",
 )
 
-COUNTRY_CODES = ISO3166_1a3
+# Typed as str: pyright infers Any for a OneOf of this many literals
+COUNTRY_CODES: tuple[str, ...] = ISO3166_1a3
+
+# Elements whose values are codes from the lists above; too many choices
+# for Literal types to be useful
+CurrencyCode = Annotated[str, OneOf(*CURRENCY_CODES)]
+CountryCode = Annotated[str, OneOf(*COUNTRY_CODES)]
+LangCode = Annotated[str, OneOf(*LANG_CODES)]
 
 
+@final
+@typed_init
 class CURRENCY(Aggregate):
     """OFX section 5.2"""
 
-    currate = Decimal(required=True)
-    cursym = OneOf(*CURRENCY_CODES, required=True)
+    currate: decimal.Decimal
+    cursym: CurrencyCode
 
 
+@final
+@typed_init
 class ORIGCURRENCY(Aggregate):
     """OFX section 5.2"""
 
-    currate = Decimal(required=True)
-    cursym = OneOf(*CURRENCY_CODES, required=True)
+    currate: decimal.Decimal
+    cursym: CurrencyCode
 
 
 class CurrencyAliases:
@@ -1226,7 +1252,7 @@ class CurrencyAliases:
 
     if TYPE_CHECKING:
         # Defined by the Aggregate subclasses that use this mixin
-        currency: CURRENCY | None
+        currency: CURRENCY | None  # pyright: ignore[reportUninitializedInstanceVariable]
 
     @property
     def _currency(self) -> CURRENCY | ORIGCURRENCY | None:
@@ -1244,15 +1270,20 @@ class CurrencyAliases:
 
 
 class Origcurrency(CurrencyAliases):
-    """Mixin providing property aliases and CURRENCY/ORIGCURRENCY mutex"""
+    """Mixin providing property aliases for Aggregates containing ORIGCURRENCY
 
-    optionalMutexes: Sequence[Sequence[str]] = [["currency", "origcurrency"]]
+    Where the spec makes CURRENCY and ORIGCURRENCY mutually exclusive (e.g.
+    STMTTRN, but not the investment transactions), the class declares that in
+    its own ``optionalMutexes``. ``Aggregate`` comes first in its bases, so its
+    ``optionalMutexes`` would hide one set here.
+    """
 
     if TYPE_CHECKING:
         # Defined by the Aggregate subclasses that use this mixin
-        origcurrency: ORIGCURRENCY | None
+        origcurrency: ORIGCURRENCY | None  # pyright: ignore[reportUninitializedInstanceVariable]
 
     @property
+    @override
     def _currency(self) -> CURRENCY | ORIGCURRENCY | None:
         # N.B. test against None; an Aggregate is a list, so may be falsey
         if self.currency is not None:

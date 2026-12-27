@@ -555,9 +555,9 @@ END:VCALENDAR"""
     assert len(calendar.calendars[0].events) == 1
     event = calendar.calendars[0].events[0]
     assert len(event.request_status) == 2
-    assert event.request_status[0].statcode == 2.0
+    assert event.request_status[0].statcode == "2.0"
     assert event.request_status[0].statdesc == "Success"
-    assert event.request_status[1].statcode == 3.1
+    assert event.request_status[1].statcode == "3.1"
     assert event.request_status[1].statdesc == "Invalid property value"
     assert event.request_status[1].exdata == "DTSTART:96-Apr-01"
 
@@ -587,7 +587,7 @@ END:VCALENDAR"""
     assert event.categories == ["Meeting, Urgent", "Project\\", "Subproject"]
     assert event.resources == ["Room A, Bldg 1", "Projector"]
     assert len(event.request_status) == 1
-    assert event.request_status[0].statcode == 2.0
+    assert event.request_status[0].statcode == "2.0"
     assert event.request_status[0].statdesc == "Success, fallback; ok"
     assert event.request_status[0].exdata == "KEY=VAL;OTHER=1"
 
@@ -729,12 +729,13 @@ def test_rfc7986_event_properties() -> None:
     output_ics = IcsCalendarStream.calendar_to_ics(calendar)
     assert "COLOR:blue" in output_ics
     assert (
-        "IMAGE;DISPLAY=THUMBNAIL;FMTTYPE=image/jpeg:http://example.com/event.jpg"
-        in output_ics
-        or "IMAGE;FMTTYPE=image/jpeg;DISPLAY=THUMBNAIL:http://example.com/event.jpg"
+        "IMAGE;FMTTYPE=image/jpeg;DISPLAY=THUMBNAIL;VALUE=URI:http://example.com/eve\n nt.jpg"
         in output_ics
     )
-    assert "IMAGE;DISPLAY=x-custom-display:http://example.com/custom.jpg" in output_ics
+    assert (
+        "IMAGE;DISPLAY=x-custom-display;VALUE=URI:http://example.com/custom.jpg"
+        in output_ics
+    )
     assert (
         "CONFERENCE;VALUE=URI;FEATURE=AUDIO,VIDEO;LABEL=Zoom Meeting:https://zoom.us\n /j/123456"
         in output_ics
@@ -981,6 +982,25 @@ def test_alarm_trigger_times_for_each_occurrence() -> None:
     ]
 
 
+def test_alarm_trigger_times_with_explicit_tzinfo_for_floating_event() -> None:
+    """Event.alarm_trigger_times(tzinfo) anchors floating start and duration-based end."""
+    ny = zoneinfo.ZoneInfo("America/New_York")
+    event = Event(
+        summary=SUMMARY,
+        start=datetime(2026, 3, 8, 1, 0),
+        duration=timedelta(hours=2),
+        alarm=[
+            _display_alarm(trigger=timedelta(minutes=-15)),
+            _display_alarm(trigger=timedelta(minutes=-15), trigger_related=Related.END),
+        ],
+    )
+    triggers = event.alarm_trigger_times(tzinfo=ny)
+    assert [t.time.isoformat() for t in triggers] == [
+        "2026-03-08T00:45:00-05:00",
+        "2026-03-08T03:45:00-04:00",
+    ]
+
+
 def test_event_dst_fallback_dtend_disambiguated_to_fold1() -> None:
     """ICS DTSTART/DTEND straddling DST fall-back disambiguates DTEND to fold=1 (#769)."""
     ics = (
@@ -1122,3 +1142,66 @@ def test_event_after_validator_repair_does_not_revalidate_recursively() -> None:
         event = Event(dtstart=date(2025, 5, 1), dtend=date(2025, 5, 1))
     assert event.dtend == date(2025, 5, 2)
     assert mock_elapsed.call_count == 1
+
+
+@pytest.mark.parametrize("raw_dur", ["PT24H", "P1DT0H", "PT0S"])
+def test_event_date_dtstart_rejects_time_unit_duration(raw_dur: str) -> None:
+    """DATE VEVENT rejects DURATION values carrying a time part per RFC 5545 §3.8.2.5."""
+    ics = (
+        "BEGIN:VCALENDAR\r\n"
+        "VERSION:2.0\r\n"
+        "PRODID:-//Test//Test//EN\r\n"
+        "BEGIN:VEVENT\r\n"
+        "UID:date-time-dur\r\n"
+        "DTSTAMP:20260101T000000Z\r\n"
+        "DTSTART;VALUE=DATE:20260308\r\n"
+        f"DURATION:{raw_dur}\r\n"
+        "END:VEVENT\r\n"
+        "END:VCALENDAR\r\n"
+    )
+    with pytest.raises(CalendarParseError, match="duration in days only"):
+        IcsCalendarStream.calendar_from_ics(ics)
+
+
+def test_event_date_p0d_roundtrips_without_error() -> None:
+    """DATE VEVENT with DURATION:P0D serializes as P0D and re-parses cleanly."""
+    ics = (
+        "BEGIN:VCALENDAR\r\n"
+        "VERSION:2.0\r\n"
+        "PRODID:-//Test//Test//EN\r\n"
+        "BEGIN:VEVENT\r\n"
+        "UID:date-p0d\r\n"
+        "DTSTAMP:20260101T000000Z\r\n"
+        "DTSTART;VALUE=DATE:20260308\r\n"
+        "DURATION:P0D\r\n"
+        "END:VEVENT\r\n"
+        "END:VCALENDAR\r\n"
+    )
+    cal = IcsCalendarStream.calendar_from_ics(ics)
+    out = IcsCalendarStream.calendar_to_ics(cal)
+    assert "DURATION:P0D" in out
+    reparsed = IcsCalendarStream.calendar_from_ics(out)
+    assert reparsed.events[0].end == date(2026, 3, 8)
+
+
+def test_event_floating_duration_timespan_and_end_datetime_across_dst() -> None:
+    """Floating Event with PT24H computes exact 24h in timespan_of, timespan, and end_datetime."""
+    ny = zoneinfo.ZoneInfo("America/New_York")
+    ics = (
+        "BEGIN:VCALENDAR\r\n"
+        "VERSION:2.0\r\n"
+        "PRODID:-//Test//Test//EN\r\n"
+        "BEGIN:VEVENT\r\n"
+        "UID:flt-pt24h\r\n"
+        "DTSTAMP:20260101T000000Z\r\n"
+        "DTSTART:20261101T000000\r\n"
+        "DURATION:PT24H\r\n"
+        "END:VEVENT\r\n"
+        "END:VCALENDAR\r\n"
+    )
+    event = IcsCalendarStream.calendar_from_ics(ics).events[0]
+    assert event.timespan_of(ny).end.isoformat() == "2026-11-01T23:00:00-05:00"
+    assert event.timespan_of(ny).duration == timedelta(hours=24)
+    with patch("ical.util.local_timezone", return_value=ny):
+        assert event.timespan.duration == timedelta(hours=24)
+        assert event.end_datetime == datetime(2026, 11, 2, 4, 0, tzinfo=UTC)

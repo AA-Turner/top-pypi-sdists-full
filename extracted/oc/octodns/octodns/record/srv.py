@@ -19,7 +19,12 @@ from .target import (
     _check_target_not_ip,
     _check_target_trailing_dot,
 )
-from .validator import RecordValidator, ValidationReason, ValueValidator
+from .validator import (
+    RecordValidator,
+    ValidationReason,
+    ValueValidator,
+    values_required_validator,
+)
 
 
 class SrvNameValidator(RecordValidator):
@@ -57,7 +62,7 @@ class SrvValueValidator(ValueValidator):
                 reasons.append(
                     ValidationReason('missing priority', validator_id=self.id)
                 )
-            except ValueError:
+            except (ValueError, TypeError):
                 reasons.append(
                     ValidationReason(
                         f'invalid priority "{value["priority"]}"',
@@ -70,7 +75,7 @@ class SrvValueValidator(ValueValidator):
                 reasons.append(
                     ValidationReason('missing weight', validator_id=self.id)
                 )
-            except ValueError:
+            except (ValueError, TypeError):
                 reasons.append(
                     ValidationReason(
                         f'invalid weight "{value["weight"]}"',
@@ -83,7 +88,7 @@ class SrvValueValidator(ValueValidator):
                 reasons.append(
                     ValidationReason('missing port', validator_id=self.id)
                 )
-            except ValueError:
+            except (ValueError, TypeError):
                 reasons.append(
                     ValidationReason(
                         f'invalid port "{value["port"]}"', validator_id=self.id
@@ -108,10 +113,9 @@ class SrvNameRfcValidator(RecordValidator):
     Requires the first two labels of the record name to be
     ``_service._proto`` (``*._proto`` is still accepted for wildcards).
     Both the service and proto label bodies (after the leading ``_``)
-    must conform to the RFC 6335 §5.1 service name syntax: 1-15
-    characters, starting with a letter, ending with a letter or digit,
-    containing only letters, digits, and hyphens, and with no
-    consecutive hyphens.
+    must conform to the RFC 6335 §5.1 service name syntax: 1-15 US-ASCII
+    letters, digits, or hyphens, containing at least one letter, not
+    starting or ending with a hyphen, and with no consecutive hyphens.
 
     Enabled as part of the ``rfc`` validator set::
 
@@ -120,19 +124,16 @@ class SrvNameRfcValidator(RecordValidator):
           - rfc
     '''
 
-    _max_len = 15
+    _service_name_re = re.compile(
+        r'[A-Za-z0-9]([A-Za-z0-9-]{0,13}[A-Za-z0-9])?'
+    )
 
     @classmethod
     def _is_valid_service_name(cls, body):
-        if not body or len(body) > cls._max_len:
+        if not cls._service_name_re.fullmatch(body) or '--' in body:
             return False
-        if not body[0].isalpha():
-            return False
-        if not body[-1].isalnum():
-            return False
-        if '--' in body:
-            return False
-        return all(c.isalnum() or c == '-' for c in body)
+        # the regex limits body to US-ASCII, so isalpha is ASCII-only here
+        return any(c.isalpha() for c in body)
 
     def validate(self, record_cls, name, fqdn, data, disabled=None):
         labels = name.split('.') if name else []
@@ -271,6 +272,7 @@ class SrvValueNotIpValidator(ValueValidator):
 
 class SrvValue(EqualityTupleMixin, dict):
     VALIDATORS = [
+        values_required_validator,
         SrvValueValidator('srv-value', sets={'legacy'}),
         SrvValueRfcValidator('srv-value-rfc', sets={'strict'}),
         SrvValueNotIpValidator(

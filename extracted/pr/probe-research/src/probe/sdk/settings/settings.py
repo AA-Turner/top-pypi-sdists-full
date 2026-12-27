@@ -98,6 +98,7 @@ from ...foundation.machine_slot import (
     TOKEN_DEVICE_KEY,
     SignInPlace,
     choose_sign_in_place,
+    drop_moved_mcp_token,
     get_slot,
     has_other_machine_key,
     is_machine_marked,
@@ -453,15 +454,16 @@ def normalize_endpoint(url: str | None) -> str:
 
 
 def load_context(name: str | None = None, *, is_strict: bool = False) -> dict:
-    """The flat credential dict for one context, as this computer reads it: its own key only (F1 D22,
-    `foundation/machine_slot`). ``{}`` when it does not exist (``is_strict``: only then).
+    """The flat credential dict for one context, as this computer reads it: its own key only (F1 D22), and no
+    `mcp_token` saved for another server (`foundation/machine_slot`). ``{}`` when it does not exist
+    (``is_strict``: only then).
 
     ``load_file()`` is the whole file, every context; `load_raw_context` one context with every computer's key.
     """
     context = load_raw_context(name, is_strict=is_strict)
-    if MACHINES_KEY not in context and TOKEN_DEVICE_KEY not in context:
-        return context  # no slots and no known owner: the top-level key, as before
-    return pick_machine_credentials(context, get_this_device_id())
+    if MACHINES_KEY in context or TOKEN_DEVICE_KEY in context:  # neither: the top-level key, and no id is read
+        context = pick_machine_credentials(context, get_this_device_id())
+    return drop_moved_mcp_token(context)
 
 
 def load_raw_context(name: str | None = None, *, is_strict: bool = False) -> dict:
@@ -887,20 +889,21 @@ def resolve(
         service_token or service_token_env or file.get(SERVICE_TOKEN_KEY),
         rank_of(service_token, service_token_env, file.get(SERVICE_TOKEN_KEY)),
     )
+    # PROBE_BASE_URL must outrank the context file: hosted MCP pods set it
+    # (deploy/mcp/k8s.yaml) to the in-cluster service, and a context outranking it would
+    # point production at the wrong API while /healthz stays 200 (tests/test_config_contexts.py).
+    base_url = (base_url or env.get(BASE_URL_ENV) or file.get(BASE_URL_KEY) or DEFAULT_BASE_URL).rstrip("/")
     return Settings(
-        # PROBE_BASE_URL must outrank the context file: hosted MCP pods set it
-        # (deploy/mcp/k8s.yaml) to the in-cluster service, and a context outranking it would
-        # point production at the wrong API while /healthz stays 200 (tests/test_config_contexts.py).
-        base_url=(
-            base_url or env.get(BASE_URL_ENV) or file.get(BASE_URL_KEY) or DEFAULT_BASE_URL
-        ).rstrip("/"),
+        base_url=base_url,
         token=token or token_env or file.get(TOKEN_KEY),
         # A team API key (probe_svc_): team-scoped and read-only, it reads as the admin who made it.
         service_token=service_token or service_token_env or file.get(SERVICE_TOKEN_KEY),
         credential_conflict=credential.conflict,
         should_use_service_token=credential.should_use_service_token,
-        # Env first keeps shells exporting PROBE_MCP_TOKEN working. Never falls back to `token` (writable).
-        mcp_token=mcp_token or env.get(MCP_TOKEN_ENV) or file.get(MCP_TOKEN_KEY),
+        # Env first keeps shells exporting PROBE_MCP_TOKEN working. Never falls back to `token` (writable), nor to
+        # one a person saved for another server than this call's.
+        mcp_token=mcp_token or env.get(MCP_TOKEN_ENV) or drop_moved_mcp_token(
+            {**file, BASE_URL_KEY: base_url}).get(MCP_TOKEN_KEY),
         ingest_token=(
             ingest_token or env.get(INGEST_TOKEN_ENV) or file.get(INGEST_TOKEN_KEY)
         ),

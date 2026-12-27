@@ -100,9 +100,10 @@ def sync_detailed(
     `https://` and a Docker Hub page address are dropped and the name is lower-cased (never the tag). A
     tag that cannot be pinned says why: `400 IMAGE_NOT_FOUND` (no public image by that name and tag),
     `400 IMAGE_REGISTRY_UNAVAILABLE` (the registry could not be asked; retry), or `400 IMAGE_NOT_PINNED`
-    (not a tag on a known public registry, nor a digest). Every release names exactly the bytes it runs
-    and a rollback is exact. The release is applied in the background; `GET /v1/containers/{app_id}`
-    shows the app become `running`.
+    (not a tag on a known public registry, nor a digest). The official nginx image has to start as root,
+    which no app here may: it answers `400 IMAGE_NEEDS_ROOT` and the message names the rootless image to
+    use instead. Every release names exactly the bytes it runs and a rollback is exact. The release is
+    applied in the background; `GET /v1/containers/{app_id}` shows the app become `running`.
 
     Args:
         app_id (UUID):
@@ -143,9 +144,10 @@ def sync(
     `https://` and a Docker Hub page address are dropped and the name is lower-cased (never the tag). A
     tag that cannot be pinned says why: `400 IMAGE_NOT_FOUND` (no public image by that name and tag),
     `400 IMAGE_REGISTRY_UNAVAILABLE` (the registry could not be asked; retry), or `400 IMAGE_NOT_PINNED`
-    (not a tag on a known public registry, nor a digest). Every release names exactly the bytes it runs
-    and a rollback is exact. The release is applied in the background; `GET /v1/containers/{app_id}`
-    shows the app become `running`.
+    (not a tag on a known public registry, nor a digest). The official nginx image has to start as root,
+    which no app here may: it answers `400 IMAGE_NEEDS_ROOT` and the message names the rootless image to
+    use instead. Every release names exactly the bytes it runs and a rollback is exact. The release is
+    applied in the background; `GET /v1/containers/{app_id}` shows the app become `running`.
 
     Args:
         app_id (UUID):
@@ -181,9 +183,10 @@ async def asyncio_detailed(
     `https://` and a Docker Hub page address are dropped and the name is lower-cased (never the tag). A
     tag that cannot be pinned says why: `400 IMAGE_NOT_FOUND` (no public image by that name and tag),
     `400 IMAGE_REGISTRY_UNAVAILABLE` (the registry could not be asked; retry), or `400 IMAGE_NOT_PINNED`
-    (not a tag on a known public registry, nor a digest). Every release names exactly the bytes it runs
-    and a rollback is exact. The release is applied in the background; `GET /v1/containers/{app_id}`
-    shows the app become `running`.
+    (not a tag on a known public registry, nor a digest). The official nginx image has to start as root,
+    which no app here may: it answers `400 IMAGE_NEEDS_ROOT` and the message names the rootless image to
+    use instead. Every release names exactly the bytes it runs and a rollback is exact. The release is
+    applied in the background; `GET /v1/containers/{app_id}` shows the app become `running`.
 
     Args:
         app_id (UUID):
@@ -222,9 +225,10 @@ async def asyncio(
     `https://` and a Docker Hub page address are dropped and the name is lower-cased (never the tag). A
     tag that cannot be pinned says why: `400 IMAGE_NOT_FOUND` (no public image by that name and tag),
     `400 IMAGE_REGISTRY_UNAVAILABLE` (the registry could not be asked; retry), or `400 IMAGE_NOT_PINNED`
-    (not a tag on a known public registry, nor a digest). Every release names exactly the bytes it runs
-    and a rollback is exact. The release is applied in the background; `GET /v1/containers/{app_id}`
-    shows the app become `running`.
+    (not a tag on a known public registry, nor a digest). The official nginx image has to start as root,
+    which no app here may: it answers `400 IMAGE_NEEDS_ROOT` and the message names the rootless image to
+    use instead. Every release names exactly the bytes it runs and a rollback is exact. The release is
+    applied in the background; `GET /v1/containers/{app_id}` shows the app become `running`.
 
     Args:
         app_id (UUID):

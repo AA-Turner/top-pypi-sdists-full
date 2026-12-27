@@ -74,6 +74,7 @@ __all__ = [
     "CountRange",
     "EgoDriver",
     "AUTO_MODEL",
+    "GapRange",
     "KIND_MODEL_FIELDS",
     "PEDESTRIAN_AUTO_MODELS",
     "ChoosableKind",
@@ -1001,7 +1002,16 @@ def condition_refs(node: "ConditionNode", kind: str) -> list[str]:
 
 
 class Assertions(_Node):
-    """The scenario's verdict: what makes it pass and what makes it fail."""
+    """The scenario's verdict: what makes it pass, what makes it fail, and
+    what makes the run *invalid* -- one that did not test the scenario.
+
+    An ``invalid`` condition says a precondition of the scenario did not
+    hold (a road user meant to dart out unseen was in sight): the run stops
+    on the tick it holds, with the verdict ``invalid``, which a batch and a
+    gate leave out of what they count.  It is checked every tick and fires
+    on any result, as a fail condition does, and decides a tick a pass or
+    fail condition holds on too (docs/usage.md, "Why a run was invalid").
+    """
 
     model_config = ConfigDict(
         extra="forbid", validate_assignment=True, populate_by_name=True
@@ -1009,6 +1019,19 @@ class Assertions(_Node):
 
     pass_conditions: list[ConditionNode] = Field(default_factory=list, alias="pass")
     fail_conditions: list[ConditionNode] = Field(default_factory=list, alias="fail")
+    invalid_conditions: list[ConditionNode] = Field(
+        default_factory=list, alias="invalid"
+    )
+
+    def by_verdict(self) -> "list[tuple[str, list[ConditionNode]]]":
+        """Each list of conditions with the verdict it decides, as a path
+        names it (``assertions.fail[2]``): ``pass``, ``fail`` and
+        ``invalid``, in that order."""
+        return [
+            ("pass", self.pass_conditions),
+            ("fail", self.fail_conditions),
+            ("invalid", self.invalid_conditions),
+        ]
 
 
 # ---------------------------------------------------------------------------
@@ -1284,10 +1307,14 @@ class SignalStateRef(_Node):
 class SignalPhaseRef(_Node):
     """One step of a junction's cycle.
 
-    A phase states every signal its controller drives, not only the ones that
-    change.  That is what makes it a phase rather than a set of edits: applying
-    it puts the junction into a known whole, so no earlier phase can leave a
-    light behind in a state nobody wrote.
+    Applying a phase sets the signals it states and only those: a group or
+    signal it leaves out keeps the colour it showed, from the last phase that
+    stated it (or, before any has, whatever CARLA left it at).  A phase that
+    states every signal its controller drives puts the junction into a known
+    whole, however it was reached -- the cycle or a jump; one that states only
+    what changes shows what came before it, and the validator refuses one that
+    lets two crossing groups through together on the colours the cycle
+    carries into it (#4257).
 
     Attributes:
         name: What the scenario calls this phase; unique within its controller.
@@ -1549,6 +1576,16 @@ class SpeedRange(_Node):
     _not_a_bool = field_validator("min", "max", mode="before")(_refuse_bool)
 
 
+class GapRange(_Node):
+    """An inclusive range of metres, either bound 0 or more; an unset bound
+    is open."""
+
+    min: Optional[float] = Field(default=None, ge=0.0, allow_inf_nan=False)
+    max: Optional[float] = Field(default=None, ge=0.0, allow_inf_nan=False)
+
+    _not_a_bool = field_validator("min", "max", mode="before")(_refuse_bool)
+
+
 class LaneSegment(_Node):
     """A stretch of road between junctions, by its properties.
 
@@ -1564,19 +1601,32 @@ class LaneSegment(_Node):
     lanes_kerb: CountRange = Field(default_factory=CountRange)
     lanes_offside: CountRange = Field(default_factory=CountRange)
     opposite_lane: Tristate = "any"
+    opposite_lane_gap: GapRange = Field(default_factory=GapRange)
     shape: Literal["any", "straight", "curved_left", "curved_right"] = "any"
     stop_line: Tristate = "any"
     traffic_light_stop_line: Tristate = "any"
     private: Tristate = "any"
     speed_limit: SpeedRange = Field(default_factory=SpeedRange)
+    crosswalk: Tristate = "any"
 
     _yes_no = field_validator(
         "opposite_lane",
         "stop_line",
         "traffic_light_stop_line",
         "private",
+        "crosswalk",
         mode="before",
     )(classmethod(lambda cls, v: _tristate_from_yaml(v)))
+
+    @model_validator(mode="after")
+    def _gap_needs_an_opposite_lane(self) -> "LaneSegment":
+        gap = self.opposite_lane_gap
+        if (gap.min is not None or gap.max is not None) and self.opposite_lane == "no":
+            raise ValueError(
+                "opposite_lane_gap measures the way to an opposite lane, so it"
+                ' cannot go with opposite_lane: "no"'
+            )
+        return self
 
     def summary(self) -> str:
         """One line for the editor: what this segment asks for."""
@@ -1590,6 +1640,9 @@ class LaneSegment(_Node):
             text = _range_text(getattr(self, name), "")
             if text != "any":
                 parts.append(f"{label} {text}")
+        gap = _range_text(self.opposite_lane_gap, "m")
+        if gap != "any":
+            parts.append(f"opposite lane gap {gap}")
         speed = _range_text(self.speed_limit, "km/h")
         if speed != "any":
             parts.append(f"speed limit {speed}")
@@ -1600,6 +1653,7 @@ class LaneSegment(_Node):
             ("stop_line", "stop line"),
             ("traffic_light_stop_line", "signal stop line"),
             ("private", "private area"),
+            ("crosswalk", "crosswalk"),
         ):
             value = getattr(self, name)
             if value != "any":
@@ -1738,7 +1792,9 @@ def _bound_text(value: "float | int | str") -> str:
     return value if isinstance(value, str) else f"{value:g}"
 
 
-def _range_text(value: "LengthRange | CountRange | SpeedRange", unit: str) -> str:
+def _range_text(
+    value: "LengthRange | CountRange | SpeedRange | GapRange", unit: str
+) -> str:
     low, high = value.min, value.max
     suffix = f" {unit}" if unit else ""
     if low is None and high is None:
@@ -1927,10 +1983,11 @@ class RouteSearch(_Node):
                 del segment["paths"]
             if segment.get("kind") == "junction" and segment.get("length") == {}:
                 del segment["length"]
-            if segment.get("kind") == "lane" and segment.get("speed_limit") == {}:
-                # As before there was one: a search asking for none says
-                # nothing of it.
-                del segment["speed_limit"]
+            for key in ("speed_limit", "opposite_lane_gap"):
+                if segment.get("kind") == "lane" and segment.get(key) == {}:
+                    # As before there was one: a search asking for none
+                    # says nothing of it.
+                    del segment[key]
             if isinstance(model, JunctionSegment) and "paths" in segment:
                 segment["paths"] = [
                     _without_defaults(path, dumped)
@@ -2466,8 +2523,8 @@ class ScenarioDocument(_Node):
         roots.extend(
             gate.condition for a in self.actions for gate in a.advance_conditions
         )
-        roots.extend(self.assertions.pass_conditions)
-        roots.extend(self.assertions.fail_conditions)
+        for _verdict, conditions in self.assertions.by_verdict():
+            roots.extend(conditions)
         return roots
 
     def vertex_condition_of(
@@ -2714,6 +2771,7 @@ class ScenarioDocument(_Node):
             len(self.action_slots(None)),
             len(self.assertions.pass_conditions),
             len(self.assertions.fail_conditions),
+            len(self.assertions.invalid_conditions),
         ]
         return max(widths, default=0) + trailing_add
 
@@ -2803,8 +2861,8 @@ class ScenarioDocument(_Node):
         A document with no route search says nothing about one, as it did
         before routes existed; a route search leaves its unset bounds out.
         Likewise a document with no gate, and a gate its unset thresholds,
-        and a document with no parameters or no sweep, an entity with no
-        colour, and an entity or an action that is ``enabled`` (the default):
+        and a document with no parameters or no sweep or no invalid
+        conditions, an entity with no colour, and an entity or an action that is ``enabled`` (the default):
         a document written before
         they existed dumps (and digests) as it did.
         """
@@ -2830,6 +2888,10 @@ class ScenarioDocument(_Node):
         for action in out["actions"]:
             if action.get("enabled") is True:
                 action.pop("enabled")
+        if not self.assertions.invalid_conditions:
+            # Written only when there is one: a document from before invalid
+            # conditions existed dumps (and digests) as it did.
+            out["assertions"].pop("invalid", None)
         if not self.parameters:
             out.pop("parameters", None)
         if self.sweep is None:

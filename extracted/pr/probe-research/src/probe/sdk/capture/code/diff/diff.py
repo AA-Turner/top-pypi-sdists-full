@@ -309,7 +309,7 @@ class CodeSnapshot:
 
     def _list_record_files(self) -> list[ChangedFile]:
         changed = self.changed_files
-        needed = {file.path for file in changed if file.is_missing or file.is_deleted_by_name}
+        needed = {file.path for file in changed if file.is_missing or file.is_data_reference or file.is_deleted_by_name}
         others = [file.path for file in changed if file.path not in needed][: max(0, MAX_LISTED_CHANGES - len(needed))]
         named = needed.union(others)
         return [file for file in changed if file.path in named]

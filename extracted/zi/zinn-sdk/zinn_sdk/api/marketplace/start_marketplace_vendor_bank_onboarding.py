@@ -79,11 +79,12 @@ def sync_detailed(
 ) -> Response[Error | StartMarketplaceVendorBankOnboardingResponse200]:
     """Start (or resume) bank payouts set-up with Stripe.
 
-     Bank payouts are Stripe Connect Express, payouts only (mirrored from Zinn Hub®): the seller
-    completes Stripe's hosted onboarding once, and we transfer to that account on payout day. Returns
-    the Stripe-hosted URL to send the seller to. Countries: US, UK, EEA, Canada, Switzerland
-    (`BANK_COUNTRY_UNSUPPORTED` otherwise). The destination becomes `verified` only when Stripe reports
-    transfers active and payouts enabled — read on `listMarketplaceVendorPayoutMethods`.
+     Requires `billing.payment.manage` in your organisation. Bank payouts are Stripe Connect Express,
+    payouts only (mirrored from Zinn Hub®): the seller completes Stripe's hosted onboarding once, and we
+    transfer to that account on payout day. Returns the Stripe-hosted URL to send the seller to.
+    Countries: US, UK, EEA, Canada, Switzerland (`BANK_COUNTRY_UNSUPPORTED` otherwise). The destination
+    becomes `verified` only when Stripe reports transfers active and payouts enabled — read on
+    `listMarketplaceVendorPayoutMethods`.
 
     Args:
         body (StartMarketplaceVendorBankOnboardingBody):
@@ -114,11 +115,12 @@ def sync(
 ) -> Error | StartMarketplaceVendorBankOnboardingResponse200 | None:
     """Start (or resume) bank payouts set-up with Stripe.
 
-     Bank payouts are Stripe Connect Express, payouts only (mirrored from Zinn Hub®): the seller
-    completes Stripe's hosted onboarding once, and we transfer to that account on payout day. Returns
-    the Stripe-hosted URL to send the seller to. Countries: US, UK, EEA, Canada, Switzerland
-    (`BANK_COUNTRY_UNSUPPORTED` otherwise). The destination becomes `verified` only when Stripe reports
-    transfers active and payouts enabled — read on `listMarketplaceVendorPayoutMethods`.
+     Requires `billing.payment.manage` in your organisation. Bank payouts are Stripe Connect Express,
+    payouts only (mirrored from Zinn Hub®): the seller completes Stripe's hosted onboarding once, and we
+    transfer to that account on payout day. Returns the Stripe-hosted URL to send the seller to.
+    Countries: US, UK, EEA, Canada, Switzerland (`BANK_COUNTRY_UNSUPPORTED` otherwise). The destination
+    becomes `verified` only when Stripe reports transfers active and payouts enabled — read on
+    `listMarketplaceVendorPayoutMethods`.
 
     Args:
         body (StartMarketplaceVendorBankOnboardingBody):
@@ -144,11 +146,12 @@ async def asyncio_detailed(
 ) -> Response[Error | StartMarketplaceVendorBankOnboardingResponse200]:
     """Start (or resume) bank payouts set-up with Stripe.
 
-     Bank payouts are Stripe Connect Express, payouts only (mirrored from Zinn Hub®): the seller
-    completes Stripe's hosted onboarding once, and we transfer to that account on payout day. Returns
-    the Stripe-hosted URL to send the seller to. Countries: US, UK, EEA, Canada, Switzerland
-    (`BANK_COUNTRY_UNSUPPORTED` otherwise). The destination becomes `verified` only when Stripe reports
-    transfers active and payouts enabled — read on `listMarketplaceVendorPayoutMethods`.
+     Requires `billing.payment.manage` in your organisation. Bank payouts are Stripe Connect Express,
+    payouts only (mirrored from Zinn Hub®): the seller completes Stripe's hosted onboarding once, and we
+    transfer to that account on payout day. Returns the Stripe-hosted URL to send the seller to.
+    Countries: US, UK, EEA, Canada, Switzerland (`BANK_COUNTRY_UNSUPPORTED` otherwise). The destination
+    becomes `verified` only when Stripe reports transfers active and payouts enabled — read on
+    `listMarketplaceVendorPayoutMethods`.
 
     Args:
         body (StartMarketplaceVendorBankOnboardingBody):
@@ -177,11 +180,12 @@ async def asyncio(
 ) -> Error | StartMarketplaceVendorBankOnboardingResponse200 | None:
     """Start (or resume) bank payouts set-up with Stripe.
 
-     Bank payouts are Stripe Connect Express, payouts only (mirrored from Zinn Hub®): the seller
-    completes Stripe's hosted onboarding once, and we transfer to that account on payout day. Returns
-    the Stripe-hosted URL to send the seller to. Countries: US, UK, EEA, Canada, Switzerland
-    (`BANK_COUNTRY_UNSUPPORTED` otherwise). The destination becomes `verified` only when Stripe reports
-    transfers active and payouts enabled — read on `listMarketplaceVendorPayoutMethods`.
+     Requires `billing.payment.manage` in your organisation. Bank payouts are Stripe Connect Express,
+    payouts only (mirrored from Zinn Hub®): the seller completes Stripe's hosted onboarding once, and we
+    transfer to that account on payout day. Returns the Stripe-hosted URL to send the seller to.
+    Countries: US, UK, EEA, Canada, Switzerland (`BANK_COUNTRY_UNSUPPORTED` otherwise). The destination
+    becomes `verified` only when Stripe reports transfers active and payouts enabled — read on
+    `listMarketplaceVendorPayoutMethods`.
 
     Args:
         body (StartMarketplaceVendorBankOnboardingBody):

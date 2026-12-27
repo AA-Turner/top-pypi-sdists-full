@@ -678,8 +678,8 @@ def _check_condition(
     else -- inside a composition, a trigger, an assertion -- it would quietly
     read the scenario clock instead, so it is refused there.
 
-    *verdict* is ``"pass"`` or ``"fail"`` when the subtree is a whole pass or
-    fail condition.  A whole fail condition is the one place a condition
+    *verdict* is ``"pass"``, ``"fail"`` or ``"invalid"`` when the subtree is a
+    whole pass, fail or invalid condition.  A whole fail condition is the one place a condition
     judged once the run is over (a Metric) means something: a trigger, a
     waypoint condition or a composition reads its conditions every tick,
     where such a one reads nothing, and ``register_pass_condition`` refuses
@@ -703,6 +703,12 @@ def _check_condition(
             message = (
                 f"{spec.title} is judged once the run is over: it can fail a "
                 "run, never pass one. Use it as a fail condition."
+            )
+        elif verdict == "invalid":
+            message = (
+                f"{spec.title} is judged once the run is over, and an invalid "
+                "condition stops the run on the tick it holds: it can fail a "
+                "run, never make it invalid. Use it as a fail condition."
             )
         else:
             message = (
@@ -744,6 +750,7 @@ def _check_condition(
         )
 
     _check_collision_names_one_target(out, path, node)
+    _check_route_arrival_partner(out, path, node)
     _check_persistent_child(out, path, node)
     _check_persistent_nots(out, path, node)
     _check_filter_ranges(out, path, node)
@@ -777,6 +784,50 @@ def _check_collision_names_one_target(
             "A collision condition names an entity or a class of object, not "
             "both: they are two ways of saying what was hit, so one of them "
             "would have to be ignored.",
+            node.id,
+        )
+
+
+def _check_route_arrival_partner(
+    out: _Collector, path: str, node: ConditionNode
+) -> None:
+    """Reject a ``route_arrival_time`` partner combination its constructor
+    refuses (#4217): a partner without a speed, a speed without a partner,
+    or a partner with an anchor.
+
+    The constructor raises on each at ``DeclarativeScenario`` setup, after the
+    world and every entity are up.  A field is given as the compiler builds
+    it: a blank one is ``None`` (:func:`_with_default`, none of the three has
+    a default), and the constructor reads a blank partner or anchor as none
+    too.  A speed that is given but not positive and finite is the field
+    check's (the field's ``exclusive_minimum``), and an unknown partner too.
+    """
+    if node.type != "route_arrival_time":
+        return
+    partner = not _is_blank(_value(node, "partner"))
+    speed = not _is_blank(_value(node, "partner_speed_ms"))
+    anchor = not _is_blank(_value(node, "anchor"))
+    if partner and not speed:
+        out.error(
+            f"{path}.partner_speed_ms",
+            "Route arrival time against a partner needs the partner's speed "
+            "(partner_speed_ms): the time compared takes off the partner's "
+            "distance from the route over it.",
+            node.id,
+        )
+    if speed and not partner:
+        out.error(
+            f"{path}.partner_speed_ms",
+            "Route arrival time: a partner speed needs a partner. Name the "
+            "crossing road user, or drop the speed.",
+            node.id,
+        )
+    if partner and anchor:
+        out.error(
+            f"{path}.anchor",
+            "Route arrival time: a partner gives the point (where it is abreast "
+            "of on the route), so there is no anchor with it. Drop the anchor, "
+            "or the partner.",
             node.id,
         )
 
@@ -821,6 +872,7 @@ _FIRING_ROOTS = {
     "trigger": "an action's trigger, which fires on any result",
     "pass": "a pass condition, which is met by any result",
     "fail": "a fail condition, which fails the run on any result",
+    "invalid": "an invalid condition, which makes the run invalid on any result",
     "waypoint": "a waypoint condition, which opens on any result",
 }
 
@@ -1962,9 +2014,16 @@ def _check_metric_routes(out: _Collector, document: ScenarioDocument) -> None:
             )
 
 
+#: The condition cards that must name a place, and what for.
+_NEEDS_PLACE = {
+    "distance": "A distance needs a place to measure to",
+    "place_sight": "A place in sight needs a place to look at",
+}
+
+
 def _check_condition_frame(out: _Collector, path: str, node: ConditionNode) -> None:
-    """A Distance condition measures to a place it names (a route pose or a
-    lanelet: lanelet 0 is the empty field); an Entity Distance's signed
+    """A Distance condition measures to a place it names, and a Place in sight
+    one looks at one (a route pose or a lanelet: lanelet 0 is the empty field); an Entity Distance's signed
     distance is ahead or behind along the road, so it is measured in the lane
     frame.  Along the road, a distance is one-dimensional (no lateral
     component) and neither it nor a TTC can be taken between bounding boxes
@@ -1981,11 +2040,10 @@ def _check_condition_frame(out: _Collector, path: str, node: ConditionNode) -> N
         )
     if node.type == "metric":
         _check_metric_route(out, path, node)
-    if node.type == "distance" and not _has_place(node):
+    if node.type in _NEEDS_PLACE and not _has_place(node):
         out.error(
             f"{path}.lanelet_id",
-            "A distance needs a place to measure to: give a lanelet (and s) "
-            "or a route pose.",
+            f"{_NEEDS_PLACE[node.type]}: give a lanelet (and s) or a route pose.",
             node.id,
         )
     # A bool is read as the compiler reads it, so "yes" or "on" is checked as
@@ -2924,6 +2982,20 @@ def _check_arrive_together_cards(out: _Collector, document: ScenarioDocument) ->
                 f"The final speed {final:g} m/s is above the max speed {top:g} m/s.",
                 action.id,
             )
+        least = _node_number(action, "min_speed_ms")
+        if least is not None and top is not None and least > top:
+            out.error(
+                f"{path}.min_speed_ms",
+                f"The min speed {least:g} m/s is above the max speed {top:g} m/s.",
+                action.id,
+            )
+        if least is not None and final is not None and least > final:
+            out.error(
+                f"{path}.min_speed_ms",
+                f"The min speed {least:g} m/s is above the final speed "
+                f"{final:g} m/s.",
+                action.id,
+            )
         partner = action.params.get("partner")
         partner_id = (
             str(partner)
@@ -3090,16 +3162,11 @@ def _validate_concrete(
     _check_path_speed_cards(out, document)
     _check_arrive_together_cards(out, document)
 
-    for index, condition in enumerate(document.assertions.pass_conditions):
-        _check_condition(
-            out, f"assertions.pass[{index}]", condition, refs, verdict="pass"
-        )
-        _check_firing_nots(out, f"assertions.pass[{index}]", condition, "pass")
-    for index, condition in enumerate(document.assertions.fail_conditions):
-        _check_condition(
-            out, f"assertions.fail[{index}]", condition, refs, verdict="fail"
-        )
-        _check_firing_nots(out, f"assertions.fail[{index}]", condition, "fail")
+    for verdict, conditions in document.assertions.by_verdict():
+        for index, condition in enumerate(conditions):
+            path = f"assertions.{verdict}[{index}]"
+            _check_condition(out, path, condition, refs, verdict=verdict)
+            _check_firing_nots(out, path, condition, verdict)
 
     if not document.assertions.pass_conditions:
         out.error(
@@ -3861,10 +3928,9 @@ def _reference_sites(
                 action,
                 gate.condition,
             )
-    for index, node in enumerate(document.assertions.pass_conditions):
-        walk(f"assertions.pass[{index}]", None, node)
-    for index, node in enumerate(document.assertions.fail_conditions):
-        walk(f"assertions.fail[{index}]", None, node)
+    for verdict, nodes in document.assertions.by_verdict():
+        for index, node in enumerate(nodes):
+            walk(f"assertions.{verdict}[{index}]", None, node)
     return found
 
 
@@ -4013,10 +4079,9 @@ def _node_ids(document: ScenarioDocument) -> list[tuple[str, str, str]]:
                     gate.condition,
                 )
             )
-    for index, condition in enumerate(document.assertions.pass_conditions):
-        found.extend(_condition_ids(f"assertions.pass[{index}]", condition))
-    for index, condition in enumerate(document.assertions.fail_conditions):
-        found.extend(_condition_ids(f"assertions.fail[{index}]", condition))
+    for verdict, conditions in document.assertions.by_verdict():
+        for index, condition in enumerate(conditions):
+            found.extend(_condition_ids(f"assertions.{verdict}[{index}]", condition))
     return found
 
 
@@ -4174,6 +4239,8 @@ def _check_route(out: _Collector, document: ScenarioDocument) -> None:
     route = document.route
     segments = len(route.segments) if route is not None else 0
     junctions = route.junction_count if route is not None else 0
+    # Each segment's kind: a segment:K:crosswalk anchor needs a lane one.
+    kinds = [segment.kind for segment in route.segments] if route is not None else []
     if route is not None:
         if not route.segments:
             out.error("route.segments", "A route search needs at least one segment.")
@@ -4210,7 +4277,7 @@ def _check_route(out: _Collector, document: ScenarioDocument) -> None:
         # anchor is (#3543); a null one is the route's start.
         for number, stop in enumerate(route.ego_stops):
             where = f"route.ego_stops[{number}].anchor"
-            problem = anchor_problem(stop.anchor, segments, junctions)
+            problem = anchor_problem(stop.anchor, segments, junctions, kinds)
             if problem is not None:
                 out.error(where, f"Ego stop: {problem}.")
                 continue
@@ -4234,8 +4301,16 @@ def _check_route(out: _Collector, document: ScenarioDocument) -> None:
         except ValueError:
             return  # already reported against the field
         for number, row in enumerate(rows, start=1):
-            problem = anchor_problem(row.get("anchor"), segments, junctions)
-            if problem is None and "junction" in row and row["junction"] >= junctions:
+            problem = anchor_problem(row.get("anchor"), segments, junctions, kinds)
+            lane_segment = row.get("segment")
+            if problem is None and lane_segment is not None:
+                # A crosswalk across a lane segment: its junction is not read.
+                if not 0 <= lane_segment < len(kinds) or kinds[lane_segment] != "lane":
+                    problem = (
+                        f"segment {lane_segment}: the route search's segment "
+                        f"{lane_segment} is no lane segment"
+                    )
+            elif problem is None and "junction" in row and row["junction"] >= junctions:
                 problem = (
                     f"junction {row['junction']}: the route search has "
                     f"{junctions} junction segment(s)"
@@ -4312,7 +4387,7 @@ def _check_route(out: _Collector, document: ScenarioDocument) -> None:
 
     conditions = _condition_nodes(document)
     for path, node in conditions:
-        if node.type in ("place_clear", "distance") and node.params.get("route_pose"):
+        if node.params.get("route_pose"):
             route_rows(
                 f"{path}.route_pose",
                 node.id,
@@ -4320,25 +4395,32 @@ def _check_route(out: _Collector, document: ScenarioDocument) -> None:
                 "A route pose is",
             )
 
+    # A route arrival time measures its point the way route progress does.
+    measured_on_route = {
+        "route_progress": "Route progress",
+        "route_arrival_time": "Route arrival time",
+    }
     for path, node in conditions:
-        if node.type != "route_progress":
+        title = measured_on_route.get(node.type)
+        if title is None:
             continue
         if route is None:
             out.error(
                 path,
-                "Route progress is measured on the scenario's route, and "
+                f"{title} is measured on the scenario's route, and "
                 "this scenario has no route search.",
                 node.id,
             )
             continue
-        problem = anchor_problem(node.params.get("anchor"), segments, junctions)
+        problem = anchor_problem(node.params.get("anchor"), segments, junctions, kinds)
         if problem is not None:
-            out.error(f"{path}.anchor", f"Route progress: {problem}.", node.id)
+            out.error(f"{path}.anchor", f"{title}: {problem}.", node.id)
             continue
         unasked = _anchor_crossing_unasked(route, node.params.get("anchor"))
         if unasked is not None:
-            out.warn(f"{path}.anchor", f"Route progress: {unasked}.", node.id)
-        _check_route_progress_bounds(out, path, node, route)
+            out.warn(f"{path}.anchor", f"{title}: {unasked}.", node.id)
+        if node.type == "route_progress":  # its rule compares the progress
+            _check_route_progress_bounds(out, path, node, route)
 
 
 def _condition_nodes(
@@ -4365,10 +4447,9 @@ def _condition_nodes(
             walk(f"{path}.trigger", action.trigger)
         for gate_index, gate in enumerate(action.advance_conditions):
             walk(f"{path}.advance_conditions[{gate_index}].condition", gate.condition)
-    for index, condition in enumerate(document.assertions.pass_conditions):
-        walk(f"assertions.pass[{index}]", condition)
-    for index, condition in enumerate(document.assertions.fail_conditions):
-        walk(f"assertions.fail[{index}]", condition)
+    for verdict, conditions in document.assertions.by_verdict():
+        for index, condition in enumerate(conditions):
+            walk(f"assertions.{verdict}[{index}]", condition)
     return found
 
 
@@ -4760,9 +4841,8 @@ def signal_controller_nodes(
                 f"{path}.advance_conditions[{gate_index}].condition", gate.condition
             )
 
-    for index, condition in enumerate(document.assertions.pass_conditions):
-        walk_condition(f"assertions.pass[{index}]", condition)
-    for index, condition in enumerate(document.assertions.fail_conditions):
-        walk_condition(f"assertions.fail[{index}]", condition)
+    for verdict, conditions in document.assertions.by_verdict():
+        for index, condition in enumerate(conditions):
+            walk_condition(f"assertions.{verdict}[{index}]", condition)
 
     return found

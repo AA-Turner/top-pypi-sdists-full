@@ -809,6 +809,9 @@ from agilicus_api.model.roles_config import RolesConfig
 from agilicus_api.model.routing_request import RoutingRequest
 from agilicus_api.model.rule import Rule
 from agilicus_api.model.rule_action import RuleAction
+from agilicus_api.model.rule_action_captcha import RuleActionCaptcha
+from agilicus_api.model.rule_action_captcha_ban import RuleActionCaptchaBan
+from agilicus_api.model.rule_action_captcha_rate_limit import RuleActionCaptchaRateLimit
 from agilicus_api.model.rule_condition import RuleCondition
 from agilicus_api.model.rule_condition_base import RuleConditionBase
 from agilicus_api.model.rule_config import RuleConfig

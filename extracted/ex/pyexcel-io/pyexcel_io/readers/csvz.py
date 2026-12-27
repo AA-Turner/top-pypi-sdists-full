@@ -29,8 +29,9 @@ class FileReader(IReader):
         try:
             self.zipfile = zipfile.ZipFile(file_alike_object, "r")
             sheets = [
-                NamedContent(_get_sheet_name(name), name)
-                for name in self.zipfile.namelist()
+                NamedContent(_get_sheet_name(info.filename), info.filename)
+                for info in self.zipfile.infolist()
+                if not info.is_dir()
             ]
             self.content_array = sheets
             self.keywords = keywords
@@ -48,8 +49,13 @@ class FileReader(IReader):
     def read_sheet(self, index):
         name = self.content_array[index].name
         content = self.zipfile.read(self.content_array[index].payload)
-        encoding_guess = chardet.detect(content)
-        sheet = StringIO(content.decode(encoding_guess["encoding"]))
+        if content:
+            encoding = self.keywords.get("encoding")
+            if encoding is None:
+                encoding = chardet.detect(content)["encoding"]
+            sheet = StringIO(content.decode(encoding))
+        else:
+            sheet = StringIO()
 
         return CSVinMemoryReader(NamedContent(name, sheet), **self.keywords)
 

@@ -20,13 +20,14 @@ Those servers are using the standard socketserver from the standard library:
 http://docs.python.org/library/socketserver.html
 
 
-Alternatively, the AsyncIOOSCTCPServer server can be integrated with an
+Alternatively, the AsyncOSCTCPServer server can be integrated with an
 asyncio event loop:
 
-loop = asyncio.get_event_loop()
-server = AsyncIOOSCTCPServer(server_address, dispatcher)
-server.serve()
-loop.run_forever()
+async def main():
+    async with AsyncOSCTCPServer(ip, port, dispatcher) as server:
+        await server.start()  # Serves until the task is cancelled
+
+asyncio.run(main())
 
 """
 
@@ -100,7 +101,8 @@ class TCPHandler(socketserver.BaseRequestHandler):
                 for r in resp:
                     if not isinstance(r, tuple):
                         r = [r]
-                    msg = osc_message_builder.build_msg(r[0], r[1:])
+                    # A list, as build_msg() takes a tuple of 4 bytes for a MIDI packet.
+                    msg = osc_message_builder.build_msg(r[0], list(r[1:]))
                     self.request.sendall(self.server.framing.encode(msg.dgram))
 
 
@@ -258,6 +260,7 @@ class AsyncOSCTCPServer:
                 for r in result:
                     if not isinstance(r, tuple):
                         r = [r]
-                    msg = osc_message_builder.build_msg(r[0], r[1:])
+                    # A list, as build_msg() takes a tuple of 4 bytes for a MIDI packet.
+                    msg = osc_message_builder.build_msg(r[0], list(r[1:]))
                     writer.write(self.framing.encode(msg.dgram))
                     await writer.drain()

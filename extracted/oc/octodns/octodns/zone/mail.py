@@ -7,7 +7,7 @@ from re import compile as re_compile
 from re import error as re_error
 
 from .base import Zone
-from .validator import ValidationReason, ZoneValidator
+from .validator import ValidationReason, ZoneValidator, target_exists
 
 
 class MailZoneValidator(ZoneValidator):
@@ -532,7 +532,13 @@ class MxTargetResolvableInZoneZoneValidator(ZoneValidator):
     '''
     Checks that ``MX`` exchanges pointing to targets within the same zone have
     corresponding address records.
+
+    Because it reports missing records it requires a complete zone and is
+    skipped when the zone is only partially populated, e.g. by
+    ``octodns-validate`` for zones with non-YAML sources.
     '''
+
+    requires_complete_zone = True
 
     def validate(self, zone):
         reasons = []
@@ -542,7 +548,7 @@ class MxTargetResolvableInZoneZoneValidator(ZoneValidator):
                     target = value.exchange
                     if zone.owns('A', target):
                         hostname = zone.hostname_from_fqdn(target)
-                        if not zone.get(hostname):
+                        if not target_exists(zone, hostname, record):
                             reasons.append(
                                 ValidationReason(
                                     f'MX record "{record.decoded_fqdn}" points to in-zone target "{target}" that does not exist',

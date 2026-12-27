@@ -1,8 +1,8 @@
 """Implementation of recurrence rules for calendar components.
 
 This library handles the parsing of the rules from a pydantic model and
-relies on the `dateutil.rrule` implementation for the actual implementation
-of the date and time repetition.
+delegates date and time expansion to `ical.rrule`. Rules with an `RSCALE`
+part are expanded in the calendar systems of `ical.rrule.rscale`.
 
 Many existing libraries, such as UI components, support directly creating or
 modifying recurrence rule strings. This is an example of creating a recurring
@@ -38,10 +38,8 @@ import datetime
 import enum
 import logging
 import re
-from dataclasses import dataclass
-from typing import Annotated, Any, Literal, Self
+from typing import Annotated, Any, Self
 
-from dateutil import rrule
 from pydantic import (
     BaseModel,
     BeforeValidator,
@@ -49,7 +47,6 @@ from pydantic import (
     Field,
     FieldSerializationInfo,
     GetCoreSchemaHandler,
-    ValidationInfo,
     field_serializer,
     field_validator,
     model_validator,
@@ -57,8 +54,19 @@ from pydantic import (
 from pydantic_core import CoreSchema, core_schema
 
 from ical.exceptions import CalendarParseError
-from ical.parse_context import get_parse_context
+from ical.parse_context import ParseContext, get_parse_context
 from ical.parsing.property import ParsedProperty, ParsedPropertyParameter
+from ical.rrule import (
+    Frequency,
+    MonthValue,
+    RuleIterable,
+    SeekableIterable,
+    Skip,
+    Weekday,
+    WeekdayValue,
+)
+from ical.rrule.rscale import is_gregorian_rscale, resolve_rscale
+from ical.rrule.types import CalendarSystem
 from ical.util import parse_date_and_datetime, to_utc
 from ical.tzif import timezoneinfo
 
@@ -69,82 +77,16 @@ from .date_time import DATETIME_REGEX, DateTimeEncoder
 
 _LOGGER = logging.getLogger(__name__)
 
-
-# Note: This can be StrEnum in python 3.11 and higher
-class Weekday(CaseInsensitiveEnum):
-    """Corresponds to a day of the week."""
-
-    SUNDAY = "SU"
-    MONDAY = "MO"
-    TUESDAY = "TU"
-    WEDNESDAY = "WE"
-    THURSDAY = "TH"
-    FRIDAY = "FR"
-    SATURDAY = "SA"
-
-    def __str__(self) -> str:
-        """Return string representation."""
-        return self.value
-
-
-@dataclass
-class WeekdayValue:
-    """Holds a weekday value and optional occurrence value."""
-
-    weekday: Weekday
-    """Day of the week value."""
-
-    occurrence: int | None = None
-    """The occurrence value indicates the nth occurrence.
-    Indicates the nth occurrence of a specific day within the MONTHLY or
-    YEARLY "RRULE". For example +1 represents the first Monday of the
-    month, or -1 represents the last Monday of the month.
-    """
-
-    def __post_init__(self) -> None:
-        """Validate properties."""
-        if self.occurrence is not None and (
-            self.occurrence < -53 or self.occurrence > 53 or self.occurrence == 0
-        ):
-            raise ValueError(
-                f"Weekday occurrence must be between -53 and 53 (excluding 0): {self.occurrence}"
-            )
-
-    def __str__(self) -> str:
-        """Return the WeekdayValue as an encoded string."""
-        return f"{self.occurrence or ''}{self.weekday}"
-
-    def as_rrule_weekday(self) -> rrule.weekday:
-        """Convert the occurrence to a weekday value."""
-        wd = RRULE_WEEKDAY[self.weekday]
-        if self.occurrence is None:
-            return wd
-        return wd(self.occurrence)
-
-
-class Frequency(CaseInsensitiveEnum):
-    """Type of recurrence rule."""
-
-    DAILY = "DAILY"
-    """Repeating events based on an interval of a day or more."""
-
-    WEEKLY = "WEEKLY"
-    """Repeating events based on an interval of a week or more."""
-
-    MONTHLY = "MONTHLY"
-    """Repeating events based on an interval of a month or more."""
-
-    YEARLY = "YEARLY"
-    """Repeating events based on an interval of a year or more."""
-
-    HOURLY = "HOURLY"
-    """Repeating events based on an interval of an hour or more."""
-
-    MINUTELY = "MINUTELY"
-    """Repeating events based on an interval of a minute or more."""
-
-    SECONDLY = "SECONDLY"
-    """Repeating events based on an interval of a second or more."""
+__all__ = [
+    "Frequency",
+    "MonthValue",
+    "Range",
+    "Recur",
+    "RecurrenceId",
+    "Skip",
+    "Weekday",
+    "WeekdayValue",
+]
 
 
 class Range(CaseInsensitiveEnum):
@@ -166,6 +108,79 @@ def _parse_inline_recurrence_id(value: str) -> ParsedProperty | None:
     if ":" not in value or "=" not in value.split(":", 1)[0]:
         return None
     return ParsedProperty.from_ics(f"RECURRENCE-ID;{value}")
+
+
+def _is_utc_datetime_str(raw_str: str) -> bool:
+    """Return True if raw_str is an ICS UTC DATE-TIME string."""
+    return raw_str.endswith("Z") and DATETIME_REGEX.fullmatch(raw_str) is not None
+
+
+def _recurrence_id_from_datetime(value: datetime.datetime) -> RecurrenceId:
+    """Build a RecurrenceId from a datetime, preserving its timezone or UTC fold."""
+    encoded = DateTimeEncoder.__encode_property_json__(value)
+    if isinstance(encoded, dict):
+        return RecurrenceId(encoded["VALUE"], tzinfo=value.tzinfo)
+    # DateTimeEncoder emits UTC "Z" for UTC and ambiguous fold=1 datetimes.
+    tzinfo = datetime.UTC if encoded.endswith("Z") else value.tzinfo
+    return RecurrenceId(encoded, tzinfo=tzinfo)
+
+
+def _resolve_recurrence_id_tzid(
+    raw_tz: str, ctx: ParseContext
+) -> datetime.tzinfo | None:
+    """Resolve a RECURRENCE-ID TZID parameter from the parse context or TZIF."""
+    if (ctx_tz := ctx.tzinfos.get(raw_tz)) is not None:
+        return ctx_tz
+    try:
+        return timezoneinfo.resolve_tzinfo(
+            raw_tz,
+            allow_invalid=bool(ctx.compat.allow_invalid_timezones),
+            extended=bool(ctx.compat.extended_timezones),
+        )
+    except timezoneinfo.TimezoneInfoError:
+        _LOGGER.warning("RecurrenceId: unrecognised TZID '%s', ignoring", raw_tz)
+        return None
+
+
+def _recurrence_id_from_property(prop: ParsedProperty) -> RecurrenceId:
+    """Build a RecurrenceId from a ParsedProperty, preserving TZID and RANGE."""
+    raw_str = prop.value
+    ctx = get_parse_context()
+    tzinfo: datetime.tzinfo | None = None
+    range_val = Range.NONE
+    has_tzid = False
+    for param in prop.params or []:
+        param_name = param.name.upper()
+        if param_name == "TZID" and param.values:
+            has_tzid = True
+            if (
+                resolved := _resolve_recurrence_id_tzid(param.values[0], ctx)
+            ) is not None:
+                tzinfo = resolved
+        elif (
+            param_name == "RANGE"
+            and param.values
+            and any(v.upper() == "THISANDFUTURE" for v in param.values)
+        ):
+            range_val = Range.THIS_AND_FUTURE
+
+    if (
+        not has_tzid
+        and tzinfo is None
+        and ctx.default_tzinfo is not None
+        and prop.name.lower() == "recurrence-id"
+        and DATETIME_REGEX.fullmatch(raw_str)
+        and not raw_str.endswith("Z")
+    ):
+        tzinfo = ctx.default_tzinfo
+    elif tzinfo is None and _is_utc_datetime_str(raw_str):
+        tzinfo = datetime.UTC
+
+    # The string value is always the plain ICS datetime without TZID
+    # (e.g. "20250511T020000") for backward compatibility. The timezone
+    # is accessible via the .tzinfo attribute. Unparsable values are
+    # stored as-is.
+    return RecurrenceId(raw_str, tzinfo=tzinfo, range=range_val)
 
 
 @DATA_TYPE.register(disable_value_param=True)
@@ -303,93 +318,30 @@ class RecurrenceId(str):
         """Parse a recurrence-id property value, preserving TZID and RANGE params."""
         # When Pydantic's before-validator runs after ComponentModel._parse_component
         # has already invoked this method directly (via DATA_TYPE.parse_field), the
-        # value will already be a fully-populated RecurrenceId.  Pass it through
+        # value will already be a fully-populated RecurrenceId. Pass it through
         # unchanged so that tzinfo/range metadata is not lost.
         if isinstance(value, RecurrenceId):
             return value
-
-        tzinfo: datetime.tzinfo | None = None
-        range_val: Range = Range.NONE
-
-        # Handle datetime/date objects directly (e.g. from RecurrenceId.from_value).
-        # Convert to the canonical ICS string first; datetime must be checked before date
-        # since datetime is a subclass of date.
+        # Check datetime before date since datetime is a subclass of date.
         if isinstance(value, datetime.datetime):
-            encoded = DateTimeEncoder.__encode_property_json__(value)
-            if isinstance(encoded, dict):
-                raw_str = encoded["VALUE"]
-                tzinfo = value.tzinfo
-            else:
-                raw_str = encoded
-                # DateTimeEncoder emits UTC "Z" for UTC and ambiguous fold=1 datetimes.
-                tzinfo = datetime.UTC if raw_str.endswith("Z") else value.tzinfo
-        elif isinstance(value, datetime.date):
-            raw_str = DateEncoder.__encode_property_json__(value)
-        elif isinstance(value, ParsedProperty):
-            raw_str = value.value
-        elif isinstance(value, str):
+            return _recurrence_id_from_datetime(value)
+        if isinstance(value, datetime.date):
+            return RecurrenceId(DateEncoder.__encode_property_json__(value))
+        if isinstance(value, ParsedProperty):
+            return _recurrence_id_from_property(value)
+        if isinstance(value, str):
             try:
                 parsed_prop = _parse_inline_recurrence_id(value)
             except CalendarParseError:
                 parsed_prop = None
             if parsed_prop is not None:
-                value = parsed_prop
-                raw_str = parsed_prop.value
-            else:
-                raw_str = value
+                return _recurrence_id_from_property(parsed_prop)
+            raw_str = value
         else:
             raw_str = str(value)
 
-        if isinstance(value, ParsedProperty):
-            ctx = get_parse_context()
-            has_tzid = False
-            # Extract TZID and RANGE from property parameters before discarding them.
-            for param in value.params or []:
-                if param.name.upper() == "TZID" and param.values:
-                    has_tzid = True
-                    raw_tz = param.values[0]
-                    if (ctx_tz := ctx.tzinfos.get(raw_tz)) is not None:
-                        tzinfo = ctx_tz
-                    else:
-                        try:
-                            tzinfo = timezoneinfo.resolve_tzinfo(
-                                raw_tz,
-                                allow_invalid=bool(ctx.compat.allow_invalid_timezones),
-                                extended=bool(ctx.compat.extended_timezones),
-                            )
-                        except timezoneinfo.TimezoneInfoError:
-                            _LOGGER.warning(
-                                "RecurrenceId: unrecognised TZID '%s', ignoring", raw_tz
-                            )
-                elif (
-                    param.name.upper() == "RANGE"
-                    and param.values
-                    and any(v.upper() == "THISANDFUTURE" for v in param.values)
-                ):
-                    range_val = Range.THIS_AND_FUTURE
-
-            if (
-                not has_tzid
-                and tzinfo is None
-                and ctx.default_tzinfo is not None
-                and value.name.lower() == "recurrence-id"
-                and DATETIME_REGEX.fullmatch(raw_str)
-                and not raw_str.endswith("Z")
-            ):
-                tzinfo = ctx.default_tzinfo
-
-        if (
-            tzinfo is None
-            and raw_str.endswith("Z")
-            and DATETIME_REGEX.fullmatch(raw_str)
-        ):
-            tzinfo = datetime.UTC
-
-        # The string value is always the plain ICS datetime without TZID
-        # (e.g. "20250511T020000") for backward compatibility.  The timezone
-        # is accessible via the .tzinfo attribute.  Unparsable values are
-        # stored as-is.
-        return RecurrenceId(raw_str, tzinfo=tzinfo, range=range_val)
+        tzinfo = datetime.UTC if _is_utc_datetime_str(raw_str) else None
+        return RecurrenceId(raw_str, tzinfo=tzinfo)
 
     @classmethod
     def __get_pydantic_core_schema__(
@@ -400,25 +352,11 @@ class RecurrenceId(str):
         )
 
 
-RRULE_FREQ: dict[Frequency, Literal[0, 1, 2, 3, 4, 5, 6]] = {
-    Frequency.SECONDLY: rrule.SECONDLY,
-    Frequency.MINUTELY: rrule.MINUTELY,
-    Frequency.HOURLY: rrule.HOURLY,
-    Frequency.DAILY: rrule.DAILY,
-    Frequency.WEEKLY: rrule.WEEKLY,
-    Frequency.MONTHLY: rrule.MONTHLY,
-    Frequency.YEARLY: rrule.YEARLY,
-}
-RRULE_WEEKDAY = {
-    Weekday.MONDAY: rrule.MO,
-    Weekday.TUESDAY: rrule.TU,
-    Weekday.WEDNESDAY: rrule.WE,
-    Weekday.THURSDAY: rrule.TH,
-    Weekday.FRIDAY: rrule.FR,
-    Weekday.SATURDAY: rrule.SA,
-    Weekday.SUNDAY: rrule.SU,
-}
 WEEKDAY_REGEX = re.compile(r"([-+]?[0-9]*)([A-Za-z]+)")
+# A leading "+" and leading zeros are tolerated, as integer parsing did before
+# leap months were supported.
+MONTHNUM_REGEX = re.compile(r"\+?0*([0-9]{1,2})([Ll]?)")
+RSCALE_REGEX = re.compile(r"[A-Za-z0-9-]+")
 
 RecurInputDict = dict[
     str,
@@ -447,6 +385,35 @@ _BY_RANGE_LIMITS: dict[str, tuple[str, int, int, bool]] = {
     "by_year_day": ("Year day", -366, 366, True),
     "by_week_no": ("Week number", -53, 53, True),
 }
+
+# BY* fields whose bounds do not depend on the calendar system (RSCALE).
+_CALENDAR_INDEPENDENT_FIELDS = frozenset({"by_hour", "by_minute"})
+
+
+def _parse_until_value(part_value: str) -> datetime.datetime | datetime.date:
+    """Parse an RRULE UNTIL value as a datetime or date."""
+    try:
+        return DateTimeEncoder.__parse_property_value__(
+            ParsedProperty(name="ignored", value=part_value)
+        )
+    except ValueError:
+        return DateEncoder.__parse_property_value__(
+            ParsedProperty(name="ignored", value=part_value)
+        )
+
+
+def _parse_byday_value(part_value: str) -> list[dict[str, str]]:
+    """Parse an RRULE BYDAY comma-separated list into WeekdayValue input dicts."""
+    results: list[dict[str, str]] = []
+    for weekday_str in part_value.split(","):
+        if not (match := WEEKDAY_REGEX.fullmatch(weekday_str)):
+            raise ValueError(f"Expected value to match BYDAY pattern: {weekday_str}")
+        occurrence, weekday = match.groups()
+        weekday_result = {"weekday": weekday}
+        if occurrence:
+            weekday_result["occurrence"] = occurrence
+        results.append(weekday_result)
+    return results
 
 
 @DATA_TYPE.register("RECUR")
@@ -477,8 +444,11 @@ class Recur(BaseModel):
     by_month_day: list[int] = Field(alias="bymonthday", default_factory=list)
     """Days of the month between 1 to 31."""
 
-    by_month: list[int] = Field(alias="bymonth", default_factory=list)
-    """Month number between 1 and 12."""
+    by_month: list[int | MonthValue] = Field(alias="bymonth", default_factory=list)
+    """Month number between 1 and 12, or a calendar specific month with RSCALE.
+
+    A leap month (such as `5L`) is a `MonthValue` and requires RSCALE.
+    """
 
     by_setpos: list[int] = Field(alias="bysetpos", default_factory=list)
     """Values that corresponds to the nth occurrence within the set of instances."""
@@ -501,6 +471,48 @@ class Recur(BaseModel):
     wkst: Weekday | None = None
     """The day on which the workweek starts."""
 
+    rscale: str | None = None
+    """The calendar system the rule is evaluated in (RFC 7529), uppercased."""
+
+    skip: Skip | None = None
+    """How to handle instances missing from the calendar. Requires RSCALE."""
+
+    @field_validator("rscale")
+    @classmethod
+    def validate_rscale(cls, value: str | None) -> str | None:
+        """Validate the calendar name is a token and normalize its case."""
+        if value is None:
+            return None
+        if not RSCALE_REGEX.fullmatch(value):
+            raise ValueError(f"Invalid RSCALE calendar name: {value}")
+        return value.upper()
+
+    @field_validator("by_month", mode="before")
+    @classmethod
+    def parse_by_month(cls, values: Any) -> Any:
+        """Parse `5L` style strings into leap month values."""
+        if not isinstance(values, list):
+            return values
+        result: list[Any] = []
+        for value in values:
+            if isinstance(value, str):
+                if not (match := MONTHNUM_REGEX.fullmatch(value)):
+                    raise ValueError(
+                        f"Expected value to match BYMONTH pattern: {value}"
+                    )
+                month, leap = match.groups()
+                value = MonthValue(int(month), leap=True) if leap else int(month)
+            elif isinstance(value, dict):
+                try:
+                    value = MonthValue(**value)
+                except TypeError as err:
+                    raise ValueError(f"Invalid BYMONTH value: {value}") from err
+            if isinstance(value, MonthValue) and not value.leap:
+                # A MonthValue in by_month always names a leap month.
+                value = value.month
+            result.append(value)
+        return result
+
     @field_validator("interval")
     @classmethod
     def validate_interval(cls, value: int) -> int:
@@ -517,26 +529,13 @@ class Recur(BaseModel):
             raise ValueError(f"Count must be a positive integer: {value}")
         return value
 
-    @field_validator(*_BY_RANGE_LIMITS)
-    @classmethod
-    def validate_by_range(cls, values: list[int], info: ValidationInfo) -> list[int]:
-        """Validate numeric by* rule parts are within their RFC 5545 bounds."""
-        label, low, high, exclude_zero = _BY_RANGE_LIMITS[info.field_name or ""]
-        for val in values:
-            if val < low or val > high or (exclude_zero and val == 0):
-                suffix = " (excluding 0)" if exclude_zero else ""
-                raise ValueError(
-                    f"{label} must be between {low} and {high}{suffix}: {val}"
-                )
-        return values
-
     @field_validator("by_second")
     @classmethod
     def validate_by_second(cls, values: list[int]) -> list[int]:
         """Validate bysecond is between 0 and 60, mapping the leap second.
 
-        rfc5545 permits 60 for a leap second, which `dateutil` rejects, so
-        it is folded onto 59 rather than failing the calendar over a value
+        RFC 5545 permits 60 for a leap second, which Python's datetime rejects,
+        so it is folded onto 59 rather than failing the calendar over a value
         the spec allows.
         """
         result = []
@@ -547,12 +546,51 @@ class Recur(BaseModel):
         return result
 
     @model_validator(mode="after")
+    def validate_rscale_parts(self) -> Self:
+        """Validate SKIP, leap months and the by* ranges against RSCALE.
+
+        Without RSCALE, or with RSCALE=GREGORIAN, the numeric by* parts use their
+        RFC 5545 bounds. With any other RSCALE the upper bounds of the calendar
+        dependent parts are lifted, so only the lower bound of non-negative parts
+        and the zero rule are kept.
+        The time-of-day parts keep their bounds.
+        """
+        relaxed = not is_gregorian_rscale(self.rscale)
+        if self.rscale is None:
+            if self.skip is not None:
+                raise ValueError("SKIP requires RSCALE")
+            if any(isinstance(val, MonthValue) for val in self.by_month):
+                raise ValueError("Leap months in BYMONTH require RSCALE")
+        parts: dict[str, list[int | MonthValue]] = {
+            "by_month": self.by_month,
+            "by_month_day": list(self.by_month_day),
+            "by_setpos": list(self.by_setpos),
+            "by_hour": list(self.by_hour),
+            "by_minute": list(self.by_minute),
+            "by_year_day": list(self.by_year_day),
+            "by_week_no": list(self.by_week_no),
+        }
+        for field, (label, low, high, exclude_zero) in _BY_RANGE_LIMITS.items():
+            for value in parts[field]:
+                val = value.month if isinstance(value, MonthValue) else value
+                suffix = " (excluding 0)" if exclude_zero else ""
+                if relaxed and field not in _CALENDAR_INDEPENDENT_FIELDS:
+                    if (low >= 0 and val < low) or (exclude_zero and val == 0):
+                        raise ValueError(
+                            f"{label} is out of range for RSCALE{suffix}: {val}"
+                        )
+                elif val < low or val > high or (exclude_zero and val == 0):
+                    raise ValueError(
+                        f"{label} must be between {low} and {high}{suffix}: {val}"
+                    )
+        return self
+
+    @model_validator(mode="after")
     def validate_by_weekday_occurrence(self) -> Self:
         """Reject monthly BYDAY occurrences outside -5..5.
 
         Within a MONTHLY rule (or a YEARLY rule scoped by BYMONTH), no month
-        has more than 5 occurrences of a weekday, and larger ordinals can
-        trigger an IndexError in dateutil.rrule.
+        has more than 5 occurrences of a weekday.
         """
         if self.by_weekday and (
             self.freq == Frequency.MONTHLY
@@ -565,36 +603,48 @@ class Recur(BaseModel):
                     )
         return self
 
-    def as_rrule(self, dtstart: datetime.datetime | datetime.date) -> rrule.rrule:
-        """Create a dateutil rrule for the specified event."""
-        if (freq := RRULE_FREQ.get(self.freq)) is None:
-            raise ValueError(f"Unsupported frequency in rrule: {self.freq}")
+    def resolve_rscale(self) -> tuple[bool, CalendarSystem | None]:
+        """Return `(is_expandable, calendar_system)` for this rule's RSCALE parts."""
+        return resolve_rscale(
+            self.rscale,
+            self.freq,
+            self.skip,
+            self.by_month,
+            has_unsupported_parts=bool(
+                self.by_year_day
+                or self.by_week_no
+                or self.by_hour
+                or self.by_minute
+                or self.by_second
+            ),
+            has_by_setpos=bool(self.by_setpos),
+        )
 
-        byweekday: list[rrule.weekday] | None = None
-        if self.by_weekday:
-            byweekday = [weekday.as_rrule_weekday() for weekday in self.by_weekday]
-
-        wkst = None
-        if self.wkst:
-            wkst = RRULE_WEEKDAY[self.wkst]
-
-        return rrule.rrule(
-            freq=freq,
+    def as_rrule(
+        self, dtstart: datetime.datetime | datetime.date
+    ) -> SeekableIterable[datetime.datetime | datetime.date]:
+        """Create a seekable recurrence rule iterable for the specified event."""
+        expandable, system = self.resolve_rscale()
+        if not expandable:
+            raise ValueError(f"RRULE with RSCALE={self.rscale} cannot be expanded")
+        return RuleIterable(
+            freq=self.freq,
             dtstart=dtstart,
             interval=self.interval,
             count=self.count,
             until=self.until,
-            byweekday=byweekday,
-            bymonthday=self.by_month_day if self.by_month_day else None,
-            bymonth=self.by_month if self.by_month else None,
-            bysetpos=self.by_setpos or None,
-            byhour=self.by_hour if self.by_hour else None,
-            byminute=self.by_minute if self.by_minute else None,
-            bysecond=self.by_second if self.by_second else None,
-            byyearday=self.by_year_day if self.by_year_day else None,
-            byweekno=self.by_week_no if self.by_week_no else None,
-            wkst=wkst,
-            cache=True,
+            wkst=self.wkst,
+            by_month=self.by_month,
+            by_week_no=self.by_week_no,
+            by_year_day=self.by_year_day,
+            by_month_day=self.by_month_day,
+            by_weekday=self.by_weekday,
+            by_hour=self.by_hour,
+            by_minute=self.by_minute,
+            by_second=self.by_second,
+            by_setpos=self.by_setpos,
+            calendar_system=system,
+            skip=self.skip if system is not None else None,
         )
 
     def as_rrule_str(self) -> str:
@@ -634,7 +684,12 @@ class Recur(BaseModel):
         result = []
         for key, value in data.items():
             # Need to encode based on field type also using json encoders
-            if key in _INT_LIST_BY_FIELDS:
+            if key == "bymonth":
+                value = ",".join(
+                    str(MonthValue(**val) if isinstance(val, dict) else val)
+                    for val in value
+                )
+            elif key in _INT_LIST_BY_FIELDS:
                 if not value:
                     continue
                 value = ",".join([str(val) for val in value])
@@ -667,9 +722,7 @@ class Recur(BaseModel):
         return ParsedProperty(name="", value=value.as_rrule_str())
 
     @classmethod
-    def __parse_property_value__(  # pylint: disable=too-many-branches
-        cls, prop: Any
-    ) -> RecurInputDict:
+    def __parse_property_value__(cls, prop: Any) -> RecurInputDict:
         """Parse the recurrence rule text as a dictionary as Pydantic input.
         An input rule like 'FREQ=YEARLY;BYMONTH=4' is converted
         into dictionary.
@@ -689,32 +742,11 @@ class Recur(BaseModel):
             key, part_value = part.split("=", 1)
             key = key.lower()
             if key == "until":
-                new_value: datetime.datetime | datetime.date | None
-                try:
-                    new_value = DateTimeEncoder.__parse_property_value__(
-                        ParsedProperty(name="ignored", value=part_value)
-                    )
-                except ValueError:
-                    new_value = DateEncoder.__parse_property_value__(
-                        ParsedProperty(name="ignored", value=part_value)
-                    )
-                result[key] = new_value
+                result[key] = _parse_until_value(part_value)
             elif key in _INT_LIST_BY_FIELDS:
                 result[key] = part_value.split(",")
             elif key == "byday":
-                # Build inputs for WeekdayValue dataclass
-                results: list[dict[str, str]] = []
-                for weekday_str in part_value.split(","):
-                    if not (match := WEEKDAY_REGEX.fullmatch(weekday_str)):
-                        raise ValueError(
-                            f"Expected value to match BYDAY pattern: {weekday_str}"
-                        )
-                    occurrence, weekday = match.groups()
-                    weekday_result = {"weekday": weekday}
-                    if occurrence:
-                        weekday_result["occurrence"] = occurrence
-                    results.append(weekday_result)
-                result[key] = results
+                result[key] = _parse_byday_value(part_value)
             else:
                 result[key] = part_value
         return result

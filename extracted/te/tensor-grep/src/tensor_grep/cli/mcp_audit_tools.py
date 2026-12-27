@@ -41,6 +41,7 @@ from tensor_grep.cli.mcp_rewrite_tools import (
     _rewrite_error as _rewrite_error,
     _ruleset_scan_error as _ruleset_scan_error,
     _sanitize_inline_rules_error as _sanitize_inline_rules_error,
+    _started_apply_error as _started_apply_error,
     _validate_rewrite_inputs as _validate_rewrite_inputs,
     execute_rewrite_apply_json as execute_rewrite_apply_json,
     execute_rewrite_plan_json as execute_rewrite_plan_json,
@@ -154,7 +155,9 @@ def tg_rewrite_plan(pattern: str, replacement: str, lang: str, path: str = ".") 
     except Exception as exc:
         _log_tool_exception("tg_rewrite_plan", exc)
         return _rewrite_error(
-            f"Rewrite plan failed: {_safe_exception_class_name(exc)}", code="internal_error"
+            f"Rewrite plan failed: {_safe_exception_class_name(exc)}",
+            code="internal_error",
+            retryable=False,
         )
 
 
@@ -274,14 +277,16 @@ def tg_rewrite_apply(
             return payload
         except Exception as exc:
             _log_tool_exception("tg_rewrite_apply", exc)
-            return _rewrite_error(
+            return _started_apply_error(
                 f"Rewrite apply failed: {_safe_exception_class_name(exc)}",
                 code="internal_error",
             )
     except Exception as exc:
         _log_tool_exception("tg_rewrite_apply", exc)
         return _rewrite_error(
-            f"Rewrite apply failed: {_safe_exception_class_name(exc)}", code="internal_error"
+            f"Rewrite apply failed: {_safe_exception_class_name(exc)}",
+            code="internal_error",
+            retryable=False,
         )
 
 
@@ -910,7 +915,9 @@ def tg_rewrite_diff(pattern: str, replacement: str, lang: str, path: str = ".") 
     except Exception as exc:
         _log_tool_exception("tg_rewrite_diff", exc)
         return _rewrite_error(
-            f"Rewrite diff failed: {_safe_exception_class_name(exc)}", code="internal_error"
+            f"Rewrite diff failed: {_safe_exception_class_name(exc)}",
+            code="internal_error",
+            retryable=False,
         )
 
 

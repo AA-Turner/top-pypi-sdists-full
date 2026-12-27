@@ -83,9 +83,10 @@ def sync_detailed(
 ) -> Response[Error | MarketplaceOrderDispute]:
     """The buyer disputes an order — stops the acceptance clock and holds the payout.
 
-     Buyer only (a seller receives 404). A reason is required. The sale moves to `disputed`, the auto-
-    accept deadline is cleared, no path can release the seller's payable until staff decide, and the
-    seller, the buyer and marketplace staff are notified.
+     Requires `billing.payment.manage` in the buyer's organisation. Buyer only (a seller receives 404). A
+    reason is required. The sale moves to `disputed`, the auto-accept deadline is cleared, no path can
+    release the seller's payable until staff decide, and the seller, the buyer and marketplace staff are
+    notified.
 
     Args:
         sale_id (UUID):
@@ -119,9 +120,10 @@ def sync(
 ) -> Error | MarketplaceOrderDispute | None:
     """The buyer disputes an order — stops the acceptance clock and holds the payout.
 
-     Buyer only (a seller receives 404). A reason is required. The sale moves to `disputed`, the auto-
-    accept deadline is cleared, no path can release the seller's payable until staff decide, and the
-    seller, the buyer and marketplace staff are notified.
+     Requires `billing.payment.manage` in the buyer's organisation. Buyer only (a seller receives 404). A
+    reason is required. The sale moves to `disputed`, the auto-accept deadline is cleared, no path can
+    release the seller's payable until staff decide, and the seller, the buyer and marketplace staff are
+    notified.
 
     Args:
         sale_id (UUID):
@@ -150,9 +152,10 @@ async def asyncio_detailed(
 ) -> Response[Error | MarketplaceOrderDispute]:
     """The buyer disputes an order — stops the acceptance clock and holds the payout.
 
-     Buyer only (a seller receives 404). A reason is required. The sale moves to `disputed`, the auto-
-    accept deadline is cleared, no path can release the seller's payable until staff decide, and the
-    seller, the buyer and marketplace staff are notified.
+     Requires `billing.payment.manage` in the buyer's organisation. Buyer only (a seller receives 404). A
+    reason is required. The sale moves to `disputed`, the auto-accept deadline is cleared, no path can
+    release the seller's payable until staff decide, and the seller, the buyer and marketplace staff are
+    notified.
 
     Args:
         sale_id (UUID):
@@ -184,9 +187,10 @@ async def asyncio(
 ) -> Error | MarketplaceOrderDispute | None:
     """The buyer disputes an order — stops the acceptance clock and holds the payout.
 
-     Buyer only (a seller receives 404). A reason is required. The sale moves to `disputed`, the auto-
-    accept deadline is cleared, no path can release the seller's payable until staff decide, and the
-    seller, the buyer and marketplace staff are notified.
+     Requires `billing.payment.manage` in the buyer's organisation. Buyer only (a seller receives 404). A
+    reason is required. The sale moves to `disputed`, the auto-accept deadline is cleared, no path can
+    release the seller's payable until staff decide, and the seller, the buyer and marketplace staff are
+    notified.
 
     Args:
         sale_id (UUID):

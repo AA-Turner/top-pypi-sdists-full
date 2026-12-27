@@ -1,1 +1,0 @@
-import"./rolldown-runtime-CWfV2p-C.js";import{_r as e}from"./vendor-reka-ui-D0JXhdIm.js";function useImageQuiet(t,n){return e(t,{...n,onError:()=>{}})}export{useImageQuiet as t};

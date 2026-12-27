@@ -4,7 +4,7 @@ import time
 from typing import Any, TypedDict
 from urllib.parse import urlencode
 
-from bitfab.http import HttpClient
+from bitfab.http import HttpClient, retry_transient_failures
 from bitfab.warn_once import warn_once
 
 SANDBOX_STORES_PATH = "/api/sdk/sandboxStores"
@@ -173,6 +173,29 @@ class SandboxStoresClient:
         )["deleted"]
 
 
+def _replay_query(sandbox: str, trace_id: str | None, scenario_id: str | None) -> str:
+    params = {"sandbox": sandbox}
+    if scenario_id is not None:
+        params["scenarioId"] = scenario_id
+    if trace_id is not None:
+        params["traceId"] = trace_id
+    return urlencode(params)
+
+
+def read_saved_sandbox_state(
+    http_client: HttpClient,
+    sandbox: str,
+    trace_id: str | None,
+    scenario_id: str | None,
+) -> dict[str, Any] | None:
+    query = _replay_query(sandbox, trace_id, scenario_id)
+    found = retry_transient_failures(
+        lambda: http_client.get(f"{SANDBOX_STORES_PATH}?{query}"),
+        f"reading the {sandbox} sandbox state of trace {trace_id}",
+    ).get("sandboxStore")
+    return None if found is None else {"state": found.get("state")}
+
+
 def read_sandbox_store_state(
     http_client: HttpClient,
     sandbox: str,
@@ -181,12 +204,7 @@ def read_sandbox_store_state(
     *,
     scenario_id: str | None = None,
 ) -> dict[str, Any] | None:
-    params = {"sandbox": sandbox}
-    if scenario_id is not None:
-        params["scenarioId"] = scenario_id
-    if trace_id is not None:
-        params["traceId"] = trace_id
-    query = urlencode(params)
+    query = _replay_query(sandbox, trace_id, scenario_id)
     deadline = time.monotonic() + wait_seconds
     poll = SAVING_POLL_FIRST_SECONDS
     while True:

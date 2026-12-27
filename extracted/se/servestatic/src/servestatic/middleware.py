@@ -8,7 +8,6 @@ from inspect import iscoroutinefunction
 from posixpath import basename, normpath
 from typing import cast
 from urllib.parse import urlparse
-from urllib.request import url2pathname
 
 from asgiref.sync import markcoroutinefunction
 from django.conf import LazySettings
@@ -18,6 +17,7 @@ from django.contrib.staticfiles.storage import (
     ManifestStaticFilesStorage,
     staticfiles_storage,
 )
+from django.core.exceptions import SuspiciousFileOperation
 from django.http import FileResponse, HttpRequest, HttpResponseBase
 
 from servestatic.responders import AsyncSlicedFile, MissingFileError, Redirect, StaticFile
@@ -87,6 +87,7 @@ class ServeStaticMiddleware(ServeStaticBase):
             )
 
         self.get_response = cast("GetResponseCallable", get_response)
+        self._settings = settings
         autorefresh = getattr(settings, "SERVESTATIC_AUTOREFRESH", debug)
         max_age = getattr(settings, "SERVESTATIC_MAX_AGE", 0 if debug else 60)
         allow_all_origins = getattr(settings, "SERVESTATIC_ALLOW_ALL_ORIGINS", True)
@@ -107,7 +108,7 @@ class ServeStaticMiddleware(ServeStaticBase):
         )
         self.static_prefix: str = getattr(settings, "SERVESTATIC_STATIC_PREFIX", self.default_static_prefix(settings))
         self.static_root = getattr(settings, "STATIC_ROOT", None)
-        self.keep_only_hashed_files = getattr(django_settings, "SERVESTATIC_KEEP_ONLY_HASHED_FILES", False)
+        self.keep_only_hashed_files = getattr(settings, "SERVESTATIC_KEEP_ONLY_HASHED_FILES", False)
         root = getattr(settings, "SERVESTATIC_ROOT", None)
 
         super().__init__(
@@ -161,11 +162,11 @@ class ServeStaticMiddleware(ServeStaticBase):
         if static_file is not None:
             return await self.aserve(static_file, request)
 
-        if django_settings.DEBUG and request.path.startswith(django_settings.STATIC_URL):
+        if self._settings.DEBUG and request.path.startswith(self._settings.STATIC_URL):
             current_finders = finders.get_finders()
             app_dirs = [storage.location for finder in current_finders for storage in finder.storages.values()]  # pyright: ignore [reportAttributeAccessIssue]
             app_dirs = "\n• ".join(sorted(app_dirs))
-            missing_path = request.path.removeprefix(django_settings.STATIC_URL)
+            missing_path = request.path.removeprefix(self._settings.STATIC_URL)
             msg = f"ServeStatic did not find the file '{missing_path}' within the following paths:\n• {app_dirs}"
             raise MissingFileError(msg)
 
@@ -191,15 +192,14 @@ class ServeStaticMiddleware(ServeStaticBase):
         for finder in finders.get_finders():
             for path, storage in finder.list(None):
                 prefix = (getattr(storage, "prefix", None) or "").strip("/")
+                storage_prefix = f"{self.static_prefix}{prefix}/" if prefix else self.static_prefix
                 url = "".join((
-                    self.static_prefix,
-                    prefix,
-                    "/" if prefix else "",
+                    storage_prefix,
                     path.replace("\\", "/"),
                 ))
                 # Use setdefault as only first matching file should be used
                 files.setdefault(url, (storage.path(path), getattr(storage, "location", None)))
-                self.insert_directory(storage.location, self.static_prefix)
+                self.insert_directory(storage.location, storage_prefix)
 
         stat_cache = stat_files([path for path, _root in files.values()])
         for url, (path, root) in files.items():
@@ -243,11 +243,12 @@ class ServeStaticMiddleware(ServeStaticBase):
     def candidate_paths_for_url(self, url: str) -> Iterator[str]:
         if self.use_finders and url.startswith(self.static_prefix):
             relative_url = url[len(self.static_prefix) :]
-            path = url2pathname(relative_url)
-            normalized_path = normpath(path).lstrip("/")
-            path = finders.find(normalized_path)
-            if path and finder_path_is_allowed(self.directories, url, path, self.path_within_root):
-                yield path
+            normalized_path = normpath(relative_url).lstrip("/")
+            finder_path = normalized_path.replace("/", os.sep)
+            with contextlib.suppress(SuspiciousFileOperation):
+                path = finders.find(finder_path)
+                if path and finder_path_is_allowed(self.directories, url, path, self.path_within_root):
+                    yield path
         yield from super().candidate_paths_for_url(url)
 
     def immutable_file_test(self, path: str, url: str) -> bool:

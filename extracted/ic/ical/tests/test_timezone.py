@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import Generator
 import copy
 import datetime
+import functools
 import inspect
 from unittest.mock import patch
 import zoneinfo
@@ -400,6 +401,98 @@ def test_rdate_observance_starts_at_dtstart() -> None:
         assert observance.observance.tz_offset_to.offset == datetime.timedelta(
             hours=hours
         )
+
+
+def _rscale_timezone(daylight_start: datetime.datetime, rrule: str) -> Timezone:
+    """Return a custom timezone whose daylight observance repeats with an RRULE."""
+    return Timezone(
+        tzid="Custom RSCALE Zone",
+        standard=[
+            Observance(
+                start=datetime.datetime(2023, 10, 29, 3, 0, 0),
+                tz_offset_to=UtcOffset(datetime.timedelta(hours=1)),
+                tz_offset_from=UtcOffset(datetime.timedelta(hours=2)),
+                rrule=Recur.from_rrule("FREQ=YEARLY;BYMONTH=10;BYDAY=-1SU"),
+            ),
+        ],
+        daylight=[
+            Observance(
+                start=daylight_start,
+                tz_offset_to=UtcOffset(datetime.timedelta(hours=2)),
+                tz_offset_from=UtcOffset(datetime.timedelta(hours=1)),
+                rrule=Recur.from_rrule(rrule),
+            ),
+        ],
+    )
+
+
+@pytest.mark.parametrize(
+    ("daylight_start", "rrule"),
+    [
+        (
+            datetime.datetime(2024, 3, 31, 2, 0, 0),
+            "RSCALE=GREGORIAN;FREQ=YEARLY;BYMONTH=3;BYMONTHDAY=31;SKIP=BACKWARD",
+        ),
+        (datetime.datetime(2024, 3, 29, 2, 0, 0), "RSCALE=HEBREW;FREQ=YEARLY"),
+    ],
+    ids=["gregorian-skip", "hebrew"],
+)
+def test_rscale_observance_repeats(
+    daylight_start: datetime.datetime, rrule: str
+) -> None:
+    """An observance with an RSCALE rule starts again in later years."""
+    timezone = _rscale_timezone(daylight_start, rrule)
+    observance = timezone.get_observance(datetime.datetime(2026, 7, 15, 12, 0, 0))
+    assert observance is not None
+    assert observance.observance.tz_offset_to.offset == datetime.timedelta(hours=2)
+
+
+def test_unknown_rscale_observance_raises() -> None:
+    """An observance whose RSCALE rule cannot be expanded raises an error."""
+    timezone = _rscale_timezone(
+        datetime.datetime(2024, 3, 29, 2, 0, 0), "RSCALE=X-UNKNOWN;FREQ=YEARLY"
+    )
+    with pytest.raises(
+        ValueError, match="RSCALE=X-UNKNOWN rule of a VTIMEZONE observance"
+    ):
+        timezone.get_observance(datetime.datetime(2026, 7, 15, 12, 0, 0))
+
+
+def test_unknown_rscale_observance_fails_to_parse() -> None:
+    """A calendar using a zone with an unexpandable RSCALE rule fails to parse."""
+    ics = inspect.cleandoc(
+        """
+        BEGIN:VCALENDAR
+        PRODID:-//example//EN
+        VERSION:2.0
+        BEGIN:VTIMEZONE
+        TZID:Custom RSCALE Zone
+        BEGIN:STANDARD
+        DTSTART:20231029T030000
+        TZOFFSETFROM:+0200
+        TZOFFSETTO:+0100
+        RRULE:FREQ=YEARLY;BYMONTH=10;BYDAY=-1SU
+        END:STANDARD
+        BEGIN:DAYLIGHT
+        DTSTART:20240329T020000
+        TZOFFSETFROM:+0100
+        TZOFFSETTO:+0200
+        RRULE:RSCALE=X-UNKNOWN;FREQ=YEARLY
+        END:DAYLIGHT
+        END:VTIMEZONE
+        BEGIN:VEVENT
+        UID:event
+        DTSTAMP:20240101T000000Z
+        DTSTART;TZID=Custom RSCALE Zone:20260715T120000
+        SUMMARY:Event
+        END:VEVENT
+        END:VCALENDAR
+        """
+    )
+    with pytest.raises(
+        CalendarParseError, match="RSCALE=X-UNKNOWN rule of a VTIMEZONE observance"
+    ):
+        IcsCalendarStream.calendar_from_ics(ics)
 
 
 @pytest.mark.benchmark(min_rounds=1, warmup=False)
@@ -822,6 +915,18 @@ _VTIMEZONE_FIDELITY_SAMPLE_DATES = (
 _ALL_IANA_ZONES = sorted(zoneinfo.available_timezones() - {"localtime"})
 
 
+@functools.cache
+def _cached_from_tzif(tz_id: str) -> Timezone:
+    """Build a VTIMEZONE from tzdata once per IANA zone across fidelity sweeps."""
+    return Timezone.from_tzif(tz_id)
+
+
+@functools.cache
+def _cached_ics_timezoneinfo(tz_id: str) -> IcsTimezoneInfo:
+    """Build an IcsTimezoneInfo once per IANA zone across fidelity sweeps."""
+    return IcsTimezoneInfo.from_timezone(_cached_from_tzif(tz_id))
+
+
 @pytest.fixture(name="tzdata_zoneinfo", scope="module")
 def tzdata_zoneinfo_fixture() -> Generator[None, None, None]:
     """Point stdlib ZoneInfo at the tzdata package (matching Timezone.from_tzif)."""
@@ -841,7 +946,7 @@ def test_from_tzif_vtimezone_offset_fidelity(
     tzdata_zoneinfo: None,
 ) -> None:
     """Invariant: Timezone.from_tzif matches ZoneInfo utcoffset across every IANA zone."""
-    ics_tz = IcsTimezoneInfo.from_timezone(Timezone.from_tzif(tz_id))
+    ics_tz = _cached_ics_timezoneinfo(tz_id)
     zi = zoneinfo.ZoneInfo(tz_id)
     mismatches = [
         (probe, ics_tz.utcoffset(probe), zi.utcoffset(probe))
@@ -860,7 +965,7 @@ def test_from_tzif_vtimezone_transition_parity_with_zoneinfo(
     """Verify Timezone.from_tzif matches ZoneInfo around every DST transition."""
     result = timezoneinfo.read(tz_id)
     assert result.rule is not None
-    ics_tz = IcsTimezoneInfo.from_timezone(Timezone.from_tzif(tz_id))
+    ics_tz = _cached_ics_timezoneinfo(tz_id)
     zi = zoneinfo.ZoneInfo(tz_id)
 
     mismatches: list[
@@ -892,7 +997,7 @@ def test_from_tzif_vtimezone_transition_parity_with_zoneinfo(
 @pytest.mark.parametrize("tz_id", _ALL_IANA_ZONES)
 def test_from_tzif_vtimezone_observance_offset_consistency(tz_id: str) -> None:
     """Invariant: STANDARD TZOFFSETFROM matches DAYLIGHT TZOFFSETTO across every IANA zone."""
-    vtz = Timezone.from_tzif(tz_id)
+    vtz = _cached_from_tzif(tz_id)
     if vtz.standard and vtz.daylight:
         assert (
             vtz.standard[0].tz_offset_from.offset == vtz.daylight[0].tz_offset_to.offset
@@ -1327,18 +1432,18 @@ def test_timezone_model_copy_resets_cache(deep: bool) -> None:
     tz = Timezone.from_tzif("Asia/Tokyo")
     probe = datetime.datetime(2024, 1, 15, 12, 0)
     assert tz.get_observance(probe) is not None
-    orig_timeline = tz._observance_timeline
-    assert orig_timeline is not None
+    orig_cache = tz._year_transitions
+    assert 2024 in orig_cache
 
     copied = tz.model_copy(deep=deep)
-    assert copied._observance_timeline is None
-    assert tz._observance_timeline is orig_timeline
+    assert copied._year_transitions == {}
+    assert tz._year_transitions is orig_cache
 
     copied_obs = copied.get_observance(probe)
     assert copied_obs is not None
     assert copied_obs.observance.tz_offset_to.offset == datetime.timedelta(hours=9)
-    assert copied._observance_timeline is not None
-    assert copied._observance_timeline is not orig_timeline
+    assert 2024 in copied._year_transitions
+    assert copied._year_transitions is not orig_cache
 
 
 def test_timezone_copy_resets_cache() -> None:
@@ -1346,12 +1451,12 @@ def test_timezone_copy_resets_cache() -> None:
     tz = Timezone.from_tzif("Asia/Tokyo")
     probe = datetime.datetime(2024, 1, 15, 12, 0)
     assert tz.get_observance(probe) is not None
-    orig_timeline = tz._observance_timeline
-    assert orig_timeline is not None
+    orig_cache = tz._year_transitions
+    assert 2024 in orig_cache
 
     copied = copy.copy(tz)
-    assert copied._observance_timeline is None
-    assert tz._observance_timeline is orig_timeline
+    assert copied._year_transitions == {}
+    assert tz._year_transitions is orig_cache
 
     copied.standard = [
         Observance(
@@ -1374,8 +1479,8 @@ def test_timezone_model_copy_update_standard_rebuilds_observances(deep: bool) ->
     tz = Timezone.from_tzif("Asia/Tokyo")
     probe = datetime.datetime(2024, 1, 15, 12, 0)
     assert tz.get_observance(probe) is not None
-    orig_timeline = tz._observance_timeline
-    assert orig_timeline is not None
+    orig_cache = tz._year_transitions
+    assert 2024 in orig_cache
 
     new_standard = [
         Observance(
@@ -1385,8 +1490,8 @@ def test_timezone_model_copy_update_standard_rebuilds_observances(deep: bool) ->
         )
     ]
     copied = tz.model_copy(update={"standard": new_standard}, deep=deep)
-    assert copied._observance_timeline is None
-    assert tz._observance_timeline is orig_timeline
+    assert copied._year_transitions == {}
+    assert tz._year_transitions is orig_cache
 
     copied_tzinfo = IcsTimezoneInfo.from_timezone(copied)
     assert copied_tzinfo.utcoffset(probe) == datetime.timedelta(hours=5)
@@ -1404,8 +1509,8 @@ def test_timezone_model_copy_update_daylight_rebuilds_observances(deep: bool) ->
     tz = Timezone.from_tzif("America/New_York")
     summer_probe = datetime.datetime(2024, 7, 15, 12, 0)
     assert tz.get_observance(summer_probe) is not None
-    orig_timeline = tz._observance_timeline
-    assert orig_timeline is not None
+    orig_cache = tz._year_transitions
+    assert 2024 in orig_cache
 
     new_daylight = [
         tz.daylight[0].model_copy(
@@ -1413,8 +1518,8 @@ def test_timezone_model_copy_update_daylight_rebuilds_observances(deep: bool) ->
         )
     ]
     copied = tz.model_copy(update={"daylight": new_daylight}, deep=deep)
-    assert copied._observance_timeline is None
-    assert tz._observance_timeline is orig_timeline
+    assert copied._year_transitions == {}
+    assert tz._year_transitions is orig_cache
 
     assert IcsTimezoneInfo.from_timezone(copied).utcoffset(
         summer_probe
@@ -1422,3 +1527,47 @@ def test_timezone_model_copy_update_daylight_rebuilds_observances(deep: bool) ->
     assert IcsTimezoneInfo.from_timezone(tz).utcoffset(
         summer_probe
     ) == datetime.timedelta(hours=-4)
+
+
+def test_observance_model_validate_accepts_start_alias() -> None:
+    """Observance.model_validate accepts 'start' and serializes back as DTSTART."""
+    dtstart = datetime.datetime(2024, 1, 1, 2, 0)
+    obs = Observance.model_validate(
+        {
+            "start": dtstart,
+            "tzoffsetfrom": UtcOffset(datetime.timedelta(hours=-4)),
+            "tzoffsetto": UtcOffset(datetime.timedelta(hours=-5)),
+        }
+    )
+    assert obs.dtstart == dtstart
+    assert obs.start_datetime == dtstart
+    encoded = obs.__encode_component__("STANDARD")
+    assert any(prop.name == "dtstart" for prop in encoded.properties)
+
+
+def test_observance_dtstart_takes_precedence_over_start_alias() -> None:
+    """When both dtstart and start are supplied, dtstart wins."""
+    dtstart = datetime.datetime(2024, 1, 1, 2, 0)
+    start = datetime.datetime(2024, 6, 1, 2, 0)
+    obs = Observance.model_validate(
+        {
+            "start": start,
+            "dtstart": dtstart,
+            "tzoffsetfrom": UtcOffset(datetime.timedelta(hours=-4)),
+            "tzoffsetto": UtcOffset(datetime.timedelta(hours=-5)),
+        }
+    )
+    assert obs.dtstart == dtstart
+
+
+def test_timezone_equality_ignores_observance_cache() -> None:
+    """Populating the internal observance cache does not affect Timezone equality."""
+    tz1 = Timezone.from_tzif("America/New_York")
+    tz2 = Timezone.from_tzif("America/New_York")
+    assert tz1 == tz2
+
+    assert tz1.get_observance(datetime.datetime(2026, 7, 15, 12, 0)) is not None
+    assert 2026 in tz1._year_transitions
+    assert tz2._year_transitions == {}
+    assert tz1 == tz2
+    assert tz2 == tz1

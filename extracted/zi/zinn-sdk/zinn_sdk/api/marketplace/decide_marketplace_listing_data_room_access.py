@@ -93,8 +93,9 @@ def sync_detailed(
 ) -> Response[DecideMarketplaceListingDataRoomAccessResponse200 | Error]:
     """Approve, decline or revoke a buyer's data-room access (seller).
 
-     approve from requested/declined, decline from requested, revoke from approved (409
-    `decisionNotAllowed` otherwise). Audited as `marketplace.data_room.access_decided`.
+     Requires `marketplace.sell` in the seller's organisation. approve from requested/declined, decline
+    from requested, revoke from approved (409 `decisionNotAllowed` otherwise). Audited as
+    `marketplace.data_room.access_decided`.
 
     Args:
         listing_id (UUID):
@@ -131,8 +132,9 @@ def sync(
 ) -> DecideMarketplaceListingDataRoomAccessResponse200 | Error | None:
     """Approve, decline or revoke a buyer's data-room access (seller).
 
-     approve from requested/declined, decline from requested, revoke from approved (409
-    `decisionNotAllowed` otherwise). Audited as `marketplace.data_room.access_decided`.
+     Requires `marketplace.sell` in the seller's organisation. approve from requested/declined, decline
+    from requested, revoke from approved (409 `decisionNotAllowed` otherwise). Audited as
+    `marketplace.data_room.access_decided`.
 
     Args:
         listing_id (UUID):
@@ -164,8 +166,9 @@ async def asyncio_detailed(
 ) -> Response[DecideMarketplaceListingDataRoomAccessResponse200 | Error]:
     """Approve, decline or revoke a buyer's data-room access (seller).
 
-     approve from requested/declined, decline from requested, revoke from approved (409
-    `decisionNotAllowed` otherwise). Audited as `marketplace.data_room.access_decided`.
+     Requires `marketplace.sell` in the seller's organisation. approve from requested/declined, decline
+    from requested, revoke from approved (409 `decisionNotAllowed` otherwise). Audited as
+    `marketplace.data_room.access_decided`.
 
     Args:
         listing_id (UUID):
@@ -200,8 +203,9 @@ async def asyncio(
 ) -> DecideMarketplaceListingDataRoomAccessResponse200 | Error | None:
     """Approve, decline or revoke a buyer's data-room access (seller).
 
-     approve from requested/declined, decline from requested, revoke from approved (409
-    `decisionNotAllowed` otherwise). Audited as `marketplace.data_room.access_decided`.
+     Requires `marketplace.sell` in the seller's organisation. approve from requested/declined, decline
+    from requested, revoke from approved (409 `decisionNotAllowed` otherwise). Audited as
+    `marketplace.data_room.access_decided`.
 
     Args:
         listing_id (UUID):

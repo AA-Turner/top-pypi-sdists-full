@@ -80,10 +80,11 @@ def sync_detailed(
 ) -> Response[Error | MarketplaceProjectQuote]:
     """Accept or decline a quote (buyer), or withdraw it (freelancer).
 
-     `accept` creates a package on the freelancer's listing RESERVED for the buyer's org — inactive, so
-    no storefront shows it, buyable once and only by that org — marks the project awarded and declines
-    the other open quotes. Put `listing_package_id` in the basket to pay: payment, the held payout
-    (escrow), delivery, acceptance and disputes are the ordinary marketplace order flow.
+     The buyer's side requires `billing.payment.manage`, the seller's side `marketplace.sell`. `accept`
+    creates a package on the freelancer's listing RESERVED for the buyer's org — inactive, so no
+    storefront shows it, buyable once and only by that org — marks the project awarded and declines the
+    other open quotes. Put `listing_package_id` in the basket to pay: payment, the held payout (escrow),
+    delivery, acceptance and disputes are the ordinary marketplace order flow.
 
     Args:
         project_id (UUID):
@@ -120,10 +121,11 @@ def sync(
 ) -> Error | MarketplaceProjectQuote | None:
     """Accept or decline a quote (buyer), or withdraw it (freelancer).
 
-     `accept` creates a package on the freelancer's listing RESERVED for the buyer's org — inactive, so
-    no storefront shows it, buyable once and only by that org — marks the project awarded and declines
-    the other open quotes. Put `listing_package_id` in the basket to pay: payment, the held payout
-    (escrow), delivery, acceptance and disputes are the ordinary marketplace order flow.
+     The buyer's side requires `billing.payment.manage`, the seller's side `marketplace.sell`. `accept`
+    creates a package on the freelancer's listing RESERVED for the buyer's org — inactive, so no
+    storefront shows it, buyable once and only by that org — marks the project awarded and declines the
+    other open quotes. Put `listing_package_id` in the basket to pay: payment, the held payout (escrow),
+    delivery, acceptance and disputes are the ordinary marketplace order flow.
 
     Args:
         project_id (UUID):
@@ -155,10 +157,11 @@ async def asyncio_detailed(
 ) -> Response[Error | MarketplaceProjectQuote]:
     """Accept or decline a quote (buyer), or withdraw it (freelancer).
 
-     `accept` creates a package on the freelancer's listing RESERVED for the buyer's org — inactive, so
-    no storefront shows it, buyable once and only by that org — marks the project awarded and declines
-    the other open quotes. Put `listing_package_id` in the basket to pay: payment, the held payout
-    (escrow), delivery, acceptance and disputes are the ordinary marketplace order flow.
+     The buyer's side requires `billing.payment.manage`, the seller's side `marketplace.sell`. `accept`
+    creates a package on the freelancer's listing RESERVED for the buyer's org — inactive, so no
+    storefront shows it, buyable once and only by that org — marks the project awarded and declines the
+    other open quotes. Put `listing_package_id` in the basket to pay: payment, the held payout (escrow),
+    delivery, acceptance and disputes are the ordinary marketplace order flow.
 
     Args:
         project_id (UUID):
@@ -193,10 +196,11 @@ async def asyncio(
 ) -> Error | MarketplaceProjectQuote | None:
     """Accept or decline a quote (buyer), or withdraw it (freelancer).
 
-     `accept` creates a package on the freelancer's listing RESERVED for the buyer's org — inactive, so
-    no storefront shows it, buyable once and only by that org — marks the project awarded and declines
-    the other open quotes. Put `listing_package_id` in the basket to pay: payment, the held payout
-    (escrow), delivery, acceptance and disputes are the ordinary marketplace order flow.
+     The buyer's side requires `billing.payment.manage`, the seller's side `marketplace.sell`. `accept`
+    creates a package on the freelancer's listing RESERVED for the buyer's org — inactive, so no
+    storefront shows it, buyable once and only by that org — marks the project awarded and declines the
+    other open quotes. Put `listing_package_id` in the basket to pay: payment, the held payout (escrow),
+    delivery, acceptance and disputes are the ordinary marketplace order flow.
 
     Args:
         project_id (UUID):

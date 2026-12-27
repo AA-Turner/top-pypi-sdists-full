@@ -1,6 +1,7 @@
 """scrapli.cli"""
 
 import importlib.resources
+from codecs import getincrementaldecoder
 from collections.abc import Awaitable, Callable
 from ctypes import (
     POINTER,
@@ -32,6 +33,7 @@ from scrapli.exceptions import (
     NotOpenedException,
     OperationException,
     OptionsException,
+    operation_exception,
 )
 from scrapli.ffi_mapping import LibScrapliMapping
 from scrapli.ffi_options import DriverOptions, DriverOptionsPointer
@@ -51,6 +53,7 @@ from scrapli.helper import (
     wait_for_available_operation_result,
     wait_for_available_operation_result_async,
 )
+from scrapli.session import DEFAULT_OPERATION_TIMEOUT_NS
 from scrapli.session import Options as SessionOptions
 from scrapli.transport import BinOptions as TransportBinOptions
 from scrapli.transport import Options as TransportOptions
@@ -569,6 +572,23 @@ class Cli:
         self.poll_fd = 0
         self.ffi_mapping.shared_mapping.free(ptr=ptr)
 
+    def _reset_operation_timeout(self) -> None:
+        # resets the operation timeout to the session options value (or the default); no-op if
+        # the driver is not allocated -- i.e. after a close, or after a failed open freed it
+        if self.ptr is None:
+            return
+
+        operation_timeout_ns = (
+            self.session_options.operation_timeout_ns
+            if self.session_options.operation_timeout_ns is not None
+            else DEFAULT_OPERATION_TIMEOUT_NS
+        )
+
+        self.ffi_mapping.session_mapping.set_operation_timeout_ns(
+            self.ptr,
+            c_uint64(operation_timeout_ns),
+        )
+
     def _get_options(self) -> str:
         """
         Returns the options provided as a json string.
@@ -677,12 +697,7 @@ class Cli:
 
         return self._genie_platform
 
-    def _open(
-        self,
-        *,
-        operation_id_ptr: OperationIdPointer,
-        cancel: Cancel,
-    ) -> None:
+    def _open_alloc(self) -> None:
         options_ptr = self.ffi_mapping.shared_mapping.alloc_driver_options()
         options = cast(options_ptr, POINTER(DriverOptions))
 
@@ -706,6 +721,12 @@ class Cli:
         finally:
             self.ffi_mapping.shared_mapping.free_driver_options(options_ptr=options_ptr)
 
+    def _open(
+        self,
+        *,
+        operation_id_ptr: OperationIdPointer,
+        cancel: Cancel,
+    ) -> None:
         try:
             self.ffi_mapping.cli_mapping.open(
                 ptr=self._ptr_or_exception(),
@@ -718,6 +739,37 @@ class Cli:
             raise
 
     @handle_operation_timeout
+    def _open_post_alloc(
+        self,
+        *,
+        operation_timeout_ns: int | None = None,
+        cancel: Cancel,
+    ) -> Result:
+        # only used in the decorator
+        _ = operation_timeout_ns
+
+        operation_id_ptr = pointer(c_uint32(0))
+
+        self._open(operation_id_ptr=operation_id_ptr, cancel=cancel)
+
+        return self._get_result(operation_id_ptr=operation_id_ptr, cancel=cancel)
+
+    @handle_operation_timeout_async
+    async def _open_post_alloc_async(
+        self,
+        *,
+        operation_timeout_ns: int | None = None,
+        cancel: Cancel,
+    ) -> Result:
+        # only used in the decorator
+        _ = operation_timeout_ns
+
+        operation_id_ptr = pointer(c_uint32(0))
+
+        self._open(operation_id_ptr=operation_id_ptr, cancel=cancel)
+
+        return await self._get_result_async(operation_id_ptr=operation_id_ptr, cancel=cancel)
+
     def open(
         self,
         *,
@@ -741,16 +793,12 @@ class Cli:
         if cancel is None:
             cancel = Cancel()
 
-        # only used in the decorator
-        _ = operation_timeout_ns
+        # the driver must be allocated before the operation timeout decorator runs, as the
+        # decorator sets the timeout on the (allocated) driver
+        self._open_alloc()
 
-        operation_id_ptr = pointer(c_uint32(0))
+        return self._open_post_alloc(operation_timeout_ns=operation_timeout_ns, cancel=cancel)
 
-        self._open(operation_id_ptr=operation_id_ptr, cancel=cancel)
-
-        return self._get_result(operation_id_ptr=operation_id_ptr, cancel=cancel)
-
-    @handle_operation_timeout_async
     async def open_async(
         self,
         *,
@@ -774,14 +822,11 @@ class Cli:
         if cancel is None:
             cancel = Cancel()
 
-        # only used in the decorator
-        _ = operation_timeout_ns
+        self._open_alloc()
 
-        operation_id_ptr = pointer(c_uint32(0))
-
-        self._open(operation_id_ptr=operation_id_ptr, cancel=cancel)
-
-        return await self._get_result_async(operation_id_ptr=operation_id_ptr, cancel=cancel)
+        return await self._open_post_alloc_async(
+            operation_timeout_ns=operation_timeout_ns, cancel=cancel
+        )
 
     def _close(
         self,
@@ -1042,12 +1087,12 @@ class Cli:
             last_err_string=last_err_string,
         )
 
-        err_contents = err_slice.contents.get_decoded_contents()
-        if err_contents:
-            if last_err_string:
-                err_contents += f": {last_err_string.contents.get_decoded_contents()}"
-
-            raise OperationException(err_contents)
+        err_name = err_slice.contents.get_decoded_contents()
+        if err_name:
+            raise operation_exception(
+                error_name=err_name,
+                last_error=last_err_string.contents.get_decoded_contents(),
+            )
 
         return Result(
             inputs=inputs_slice.contents.get_contents(),
@@ -1063,6 +1108,7 @@ class Cli:
             results_failed_indicator=results_failed_indicator_slice.contents.get_decoded_contents(),
             textfsm_platform=self.ntc_templates_platform,
             genie_platform=self.genie_platform,
+            result_decode_errors=self.session_options.result_decode_errors,
         )
 
     async def _get_result_async(
@@ -1130,12 +1176,12 @@ class Cli:
             last_err_string=last_err_string,
         )
 
-        err_contents = err_slice.contents.get_decoded_contents()
-        if err_contents:
-            if last_err_string:
-                err_contents += f": {last_err_string.contents.get_decoded_contents()}"
-
-            raise OperationException(err_contents)
+        err_name = err_slice.contents.get_decoded_contents()
+        if err_name:
+            raise operation_exception(
+                error_name=err_name,
+                last_error=last_err_string.contents.get_decoded_contents(),
+            )
 
         failed_indicator = results_failed_indicator_slice.contents.get_decoded_contents()
 
@@ -1153,6 +1199,7 @@ class Cli:
             results_failed_indicator=failed_indicator,
             textfsm_platform=self.ntc_templates_platform,
             genie_platform=self.genie_platform,
+            result_decode_errors=self.session_options.result_decode_errors,
         )
 
     @handle_operation_timeout
@@ -1927,6 +1974,9 @@ class Cli:
         result = ""
         result_raw = b""
 
+        # reads can split a multi-byte char, so decode incrementally across the intermediate reads
+        decoder = getincrementaldecoder("utf-8")(errors=self.session_options.result_decode_errors)
+
         executed_callbacks = set()
 
         while True:
@@ -1940,7 +1990,7 @@ class Cli:
 
             intermediate_result = self._get_result(operation_id_ptr=operation_id_ptr, cancel=cancel)
 
-            result += intermediate_result.result
+            result += decoder.decode(intermediate_result.result_bytes)
             result_raw += intermediate_result.result_raw
 
             for callback in callbacks:
@@ -1993,6 +2043,7 @@ class Cli:
                         results_failed_indicator="",
                         textfsm_platform=self.ntc_templates_platform,
                         genie_platform=self.genie_platform,
+                        result_decode_errors=self.session_options.result_decode_errors,
                     )
                     final_result._results_raw = [result_raw]
 
@@ -2042,6 +2093,9 @@ class Cli:
         result = ""
         result_raw = b""
 
+        # reads can split a multi-byte char, so decode incrementally across the intermediate reads
+        decoder = getincrementaldecoder("utf-8")(errors=self.session_options.result_decode_errors)
+
         executed_callbacks = set()
 
         while True:
@@ -2057,7 +2111,7 @@ class Cli:
                 operation_id_ptr=operation_id_ptr, cancel=cancel
             )
 
-            result += intermediate_result.result
+            result += decoder.decode(intermediate_result.result_bytes)
             result_raw += intermediate_result.result_raw
 
             for callback in callbacks:
@@ -2110,6 +2164,7 @@ class Cli:
                         results_failed_indicator="",
                         textfsm_platform=self.ntc_templates_platform,
                         genie_platform=self.genie_platform,
+                        result_decode_errors=self.session_options.result_decode_errors,
                     )
                     final_result._results_raw = [result_raw]
 

@@ -79,6 +79,7 @@ def template_context(slot, context):
             item["path"]
             for item in context["archiveresults"]
             if (item.get("path") or "").startswith(("readability/", "defuddle/"))
+            and item["path"].endswith((".html", ".md", ".txt"))
         ]
         if not outputs or "seo/seo.json" not in context["output_files"]:
             return {}
@@ -182,8 +183,9 @@ def template_context(slot, context):
             if not (value := first_plain(seo.get(key))):
                 continue
             try:
-                # Preserve the publisher's calendar day across time zones.
-                published = date.fromisoformat(value[:10]).isoformat()
+                # Citation metadata also uses YYYY/MM/DD. Keep the publisher's
+                # calendar day without applying a timezone conversion.
+                published = date.fromisoformat(value[:10].replace("/", "-")).isoformat()
                 break
             except ValueError:
                 continue

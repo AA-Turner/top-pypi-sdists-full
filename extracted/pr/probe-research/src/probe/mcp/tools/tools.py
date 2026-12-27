@@ -40,6 +40,7 @@ from probe.mcp.tools.views.overview import OverviewViewsMixin
 from probe.mcp.tools.views.plan import PlanViewsMixin
 from probe.mcp.tools.views.runs import RunViewsMixin
 from probe.mcp.tools.views.sessions import SessionsViewsMixin
+from probe.mcp.tools.views.threads import ThreadViewsMixin
 
 
 def _now() -> str:
@@ -109,6 +110,7 @@ class ResearchReadService(
     OverviewViewsMixin,
     LineageViewsMixin,
     SessionsViewsMixin,
+    ThreadViewsMixin,
     CatalogViewsMixin,
     DecisionsViewsMixin,
     PlanViewsMixin,

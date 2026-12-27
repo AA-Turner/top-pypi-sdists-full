@@ -25,6 +25,7 @@ this (an older one replaces the whole record and files a diff as `other`). Then,
      `not compared with the commit`: of the same size, so it may be unchanged, and too large to read in time), and
      then the state is `changes_not_saved`, unless the entry has `is_optional`: a new key file, code a tool generated, or
      what is new outside the launch folder and is no code (a config or a notebook there warns when the command names it).
+     Known data left out for its size (`is_data_reference`) never warns, whatever its client says: `data_notice` names it.
      An entry whose `path` is `.`, or a submodule's own `path`, speaks for that whole repository (`62 MB, over 50 MB`;
      `reading the changes took over 10 s`: its commit is here, what differed from it is not known, `CHANGES_NOT_READ`).
      `is_repository`: nothing of the repository at `path` was saved, its commit included (`timeout`); a restore says so.
@@ -76,7 +77,7 @@ A diff rebuilt against another base (D81) goes the same way under the same name:
 `base_commit` and `diff_sha256`. Readers use only a diff whose hash the record names, so the old one is never applied
 to the new commit.
 
-What a client reads: `code_state` on the run (`{state, reason, checked, set_by_hand, set_by, is_warning, text, fix}`),
+What a client reads: `code_state` on the run (`{state, reason, checked, set_by_hand, set_by, is_warning, text, fix, data_notice}`),
 never the row's own `meta`: only the server knows whether the diffs arrived. `probe run check` must read it: a warning
 means git cannot rebuild the code (say its `text` and `fix`), `changes_uploading` that it is not known yet.
 `GET /v1/runs/{run}/reproduce` lists the diffs in the order to apply, each with the folder to apply it in
@@ -196,6 +197,10 @@ _ADD_FILES = (
 NEW_FILE_OVER_1_MB = "new file over 1 MB"
 #: Why such a file, and any other of that size, is not saved, as a changed file's `not_saved`.
 OVER_1_MB = "over 1 MB"
+#: The largest file a diff holds (D62); of a text file git tracks, the largest patch.
+MAX_FILE_BYTES = 1024 * 1024
+#: Why a changed Git LFS file is not saved, as a changed file's `not_saved`.
+LFS_FILE = "Git LFS file"
 #: Of a large file whose time stamp differs, whose size does not, and that nobody had the time to read. A
 #: `CHANGES_NOT_SAVED` reason that starts with it names only such files: nothing says that they changed.
 NOT_COMPARED = "not compared with the commit"
@@ -245,6 +250,32 @@ _SHORT_FORM_LOGIN = re.compile(
 )
 #: The same in a URL, where a `/` in the password hides it from git: `https://user:TO/KEN@host/repo`. Not a port.
 _URL_LOGIN = re.compile(r"(?!\[)[^@/:]*:(?!\d*(?:[/?#]|\Z)).*?@[^/@:]+[:/]", re.S)
+
+CODE_SUFFIXES = (
+    ".py", ".pyi", ".pyx", ".pxd", ".ipynb", ".sh", ".bash", ".zsh", ".slurm", ".sbatch", ".js", ".jsx", ".mjs", ".cjs",
+    ".ts", ".tsx", ".c", ".cc", ".cpp", ".cxx", ".h", ".hh", ".hpp", ".cu", ".cuh", ".metal", ".rs", ".go", ".java", ".kt",
+    ".scala", ".swift", ".rb", ".pl", ".lua", ".jl", ".r", ".cs", ".f90", ".proto", ".sql",
+)  # fmt: skip
+#: No `.json`: a small one is config, one over 1 MB is data.
+CONFIG_SUFFIXES = (".yaml", ".yml", ".toml", ".jsonc", ".json5", ".jsonnet", ".libsonnet", ".ini", ".cfg", ".conf", ".gin")
+#: What a rebuild installs from (captured as files from the root); `requirements*.txt` and `constraints*.txt` are too.
+LOCKFILE_NAMES = ("uv.lock", "poetry.lock", "pyproject.toml", "environment.yml", "package-lock.json", "Cargo.lock")
+_COMPRESSED_SUFFIXES = (".gz", ".bz2", ".xz", ".zst", ".zip", ".7z")
+#: The only files a run may leave out for their size without a warning. Any other name warns, one without a suffix too.
+#: No `.ts` (TypeScript).
+DATA_SUFFIXES = frozenset((
+    ".parquet", ".csv", ".tsv", ".jsonl", ".ndjson", ".arrow", ".feather", ".npy", ".npz", ".h5", ".hdf5", ".pkl", ".pickle",
+    ".mat", ".db", ".sqlite", ".sqlite3", ".lmdb", ".tfrecord", ".tfrecords", ".mds", ".rrd", ".json", ".txt", ".pdf",
+    ".pt", ".pth", ".ckpt", ".safetensors", ".bin", ".gguf", ".onnx", ".msgpack",
+    ".png", ".jpg", ".jpeg", ".gif", ".bmp", ".webp", ".tif", ".tiff", ".svg", ".heic", ".avif", ".exr",
+    ".wav", ".mp3", ".flac", ".ogg", ".opus", ".m4a", ".aac", ".aiff",
+    ".mp4", ".mov", ".avi", ".mkv", ".webm", ".m4v", ".mpg", ".mpeg",
+    ".tar", ".tgz", *_COMPRESSED_SUFFIXES,
+))  # fmt: skip
+#: The `not_saved` of a file left out for its size. A Git LFS file can be small.
+_SIZE_REASONS = (OVER_1_MB, NOT_COMPARED, LFS_FILE)
+#: The jsonpath that finds them in a record's `code`; Postgres hands over few files for Python to judge. No brace in it.
+SIZE_REASONS_PATH = "$.changed_files[*] ? (" + " || ".join(f'@.not_saved == "{why}"' for why in _SIZE_REASONS) + ")"
 
 #: The longest client-written reason a reader shows.
 REASON_MAX_CHARS = 200
@@ -421,11 +452,77 @@ def has_unread_changes(code: Any) -> bool:
 
 def list_files_left_out(code: Any) -> list[dict[str, Any]]:
     """The files of a record's `code` (or the row's meta) that keep the run from being rebuilt, as `changed_files` has
-    them."""
-    return [
-        file for file in (_read_list(code, "changed_files") if isinstance(code, Mapping) else [])
-        if isinstance(file, dict) and file.get("not_saved") and not file.get("is_optional")
-    ]  # fmt: skip
+    them. Data is none (`is_data_reference`)."""
+    return [file for file in _list_not_saved(code) if not file.get("is_optional") and not is_data_reference(file)]
+
+
+def list_data_references(code: Any) -> list[dict[str, Any]]:
+    """The large data files a record's `code` (or the row's meta) has by path and size only."""
+    return [file for file in _list_not_saved(code) if is_data_reference(file)]
+
+
+def _list_not_saved(code: Any) -> list[dict[str, Any]]:
+    files = _read_list(code, "changed_files") if isinstance(code, Mapping) else []
+    return [file for file in files if isinstance(file, dict) and file.get("not_saved")]
+
+
+def is_data_file(path: str) -> bool:
+    """Whether its name says it is data, by the last suffix. Code, config or a lockfile that is packed (`train.py.gz`) is
+    not."""
+    name = path.rsplit("/", 1)[-1].lower()
+    stem, dot, suffix = name.rpartition(".")
+    if not stem or f"{dot}{suffix}" not in DATA_SUFFIXES or _is_dependency_file(name):
+        return False
+    return not (name.endswith(_COMPRESSED_SUFFIXES) and (stem.endswith((*CODE_SUFFIXES, *CONFIG_SUFFIXES)) or _is_dependency_file(stem)))
+
+
+def _is_dependency_file(name: str) -> bool:
+    is_pip_file = name.startswith(("requirements", "constraints")) and name.endswith(".txt")
+    return is_pip_file or name in map(str.lower, LOCKFILE_NAMES)
+
+
+def is_data_reference(file: Mapping[str, Any]) -> bool:
+    """Whether a `changed_files` entry is known data (`is_data_file`) left out for its size. The run's code is whole without it, so it never
+    warns, also when an older client counted it as missing: its path and size on the record are a reference."""
+    path, why, size = file.get("path"), file.get("not_saved"), file.get("size_bytes")
+    if not isinstance(path, str) or why not in _SIZE_REASONS or file.get("is_repository"):
+        return False
+    # No size test for the others: one that shrank is large in its commit.
+    is_large = why != LFS_FILE or (isinstance(size, int) and size > MAX_FILE_BYTES)
+    return is_large and is_data_file(path)
+
+
+def describe_data_references(files: list[dict[str, Any]]) -> str | None:
+    """`2 large data files are saved as references only: train.parquet (240 MB), val.parquet (38 MB)`, the largest first.
+    None: there is none."""
+    if not files:
+        return None
+    shown = sorted(files, key=lambda file: (-_get_size(file), str(file.get("path"))))[:_SHOWN_FILES]
+    named = ", ".join(_describe_data(file) for file in shown)
+    more = f" and {len(files) - len(shown):,} more" if len(files) > len(shown) else ""
+    if len(files) == 1:
+        return f"1 large data file is saved as a reference only: {named}"
+    return f"{len(files):,} large data files are saved as references only: {named}{more}"
+
+
+def _describe_data(file: Mapping[str, Any]) -> str:
+    path, size = _clean_text(str(file.get("path")), _SHOWN_PATH_CHARS), _get_size(file)
+    return f"{path} ({_format_size(size)})" if size else path
+
+
+def _get_size(file: Mapping[str, Any]) -> int:
+    size = file.get("size_bytes")
+    return size if isinstance(size, int) else 0
+
+
+def _format_size(size: int) -> str:
+    """`240 MB`; one decimal under ten (`1.4 MB`)."""
+    amount, unit = size / 1024, "KB"
+    for larger in ("MB", "GB", "TB"):
+        if amount < 999.5:
+            break
+        amount, unit = amount / 1024, larger
+    return f"{amount:.1f}".removesuffix(".0") + f" {unit}" if amount < 9.95 else f"{amount:.0f} {unit}"
 
 
 def is_held_file(file: Mapping[str, Any]) -> bool:

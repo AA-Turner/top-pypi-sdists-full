@@ -15,7 +15,10 @@ from .transport import Call, Steps, operation
 
 @dataclass
 class ScheduleEnd:
-    """Bounds a recurring schedule by either a date or a fire count."""
+    """Bounds a recurring schedule by either a date or a fire count.
+
+    ``date`` takes one of two forms: ``2027-01-31``, or RFC 3339 with its zone, ``2027-01-31T09:00:00Z``.
+    """
     type: str  # "date" | "count"
     date: Optional[str] = None
     count: Optional[int] = None
@@ -303,11 +306,11 @@ class ScheduleClientMixin:
 
         if not response.content:
             return None
-        return response.json()
+        return self.body_handler.payload(response)
 
     def _raise_schedule_error(self, response) -> None:
         try:
-            envelope = response.json()
+            envelope = self.body_handler.payload(response)
         except Exception:
             envelope = {}
         code = envelope.get("error", "ERR::SCHEDULER::BACKEND_ERROR")

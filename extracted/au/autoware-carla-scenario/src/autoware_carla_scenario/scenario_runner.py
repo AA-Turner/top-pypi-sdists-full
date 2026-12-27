@@ -47,7 +47,7 @@ from .constants import (
 )
 from .debug_markers import DebugMarkers
 from .ego_route import EgoRoute
-from .failure import Failure, FailureCategory, progress_detail
+from .failure import Failure, FailureCategory, InvalidRun, progress_detail
 from .maps.opendrive import install_xodr, map_asset_env_var, map_asset_path
 from .maps.resolver import _short_map_name
 from .coordinate.map_manager import run_carla_map
@@ -308,6 +308,41 @@ def _failure(
     )
 
 
+def _invalid_conditions(scenario: BaseScenario) -> list[BaseCondition]:
+    """*scenario*'s invalid conditions
+    (:meth:`~BaseScenario.register_invalid_condition`); none for a stand-in
+    scenario that keeps no list of them."""
+    conditions = getattr(scenario, "_invalid_conditions", None)
+    return conditions if isinstance(conditions, list) else []
+
+
+def _invalid_result(
+    condition: str,
+    elapsed: float,
+    message: str,
+    statuses: list[ConditionStatus],
+) -> ScenarioResult:
+    """The result of a run invalid condition *condition* (its
+    :func:`_status_label`) ended at *elapsed* seconds, saying *message*: it
+    did not test its scenario.  Not a pass (``passed`` is ``False``) and not a
+    failure (no ``failure``); the fail conditions that held on that tick, from
+    *statuses*, are named in its ``also_triggered``."""
+    also = [
+        status.label
+        for status in statuses
+        if status.role == "fail" and status.satisfied
+    ]
+    return ScenarioResult(
+        passed=False,
+        message=message,
+        elapsed_seconds=elapsed,
+        condition_statuses=statuses,
+        invalid=InvalidRun(
+            condition=condition, at=elapsed, message=message, also_triggered=also
+        ),
+    )
+
+
 def _termination_result(
     reason: Optional[str],
     elapsed: float,
@@ -394,7 +429,7 @@ def _condition_statuses(
     elapsed: float,
     scenario_name: str,
 ) -> list[ConditionStatus]:
-    """Snapshot current status of all pass and fail conditions.
+    """Snapshot current status of all pass, fail and invalid conditions.
 
     Each condition is checked once and the result is recorded as a
     :class:`ConditionStatus`.  The statuses are also logged for
@@ -423,6 +458,17 @@ def _condition_statuses(
             )
         statuses.append(status)
 
+    for i, cond in enumerate(_invalid_conditions(scenario)):
+        status = _build_condition_status(cond, i, "invalid", world, elapsed)
+        if status.satisfied:
+            logger.info(
+                "[%s]   %s: HELD (the run is invalid) — %s",
+                scenario_name,
+                status.label,
+                status.message,
+            )
+        statuses.append(status)
+
     return statuses
 
 
@@ -438,7 +484,7 @@ def _npc_collision_monitor(backend: TrafficBackend) -> "NpcCollisionMonitor":
 def _prepare_conditions(
     scenario: BaseScenario, world: "carla.World", scenario_name: str
 ) -> None:
-    """Prepare every pass and fail condition of the run
+    """Prepare every pass, fail and invalid condition of the run
     (:meth:`~autoware_carla_scenario.conditions.base.BaseCondition.prepare`),
     just before its vehicles are released: a collision sensor attached then
     hears the brake-release ticks and the tick loop's first, which no
@@ -446,7 +492,9 @@ def _prepare_conditions(
     logged, and the others are still prepared; it sets itself up on its first
     check instead."""
     conditions: list[BaseCondition] = (
-        scenario._pass_conditions + scenario._fail_conditions
+        scenario._pass_conditions
+        + scenario._fail_conditions
+        + _invalid_conditions(scenario)
     )
     for condition in conditions:
         try:
@@ -661,22 +709,31 @@ def _judge_metrics(
     )
 
 
+_INVALID_RUN_NOT_JUDGED = "the run was invalid"
+"""Why an invalid run's MetricConditions are not judged
+(:func:`_metrics_not_judged`): what its metrics read is not about its
+scenario."""
+
+
 def _metrics_not_judged(
     scenario: BaseScenario,
     world: "carla.World",
     result: ScenarioResult,
-    error: BaseException,
+    reason: str,
 ) -> ScenarioResult:
-    """*result*, a run its live conditions already failed, once judging its
-    MetricConditions raised *error* (:func:`_judge_metrics`): the failure
-    stands -- a metric can only fail a run, never pass a failed one
-    (:func:`_merge_metric_verdicts`) -- and each MetricCondition is marked
-    not judged, with the error, unless it was already for a reason of its
-    own (the heavy metrics off), its status in *result* replaced in place.
+    """*result*, a run whose MetricConditions are not judged, for *reason*:
+    a run its live conditions already failed, once judging them raised
+    (:func:`_judge_metrics`; the error, ``"<type>: <message>"``), or an
+    invalid run, which skips judging them ("the run was invalid").  The
+    verdict stands -- a metric can only fail a run, never pass a failed one
+    (:func:`_merge_metric_verdicts`), nor judge a run that did not test its
+    scenario -- and each MetricCondition is marked not judged, for *reason*,
+    unless it was already for a reason of its own (the heavy metrics off),
+    its status in *result* replaced in place; the other conditions'
+    statuses are left as they were.
 
     Reads nothing off *world*: a MetricCondition's status does not, and the
     error may be a server that is gone (#3585)."""
-    reason = f"{type(error).__name__}: {error}"
     statuses: dict[str, ConditionStatus] = {}
     for i, c in enumerate(scenario._fail_conditions):
         if not is_post_run(c):
@@ -965,6 +1022,10 @@ def _record_run(
 
     if case is not None:
         coverage.record_case(*case)
+    if result.invalid is not None:
+        # The run did not test its scenario: it is neither a pass nor a
+        # failure, so it records no outcome, and no failure rate counts it.
+        return
     try:
         environment: Optional[str] = capture().id
     except Exception:  # noqa: BLE001 - a run's outcome matters more than this
@@ -2659,6 +2720,38 @@ class ScenarioRunner:
                             world, scenario_name, elapsed, tick_count
                         )
 
+                    # Check invalid conditions: first, so that on a tick one
+                    # holds the run is invalid whatever else holds -- the
+                    # scenario was not set up, so a pass or a failure on it is
+                    # not about the scenario.  The fail conditions that held
+                    # are named in the result (docs/usage.md).
+                    for i, condition in enumerate(_invalid_conditions(scenario)):
+                        check = condition.check(world, elapsed)
+                        trajectory.record_condition(
+                            "invalid", i, condition.label, check is not None
+                        )
+                        if check is not None:
+                            logger.info(
+                                "[%s] Invalid condition [%d](%s) HELD: %s",
+                                scenario_name,
+                                i,
+                                condition.label,
+                                check.message,
+                            )
+                            result = _invalid_result(
+                                _status_label("invalid", i, condition),
+                                elapsed,
+                                check.message,
+                                _condition_statuses(
+                                    scenario, world, elapsed, scenario_name
+                                ),
+                            )
+                            ended_by_condition = True
+                            break
+
+                    if result is not None:
+                        break
+
                     # Check pass conditions
                     for i, condition in enumerate(scenario._pass_conditions):
                         check = condition.check(world, elapsed)
@@ -2744,7 +2837,8 @@ class ScenarioRunner:
 
                     # An ego entity can ask to stop early (e.g. the driver policy
                     # signalled termination).  Conditions are checked first so a
-                    # pass or fail firing on the same tick still decides the outcome;
+                    # pass, fail or invalid condition firing on the same tick
+                    # still decides the outcome;
                     # on its own, an early stop is not a pass.
                     if ego.termination_requested:
                         logger.info(
@@ -2780,15 +2874,24 @@ class ScenarioRunner:
                 # while the run's map is still loaded.
                 loop_result: ScenarioResult = result
                 try:
-                    result = _judge_metrics(
-                        scenario,
-                        metric_recorder,
-                        world,
-                        loop_result,
-                        scenario_name,
-                        trajectory,
-                        ended_by_condition=ended_by_condition,
-                    )
+                    # Not for a run that did not test its scenario: what its
+                    # metrics read is not about the scenario either.
+                    if result.invalid is None:
+                        result = _judge_metrics(
+                            scenario,
+                            metric_recorder,
+                            world,
+                            loop_result,
+                            scenario_name,
+                            trajectory,
+                            ended_by_condition=ended_by_condition,
+                        )
+                    else:
+                        # Their statuses say so, as for the other runs not
+                        # judged on them (#4234).
+                        result = _metrics_not_judged(
+                            scenario, world, loop_result, _INVALID_RUN_NOT_JUDGED
+                        )
                 except Exception as error:
                     # A pass the metrics could not judge cannot be trusted:
                     # the run errors (a dead CommonRoad worker, a metric that
@@ -2805,7 +2908,12 @@ class ScenarioRunner:
                         loop_result.message,
                         exc_info=True,
                     )
-                    result = _metrics_not_judged(scenario, world, loop_result, error)
+                    result = _metrics_not_judged(
+                        scenario,
+                        world,
+                        loop_result,
+                        f"{type(error).__name__}: {error}",
+                    )
 
                 # Sampled before teardown, while the ego still exists.  Best
                 # effort, as the coverage file (#2747): it does not judge the
@@ -2983,7 +3091,7 @@ class ScenarioRunner:
             logger.info("[%s] === Cleanup done ===", scenario_name)
 
         if result is not None:
-            status = "PASSED" if result.passed else "FAILED"
+            status = result.verdict.upper()
             logger.info(
                 "[%s] Result: %s — %s (%.2fs)",
                 scenario_name,

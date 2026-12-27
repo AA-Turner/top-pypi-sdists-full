@@ -10144,7 +10144,7 @@ class ToolExecutor:
         if format_cfg.get("fact_check", {}).get("enabled", True):
             fc_threshold = float(format_cfg["fact_check"].get("threshold", 0.70))
             fc_abort = bool(format_cfg["fact_check"].get("abort_on_revision_failure", True))
-            verdict = self._run_fact_check(topic, dossier_text, threshold=fc_threshold)
+            verdict = self._run_fact_check(topic, dossier_text, threshold=fc_threshold, citations=citations)
             if verdict is not None:
                 fact_check_score = verdict.get("score")
                 fact_check_method = str(verdict.get("method") or "agent")
@@ -10172,7 +10172,7 @@ class ToolExecutor:
                         citations = revised["citations"] or citations
                         cost_usd += float(revised.get("cost_usd", 0.0))
                         # Re-check
-                        verdict2 = self._run_fact_check(topic, dossier_text, threshold=fc_threshold)
+                        verdict2 = self._run_fact_check(topic, dossier_text, threshold=fc_threshold, citations=citations)
                         if verdict2 is not None:
                             fact_check_score = verdict2.get("score")
                             fact_check_method = str(verdict2.get("method") or "agent")
@@ -10767,16 +10767,33 @@ class ToolExecutor:
                 return line[:120]
         return ""
 
+    @staticmethod
+    def _unlisted_citations(dossier_text: str, citations: list[dict]) -> list[int]:
+        """The ``[N]`` markers in the dossier that point past the end of its
+        source list. Counting is code's job, never a typed question's."""
+        import re as _re
+
+        # arch:deterministic — the dossier's own [N] / [N, M] marker syntax,
+        # not a content rule. A markdown link ([3](url)) is not a marker.
+        found = _re.findall(r"\[(\d{1,3}(?:\s*,\s*\d{1,3})*)\](?!\()", dossier_text)
+        numbers = {int(n) for group in found for n in group.split(",")}
+        return sorted(n for n in numbers if n < 1 or n > len(citations))
+
     def _run_fact_check(
         self, topic: str, dossier_text: str, *, threshold: float | None = None,
+        citations: list[dict] | None = None,
     ) -> dict | None:
         """Fact-check a dossier: a typed screen first, the fact-checker agent
         when the screen flags it or cannot run.
 
         Typed decision (site ``research_fact_check``, public-derived content):
-        P(unsupported claims) → ``score = 1 - p``. A dossier whose typed score
-        clears ``threshold`` is returned at once — no 120 s fact-checker
-        dispatch. A flagged one still goes to the fact-checker, because the
+        one question per kind of problem, and ``score = 1 - p`` of the WORST
+        one. A dossier whose typed score clears ``threshold`` is returned at
+        once — no 120 s fact-checker dispatch — but only when the screen saw
+        everything it was passing: the whole dossier (not a cut-off excerpt),
+        its source list, and no ``[N]`` marker without a source. Otherwise the
+        fact-checker reads it, whatever the screen said.
+        A flagged one still goes to the fact-checker, because the
         revision loop needs its CONCERNS text, which a typed answer cannot
         supply; when that dispatch yields no parseable score the typed score
         stands instead of the old "no score → 1.0, a pass". With no
@@ -10788,14 +10805,37 @@ class ToolExecutor:
         """
         router = getattr(self, "_decision_router", None)
         outcome = None
+        sources = [c for c in (citations or []) if isinstance(c, dict)]
+        unlisted = self._unlisted_citations(dossier_text, sources)
+        # May a clean screen stand in for the fact-checker? Only if it saw all.
+        can_pass = False
         if router is not None:
             try:
                 site = router.site(_TYPED_FACT_CHECK_SITE)
+                excerpt = site.excerpt(dossier_text)
+                complete = len(excerpt) == len(dossier_text)
+                can_pass = complete and bool(sources) and not unlisted
+                source_chars = int(site.threshold("source_chars", 300))
+                state = {
+                    "topic": topic,
+                    "dossier": excerpt,
+                    "sources": {
+                        f"[{i}]": {
+                            k: str(c[k])[:source_chars]
+                            for k in ("title", "url", "snippet") if c.get(k)
+                        }
+                        for i, c in enumerate(sources, 1)
+                    },
+                }
                 outcome = _run_async(
                     router.decide(
                         _TYPED_FACT_CHECK_SITE,
-                        {"topic": topic, "dossier": site.excerpt(dossier_text)},
-                        context={"topic": topic[:80], "dossier_chars": len(dossier_text)},
+                        state,
+                        context={
+                            "topic": topic[:80], "dossier_chars": len(dossier_text),
+                            "dossier_complete": complete, "sources": len(sources),
+                            "unlisted_citations": unlisted[:20],
+                        },
                     ),
                     timeout=45.0,
                 )
@@ -10804,14 +10844,23 @@ class ToolExecutor:
                 outcome = None
         typed_score: float | None = None
         if outcome is not None:
-            p_bad = outcome.probability("unsupported")
-            if p_bad is not None:
-                typed_score = round(max(0.0, min(1.0, 1.0 - float(p_bad))), 3)
+            problems = [outcome.probability(qid) for qid in outcome.answers]
+            if problems and all(p is not None for p in problems):
+                worst = max(float(p) for p in problems if p is not None)
+                typed_score = round(max(0.0, min(1.0, 1.0 - worst)), 3)
         if outcome is not None and outcome.applies and typed_score is not None:
-            if threshold is not None and typed_score >= threshold:
+            typed_clean = threshold is not None and typed_score >= threshold
+            if typed_clean and can_pass:
                 return {"score": typed_score, "concerns": "", "method": "typed_decision"}
-            verdict = self._agent_fact_check(topic, dossier_text)
-            if verdict is None or verdict.get("parsed") is False:
+            verdict = self._agent_fact_check(topic, dossier_text, sources)
+            unreadable = verdict is None or verdict.get("parsed") is False
+            if unreadable and typed_clean:
+                # The screen found nothing in the part it saw; that is not a
+                # pass, so the fact-checker's own fail-open result stands.
+                if verdict is not None:
+                    verdict["method"] = "agent"
+                return verdict
+            if unreadable:
                 return {
                     "score": typed_score,
                     "concerns": (verdict or {}).get("concerns", ""),
@@ -10820,7 +10869,7 @@ class ToolExecutor:
             verdict["method"] = "agent"
             verdict["typed_score"] = typed_score
             return verdict
-        verdict = self._agent_fact_check(topic, dossier_text)
+        verdict = self._agent_fact_check(topic, dossier_text, sources)
         if verdict is not None:
             verdict.setdefault("method", "agent")
         if outcome is not None and typed_score is not None and verdict is not None and threshold is not None:
@@ -10831,7 +10880,12 @@ class ToolExecutor:
                     router.record_shadow_comparison(
                         outcome,
                         {"agent_score": verdict.get("score"), "typed_score": typed_score, "threshold": threshold},
-                        agreed=(typed_score >= threshold) == agent_ok,
+                        # A screen that may not pass this dossier has no verdict
+                        # to compare unless it flagged a problem.
+                        agreed=(
+                            (typed_score >= threshold) == agent_ok
+                            if can_pass or typed_score < threshold else None
+                        ),
                     ),
                     timeout=15.0,
                 )
@@ -10839,7 +10893,9 @@ class ToolExecutor:
                 log.debug("research: shadow comparison not recorded", exc_info=True)
         return verdict
 
-    def _agent_fact_check(self, topic: str, dossier_text: str) -> dict | None:
+    def _agent_fact_check(
+        self, topic: str, dossier_text: str, sources: list[dict] | None = None,
+    ) -> dict | None:
         """Smart add #3: dispatch the fact-checker via the orchestrator.
 
         Returns ``{score: float, concerns: str, parsed: bool}`` when the
@@ -10849,6 +10905,12 @@ class ToolExecutor:
         orchestrator = self._orchestrator
         if orchestrator is None:
             return None
+        # Titles and URLs only, one line each: the [N] markers mean nothing
+        # to a reviewer who cannot see what they point at.
+        listed = "\n".join(
+            f"[{i}] " + " ".join(f"{c.get('title') or ''} {c.get('url') or ''}".split())
+            for i, c in enumerate(sources or [], 1)
+        )
         try:
             critique_text = _run_async(
                 orchestrator.dispatch(
@@ -10857,6 +10919,7 @@ class ToolExecutor:
                     f"missing citations, and unsupported assertions.\n\n"
                     f"Topic: {topic}\n\n"
                     f"Dossier:\n{dossier_text}\n\n"
+                    f"Sources its [N] markers cite:\n{listed or '(none supplied)'}\n\n"
                     f"Reply with SCORE: <0.0-1.0> on the first line, then "
                     f"JUSTIFICATION: ... and CONCERNS: ... lines.",
                     skill="critique-protocol",
@@ -12347,7 +12410,7 @@ class ToolExecutor:
             )
             fc_threshold = float(fc_cfg.get("threshold", 0.70))
             fc_abort = bool(fc_cfg.get("abort_on_revision_failure", True))
-            verdict = self._run_fact_check(topic, synthesis_text, threshold=fc_threshold)
+            verdict = self._run_fact_check(topic, synthesis_text, threshold=fc_threshold, citations=all_citations)
             if verdict is not None:
                 fact_check_score = verdict.get("score")
                 fact_check_method = str(verdict.get("method") or "agent")
@@ -12369,7 +12432,7 @@ class ToolExecutor:
                                 all_citations.append(c)
                                 seen_urls.add(c["url"])
                         running_cost += float(revised.get("cost_usd", 0.0))
-                        verdict2 = self._run_fact_check(topic, synthesis_text, threshold=fc_threshold)
+                        verdict2 = self._run_fact_check(topic, synthesis_text, threshold=fc_threshold, citations=all_citations)
                         if verdict2 is not None:
                             fact_check_score = verdict2.get("score")
                             fact_check_method = str(verdict2.get("method") or "agent")

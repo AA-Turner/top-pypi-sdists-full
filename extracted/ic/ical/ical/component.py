@@ -22,7 +22,7 @@ import datetime
 from functools import cache
 import logging
 from types import MappingProxyType
-from typing import TYPE_CHECKING, Annotated, Any, Self, TypeVar, overload
+from typing import TYPE_CHECKING, Annotated, Any, ClassVar, Self, TypeVar, overload
 
 from pydantic import (
     BaseModel,
@@ -44,8 +44,10 @@ from .types.data_types import (
     DATA_TYPE,
     expand_property_items,
     get_field_type_info,
+    get_property_spec,
     serialize_field,
 )
+from .types.duration import Duration
 from .types.extra import ExtraComponent, encode_extra_component, parse_extra_component
 from .types.period import Period
 from .util import (
@@ -72,6 +74,7 @@ _LOGGER = logging.getLogger(__name__)
 
 
 ATTR_VALUE = "VALUE"
+ATTR_LABEL = "LABEL"
 _EMPTY_RAW_PROPERTIES: Mapping[str, tuple[ParsedProperty, ...]] = MappingProxyType({})
 
 
@@ -187,11 +190,15 @@ def validate_until_dtstart(self: ModelT) -> ModelT:
 
 def validate_duration_unit(self: ModelV) -> ModelV:
     """Validate the duration is the appropriate units."""
-    if not (duration := self.duration):
+    if (duration := self.duration) is None:
         return self
     dtstart = self.dtstart
-    if type(dtstart) is datetime.date and duration.seconds != 0:
-        raise ValueError("Event with start date expects duration in days only")
+    if type(dtstart) is datetime.date:
+        if isinstance(duration, Duration):
+            if duration.has_time_part:
+                raise ValueError("Event with start date expects duration in days only")
+        elif duration.seconds != 0:
+            raise ValueError("Event with start date expects duration in days only")
     if duration < datetime.timedelta(seconds=0):
         raise ValueError(f"Expected duration to be positive but was {duration}")
     return self
@@ -381,6 +388,7 @@ def validate_component_list(
 class ComponentModel(BaseModel):
     """Abstract class for rfc5545 component model."""
 
+    _eq_ignored_private_attrs: ClassVar[frozenset[str]] = frozenset({"_raw_properties"})
     _property_params: dict[str, list[list[ParsedPropertyParameter] | None]] = (
         PrivateAttr(default_factory=dict)
     )
@@ -409,30 +417,23 @@ class ComponentModel(BaseModel):
             return _EMPTY_RAW_PROPERTIES
         return MappingProxyType(self._raw_properties)
 
-    def _record_raw_property(self, key: str, props: list[ParsedProperty]) -> None:
-        """Record incoming raw ParsedProperty entries under a lowercased key."""
-        raw = {} if self._raw_properties is None else self._raw_properties
-        raw[key.lower()] = tuple(props)
-        self._raw_properties = raw
-
     def __eq__(self, other: Any) -> bool:
-        """Compare components ignoring opt-in retained raw property metadata."""
-        if not isinstance(other, ComponentModel) or (
-            self._raw_properties is None and other._raw_properties is None
-        ):
+        """Compare components ignoring retained metadata and internal caches."""
+        if not isinstance(other, ComponentModel):
             return super().__eq__(other)
-        # Exclude _raw_properties so opt-in metadata retention stays transparent
-        # to domain equality across plain, retained, and updated components.
+        # Exclude non-semantic private attrs (opt-in raw metadata, caches) so
+        # they stay transparent to domain equality.
         if (
             self.__class__ is not other.__class__
             or (self.__pydantic_extra__ or {}) != (other.__pydantic_extra__ or {})
             or self.__dict__ != other.__dict__
         ):
             return False
+        ignored = self._eq_ignored_private_attrs
         self_private = self.__pydantic_private__ or {}
         other_private = other.__pydantic_private__ or {}
-        return {k: v for k, v in self_private.items() if k != "_raw_properties"} == {
-            k: v for k, v in other_private.items() if k != "_raw_properties"
+        return {k: v for k, v in self_private.items() if k not in ignored} == {
+            k: v for k, v in other_private.items() if k not in ignored
         }
 
     def __init__(self, **data: Any) -> None:
@@ -524,10 +525,9 @@ class ComponentModel(BaseModel):
         return result
 
     @classmethod
-    def _component_to_dict(
-        cls, component: ParsedComponent, *, strict: bool
-    ) -> dict[str, Any]:
+    def _component_to_dict(cls, component: ParsedComponent) -> dict[str, Any]:
         """Convert a ParsedComponent tree into a Pydantic input dict for this model."""
+        strict = not get_parse_context().compat.allow_lenient_stream
         child_models = cls._component_fields()
         result: dict[str, Any] = {}
         for prop in component.properties:
@@ -542,7 +542,7 @@ class ComponentModel(BaseModel):
         for subcomponent in component.components:
             if child_cls := child_models.get(subcomponent.name):
                 result.setdefault(subcomponent.name, []).append(
-                    child_cls._component_to_dict(subcomponent, strict=strict)
+                    child_cls._component_to_dict(subcomponent)
                 )
             elif strict:
                 raise CalendarParseError(
@@ -564,20 +564,52 @@ class ComponentModel(BaseModel):
             if get_field_type_info(field.annotation).annotation is str
         )
 
+    @classmethod
+    @cache
+    def _label_capturable_keys(cls) -> frozenset[str]:
+        """Return non-TEXT model property keys that do not already model LABEL."""
+        excluded = (
+            cls._text_field_keys()
+            | cls._component_fields().keys()
+            | {"extras", "extra_components"}
+        )
+        result: set[str] = set()
+        for name, field in cls.model_fields.items():
+            key = field.alias or name
+            if key in excluded:
+                continue
+            ann = get_field_type_info(field.annotation).annotation
+            if (
+                isinstance(ann, type)
+                and issubclass(ann, BaseModel)
+                and any(
+                    (f.alias or fname).upper() == ATTR_LABEL
+                    for fname, f in ann.model_fields.items()
+                )
+            ):
+                continue
+            result.add(key)
+        return frozenset(result)
+
     @model_validator(mode="wrap")
     @classmethod
     def _capture_property_params(
         cls, values: Any, handler: ModelWrapValidatorHandler[Self]
     ) -> Self:
-        """Preserve TEXT field parameters for round-tripping and optionally retain raw properties."""
+        """Preserve TEXT field parameters and cross-property LABEL parameters for round-tripping."""
         property_params: dict[str, list[list[ParsedPropertyParameter] | None]] = {}
         raw_properties: dict[str, tuple[ParsedProperty, ...]] | None = None
         if isinstance(values, dict):
             text_keys = cls._text_field_keys()
+            label_keys = cls._label_capturable_keys()
             if get_parse_context().retain_raw_properties:
                 raw_properties = {}
             for key, value in values.items():
-                if raw_properties is None and key not in text_keys:
+                if (
+                    raw_properties is None
+                    and key not in text_keys
+                    and key not in label_keys
+                ):
                     continue
                 if not (
                     isinstance(value, list)
@@ -593,6 +625,15 @@ class ComponentModel(BaseModel):
                     ]
                     if any(params_list):
                         property_params[key] = params_list
+                elif key in label_keys and any(
+                    prop.get_parameter(ATTR_LABEL) is not None for prop in value
+                ):
+                    # RFC 7986 §6.4: preserve LABEL across non-CONFERENCE typed properties.
+                    property_params[key] = [
+                        [p for p in prop.params or () if p.name.upper() == ATTR_LABEL]
+                        or None
+                        for prop in expand_property_items(key, value)
+                    ]
                 if raw_properties is not None:
                     raw_properties[key.lower()] = tuple(value)
         instance = handler(values)
@@ -641,6 +682,7 @@ class ComponentModel(BaseModel):
             key = field.alias or field_name
             values = value if isinstance(value, list) else [value]
             annotation = get_field_type_info(field.annotation).annotation
+            spec = get_property_spec(field)
             key_params = property_params.get(key)
             for idx, item in enumerate(values):
                 if isinstance(item, ComponentModel):
@@ -648,15 +690,32 @@ class ComponentModel(BaseModel):
                 elif isinstance(item, ExtraComponent):
                     parent.components.append(encode_extra_component(item))
                 elif prop := DATA_TYPE.encode_property(key, annotation, item):
+                    if spec is not None and spec.explicit_value_type is not None:
+                        has_value = bool(
+                            prop.params
+                            and any(p.name.upper() == ATTR_VALUE for p in prop.params)
+                        )
+                        if not has_value:
+                            prop.params = [
+                                ParsedPropertyParameter(
+                                    name=ATTR_VALUE, values=[spec.explicit_value_type]
+                                ),
+                                *(prop.params or ()),
+                            ]
                     if (
                         key_params
                         and idx < len(key_params)
                         and (item_params := key_params[idx])
                     ):
-                        prop.params = [
+                        existing = (
+                            {p.name.upper() for p in prop.params} if prop.params else ()
+                        )
+                        extra = [
                             ParsedPropertyParameter(name=p.name, values=list(p.values))
                             for p in item_params
+                            if p.name.upper() not in existing
                         ]
+                        prop.params = [*prop.params, *extra] if prop.params else extra
                     parent.properties.append(prop)
         return parent
 

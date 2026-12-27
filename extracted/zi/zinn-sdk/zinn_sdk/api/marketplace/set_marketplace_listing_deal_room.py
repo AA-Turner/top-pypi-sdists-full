@@ -88,8 +88,9 @@ def sync_detailed(
 ) -> Response[Error | MarketplaceListingDealRoom]:
     """Ask buyers to sign an NDA, and optionally hide the name and URL until they do.
 
-     `hide_identity` implies `nda_required`. 409 `refusal.marketplaceDealRoom.switchOff` while the switch
-    is off; 422 `notBusinessListing` for a listing that is not a business for sale.
+     Requires `marketplace.sell` in the seller's organisation. `hide_identity` implies `nda_required`.
+    409 `refusal.marketplaceDealRoom.switchOff` while the switch is off; 422 `notBusinessListing` for a
+    listing that is not a business for sale.
 
     Args:
         listing_id (UUID):
@@ -123,8 +124,9 @@ def sync(
 ) -> Error | MarketplaceListingDealRoom | None:
     """Ask buyers to sign an NDA, and optionally hide the name and URL until they do.
 
-     `hide_identity` implies `nda_required`. 409 `refusal.marketplaceDealRoom.switchOff` while the switch
-    is off; 422 `notBusinessListing` for a listing that is not a business for sale.
+     Requires `marketplace.sell` in the seller's organisation. `hide_identity` implies `nda_required`.
+    409 `refusal.marketplaceDealRoom.switchOff` while the switch is off; 422 `notBusinessListing` for a
+    listing that is not a business for sale.
 
     Args:
         listing_id (UUID):
@@ -153,8 +155,9 @@ async def asyncio_detailed(
 ) -> Response[Error | MarketplaceListingDealRoom]:
     """Ask buyers to sign an NDA, and optionally hide the name and URL until they do.
 
-     `hide_identity` implies `nda_required`. 409 `refusal.marketplaceDealRoom.switchOff` while the switch
-    is off; 422 `notBusinessListing` for a listing that is not a business for sale.
+     Requires `marketplace.sell` in the seller's organisation. `hide_identity` implies `nda_required`.
+    409 `refusal.marketplaceDealRoom.switchOff` while the switch is off; 422 `notBusinessListing` for a
+    listing that is not a business for sale.
 
     Args:
         listing_id (UUID):
@@ -186,8 +189,9 @@ async def asyncio(
 ) -> Error | MarketplaceListingDealRoom | None:
     """Ask buyers to sign an NDA, and optionally hide the name and URL until they do.
 
-     `hide_identity` implies `nda_required`. 409 `refusal.marketplaceDealRoom.switchOff` while the switch
-    is off; 422 `notBusinessListing` for a listing that is not a business for sale.
+     Requires `marketplace.sell` in the seller's organisation. `hide_identity` implies `nda_required`.
+    409 `refusal.marketplaceDealRoom.switchOff` while the switch is off; 422 `notBusinessListing` for a
+    listing that is not a business for sale.
 
     Args:
         listing_id (UUID):

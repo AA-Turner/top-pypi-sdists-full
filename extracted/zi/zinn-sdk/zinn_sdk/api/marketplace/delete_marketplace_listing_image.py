@@ -65,9 +65,10 @@ def sync_detailed(
 ) -> Response[Any | Error]:
     """Remove an image, and its stored object.
 
-     The object is deleted too — an orphan is a bill that never stops and, for an image a seller removed
-    precisely because they did not want it public, a URL that still works. Deleting the cover promotes
-    the next image rather than leaving the listing coverless.
+     Requires `marketplace.sell` in the seller's organisation. The object is deleted too — an orphan is a
+    bill that never stops and, for an image a seller removed precisely because they did not want it
+    public, a URL that still works. Deleting the cover promotes the next image rather than leaving the
+    listing coverless.
 
     Args:
         listing_id (UUID):
@@ -101,9 +102,10 @@ def sync(
 ) -> Any | Error | None:
     """Remove an image, and its stored object.
 
-     The object is deleted too — an orphan is a bill that never stops and, for an image a seller removed
-    precisely because they did not want it public, a URL that still works. Deleting the cover promotes
-    the next image rather than leaving the listing coverless.
+     Requires `marketplace.sell` in the seller's organisation. The object is deleted too — an orphan is a
+    bill that never stops and, for an image a seller removed precisely because they did not want it
+    public, a URL that still works. Deleting the cover promotes the next image rather than leaving the
+    listing coverless.
 
     Args:
         listing_id (UUID):
@@ -132,9 +134,10 @@ async def asyncio_detailed(
 ) -> Response[Any | Error]:
     """Remove an image, and its stored object.
 
-     The object is deleted too — an orphan is a bill that never stops and, for an image a seller removed
-    precisely because they did not want it public, a URL that still works. Deleting the cover promotes
-    the next image rather than leaving the listing coverless.
+     Requires `marketplace.sell` in the seller's organisation. The object is deleted too — an orphan is a
+    bill that never stops and, for an image a seller removed precisely because they did not want it
+    public, a URL that still works. Deleting the cover promotes the next image rather than leaving the
+    listing coverless.
 
     Args:
         listing_id (UUID):
@@ -166,9 +169,10 @@ async def asyncio(
 ) -> Any | Error | None:
     """Remove an image, and its stored object.
 
-     The object is deleted too — an orphan is a bill that never stops and, for an image a seller removed
-    precisely because they did not want it public, a URL that still works. Deleting the cover promotes
-    the next image rather than leaving the listing coverless.
+     Requires `marketplace.sell` in the seller's organisation. The object is deleted too — an orphan is a
+    bill that never stops and, for an image a seller removed precisely because they did not want it
+    public, a URL that still works. Deleting the cover promotes the next image rather than leaving the
+    listing coverless.
 
     Args:
         listing_id (UUID):

@@ -41,6 +41,7 @@ from ...shared.reads.search_contract import (
     ToolCorpus,
     get_current_values)
 from ..generated.views import View
+from ...generated.threads.threads import ThreadKind
 from ..events import follow_events
 from ..tools.reads.samples import SamplesQuery, SamplesSort, SamplesView, SortDirection
 from ..tools.tools import ResearchReadService
@@ -272,7 +273,7 @@ def _register_browse_and_search(mcp, svc):
             CheckpointStored | None, Field(description=_BR_STORED_DOC)
         ] = None,
         provider: Annotated[SourceProvider | None, Field(description=_BR_PROVIDER_DOC)] = None,
-        kind: Annotated[SourceKind | None, Field(description=_BR_KIND_DOC)] = None,
+        kind: Annotated[SourceKind | ThreadKind | None, Field(description=_BR_KIND_DOC)] = None,
         # PLAIN `str`, with "" meaning absent -- never `str | None`. FastMCP
         # JSON-parses a string argument whose annotation is anything but `str`:
         # `query="null"` arrived as None and slipped past the tree's refusal, and
@@ -303,17 +304,18 @@ def _register_browse_and_search(mcp, svc):
 
         ### `mode`:
         1. `projects` (default) - projects -> experiments -> runs; `project` or `experiment` opens one, `depth` 2 expands children
-        2. `runs` - every run filed under a project, FLAT and NEWEST FIRST: the team's last N runs is `limit=N`, "what is running now" is `active=true`; `project` / `experiment` narrows; `filter`, `order` (top N) and `latest_metrics` (final values) find the best runs
+        2. `runs` - every run filed under a project, FLAT and NEWEST FIRST: the team's last N runs is `limit=N`, "what is running now" is `active=true`; `project` / `experiment` narrows; `filter`, `order` and `latest_metrics` find the best runs
         3. `workspaces` - filing locations, by NAME
         4. `notes` - every note, team-wide; `query` matches note text literally
         5. `files` - the Shared folder, or a workspace's files with `workspace_id`; `prefix` narrows to a folder. A run's or project's own files are `entity(view="artifacts")`
         6. `datasets` - team datasets (`dataset:<name>`) and unregistered run-logged dataset files; `registered`, `project`, `query` narrow
-        7. `checkpoints` - every checkpoint team-wide (step, best, stored state, run); `project`/`experiment`/`run`, `best`, `stored` narrow
-        8. `sources` - external sources (Hub ids, buckets, URLs); `provider`, `kind`, `query` narrow
+        7. `checkpoints` - every checkpoint team-wide; `project`/`experiment`/`run`, `best`, `stored` narrow
+        8. `sources` - external sources; `provider`, `kind`, `query` narrow
         9. `people` - teammates and their user ids
-        10. `sessions` - agent sessions, newest first: title, whose, when, work touched; `project` narrows
+        10. `sessions` - agent sessions, newest first: whose, when, work touched; `project` narrows
         11. `decisions` - why work changed, oldest first; `query` (any word), `since`, `until` narrow
         12. `plans` - each project's plan; `project`, `status` narrow
+        13. `threads` - open questions and what was tried; `project`, `run`, `status` narrow
 
         `owner` (who), `since` / `until` (when) and `order="recent"` (newest first) narrow every mode that lists work. Each mode REFUSES arguments it does not read.
 

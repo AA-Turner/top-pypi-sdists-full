@@ -119,6 +119,10 @@ from sharepoint2text.parsing.exceptions import (
     ExtractionFileEncryptedError,
 )
 from sharepoint2text.parsing.extractors._model import source_metadata
+from sharepoint2text.parsing.extractors._spreadsheet import (
+    _append_cell_comments,
+    _cell_address,
+)
 from sharepoint2text.parsing.extractors.open_office._shared import (
     element_text,
     extract_odf_metadata,
@@ -127,6 +131,7 @@ from sharepoint2text.parsing.extractors.open_office._shared import (
 )
 from sharepoint2text.parsing.extractors.util.encryption import is_odf_encrypted
 from sharepoint2text.parsing.extractors.util.zip_context import ZipContext
+from sharepoint2text.parsing.extractors.util.zip_utils import PACKAGE_ERRORS
 from sharepoint2text.parsing.models import (
     Annotation,
     CellValue,
@@ -154,6 +159,8 @@ NS = {
     "number": "urn:oasis:names:tc:opendocument:xmlns:datastyle:1.0",
 }
 
+_TABLE_CELL_TAG = f"{{{NS['table']}}}table-cell"
+_COVERED_CELL_TAG = f"{{{NS['table']}}}covered-table-cell"
 _TEXT_SPACE_TAG = f"{{{NS['text']}}}s"
 _TEXT_TAB_TAG = f"{{{NS['text']}}}tab"
 _TEXT_LINE_BREAK_TAG = f"{{{NS['text']}}}line-break"
@@ -251,7 +258,11 @@ def _extract_cell_value(cell: ET.Element) -> tuple[Any, str]:
                 if float_val == int(float_val):
                     return int(float_val), value
                 return float_val, value
-            except ValueError:
+            except ValueError as exc:
+                logger.warning(
+                    "Keeping unconverted ODS cell value",
+                    extra={"error_type": type(exc).__name__},
+                )
                 return value, value
 
     # For date/time values
@@ -273,7 +284,7 @@ def _extract_cell_value(cell: ET.Element) -> tuple[Any, str]:
 
     # For string values or fallback, get text from paragraphs
     text_parts: list[str] = []
-    for p in cell.iter(_TEXT_P_TAG):
+    for p in cell.findall(_TEXT_P_TAG):
         text_parts.append(_get_text_recursive(p))
 
     text = "\n".join(text_parts)
@@ -282,7 +293,7 @@ def _extract_cell_value(cell: ET.Element) -> tuple[Any, str]:
     return None, ""
 
 
-def _extract_annotations(cell: ET.Element) -> list[Annotation]:
+def _extract_annotations(cell: ET.Element, row: int, column: int) -> list[Annotation]:
     """Extract annotations/comments from a cell."""
     annotations = []
 
@@ -304,6 +315,7 @@ def _extract_annotations(cell: ET.Element) -> list[Annotation]:
             Annotation(
                 kind="comment",
                 author=creator or None,
+                target=_cell_address(row, column),
                 text=text,
                 properties={"ods.date": date} if date else {},
             )
@@ -398,7 +410,10 @@ def _extract_images(
                         )
                     )
             except (KeyError, OSError, ValueError) as e:
-                logger.debug("Failed to extract image %s: %s", href, e)
+                logger.warning(
+                    "Failed to extract ODS image",
+                    extra={"error_type": type(e).__name__},
+                )
                 images.append(
                     ImageAsset(
                         number=image_counter,
@@ -439,20 +454,25 @@ def _extract_sheet(
     all_annotations = []
     max_cols = 0
 
+    row_index = 0
     for row in table.findall("table:table-row", NS):
         row_values: list[tuple[Any, str]] = []
 
         # Check for repeated rows
         row_repeat = int(row.get(_ATTR_TABLE_REPEAT_ROWS, "1"))
 
-        for cell in row.findall("table:table-cell", NS):
+        column_index = 0
+        for cell in row:
+            if cell.tag not in {_TABLE_CELL_TAG, _COVERED_CELL_TAG}:
+                continue
             # Check for repeated cells
             cell_repeat = int(cell.get(_ATTR_TABLE_REPEAT_COLS, "1"))
 
             typed_value, display_text = _extract_cell_value(cell)
 
             # Extract annotations from cell
-            cell_annotations = _extract_annotations(cell)
+            cell_annotations = _extract_annotations(cell, row_index, column_index)
+            column_index += cell_repeat
             all_annotations.extend(cell_annotations)
 
             # Add value for each repeated cell (but limit large repeats for empty cells)
@@ -462,6 +482,7 @@ def _extract_sheet(
             else:
                 row_values.extend([(typed_value, display_text)] * cell_repeat)
 
+        row_index += row_repeat
         # Add row for each repeated row (but limit to avoid huge empty areas)
         if row_repeat > 100 and all(v[0] is None for v in row_values):
             # Large repeat of empty rows - add just one
@@ -531,7 +552,11 @@ def _extract_sheet(
 
 
 def read_ods(
-    file_like: io.BytesIO, path: str | None = None, *, ignore_images: bool = False
+    file_like: io.BytesIO,
+    path: str | None = None,
+    *,
+    ignore_images: bool = False,
+    extract_annotations: bool = False,
 ) -> Generator[ExtractedDocument, Any, None]:
     """
     Extract all relevant content from an OpenDocument Spreadsheet (.ods) file.
@@ -550,6 +575,7 @@ def read_ods(
             populates file metadata (filename, extension, folder) in the
             returned document source metadata.
         ignore_images: If True, skip embedded image extraction.
+        extract_annotations: Include cell comments in sheet text.
 
     Yields:
         ExtractedDocument: Single canonical spreadsheet document containing:
@@ -598,13 +624,21 @@ def read_ods(
         finally:
             ctx.close()
 
+        if extract_annotations:
+            _append_cell_comments(sheets)
+
         # Populate file metadata from path
-        logger.debug(
-            "Extracted ODS: sheets=%d, rows=%d, images=%d",
-            len(sheets),
-            sum(len(sheet.tables[0].rows) for sheet in sheets if sheet.tables),
-            sum(len(sheet.images) for sheet in sheets),
-        )
+        if logger.isEnabledFor(logging.DEBUG):
+            logger.debug(
+                "Extracted ODS",
+                extra={
+                    "sheet_count": len(sheets),
+                    "row_count": sum(
+                        len(sheet.tables[0].rows) for sheet in sheets if sheet.tables
+                    ),
+                    "image_count": sum(len(sheet.images) for sheet in sheets),
+                },
+            )
 
         yield ExtractedDocument(
             format="ods",
@@ -614,5 +648,5 @@ def read_ods(
         )
     except ExtractionError:
         raise
-    except (KeyError, ET.ParseError, OSError, ValueError) as exc:
+    except PACKAGE_ERRORS as exc:
         raise ExtractionFailedError("Failed to extract ODS file", cause=exc) from exc

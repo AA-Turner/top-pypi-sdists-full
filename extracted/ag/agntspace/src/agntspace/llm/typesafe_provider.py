@@ -39,7 +39,11 @@ log = logging.getLogger(__name__)
 
 # arch:deterministic — vendor endpoint + model id, infrastructure not strategy.
 DEFAULT_BASE_URL = "https://api.typesafe.ai"
-DEFAULT_MODEL = "jev-latest"
+# A pinned version, never the `jev-latest` alias: the alias moved from 1.13 to
+# 1.14 on 2026-10-22 under thresholds measured on 1.13, and nothing noticed.
+# Moving the pin is a change with a comparison behind it
+# (scripts/dev/decision_bakeoff_news.py --new-model).
+DEFAULT_MODEL = "jev-1.14.0"
 _ENDPOINT = "/v1/systemone"
 
 # Retry only what the vendor says to retry (429 rate limit, 529 overloaded)

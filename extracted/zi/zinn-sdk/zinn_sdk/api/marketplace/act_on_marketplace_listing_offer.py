@@ -91,11 +91,12 @@ def sync_detailed(
 ) -> Response[ActOnMarketplaceListingOfferResponse200 | Error]:
     """Counter, accept, decline or withdraw an open offer (buyer or seller).
 
-     The side that did not make the offer counters (`amount_minor`, optional `terms`, `valid_days`),
-    accepts or declines it; the side that made it may withdraw it (409 `actionNotAllowed` otherwise). A
-    countered offer closes and the counter becomes the open offer. A lapsed offer refuses 409
-    `offerExpired`; an answered one 409 `offerClosed`. Accepting records an agreed price and makes the
-    letter of intent available — no money moves. Audited as `marketplace.offer.<action>`.
+     The buyer's side requires `billing.payment.manage`, the seller's side `marketplace.sell`. The side
+    that did not make the offer counters (`amount_minor`, optional `terms`, `valid_days`), accepts or
+    declines it; the side that made it may withdraw it (409 `actionNotAllowed` otherwise). A countered
+    offer closes and the counter becomes the open offer. A lapsed offer refuses 409 `offerExpired`; an
+    answered one 409 `offerClosed`. Accepting records an agreed price and makes the letter of intent
+    available — no money moves. Audited as `marketplace.offer.<action>`.
 
     Args:
         listing_id (UUID):
@@ -132,11 +133,12 @@ def sync(
 ) -> ActOnMarketplaceListingOfferResponse200 | Error | None:
     """Counter, accept, decline or withdraw an open offer (buyer or seller).
 
-     The side that did not make the offer counters (`amount_minor`, optional `terms`, `valid_days`),
-    accepts or declines it; the side that made it may withdraw it (409 `actionNotAllowed` otherwise). A
-    countered offer closes and the counter becomes the open offer. A lapsed offer refuses 409
-    `offerExpired`; an answered one 409 `offerClosed`. Accepting records an agreed price and makes the
-    letter of intent available — no money moves. Audited as `marketplace.offer.<action>`.
+     The buyer's side requires `billing.payment.manage`, the seller's side `marketplace.sell`. The side
+    that did not make the offer counters (`amount_minor`, optional `terms`, `valid_days`), accepts or
+    declines it; the side that made it may withdraw it (409 `actionNotAllowed` otherwise). A countered
+    offer closes and the counter becomes the open offer. A lapsed offer refuses 409 `offerExpired`; an
+    answered one 409 `offerClosed`. Accepting records an agreed price and makes the letter of intent
+    available — no money moves. Audited as `marketplace.offer.<action>`.
 
     Args:
         listing_id (UUID):
@@ -168,11 +170,12 @@ async def asyncio_detailed(
 ) -> Response[ActOnMarketplaceListingOfferResponse200 | Error]:
     """Counter, accept, decline or withdraw an open offer (buyer or seller).
 
-     The side that did not make the offer counters (`amount_minor`, optional `terms`, `valid_days`),
-    accepts or declines it; the side that made it may withdraw it (409 `actionNotAllowed` otherwise). A
-    countered offer closes and the counter becomes the open offer. A lapsed offer refuses 409
-    `offerExpired`; an answered one 409 `offerClosed`. Accepting records an agreed price and makes the
-    letter of intent available — no money moves. Audited as `marketplace.offer.<action>`.
+     The buyer's side requires `billing.payment.manage`, the seller's side `marketplace.sell`. The side
+    that did not make the offer counters (`amount_minor`, optional `terms`, `valid_days`), accepts or
+    declines it; the side that made it may withdraw it (409 `actionNotAllowed` otherwise). A countered
+    offer closes and the counter becomes the open offer. A lapsed offer refuses 409 `offerExpired`; an
+    answered one 409 `offerClosed`. Accepting records an agreed price and makes the letter of intent
+    available — no money moves. Audited as `marketplace.offer.<action>`.
 
     Args:
         listing_id (UUID):
@@ -207,11 +210,12 @@ async def asyncio(
 ) -> ActOnMarketplaceListingOfferResponse200 | Error | None:
     """Counter, accept, decline or withdraw an open offer (buyer or seller).
 
-     The side that did not make the offer counters (`amount_minor`, optional `terms`, `valid_days`),
-    accepts or declines it; the side that made it may withdraw it (409 `actionNotAllowed` otherwise). A
-    countered offer closes and the counter becomes the open offer. A lapsed offer refuses 409
-    `offerExpired`; an answered one 409 `offerClosed`. Accepting records an agreed price and makes the
-    letter of intent available — no money moves. Audited as `marketplace.offer.<action>`.
+     The buyer's side requires `billing.payment.manage`, the seller's side `marketplace.sell`. The side
+    that did not make the offer counters (`amount_minor`, optional `terms`, `valid_days`), accepts or
+    declines it; the side that made it may withdraw it (409 `actionNotAllowed` otherwise). A countered
+    offer closes and the counter becomes the open offer. A lapsed offer refuses 409 `offerExpired`; an
+    answered one 409 `offerClosed`. Accepting records an agreed price and makes the letter of intent
+    available — no money moves. Audited as `marketplace.offer.<action>`.
 
     Args:
         listing_id (UUID):

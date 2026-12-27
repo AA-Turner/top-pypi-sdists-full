@@ -16,9 +16,8 @@ detection with UTF-8 fallback.
 
 Delimiter Detection
 -------------------
-``csv.Sniffer`` is tried first for automatic dialect detection.  When
-sniffing fails (very short files, unusual quoting) the extractor falls
-back to tab-delimited for ``.tsv`` files and comma-delimited otherwise.
+``csv.Sniffer`` checks commas, semicolons, tabs and pipes. When detection
+fails, the extractor falls back to tabs for ``.tsv`` and commas otherwise.
 
 Dependencies
 ------------
@@ -51,8 +50,9 @@ from sharepoint2text.parsing.models import (
 
 logger = logging.getLogger(__name__)
 
-# Maximum bytes used by csv.Sniffer for dialect detection
+# Limit the sample and prevent repeated letters or spaces becoming delimiters.
 _SNIFF_SAMPLE_SIZE = 8192
+_DELIMITER_CANDIDATES = ",;\t|"
 
 
 def _detect_and_decode(content: bytes) -> tuple[str, str]:
@@ -67,8 +67,11 @@ def _detect_and_decode(content: bytes) -> tuple[str, str]:
         encoding = best_match.encoding
         try:
             return str(best_match), encoding
-        except (UnicodeDecodeError, LookupError, ValueError):
-            pass
+        except (UnicodeDecodeError, LookupError, ValueError) as exc:
+            logger.warning(
+                "Using UTF-8 for delimited text",
+                extra={"error_type": type(exc).__name__, "fallback_encoding": "utf-8"},
+            )
 
     return content.decode("utf-8", errors="replace"), "utf-8"
 
@@ -78,6 +81,31 @@ def _is_tsv(path: str | None) -> bool:
     if not path:
         return False
     return path.lower().endswith(".tsv")
+
+
+def _parse_rows(text: str, path: str | None) -> list[list[str]]:
+    """Detect common table separators and preserve single-column values."""
+    if not text.strip():
+        return []
+
+    sample = text[:_SNIFF_SAMPLE_SIZE]
+    stream = io.StringIO(text)
+    if any(separator in sample for separator in _DELIMITER_CANDIDATES):
+        try:
+            dialect = csv.Sniffer().sniff(sample, delimiters=_DELIMITER_CANDIDATES)
+        except csv.Error as exc:
+            logger.warning(
+                "Using the default delimiter",
+                extra={
+                    "error_type": type(exc).__name__,
+                    "fallback_strategy": "default_delimiter",
+                },
+            )
+        else:
+            return list(csv.reader(stream, dialect=dialect))
+
+    delimiter = "\t" if _is_tsv(path) else ","
+    return list(csv.reader(stream, delimiter=delimiter))
 
 
 def read_csv(
@@ -106,29 +134,11 @@ def read_csv(
             text = raw
             detected_encoding = "utf-8"
 
-        # Parse the delimited data
-        rows: list[list[str]] = []
-        if text.strip():
-            dialect: Any = None
-            try:
-                sample = text[:_SNIFF_SAMPLE_SIZE]
-                dialect = csv.Sniffer().sniff(sample)
-            except csv.Error:
-                pass
-
-            if dialect is None:
-                delimiter = "\t" if _is_tsv(path) else ","
-                reader = csv.reader(io.StringIO(text), delimiter=delimiter)
-            else:
-                reader = csv.reader(io.StringIO(text), dialect=dialect)
-
-            for row in reader:
-                rows.append(row)
+        rows = _parse_rows(text, path)
 
         logger.debug(
-            "Extracted delimited text: rows=%d, encoding=%s",
-            len(rows),
-            detected_encoding,
+            "Extracted delimited text",
+            extra={"row_count": len(rows), "encoding": detected_encoding},
         )
 
         source_format = Path(path).suffix.lower().lstrip(".") if path else "csv"

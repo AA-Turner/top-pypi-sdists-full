@@ -67,9 +67,9 @@ def sync_detailed(
 ) -> Response[Any | Error]:
     """Remove a person from a file that is still editable.
 
-     Refused once the file is in review or approved — the reviewer decided on the set of people they saw,
-    and removing one afterwards would leave an approval attached to a file that no longer describes the
-    company.
+     Requires `marketplace.sell` in the seller's organisation. Refused once the file is in review or
+    approved — the reviewer decided on the set of people they saw, and removing one afterwards would
+    leave an approval attached to a file that no longer describes the company.
 
     Args:
         subject_id (UUID):
@@ -100,9 +100,9 @@ def sync(
 ) -> Any | Error | None:
     """Remove a person from a file that is still editable.
 
-     Refused once the file is in review or approved — the reviewer decided on the set of people they saw,
-    and removing one afterwards would leave an approval attached to a file that no longer describes the
-    company.
+     Requires `marketplace.sell` in the seller's organisation. Refused once the file is in review or
+    approved — the reviewer decided on the set of people they saw, and removing one afterwards would
+    leave an approval attached to a file that no longer describes the company.
 
     Args:
         subject_id (UUID):
@@ -128,9 +128,9 @@ async def asyncio_detailed(
 ) -> Response[Any | Error]:
     """Remove a person from a file that is still editable.
 
-     Refused once the file is in review or approved — the reviewer decided on the set of people they saw,
-    and removing one afterwards would leave an approval attached to a file that no longer describes the
-    company.
+     Requires `marketplace.sell` in the seller's organisation. Refused once the file is in review or
+    approved — the reviewer decided on the set of people they saw, and removing one afterwards would
+    leave an approval attached to a file that no longer describes the company.
 
     Args:
         subject_id (UUID):
@@ -159,9 +159,9 @@ async def asyncio(
 ) -> Any | Error | None:
     """Remove a person from a file that is still editable.
 
-     Refused once the file is in review or approved — the reviewer decided on the set of people they saw,
-    and removing one afterwards would leave an approval attached to a file that no longer describes the
-    company.
+     Requires `marketplace.sell` in the seller's organisation. Refused once the file is in review or
+    approved — the reviewer decided on the set of people they saw, and removing one afterwards would
+    leave an approval attached to a file that no longer describes the company.
 
     Args:
         subject_id (UUID):

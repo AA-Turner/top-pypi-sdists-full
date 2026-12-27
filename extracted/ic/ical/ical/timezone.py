@@ -8,19 +8,20 @@ unambiguously describe time information to aid in interoperability between
 different calendaring systems.
 """
 
-# pylint: disable=unnecessary-lambda
-
 from __future__ import annotations
 
+import bisect
 import copy
 import datetime
 import enum
 import logging
+import operator
 from dataclasses import dataclass
-from typing import Annotated, Any, Self
+from typing import Annotated, Any, ClassVar, Self
 from collections.abc import Iterable, Mapping
 
 from pydantic import (
+    AliasChoices,
     BeforeValidator,
     Field,
     PrivateAttr,
@@ -29,12 +30,13 @@ from pydantic import (
 )
 
 
+from .recurrence import build_rrule, rule_is_expandable
 from .component import ComponentModel
 from .iter import (
-    CachedTransitionTimeline,
     MergedIterable,
     RecurIterable,
     RulesetIterable,
+    SeekableIterable,
 )
 from .parse_context import get_parse_context
 from .types import ExtraProperty, Recur, Uri, UtcOffset
@@ -69,8 +71,9 @@ def _add_clamped(dt: datetime.datetime, delta: datetime.timedelta) -> datetime.d
 class Observance(ComponentModel):
     """A sub-component with properties for a set of timezone observances."""
 
-    # Has an alias of 'start'
-    dtstart: datetime.datetime
+    dtstart: datetime.datetime = Field(
+        validation_alias=AliasChoices("dtstart", "start")
+    )
     """The first onset datetime (local time) for the observance."""
 
     tz_offset_to: UtcOffset = Field(alias="tzoffsetto")
@@ -101,8 +104,7 @@ class Observance(ComponentModel):
 
     def __init__(self, **data: Any) -> None:
         """Initialize Observance."""
-        if "start" in data:
-            data["dtstart"] = data.pop("start")
+        # Keep **data so type checkers do not synthesize __init__ without the 'start' AliasChoice keyword.
         super().__init__(**data)
 
     @property
@@ -111,11 +113,16 @@ class Observance(ComponentModel):
         return self.dtstart
 
     def as_ruleset(self) -> Iterable[datetime.datetime | datetime.date]:
-        """Represent the occurrence as a rule of repeated dates or datetimes."""
+        """Represent the occurrence as a rule of repeated dates or datetimes.
+
+        Raises `ValueError` if the observance has an RSCALE rule that no
+        calendar system can expand.
+        """
         rrule = self.rrule
+        if rrule is None:
+            return RulesetIterable(self.start_datetime, [], self.rdate, [])
         if (
-            rrule is not None
-            and isinstance(rrule.until, datetime.datetime)
+            isinstance(rrule.until, datetime.datetime)
             and rrule.until.tzinfo is not None
         ):
             local_until = _add_clamped(
@@ -123,12 +130,16 @@ class Observance(ComponentModel):
                 self.tz_offset_from.offset,
             )
             rrule = rrule.model_copy(update={"until": local_until})
-        return RulesetIterable(
-            self.start_datetime,
-            [rrule.as_rrule(self.start_datetime)] if rrule else [],
-            self.rdate,
-            [],
-        )
+        if not rule_is_expandable(rrule):
+            # Yielding only the first onset would freeze the zone's offset.
+            # A ValueError becomes a `CalendarParseError` when the zone is
+            # resolved while parsing a calendar.
+            raise ValueError(
+                f"Cannot expand the RSCALE={rrule.rscale} rule of a VTIMEZONE "
+                "observance"
+            )
+        rule = build_rrule(rrule, self.start_datetime)
+        return RulesetIterable(self.start_datetime, [rule], self.rdate, [])
 
     @field_validator("dtstart")
     @classmethod
@@ -232,12 +243,16 @@ class Timezone(ComponentModel):
     # Unknown or unsupported properties
     extras: list[ExtraProperty] = Field(default_factory=list)
 
-    # Per-instance lazily-cached timeline over UTC-ordered observance transitions,
-    # so the (potentially centuries-long) recurrence expansion only runs once
-    # instead of on every `get_observance` lookup.
-    _observance_timeline: CachedTransitionTimeline[_Transition] | None = PrivateAttr(
-        default=None
+    _eq_ignored_private_attrs: ClassVar[frozenset[str]] = (
+        ComponentModel._eq_ignored_private_attrs | {"_year_transitions"}
     )
+
+    # Per-year cached UTC-ordered transitions `(utc_onset, transition)` covering
+    # `[year - 1d, year + 1y + 1d)` so hot-path `utcoffset()`/`fromutc()` lookups
+    # run in O(1) without materializing centuries of history from 1601.
+    _year_transitions: dict[
+        int, list[tuple[datetime.datetime | datetime.date, _Transition]]
+    ] = PrivateAttr(default_factory=dict)
 
     @classmethod
     def from_tzif(cls, key: str, start: datetime.datetime = _TZ_START) -> Timezone:
@@ -299,11 +314,7 @@ class Timezone(ComponentModel):
                 f"Fixed-offset datetime.timezone ({tzinfo}) is not supported; "
                 "convert to datetime.UTC or an IANA zoneinfo.ZoneInfo."
             )
-        key = (
-            tzinfo.timezone.tz_id
-            if isinstance(tzinfo, IcsTimezoneInfo)
-            else str(tzinfo)
-        )
+        key = tzinfo_tz_id(tzinfo)
         if not key.strip() or any(ord(ch) < 32 or ord(ch) == 127 for ch in key):
             raise timezoneinfo.TimezoneInfoError(
                 "TZID cannot be empty or contain control characters"
@@ -314,7 +325,7 @@ class Timezone(ComponentModel):
 
     def _observances(
         self,
-    ) -> Iterable[tuple[datetime.datetime | datetime.date, _Transition]]:
+    ) -> SeekableIterable[tuple[datetime.datetime | datetime.date, _Transition]]:
         return MergedIterable(
             [
                 RecurIterable(
@@ -329,11 +340,52 @@ class Timezone(ComponentModel):
             ]
         )
 
-    def _timeline(self) -> CachedTransitionTimeline[_Transition]:
-        """Return the lazily initialized UTC-ordered observance transition timeline."""
-        if self._observance_timeline is None:
-            self._observance_timeline = CachedTransitionTimeline(self._observances())
-        return self._observance_timeline
+    def _get_first_transition(self) -> _Transition | None:
+        first_pair = next(iter(self._observances()), None)
+        return first_pair[1] if first_pair is not None else None
+
+    def _transitions_for_year(
+        self, year: int
+    ) -> list[tuple[datetime.datetime | datetime.date, _Transition]]:
+        """Return sorted `(utc_onset, transition)` entries covering `year` ± 1 day.
+
+        Includes the transition active entering `year - 1d` (if any) plus every
+        transition with `utc_onset < (year + 1)-01-03`. Uses O(1) seeking to
+        `year - 1` so centuries-old VTIMEZONE rules (e.g. 1601) never expand
+        historical transitions.
+        """
+        if (cached := self._year_transitions.get(year)) is not None:
+            return cached
+
+        year_start = datetime.datetime(year, 1, 1)
+        lo_needed = _add_clamped(year_start, -_DAY)
+        hi_bound = (
+            datetime.datetime(year + 1, 1, 3)
+            if year < datetime.MAXYEAR
+            else datetime.datetime.max
+        )
+        seek_start = datetime.datetime(max(1, year - 1), 1, 1)
+
+        window: list[tuple[datetime.datetime | datetime.date, _Transition]] = []
+        for onset, transition in self._observances().iter_after(seek_start):
+            if onset >= hi_bound:
+                break
+            window.append((onset, transition))
+
+        # If the seek window doesn't already cover `lo_needed` (e.g. a fixed-offset
+        # zone from 1970 or an observance rule that stopped years earlier), find
+        # the latest transition <= lo_needed from the beginning.
+        if not window or window[0][0] > lo_needed:
+            prior: tuple[datetime.datetime | datetime.date, _Transition] | None = None
+            for onset, transition in self._observances():
+                if onset > lo_needed:
+                    break
+                prior = (onset, transition)
+            if prior is not None and (not window or prior[0] < window[0][0]):
+                window.insert(0, prior)
+
+        self._year_transitions[year] = window
+        return window
 
     def _prior_observance(self, cur_info: _ObservanceInfo) -> _ObservanceInfo | None:
         """Infer the observance active before the first cached transition (index 0).
@@ -376,14 +428,16 @@ class Timezone(ComponentModel):
         if value.tzinfo is not None:
             raise ValueError("Start time must be in local time format")
 
-        timeline = self._timeline()
-        candidates = timeline.overlapping(
-            _add_clamped(value, -_DAY),
-            _add_clamped(value, _DAY),
-        )
-        if not candidates:
-            first = next(iter(timeline), None)
+        lo = _add_clamped(value, -_DAY)
+        hi = _add_clamped(value, _DAY)
+        items = self._transitions_for_year(value.year)
+        hi_idx = bisect.bisect_left(items, hi, key=operator.itemgetter(0))
+        if hi_idx == 0:
+            first = self._get_first_transition()
             return self._prior_observance(first.info) if first is not None else None
+        lo_after = bisect.bisect_right(items, lo, hi=hi_idx, key=operator.itemgetter(0))
+        first_idx = max(0, lo_after - 1)
+        candidates = [items[idx][1] for idx in range(first_idx, hi_idx)]
 
         for transition in reversed(candidates):
             delta = transition.info.offset_delta
@@ -400,16 +454,17 @@ class Timezone(ComponentModel):
         self, utc_naive: datetime.datetime
     ) -> tuple[datetime.timedelta, int]:
         """Return `(utc_offset, fold)` for a naive UTC timestamp."""
-        timeline = self._timeline()
-        transition = timeline.active_at(utc_naive)
-        if transition is None:
-            first = next(iter(timeline), None)
+        items = self._transitions_for_year(utc_naive.year)
+        index = bisect.bisect_right(items, utc_naive, key=operator.itemgetter(0))
+        if index == 0:
+            first = self._get_first_transition()
             offset = (
                 first.info.observance.tz_offset_from.offset
                 if first is not None
                 else _ZERO
             )
             return offset, 0
+        transition = items[index - 1][1]
         offset = transition.info.observance.tz_offset_to.offset
         delta = transition.info.offset_delta
         fold = 1 if delta < _ZERO and utc_naive + offset < transition.local_onset else 0
@@ -418,15 +473,13 @@ class Timezone(ComponentModel):
     def __copy__(self) -> Self:
         """Return a shallow copy of this timezone."""
         result = super().__copy__()
-        # Clear the cached timeline so the copy rebuilds on lookup rather than aliasing stale transitions.
-        result._observance_timeline = None
+        result._year_transitions = {}
         return result
 
     def __deepcopy__(self, memo: dict[int, Any] | None = None) -> Self:
         """Return an independent deep copy of this timezone."""
         result = super().__deepcopy__(memo)
-        # Clear the cached timeline so the copy rebuilds from its own copied observances.
-        result._observance_timeline = None
+        result._year_transitions = {}
         return result
 
     def model_copy(
@@ -434,8 +487,7 @@ class Timezone(ComponentModel):
     ) -> Self:
         """Return a copy of this timezone with optional field updates."""
         result = super().model_copy(update=update, deep=deep)
-        # Reset here too in case a Pydantic version's model_copy bypasses __copy__/__deepcopy__.
-        result._observance_timeline = None
+        result._year_transitions = {}
         return result
 
     @model_validator(mode="after")
@@ -540,6 +592,11 @@ class TimezoneModel(ComponentModel):
 
     timezones: list[Timezone] = Field(alias="vtimezone", default_factory=list)
     """Timezones associated with this calendar."""
+
+
+def tzinfo_tz_id(tzinfo: datetime.tzinfo) -> str:
+    """Return the RFC 5545 TZID string for a tzinfo."""
+    return tzinfo.timezone.tz_id if isinstance(tzinfo, IcsTimezoneInfo) else str(tzinfo)
 
 
 def build_tzinfos(timezones: list[Timezone]) -> dict[str, datetime.tzinfo]:

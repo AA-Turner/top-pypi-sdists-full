@@ -9,6 +9,7 @@ from __future__ import annotations
 import sys
 from abc import ABC, abstractmethod
 from collections.abc import Generator, Sequence
+from dataclasses import dataclass, field
 from datetime import datetime
 from itertools import zip_longest
 from numbers import Number
@@ -50,6 +51,19 @@ CompoundValue = Sequence[ScalarValue]
 VarValue = EventValue | RealValue | ScalarValue | StringValue | CompoundValue
 
 
+@dataclass
+class _Registration:
+    """State needed only until the VCD header is written."""
+
+    header_keywords: dict[str, str]
+    default_scope_type: ScopeType
+    scope_types: dict[ScopeTuple, ScopeType] = field(default_factory=dict)
+    scope_var_strs: dict[ScopeTuple, list[str]] = field(default_factory=dict)
+    scope_var_names: dict[ScopeTuple, set[str]] = field(default_factory=dict)
+    next_var_id: int = 1
+    initial_events: list[str] = field(default_factory=list)
+
+
 class VCDWriter:
     """Value Change Dump writer.
 
@@ -86,22 +100,20 @@ class VCDWriter:
         init_timestamp: TimeValue = 0,
     ) -> None:
         self._ofile: IO[str] = file
-        self._header_keywords: dict[str, str] = {
-            "$timescale": self._check_timescale(timescale),
-            "$date": str(datetime.now()) if date is None else date,
-            "$comment": comment,
-            "$version": version,
-        }
-        self._default_scope_type: ScopeType = ScopeType(default_scope_type)
+        # None once the header is written, which ends the registration phase.
+        self._registration: _Registration | None = _Registration(
+            default_scope_type=ScopeType(default_scope_type),
+            header_keywords={
+                "$timescale": self._check_timescale(timescale),
+                "$date": str(datetime.now()) if date is None else date,
+                "$comment": comment,
+                "$version": version,
+            },
+        )
         self._scope_sep: str = scope_sep
         self._check_values: bool = check_values
-        self._registering: bool = True
         self._closed: bool = False
         self._dumping: bool = True
-        self._next_var_id: int = 1
-        self._scope_var_strs: dict[ScopeTuple, list[str]] = {}
-        self._scope_var_names: dict[ScopeTuple, set[str]] = {}
-        self._scope_types: dict[ScopeTuple, ScopeType] = {}
         self._vars: list[Variable[Any]] = []
         self._timestamp: int = int(init_timestamp)
         self._last_dumped_ts: int | None = None
@@ -115,12 +127,17 @@ class VCDWriter:
         :param scope: The scope to set the type of.
         :type scope: str or sequence of str
         :param str scope_type: A valid scope type string.
+        :raises VCDPhaseError: if the registration phase has ended
         :raises ValueError: for invalid `scope_type`
 
         """
+        if self._closed:
+            raise VCDPhaseError("Cannot set scope type after close().")
+        elif self._registration is None:
+            raise VCDPhaseError("Cannot set scope type after registration phase.")
         scope_type = ScopeType(scope_type)
         scope_tuple = self._get_scope_tuple(scope)
-        self._scope_types[scope_tuple] = scope_type
+        self._registration.scope_types[scope_tuple] = scope_type
 
     def register_var(
         self,
@@ -163,9 +180,13 @@ class VCDWriter:
         """
         if self._closed:
             raise VCDPhaseError("Cannot register after close().")
-        elif not self._registering:
-            raise VCDPhaseError("Cannot register after time 0.")
+        elif self._registration is None:
+            raise VCDPhaseError("Cannot register after registration phase.")
         var_type = VarType(var_type)
+
+        # Without whitespace, the brackets are part of the escaped identifier.
+        if bit_index is not None and name.startswith("\\") and not name[-1].isspace():
+            name += " "
 
         if bit_index is None:
             ref = name
@@ -182,7 +203,7 @@ class VCDWriter:
 
         scope_tuple = self._get_scope_tuple(scope)
 
-        scope_names = self._scope_var_names.setdefault(scope_tuple, set())
+        scope_names = self._registration.scope_var_names.setdefault(scope_tuple, set())
         if ref in scope_names:
             raise KeyError(
                 f"Duplicate var {ref} in scope {self._scope_sep.join(scope_tuple)}"
@@ -225,7 +246,7 @@ class VCDWriter:
         else:
             size = var_size = sizes[0]
 
-        ident = _encode_identifier(self._next_var_id)
+        ident = _encode_identifier(self._registration.next_var_id)
 
         var_str = f"$var {var_type} {var_size} {ident} {ref} $end"
 
@@ -283,8 +304,8 @@ class VCDWriter:
 
         # Only alter state after the init value is known to be valid
         self._vars.append(var)
-        self._next_var_id += 1
-        self._scope_var_strs.setdefault(scope_tuple, []).append(var_str)
+        self._registration.next_var_id += 1
+        self._registration.scope_var_strs.setdefault(scope_tuple, []).append(var_str)
         scope_names.add(ref)
 
         return var
@@ -307,11 +328,11 @@ class VCDWriter:
         """
         if self._closed:
             raise VCDPhaseError("Cannot register after close().")
-        elif not self._registering:
-            raise VCDPhaseError("Cannot register after time 0.")
+        elif self._registration is None:
+            raise VCDPhaseError("Cannot register after registration phase.")
 
         scope_tuple = self._get_scope_tuple(scope)
-        scope_names = self._scope_var_names.setdefault(scope_tuple, set())
+        scope_names = self._registration.scope_var_names.setdefault(scope_tuple, set())
         if name in scope_names:
             raise KeyError(
                 f"Duplicate var {name} in scope {self._scope_sep.join(scope_tuple)}"
@@ -319,14 +340,14 @@ class VCDWriter:
 
         var_size = sum(var.size) if isinstance(var.size, Sequence) else var.size
         var_str = f"$var {var.type} {var_size} {var.ident} {name} $end"
-        self._scope_var_strs.setdefault(scope_tuple, []).append(var_str)
+        self._registration.scope_var_strs.setdefault(scope_tuple, []).append(var_str)
         scope_names.add(name)
 
     def dump_off(self, timestamp: TimeValue) -> None:
         """Suspend dumping to VCD file."""
         if self._closed:
             raise VCDPhaseError("Cannot dump_off() after close()")
-        if self._registering:
+        if self._registration is not None:
             self._finalize_registration()
         self._set_timestamp(timestamp)
         if not self._dumping:
@@ -344,7 +365,7 @@ class VCDWriter:
         """Resume dumping to VCD file."""
         if self._closed:
             raise VCDPhaseError("Cannot dump_on() after close()")
-        if self._registering:
+        if self._registration is not None:
             self._finalize_registration()
         self._set_timestamp(timestamp)
         if self._dumping:
@@ -387,8 +408,14 @@ class VCDWriter:
         .. Note::
 
             :meth:`change()` may be called multiple times before the timestamp
-            progresses past 0. The last value change for each variable will go into the
-            $dumpvars section.
+            progresses past the initial timestamp. The last value change for each
+            variable will go into the $dumpvars section.
+
+        .. Note::
+
+            Events have no value to include in the $dumpvars section. Events that occur
+            at the initial timestamp are instead written immediately after it, once for
+            each call to :meth:`change()`.
 
         :param Variable var: :class:`Variable` instance (i.e. from
                              :meth:`register_var()`).
@@ -415,7 +442,7 @@ class VCDWriter:
         if timestamp < self._timestamp:
             raise VCDPhaseError(f"Out of order timestamp: {timestamp}")
         elif timestamp > self._timestamp:
-            if self._registering:
+            if self._registration is not None:
                 self._finalize_registration()
             self._timestamp = int(timestamp)
 
@@ -423,13 +450,17 @@ class VCDWriter:
             return
 
         var.value = value
-        if self._dumping and not self._registering:
+        if self._dumping and self._registration is None:
             # Unroll for performance: self._dump_timestamp()
             if self._timestamp != self._last_dumped_ts:
                 self._last_dumped_ts = self._timestamp
                 _ = self._ofile.write(f"#{self._timestamp}\n{val_str}\n")
             else:
                 _ = self._ofile.write(f"{val_str}\n")
+        elif self._registration is not None and var.type == VarType.event:
+            # The value dump excludes events, so hold on to those that occur before the
+            # header is written.
+            self._registration.initial_events.append(val_str)
 
     # The remaining checks below guard against callers that are not themselves
     # type checked, which is why the checker considers them redundant.
@@ -497,15 +528,15 @@ class VCDWriter:
         """
         if self._closed:
             raise VCDPhaseError("Cannot flush() after close()")
-        if self._registering:
+        if self._registration is not None:
             self._finalize_registration()
         if timestamp is not None:
             self._set_timestamp(timestamp)
             self._dump_timestamp()
         self._ofile.flush()
 
-    def _gen_header(self) -> Generator[str, None, None]:
-        for kwname, kwvalue in sorted(self._header_keywords.items()):
+    def _gen_header(self, registration: _Registration) -> Generator[str, None, None]:
+        for kwname, kwvalue in sorted(registration.header_keywords.items()):
             if not kwvalue:
                 continue
             lines = kwvalue.split("\n")
@@ -518,17 +549,15 @@ class VCDWriter:
                 yield "$end"
 
         prev_scope: ScopeTuple = ()
-        for scope in sorted(self._scope_var_strs):
-            var_strs = self._scope_var_strs.pop(scope)
-
+        for scope, var_strs in sorted(registration.scope_var_strs.items()):
             for i, (prev, this) in enumerate(zip_longest(prev_scope, scope)):
                 if prev != this:
                     for _ in prev_scope[i:]:
                         yield "$upscope $end"
 
                     for j, name in enumerate(scope[i:]):
-                        scope_type = self._scope_types.get(
-                            scope[: i + j + 1], self._default_scope_type
+                        scope_type = registration.scope_types.get(
+                            scope[: i + j + 1], registration.default_scope_type
                         )
                         yield f"$scope {scope_type.value} {name} $end"
                     break
@@ -545,17 +574,14 @@ class VCDWriter:
         yield "$enddefinitions $end"
 
     def _finalize_registration(self) -> None:
-        assert self._registering
-        _ = self._ofile.write("\n".join(self._gen_header()) + "\n")
+        assert self._registration is not None
+        _ = self._ofile.write("\n".join(self._gen_header(self._registration)) + "\n")
         if self._vars:
             self._dump_timestamp()
             self._dump_values("$dumpvars")
-        self._registering = False
-
-        # This state is not needed after registration phase.
-        self._header_keywords.clear()
-        self._scope_types.clear()
-        self._scope_var_names.clear()
+        for val_str in self._registration.initial_events:
+            _ = self._ofile.write(f"{val_str}\n")
+        self._registration = None
 
 
 ValueType = TypeVar("ValueType")

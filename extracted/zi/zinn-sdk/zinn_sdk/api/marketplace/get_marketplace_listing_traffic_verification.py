@@ -69,8 +69,9 @@ def sync_detailed(
     """The GA4 verified-traffic connection on your listing.
 
      `Not_connected`, `awaiting_property` (Google said yes, pick the property), `active` (figures on the
-    listing) or `needs_reconnect` (Google no longer accepts the grant). Never the token: it lives in
-    Vault.
+    listing), `needs_reconnect` (Google no longer accepts the grant) or `disconnecting` (you
+    disconnected: the figures are gone and nothing is read, and our copy of the key is still being
+    deleted; tried again every five minutes until it is gone). Never the token: it lives in Vault.
 
     Args:
         listing_id (UUID):
@@ -102,8 +103,9 @@ def sync(
     """The GA4 verified-traffic connection on your listing.
 
      `Not_connected`, `awaiting_property` (Google said yes, pick the property), `active` (figures on the
-    listing) or `needs_reconnect` (Google no longer accepts the grant). Never the token: it lives in
-    Vault.
+    listing), `needs_reconnect` (Google no longer accepts the grant) or `disconnecting` (you
+    disconnected: the figures are gone and nothing is read, and our copy of the key is still being
+    deleted; tried again every five minutes until it is gone). Never the token: it lives in Vault.
 
     Args:
         listing_id (UUID):
@@ -130,8 +132,9 @@ async def asyncio_detailed(
     """The GA4 verified-traffic connection on your listing.
 
      `Not_connected`, `awaiting_property` (Google said yes, pick the property), `active` (figures on the
-    listing) or `needs_reconnect` (Google no longer accepts the grant). Never the token: it lives in
-    Vault.
+    listing), `needs_reconnect` (Google no longer accepts the grant) or `disconnecting` (you
+    disconnected: the figures are gone and nothing is read, and our copy of the key is still being
+    deleted; tried again every five minutes until it is gone). Never the token: it lives in Vault.
 
     Args:
         listing_id (UUID):
@@ -161,8 +164,9 @@ async def asyncio(
     """The GA4 verified-traffic connection on your listing.
 
      `Not_connected`, `awaiting_property` (Google said yes, pick the property), `active` (figures on the
-    listing) or `needs_reconnect` (Google no longer accepts the grant). Never the token: it lives in
-    Vault.
+    listing), `needs_reconnect` (Google no longer accepts the grant) or `disconnecting` (you
+    disconnected: the figures are gone and nothing is read, and our copy of the key is still being
+    deleted; tried again every five minutes until it is gone). Never the token: it lives in Vault.
 
     Args:
         listing_id (UUID):

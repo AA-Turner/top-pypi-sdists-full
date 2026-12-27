@@ -1,1 +1,0 @@
-import"./rolldown-runtime-CWfV2p-C.js";function emptyCompositorWidgetValue(){return{}}function isCompositorWidgetValue(e){return typeof e==`object`&&!!e&&!Array.isArray(e)}export{isCompositorWidgetValue as n,emptyCompositorWidgetValue as t};

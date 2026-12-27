@@ -154,6 +154,82 @@ class TestRecordUri(TestCase):
         )
         self.assertEqual(rdata, record.values[0].rdata_text)
 
+    def test_target_case(self):
+        zone = Zone('unit.tests.', [])
+
+        # case is preserved, paths etc. are case-sensitive
+        target = 'krb5srv:m:kkdcp:https://KDC.unit.tests/KdcProxy'
+        record = Record.new(
+            zone,
+            '_kerberos',
+            {
+                'type': 'URI',
+                'ttl': 32,
+                'value': {'priority': 1, 'weight': 2, 'target': target},
+            },
+        )
+        self.assertEqual(target, record.values[0].target)
+        self.assertEqual(target, record.data['value']['target'])
+        self.assertEqual([f'1 2 "{target}"'], record.to_rrset().rdatas)
+
+    def test_target_encoding(self):
+        for target, expected in (
+            # the host is idna encoded, the case of the path is preserved
+            (
+                'https://www.Déjà.unit.tests/Some/Path',
+                'https://www.xn--dj-kia8a.unit.tests/Some/Path',
+            ),
+            # including its first label
+            (
+                'https://Déjà.unit.tests/Path',
+                'https://xn--dj-kia8a.unit.tests/Path',
+            ),
+            # it's lowercased as a whole, the last letter matters here
+            ('https://www.ΟΔΟΣ.gr/Path', 'https://www.xn--pxavbq.gr/Path'),
+            # user and port are kept
+            (
+                'https://User@Déjà.unit.tests:8443/Path',
+                'https://User@xn--dj-kia8a.unit.tests:8443/Path',
+            ),
+            (
+                'https://Usér:Pass@www.unit.tests:8443/Path',
+                'https://Us%C3%A9r:Pass@www.unit.tests:8443/Path',
+            ),
+            # everything else is percent-encoded
+            (
+                'https://www.unit.tests/a.Été.html?Q=é&b#Fé',
+                'https://www.unit.tests/a.%C3%89t%C3%A9.html?Q=%C3%A9&b#F%C3%A9',
+            ),
+            # there's no host here
+            ('mailto:André@unit.tests', 'mailto:Andr%C3%A9@unit.tests'),
+            # existing escapes are left alone, with and without utf-8
+            (
+                'https://www.unit.tests/%C3%89t%c3%a9/É',
+                'https://www.unit.tests/%C3%89t%c3%a9/%C3%89',
+            ),
+            (
+                'https://www.unit.tests/%C3%89t%c3%a9',
+                'https://www.unit.tests/%C3%89t%c3%a9',
+            ),
+        ):
+            value = UriValue({'priority': 1, 'weight': 2, 'target': target})
+            self.assertEqual(expected, value.target)
+            # encoding it again doesn't change it
+            self.assertEqual(expected, UriValue(value).target)
+
+        # template placeholders still work
+        value = UriValue(
+            {
+                'priority': 1,
+                'weight': 2,
+                'target': 'https://Déjà.{zone_name}/É/{needle}',
+            }
+        )
+        self.assertEqual(
+            'https://xn--dj-kia8a.unit.tests/%C3%89/42',
+            value.template({'zone_name': 'unit.tests', 'needle': 42}).target,
+        )
+
     def test_uri_value(self):
         a = UriValue({'priority': 0, 'weight': 0, 'target': 'tel:123-123-1234'})
         b = UriValue({'priority': 1, 'weight': 0, 'target': 'tel:123-123-1234'})
@@ -240,6 +316,40 @@ class TestRecordUri(TestCase):
                 },
             },
         )
+
+        # permit a bare service label, e.g. Kerberos KDC discovery
+        # (_kerberos.REALM, MIT krb5 / FreeIPA)
+        for name in ('_kerberos', '_kpasswd', '_kerberos-adm'):
+            Record.new(
+                self.zone,
+                name,
+                {
+                    'type': 'URI',
+                    'ttl': 600,
+                    'value': {
+                        'priority': 0,
+                        'weight': 100,
+                        'target': 'krb5srv:m:udp:kdc1.unit.tests.',
+                    },
+                },
+            )
+
+        # bare wildcard is still invalid
+        with self.assertRaises(ValidationError) as ctx:
+            Record.new(
+                self.zone,
+                '*',
+                {
+                    'type': 'URI',
+                    'ttl': 600,
+                    'value': {
+                        'priority': 1,
+                        'weight': 2,
+                        'target': 'http://foo.bar.baz.',
+                    },
+                },
+            )
+        self.assertEqual(['invalid name for URI record'], ctx.exception.reasons)
 
         # invalid name
         with self.assertRaises(ValidationError) as ctx:
@@ -485,70 +595,78 @@ class TestRecordUri(TestCase):
     def test_name_rfc_validator(self):
         validate = UriNameRfcValidator('uri-name-rfc').validate
 
+        def check(name):
+            return validate(UriRecord, name, f'{name}.unit.tests.', {})
+
         for name in (
+            # RFC 6335 service + protocol
             '_ftp._tcp',
             '_http._tcp',
             '_xmpp-client._tcp',
             '_a._tcp',
-            '_ftp._tcp.region1',
-            '*._tcp',
             '_a1._tcp',
+            # RFC 6335 allows a leading digit
+            '_9pfs._tcp',
+            '_3com-amp3',
+            # Enumservice type with no subtype, e.g. Kerberos KDC discovery
+            '_kerberos',
+            '_kpasswd',
+            '_kerberos-adm',
+            # Enumservice type and subtypes, reversed, one label each
+            '_c._b._a',
+            # Enumservice labels may be up to 32 characters
+            '_' + 'a' * 32,
+            '_sixteen-chars-xx',
+            # Enumservice allows `--`, RFC 6335 doesn't, either is enough
+            '_f--p._tcp',
+            # service labels below the zone apex, at host `corp`/`region1`
+            '_kerberos.corp',
+            '_ftp._tcp.region1',
+            '_ftp.tcp',
+            # wildcard first label
+            '*._tcp',
+            '*._kerberos.corp',
+            # case-insensitive
+            '_FTP._TCP',
         ):
+            self.assertEqual([], check(name), name)
+
+        # no leading _ label
+        for name in ('', 'kerberos', 'ftp._tcp', 'ftp.tcp', '*', '*.corp'):
             self.assertEqual(
-                [], validate(UriRecord, name, f'{name}.unit.tests.', {}), name
+                ['URI name must start with a _service label'], check(name), name
             )
 
-        # single-label name
-        self.assertEqual(
-            ['URI name must have at least two labels (_service._proto)'],
-            validate(UriRecord, '_ftp', '_ftp.unit.tests.', {}),
-        )
-        # empty name
-        self.assertEqual(
-            ['URI name must have at least two labels (_service._proto)'],
-            validate(UriRecord, '', 'unit.tests.', {}),
-        )
+        for label in (
+            # empty after the underscore
+            '_',
+            # too long
+            '_' + 'a' * 33,
+            # leading or trailing hyphen
+            '_-ftp',
+            '_ftp-',
+            # non US-ASCII
+            '_kérberos',
+            '_krb٣',
+            # other characters
+            '_ftp_x',
+            '_ftp*',
+            # E2U is reserved (RFC 6117 §11.8)
+            '_e2u',
+            '_E2U',
+            '_e2u-sip',
+        ):
+            self.assertEqual(
+                [f'invalid URI service label "{label}"'], check(label), label
+            )
 
-        # service label missing underscore
-        self.assertEqual(
-            ['invalid URI service label "ftp"'],
-            validate(UriRecord, 'ftp._tcp', 'ftp._tcp.unit.tests.', {}),
-        )
-        # service label too long (>15 chars after underscore)
-        long_svc = '_' + ('a' * 16)
-        self.assertEqual(
-            [f'invalid URI service label "{long_svc}"'],
-            validate(
-                UriRecord, f'{long_svc}._tcp', f'{long_svc}._tcp.u.t.', {}
-            ),
-        )
-        # service label starts with digit
-        self.assertEqual(
-            ['invalid URI service label "_1ftp"'],
-            validate(UriRecord, '_1ftp._tcp', '_1ftp._tcp.unit.tests.', {}),
-        )
-        # service label ends with hyphen
-        self.assertEqual(
-            ['invalid URI service label "_ftp-"'],
-            validate(UriRecord, '_ftp-._tcp', '_ftp-._tcp.unit.tests.', {}),
-        )
-        # service label contains consecutive hyphens
-        self.assertEqual(
-            ['invalid URI service label "_f--p"'],
-            validate(UriRecord, '_f--p._tcp', '_f--p._tcp.unit.tests.', {}),
-        )
-        # proto label missing underscore
-        self.assertEqual(
-            ['invalid URI proto label "tcp"'],
-            validate(UriRecord, '_ftp.tcp', '_ftp.tcp.unit.tests.', {}),
-        )
-        # both labels invalid
+        # every label in the leading run is checked, in order
         self.assertEqual(
             [
-                'invalid URI service label "ftp"',
-                'invalid URI proto label "tcp"',
+                'invalid URI service label "_b-"',
+                'invalid URI service label "_e2u"',
             ],
-            validate(UriRecord, 'ftp.tcp', 'ftp.tcp.unit.tests.', {}),
+            check('_c._b-._e2u.host'),
         )
 
     def test_rfc_name_validator_opt_in(self):
@@ -559,7 +677,7 @@ class TestRecordUri(TestCase):
             with self.assertRaises(ValidationError) as ctx:
                 Record.new(
                     zone,
-                    '_1ftp._tcp',
+                    '_ftp-._tcp',
                     {
                         'type': 'URI',
                         'ttl': 600,
@@ -571,7 +689,7 @@ class TestRecordUri(TestCase):
                     },
                 )
             self.assertEqual(
-                ['invalid URI service label "_1ftp"'], ctx.exception.reasons
+                ['invalid URI service label "_ftp-"'], ctx.exception.reasons
             )
 
             Record.new(

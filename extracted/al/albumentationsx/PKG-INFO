@@ -1,6 +1,6 @@
 Metadata-Version: 2.5
 Name: albumentationsx
-Version: 2.7.6
+Version: 2.7.7
 Summary: Fast, flexible, and advanced augmentation library for deep learning, computer vision, and medical imaging. Albumentations offers a wide range of transformations for both 2D (images, masks, bboxes, keypoints) and 3D (volume data, volumetric masks, keypoints) data, with optimized performance and seamless integration into ML workflows. Available under AGPL-3.0-only or a commercial license with agreed coverage for your team, products, and deployments.
 Project-URL: Homepage, https://albumentations.ai
 Project-URL: Documentation, https://albumentations.ai/docs/
@@ -114,7 +114,7 @@ For supplier questionnaires and purchasing documents, see
 
 ```bash
 # Install the PyTorch build for your platform first. For Linux CPU-only:
-pip install "torch>=2.13.0" --index-url https://download.pytorch.org/whl/cpu
+pip install "torch>=2.16.0" --index-url https://download.pytorch.org/whl/cpu
 
 # Then install AlbumentationsX with OpenCV.
 pip install "albumentationsx[headless]"
@@ -195,7 +195,7 @@ Install the PyTorch build for your CPU, CUDA, or MPS environment before installi
 CPU-only environment:
 
 ```bash
-pip install "torch>=2.13.0" --index-url https://download.pytorch.org/whl/cpu
+pip install "torch>=2.16.0" --index-url https://download.pytorch.org/whl/cpu
 ```
 
 For CUDA or macOS (MPS), use the matching command from the [PyTorch installation selector](https://pytorch.org/get-started/locally/).
@@ -311,7 +311,7 @@ See [data collection and opt-out](https://github.com/albumentations-team/Albumen
 - [ISONoise](https://albumentations.ai/explore/transform/ISONoise/)
 - [Illumination](https://albumentations.ai/explore/transform/Illumination/)
 - [ImageCompression](https://albumentations.ai/explore/transform/ImageCompression/)
-- [InvertImg](https://albumentations.ai/explore/transform/InvertImg/)
+- [Invert](https://albumentations.ai/explore/transform/Invert/)
 - [LensFlare](https://albumentations.ai/explore/transform/LensFlare/)
 - [MedianBlur](https://albumentations.ai/explore/transform/MedianBlur/)
 - [MotionBlur](https://albumentations.ai/explore/transform/MotionBlur/)
@@ -434,17 +434,23 @@ Use their public names through `albumentations`, such as `A.GibbsRinging` and `A
 | --------------------------------------------------------------------------------------- | :----: | :-----: | :----: | :-----: | :-------: |
 | [Affine3D](https://albumentations.ai/explore/transform/Affine3D/)                       | ✓      | ✓       | ✓      | ✓       | ✓         |
 | [CenterCrop3D](https://albumentations.ai/explore/transform/CenterCrop3D/)               | ✓      | ✓       | ✓      | ✓       | ✓         |
+| [ClipPercentiles](https://albumentations.ai/explore/transform/ClipPercentiles/)         | ✓      | ✓       |        |         |           |
 | [CoarseDropout3D](https://albumentations.ai/explore/transform/CoarseDropout3D/)         | ✓      | ✓       | ✓      | ✓       | ✓         |
+| [CoarseShuffle3D](https://albumentations.ai/explore/transform/CoarseShuffle3D/)         | ✓      | ✓       |        |         |           |
 | [CubicSymmetry](https://albumentations.ai/explore/transform/CubicSymmetry/)             | ✓      | ✓       | ✓      | ✓       | ✓         |
 | [ElasticTransform3D](https://albumentations.ai/explore/transform/ElasticTransform3D/)   | ✓      | ✓       | ✓      | ✓       | ✓         |
+| [FixedMeanContrast](https://albumentations.ai/explore/transform/FixedMeanContrast/)     | ✓      | ✓       |        |         |           |
 | [Flip3D](https://albumentations.ai/explore/transform/Flip3D/)                           | ✓      | ✓       | ✓      | ✓       | ✓         |
 | [GridShuffle3D](https://albumentations.ai/explore/transform/GridShuffle3D/)             | ✓      | ✓       | ✓      | ✓       | ✓         |
 | [Pad3D](https://albumentations.ai/explore/transform/Pad3D/)                             | ✓      | ✓       | ✓      | ✓       | ✓         |
 | [PadIfNeeded3D](https://albumentations.ai/explore/transform/PadIfNeeded3D/)             | ✓      | ✓       | ✓      | ✓       | ✓         |
+| [PatchSwap3D](https://albumentations.ai/explore/transform/PatchSwap3D/)                 | ✓      | ✓       |        |         |           |
 | [RandomCrop3D](https://albumentations.ai/explore/transform/RandomCrop3D/)               | ✓      | ✓       | ✓      | ✓       | ✓         |
 | [RandomResizedCrop3D](https://albumentations.ai/explore/transform/RandomResizedCrop3D/) | ✓      | ✓       | ✓      | ✓       | ✓         |
 | [RandomRotate90_3D](https://albumentations.ai/explore/transform/RandomRotate90_3D/)     | ✓      | ✓       | ✓      | ✓       | ✓         |
 | [Resize3D](https://albumentations.ai/explore/transform/Resize3D/)                       | ✓      | ✓       | ✓      | ✓       | ✓         |
+| [StdShiftIntensity](https://albumentations.ai/explore/transform/StdShiftIntensity/)     | ✓      | ✓       |        |         |           |
+| [TransposeAxes3D](https://albumentations.ai/explore/transform/TransposeAxes3D/)         | ✓      | ✓       | ✓      | ✓       | ✓         |
 
 ### Semantic segmentation on the Inria dataset
 

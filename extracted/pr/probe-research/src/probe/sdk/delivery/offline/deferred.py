@@ -385,7 +385,7 @@ def open_deferred_run(
     if not create.get(HOME_OF_SESSION_KEY):
         waiting_session = None  # it names its own experiment's project after all
     journal = Journal(Path(client.journal.dir), context=dict(client.journal.context or {}))
-    journal.attribution = client.journal.attribution
+    journal.attribution, journal.surface = client.journal.attribution, client.journal.surface
     parent_ref = create.get("home_of_run") or (create.get("body") or {}).get("parent_run_id")
     is_child = bool(create.get("home_of_run")) or str(parent_ref or "").startswith(LOCAL_PREFIX)
     kind = CHILD_CREATE_KIND if is_child else WAITING_CREATE_KIND if waiting_session else CREATE_KIND
@@ -447,7 +447,7 @@ def open_deferred_run(
 #: filer, so the line says who sets the project and how, where the agent reads it at once.
 INLINE_FILER_SETS = (
     "this chat's project, which you set: this chat is inline, so you file its runs (`probe session project set "
-    "<project>`: the researcher's project, or one that fits from `probe project list`; create one only when none "
+    "<project>`: the researcher's project, or one that fits from `probe project suggest`; create one only when none "
     "fits)"
 )
 #: A waiting run's close on a throwaway disk while its chat still has no project (B4, T8): the banner's title and

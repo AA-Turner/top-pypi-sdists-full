@@ -4,13 +4,23 @@
 from . import integer  # noqa: F401
 from . import boolean, date, date_time, duration, text  # noqa: F401
 from . import float as float_pkg  # noqa: F401
+from .duration import Duration
 from .extra import ExtraComponent, ExtraProperty, ExtraPropertyParameter
 from .cal_address import CalAddress, Role, CalendarUserType, ParticipationStatus
 from .const import CaseInsensitiveEnum, Classification, ExtensibleEnum
 from .geo import Geo
 from .period import FreeBusyType, Period
 from .priority import Priority
-from .recur import Frequency, Range, Recur, RecurrenceId, Weekday, WeekdayValue
+from .recur import (
+    Frequency,
+    MonthValue,
+    Range,
+    Recur,
+    RecurrenceId,
+    Skip,
+    Weekday,
+    WeekdayValue,
+)
 from .relation import RelatedTo, RelationshipType
 from .request_status import RequestStatus
 from .attachment import Attachment
@@ -27,9 +37,11 @@ __all__ = [
     "Classification",
     "Conference",
     "Display",
+    "Duration",
     "ExtensibleEnum",
     "Feature",
     "Frequency",
+    "MonthValue",
     "FreeBusyType",
     "Geo",
     "Image",
@@ -41,6 +53,7 @@ __all__ = [
     "RelatedTo",
     "RelationshipType",
     "RequestStatus",
+    "Skip",
     "Role",
     "ParticipationStatus",
     "UtcOffset",

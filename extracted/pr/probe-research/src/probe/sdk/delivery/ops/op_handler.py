@@ -116,13 +116,20 @@ def _delivery_scope(op: dict):
     op from an older SDK names no session: sent as before (drainer's session, at
     arrival). A run process's op goes as the run's (`X-Probe-Write-Origin`, R41); every
     other op, an older SDK's included, with no origin. Its own keep reason goes with it (`sdk/keep_secrets`), or
-    none: never the drainer's."""
+    none: never the drainer's. It goes out as the surface it was typed on (`probe` offline stays `cli`)."""
     from ...keep_secrets import use_keep_reason
-    from ..transport.headers import attribution_scope, event_at_scope, queued_origin_scope, queued_session_scope
+    from ..transport.headers import (
+        attribution_scope,
+        event_at_scope,
+        queued_origin_scope,
+        queued_session_scope,
+        use_queued_surface,
+    )
 
     with ExitStack() as scope:
         scope.enter_context(attribution_scope(op.get("attribution", "ambient")))
         scope.enter_context(queued_origin_scope(op.get("write_origin")))
+        scope.enter_context(use_queued_surface(op.get("surface")))
         scope.enter_context(use_keep_reason(op.get("keep_secrets")))
         if "agent_session" in op:
             scope.enter_context(queued_session_scope(op["agent_session"]))

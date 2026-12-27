@@ -422,6 +422,19 @@ def test_vcd_invalid_scope_type():
             vcd.set_scope_type("aaa.bbb", "InVaLiD")
 
 
+def test_vcd_set_scope_type_after_registration():
+    vcd = VCDWriter(sys.stdout, date="today")
+    var = vcd.register_var("aaa.bbb", "nn0", "integer", 8)
+    vcd.change(var, 0, 1)
+    vcd.set_scope_type("aaa.bbb", "fork")
+    vcd.change(var, 1, 2)
+    with pytest.raises(VCDPhaseError, match="after registration phase"):
+        vcd.set_scope_type("aaa.bbb", "task")
+    vcd.close()
+    with pytest.raises(VCDPhaseError, match="after close"):
+        vcd.set_scope_type("aaa.bbb", "task")
+
+
 def test_vcd_duplicate_var_name():
     with VCDWriter(sys.stdout, date="today") as vcd:
         _ = vcd.register_var("aaa.bbb", "nn0", "integer", 8)
@@ -470,6 +483,27 @@ def test_vcd_register_var_with_bit_index(capsys: pytest.CaptureFixture[str]) -> 
     assert "$var wire 5 # fxp[2:-2] $end" in out
     assert "$var wire 8 $ mem[0] $end" in out
     assert "$var wire 8 % mem[1] $end" in out
+
+
+@pytest.mark.parametrize(
+    "name, size, bit_index, expected",
+    [
+        (r"\a.b", 1, 3, r"\a.b [3]"),
+        (r"\mem[0]", 8, (7, 0), r"\mem[0] [7:0]"),
+        ("\\mem[0] ", 8, (7, 0), r"\mem[0] [7:0]"),
+        (r"\mem[0]", 8, None, r"\mem[0]"),
+    ],
+)
+def test_vcd_register_var_escaped_name(
+    capsys: pytest.CaptureFixture[str],
+    name: str,
+    size: int,
+    bit_index: int | tuple[int, int] | None,
+    expected: str,
+) -> None:
+    with VCDWriter(sys.stdout, date="") as vcd:
+        _ = vcd.register_var("scope", name, "wire", size, bit_index=bit_index)
+    assert f"$var wire {size} ! {expected} $end" in split_lines(capsys)
 
 
 def test_vcd_register_var_duplicate_bit_index() -> None:
@@ -602,6 +636,38 @@ def test_vcd_multiple_events(capsys: pytest.CaptureFixture[str]):
         "1!",
         "1!",
         "#3",
+        "1!",
+    ]
+
+    assert expected_lines == split_lines(capsys)
+
+
+@pytest.mark.parametrize("init_timestamp", (0, 5))
+def test_vcd_initial_events(capsys: pytest.CaptureFixture[str], init_timestamp: int):
+    with VCDWriter(sys.stdout, date="", init_timestamp=init_timestamp) as vcd:
+        a = vcd.register_var("scope", "a", "event")
+        b = vcd.register_var("scope", "b", "wire", 1, init=0)
+        _ = vcd.register_var("scope", "c", "event")
+        vcd.change(a, init_timestamp, True)
+        vcd.change(b, init_timestamp, 1)
+        vcd.change(a, init_timestamp, True)
+        vcd.change(a, init_timestamp + 1, True)
+
+    expected_lines = [
+        "$timescale 1 us $end",
+        "$scope module scope $end",
+        "$var event 1 ! a $end",
+        '$var wire 1 " b $end',
+        "$var event 1 # c $end",
+        "$upscope $end",
+        "$enddefinitions $end",
+        f"#{init_timestamp}",
+        "$dumpvars",
+        '1"',
+        "$end",
+        "1!",
+        "1!",
+        f"#{init_timestamp + 1}",
         "1!",
     ]
 

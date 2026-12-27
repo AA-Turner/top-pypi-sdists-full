@@ -54,6 +54,37 @@ class TiktokShopCreatorInput(TypedDict, total=False):
     """Optional; omit it and routing is unchanged, with the cheapest source serving. Choose `best_value` to prefer the source with the lowest price per quality-weighted benchmark score, or `best_quality` to prefer the source with the highest published benchmark score, which may choose a dearer source even for a small score difference. This can raise your price: when a dearer source scores better, you are quoted and charged its price. Sources without a current benchmark are tried last, and the request is never refused for lacking one. Cannot be combined with `preferLatencyUnderMs`. Has no effect on an API without a benchmark, and on a paginated walk applies to the first page only: later pages stay with the source that page chose, at the price it was quoted."""
     region: NotRequired[Literal["us", "US"]]
     """Country code of the TikTok Shop market. Only the US market is served; creators in other markets are not available. Default: us."""
+    requireFields: NotRequired[
+        list[
+            Literal[
+                "audienceAge",
+                "audienceGender",
+                "audienceLocations",
+                "avgCommissionRange",
+                "avgLiveLikes",
+                "avgLiveViews",
+                "avgVideoComments",
+                "avgVideoLikes",
+                "avgVideoViews",
+                "brandCollaborations",
+                "bucket",
+                "categoryId",
+                "gender",
+                "gpm",
+                "liveCount",
+                "liveEngagementRate",
+                "postRate",
+                "promotedProducts",
+                "rating",
+                "sharePct",
+                "state",
+                "videoCount",
+                "videoEngagementRate",
+            ]
+            | str
+        ]
+    ]
+    """Optional; omit it and a creator not collected yet may come back as the shorter record. Name the output fields this request must be able to return, for example `promotedProducts` or `audienceAge`, and it is served only by a source that returns every one of them, so you never get the shorter record and a creator not collected yet fails as before. Fields you do not name are still returned whenever the serving source has them. A named field can still be absent on a creator that genuinely lacks it. Naming a combination that no single source returns together is refused as invalid input, with no charge."""
     source: NotRequired[list[str]]
     """Optional and experimental: its behavior may change. We recommend leaving it out and letting automatic routing choose: routing serves the cheapest source, uses cheaper sources as they are added, and fails over to another source when one fails, so your requests are not tied to the uptime of one source. To control cost, set a price ceiling instead: on requests paid from your AnyAPI wallet, the `max_cost_usd` REST query parameter or MCP `run_api` argument skips any source that would charge more, and refuses the request with no charge if none is left. Avoid pinning a single source, especially with `allowFallbacks` false: when that source has an outage your requests fail while others are served. If you send it, list source ids from this endpoint's `lanes[].source.id` in /catalog or /apis; they are tried first in the order given, then the others, unless `allowFallbacks` is false. You are charged for the source that serves, plus any source tried before it that charged for its attempt, and never more than the most this endpoint can cost with the sources that may serve. An id that does not serve this endpoint is rejected as invalid input with no charge; a listed source that is not serving right now is skipped and another source serves, or, with `allowFallbacks` false, the request is refused with no charge. On a paginated walk, later pages must include the source that served page one, or omit `source`, unless no listed source is serving right now."""
 
@@ -70,7 +101,7 @@ class TiktokShopProductInput(TypedDict, total=False):
     preferQuality: NotRequired[Literal["best_value", "best_quality"]]
     """Optional; omit it and routing is unchanged, with the cheapest source serving. Choose `best_value` to prefer the source with the lowest price per quality-weighted benchmark score, or `best_quality` to prefer the source with the highest published benchmark score, which may choose a dearer source even for a small score difference. This can raise your price: when a dearer source scores better, you are quoted and charged its price. Sources without a current benchmark are tried last, and the request is never refused for lacking one. Cannot be combined with `preferLatencyUnderMs`. Has no effect on an API without a benchmark, and on a paginated walk applies to the first page only: later pages stay with the source that page chose, at the price it was quoted."""
     region: NotRequired[str]
-    """Two-letter country code for the proxy location used to access region-specific products (e.g. US, GB, FR). Defaults to US."""
+    """Two-letter code of the country the product is sold in (e.g. US, GB, FR). Without it we look in the US shop only, and a product sold elsewhere comes back as not found."""
     requireFields: NotRequired[
         list[Literal["brand", "name", "specifications", "value"] | str]
     ]
@@ -154,7 +185,7 @@ class TiktokShopProductReviewsInput(TypedDict, total=False):
     preferQuality: NotRequired[Literal["best_value", "best_quality"]]
     """Optional; omit it and routing is unchanged, with the cheapest source serving. Choose `best_value` to prefer the source with the lowest price per quality-weighted benchmark score, or `best_quality` to prefer the source with the highest published benchmark score, which may choose a dearer source even for a small score difference. This can raise your price: when a dearer source scores better, you are quoted and charged its price. Sources without a current benchmark are tried last, and the request is never refused for lacking one. Cannot be combined with `preferLatencyUnderMs`. Has no effect on an API without a benchmark, and on a paginated walk applies to the first page only: later pages stay with the source that page chose, at the price it was quoted."""
     region: NotRequired[str]
-    """Two-letter country code of the product's shop region (e.g. US). Strongly recommended for correct results."""
+    """Two-letter code of the country the product is sold in (e.g. US, GB, FR). Without it we look in the US shop only, and a product sold elsewhere comes back as not found."""
     requireFields: NotRequired[list[Literal["rating"] | str]]
     """Optional; omit it and routing is unchanged, with the cheapest source serving. Name the output fields this request must be able to return, for example `rating`, and it is served only by a source that returns every one of them. Fields you do not name are still returned whenever the serving source has them. This can raise your price: when the cheapest source cannot return a named field, a dearer source serves, and you are quoted and charged its price. A named field can still be empty on a review that genuinely lacks it. Naming a combination that no single source returns together is refused as invalid input, with no charge."""
     source: NotRequired[list[str]]
@@ -187,7 +218,7 @@ class TiktokShopSearchInput(TypedDict, total=False):
             "JP",
         ]
     ]
-    """Country code of the TikTok Shop market to search (e.g. US). Default: US."""
+    """Country code of the TikTok Shop market to search (e.g. US). Without it we search the US shop only. Default: US."""
     ignoreSources: NotRequired[list[str]]
     """Optional. Source ids to skip for this request, taken from this endpoint's `lanes[].source.id`. The cheapest remaining source serves. You are charged for the source that serves, plus any source tried before it that charged for its attempt, and never more than the most this endpoint can cost with the remaining sources. An id that does not serve this endpoint, or that is also in `source`, is rejected as invalid input with no charge; skipping every source is rejected the same way."""
     limit: NotRequired[int]
@@ -267,7 +298,7 @@ class TiktokShopSearchSuggestionsInput(TypedDict, total=False):
     allowFallbacks: NotRequired[bool]
     """Optional, default true. We recommend leaving it out. Setting it to false is experimental (its behavior may change) and ties the request to the sources listed in `source`: only they may serve, the request is refused with no charge if none of them can, and no other source rescues it when they fail. To control cost, set `max_cost_usd` instead: the REST query parameter or MCP `run_api` argument, on requests paid from your AnyAPI wallet. When true, the listed sources are tried first and any other source may serve after them, at the normal price. Default: true."""
     country: NotRequired[str]
-    """Two-letter country code of the TikTok Shop market (e.g. US). Default: US."""
+    """Two-letter country code of the TikTok Shop market (e.g. US). Without it we return suggestions for the US shop only. Default: US."""
     ignoreSources: NotRequired[list[str]]
     """Optional. Source ids to skip for this request, taken from this endpoint's `lanes[].source.id`. The cheapest remaining source serves. You are charged for the source that serves, plus any source tried before it that charged for its attempt, and never more than the most this endpoint can cost with the remaining sources. An id that does not serve this endpoint, or that is also in `source`, is rejected as invalid input with no charge; skipping every source is rejected the same way."""
     language: NotRequired[str]
@@ -439,58 +470,69 @@ class TiktokShopCreatorData(BaseModel):
     model_config = ConfigDict(extra="allow", populate_by_name=True)
 
     audience_age: list[TiktokShopCreatorAudienceAge] | None = Field(
-        default=None, alias="audienceAge", description="Follower age distribution."
+        default=None,
+        alias="audienceAge",
+        description="Follower age distribution. Null on the shorter record.",
     )
     audience_gender: list[TiktokShopCreatorAudienceGender] | None = Field(
         default=None,
         alias="audienceGender",
-        description="Follower gender distribution.",
+        description="Follower gender distribution. Null on the shorter record.",
     )
     audience_locations: list[TiktokShopCreatorAudienceLocation] | None = Field(
-        default=None, alias="audienceLocations", description="Top follower locations."
+        default=None,
+        alias="audienceLocations",
+        description="Top follower locations. Null on the shorter record.",
     )
     avg_commission_range: str | None = Field(
         default=None,
         alias="avgCommissionRange",
-        description="Banded average affiliate commission rate the creator earns. Empty when upstream does not publish it.",
+        description="Banded average affiliate commission rate the creator earns. Empty when upstream does not publish it. Null on the shorter record.",
     )
     avg_live_likes: float | None = Field(
-        default=None, alias="avgLiveLikes", description="Average likes per live stream."
+        default=None,
+        alias="avgLiveLikes",
+        description="Average likes per live stream. Null on the shorter record.",
     )
     avg_live_views: float | None = Field(
         default=None,
         alias="avgLiveViews",
-        description="Average viewers per live stream.",
+        description="Average viewers per live stream. Null on the shorter record.",
     )
     avg_video_comments: float | None = Field(
         default=None,
         alias="avgVideoComments",
-        description="Average comments per video.",
+        description="Average comments per video. Null on the shorter record.",
     )
     avg_video_likes: float | None = Field(
-        default=None, alias="avgVideoLikes", description="Average likes per video."
+        default=None,
+        alias="avgVideoLikes",
+        description="Average likes per video. Null on the shorter record.",
     )
     avg_video_views: float | None = Field(
-        default=None, alias="avgVideoViews", description="Average views per video."
+        default=None,
+        alias="avgVideoViews",
+        description="Average views per video. Null on the shorter record.",
     )
     bio: str | None = Field(default=None, description="Creator bio text.")
     brand_collaborations: int | None = Field(
         default=None,
         alias="brandCollaborations",
-        description="Number of distinct brands the creator has collaborated with.",
+        description="Number of distinct brands the creator has collaborated with. Null on the shorter record.",
     )
     categories: list[TiktokShopCreatorCategorie] | None = Field(
-        default=None, description="TikTok Shop categories the creator sells in."
+        default=None,
+        description="TikTok Shop categories the creator sells in. On the shorter record, names only.",
     )
     followers: int | None = Field(default=None, description="Follower count.")
     gmv_range: str | None = Field(
         default=None,
         alias="gmvRange",
-        description='Banded gross merchandise value the creator has driven, e.g. "$25K-$60K". Upstream publishes a band rather than an exact figure.',
+        description='Banded gross merchandise value the creator has driven, e.g. "$25K-$60K". The source publishes a band rather than an exact figure, and on the shorter record it covers the last 30 days.',
     )
     gpm: float | None = Field(
         default=None,
-        description="Gross merchandise value per thousand views. Null when upstream does not publish it.",
+        description="Gross merchandise value per thousand views. Null when upstream does not publish it. Null on the shorter record.",
     )
     handle: str = Field(
         description="TikTok handle of the creator, without the @. Populated whenever the provider has data for the entity."
@@ -499,12 +541,12 @@ class TiktokShopCreatorData(BaseModel):
     live_count: int | None = Field(
         default=None,
         alias="liveCount",
-        description="Number of live streams in the measured window.",
+        description="Number of live streams in the measured window. Null on the shorter record.",
     )
     live_engagement_rate: float | None = Field(
         default=None,
         alias="liveEngagementRate",
-        description="Engagement rate on live streams, as a percentage.",
+        description="Engagement rate on live streams, as a percentage. Null on the shorter record.",
     )
     nickname: str | None = Field(
         default=None,
@@ -513,16 +555,16 @@ class TiktokShopCreatorData(BaseModel):
     post_rate: float | None = Field(
         default=None,
         alias="postRate",
-        description="Share of the creator's posts that carry a shop product, as a percentage.",
+        description="Share of the creator's posts that carry a shop product, as a percentage. Null on the shorter record.",
     )
     promoted_products: int | None = Field(
         default=None,
         alias="promotedProducts",
-        description="Number of TikTok Shop products the creator has promoted.",
+        description="Number of TikTok Shop products the creator has promoted. Null on the shorter record.",
     )
     rating: float | None = Field(
         default=None,
-        description="Creator rating. Null when upstream does not publish it.",
+        description="Creator rating. Null when upstream does not publish it. Null on the shorter record.",
     )
     region: str | None = Field(
         default=None,
@@ -531,12 +573,12 @@ class TiktokShopCreatorData(BaseModel):
     video_count: int | None = Field(
         default=None,
         alias="videoCount",
-        description="Number of videos posted in the measured window.",
+        description="Number of videos posted in the measured window. Null on the shorter record.",
     )
     video_engagement_rate: float | None = Field(
         default=None,
         alias="videoEngagementRate",
-        description="Engagement rate on videos, as a percentage.",
+        description="Engagement rate on videos, as a percentage. Null on the shorter record.",
     )
 
 
@@ -577,7 +619,9 @@ class TiktokShopCreatorCategorie(BaseModel):
     model_config = ConfigDict(extra="allow", populate_by_name=True)
 
     category_id: str | None = Field(
-        default=None, alias="categoryId", description="TikTok Shop category id."
+        default=None,
+        alias="categoryId",
+        description="TikTok Shop category id. Null on the shorter record.",
     )
     name: str | None = Field(default=None, description="Category display name.")
 
@@ -1388,9 +1432,14 @@ class TiktokShopNamespace:
 
         TikTok Shop creator performance by handle: GMV range, promoted product
         count, brand collaborations, follower age/gender/location demographics,
-        category GMV split, and video versus live engagement. A creator nobody has
-        looked up before can fail while the data is still being collected; that call
-        is charged at cost, a little less than a found creator.
+        category GMV split, and video versus live engagement. When the creator has
+        not been collected yet, a second source answers with a shorter record:
+        handle, display name, avatar, region, bio, followers, the last 30 days GMV
+        range and category names, with every other field null. That lookup costs
+        $12.02 per 1,000 calls. Name a field of the full record in requireFields to
+        never get the shorter one. A creator neither source has fails while the data
+        is still being collected; that call is charged at cost, a little less than a
+        found creator.
 
         Example:
             res = client.tiktok_shop.creator(handle="golinutrition")
@@ -1657,9 +1706,14 @@ class AsyncTiktokShopNamespace:
 
         TikTok Shop creator performance by handle: GMV range, promoted product
         count, brand collaborations, follower age/gender/location demographics,
-        category GMV split, and video versus live engagement. A creator nobody has
-        looked up before can fail while the data is still being collected; that call
-        is charged at cost, a little less than a found creator.
+        category GMV split, and video versus live engagement. When the creator has
+        not been collected yet, a second source answers with a shorter record:
+        handle, display name, avatar, region, bio, followers, the last 30 days GMV
+        range and category names, with every other field null. That lookup costs
+        $12.02 per 1,000 calls. Name a field of the full record in requireFields to
+        never get the shorter one. A creator neither source has fails while the data
+        is still being collected; that call is charged at cost, a little less than a
+        found creator.
 
         Example:
             res = client.tiktok_shop.creator(handle="golinutrition")

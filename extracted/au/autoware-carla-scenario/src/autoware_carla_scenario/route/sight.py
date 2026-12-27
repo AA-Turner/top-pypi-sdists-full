@@ -46,6 +46,7 @@ __all__ = [
     "SIGHT_CACHE_ENV",
     "SIGHT_STEP_M",
     "SightCache",
+    "StaticBackground",
     "TARGET_HEIGHT_M",
     "TARGET_SPAN_M",
     "VIEWPOINT_M",
@@ -53,6 +54,7 @@ __all__ = [
     "lane_sight",
     "pack_background",
     "require_background",
+    "static_background",
 ]
 
 #: The driver's eye above the lane (m).
@@ -142,6 +144,10 @@ class SightCache:
     appended since, before it is measured.  Measures of one key by two
     processes at once are the same: either is read.
 
+    The first measure read from the file refreshes its mtime: the editor's
+    preview prunes the derived-data directory by mtime, least recently used
+    first (#4246).
+
     It also keeps, in memory only, the sight distance of each approaching
     lane from each eye (:func:`junction_sight`): the ways through a junction
     from one entry share them.
@@ -152,6 +158,7 @@ class SightCache:
     _known: dict[str, dict[str, float]]
     _offset: int
     _broken: bool
+    _touched: bool
 
     def __init__(self, path: Optional[Path] = None) -> None:
         self.path = path
@@ -159,6 +166,7 @@ class SightCache:
         self._known = {}
         self._offset = 0
         self._broken = False
+        self._touched = False
         self._read_tail()
 
     def _read_tail(self) -> None:
@@ -199,7 +207,21 @@ class SightCache:
         if text not in self._known:
             self._read_tail()
         known = self._known.get(text)
-        return None if known is None else dict(known)
+        if known is None:
+            return None
+        self._touch()
+        return dict(known)
+
+    def _touch(self) -> None:
+        """Refresh the file's mtime, once: a hit is a use.  A file that
+        cannot be touched (a read-only file system) is still read."""
+        if self.path is None or self._touched:
+            return
+        self._touched = True
+        try:
+            os.utime(self.path)
+        except OSError:
+            pass
 
     def put(self, key: Sequence[int], sight: dict[str, float]) -> None:
         """Keep *sight* for *key*.  A cache that cannot be written is said
@@ -337,6 +359,61 @@ def pack_background(lanelet2_path: str | Path) -> Optional[Background]:
     except ValueError:
         return None
     return _read_background(Path(lanelet2_path).absolute(), occlusion)
+
+
+@dataclass(frozen=True)
+class StaticBackground:
+    """A map's static background (a content pack's point cloud map), placed
+    relative to the local frame."""
+
+    occlusion: Occlusion
+    offset: Point3 = (0.0, 0.0, 0.0)
+    """The local frame's origin in the background's (the map frame): CARLA's
+    world is the map's with y flipped, shifted by the projector's offset and
+    the elevation's (:attr:`~autoware_carla_scenario.coordinate.MapManager.mgrs_offset`,
+    :attr:`~autoware_carla_scenario.coordinate.MapManager.z_offset`)."""
+
+    def visible(self, eye: Point3, targets: Sequence[Point3]) -> list[bool]:
+        """Whether each of *targets* is seen from *eye*, both in the local
+        frame."""
+        dx, dy, dz = self.offset
+        return self.occlusion.visible(
+            (eye[0] + dx, eye[1] + dy, eye[2] + dz),
+            [(x + dx, y + dy, z + dz) for x, y, z in targets],
+        )
+
+
+def static_background() -> Optional[StaticBackground]:
+    """The run's static background: that of the Lanelet2 map
+    :class:`~autoware_carla_scenario.coordinate.MapManager` read
+    (:func:`pack_background`), placed in the local frame; ``None`` on a map
+    without one (or none loaded).  Either is said in the log.
+
+    Raises:
+        ValueError: If the pack's files cannot be fetched.
+    """
+    from ..coordinate.map_manager import MapManager  # noqa: PLC0415
+
+    manager = MapManager.get_instance()
+    try:
+        source = manager.lanelet2_path
+        offset = (*manager.mgrs_offset, manager.z_offset)
+    except RuntimeError:
+        return None
+    background = pack_background(source)
+    if background is None:
+        logger.info(
+            "No static background hides road users: %s is not a content pack's "
+            "Autoware map with a point cloud map",
+            source,
+        )
+        return None
+    logger.info(
+        "The static background of %s hides road users (%d occupied voxels)",
+        source,
+        len(background.occlusion),
+    )
+    return StaticBackground(background.occlusion, offset)
 
 
 def require_background(lanelet2_path: Optional[str | Path]) -> Background:

@@ -83,14 +83,10 @@ def to_utc(value: datetime.datetime) -> datetime.datetime:
 
 
 def try_to_utc(dt: datetime.datetime) -> datetime.datetime | None:
-    """Convert an aware datetime to UTC, returning None on null offset or overflow."""
-    if dt.tzinfo is datetime.UTC:
-        return dt
-    if dt.utcoffset() is None:
-        return None
+    """Convert an aware datetime to UTC, returning None for naive, invalid, or out-of-range values."""
     try:
-        return dt.astimezone(datetime.UTC)
-    except OverflowError:
+        return to_utc(dt)
+    except ValueError:
         return None
 
 
@@ -150,6 +146,28 @@ def resolve_dst_gap(
     return dt
 
 
+@overload
+def shift_wall_clock(
+    val: datetime.datetime,
+    delta: datetime.timedelta,
+    source_tz: datetime.tzinfo | None,
+    target_tz: datetime.tzinfo | None,
+    *,
+    fold: int | None = None,
+) -> datetime.datetime: ...
+
+
+@overload
+def shift_wall_clock(
+    val: datetime.date,
+    delta: datetime.timedelta,
+    source_tz: datetime.tzinfo | None,
+    target_tz: datetime.tzinfo | None,
+    *,
+    fold: int | None = None,
+) -> datetime.date: ...
+
+
 def shift_wall_clock(
     val: datetime.date | datetime.datetime,
     delta: datetime.timedelta,
@@ -180,47 +198,30 @@ def shift_wall_clock(
 def elapsed_duration(
     start: datetime.date | datetime.datetime,
     end: datetime.date | datetime.datetime,
+    tzinfo: datetime.tzinfo | None = None,
 ) -> datetime.timedelta:
     """Return elapsed duration between start and end, honoring DST transitions.
 
     Python's `end - start` uses wall-clock arithmetic when both datetimes
     share the same `tzinfo`, which drifts by the DST offset across spring-
     forward and fall-back transitions. Converting aware datetimes to UTC
-    computes the exact elapsed duration.
+    computes the exact elapsed duration. When both endpoints are floating
+    (naive) datetimes and `tzinfo` is provided, they are anchored in `tzinfo`
+    (resolving spring-forward gaps and ambiguous fall-back ends) before
+    subtracting in UTC.
     """
-    if is_aware(start) and is_aware(end):
-        return end.astimezone(datetime.UTC) - start.astimezone(datetime.UTC)
+    if isinstance(start, datetime.datetime) and isinstance(end, datetime.datetime):
+        if is_aware(start) and is_aware(end):
+            return end.astimezone(datetime.UTC) - start.astimezone(datetime.UTC)
+        if tzinfo is not None and start.tzinfo is None and end.tzinfo is None:
+            anchored_start = resolve_dst_gap(start.replace(tzinfo=tzinfo))
+            anchored_end = disambiguate_fall_back_end(
+                anchored_start, resolve_dst_gap(end.replace(tzinfo=tzinfo))
+            )
+            return anchored_end.astimezone(datetime.UTC) - anchored_start.astimezone(
+                datetime.UTC
+            )
     return end - start
-
-
-@overload
-def add_elapsed_duration(
-    start: datetime.datetime,
-    duration: datetime.timedelta,
-) -> datetime.datetime: ...
-
-
-@overload
-def add_elapsed_duration(
-    start: datetime.date,
-    duration: datetime.timedelta,
-) -> datetime.date: ...
-
-
-def add_elapsed_duration(
-    start: datetime.date | datetime.datetime,
-    duration: datetime.timedelta,
-) -> datetime.date | datetime.datetime:
-    """Add an elapsed duration to start, honoring DST transitions.
-
-    Python's `start + duration` uses wall-clock arithmetic on aware
-    datetimes, which can land inside a spring-forward gap or drift by the DST
-    offset across transitions. Adding in UTC and converting back preserves the
-    exact elapsed duration and target timezone.
-    """
-    if is_aware(start):
-        return (start.astimezone(datetime.UTC) + duration).astimezone(start.tzinfo)
-    return start + duration
 
 
 @overload
@@ -265,16 +266,29 @@ def disambiguate_fall_back_end(
     return end
 
 
+def is_ambiguous_fold1(value: datetime.datetime) -> bool:
+    """Return True if value has fold=1 with a different UTC offset than fold=0."""
+    return (
+        value.fold == 1
+        and (offset := value.utcoffset()) is not None
+        and value.replace(fold=0).utcoffset() != offset
+    )
+
+
 @overload
 def parse_date_and_datetime(value: None) -> None: ...
 
 
 @overload
-def parse_date_and_datetime(value: str | datetime.date) -> datetime.date: ...
+def parse_date_and_datetime(
+    value: str | datetime.date | datetime.datetime,
+) -> datetime.date | datetime.datetime: ...
 
 
-def parse_date_and_datetime(value: str | datetime.date | None) -> datetime.date | None:
-    """Coerce str into date and datetime value."""
+def parse_date_and_datetime(
+    value: str | datetime.date | datetime.datetime | None,
+) -> datetime.date | datetime.datetime | None:
+    """Coerce str into date or datetime value."""
     if not isinstance(value, str):
         return value
     if "T" in value or " " in value:

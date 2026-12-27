@@ -140,6 +140,7 @@ from .ads_acquisition_quality_rule import AdsAcquisitionQualityRule
 from .ads_ad_action_request import AdsAdActionRequest
 from .ads_ad_action_request_action import AdsAdActionRequestAction
 from .ads_ad_action_request_level import AdsAdActionRequestLevel
+from .ads_addon_price_type_0 import AdsAddonPriceType0
 from .ads_ai_max import AdsAiMax
 from .ads_ai_max_basis import AdsAiMaxBasis
 from .ads_ai_max_bounds import AdsAiMaxBounds
@@ -2581,6 +2582,9 @@ from .container_check_status import ContainerCheckStatus
 from .container_code_report import ContainerCodeReport
 from .container_code_report_source import ContainerCodeReportSource
 from .container_code_report_worst import ContainerCodeReportWorst
+from .container_deploy_hook import ContainerDeployHook
+from .container_deploy_hook_call import ContainerDeployHookCall
+from .container_deploy_hook_call_reason import ContainerDeployHookCallReason
 from .container_diagnosis import ContainerDiagnosis
 from .container_diagnosis_fix_item import ContainerDiagnosisFixItem
 from .container_diagnosis_heal_item import ContainerDiagnosisHealItem
@@ -2595,6 +2599,16 @@ from .container_health_summary import ContainerHealthSummary
 from .container_health_summary_counts import ContainerHealthSummaryCounts
 from .container_health_summary_top_item import ContainerHealthSummaryTopItem
 from .container_health_summary_worst import ContainerHealthSummaryWorst
+from .container_import_project_list import ContainerImportProjectList
+from .container_import_project_list_results_item import ContainerImportProjectListResultsItem
+from .container_import_provider import ContainerImportProvider
+from .container_import_request import ContainerImportRequest
+from .container_import_request_plan import ContainerImportRequestPlan
+from .container_import_result import ContainerImportResult
+from .container_import_token import ContainerImportToken
+from .container_location import ContainerLocation
+from .container_location_refused import ContainerLocationRefused
+from .container_location_refused_additional_property import ContainerLocationRefusedAdditionalProperty
 from .container_logs import ContainerLogs
 from .container_logs_cause import ContainerLogsCause
 from .container_logs_cause_cause import ContainerLogsCauseCause
@@ -2618,6 +2632,16 @@ from .container_security_report_findings_item import ContainerSecurityReportFind
 from .container_security_report_findings_item_code import ContainerSecurityReportFindingsItemCode
 from .container_security_report_findings_item_severity import ContainerSecurityReportFindingsItemSeverity
 from .container_security_report_worst import ContainerSecurityReportWorst
+from .container_starter_content import ContainerStarterContent
+from .container_starter_content_kind import ContainerStarterContentKind
+from .container_starter_item import ContainerStarterItem
+from .container_starter_launch import ContainerStarterLaunch
+from .container_starter_launch_kind import ContainerStarterLaunchKind
+from .container_starter_launch_plan import ContainerStarterLaunchPlan
+from .container_starter_plan import ContainerStarterPlan
+from .container_starter_plan_filled_by import ContainerStarterPlanFilledBy
+from .container_starter_prompt import ContainerStarterPrompt
+from .container_starter_result import ContainerStarterResult
 from .container_usage import ContainerUsage
 from .container_usage_meter import ContainerUsageMeter
 from .container_usage_meters import ContainerUsageMeters
@@ -2753,6 +2777,7 @@ from .create_connected_server_body_os_family import CreateConnectedServerBodyOsF
 from .create_connected_server_response_201 import CreateConnectedServerResponse201
 from .create_connector_pairing_response_201 import CreateConnectorPairingResponse201
 from .create_container_build_body import CreateContainerBuildBody
+from .create_container_deploy_hook_response_201 import CreateContainerDeployHookResponse201
 from .create_container_folder_body import CreateContainerFolderBody
 from .create_container_folder_response_201 import CreateContainerFolderResponse201
 from .create_container_upload_body import CreateContainerUploadBody
@@ -2906,6 +2931,7 @@ from .deploy_trigger import DeployTrigger
 from .deployable_plan import DeployablePlan
 from .deployable_plan_lines_item import DeployablePlanLinesItem
 from .describe_notification_confirmation_response_200 import DescribeNotificationConfirmationResponse200
+from .detach_container_database_response_200 import DetachContainerDatabaseResponse200
 from .dev_request import DevRequest
 from .dev_request_ai_draft_type_0 import DevRequestAiDraftType0
 from .dev_request_approve import DevRequestApprove
@@ -4016,6 +4042,11 @@ from .install_site_word_press_theme_files_body import InstallSiteWordPressThemeF
 from .install_site_word_press_theme_json_body import InstallSiteWordPressThemeJsonBody
 from .install_site_zinn_plugin_body import InstallSiteZinnPluginBody
 from .install_site_zinn_plugin_body_plugin import InstallSiteZinnPluginBodyPlugin
+from .integration_hook import IntegrationHook
+from .integration_hook_create import IntegrationHookCreate
+from .integration_hook_create_event import IntegrationHookCreateEvent
+from .integration_hook_list import IntegrationHookList
+from .integration_hook_status import IntegrationHookStatus
 from .invitation import Invitation
 from .invitation_create import InvitationCreate
 from .invitation_page import InvitationPage
@@ -4299,6 +4330,11 @@ from .list_container_cloudflare_zones_body import ListContainerCloudflareZonesBo
 from .list_container_cloudflare_zones_response_200 import ListContainerCloudflareZonesResponse200
 from .list_container_cloudflare_zones_response_200_zones_item import ListContainerCloudflareZonesResponse200ZonesItem
 from .list_container_code_response_200 import ListContainerCodeResponse200
+from .list_container_databases_response_200 import ListContainerDatabasesResponse200
+from .list_container_databases_response_200_databases_item import ListContainerDatabasesResponse200DatabasesItem
+from .list_container_databases_response_200_databases_item_engine import (
+    ListContainerDatabasesResponse200DatabasesItemEngine,
+)
 from .list_container_files_response_200 import ListContainerFilesResponse200
 from .list_container_releases_response_200 import ListContainerReleasesResponse200
 from .list_container_runtimes_response_200 import ListContainerRuntimesResponse200
@@ -9280,6 +9316,7 @@ __all__ = (
     "AdsAdActionRequest",
     "AdsAdActionRequestAction",
     "AdsAdActionRequestLevel",
+    "AdsAddonPriceType0",
     "AdsAiMax",
     "AdsAiMaxBasis",
     "AdsAiMaxBounds",
@@ -11687,6 +11724,9 @@ __all__ = (
     "ContainerCodeReport",
     "ContainerCodeReportSource",
     "ContainerCodeReportWorst",
+    "ContainerDeployHook",
+    "ContainerDeployHookCall",
+    "ContainerDeployHookCallReason",
     "ContainerDiagnosis",
     "ContainerDiagnosisFixItem",
     "ContainerDiagnosisHealItem",
@@ -11701,6 +11741,16 @@ __all__ = (
     "ContainerHealthSummaryCounts",
     "ContainerHealthSummaryTopItem",
     "ContainerHealthSummaryWorst",
+    "ContainerImportProjectList",
+    "ContainerImportProjectListResultsItem",
+    "ContainerImportProvider",
+    "ContainerImportRequest",
+    "ContainerImportRequestPlan",
+    "ContainerImportResult",
+    "ContainerImportToken",
+    "ContainerLocation",
+    "ContainerLocationRefused",
+    "ContainerLocationRefusedAdditionalProperty",
     "ContainerLogs",
     "ContainerLogsCause",
     "ContainerLogsCauseCause",
@@ -11724,6 +11774,16 @@ __all__ = (
     "ContainerSecurityReportFindingsItemCode",
     "ContainerSecurityReportFindingsItemSeverity",
     "ContainerSecurityReportWorst",
+    "ContainerStarterContent",
+    "ContainerStarterContentKind",
+    "ContainerStarterItem",
+    "ContainerStarterLaunch",
+    "ContainerStarterLaunchKind",
+    "ContainerStarterLaunchPlan",
+    "ContainerStarterPlan",
+    "ContainerStarterPlanFilledBy",
+    "ContainerStarterPrompt",
+    "ContainerStarterResult",
     "ContainerUsage",
     "ContainerUsageMeter",
     "ContainerUsageMeters",
@@ -11859,6 +11919,7 @@ __all__ = (
     "CreateConnectedServerResponse201",
     "CreateConnectorPairingResponse201",
     "CreateContainerBuildBody",
+    "CreateContainerDeployHookResponse201",
     "CreateContainerFolderBody",
     "CreateContainerFolderResponse201",
     "CreateContainerUploadBody",
@@ -12006,6 +12067,7 @@ __all__ = (
     "DeployTrialToken",
     "DeployTrigger",
     "DescribeNotificationConfirmationResponse200",
+    "DetachContainerDatabaseResponse200",
     "DevRequest",
     "DevRequestAiDraftType0",
     "DevRequestApprove",
@@ -13040,6 +13102,11 @@ __all__ = (
     "InstallSiteWordPressThemeJsonBody",
     "InstallSiteZinnPluginBody",
     "InstallSiteZinnPluginBodyPlugin",
+    "IntegrationHook",
+    "IntegrationHookCreate",
+    "IntegrationHookCreateEvent",
+    "IntegrationHookList",
+    "IntegrationHookStatus",
     "Invitation",
     "InvitationCreate",
     "InvitationPage",
@@ -13321,6 +13388,9 @@ __all__ = (
     "ListContainerCloudflareZonesResponse200",
     "ListContainerCloudflareZonesResponse200ZonesItem",
     "ListContainerCodeResponse200",
+    "ListContainerDatabasesResponse200",
+    "ListContainerDatabasesResponse200DatabasesItem",
+    "ListContainerDatabasesResponse200DatabasesItemEngine",
     "ListContainerFilesResponse200",
     "ListContainerReleasesResponse200",
     "ListContainerRuntimesResponse200",

@@ -89,6 +89,36 @@ def set_comprehension_also_not_okay(default={i**2 for i in range(3)}):  # B006: 
 def kwonlyargs_mutable(*, value=[]): ...  # B006: 32
 
 
+def repeated_list(value=[0] * 3): ...  # B006: 24
+
+
+def repeated_list_on_the_right(value=3 * [0]): ...  # B006: 37
+
+
+def concatenated_lists(value=[1] + [2]): ...  # B006: 29
+
+
+def repeated_and_concatenated(value=[0] * SIZE + [i for i in "ab"]): ...  # B006: 36
+
+
+def repeated_list_of_calls(value=[time.time()] * 3): ...  # B006: 33  # B008: 34
+
+
+def list_repeated_by_call(value=len(DAYS) * [0]): ...  # B006: 32  # B008: 32
+
+
+repeated_list_in_lambda = lambda value=[0] * 3: value  # B006: 39
+
+
+def repeated_tuple(value=(0,) * 3): ...
+
+
+def repeated_list_made_immutable(value=tuple([0] * 3)): ...
+
+
+def list_and_unknown_operand(value=[0] + OTHERS, other=OTHERS + [0]): ...
+
+
 # Recommended approach for mutable defaults
 def do_this_instead(value=None):
     if value is None:
@@ -174,3 +204,25 @@ def nested_b008(a=random.randint(0, dt.datetime.now().year)):  # B008: 18 # B008
 # Ignore lambda contents since they are evaluated at call time.
 def foo(f=lambda x: print(x)):
     f(1)
+
+
+# A lambda's defaults are evaluated when the lambda is created and shared
+# between calls, just like a function's defaults.
+lambda_mutable_default = lambda a=[]: a  # B006: 34
+lambda_call_default = lambda a=compute(): a  # call defaults are not reported
+lambda_kwonly_mutable_default = lambda *, a={}: a  # B006: 44
+
+
+def lambda_default_in_function_default(f=lambda a=[]: a):  # B006: 50
+    pass
+
+
+# The lambda body is evaluated at call time, so this is fine.
+lambda_mutable_body = lambda: []
+
+
+# A call in a lambda's default is a common way to capture a value on
+# purpose, for example in a loop, so it is not reported.
+callbacks = []
+for i in range(3):
+    callbacks.append(lambda v=str(i): v)

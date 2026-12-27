@@ -1,18 +1,16 @@
-# csv23 - python 2 uniocde csv compat adapted from stdlib recipe
-
-"""Python 2/3 unicode CSV compatibility layer and convenience functions."""
+"""Python 3 convenience functions."""
 
 # TODO: add csv.Sniffer
 
 from __future__ import unicode_literals
 
 from csv import (QUOTE_MINIMAL, QUOTE_ALL, QUOTE_NONNUMERIC, QUOTE_NONE,
-                 Error, Dialect, excel, excel_tab, field_size_limit,
+                 Error, Dialect, excel, excel_tab, unix_dialect,
+                 field_size_limit,
                  register_dialect, get_dialect, list_dialects,
                  unregister_dialect)
 
 from ._common import ENCODING, DIALECT, ROWTYPE
-from .dialects import unix_dialect
 from .extras import NamedTupleReader, NamedTupleWriter
 from .openers import open_reader, open_writer
 from .readers import reader, DictReader
@@ -25,20 +23,20 @@ __all__ = ['open_csv',
            'iterrows',
            'reader', 'writer',
            'DictReader', 'DictWriter',
-           'unix_dialect',
            'NamedTupleReader', 'NamedTupleWriter',
            'read_csv', 'write_csv']
 
 __all__ += ['QUOTE_MINIMAL', 'QUOTE_ALL', 'QUOTE_NONNUMERIC', 'QUOTE_NONE',
-            'Error', 'Dialect', 'excel', 'excel_tab', 'field_size_limit',
+            'Error', 'Dialect', 'excel', 'excel_tab', 'unix_dialect',
+            'field_size_limit',
             'register_dialect', 'get_dialect', 'list_dialects',
             'unregister_dialect']
 
 __title__ = 'csv23'
-__version__ = '0.3.4'
+__version__ = '0.4'
 __author__ = 'Sebastian Bank <sebastian.bank@uni-leipzig.de>'
 __license__ = 'MIT, see LICENSE.txt'
-__copyright__ = 'Copyright (c) 2018-2022 Sebastian Bank'
+__copyright__ = 'Copyright (c) 2018-2026 Sebastian Bank'
 
 _OPEN_FUNCS = {'r': open_reader, 'w': open_writer}
 

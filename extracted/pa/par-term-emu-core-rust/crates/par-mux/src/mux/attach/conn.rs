@@ -408,6 +408,26 @@ pub(crate) fn kitty_query_reply(payload: &[u8]) -> Option<bool> {
         .then(|| message.starts_with("OK"))
 }
 
+/// The queries the render client sends at launch. `tmux`, `sty` and `term`
+/// are the values of `TMUX`, `STY` and `TERM`.
+pub(crate) fn render_probe_queries(
+    kitty_graphics: bool,
+    tmux: Option<&str>,
+    sty: Option<&str>,
+    term: Option<&str>,
+) -> ProbeQueries {
+    let set = |value: Option<&str>| value.is_some_and(|value| !value.is_empty());
+    // tmux and screen take an APC string as the pane or window title.
+    let multiplexer = set(tmux)
+        || set(sty)
+        || term.is_some_and(|term| term.starts_with("tmux") || term.starts_with("screen"));
+    ProbeQueries {
+        frame: true,
+        kitty: kitty_graphics && !multiplexer,
+        cell_borders: true,
+    }
+}
+
 /// Probe the host terminal's background color (OSC 11, `ESC ] 11 ; ? ST`)
 /// and character-cell pixel size (XTWINOPS `CSI 16 t`): write both
 /// queries and wait up to 150 ms for the replies on stdin, poll(2)-based
@@ -444,7 +464,7 @@ pub(crate) fn kitty_query_reply(payload: &[u8]) -> Option<bool> {
 #[cfg(unix)]
 pub(crate) fn probe_host_terminal(queries: ProbeQueries) -> HostProbe {
     use nix::poll;
-    use std::io::{Read as _, Write as _};
+    use std::io::Write as _;
     use std::os::fd::AsFd as _;
     {
         let mut out = std::io::stdout().lock();
@@ -460,7 +480,7 @@ pub(crate) fn probe_host_terminal(queries: ProbeQueries) -> HostProbe {
     let mut acc: Vec<u8> = Vec::new();
     let mut buf = [0u8; 32];
     let stdin = std::io::stdin();
-    let mut handle = stdin.lock();
+    let handle = stdin.lock();
     loop {
         if std::time::Instant::now() >= deadline {
             break;
@@ -476,7 +496,9 @@ pub(crate) fn probe_host_terminal(queries: ProbeQueries) -> HostProbe {
         if ready == 0 {
             break; // deadline hit with nothing to read
         }
-        let Ok(n) = handle.read(&mut buf) else {
+        // The descriptor itself: std's stdin buffers what a read this size
+        // leaves behind, where `poll` cannot see it.
+        let Ok(n) = nix::unistd::read(handle.as_fd(), &mut buf) else {
             break;
         };
         if n == 0 {
@@ -884,6 +906,20 @@ mod tests {
         };
         assert_eq!(size, (10, 20));
         assert!(leftover.is_empty());
+    }
+
+    /// tmux takes any APC string as a pane title, and screen does much the
+    /// same: neither gets the kitty query.
+    #[test]
+    fn a_tmux_or_screen_host_is_not_asked_about_kitty_graphics() {
+        let asks = |tmux, sty, term| render_probe_queries(true, tmux, sty, term).kitty;
+        assert!(!asks(Some("/tmp/tmux-1/default,1,0"), None, None));
+        assert!(!asks(None, Some("1234.pts-0.host"), None));
+        assert!(!asks(None, None, Some("tmux-256color")));
+        assert!(!asks(None, None, Some("screen")));
+        assert!(asks(None, None, Some("xterm-256color")));
+        assert!(asks(Some(""), None, None));
+        assert!(!render_probe_queries(false, None, None, None).kitty);
     }
 
     /// The kitty support query's two answer shapes: a kitty host replies

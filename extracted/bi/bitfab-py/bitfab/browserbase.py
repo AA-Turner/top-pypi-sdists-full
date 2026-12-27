@@ -37,6 +37,7 @@ from bitfab.browserbase_sandbox import (
     calling_browserbase,
     captured_step,
     owner_of,
+    seed_serves_recording,
     through_sandbox,
 )
 from bitfab.browserbase_session_limit import (
@@ -1714,7 +1715,11 @@ class BitfabBrowserbaseIntegration:
         return driven
 
     def _records(self) -> bool:
-        return _replay_context.get() is None and self._client.capture_enabled
+        return (
+            _replay_context.get() is None
+            and self._client.capture_enabled
+            and not seed_serves_recording()
+        )
 
     def _stop_when_disconnected(self, page: Any, browser: _Browser) -> None:
         with contextlib.suppress(Exception):

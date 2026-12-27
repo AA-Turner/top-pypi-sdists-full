@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: adcp
-Version: 10.6.0
+Version: 10.6.1
 Summary: Official Python client for the Ad Context Protocol (AdCP)
 Author-email: AdCP Community <maintainers@adcontextprotocol.org>
 License: Apache-2.0
@@ -72,7 +72,7 @@ Requires-Dist: moto[s3]>=5.0; extra == "dev"
 Provides-Extra: docs
 Requires-Dist: pdoc3>=0.10.0; extra == "docs"
 Provides-Extra: pg
-Requires-Dist: psycopg[binary]>=3.1.0; extra == "pg"
+Requires-Dist: psycopg[binary]>=3.3.7; extra == "pg"
 Requires-Dist: psycopg-pool>=3.2.0; extra == "pg"
 Provides-Extra: observability
 Requires-Dist: opentelemetry-api<2,>=1.25; extra == "observability"

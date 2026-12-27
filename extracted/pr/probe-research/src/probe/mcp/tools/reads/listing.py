@@ -189,7 +189,7 @@ class BrowseListMixin:
         """One page of a flat listing: runs (newest first), workspaces, the
         notes catalog, the files in Shared / one workspace, the data
         catalog's datasets, checkpoints or sources, the team's people, its
-        agent sessions, decisions or project plans.
+        agent sessions, decisions, project plans or research threads.
 
         `people` (`owner`, `since`, `until`, `order="recent"`) goes to the
         route as given; the server matches the person and reads the dates.
@@ -219,8 +219,8 @@ class BrowseListMixin:
             # mode=runs carries its order on the runs query, not on `people`.
             *(["order"] if order == BrowseOrder.RECENT else []),
         ]
-        # mode=decisions reads `since` / `until` as its route's own window; the SDK checks the server's echo.
-        if asked and mode is not BrowseMode.DECISIONS:
+        # mode=decisions and mode=threads read these as their route's own filters, on every server that has the route.
+        if asked and mode not in (BrowseMode.DECISIONS, BrowseMode.THREADS):
             self.source.require_people_filters(asked)
         page_size = max(1, min(int(limit), self._BROWSE_LIST_MAX))
         backend_cursor, last_sent = self._list_position(cursor, mode)
@@ -393,6 +393,13 @@ class BrowseListMixin:
                 page_size=page_size, project=project, sent=sent, status=status,
             )
             views_by_kind = set()
+        elif mode is BrowseMode.THREADS:
+            end = self._list_threads_page(
+                backend_cursor=backend_cursor, cursor=native_cursor, data=data, last_sent=last_sent, mode=mode,
+                page_size=page_size, people=people, scope=scope, project=project, experiment=experiment, run=run,
+                kind=kind, query=query, sent=sent, status=status,
+            )
+            views_by_kind = set()
         elif mode is BrowseMode.BRANCHES:
             # The whole read every call (the route does not page), its rows
             # resumed after the last REF sent; delivery fits whole rows to the
@@ -469,8 +476,8 @@ class BrowseListMixin:
         hide_session, kind, missing, mode, page_size, scope, sent, status, tags, query, people,
     ):
         """mode=runs: one page of runs, newest first, reading past the caller's own hidden work. An ordered read
-        (`order` other than newest first) is ONE top-N page: the server sends no cursor for it, and no row here
-        gets one either, since a `created_at` keyset would resume a different order."""
+        (`order` other than newest first) is ONE top-N page: no cursor is offered for it, sent or not, since a
+        page cut to its budget resumes from its last row's `created_at` (`run_cursor_after`), a different order."""
         project_id = experiment_id = None
         if scope is not None:
             kind, ident = self._uuid_ref(
@@ -813,5 +820,6 @@ from probe.mcp.tools.reads.listings.people import PeopleRowsMixin  # noqa: E402 
 from probe.mcp.tools.reads.listings.sessions import SessionRowsMixin  # noqa: E402
 from probe.mcp.tools.reads.listings.decisions import DecisionRowsMixin  # noqa: E402
 from probe.mcp.tools.reads.listings.plans import PlanRowsMixin  # noqa: E402
+from probe.mcp.tools.reads.listings.threads import ThreadRowsMixin  # noqa: E402
 
-fold_parts(BrowseListMixin, PeopleRowsMixin, SessionRowsMixin, DecisionRowsMixin, PlanRowsMixin)
+fold_parts(BrowseListMixin, PeopleRowsMixin, SessionRowsMixin, DecisionRowsMixin, PlanRowsMixin, ThreadRowsMixin)

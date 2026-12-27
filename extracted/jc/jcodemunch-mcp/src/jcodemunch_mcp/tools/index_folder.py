@@ -18,6 +18,7 @@ import pathspec
 logger = logging.getLogger(__name__)
 
 from .. import config as _config
+from .. import ignore_lines
 from ..path_names import join_local, leaves_its_folder, on_another_host
 from ..parser import cached_parse_file as parse_file, LANGUAGE_EXTENSIONS, get_language_for_path
 from ..parser import grammar_pack
@@ -54,6 +55,7 @@ from ..security import (
 )
 from .. import path_prefix
 from ..storage import IndexStore
+from ..storage.generation import NEWER_FORMAT, NewerIndexFormat
 from ..storage.sqlite_store import PROVIDERS_CUT_KEY
 from ..storage.git_root import (
     IdentityModeAmbiguous,
@@ -70,7 +72,7 @@ from ..storage.index_store import (
 )
 from ..reindex_state import WatcherChange
 from ..path_map import parse_path_map, remap
-from ..exe_path import resolve_program
+from ..git_read import git_env, git_read
 
 SKIP_FILES_REGEX = re.compile("(" + "|".join(re.escape(p) for p in SKIP_FILES) + ")$")
 
@@ -843,7 +845,7 @@ def _load_gitignore(folder_path: Path) -> Optional[pathspec.PathSpec]:
     if gitignore_path.is_file():
         try:
             content = gitignore_path.read_text(encoding="utf-8", errors="replace")
-            return pathspec.PathSpec.from_lines("gitignore", content.splitlines())
+            return ignore_lines.from_lines(content.splitlines())
         except Exception:
             pass
     return None
@@ -868,7 +870,7 @@ def _load_all_gitignores(root: Path) -> dict[Path, pathspec.PathSpec]:
             gitignore_path = Path(dirpath) / ".gitignore"
             try:
                 content = gitignore_path.read_text(encoding="utf-8", errors="replace")
-                spec = pathspec.PathSpec.from_lines("gitignore", content.splitlines())
+                spec = ignore_lines.from_lines(content.splitlines())
                 specs[gitignore_path.parent.resolve()] = spec
             except Exception:
                 pass
@@ -1173,7 +1175,7 @@ def _walk_filter_config(
     extra_spec = None
     if effective_extra:
         try:
-            extra_spec = pathspec.PathSpec.from_lines("gitignore", effective_extra)
+            extra_spec = ignore_lines.from_lines(effective_extra)
         except Exception:
             logger.debug("Invalid extra_ignore_patterns for %s", repo, exc_info=True)
     return _build_index_filters(
@@ -1199,7 +1201,7 @@ def git_tracked_paths(root: Path, timeout: float = 20.0) -> Optional[list]:
 
     try:
         proc = subprocess.run(
-            [resolve_program("git"), "-C", str(root), "ls-files", "-z"],
+            git_read(str(root), "-C", str(root), "ls-files", "-z"), env=git_env(),
             capture_output=True,
             stdin=subprocess.DEVNULL,
             timeout=timeout,
@@ -1347,7 +1349,7 @@ def _load_dir_gitignore(dirpath: str, filenames, specs: list) -> None:
         return
     try:
         content = (Path(dirpath) / ".gitignore").read_text(encoding="utf-8", errors="replace")
-        spec = pathspec.PathSpec.from_lines("gitignore", content.splitlines())
+        spec = ignore_lines.from_lines(content.splitlines())
         specs.append((_dir_prefix(str(Path(dirpath).resolve())), spec))
     except Exception:
         logger.debug("unreadable .gitignore in %s", dirpath, exc_info=True)
@@ -2417,8 +2419,7 @@ def _root_profile_spec(
     if not profile_patterns:
         return None
     try:
-        return pathspec.PathSpec.from_lines(
-            "gitignore",
+        return ignore_lines.from_lines(
             get_extra_ignore_patterns(
                 extra_ignore_patterns,
                 repo=str(walk_root),
@@ -2966,6 +2967,7 @@ def index_folder(
     cap_key: Optional[str] = None,
     discover: bool = False,
     record_head: bool = True,
+    replace_newer: Optional[bool] = None,
 ) -> dict:
     """Index a local folder containing source code.
 
@@ -2995,6 +2997,11 @@ def index_folder(
             limit). The stored commit is then kept, so the next comparison
             still starts before the files nobody named. A run that walks the
             whole tree records HEAD regardless. Not part of the MCP tool schema.
+        replace_newer: May this run replace an index that a newer version made?
+            None: yes for a walk, no with ``paths`` or ``changed_paths``. False
+            for a run nobody asked for (the watcher). True for a caller whose
+            ``paths`` name everything (`index_dependency`). Not part of the MCP
+            tool schema.
         identity_mode: "config" (default), "local", or "git". Local mode keeps
             v1.90 path-hash identity; git mode opts in to git-root identity.
         force_reparse: Re-parse the files listed in `paths` even when their
@@ -3282,6 +3289,14 @@ def index_folder(
                 except Exception as e:
                     logger.warning("Deferred summarization failed for %s: %s", repo_full, e)
 
+        # An index a newer version made: a whole walk that somebody asked for
+        # replaces it, as it always has. A listed-files run would save those
+        # files as the whole index, and the watcher was not asked.
+        _may_replace = replace_newer if replace_newer is not None else paths is None and not changed_paths
+        _newer = store.newer_format_error(owner, repo_name)
+        if _newer and not _may_replace:
+            return {"success": False, "error": _newer, "skipped": NEWER_FORMAT}
+
         # `index_repo` names its index `owner/repo` too, and that index is of no
         # folder. ⚠⚠ Record this one before anything else can stop: without it
         # nothing compares the index with the disk, an incremental save keeps it
@@ -3290,7 +3305,7 @@ def index_folder(
         # from the folder; its empty `source_roots` makes the next whole walk rebuild it.
         _took_over: list[str] = []
         _github_writes = store.github_writes(owner, repo_name)
-        if _git_root and store.record_folder(owner, repo_name, str(folder_path), _git_root):
+        if _git_root and not _newer and store.record_folder(owner, repo_name, str(folder_path), _git_root):
             rebuild_reason = "no_folder_recorded" if not (walk_prefix or paths or changed_paths) else None
             _took_over.append(
                 f"The index of {owner}/{repo_name} was not made from a folder (index_repo makes one from "
@@ -3348,9 +3363,7 @@ def index_folder(
             _fast_extra_spec = None
             if _fast_effective_extra:
                 try:
-                    _fast_extra_spec = pathspec.PathSpec.from_lines(
-                        "gitignore", _fast_effective_extra
-                    )
+                    _fast_extra_spec = ignore_lines.from_lines(_fast_effective_extra)
                 except Exception:
                     _fast_extra_spec = None
 
@@ -5103,9 +5116,11 @@ def index_folder(
                         len(_folder_existing_summaries) if _folder_existing_summaries else 0,
                     )
 
-            # summarizer_body_chars sends the text just written to the content cache.
+            # summarizer_body_chars sends the text just parsed.
             def _cached_source(rel: str) -> Optional[str]:
-                return store.read_cached_source(owner, repo_name, rel)
+                return store.text_as_indexed(
+                    owner, repo_name, rel, file_hashes.get(rel), str(folder_path)
+                )
 
             # (L-323) Stored summaries for the files this run re-summarizes, so
             # a provider that cannot answer leaves them in place.
@@ -5481,6 +5496,7 @@ def index_folder(
                 publication_stats=_publication_stats,
                 file_blob_shas=_save_file_blob_shas,
                 github_writes=_github_writes,
+                replace_newer=_may_replace,
             )
 
         if paths is None:
@@ -5553,5 +5569,7 @@ def index_folder(
         _maybe_apply_adaptive(folder_path, result)
         return result
 
+    except NewerIndexFormat as e:  # a newer version rebuilt the index during this run
+        return {"success": False, "error": str(e), "skipped": NEWER_FORMAT}
     except Exception as e:
         return {"success": False, "error": f"Indexing failed: {str(e)}"}

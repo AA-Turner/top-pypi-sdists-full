@@ -11,6 +11,7 @@ from wfdb.io._cloud import check_cloud_write, is_cloud_path, staged_cloud_write
 from wfdb.io._coreio import _fsspec_open, warn_deprecated_pn_dir
 from wfdb.io._deprecation import deprecated_legacy_name
 from wfdb.io.archive import WFDBArchive, is_archive_path
+from wfdb.io.header import _NUMBER
 
 
 def _is_missing_label(value):
@@ -684,10 +685,8 @@ class Annotation:
 
         # Field specific checks
         if field == "record_name":
-            if bool(re.search(r"[^-\w]", self.record_name)):
-                raise ValueError(
-                    "record_name must only comprise of letters, digits, hyphens, and underscores."
-                )
+            if _header._RECORD_NAME.fullmatch(self.record_name) is None:
+                raise ValueError(f"record_name {_header._RECORD_NAME_RULE}")
         elif field == "extension":
             if re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]*", self.extension) is None:
                 raise ValueError(
@@ -695,8 +694,8 @@ class Annotation:
                     "underscores, or hyphens."
                 )
         elif field == "fs":
-            if self.fs <= 0:
-                raise ValueError("The fs field must be a non-negative number")
+            if not 0 < self.fs < np.inf:
+                raise ValueError("The fs field must be a positive finite number")
         elif field == "custom_labels":
             # The role of this section is just to check the
             # elements of this item, without utilizing
@@ -901,9 +900,9 @@ class Annotation:
                 )
         elif field == "num":
             # signed character
-            if len(self.num) and (min(self.num) < 0 or max(self.num) > 127):
+            if len(self.num) and (min(self.num) < -128 or max(self.num) > 127):
                 raise ValueError(
-                    "The 'num' field must only contain non-negative integers up to 127"
+                    "The 'num' field must only contain integers from -128 to 127"
                 )
 
         return
@@ -1323,12 +1322,8 @@ class Annotation:
             32,
         ]
 
-        # Check if fs is close enough to int
-        if isinstance(self.fs, float):
-            if round(self.fs, 8) == float(int(self.fs)):
-                self.fs = int(self.fs)
-
-        fschars = str(self.fs)
+        # Drop a trailing .0 only. Rounding can turn a small frequency into zero.
+        fschars = str(self.fs).removesuffix(".0")
         ndigits = len(fschars)
 
         for i in range(ndigits):
@@ -2510,18 +2505,28 @@ def rdann(
     # Read the file in byte pairs
     if is_archive:
         filebytes, ann_record_name = _load_archive_byte_pairs(record_name, extension)
+        ann_source = f"'{ann_record_name}.{extension}' in '{record_name}'"
     else:
         filebytes = load_byte_pairs(record_name, extension, pn_dir)
         ann_record_name = os.path.split(record_name)[1]
+        ann_source = f"'{record_name}.{extension}'"
 
     # Get WFDB annotation fields from the file bytes
-    sample, label_store, subtype, chan, num, aux_note = proc_ann_bytes(
-        filebytes, sampto
-    )
+    try:
+        sample, label_store, subtype, chan, num, aux_note = proc_ann_bytes(
+            filebytes, sampto
+        )
+    except _TruncatedAnnotationFile as error:
+        raise ValueError(
+            f"annotation file {ann_source} is truncated: reading stopped at "
+            f"byte {error.offset}, in the middle of an annotation"
+        ) from None
 
     # Get the indices of annotations that hold definition information about
     # the entire annotation file, and other empty annotations to be removed.
-    potential_definition_inds, rm_inds = get_special_inds(sample, label_store, aux_note)
+    potential_definition_inds, rm_inds = get_special_inds(
+        sample, label_store, aux_note, subtype
+    )
 
     # Try to extract information describing the annotation file
     fs, custom_labels = interpret_defintion_annotations(
@@ -2564,9 +2569,8 @@ def rdann(
         fs=fs,
         custom_labels=custom_labels,
     )
-    if custom_labels is not None and any(
-        description is None for _, _, description in custom_labels
-    ):
+    # Return custom labels as a DataFrame whichever label elements are kept.
+    if custom_labels is not None:
         annotation.standardize_custom_labels()
 
     # Apply the desired index range
@@ -2637,6 +2641,18 @@ def check_read_inputs(sampfrom, sampto, return_label_elements):
     return return_label_elements
 
 
+class _TruncatedAnnotationFile(Exception):
+    """Internal signal that an annotation file ended before it was complete.
+
+    Carries the byte offset at which reading stopped so the caller, which knows
+    the file name, can raise one clear error for every kind of truncation.
+    """
+
+    def __init__(self, offset):
+        super().__init__(offset)
+        self.offset = offset
+
+
 def load_byte_pairs(record_name, extension, pn_dir):
     """Load the annotation file 1 byte at a time and arrange in pairs.
 
@@ -2659,18 +2675,25 @@ def load_byte_pairs(record_name, extension, pn_dir):
         The input filestream converted to an Nx2 array of unsigned bytes.
 
     """
+    filename = record_name + "." + extension
+
     # local or cloud file
     if pn_dir is None:
-        with _fsspec_open(record_name + "." + extension, "rb") as f:
-            filebytes = util.fromfile(f, "<u1").reshape([-1, 2])
+        with _fsspec_open(filename, "rb") as f:
+            raw = util.fromfile(f, "<u1")
 
     # PhysioNet file
     else:
-        filebytes = download._stream_annotation(
-            record_name + "." + extension, pn_dir
-        ).reshape([-1, 2])
+        raw = download._stream_annotation(filename, pn_dir)
 
-    return filebytes
+    if raw.size % 2:
+        raise ValueError(
+            f"annotation file '{filename}' is truncated: it is {raw.size} bytes "
+            f"long, and annotation data is read in 2-byte pairs, so reading "
+            f"stopped at byte {raw.size - 1}"
+        )
+
+    return raw.reshape([-1, 2])
 
 
 def _load_archive_byte_pairs(archive_path, extension):
@@ -2696,8 +2719,14 @@ def _load_archive_byte_pairs(archive_path, extension):
     with WFDBArchive(archive_path, mode="r") as archive:
         record_name = archive.header_file_name()[: -len(".hea")]
         with archive.open(f"{record_name}.{extension}") as f:
-            filebytes = util.fromfile(f, "<u1").reshape([-1, 2])
-    return filebytes, record_name
+            raw = util.fromfile(f, "<u1")
+    if raw.size % 2:
+        raise ValueError(
+            f"annotation file '{record_name}.{extension}' in '{archive_path}' is "
+            f"truncated: it is {raw.size} bytes long, and annotation data is read "
+            f"in 2-byte pairs, so reading stopped at byte {raw.size - 1}"
+        )
+    return raw.reshape([-1, 2]), record_name
 
 
 def proc_ann_bytes(filebytes, sampto):
@@ -2752,45 +2781,53 @@ def proc_ann_bytes(filebytes, sampto):
     # - samp + sym pair
     # - other pairs (if any)
     # The last byte pair of the file is 0 indicating eof.
-    while bpi < len(pairs) - 1:
-        # Get the sample and label_store fields of the current annotation
-        sample_diff, current_label_store, bpi = proc_core_fields(pairs, bpi)
-        sample_total = sample_total + sample_diff
-        sample.append(sample_total)
-        label_store.append(current_label_store)
+    # Byte offset of the annotation being read. A file that ends part way
+    # through one is reported where that annotation starts, not where the
+    # read ran past the end.
+    ann_start = 0
+    try:
+        while bpi < len(pairs) - 1:
+            ann_start = bpi
+            # Get the sample and label_store fields of the current annotation
+            sample_diff, current_label_store, bpi = proc_core_fields(pairs, bpi)
+            sample_total = sample_total + sample_diff
+            sample.append(sample_total)
+            label_store.append(current_label_store)
 
-        # Process any other fields belonging to this annotation
+            # Process any other fields belonging to this annotation
 
-        # Flags that specify whether the extra fields need to be updated
-        update = {"subtype": True, "chan": True, "num": True, "aux_note": True}
-        # Get the next label store value - it may indicate additional
-        # fields for this annotation, or the values of the next annotation.
-        current_label_store = pairs[bpi][1] >> 2
-
-        while current_label_store > 59:
-            subtype, chan, num, aux_note, update, bpi = proc_extra_field(
-                current_label_store,
-                pairs,
-                bpi,
-                subtype,
-                chan,
-                num,
-                aux_note,
-                update,
-            )
-
+            # Flags that specify whether the extra fields need to be updated
+            update = {"subtype": True, "chan": True, "num": True, "aux_note": True}
+            # Get the next label store value - it may indicate additional
+            # fields for this annotation, or the values of the next annotation.
             current_label_store = pairs[bpi][1] >> 2
 
-        # Set defaults or carry over previous values if necessary
-        subtype, chan, num, aux_note = update_extra_fields(
-            subtype, chan, num, aux_note, update
-        )
+            while current_label_store > 59:
+                subtype, chan, num, aux_note, update, bpi = proc_extra_field(
+                    current_label_store,
+                    pairs,
+                    bpi,
+                    subtype,
+                    chan,
+                    num,
+                    aux_note,
+                    update,
+                )
 
-        if sampto and sample_total >= sampto:
-            sample, label_store, subtype, chan, num, aux_note = rm_last(
-                sample, label_store, subtype, chan, num, aux_note
+                current_label_store = pairs[bpi][1] >> 2
+
+            # Set defaults or carry over previous values if necessary
+            subtype, chan, num, aux_note = update_extra_fields(
+                subtype, chan, num, aux_note, update
             )
-            break
+
+            if sampto and sample_total >= sampto:
+                sample, label_store, subtype, chan, num, aux_note = rm_last(
+                    sample, label_store, subtype, chan, num, aux_note
+                )
+                break
+    except IndexError:
+        raise _TruncatedAnnotationFile(ann_start * 2) from None
 
     return sample, label_store, subtype, chan, num, aux_note
 
@@ -2995,13 +3032,13 @@ def update_extra_fields(subtype, chan, num, aux_note, update):
     return subtype, chan, num, aux_note
 
 
-rx_fs = re.compile(r"## time resolution: (?P<fs>\d+\.?\d*)")
+rx_fs = re.compile(rf"## time resolution: (?P<fs>{_NUMBER})")
 rx_custom_label = re.compile(
     r"(?P<label_store>\d+) (?P<symbol>\S+)(?: (?P<description>.+))? ?"
 )
 
 
-def get_special_inds(sample, label_store, aux_note):
+def get_special_inds(sample, label_store, aux_note, subtype):
     """Get the indices of annotations to be removed from the annotation file.
 
     These are annotations that hold definition information about the entire annotation
@@ -3023,6 +3060,8 @@ def get_special_inds(sample, label_store, aux_note):
     aux_note : list
         A list containing the auxiliary information string (or None for
         annotations without notes) for each annotation.
+    subtype : list
+        The subtype of each annotation.
 
     Returns
     -------
@@ -3032,12 +3071,23 @@ def get_special_inds(sample, label_store, aux_note):
         The indices to be removed.
 
     """
-    s0_inds = np.where(sample == np.int64(0))[0]
-    note_inds = np.where(label_store == np.int64(22))[0]
-
-    # sample = 0 with aux_note means there should be an fs or custom label definition.
-    # Either way, they are to be removed.
-    potential_definition_inds = set(s0_inds).intersection(note_inds)
+    # Definition annotations are the comment annotations at time 0, with a
+    # subtype of 0, whose note starts with "#" or a type number. They end at
+    # the first annotation that is not one, so later comments at time 0 are
+    # annotations of the record.
+    potential_definition_inds = set()
+    for i, (ann_sample, ann_label, ann_subtype, note) in enumerate(
+        zip(sample, label_store, subtype, aux_note)
+    ):
+        if not (
+            ann_sample == 0
+            and ann_label == 22
+            and ann_subtype == 0
+            and note
+            and (note[0] == "#" or note[0] in "0123456789")
+        ):
+            break
+        potential_definition_inds.add(i)
 
     # Other indices which are not actual annotations.
     notann_inds = np.where(label_store == np.int64(0))[0]
@@ -3077,44 +3127,45 @@ def interpret_defintion_annotations(potential_definition_inds, aux_note):
     fs = None
     custom_labels = []
 
-    if len(potential_definition_inds) > 0:
-        i = 0
-        while i < len(potential_definition_inds):
-            if aux_note[i].startswith("## "):
-                if not fs:
-                    search_fs = rx_fs.findall(aux_note[i])
-                    if search_fs:
-                        fs = float(search_fs[0])
-                        if round(fs, 8) == float(int(fs)):
-                            fs = int(fs)
-                        i += 1
-                        continue
-                if aux_note[i] == "## annotation type definitions":
-                    i += 1
-                    while i < len(aux_note) and aux_note[i] != "## end of definitions":
-                        line = aux_note[i]
-                        match = (
-                            rx_custom_label.fullmatch(line.rstrip("\r\n"))
-                            if line
-                            else None
-                        )
-                        if match is None:
-                            raise ValueError(
-                                f"Invalid custom annotation type definition line: {line!r}"
-                            )
-                        custom_labels.append(
-                            (
-                                int(match["label_store"]),
-                                match["symbol"],
-                                match["description"],
-                            )
-                        )
-                        i += 1
-                    if i == len(aux_note):
-                        raise ValueError("Missing '## end of definitions' line")
-                    i += 1
-            else:
+    def parse_label(line):
+        match = rx_custom_label.fullmatch(line.rstrip("\r\n")) if line else None
+        if match is None:
+            return None
+        return (int(match["label_store"]), match["symbol"], match["description"])
+
+    # The definitions are the first annotations of the file. A "T M D" type
+    # definition applies whether or not it is inside a table, as in WFDB C.
+    n_definitions = len(potential_definition_inds)
+    i = 0
+    while i < n_definitions:
+        note = aux_note[i]
+        if note == "## annotation type definitions":
+            i += 1
+            while i < len(aux_note) and aux_note[i] != "## end of definitions":
+                label = parse_label(aux_note[i])
+                if label is None:
+                    raise ValueError(
+                        f"Invalid custom annotation type definition line: "
+                        f"{aux_note[i]!r}"
+                    )
+                custom_labels.append(label)
                 i += 1
+            if i == len(aux_note):
+                raise ValueError("Missing '## end of definitions' line")
+        elif note.startswith("#"):
+            if fs is None:
+                match = rx_fs.match(note)
+                if match:
+                    value = float(match["fs"])
+                    if 0 < value < np.inf:
+                        fs = int(value) if value.is_integer() else value
+        else:
+            # Outside a table, a note that is not a valid definition of a
+            # type from 1 to 49 is ignored, as WFDB C ignores it.
+            label = parse_label(note)
+            if label is not None and 1 <= label[0] <= 49:
+                custom_labels.append(label)
+        i += 1
 
     if not custom_labels:
         custom_labels = None
@@ -3723,7 +3774,10 @@ def format_ann_from_df(df_in):
     # then remove them from the original
     df_start = df_in[df_in["duration"] > 0]
     df_end = df_in[df_in["duration"] > 0]
-    df_trunc = df_in[df_in["duration"] == 0]
+    # Events without a duration are single annotations too. Blank rows have
+    # neither a duration nor an onset, and are dropped
+    no_duration = df_in["duration"].isna() & df_in["onset"].notna()
+    df_trunc = df_in[(df_in["duration"] == 0) | no_duration]
     # Append parentheses at the start for annotation start and end for
     # annotation end
     df_start["description"] = "(" + df_start["description"].astype(str)

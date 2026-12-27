@@ -9,6 +9,7 @@ from .....generated.code_state import (
     NOT_PUSHED,
     apply_diff_state,
     has_only_files_left_out,
+    list_files_left_out,
 )
 from .....generated.held_outputs import ALLOW_FILE, MISSING_OUTPUTS, PENDING_OUTPUTS
 from ....artifact.kinds import KIND_LABEL_KEY
@@ -286,12 +287,10 @@ def _get_missing_diffs(code_state: dict | None, snapshot_meta: dict) -> list[str
 
 
 def _has_unsaved_files(snapshot_meta: dict, allowed: list[dict]) -> bool:
-    """A file sent after the run is on it, whatever the record says; one sent as a file of the run is not its code."""
+    """A file sent after the run is on it, whatever the record says; one sent as a file of the run is not its code. Data the
+    record has as a reference is no gap."""
     let_through = {item["path"] for item in allowed if item["how"] == ALLOW_FILE}
-    return any(
-        isinstance(file, dict) and file.get("not_saved") and not file.get("is_optional") and file.get("path") not in let_through
-        for file in snapshot_meta.get("changed_files") or []
-    )
+    return any(file.get("path") not in let_through for file in list_files_left_out(snapshot_meta))
 
 
 def _read_run_ingest(client, run_id: str) -> dict | None:

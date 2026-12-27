@@ -83,11 +83,11 @@ def sync_detailed(
 ) -> Response[Error | MarketplacePayoutMethod]:
     """Show that the destination belongs to you.
 
-     proof table, as data. Since 2026-10-25 the methods are PayPal, bank (Stripe) and crypto
-    (NOWPayments): PayPal and crypto are proved by the e-mailed link
-    (`confirmMarketplaceVendorPayoutMethod`) and bank by Stripe's onboarding, so this endpoint now only
-    serves a PayPal destination already in the staff queue under the older `account_email` proof;
-    anything else is refused (`PROOF_IS_AUTOMATIC`).
+     Requires `billing.payment.manage` in your organisation. proof table, as data. Since 2026-10-25 the
+    methods are PayPal, bank (Stripe) and crypto (NOWPayments): PayPal and crypto are proved by the
+    e-mailed link (`confirmMarketplaceVendorPayoutMethod`) and bank by Stripe's onboarding, so this
+    endpoint now only serves a PayPal destination already in the staff queue under the older
+    `account_email` proof; anything else is refused (`PROOF_IS_AUTOMATIC`).
 
     Args:
         method_id (UUID):
@@ -121,11 +121,11 @@ def sync(
 ) -> Error | MarketplacePayoutMethod | None:
     """Show that the destination belongs to you.
 
-     proof table, as data. Since 2026-10-25 the methods are PayPal, bank (Stripe) and crypto
-    (NOWPayments): PayPal and crypto are proved by the e-mailed link
-    (`confirmMarketplaceVendorPayoutMethod`) and bank by Stripe's onboarding, so this endpoint now only
-    serves a PayPal destination already in the staff queue under the older `account_email` proof;
-    anything else is refused (`PROOF_IS_AUTOMATIC`).
+     Requires `billing.payment.manage` in your organisation. proof table, as data. Since 2026-10-25 the
+    methods are PayPal, bank (Stripe) and crypto (NOWPayments): PayPal and crypto are proved by the
+    e-mailed link (`confirmMarketplaceVendorPayoutMethod`) and bank by Stripe's onboarding, so this
+    endpoint now only serves a PayPal destination already in the staff queue under the older
+    `account_email` proof; anything else is refused (`PROOF_IS_AUTOMATIC`).
 
     Args:
         method_id (UUID):
@@ -154,11 +154,11 @@ async def asyncio_detailed(
 ) -> Response[Error | MarketplacePayoutMethod]:
     """Show that the destination belongs to you.
 
-     proof table, as data. Since 2026-10-25 the methods are PayPal, bank (Stripe) and crypto
-    (NOWPayments): PayPal and crypto are proved by the e-mailed link
-    (`confirmMarketplaceVendorPayoutMethod`) and bank by Stripe's onboarding, so this endpoint now only
-    serves a PayPal destination already in the staff queue under the older `account_email` proof;
-    anything else is refused (`PROOF_IS_AUTOMATIC`).
+     Requires `billing.payment.manage` in your organisation. proof table, as data. Since 2026-10-25 the
+    methods are PayPal, bank (Stripe) and crypto (NOWPayments): PayPal and crypto are proved by the
+    e-mailed link (`confirmMarketplaceVendorPayoutMethod`) and bank by Stripe's onboarding, so this
+    endpoint now only serves a PayPal destination already in the staff queue under the older
+    `account_email` proof; anything else is refused (`PROOF_IS_AUTOMATIC`).
 
     Args:
         method_id (UUID):
@@ -190,11 +190,11 @@ async def asyncio(
 ) -> Error | MarketplacePayoutMethod | None:
     """Show that the destination belongs to you.
 
-     proof table, as data. Since 2026-10-25 the methods are PayPal, bank (Stripe) and crypto
-    (NOWPayments): PayPal and crypto are proved by the e-mailed link
-    (`confirmMarketplaceVendorPayoutMethod`) and bank by Stripe's onboarding, so this endpoint now only
-    serves a PayPal destination already in the staff queue under the older `account_email` proof;
-    anything else is refused (`PROOF_IS_AUTOMATIC`).
+     Requires `billing.payment.manage` in your organisation. proof table, as data. Since 2026-10-25 the
+    methods are PayPal, bank (Stripe) and crypto (NOWPayments): PayPal and crypto are proved by the
+    e-mailed link (`confirmMarketplaceVendorPayoutMethod`) and bank by Stripe's onboarding, so this
+    endpoint now only serves a PayPal destination already in the staff queue under the older
+    `account_email` proof; anything else is refused (`PROOF_IS_AUTOMATIC`).
 
     Args:
         method_id (UUID):

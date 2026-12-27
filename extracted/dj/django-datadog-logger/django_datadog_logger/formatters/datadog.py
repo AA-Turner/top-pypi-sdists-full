@@ -1,4 +1,3 @@
-import collections.abc
 import datetime
 import re
 import traceback
@@ -22,6 +21,11 @@ import django_datadog_logger.wsgi
 from django_datadog_logger.celery import get_celery_request, get_task_name
 from django_datadog_logger.encoders import SafeJsonEncoder
 from django_datadog_logger.recursion import not_recursive
+
+try:
+    from rest_framework_sso.credentials import JWTCredentials
+except ImportError:
+    JWTCredentials = None
 
 # those fields are excluded from extra dict
 # and remains acceptable in record
@@ -62,8 +66,7 @@ def determine_version(request):
 @not_recursive
 def get_wsgi_request_auth(wsgi_request):
     try:
-        if getattr(wsgi_request, "auth", None) is not None and isinstance(wsgi_request.auth, collections.abc.Mapping):
-            return wsgi_request.auth
+        return getattr(wsgi_request, "auth", None)
     except Exception:  # NOQA
         return None
 
@@ -125,11 +128,11 @@ class DatadogJSONFormatter(json_log_formatter.JSONFormatter):
             except:  # noqa: E722 - we cannot crash the log formatter under any circumstances
                 auth = None
 
-            if auth:
-                if "sid" in auth:
-                    log_entry_dict["usr.session_id"] = auth["sid"]
-                if "cid" in auth:
-                    log_entry_dict["usr.client_id"] = auth["cid"]
+            if JWTCredentials is not None and isinstance(auth, JWTCredentials):
+                if "sid" in auth.payload:
+                    log_entry_dict["usr.session_id"] = auth.payload["sid"]
+                if "cid" in auth.payload:
+                    log_entry_dict["usr.client_id"] = auth.payload["cid"]
 
             try:
                 user = get_wsgi_request_user(wsgi_request)
@@ -140,9 +143,6 @@ class DatadogJSONFormatter(json_log_formatter.JSONFormatter):
                 log_entry_dict["usr.id"] = getattr(user, "pk", None)
                 log_entry_dict["usr.name"] = getattr(user, getattr(user, "USERNAME_FIELD", "username"), None)
                 log_entry_dict["usr.email"] = getattr(user, "email", None)
-
-            if getattr(wsgi_request, "session", None) is not None and getattr(wsgi_request.session, "session_key"):
-                log_entry_dict["usr.session_key"] = wsgi_request.session.session_key
 
         if record.exc_info:
             if hasattr(record, "status_code"):

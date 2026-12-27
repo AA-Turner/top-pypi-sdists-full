@@ -15,7 +15,8 @@ T = TypeVar("T", bound="EmailMarketingTestResult")
 class EmailMarketingTestResult:
     """
     Attributes:
-        outcome (EmailMarketingTestResultOutcome):
+        outcome (EmailMarketingTestResultOutcome): `unknown` means the message was handed to the mail provider and no
+            answer came back. It may have arrived, so it is never sent a second time by itself.
         detail (str):
     """
 

@@ -10,6 +10,7 @@ from ctypes import (
 from ctypes import _CFuncPtr as FuncPtr  # type: ignore[attr-defined]
 from ctypes import (
     _Pointer,
+    addressof,
     c_bool,
     c_char_p,
     c_int,
@@ -25,8 +26,9 @@ from ctypes import (
     pointer,
     string_at,
 )
+from dataclasses import dataclass
 from enum import IntEnum
-from logging import CRITICAL, DEBUG, FATAL, INFO, NOTSET, WARN, Logger
+from logging import CRITICAL, DEBUG, FATAL, INFO, NOTSET, WARN, Logger, getLogger
 from typing import TYPE_CHECKING, Any, ClassVar, TypeAlias
 
 from scrapli.exceptions import (
@@ -37,10 +39,13 @@ from scrapli.exceptions import (
     InvalidArgumentException,
     OperationException,
     OutOfMememoryException,
+    ScrapliException,
     SessionException,
     TimeoutException,
     TransportException,
 )
+
+logger = getLogger(__name__)
 
 DriverPointer = c_void_p
 OptionsPointer = c_void_p
@@ -159,7 +164,15 @@ class LibScrapliFFIResult(IntEnum):
     OPERATION = 9
     INVALID_ARGUMENT = 10
 
-    def raise_if_error(  # noqa:C901
+    @classmethod
+    def _missing_(cls, value: object) -> "LibScrapliFFIResult":
+        # enum hook (not called anywhere directly) -- Enum calls this when LibScrapliFFIResult(x)
+        # gets a value that isnt a member. a code we dont know about (i.e. a newer libscrapli) is
+        # still an error, so map it to UNKNOWN rather than letting Enum raise a ValueError. just a
+        # weird enum thing i guess with the "sunder" (single under) method...
+        return cls.UNKNOWN
+
+    def raise_if_error(
         self,
         message: str,
     ) -> None:
@@ -173,32 +186,27 @@ class LibScrapliFFIResult(IntEnum):
             N/A
 
         Raises:
-            FFIException: wrapping an exception based on the result.
+            ScrapliException: the libscrapli exception matching the result (i.e. TimeoutException
+                for a timeout result), FFIException if the result is unknown.
 
         """
-        match self:
-            case LibScrapliFFIResult.SUCCESS:
-                return
-            case LibScrapliFFIResult.OUT_OF_MEMORY:
-                raise FFIException(OutOfMememoryException(message))
-            case LibScrapliFFIResult.EOF:
-                raise FFIException(EOFException(message))
-            case LibScrapliFFIResult.CANCELLED:
-                raise FFIException(CancelledException(message))
-            case LibScrapliFFIResult.TIMEOUT:
-                raise FFIException(TimeoutException(message))
-            case LibScrapliFFIResult.DRIVER:
-                raise FFIException(DriverException(message))
-            case LibScrapliFFIResult.SESSION:
-                raise FFIException(SessionException(message))
-            case LibScrapliFFIResult.TRANSPORT:
-                raise FFIException(TransportException(message))
-            case LibScrapliFFIResult.OPERATION:
-                raise FFIException(OperationException(message))
-            case LibScrapliFFIResult.INVALID_ARGUMENT:
-                raise FFIException(InvalidArgumentException(message))
-            case LibScrapliFFIResult.UNKNOWN | _:
-                raise FFIException(message)
+        if self == LibScrapliFFIResult.SUCCESS:
+            return
+
+        raise _FFI_RESULT_EXCEPTIONS.get(self, FFIException)(message)
+
+
+_FFI_RESULT_EXCEPTIONS: dict[LibScrapliFFIResult, type[ScrapliException]] = {
+    LibScrapliFFIResult.OUT_OF_MEMORY: OutOfMememoryException,
+    LibScrapliFFIResult.EOF: EOFException,
+    LibScrapliFFIResult.CANCELLED: CancelledException,
+    LibScrapliFFIResult.TIMEOUT: TimeoutException,
+    LibScrapliFFIResult.DRIVER: DriverException,
+    LibScrapliFFIResult.SESSION: SessionException,
+    LibScrapliFFIResult.TRANSPORT: TransportException,
+    LibScrapliFFIResult.OPERATION: OperationException,
+    LibScrapliFFIResult.INVALID_ARGUMENT: InvalidArgumentException,
+}
 
 
 class ZigU64Slice(Structure):
@@ -368,6 +376,50 @@ def to_c_string(s: str | bytes) -> c_char_p:
     return c_char_p(s)
 
 
+@dataclass(frozen=True)
+class CStringWithLen:
+    """
+    A c string and its length in *bytes* (not characters), for libscrapli ptr + len fields.
+
+    Args:
+        ptr: the c string
+        len: the length of the c string in bytes
+
+    Returns:
+        None
+
+    Raises:
+        N/A
+
+    """
+
+    ptr: c_char_p
+    len: int
+
+
+def to_c_string_with_len(s: str | bytes) -> CStringWithLen:
+    """
+    Accepts a string and converts it to a c_char_p along with its length in bytes.
+
+    Use this (rather than to_c_string) for anything handed to libscrapli as a pointer plus a length
+    (basically that means for options) -- libscrapli slices exactly that many bytes, so the length
+    must be the encoded length, not the number of characters. See #448.
+
+    Args:
+        s: the string-like thing to convert
+
+    Returns:
+        CStringWithLen: the converted string and its length in bytes
+
+    Raises:
+        N/A
+
+    """
+    b = s.encode(encoding="utf-8") if isinstance(s, str) else s
+
+    return CStringWithLen(ptr=c_char_p(b), len=len(b))
+
+
 LoggerCallbackC = CFUNCTYPE(c_void_p, c_size_t, c_uint8, ZigSlicePointer)
 LoggerCallback: TypeAlias = FuncPtr
 
@@ -479,51 +531,95 @@ NetconfCapabilitesCallbackC = CFUNCTYPE(c_void_p, c_size_t, ZigSlicePointer)
 NetconfCapabilitesCallback: TypeAlias = FuncPtr
 
 
-def capabilities_callback_wrapper(
-    cb: Callable[[list[str]], list[str]],
-) -> NetconfCapabilitesCallback:
+class CapabilitiesCallbackWrapper:
     """
-    Closure that accepts a netconf capabillities callback and returns an ffi compatible wrapper
+    Wraps a user netconf capabilities callback so it can be invoked from libscrapli.
+
+    libscrapli reads the returned slice *after* the callback returns, so the instance holds a
+    reference to the most recently returned ZigSlice to ensure it is not gc'd before then.
 
     Args:
-        cb: the capabilities handler to wrap for use in the zig bits
+        cb: the user provided capabilities callback
 
     Returns:
-        NetconfCapabilitesCallback: the capabilities callback
+        None
 
     Raises:
         N/A
 
     """
 
-    def _cb(_: c_size_t, buf: ZigSlicePointer) -> int:
-        v = buf.contents
+    def __init__(self, cb: Callable[[list[str]], list[str]]) -> None:
+        self.cb = cb
+        self.out: ZigSlice | None = None
 
-        root = ET.fromstring(v.get_decoded_contents())
+    def __call__(
+        self,
+        _: c_size_t,
+        buf: ZigSlicePointer,
+    ) -> int:
+        """
+        Invoke the user callback with the server capabilities, return the client capabilities.
 
-        caps = [
-            elem.text or ""
-            for elem in root.findall(
-                ".//nc:capability", {"nc": "urn:ietf:params:xml:ns:netconf:base:1.0"}
-            )
-        ]
+        Any exception raised while parsing the server hello or in the user callback is logged and
+        results in an empty slice being returned -- cant yeet an exception outa here otherwise we
+        would send garbage to libscrapli and it would panic.
 
-        user_capabilities = cb(caps)
+        Args:
+            _: unused user data, exists to match the cfunctype signature
+            buf: slice holding the server hello/caps xml (this one libscrapli owns)
 
-        out_elems = []
+        Returns:
+            int: the address of the ZigSlice holding the serialized capability elements to
+                include in the client hello
 
-        for cap in user_capabilities:
-            el = ET.Element("capability")
-            el.text = cap
-            out_elems.append(ET.tostring(el, encoding="unicode"))
+        Raises:
+            N/A
 
-        out_bytes = "".join(out_elems).encode()
+        """
+        try:
+            v = buf.contents
 
-        slice = ZigSlice(size=c_size_t(len(out_bytes)))
-        slice.ptr = cast(_create_buffer(len(out_bytes), init=out_bytes), POINTER(c_uint8))
+            root = ET.fromstring(v.get_decoded_contents())
 
-        # ctypes expects an int that it will wrap in c_void_p for us (because of the typing above
-        # so... we'll just always return an int, it should really never not succeed?)
-        return cast(pointer(slice), c_void_p).value or 0
+            caps = [
+                elem.text or ""
+                for elem in root.findall(
+                    ".//nc:capability", {"nc": "urn:ietf:params:xml:ns:netconf:base:1.0"}
+                )
+            ]
 
-    return NetconfCapabilitesCallbackC(_cb)
+            user_capabilities = self.cb(caps)
+
+            out_elems = []
+
+            for cap in user_capabilities:
+                el = ET.Element("capability")
+                el.text = cap
+                out_elems.append(ET.tostring(el, encoding="unicode"))
+
+            out_bytes = "".join(out_elems).encode()
+        except Exception:
+            logger.exception("exception raised in netconf capabilities callback")
+            out_bytes = b""
+
+        self.out = ZigSlice(content=out_bytes)
+
+        return addressof(self.out)
+
+    @classmethod
+    def wrap(cls, cb: Callable[[list[str]], list[str]]) -> NetconfCapabilitesCallback:
+        """
+        Wrap a user netconf capabilities callback, returning an ffi compatible function pointer.
+
+        Args:
+            cb: the capabilities handler to wrap for use in the zig bits
+
+        Returns:
+            NetconfCapabilitesCallback: the ffi compatible capabilities callback
+
+        Raises:
+            N/A
+
+        """
+        return NetconfCapabilitesCallbackC(cls(cb=cb))

@@ -141,11 +141,15 @@ impl Layout {
 
     /// The `root` object every `--json` output carries: which root the command used. Hosts
     /// parse it; keep one shape.
-    pub fn root_json(&self) -> serde_json::Value {
-        serde_json::json!({
-            "kind": self.kind.as_str(),
-            "path": self.root.to_string_lossy(),
-        })
+    pub fn root_json(&self) -> mars_schema::launch_bundle::Root {
+        use mars_schema::launch_bundle::RootKind as Kind;
+        mars_schema::launch_bundle::Root {
+            kind: match self.kind {
+                RootKind::Project => Kind::Project,
+                RootKind::User => Kind::User,
+            },
+            path: self.root.to_string_lossy().into_owned(),
+        }
     }
 
     /// The directory the manifest sits in, against which its relative paths (path dependencies,
@@ -203,7 +207,8 @@ impl Layout {
     /// exists with `*` so git ignores everything in `.mars/` without editing the repo's
     /// `.gitignore`. An existing `.mars/.gitignore` is left alone.
     pub fn ensure_store(&self) -> Result<&Path, MarsError> {
-        std::fs::create_dir_all(&self.store)?;
+        std::fs::create_dir_all(&self.store)
+            .map_err(|error| MarsError::io("create directory", &self.store, error))?;
         if self.kind == RootKind::Project {
             let gitignore = self.store.join(".gitignore");
             match gitignore.symlink_metadata() {
@@ -211,7 +216,7 @@ impl Layout {
                 Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
                     crate::fs::atomic_write(&gitignore, b"*\n")?;
                 }
-                Err(err) => return Err(err.into()),
+                Err(error) => return Err(MarsError::io("inspect", &gitignore, error)),
             }
         }
         Ok(&self.store)

@@ -346,6 +346,17 @@ class BackfillState(StrEnum):
     failed = 'failed'
 
 
+class BatchPath(StrEnum):
+    """
+    The chart reads a page sends many of at once.
+    """
+
+    field_v1_series_query = '/v1/series/query'
+    field_v1_series_latest = '/v1/series/latest'
+    field_v1_series_at_step = '/v1/series/at-step'
+    field_v1_runs_key_metrics = '/v1/runs/key-metrics'
+
+
 class Fn(StrEnum):
     add = 'add'
     sub = 'sub'
@@ -827,6 +838,18 @@ class Role1(StrEnum):
     system = 'system'
     user = 'user'
     assistant = 'assistant'
+
+
+class ComparisonAxis(StrEnum):
+    step = 'step'
+    wall_clock = 'wall_clock'
+    relative = 'relative'
+
+
+class ComparisonChart(StrEnum):
+    line = 'line'
+    bar = 'bar'
+    stacked_bar = 'stacked_bar'
 
 
 class Op(StrEnum):
@@ -1933,6 +1956,15 @@ class LiveError(StrEnum):
     error = 'error'
 
 
+class LiveRuns(StrEnum):
+    """
+    Which live runs a read adds to its sections.
+    """
+
+    direct = 'direct'
+    all = 'all'
+
+
 class LiveState(StrEnum):
     paused = 'paused'
     idle = 'idle'
@@ -2240,6 +2272,16 @@ class NodeState(StrEnum):
     uninstalling = 'uninstalling'
 
 
+class NoteCarrier(StrEnum):
+    """
+    What a note is written on.
+    """
+
+    project = 'project'
+    experiment = 'experiment'
+    run = 'run'
+
+
 class NoteKind(StrEnum):
     """
     Every kind of note the Notes explorer can open: the team note, a project's,
@@ -2384,6 +2426,7 @@ class PageSection(StrEnum):
     sessions = 'sessions'
     plans = 'plans'
     decisions = 'decisions'
+    threads = 'threads'
     access = 'access'
     sources = 'sources'
     edits = 'edits'
@@ -3774,6 +3817,75 @@ class TemplateModel(StrEnum):
     night_shift = 'night_shift'
     run_doctor = 'run_doctor'
     custom = 'custom'
+
+
+class ThreadEventType(StrEnum):
+    """
+    One row of a thread's history, as served.
+    """
+
+    created = 'created'
+    changed = 'changed'
+    resolved = 'resolved'
+    reopened = 'reopened'
+    attempt = 'attempt'
+    comment = 'comment'
+
+
+class ThreadKind(StrEnum):
+    question = 'question'
+    problem = 'problem'
+    idea = 'idea'
+
+
+class ThreadLinkKind(StrEnum):
+    project = 'project'
+    experiment = 'experiment'
+    run = 'run'
+    session = 'session'
+    thread = 'thread'
+    job = 'job'
+    episode = 'episode'
+    task = 'task'
+    sample = 'sample'
+    span = 'span'
+    metric = 'metric'
+    view = 'view'
+    comparison = 'comparison'
+    dataset = 'dataset'
+    source = 'source'
+    checkpoint = 'checkpoint'
+    artifact = 'artifact'
+    eval = 'eval'
+    environment = 'environment'
+    note = 'note'
+    decision = 'decision'
+    paper = 'paper'
+
+
+class ThreadOrder(StrEnum):
+    rank = 'rank'
+    recent = 'recent'
+
+
+class ThreadStatus(StrEnum):
+    open = 'open'
+    in_progress = 'in_progress'
+    resolved = 'resolved'
+
+
+class ThreadSurface(StrEnum):
+    """
+    Where a write came from, as the client reported it.
+    """
+
+    dashboard = 'dashboard'
+    cli = 'cli'
+    sdk = 'sdk'
+    mcp = 'mcp'
+    assistant = 'assistant'
+    api = 'api'
+    unknown = 'unknown'
 
 
 class Tier(StrEnum):

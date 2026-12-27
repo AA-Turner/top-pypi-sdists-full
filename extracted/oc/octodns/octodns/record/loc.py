@@ -11,7 +11,11 @@ from .base import (
     unquote,
 )
 from .rr import RdataParseError
-from .validator import ValidationReason, ValueValidator
+from .validator import (
+    ValidationReason,
+    ValueValidator,
+    values_required_validator,
+)
 
 
 class LocValueValidator(ValueValidator):
@@ -71,7 +75,7 @@ class LocValueValidator(ValueValidator):
                     reasons.append(
                         ValidationReason(f'missing {key}', validator_id=self.id)
                     )
-                except ValueError:
+                except (ValueError, TypeError):
                     reasons.append(
                         ValidationReason(
                             f'invalid {key} "{value[key]}"',
@@ -108,7 +112,7 @@ class LocValueValidator(ValueValidator):
                     reasons.append(
                         ValidationReason(f'missing {key}', validator_id=self.id)
                     )
-                except ValueError:
+                except (ValueError, TypeError):
                     reasons.append(
                         ValidationReason(
                             f'invalid {key} "{value[key]}"',
@@ -146,7 +150,10 @@ class LocValue(EqualityTupleMixin, dict):
     # while maintaining backwards compatibility.
     # https://www.rfc-editor.org/rfc/rfc1876.html
 
-    VALIDATORS = [LocValueValidator('loc-value-rfc', sets={'legacy', 'strict'})]
+    VALIDATORS = [
+        values_required_validator,
+        LocValueValidator('loc-value-rfc', sets={'legacy', 'strict'}),
+    ]
 
     @classmethod
     def _schema(cls):

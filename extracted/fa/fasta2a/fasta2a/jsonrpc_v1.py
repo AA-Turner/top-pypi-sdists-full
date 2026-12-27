@@ -102,13 +102,30 @@ def to_v1(value: Any) -> Any:
     return value
 
 
+def _read_v1_configuration(method: str, params: dict[str, Any]) -> None:
+    configuration = params.get('configuration')
+    if method != 'SendMessage':
+        if isinstance(configuration, dict):
+            _object(configuration).pop('returnImmediately', None)
+        return
+    if 'configuration' not in params:
+        params['configuration'] = {'blocking': True}
+        return
+    if isinstance(configuration, dict):
+        settings = _object(configuration)
+        if 'returnImmediately' not in settings:
+            settings.setdefault('blocking', True)
+        else:
+            return_immediately = settings.pop('returnImmediately')
+            settings['blocking'] = not return_immediately if isinstance(return_immediately, bool) else None
+
+
 def from_v1_request(request: Any) -> dict[str, Any] | None:
     """A 1.0 JSON-RPC request as this server reads it, or `None` when it is not one.
 
     The method is renamed and the enums of its params read as this library's. A
     1.0 request may name a tenant, which an agent served here does not have, and
-    its configuration may say `returnImmediately`, which this server does not read
-    and which needs `acceptedOutputModes` beside it.
+    `SendMessage` blocks unless its configuration sets `returnImmediately` to true.
     """
     if not isinstance(request, dict):
         return None
@@ -116,16 +133,15 @@ def from_v1_request(request: Any) -> dict[str, Any] | None:
     method = envelope.get('method')
     if not isinstance(method, str) or method not in V1_METHODS:
         return None
-    params = _object(_enums_from_v1(dict(_object(envelope.get('params') or {}))))
+    raw_params = envelope.get('params')
+    if raw_params is not None and not isinstance(raw_params, dict):
+        return {**envelope, 'method': V1_METHODS[method]}
+    params = _object(_enums_from_v1(dict(_object(raw_params or {}))))
     params.pop('tenant', None)
     # ListTasks filters by `status`, a TaskState rather than a task's status object.
     if method == 'ListTasks' and isinstance(params.get('status'), str):
         params['status'] = _STATE_FROM_V1.get(params['status'], params['status'])
-    configuration = params.get('configuration')
-    if isinstance(configuration, dict):
-        settings = _object(configuration)
-        settings.setdefault('acceptedOutputModes', [])
-        settings.pop('returnImmediately', None)
+    _read_v1_configuration(method, params)
     return {**envelope, 'method': V1_METHODS[method], 'params': params}
 
 

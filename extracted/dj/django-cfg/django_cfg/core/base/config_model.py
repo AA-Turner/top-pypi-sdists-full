@@ -11,9 +11,9 @@ This module contains ONLY the data model definition:
 from __future__ import annotations
 
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Dict, List, Optional
+from typing import TYPE_CHECKING, Annotated, Any, Dict, List, Optional
 
-from pydantic import BaseModel, ConfigDict, Field, PrivateAttr, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, PrivateAttr, StringConstraints, field_validator, model_validator
 
 from ..ssr_origin import SSRBridgeConfig
 
@@ -22,8 +22,11 @@ if TYPE_CHECKING:
 
 # MCP module is always available within django_cfg
 from django_cfg.modules.django_mcp.__cfg__ import DjangoMCPModuleConfig  # noqa: F401
+from django_cfg.modules.django_form_check.__cfg__ import FormCheck  # noqa: F401
+from django_cfg.modules.django_leads.__cfg__ import LeadReceiver  # noqa: F401
 from django_cfg.modules.django_notion.__cfg__ import NotionConfig  # noqa: F401
 
+from ...models.django.extension import Extension, verify_extensions
 from ...models import (
     AccountEmailsConfig,
     AdminAccessConfig,
@@ -435,6 +438,11 @@ class DjangoConfig(BaseModel):
         description="Custom middleware classes",
     )
 
+    extensions: List[Extension] = Field(
+        default_factory=list,
+        description="Installed packages that bring apps, routes and jobs. Only what is listed is on; what is broken stops the start",
+    )
+
     # ╔══════════════════════════════════════════════════════════════════════════╗
     # ║                             SERVICES                                      ║
     # ╚══════════════════════════════════════════════════════════════════════════╝
@@ -452,6 +460,10 @@ class DjangoConfig(BaseModel):
     admin_emails: List[str] = Field(
         default_factory=list,
         description="Admin email addresses for notifications (email + telegram)",
+    )
+    alerts_by_email: bool = Field(
+        default=False,
+        description="Send the monitor's alerts to admin_emails: new kinds of server errors, a few letters an hour at most. Beside Telegram or alone",
     )
 
     # ╔══════════════════════════════════════════════════════════════════════════╗
@@ -686,6 +698,21 @@ class DjangoConfig(BaseModel):
     notion: Optional["NotionConfig"] = Field(
         default=None,
         description="Mirror leads into a Notion database (django_notion)",
+    )
+
+    form_checks: List["FormCheck"] = Field(
+        default_factory=list,
+        description="Forms of the site whose way to a person is checked with one signed lead a day (django_form_check)",
+    )
+
+    lead_receiver: Optional["LeadReceiver"] = Field(
+        default=None,
+        description="Hand leads to a CRM that runs elsewhere, signed and never lost on the way (django_leads)",
+    )
+
+    lead_receivers: Dict[Annotated[str, StringConstraints(pattern=r"^[a-z0-9][a-z0-9_-]{0,31}$")], "LeadReceiver"] = Field(
+        default_factory=dict,
+        description="More receivers by name, for a project whose sites belong to different ones: hand_over(lead, to=\"name\")",
     )
 
     # ╔══════════════════════════════════════════════════════════════════════════╗
@@ -924,6 +951,26 @@ class DjangoConfig(BaseModel):
         if getattr(self, name) is None:
             return False
         return name in self.model_fields_set or redefined
+
+    @model_validator(mode="after")
+    def validate_extensions(self) -> "DjangoConfig":
+        """A listed extension works, or the project does not start. Its client groups join the project's."""
+        if not self.extensions:
+            return self
+        verify_extensions(self)
+        groups = getattr(getattr(self, "openapi_client", None), "groups", None)
+        if groups is not None:
+            for ext in self.extensions:
+                for group in ext.client_groups():
+                    taken = next((g for g in groups if g.name == group.name), None)
+                    if taken is None:
+                        groups.append(group)
+                    elif taken != group:
+                        raise ConfigurationError(
+                            f"extension {ext.name!r}: the client group {group.name!r} exists already",
+                            suggestions=["Rename the project's own group: this name belongs to the extension"],
+                        )
+        return self
 
     @model_validator(mode="after")
     def validate_sites(self) -> "DjangoConfig":

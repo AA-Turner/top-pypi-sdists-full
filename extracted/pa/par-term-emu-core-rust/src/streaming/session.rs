@@ -38,18 +38,20 @@ type PtyWriterHandle = Arc<Mutex<Box<dyn std::io::Write + Send>>>;
 /// session so `build_connect_message` can stamp `Connected.graphics`.
 type GraphicsPaneMap = Arc<Mutex<HashMap<u64, String>>>;
 
-/// Message capacity of the per-session PTY input queue (QA-131).
-/// cap: Client input chunks queued per session pending write to the PTY.
-const INPUT_QUEUE_MESSAGES: usize = 256;
 /// Byte budget for the per-session PTY input queue (QA-131): the total
-/// size of chunks waiting to be written to the PTY. A child that never
+/// size of chunks waiting to be written to the PTY, each charged
+/// [`INPUT_CHUNK_OVERHEAD`] on top of its bytes. A child that never
 /// reads stdin makes the drain task stall, and past this budget further
 /// client input is dropped, counted in
-/// [`SessionMetrics::dropped_messages`], and logged once per second —
-/// keystrokes are lossy under this pressure by design; memory is not
-/// unbounded.
+/// [`SessionMetrics::dropped_messages`], logged once per second, and
+/// reported to the client that sent it. There is no separate chunk limit:
+/// a burst of one-byte frames is ordinary typing and must arrive whole.
 /// cap: Client input bytes queued per session pending write to the PTY.
 const MAX_QUEUED_INPUT_BYTES: usize = 4 * 1024 * 1024;
+/// What a queued chunk costs beyond its bytes: its `Vec`, channel slot and
+/// allocation. Without it, one-byte chunks would fit the budget by the
+/// million.
+const INPUT_CHUNK_OVERHEAD: usize = 64;
 
 /// Graphics frames the connect handshake's `Connected.graphics` replay may
 /// seed, NEWEST first (the ones likeliest still on screen).
@@ -421,6 +423,41 @@ impl OutputProducer {
         }
     }
 
+    /// Decode output that no viewer is to get, keeping the character it
+    /// cuts in two for what follows.
+    #[cfg(any(feature = "python", feature = "python-test"))]
+    pub(crate) fn discard(&self, data: &[u8]) {
+        let mut state = self.state.lock();
+        state.pending_utf8.extend_from_slice(data);
+        take_complete_utf8(&mut state.pending_utf8);
+    }
+
+    /// Queue text the terminal never sees, without waiting. It counts like
+    /// the terminal's output: a joiner's cut is a byte offset into the whole
+    /// stream. A full queue drops the text.
+    #[cfg(any(feature = "python", feature = "python-test"))]
+    pub(crate) fn try_inject(
+        &self,
+        text: String,
+    ) -> std::result::Result<(), mpsc::error::TrySendError<()>> {
+        let mut state = self.state.lock();
+        // Behind what is already counted and not yet sent.
+        if !state.queue.is_empty() {
+            if self.sender.is_closed() {
+                return Err(mpsc::error::TrySendError::Closed(()));
+            }
+            if self.sender.capacity() == 0 {
+                return Err(mpsc::error::TrySendError::Full(()));
+            }
+            self.push_text(&mut state, text);
+            return Ok(());
+        }
+        let permit = self.sender.try_reserve()?;
+        self.applied.fetch_add(text.len() as u64, Ordering::Release);
+        permit.send(OutputChunk::plain(text));
+        Ok(())
+    }
+
     /// Queue an announcement of `size` even though it did not change.
     pub fn resize(&self, size: (usize, usize)) {
         let mut state = self.state.lock();
@@ -478,8 +515,23 @@ pub(crate) fn take_complete_utf8(pending: &mut Vec<u8>) -> String {
             end += invalid.len();
         }
     }
-    let text = String::from_utf8_lossy(&pending[..end]).into_owned();
+    let text = decode_as_parsed(&pending[..end]);
     pending.drain(..end);
+    text
+}
+
+/// Decode terminal bytes as the parser reads them, which is not lossy UTF-8
+/// decoding: a stray byte in 0x80-0x9F is a C1 control it ignores, and every
+/// other invalid sequence is one U+FFFD. A viewer fed anything else puts the
+/// rest of the line in other columns.
+pub(crate) fn decode_as_parsed(bytes: &[u8]) -> String {
+    let mut text = String::with_capacity(bytes.len());
+    for chunk in bytes.utf8_chunks() {
+        text.push_str(chunk.valid());
+        if !matches!(chunk.invalid(), [] | [0x80..=0x9F]) {
+            text.push('\u{FFFD}');
+        }
+    }
     text
 }
 
@@ -497,7 +549,7 @@ fn pending_input(terminal: &Terminal) -> String {
             bytes.truncate(error.valid_up_to());
         }
     }
-    String::from_utf8_lossy(&bytes).into_owned()
+    decode_as_parsed(&bytes)
 }
 
 /// One resize in the `output_applied` / `output_sent` counts, which hold the
@@ -603,14 +655,14 @@ pub struct StreamSessionState {
     /// first use) owns all PTY writes, so channel order is byte order on
     /// the PTY. `None` until the first input after PTY attach.
     ///
-    /// Bounded (QA-131): the channel caps queued messages and
-    /// [`Self::queued_input_bytes`] caps their total size, so a client
-    /// feeding a child that never reads stdin drops input instead of
-    /// growing session memory without limit.
-    pub(crate) pty_input_tx: RwLock<Option<std::sync::mpsc::SyncSender<Vec<u8>>>>,
-    /// Bytes currently sitting in the PTY input queue (QA-131). Counted up
-    /// by [`Self::enqueue_pty_input`], down by the drain task as it takes
-    /// each chunk; approximate under concurrent producers.
+    /// Bounded (QA-131): [`Self::queued_input_bytes`] caps the total size
+    /// of the queued chunks, so a client feeding a child that never reads
+    /// stdin drops input instead of growing session memory without limit.
+    pub(crate) pty_input_tx: RwLock<Option<std::sync::mpsc::Sender<Vec<u8>>>>,
+    /// Bytes currently sitting in the PTY input queue (QA-131), plus
+    /// [`INPUT_CHUNK_OVERHEAD`] per chunk. Counted up by
+    /// [`Self::enqueue_pty_input`], down by the drain task as it takes
+    /// each chunk.
     queued_input_bytes: AtomicUsize,
     /// Last `debug_error!` about a dropped PTY input chunk, epoch millis —
     /// drops are logged at most once per second so a sustained overflow
@@ -1539,19 +1591,19 @@ impl StreamSessionState {
     /// channel closes, and the task exits instead of leaking a blocking
     /// thread per session.
     ///
-    /// Bounded (QA-131): the channel holds at most
-    /// [`INPUT_QUEUE_MESSAGES`] chunks totaling at most
-    /// [`MAX_QUEUED_INPUT_BYTES`] bytes. A child that never reads stdin
-    /// stalls the drain task inside `write_all`; past the bounds the input
+    /// Bounded (QA-131): the queued chunks total at most
+    /// [`MAX_QUEUED_INPUT_BYTES`]. A child that never reads stdin
+    /// stalls the drain task inside `write_all`; past the budget the input
     /// is dropped here — counted in
     /// [`SessionMetrics::dropped_messages`] and logged at most once per
     /// second — instead of growing session memory without limit. Ordering
     /// of what survives is preserved either way.
-    pub(crate) fn enqueue_pty_input(self: &Arc<Self>, bytes: Vec<u8>) {
+    ///
+    /// Returns whether the input was queued.
+    pub(crate) fn enqueue_pty_input(self: &Arc<Self>, bytes: Vec<u8>) -> bool {
         // Fast path: the drain task is up, hand it the bytes.
         if let Some(tx) = self.pty_input_tx.read().as_ref().cloned() {
-            self.try_enqueue_pty_input(&tx, bytes);
-            return;
+            return self.try_enqueue_pty_input(&tx, bytes);
         }
 
         // First input after attach: create the channel and start the drain
@@ -1560,11 +1612,11 @@ impl StreamSessionState {
         // store.
         //
         // std channel, not tokio: a parked tokio `blocking_recv` can miss a
-        // `try_send` wakeup for as long as nothing else stirs the runtime;
+        // send's wakeup for as long as nothing else stirs the runtime;
         // std's condvar wakeup has no runtime context to lose.
         let mut guard = self.pty_input_tx.write();
         if guard.is_none() {
-            let (tx, rx) = std::sync::mpsc::sync_channel::<Vec<u8>>(INPUT_QUEUE_MESSAGES);
+            let (tx, rx) = std::sync::mpsc::channel::<Vec<u8>>();
             let weak = Arc::downgrade(self);
             // A detached std thread: it owns one blocking job for the
             // session's lifetime and exits when the channel closes (the
@@ -1588,9 +1640,11 @@ impl StreamSessionState {
                 }
             }
         }
-        if let Some(tx) = guard.as_ref() {
-            self.try_enqueue_pty_input(tx, bytes);
-        }
+        let Some(tx) = guard.as_ref() else {
+            self.note_dropped_input(bytes.len(), "no drain thread");
+            return false;
+        };
+        self.try_enqueue_pty_input(tx, bytes)
     }
 
     /// Body of the per-session drain thread: write each queued chunk to the
@@ -1619,7 +1673,7 @@ impl StreamSessionState {
             // written or not.
             session
                 .queued_input_bytes
-                .fetch_sub(bytes.len(), Ordering::Relaxed);
+                .fetch_sub(bytes.len() + INPUT_CHUNK_OVERHEAD, Ordering::Relaxed);
             let writer = session.pty_writer.read().as_ref().cloned();
             let Some(writer) = writer else {
                 session
@@ -1672,34 +1726,35 @@ impl StreamSessionState {
         self.enqueue_pty_input(bytes);
     }
 
-    /// Enqueue one chunk under the QA-131 bounds, dropping and counting on
-    /// overflow instead of blocking or growing.
-    fn try_enqueue_pty_input(&self, tx: &std::sync::mpsc::SyncSender<Vec<u8>>, bytes: Vec<u8>) {
+    /// Enqueue one chunk under the QA-131 budget, dropping and counting on
+    /// overflow instead of blocking or growing. Returns whether it was
+    /// queued.
+    fn try_enqueue_pty_input(&self, tx: &std::sync::mpsc::Sender<Vec<u8>>, bytes: Vec<u8>) -> bool {
         let len = bytes.len();
-        if self.queued_input_bytes.load(Ordering::Relaxed) + len > MAX_QUEUED_INPUT_BYTES {
+        let cost = len + INPUT_CHUNK_OVERHEAD;
+        let reserved =
+            self.queued_input_bytes
+                .try_update(Ordering::Relaxed, Ordering::Relaxed, |queued| {
+                    Some(queued + cost).filter(|total| *total <= MAX_QUEUED_INPUT_BYTES)
+                });
+        if reserved.is_err() {
             self.note_dropped_input(len, "over the byte budget");
-            return;
+            return false;
         }
-        self.queued_input_bytes.fetch_add(len, Ordering::Relaxed);
-        match tx.try_send(bytes) {
-            Ok(()) => {}
-            Err(std::sync::mpsc::TrySendError::Full(_)) => {
-                self.queued_input_bytes.fetch_sub(len, Ordering::Relaxed);
-                self.note_dropped_input(len, "queue full");
-            }
-            Err(std::sync::mpsc::TrySendError::Disconnected(_)) => {
-                self.queued_input_bytes.fetch_sub(len, Ordering::Relaxed);
-                // The drain task is gone (session dropped): the write side
-                // closing is an error condition, not backpressure.
-                self.metrics.errors.fetch_add(1, Ordering::Relaxed);
-                crate::debug_error!(
-                    "STREAMING",
-                    "PTY input queue closed for session {}; dropping {} bytes",
-                    self.id,
-                    len
-                );
-            }
+        if tx.send(bytes).is_err() {
+            self.queued_input_bytes.fetch_sub(cost, Ordering::Relaxed);
+            // The drain task is gone (session dropped): the write side
+            // closing is an error condition, not backpressure.
+            self.metrics.errors.fetch_add(1, Ordering::Relaxed);
+            crate::debug_error!(
+                "STREAMING",
+                "PTY input queue closed for session {}; dropping {} bytes",
+                self.id,
+                len
+            );
+            return false;
         }
+        true
     }
 
     /// Count a dropped input chunk in metrics and log it, at most once per
@@ -2318,6 +2373,25 @@ mod tests {
         assert!(session.created_at > 0);
     }
 
+    /// The `Output` frames of a flush that is expected to produce `count`:
+    /// waits for that many, then briefly for one too many.
+    async fn output_frames(
+        rx: &mut tokio::sync::broadcast::Receiver<ServerMessage>,
+        count: usize,
+    ) -> Vec<ServerMessage> {
+        let mut frames = Vec::new();
+        let mut deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+        while let Ok(Ok(msg)) = tokio::time::timeout_at(deadline, rx.recv()).await {
+            if matches!(msg, ServerMessage::Output { .. }) {
+                frames.push(msg);
+                if frames.len() == count {
+                    deadline = tokio::time::Instant::now() + Duration::from_millis(80);
+                }
+            }
+        }
+        frames
+    }
+
     /// Card 01a16c40: the documented `Output.timestamp` contract. The field
     /// is reserved but never populated, so every `output` frame the live
     /// broadcaster emits carries no timestamp — standalone PTY sessions and
@@ -2345,11 +2419,8 @@ mod tests {
         tx.send(OutputChunk::plain("world".to_string()))
             .await
             .expect("queued");
-        // The 16 ms batch window flushes both chunks as one frame.
-        tokio::time::sleep(Duration::from_millis(80)).await;
-
         let mut saw_output = false;
-        while let Ok(msg) = rx.try_recv() {
+        for msg in output_frames(&mut rx, 1).await {
             if let ServerMessage::Output {
                 ref data,
                 timestamp,
@@ -2526,8 +2597,46 @@ mod tests {
         broadcaster.abort();
     }
 
-    /// Highest and lowest `L<n>` counter in `text`, plus whether the
-    /// counters it holds run consecutively.
+    /// R3-093: a viewer fed the decoded text shows what the terminal that
+    /// parsed the bytes shows, wherever the reads cut them.
+    #[test]
+    fn decoded_output_draws_what_the_parser_draws() {
+        let cases: [&[u8]; 14] = [
+            b"\x80",              // lone continuation, C1 range
+            b"\x9f",              // lone continuation, C1 range
+            b"\xa0",              // lone continuation above C1
+            b"\x80\x80\x80",      // several of them
+            b"\xc0\xaf",          // overlong two bytes
+            b"\xe0\x80\x80",      // overlong three bytes
+            b"\xed\xa0\x80",      // surrogate
+            b"\xf4\x90\x80\x80",  // past U+10FFFF
+            b"\xf5\x80\x80\x80",  // lead byte that never is one
+            b"\xff\xfe",          // never UTF-8
+            b"\xe9 ",             // Latin-1 before a space
+            b"\xf0\x9f\x98z",     // cut short by ASCII
+            b"\xe2\x94\x1b[31mr", // cut short by an escape
+            b"\xc3\xc3\xa9",      // cut short by another lead
+        ];
+        for bad in cases {
+            let input = [b"A".as_slice(), bad, b"|END"].concat();
+            let screen = |term: &Terminal| {
+                let cursor = term.cursor();
+                (term.content(), cursor.col, cursor.row)
+            };
+            for cut in 0..=input.len() {
+                let mut server = Terminal::new(40, 3);
+                let mut viewer = Terminal::new(40, 3);
+                let mut pending = Vec::new();
+                for part in [&input[..cut], &input[cut..]] {
+                    server.process(part);
+                    pending.extend_from_slice(part);
+                    viewer.process(take_complete_utf8(&mut pending).as_bytes());
+                }
+                assert_eq!(screen(&viewer), screen(&server), "{bad:?} cut at {cut}");
+            }
+        }
+    }
+
     #[test]
     fn a_split_character_waits_and_a_bad_byte_does_not() {
         let cases: [(&[u8], &str, &[u8]); 6] = [
@@ -2905,6 +3014,8 @@ mod tests {
             .expect("pump");
     }
 
+    /// Highest and lowest `L<n>` counter in `text`, plus whether the
+    /// counters it holds run consecutively.
     fn counter_span(text: &str) -> Option<(u64, u64, bool)> {
         let mut nums = Vec::new();
         let bytes = text.as_bytes();
@@ -3162,12 +3273,8 @@ mod tests {
         tx.send(OutputChunk::with_damage("B".into(), 6, vec![(4, 6)]))
             .await
             .expect("queued");
-        // The batch window flushes the final segment; the boundary flushes
-        // happen as each kind change arrives.
-        tokio::time::sleep(Duration::from_millis(80)).await;
-
         let mut frames: Vec<Frame> = Vec::new();
-        while let Ok(msg) = rx.try_recv() {
+        for msg in output_frames(&mut rx, 3).await {
             if let ServerMessage::Output {
                 data,
                 damage,
@@ -3225,10 +3332,8 @@ mod tests {
         tx.send(OutputChunk::with_damage("C".into(), 7, vec![(1, 3)]))
             .await
             .expect("queued");
-        tokio::time::sleep(Duration::from_millis(80)).await;
-
         let mut frames: Vec<Frame> = Vec::new();
-        while let Ok(msg) = rx.try_recv() {
+        for msg in output_frames(&mut rx, 2).await {
             if let ServerMessage::Output {
                 data,
                 damage,
@@ -3704,6 +3809,17 @@ mod tests {
             "input past the budget must be dropped and counted"
         );
 
+        // One-byte chunks fill the budget by their overhead, so they cannot
+        // pile up by the million.
+        let queued = (0..200_000)
+            .filter(|_| session.enqueue_pty_input(vec![b'x']))
+            .count();
+        assert!(
+            queued <= MAX_QUEUED_INPUT_BYTES / INPUT_CHUNK_OVERHEAD,
+            "{queued} one-byte chunks queued"
+        );
+        assert!(session.queued_input_bytes.load(Ordering::Relaxed) <= MAX_QUEUED_INPUT_BYTES);
+
         // Release the stalled writer so the drain task can drain what
         // remains and exit with the session instead of parking a blocking
         // thread past the end of the test.
@@ -3809,6 +3925,34 @@ mod tests {
         drop(held);
 
         wait_for_bytes(&sink, b"12");
+        assert_eq!(session.metrics.dropped_messages.load(Ordering::Relaxed), 0);
+    }
+
+    /// Small frames that arrive faster than the pane reads all reach the PTY,
+    /// in order.
+    #[test]
+    fn a_burst_of_small_chunks_is_delivered_whole() {
+        let terminal = Arc::new(RwLock::new(Terminal::new(80, 24)));
+        let session = Arc::new(StreamSessionState::new(
+            "burst".to_string(),
+            terminal,
+            None,
+            true,
+        ));
+        let sink = SharedSink::default();
+        let writer: PtyWriterHandle = Arc::new(Mutex::new(Box::new(sink.clone())));
+        session.set_pty_writer(Arc::clone(&writer));
+
+        let held = writer.lock();
+        let mut want = Vec::new();
+        for i in 0..2000 {
+            let chunk = format!("{i},").into_bytes();
+            want.extend_from_slice(&chunk);
+            session.send_input(chunk);
+        }
+        drop(held);
+
+        wait_for_bytes(&sink, &want);
         assert_eq!(session.metrics.dropped_messages.load(Ordering::Relaxed), 0);
     }
 

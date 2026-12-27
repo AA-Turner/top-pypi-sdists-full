@@ -14,14 +14,17 @@ import pytest
 
 from shipmill.agents import AgentsConfig
 from shipmill.autonomy import Hold
+from shipmill.domain.gate.gate_records import Action
 from shipmill.domain.gate.item_identity import fingerprint
+from shipmill.domain.gate.launch import Launch
 from shipmill.domain.gate.session_launch import Session
 from shipmill.domain.gate.session_waits import Waiting
 from shipmill.errors import ReleaseError
-from shipmill.gate import RECORD, Action, Decision, Launch, save_launch, state_dir, tick_lines, tick_record
-from shipmill.host.git import Git
+from shipmill.host.git import Git, state_dir
+from shipmill.store.launches import RECORD, save_launch
 from shipmill.store.session_waits import WAITING
 
+from .old_tick import Decision, tick_lines, tick_record
 from .test_gate import ISSUES, NO_PRUNE, NOW, FakeClaude, bg, host, on_hold
 from .tick_cases import gate
 
@@ -386,7 +389,7 @@ def test_s003_16_the_docs_document_the_wait_key_and_the_record() -> None:
     for shown in ("no question", "no time it blocked", "no issue"):
         assert shown in modes
     watch = (root / "skills" / "github-ship-watch" / "SKILL.md").read_text(encoding="utf-8")
-    gate_py = (root / "src" / "shipmill" / "gate.py").read_text(encoding="utf-8")
+    gate_py = (root / "src" / "shipmill" / "reconcile" / "tick.py").read_text(encoding="utf-8")
     for text in (skill, modes, watch, gate_py):
         cited = set(re.findall(r"\bD-\d+\b", text))
         assert "D-11" not in cited and "D-13" not in cited and "D-15" in cited

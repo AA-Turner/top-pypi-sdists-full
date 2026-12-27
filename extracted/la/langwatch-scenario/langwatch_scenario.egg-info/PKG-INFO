@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: langwatch-scenario
-Version: 2.0.0
+Version: 2.1.1
 Summary: The end-to-end agent testing library
 Author-email: LangWatch Team <support@langwatch.ai>
 License: Apache-2.0
@@ -34,7 +34,7 @@ Requires-Dist: opentelemetry-sdk>=1.20.0
 Requires-Dist: imageio-ffmpeg>=0.5.0
 Requires-Dist: numpy>=1.26
 Requires-Dist: webrtcvad-wheels>=2.0
-Requires-Dist: websockets>=12
+Requires-Dist: websockets>=14
 Requires-Dist: twilio>=9.0
 Requires-Dist: fastapi>=0.110
 Requires-Dist: uvicorn>=0.27
@@ -455,7 +455,7 @@ result = await scenario.run(
             agent_id=os.environ["ELEVENLABS_AGENT_ID"],
             api_key=os.environ["ELEVENLABS_API_KEY"],
         ),
-        scenario.UserSimulatorAgent(voice="openai/nova"),
+        scenario.UserSimulatorAgent(voice="openai/marin"),
         scenario.JudgeAgent(criteria=["Agent greeted warmly"]),
     ],
     script=[scenario.user("Hi"), scenario.agent(), scenario.judge()],

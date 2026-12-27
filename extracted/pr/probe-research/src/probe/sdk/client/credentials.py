@@ -57,7 +57,7 @@ class CredentialsMixin:
         fingerprint = credential_fingerprint(token, self.settings.ingest_token)
         if fingerprint:
             self._credential_fingerprints.add(fingerprint)
-        self.journal = Journal(left.dir, context=None, attribution=left.attribution)
+        self.journal = Journal(left.dir, context=None, attribution=left.attribution, surface=left.surface)
         self._bind_journal_context(journal=None, surface=Surface.SDK.value)
 
     def _was_key_handed(self) -> bool:

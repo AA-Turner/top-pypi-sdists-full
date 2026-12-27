@@ -13,6 +13,7 @@ from typing import TYPE_CHECKING
 
 from probe.foundation.compat.compat import StrEnum
 from probe.foundation.key_limit import KeyLimit, make_limit_headers
+from probe.foundation.machine_slot import PERSON_MCP_TOKEN_KEY, drop_moved_mcp_token, get_person_token_server
 
 if TYPE_CHECKING:
     import urllib.request
@@ -46,10 +47,6 @@ DONE_KEY = "machine_key_done"
 #: The legacy per-purpose keys: read only on a machine with no machine key (PR6 retires them).
 MCP_TOKEN_KEY = "mcp_token"
 COMPANION_TOKEN_KEY = "companion_token"
-#: `{"fingerprint", "base_url"}` of an `mcp_token` a person saved (`probe mcp token set`): nothing but that person
-#: replaces it or lets it go. Tied to one token at one server, so a token a sign-in writes over it is never taken for
-#: theirs, and theirs is never sent to a server the context moved to.
-PERSON_MCP_TOKEN_KEY = "mcp_token_person"
 #: The daemon's own key from the environment (`probe.daemon.agent.model.model.ENV_KEY`).
 DAEMON_KEY_ENV = "PROBE_DAEMON_KEY"
 MCP_TOKEN_ENV = "PROBE_MCP_TOKEN"
@@ -138,7 +135,9 @@ def has_machine_key(context: Mapping | None) -> bool:
 
 
 def make_person_mcp_token_update(token: str | None, base_url: str | None = None) -> dict:
-    """The `save_context` update that saves `token` as the person's own read-only token at `base_url`; None removes it."""
+    """The `save_context` update that saves `token` as the person's own read-only token at `base_url`; None removes it.
+    Nothing but that person replaces it or lets it go. The mark ties it to one token at one server, so a token a
+    sign-in writes over it is never taken for theirs, and theirs is never sent to a server the context moved to."""
     mark = {"fingerprint": get_token_fingerprint(token), "base_url": base_url} if token else None
     return {MCP_TOKEN_KEY: token, PERSON_MCP_TOKEN_KEY: mark}
 
@@ -150,10 +149,16 @@ def get_person_mcp_token(context: Mapping | None) -> str | None:
     from .settings import BASE_URL_KEY, DEFAULT_BASE_URL
 
     context = context if isinstance(context, Mapping) else {}
-    token, mark = _get_text(context.get(MCP_TOKEN_KEY)), context.get(PERSON_MCP_TOKEN_KEY)
-    if token is None or not isinstance(mark, Mapping) or mark.get("fingerprint") != get_token_fingerprint(token):
-        return None
-    return token if is_same_service(mark.get("base_url"), context.get(BASE_URL_KEY) or DEFAULT_BASE_URL) else None
+    is_here = is_same_service(get_person_token_server(context), context.get(BASE_URL_KEY) or DEFAULT_BASE_URL)
+    return _get_text(context.get(MCP_TOKEN_KEY)) if is_here else None
+
+
+def get_mcp_token_server(context: Mapping) -> str:
+    """The server the context's `mcp_token` is for: the one a person saved it for, else the context's own. Read from
+    the context as stored: `load_context` leaves out a token whose account moved to another server."""
+    from .settings import BASE_URL_KEY, DEFAULT_BASE_URL
+
+    return str(get_person_token_server(context) or context.get(BASE_URL_KEY) or DEFAULT_BASE_URL)
 
 
 def find_person_mcp_tokens(base_url: str | None, *, skip: str | None = None) -> dict[str, str]:
@@ -188,11 +193,18 @@ def get_daemon_key(context: Mapping | None, env: Mapping[str, str] | None = None
     return LimitedKey(token, KeyLimit.DAEMON) if token else None
 
 
-def get_mcp_key(context: Mapping | None, env: Mapping[str, str] | None = None) -> LimitedKey | None:
+def get_mcp_key(context: Mapping | None, env: Mapping[str, str] | None = None, *,
+                base_url: str | None = None) -> LimitedKey | None:
     """The local MCP server's key, always with the `read` limit: `PROBE_MCP_TOKEN`, else the machine key, else
-    the legacy `mcp_token`. Never a bare `token` that is not the machine key (a plain `api` key may write)."""
+    the legacy `mcp_token`. Never a bare `token` that is not the machine key (a plain `api` key may write).
+    `base_url`: the server this call goes to (`--base-url` or PROBE_BASE_URL can name another than the context's):
+    a token a person saved for another one is left out."""
+    from .settings import BASE_URL_KEY
+
     env = os.environ if env is None else env
-    context = context if isinstance(context, Mapping) else {}
+    context = dict(context) if isinstance(context, Mapping) else {}
+    if base_url:
+        context = drop_moved_mcp_token({**context, BASE_URL_KEY: base_url})
     token = _get_text(env.get(MCP_TOKEN_ENV)) or load_machine_key(context) or _get_text(
         context.get(MCP_TOKEN_KEY)
     )

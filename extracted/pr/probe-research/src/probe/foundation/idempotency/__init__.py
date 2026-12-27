@@ -7,6 +7,10 @@ from probe.foundation.idempotency.idempotency import (
     is_covered,
     find_keyed_route,
     get_feature_name,
+    add_body_key,
+    can_wait,
+    list_links_by_name,
+    read_path,
     is_replay_safe,
 )
 
@@ -17,5 +21,9 @@ __all__ = [
     "is_covered",
     "find_keyed_route",
     "get_feature_name",
+    "add_body_key",
+    "can_wait",
+    "list_links_by_name",
+    "read_path",
     "is_replay_safe",
 ]

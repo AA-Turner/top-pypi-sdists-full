@@ -68,7 +68,7 @@ Known Limitations
 - SmartArt text extraction may be incomplete
 - Chart data/labels are not extracted as text
 - Grouped shapes may not extract all nested text
-- Speaker notes are not currently extracted
+- Speaker notes are read from linked notes slides, excluding layout placeholders
 - Audio/video content is not extracted
 - Password-protected files are not supported
 - Very large presentations may use significant memory
@@ -100,6 +100,8 @@ Maintenance Notes
 
 import io
 import logging
+import posixpath
+from collections import Counter
 from typing import Any, Generator, List, cast
 
 from sharepoint2text.parsing import _defused_xml as ET
@@ -125,6 +127,7 @@ from sharepoint2text.parsing.extractors.ms_modern.ooxml_namespaces import (
     A_BR,
     A_FLD,
     A_GRAPHICDATA,
+    A_NS_B,
     A_OFF,
     A_P,
     A_R,
@@ -167,6 +170,7 @@ from sharepoint2text.parsing.extractors.ms_modern.ooxml_shared import (
     get_image_pixel_dimensions,
 )
 from sharepoint2text.parsing.extractors.util.encryption import is_ooxml_encrypted
+from sharepoint2text.parsing.extractors.util.zip_utils import PACKAGE_ERRORS
 from sharepoint2text.parsing.models import (
     Annotation,
     CellValue,
@@ -180,17 +184,28 @@ from sharepoint2text.parsing.models import (
 
 logger = logging.getLogger(__name__)
 
+# Drawing paths and styling can dwarf the actual text. Keep shape transforms,
+# placeholders, image references, paragraphs and formulas for extraction.
+_DRAWING_FORMATTING = frozenset(
+    A_NS_B + name
+    for name in (
+        "custGeom",
+        "prstGeom",
+        "solidFill",
+        "ln",
+        "rPr",
+        "pPr",
+        "lstStyle",
+        "endParaRPr",
+        "effectLst",
+    )
+)
+
 
 class _PptxContext(OOXMLZipContext):
-    """
-    Cached context for PPTX extraction.
+    """Keep the package open and cache slide data only for repeated parts."""
 
-    Opens the ZIP file once and caches all parsed XML documents and
-    extracted data that is reused across multiple extraction functions.
-    This avoids repeatedly opening the ZIP and parsing the same XML files.
-    """
-
-    def __init__(self, file_like: io.BytesIO):
+    def __init__(self, file_like: io.BytesIO) -> None:
         """Initialize the PPTX context and cache XML content."""
         super().__init__(file_like)
 
@@ -199,17 +214,18 @@ class _PptxContext(OOXMLZipContext):
         self._presentation_root: ET.Element | None = None
         # Cache for slide-related XML (keyed by path)
         self._slide_roots: dict[str, ET.Element] = {}
-        self._comment_roots: dict[str, ET.Element] = {}
-        self._missing_comment_numbers: set[int] = set()
 
         # Cache for extracted data
         self._slide_order: list[str] | None = None
         self._slide_relationships: dict[str, dict[str, dict[str, str]]] = {}
 
         self._load_xml_files()
+        self._reused_slides = {
+            path for path, count in Counter(self.slide_order).items() if count > 1
+        }
 
     def _load_xml_files(self) -> None:
-        """Load and parse all XML files from the ZIP at once."""
+        """Read metadata and slide order before loading individual slides."""
         # Core properties (metadata)
         self._core_root = self.read_xml_root_if_exists("docProps/core.xml")
 
@@ -261,23 +277,23 @@ class _PptxContext(OOXMLZipContext):
         return self._slide_order
 
     def get_slide_root(self, slide_path: str) -> ET.Element | None:
-        """Get cached slide XML root.
+        """Read slide XML and retain it only when the slide part is reused.
 
         Args:
             slide_path: Package-relative path of the slide XML part.
 
         Returns:
-            Parsed slide root element.
+            Parsed slide root element, or None for a missing slide.
         """
-        if slide_path not in self._slide_roots:
-            root = self.read_xml_root_if_exists(slide_path)
-            if root is None:
-                return None
+        if slide_path in self._slide_roots:
+            return self._slide_roots[slide_path]
+        root = self.read_xml_root_if_exists(slide_path, excluded=_DRAWING_FORMATTING)
+        if root is not None and slide_path in self._reused_slides:
             self._slide_roots[slide_path] = root
-        return self._slide_roots.get(slide_path)
+        return root
 
     def get_slide_relationships(self, slide_path: str) -> dict[str, dict[str, str]]:
-        """Get cached relationships for a slide.
+        """Read slide relationships and cache them for repeated parts.
 
         Args:
             slide_path: Package-relative path of the slide XML part.
@@ -294,18 +310,19 @@ class _PptxContext(OOXMLZipContext):
         rels_path = f"{slide_dir}/_rels/{slide_name}.rels"
         for rel in self.read_relationships_if_exists(rels_path):
             rel_id = rel["id"]
-            if not rel_id:
+            if not rel_id or rel["target_mode"] == "External":
                 continue
             relationships[rel_id] = {
                 "type": rel["type"],
                 "target": rel["target"],
             }
 
-        self._slide_relationships[slide_path] = relationships
+        if slide_path in self._reused_slides:
+            self._slide_relationships[slide_path] = relationships
         return relationships
 
     def get_comment_root(self, slide_number: int) -> ET.Element | None:
-        """Get cached comment XML root for a slide.
+        """Read the comment part for one slide number.
 
         Args:
             slide_number: One-based slide number used in the comment-part name.
@@ -313,16 +330,8 @@ class _PptxContext(OOXMLZipContext):
         Returns:
             Parsed comment root, or None when no comment part exists.
         """
-        if slide_number in self._missing_comment_numbers:
-            return None
         comment_file = f"ppt/comments/comment{slide_number}.xml"
-        if comment_file not in self._comment_roots:
-            root = self.read_xml_root_if_exists(comment_file)
-            if root is None:
-                self._missing_comment_numbers.add(slide_number)
-                return None
-            self._comment_roots[comment_file] = root
-        return self._comment_roots.get(comment_file)
+        return self.read_xml_root_if_exists(comment_file)
 
 
 def _extract_metadata_from_context(ctx: _PptxContext) -> DocumentMetadata:
@@ -366,8 +375,11 @@ def _extract_metadata_from_context(ctx: _PptxContext) -> DocumentMetadata:
     if revision_elem is not None and revision_elem.text:
         try:
             metadata.properties["pptx.revision"] = int(revision_elem.text)
-        except ValueError:
-            pass
+        except ValueError as exc:
+            logger.warning(
+                "Ignoring invalid PPTX revision",
+                extra={"error_type": type(exc).__name__},
+            )
 
     return metadata
 
@@ -376,7 +388,7 @@ def _extract_slide_comments_from_context(
     ctx: _PptxContext, slide_number: int
 ) -> list[Annotation]:
     """
-    Extract comments for a specific slide from cached comment XML.
+    Extract comments for a specific slide from its comment XML.
 
     Args:
         ctx: PptxContext with cached XML roots.
@@ -408,7 +420,10 @@ def _extract_slide_comments_from_context(
                 )
             )
     except (AttributeError, TypeError, ValueError) as e:
-        logger.debug("Failed to extract comments for slide %d: %s", slide_number, e)
+        logger.warning(
+            "Failed to extract comments for slide",
+            extra={"error_type": type(e).__name__, "slide_number": slide_number},
+        )
 
     return comments
 
@@ -476,7 +491,11 @@ def _get_shape_position(shape_elem: ET.Element) -> tuple[int, int]:
                         return (999999998, 0)
 
         return (999999999, 999999999)
-    except (AttributeError, TypeError, ValueError):
+    except (AttributeError, TypeError, ValueError) as exc:
+        logger.warning(
+            "Placing shape with unknown position last",
+            extra={"error_type": type(exc).__name__},
+        )
         return (999999999, 999999999)
 
 
@@ -514,6 +533,32 @@ def _extract_text_from_paragraphs(elem: ET.Element) -> str:
 
         paragraphs.append("".join(texts))
     return "\n".join(paragraphs)
+
+
+def _speaker_notes(
+    ctx: _PptxContext, slide_path: str, relationships: dict[str, dict[str, str]]
+) -> list[Annotation]:
+    """Read linked notes bodies and custom text boxes, excluding slide furniture."""
+    notes: list[Annotation] = []
+    for rel in relationships.values():
+        if not rel["type"].endswith("/notesSlide"):
+            continue
+        path = posixpath.join(posixpath.dirname(slide_path), rel["target"])
+        root = ctx.read_xml_root_if_exists(
+            posixpath.normpath(path).lstrip("/"), excluded=_DRAWING_FORMATTING
+        )
+        if root is None:
+            continue
+        for shape in root.iter(P_SP):
+            placeholder = next(shape.iter(P_PH), None)
+            if placeholder is not None and placeholder.get("type") != "body":
+                continue
+            body = shape.find(P_TXBODY)
+            if body is not None and (
+                text := _extract_text_from_paragraphs(body).strip()
+            ):
+                notes.append(Annotation(kind="note", text=text))
+    return notes
 
 
 def _extract_table_from_graphic_frame(elem: ET.Element) -> list[list[str]] | None:
@@ -610,7 +655,7 @@ def _process_slide_from_context(
     extract_annotations: bool = False,
 ) -> ContentUnit:
     """
-    Process a single slide and extract all its content using cached XML.
+    Process a single slide and extract all its content.
 
     Args:
         ctx: PptxContext with cached XML roots.
@@ -707,7 +752,13 @@ def _process_slide_from_context(
                             (position, "image_caption", f"[Image: {description}]")
                         )
             except (KeyError, ValueError, OSError) as e:
-                logger.debug("Failed to extract image on slide %d: %s", slide_number, e)
+                logger.warning(
+                    "Failed to extract image on slide",
+                    extra={
+                        "error_type": type(e).__name__,
+                        "slide_number": slide_number,
+                    },
+                )
             continue
 
         # Table extraction
@@ -720,7 +771,13 @@ def _process_slide_from_context(
                     if table_text:
                         ordered_content.append((position, "table", table_text))
             except (AttributeError, TypeError, ValueError) as e:
-                logger.debug("Failed to extract table on slide %d: %s", slide_number, e)
+                logger.warning(
+                    "Failed to extract table on slide",
+                    extra={
+                        "error_type": type(e).__name__,
+                        "slide_number": slide_number,
+                    },
+                )
             continue
 
         # Shape (text) extraction
@@ -806,6 +863,9 @@ def _process_slide_from_context(
         )
         for formula in formulas
     )
+    notes = _speaker_notes(ctx, slide_path, slide_rels)
+    if extract_annotations:
+        text_parts.extend(f"[Note: {note.text}]" for note in notes)
     return ContentUnit(
         number=slide_number,
         kind="slide",
@@ -813,7 +873,7 @@ def _process_slide_from_context(
         text="\n".join(text_parts).strip(),
         tables=[Table(rows=cast(list[list[CellValue]], table)) for table in tables],
         images=images,
-        annotations=[*formulas, *comments],
+        annotations=[*formulas, *comments, *notes],
         properties={
             "pptx.content_placeholders": cast(JsonValue, content_placeholders),
             "pptx.other_textboxes": cast(JsonValue, other_textboxes),
@@ -846,6 +906,7 @@ def read_pptx(
             populates file metadata (filename, extension, folder) in the
             returned document source metadata.
         ignore_images: If True, skip image extraction.
+        extract_annotations: Include comments and speaker notes in slide text.
 
     Yields:
         ExtractedDocument: Single canonical presentation document containing:
@@ -858,7 +919,7 @@ def read_pptx(
                 - tables: List of tables as 2D lists of cell text
                 - images: Canonical image assets with binary data
                 - formulas: Canonical annotations containing LaTeX
-                - comments: Canonical comment annotations
+                - comments and notes: Canonical slide annotations
                 - text: Complete slide text with formulas and comments
                 - base_text: Text without formulas/comments/captions
 
@@ -884,8 +945,8 @@ def read_pptx(
         ...             print(f"    Images: {len(slide.images)}")
 
     Performance Notes:
-        - ZIP file is opened once and all XML is cached
-        - All XML documents are parsed once and reused
+        - The ZIP file is opened once and slides are read in presentation order
+        - Only repeated slide parts are cached across slides
         - Images are loaded into memory as binary blobs
         - Large presentations with many images may use significant memory
     """
@@ -896,7 +957,7 @@ def read_pptx(
                 "PPTX is encrypted or password-protected"
             )
 
-        # Create context that opens ZIP once and caches all parsed XML
+        # Share the open ZIP across the presentation.
         ctx = _PptxContext(file_like)
         try:
             # Extract metadata from cached XML
@@ -905,7 +966,7 @@ def read_pptx(
             # Get slide order from cached presentation.xml
             slide_paths = ctx.slide_order
 
-            # Process each slide using cached XML
+            # Process one slide at a time.
             slides_result: List[ContentUnit] = []
             for slide_index, slide_path in enumerate(slide_paths, start=1):
                 slide = _process_slide_from_context(
@@ -917,12 +978,16 @@ def read_pptx(
                 )
                 slides_result.append(slide)
 
-            total_images = sum(len(slide.images) for slide in slides_result)
-            logger.debug(
-                "Extracted PPTX: slides=%d, images=%d",
-                len(slides_result),
-                total_images,
-            )
+            if logger.isEnabledFor(logging.DEBUG):
+                logger.debug(
+                    "Extracted PPTX",
+                    extra={
+                        "slide_count": len(slides_result),
+                        "image_count": sum(
+                            len(slide.images) for slide in slides_result
+                        ),
+                    },
+                )
 
             source_format = (
                 path.rsplit(".", 1)[-1].lower() if path and "." in path else "pptx"
@@ -937,5 +1002,5 @@ def read_pptx(
             ctx.close()
     except ExtractionError:
         raise
-    except (KeyError, ET.ParseError, OSError, ValueError) as exc:
+    except PACKAGE_ERRORS as exc:
         raise ExtractionFailedError("Failed to extract PPTX file", cause=exc) from exc

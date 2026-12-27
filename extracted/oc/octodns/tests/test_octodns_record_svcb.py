@@ -236,6 +236,48 @@ class TestRecordSvcb(TestCase):
         )
         self.assertEqual(rdata.replace('"', ''), record.values[0].rdata_text)
 
+    def test_svcb_value_rdata_text_ech_and_quoted_params(self):
+        ech = 'dG90YWxseUZha2VFQ0hPcHRpb24='
+
+        # base64 `ech` values can end with a padding `=`, this must be preserved
+        self.assertEqual(
+            {'svcpriority': 1, 'targetname': '.', 'svcparams': {'ech': ech}},
+            SvcbValue.from_rdata_text(f'1 . ech={ech}'),
+        )
+
+        # base64 is wrapped in quotes
+        self.assertEqual(
+            {'svcpriority': 1, 'targetname': '.', 'svcparams': {'ech': ech}},
+            SvcbValue.from_rdata_text(f'1 . ech="{ech}"'),
+        )
+
+        # full round-trip test
+        value = SvcbValue(
+            {
+                'svcpriority': 1,
+                'targetname': 'svcb.unit.tests.',
+                'svcparams': {'ech': ech},
+            }
+        )
+        self.assertEqual(f'1 svcb.unit.tests. ech={ech}', value.to_rdata_text())
+
+    def test_svcb_value_rdata_text_equals_in_value(self):
+        # only the first `=` separates the key from the value, any others are
+        # part of the value
+        for rdata, expected in (
+            ('1 . key65000=a=b', 'a=b'),
+            ('1 . key65000="a=b"', 'a=b'),
+            ('1 . key65000=a==b=', 'a==b='),
+        ):
+            self.assertEqual(
+                {
+                    'svcpriority': 1,
+                    'targetname': '.',
+                    'svcparams': {'key65000': expected},
+                },
+                SvcbValue.from_rdata_text(rdata),
+            )
+
     def test_svcb_value(self):
         a = SvcbValue(
             {'svcpriority': 0, 'targetname': 'foo.', 'svcparams': dict()}
@@ -769,6 +811,35 @@ class TestRecordSvcb(TestCase):
             ],
             ctx.exception.reasons,
         )
+
+    def test_validation_ech(self):
+        # a valid Base64 ech passes validation
+        ech = 'dG90YWxseUZha2VFQ0hPcHRpb24='
+        for rtype in ('SVCB', 'HTTPS'):
+            Record.new(
+                self.zone,
+                'foo',
+                {
+                    'type': rtype,
+                    'ttl': 600,
+                    'value': {
+                        'svcpriority': 1,
+                        'targetname': 'foo.bar.com.',
+                        'svcparams': {'ech': ech},
+                    },
+                },
+            )
+
+        # every svcparam validator returns a list of reasons for a valid value
+        for key, value in {
+            'alpn': ['h2'],
+            'port': '443',
+            'ipv4hint': ['1.2.3.4'],
+            'ipv6hint': ['::1'],
+            'mandatory': ['alpn'],
+            'ech': ech,
+        }.items():
+            self.assertEqual([], SUPPORTED_PARAMS[key]['validate'](value))
 
 
 class TestSvcbBestPractice(TestCase):

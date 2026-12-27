@@ -23,13 +23,33 @@ if TYPE_CHECKING:  # pragma: no cover
 _AFTER_URL = re.compile(r"(?<!\\)\\+(?:[nrt]|\Z)")
 
 
-def scrub_embedded_url(text: str, *, is_typed: bool = False) -> str:
-    """`_scrub_url` for an address in a text, up to the end of the JSON string it is in."""
-    after = _AFTER_URL.search(text, text.rfind("&") + 1)  # `?dir=C:\\temp&token=x`: a parameter is still the address
-    if after is None:
-        return redaction._scrub_url(text, is_typed=is_typed)
-    address, rest = text[:after.start()], text[after.start():]
-    return redaction._scrub_url(address, is_typed=is_typed) + redaction._scrub_addresses(rest, is_typed=is_typed)
+#: A longer address is scrubbed again wherever it is met: to remember each suffix of a chain takes its length squared.
+_KNOWN_ADDRESS_CHARS = 2_048
+
+
+def scrub_embedded_url(text: str, *, is_typed: bool = False, known: dict[tuple[bool, str], str] | None = None) -> str:
+    """`_scrub_url` for an address in a text, up to the end of the JSON string it is in, and for each address after it.
+    A loop: a JSON string can hold thousands of links, and a call for each ran out of stack. `known` holds what became
+    of an address: every link before it in such a string reads it again."""
+
+    def scrub(address: str) -> str:
+        if known is None or len(address) > _KNOWN_ADDRESS_CHARS:
+            return redaction._scrub_url(address, is_typed=is_typed)
+        if (shown := known.get((is_typed, address))) is None:
+            shown = known[is_typed, address] = redaction._scrub_url(address, is_typed=is_typed)
+        return shown
+
+    out: list[str] = []
+    start = 0
+    read_from = text.rfind("&") + 1  # `?dir=C:\\temp&token=x`: a parameter is still the address
+    while (after := _AFTER_URL.search(text, read_from)) is not None:
+        out.append(scrub(text[start:after.start()]))
+        following = redaction._URL_START.search(text, after.start())  # not the whole address: that is all the rest
+        if following is None:
+            return "".join([*out, text[after.start():]])
+        start = read_from = following.start()
+        out.append(text[after.start():start])
+    return "".join([*out, scrub(text[start:])])
 
 
 #: The quote that closes a name, and its separator: a bare number after one is a JSON value, so its marker needs the
@@ -157,12 +177,26 @@ WORDS_IN_STRINGS = dict.fromkeys((
 ), 16_384)
 
 
+def _find_key_hints(text: str) -> Iterator[int]:
+    """Where `redaction._SENSITIVE_KEY_HINT` matches, each stretch read once: from each name in a long one that ends in
+    no separator, that pattern reads to its end and back."""
+    at = read_to = 0
+    while (stem := redaction._KEY_STEM.search(text, at)) is not None:
+        at = stem.start() + 1  # not its end: another can start inside it (`aws:accesSecret`)
+        if stem.end() > read_to:
+            after = redaction._AFTER_STEM.match(text, stem.end())
+            read_to = after.end()
+            if after["separator"]:
+                at = read_to
+                yield stem.start()
+
+
 def read_level_values(level: Level) -> Iterator[Finding]:
     """What the passes of `_scrub_prose` hide in one level of a string in a string (the value without its quotes), where
     an escape kept it from them. No rule: it is shown as `<redacted>`."""
     from .credential_scan.counts import read_pair_count
     from .credential_scan.credential_scan import Finding, is_unfilled
-    from .credential_scan.values import _has_random_case
+    from .credential_scan.nested import _WRAPPED
 
     text = level.text
     for header in redaction._AUTH_VALUE.finditer(text):
@@ -171,52 +205,74 @@ def read_level_values(level: Level) -> Iterator[Finding]:
     for token in redaction._TOKEN_PREFIXED.finditer(text):
         if level.has_escape(*token.span()):
             yield Finding("", *token.span())
-    for hint in redaction._SENSITIVE_KEY_HINT.finditer(text):
-        pair = _match_pair(text, hint.start())
-        if pair is None or not redaction.is_sensitive_key(pair["key"]):
-            continue
-        scheme = _SCHEME.match(text, pair.start("value"))
-        if scheme and redaction._credential_shaped(scheme[1]) and (
-                any(map(str.isdigit, scheme[1])) or any(map(_has_random_case, _LONG_WORD.findall(scheme[1])))):
+    value_end = quote_at = hidden_to = 0
+    for name in filter(None, (_match_name(text, at) for at in _find_key_hints(text))):
+        start = name.end()
+        if _has_scheme_credential(scheme := _SCHEME.match(text, start)):
             yield Finding("", *scheme.span(1))  # with no escape in it too: the value before it can take its name
-        if not level.has_escape(*pair.span()):
+        # A bare value ends where the one its name is in does: a long run of names is read once, not from each.
+        is_bare = not text.startswith(_WRAPPED, start)
+        if is_bare and start < hidden_to:
             continue
-        start, end = pair.span("value")
-        value = pair["value"]
-        is_quoted = value[:1] in ("'", '"')
+        if is_bare and start < value_end:
+            end = value_end
+        elif (pair := redaction._KEYED_VALUE.match(text, name.start())) is None:
+            continue
+        else:
+            end = pair.end("value")
+            value_end = end if is_bare else value_end
+        if not level.has_escape(name.start(), end):
+            continue
+        is_quoted = text[start] in ("'", '"')
         if is_quoted:
-            is_closed = len(value) > 1 and value[-1] == value[0]
+            is_closed = end - start > 1 and text[end - 1] == text[start]
             start, end = start + 1, end - is_closed
-        elif value.lower() in ("bearer", "basic") or value[0] in "{[":
+        elif text[start:min(end, start + 7)].lower() in ("bearer", "basic") or text[start] in "{[":
             continue  # the scheme of a header read above; an object, whose own names are read
-        elif (quote := _ESCAPED_QUOTE.search(value)) is not None:
-            end = start + quote.start()  # a bare value ends at a quote; one level down it is a plain one
+        elif is_bare:  # it ends at a quote; one level down it is a plain one
+            if quote_at < start:
+                quote = _ESCAPED_QUOTE.search(text, start, end)
+                quote_at = quote.start() if quote else end
+            end = min(end, quote_at)
+        elif (quote := _ESCAPED_QUOTE.search(text, start, end)) is not None:
+            end = quote.start()
         value = text[start:end]
-        if not value or read_pair_count(pair) or is_unfilled(text, start, end):
+        if not value or read_pair_count(name) or is_unfilled(text, start, end):
             continue
-        if redaction._is_secret_value(pair["key"], value, is_quoted=is_quoted):
+        if redaction._is_secret_value(name["key"], value, is_quoted=is_quoted):
             yield Finding("", start, end)
+            if is_bare and text[start] != "<" and level.is_plain(start):  # else one inside it can be shown for it
+                hidden_to = end
 
 
 #: The credential after its scheme, under another name than `Authorization` (`token: Bearer x`).
 _SCHEME = re.compile(r"(?i:bearer|basic)\s+([^\s,&;)}\]\"'\\]+)")
 _LONG_WORD = re.compile(r"[A-Za-z]{10,}")
+
+
+def _has_scheme_credential(scheme: re.Match[str] | None) -> bool:
+    """Whether what follows the scheme is a credential, not a word (`token: bearer authentication`)."""
+    from .credential_scan.values import _has_random_case
+
+    return scheme is not None and redaction._credential_shaped(scheme[1]) and (
+        any(map(str.isdigit, scheme[1])) or any(map(_has_random_case, _LONG_WORD.findall(scheme[1]))))
+
+
 #: A quote one level down, or deeper. Tried once a run: from each of its places a long one took minutes.
 _ESCAPED_QUOTE = re.compile(r"(?<!\\)\\+(?:[\"']|u002[27])")
 
 
-def _match_pair(text: str, at: int) -> re.Match[str] | None:
-    """The `key: value` whose name is around `at`. None for a value a deeper quote opens: that level reads it."""
+def _match_name(text: str, at: int) -> re.Match[str] | None:
+    """The name around `at` and its separator, if it is a secret's. None for a value a deeper quote opens: that level
+    reads it. The value is not read: that can be the rest of the line."""
     start = at
     while start > max(0, at - redaction._KEY_REACH) and (text[start - 1].isalnum() or text[start - 1] in "_.-"):
         start -= 1
     # A quote before it can be its own, or open the text it is in.
     for place in (start - 1, start) if start and text[start - 1] in "\"'" else (start,):
-        name = redaction._KEYED_NAME.match(text, place)
-        if name and _ESCAPED_QUOTE.match(text, name.end()):
-            return None  # before its value is read: that can be the rest of the line
-        if name and (pair := redaction._KEYED_VALUE.match(text, place)):
-            return pair
+        if name := redaction._KEYED_NAME.match(text, place):
+            is_read = redaction.is_sensitive_key(name["key"]) and not _ESCAPED_QUOTE.match(text, name.end())
+            return name if is_read else None
     return None
 
 

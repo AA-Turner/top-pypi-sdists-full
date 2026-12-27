@@ -37,6 +37,7 @@ class MlflowPlacement:
         a slug that is a near miss of another). A slug another workspace holds gets a suffix of its own."""
         from probe import errors
         from probe.sdk import agent_session
+        from probe.sdk.missing_text import NamedKind, TextField, say_missing_text
         from probe.sdk.client.ids import to_kebab_slug
 
         if name in self.projects:
@@ -48,8 +49,9 @@ class MlflowPlacement:
             found = self.client.resolve_project(slug)
         if found is None:
             try:
-                self.client.create_project(slug, name, kind="general", workspace_id=self.workspace_id,
-                                           authored_by=agent_session.AUTHORSHIP_AGENT)
+                made = self.client.create_project(slug, name, kind="general", workspace_id=self.workspace_id,
+                                                  authored_by=agent_session.AUTHORSHIP_AGENT)
+                say_missing_text(NamedKind.PROJECT, made, only=TextField.GROUP)
             except errors.ConflictError:  # made since the read: file into it only if it is in this workspace
                 found = self.client.resolve_project(slug)
                 if found is None or str(found.get("workspace_id")) != self.workspace_id:

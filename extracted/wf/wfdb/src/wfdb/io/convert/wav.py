@@ -11,7 +11,7 @@ from wfdb.io._coreio import (
     _split_path,
     warn_deprecated_pn_dir,
 )
-from wfdb.io._signal import _checksums, _digi_nan
+from wfdb.io._signal import BIT_RES, _checksums, _digi_nan
 from wfdb.io.record import rdrecord
 
 
@@ -28,6 +28,11 @@ def wfdb_to_wav(
     """Convert a WFDB record to .wav format.
 
     The .wav file has format 16, multiplexed signals, and embedded header information.
+
+    A .wav file stores its sampling frequency as a whole number of Hz. As in
+    WFDB's ``mit2wav``, a fractional sampling frequency is rounded to the
+    nearest whole number, with halves rounded up, in the .wav file. The header
+    written with `write_header` keeps the exact sampling frequency.
 
     Parameters
     ----------
@@ -79,13 +84,27 @@ def wfdb_to_wav(
 
     # Get information needed for the header and format chunks
     num_samps = record.sig_len
-    samps_per_second = record.fs
+    # A .wav file can only store a whole number of samples per second.
+    # Halves round up, as in the WFDB library.
+    samps_per_second = int(np.floor(record.fs + 0.5))
+    if samps_per_second < 1:
+        raise ValueError(
+            f"The sampling frequency {record.fs} Hz rounds to 0 Hz, "
+            "which a .wav file cannot store"
+        )
     frame_length = record.n_sig * 2
     chunk_bytes = num_samps * frame_length
     file_bytes = chunk_bytes + 36
-    bits_per_sample = max(record.adc_res)
-    offset = record.adc_zero
-    shift = [(16 - v) for v in record.adc_res]
+    # An ADC resolution that is omitted or 0 is unknown, so use the resolution of
+    # the signal format. Resolutions above 16 bits leave the samples unshifted.
+    adc_res = [
+        min(res or BIT_RES[fmt], 16) for res, fmt in zip(record.adc_res, record.fmt)
+    ]
+    # Each sample is written as 16 bits, but readers expect one byte per sample
+    # if the header declares 8 bits or fewer
+    bits_per_sample = max(adc_res) if max(adc_res) > 8 else 16
+    offset = [zero or 0 for zero in record.adc_zero]
+    shift = [(16 - v) for v in adc_res]
 
     # Offset the samples by the ADC zero and shift them to fill 16 bits.
     # Invalid samples are written as the format 16 invalid value, since
@@ -95,6 +114,12 @@ def wfdb_to_wav(
         invalid = _digi_nan(fmt)
         if invalid is not None:
             samples[record.d_signal[:, ch] == invalid, ch] = _digi_nan("16")
+    # Casting would wrap larger values silently
+    if samples.size and (np.min(samples) < -32768 or np.max(samples) > 32767):
+        raise ValueError(
+            f"The samples of record {record_name} do not fit in the 16 bits "
+            "that wfdb_to_wav writes"
+        )
     sig_data = samples.astype(np.int16).reshape((1, -1))
 
     # Start writing the file
@@ -147,6 +172,7 @@ def wfdb_to_wav(
         # The samples written are already aligned
         record.skew = None
         record.init_value = sig_data[0][: record.n_sig].tolist()
+        record.checksum = _checksums(sig_data.reshape((-1, record.n_sig)))
         record.byte_offset = record.n_sig * [44]
         # Write the header file
         record.wrheader()
@@ -215,8 +241,9 @@ def read_wav(record_name, pn_dir=None, delete_file=True, record_only=False):
         Bytes 34 - 35: bits per sample (ADC resolution in bits)
                        Note that the actual ADC resolution (e.g., 12) is written in
                        this field, although each output sample is right-padded to fill
-                       a full (16-bit) word. (.wav format allows for 8, 16, 24, and
-                       32 bits per sample)
+                       a full (16-bit) word. A resolution of 8 bits or fewer is
+                       written as 16. (.wav format allows for 8, 16, 24, and 32 bits
+                       per sample)
 
         [Data chunk]
         Bytes 36 - 39: "data" [4 ASCII characters]
@@ -328,12 +355,14 @@ def read_wav(record_name, pn_dir=None, delete_file=True, record_only=False):
 
     data = wave_file.read()
     wave_file.close()
-    sig_data = (
-        np.frombuffer(data, dtype=np.int16, count=len(data) // 2).reshape(
-            (-1, num_channels)
-        )
-        / (2 * adc_res)
-    ).astype(np.int16)
+    # The samples are returned as stored, as if read as format 16 (signed
+    # little-endian) or format 80 (offset binary) samples, like wav2mit does.
+    count = sig_len * num_channels
+    if adc_res == 16:
+        samples = np.frombuffer(data, dtype="<i2", count=count)
+    else:
+        samples = np.frombuffer(data, dtype="u1", count=count).astype(np.int16) - 128
+    sig_data = samples.reshape((-1, num_channels)).astype(np.int16)
 
     init_value = [int(s[0]) for s in np.transpose(sig_data)]
     checksum = _checksums(sig_data)  # not all values correct?
@@ -344,7 +373,7 @@ def read_wav(record_name, pn_dir=None, delete_file=True, record_only=False):
     record = Record(
         record_name=record_name_out,
         n_sig=num_channels,
-        fs=num_channels * [sample_rate],
+        fs=sample_rate,
         samps_per_frame=num_channels * [1],
         counter_freq=None,
         base_counter=None,

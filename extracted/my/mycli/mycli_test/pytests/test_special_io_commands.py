@@ -47,6 +47,9 @@ class FakeFavoriteQueries:
     def get(self, name: str) -> str | None:
         return self.queries.get(name)
 
+    def check_config_file(self) -> None:
+        pass
+
     def save(self, name: str, query: str) -> None:
         self.saved.append((name, query))
         self.queries[name] = query
@@ -98,6 +101,9 @@ class FakeCursor:
         self.executed.append(sql)
         self.description = self.descriptions.get(sql)
 
+    def nextset(self) -> None:
+        return None
+
 
 class SequenceCursor:
     def __init__(self, descriptions: list[list[tuple[str]] | None]) -> None:
@@ -108,6 +114,27 @@ class SequenceCursor:
     def execute(self, sql: str) -> None:
         self.executed.append(sql)
         self.description = self.descriptions.pop(0)
+
+    def nextset(self) -> None:
+        return None
+
+
+class ProcedureCursor:
+    """Return two result sets and the empty one that ends a CALL."""
+
+    def __init__(self) -> None:
+        self.pending: list[list[tuple[str]] | None] = []
+        self.description: list[tuple[str]] | None = None
+
+    def execute(self, sql: str) -> None:
+        self.pending = [[('a',)], [('b',)], None] if sql.startswith('call') else [[('c',)]]
+        self.description = self.pending.pop(0)
+
+    def nextset(self) -> bool | None:
+        if not self.pending:
+            return None
+        self.description = self.pending.pop(0)
+        return True
 
 
 class FakeProcess:
@@ -394,6 +421,48 @@ def test_parseargfile():
         assert expected == mycli.packages.special_commands.io_commands.parseargfile("-o ~/filename")
 
 
+@pytest.mark.parametrize(
+    ('arg', 'expected'),
+    [
+        ('"my logs/out.txt"', ('my logs/out.txt', 'a')),
+        ("'my logs/out.txt'", ('my logs/out.txt', 'a')),
+        ('-o "my logs/out.txt"', ('my logs/out.txt', 'w')),
+        ('  my logs/out.txt  ', ('my logs/out.txt', 'a')),
+    ],
+)
+def test_parseargfile_quoted_filename(arg: str, expected: tuple[str, str]) -> None:
+    assert io_commands.parseargfile(arg) == expected
+
+
+@pytest.mark.parametrize(
+    ('arg', 'message'),
+    [
+        ("'out.txt' extra", 'Only one filename is allowed. Quote a filename with spaces.'),
+        ("'out.txt", 'Invalid filename: No closing quotation.'),
+    ],
+)
+def test_parseargfile_bad_quoted_filename(arg: str, message: str) -> None:
+    with pytest.raises(OSError, match=message):
+        io_commands.parseargfile(arg)
+
+
+def test_tee_and_once_open_quoted_filename_with_spaces(monkeypatch, tmp_path: Path) -> None:
+    (tmp_path / 'my logs').mkdir()
+    monkeypatch.chdir(tmp_path)
+    try:
+        io_commands.set_tee(arg='"my logs/tee.txt"')
+        io_commands.write_tee('select 1')
+        io_commands.set_once(arg="-o 'my logs/once.txt'")
+        io_commands.write_once('select 2')
+    finally:
+        io_commands.close_tee()
+        io_commands.abort_redirect()
+
+    assert (tmp_path / 'my logs' / 'tee.txt').read_text(encoding='utf-8') == 'select 1\n'
+    assert (tmp_path / 'my logs' / 'once.txt').read_text(encoding='utf-8') == 'select 2\n'
+    assert sorted(path.name for path in tmp_path.iterdir()) == ['my logs']
+
+
 def test_parseargfile_no_file():
     """Test that parseargfile raises a TypeError if there is no filename."""
     with pytest.raises(TypeError):
@@ -480,6 +549,19 @@ def test_watch_query_bad_arguments():
             next(watch_query("-c -a select 1;", cur=cur))
 
 
+@pytest.mark.parametrize('interval', ['-1', '-0.5', 'nan', 'inf', '-inf'])
+def test_watch_query_rejects_bad_interval(monkeypatch: pytest.MonkeyPatch, interval: str) -> None:
+    cur = Mock()
+    sleep_calls: list[float] = []
+    monkeypatch.setattr(io_commands, 'sleep', sleep_calls.append)
+
+    results = list(io_commands.watch_query(arg=f'-c {interval} select 1', cur=cur))
+
+    assert [result.status for result in results] == [f'Invalid watch interval: {interval}. Use a number of seconds, 0 or more.']
+    cur.execute.assert_not_called()
+    assert sleep_calls == []
+
+
 @dbtest
 @patch("click.clear")
 def test_watch_query_interval_clear(clear_mock):
@@ -513,7 +595,7 @@ def test_split_sql_by_delimiter():
 def test_switch_delimiter_within_query():
     mycli.packages.special_commands.set_delimiter(";")
     sql_input = "select 1; delimiter $$ select 2 $$ select 3 $$"
-    queries = ("select 1", "delimiter $$ select 2 $$ select 3 $$")
+    queries = ("select 1", "delimiter $$", "select 2 $$ select 3 $$")
     for query, parsed_query in zip(queries, mycli.packages.special_commands.split_queries(sql_input), strict=True):
         assert query == parsed_query
 
@@ -624,6 +706,32 @@ def test_open_external_editor_filename_paths(monkeypatch, tmp_path: Path) -> Non
     assert message == f'Error reading file: {filename}'
 
 
+@pytest.mark.parametrize('quoted', ['"{}"', "'{}'"])
+def test_open_external_editor_quoted_filename_with_spaces(monkeypatch, tmp_path: Path, quoted: str) -> None:
+    filename = tmp_path / 'my queries' / 'query.sql'
+    filename.parent.mkdir()
+    filename.write_text('select 1\n', encoding='utf-8')
+    edit_calls: list[str] = []
+
+    monkeypatch.setattr(io_commands.click, 'edit', lambda filename: edit_calls.append(filename))
+    query, message = io_commands.open_external_editor(filename=quoted.format(filename) + ' ignored')
+
+    assert query == 'select 1'
+    assert message is None
+    assert edit_calls == [str(filename)]
+
+
+def test_open_external_editor_unclosed_quote(monkeypatch) -> None:
+    edit_calls: list[str] = []
+
+    monkeypatch.setattr(io_commands.click, 'edit', lambda filename: edit_calls.append(filename))
+    query, message = io_commands.open_external_editor(filename="'query.sql")
+
+    assert query == ''
+    assert message == 'Invalid filename: No closing quotation.'
+    assert edit_calls == []
+
+
 def test_open_external_editor_expands_user_in_filename(monkeypatch, tmp_path: Path) -> None:
     (tmp_path / 'query.sql').write_text('select 1\n', encoding='utf-8')
     edit_calls: list[str] = []
@@ -718,6 +826,27 @@ def test_temporary_redirect_finalizes_empty_output(monkeypatch: pytest.MonkeyPat
     assert io_commands.PIPE_ONCE == previous_pipe
     if pipe:
         process.communicate.assert_called_once_with(input='', timeout=60)
+
+
+@pytest.mark.parametrize('stdout', ['"id"\n"1"\n', '"id"\n"1"'])
+@pytest.mark.parametrize(('operator', 'before'), [('>', ''), ('>>', 'existing data\n')])
+def test_temporary_pipe_writes_file_without_blank_line(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    stdout: str,
+    operator: str,
+    before: str,
+) -> None:
+    process = Mock(returncode=0)
+    process.communicate.return_value = (stdout, '')
+    monkeypatch.setattr(io_commands.subprocess, 'Popen', Mock(return_value=process))
+    destination = tmp_path / 'output.csv'
+    destination.write_text('existing data\n')
+
+    with io_commands.temporary_redirect('cat', operator, str(destination), None):
+        io_commands.write_pipe_once('row')
+
+    assert destination.read_text() == f'{before}"id"\n"1"\n'
 
 
 @pytest.mark.parametrize('stdout', ['', 'partial output'])
@@ -1201,6 +1330,19 @@ def test_favorite_save_command_is_registered(monkeypatch, command: str) -> None:
     assert favorite_queries.saved == [('report', 'select 1')]
 
 
+@pytest.mark.parametrize('command', ['/fs', r'\fs', '/favorite save'])
+@pytest.mark.parametrize('separator', ['\n', '\t', ' \n', '\n\n  '])
+def test_favorite_save_command_accepts_query_on_next_line(monkeypatch, command: str, separator: str) -> None:
+    favorite_queries = FakeFavoriteQueries()
+    monkeypatch.setattr(io_commands.FavoriteQueries, 'instance', favorite_queries, raising=False)
+    query = 'select *\nfrom t'
+
+    results = mycli.packages.special_commands.execute(None, f'{command} report{separator}{query}')
+
+    assert results == [SQLResult(status='Saved.')]
+    assert favorite_queries.saved == [('report', query)]
+
+
 @pytest.mark.parametrize('arg', ['save', 'save report'])
 def test_favorite_command_reports_save_usage(monkeypatch, arg: str) -> None:
     favorite_queries = FakeFavoriteQueries()
@@ -1298,6 +1440,21 @@ def test_favorite_edit_command_reports_save_error(monkeypatch) -> None:
     assert io_commands.favorite(arg='edit report') == [SQLResult(status='Unable to edit favorite "report": write failed')]
 
 
+def test_favorite_edit_command_checks_config_file_before_editing(monkeypatch, tmp_path: Path) -> None:
+    config_file = tmp_path / 'myclirc'
+    config_file.write_text('[favorite_queries]\nreport = select id\n  from orders\n', encoding='utf-8')
+    favorite_queries = io_commands.FavoriteQueries({'favorite_queries': {'report': 'select id'}}, str(config_file))
+    monkeypatch.setattr(io_commands.FavoriteQueries, 'instance', favorite_queries, raising=False)
+    edit_calls: list[str] = []
+    monkeypatch.setattr(io_commands.click, 'edit', lambda query, extension: edit_calls.append(query))
+
+    [result] = io_commands.favorite(arg='edit report')
+
+    assert result.status is not None
+    assert 'Unable to parse line 3' in str(result.status)
+    assert edit_calls == []
+
+
 def test_favorite_edit_command_creates_local_override_for_shared_query(monkeypatch, tmp_path: Path) -> None:
     shared_file = tmp_path / 'shared-myclirc'
     shared_contents = '[favorite_queries]\nreport = select 1\n'
@@ -1361,6 +1518,80 @@ def test_execute_favorite_query_special_and_plain_sql(monkeypatch) -> None:
     assert cursor.executed == ['select 1']
 
 
+@pytest.mark.parametrize('outer_expanded', [False, True])
+def test_execute_favorite_query_applies_terminators_per_statement(monkeypatch, outer_expanded: bool) -> None:
+    query = r'select 1\G; select 2 \g; select 3\x; select 4'
+    monkeypatch.setattr(io_commands.FavoriteQueries, 'instance', FakeFavoriteQueries({'mixed': query}), raising=False)
+    io_commands.set_expanded_output(outer_expanded)
+    io_commands.set_forced_horizontal_output(False)
+    io_commands.set_explorer_output(False)
+
+    cursor = FakeCursor({'select 1': [('a',)], 'select 2': [('b',)], 'select 3': [('c',)], 'select 4': [('d',)]})
+    output_modes = []
+    try:
+        for _result in io_commands.execute_favorite_query(cursor, 'mixed'):
+            output_modes.append((io_commands.is_expanded_output(), io_commands.forced_horizontal(), io_commands.is_explorer_output()))
+    finally:
+        io_commands.set_expanded_output(False)
+        io_commands.set_forced_horizontal_output(False)
+        io_commands.set_explorer_output(False)
+
+    assert cursor.executed == ['select 1', 'select 2', 'select 3', 'select 4']
+    assert output_modes == [
+        (True, False, False),
+        (False, True, False),
+        (False, False, True),
+        (outer_expanded, False, False),
+    ]
+
+
+def test_execute_favorite_query_recognizes_use_after_comment(monkeypatch: pytest.MonkeyPatch) -> None:
+    favorite_queries = FakeFavoriteQueries({'switch': '/* c */ USE foo; /* c */ select 1'})
+    monkeypatch.setattr(io_commands.FavoriteQueries, 'instance', favorite_queries, raising=False)
+    monkeypatch.setattr(io_commands, 'SPECIAL_COMMANDS', {'use': object()})
+    monkeypatch.setattr(io_commands, 'special_execute', lambda cur, sql: [SQLResult(status=f'ran {sql}')])
+
+    cursor = FakeCursor({'/* c */ select 1': None})
+    results = list(io_commands.execute_favorite_query(cursor, 'switch'))
+
+    assert results[0].status == 'ran use foo'
+    assert results[0].preamble == '> /* c */ USE foo'
+    assert cursor.executed == ['/* c */ select 1']
+
+
+@pytest.mark.parametrize(
+    ('show_query', 'expected_preamble'),
+    [
+        (True, '> /system ls\nfile.txt\n'),
+        (False, 'file.txt\n'),
+    ],
+)
+def test_execute_favorite_query_keeps_special_command_output(monkeypatch, show_query: bool, expected_preamble: str) -> None:
+    monkeypatch.setattr(io_commands.FavoriteQueries, 'instance', FakeFavoriteQueries({'files': '/system ls'}), raising=False)
+    monkeypatch.setattr(io_commands, 'SHOW_FAVORITE_QUERY', show_query)
+    monkeypatch.setattr(io_commands.subprocess, 'Popen', lambda *_args, **_kwargs: FakeProcess(stdout=b'file.txt\n'))
+
+    results = list(io_commands.execute_favorite_query(FakeCursor(), 'files'))
+
+    assert [result.preamble for result in results] == [expected_preamble]
+
+
+@pytest.mark.parametrize(
+    ('show_query', 'expected_preamble'),
+    [
+        (True, '> /watch 1 select 1'),
+        (False, None),
+    ],
+)
+def test_execute_favorite_query_does_not_repeat_watched_query(monkeypatch, show_query: bool, expected_preamble: str | None) -> None:
+    monkeypatch.setattr(io_commands.FavoriteQueries, 'instance', FakeFavoriteQueries({'poll': '/watch 1 select 1'}), raising=False)
+    monkeypatch.setattr(io_commands, 'SHOW_FAVORITE_QUERY', show_query)
+
+    result = next(io_commands.execute_favorite_query(FakeCursor({'select 1': [('1',)]}), 'poll'))
+
+    assert result.preamble == expected_preamble
+
+
 def test_execute_favorite_query_returns_header_for_result_sets(monkeypatch) -> None:
     monkeypatch.setattr(io_commands.FavoriteQueries, 'instance', FakeFavoriteQueries({'rows': 'select 2'}), raising=False)
 
@@ -1368,8 +1599,22 @@ def test_execute_favorite_query_returns_header_for_result_sets(monkeypatch) -> N
     results = list(io_commands.execute_favorite_query(cursor, 'rows'))
 
     assert results[0].preamble == '> select 2'
+    assert results[0].query == 'select 2'
     assert results[0].header == ['col']
     assert results[0].rows is cursor
+
+
+def test_execute_favorite_query_returns_all_result_sets_of_a_procedure(monkeypatch) -> None:
+    favorite_queries = FakeFavoriteQueries({'proc': 'call p(); select c'})
+    monkeypatch.setattr(io_commands.FavoriteQueries, 'instance', favorite_queries, raising=False)
+
+    results = list(io_commands.execute_favorite_query(ProcedureCursor(), 'proc'))
+
+    assert [(result.preamble, result.header) for result in results] == [
+        ('> call p()', ['a']),
+        (None, ['b']),
+        ('> select c', ['c']),
+    ]
 
 
 @pytest.mark.parametrize(
@@ -2318,11 +2563,26 @@ def test_watch_query_returns_rows_without_destructive_confirmation(monkeypatch: 
         assert result.header == ['value']
         assert result.rows is cursor
         assert result.preamble == '> select 1;'
+        assert result.query == 'select 1'
         assert result.command == {'name': 'watch', 'seconds': 5.0}
         assert clear.call_count == int(clear_screen)
         message.assert_not_called()
     finally:
         generator.close()
+
+
+def test_watch_query_returns_all_result_sets_and_one_command_per_iteration(monkeypatch) -> None:
+    sleep = Mock(side_effect=[None, KeyboardInterrupt])
+    monkeypatch.setattr(io_commands, 'sleep', sleep)
+
+    results = list(io_commands.watch_query('2 call p(); select c', cur=ProcedureCursor()))
+
+    iteration = [
+        ('> call p();', ['a'], {'name': 'watch', 'seconds': 2.0}),
+        (None, ['b'], None),
+        ('> select c', ['c'], None),
+    ]
+    assert [(result.preamble, result.header, result.command) for result in results] == iteration * 2
 
 
 def test_watch_query_usage_and_destructive_cancel(monkeypatch) -> None:

@@ -184,11 +184,30 @@ fn replay_pane_screen(ctx: &Ctx<'_>, pane: PaneId, graphics: bool) -> Outcome {
             Outcome::ok_flags(
                 ctx,
                 &replay_reply_body(&terminal, graphics),
-                &replay_reply_flags(&terminal, target.apply_generation()),
+                &pane_replay_flags(&terminal, target.apply_generation(), target.dead()),
             )
         }
         None => Outcome::err(ctx, &format!("no such pane: {pane}")),
     }
+}
+
+/// [`replay_reply_flags`] plus the keyboard state the body does not carry:
+/// the pane's Kitty keyboard flags (`kbd=<flags>`) and modifyOtherKeys level
+/// (`mok=<level>`). A client that rebuilds its mirror from the replay has no
+/// other source for them. Both are written when zero, so that a missing token
+/// means a daemon that does not say. A finished process asked for nothing.
+fn pane_replay_flags(
+    terminal: &par_term_emu_core::terminal::Terminal,
+    generation: u64,
+    dead: bool,
+) -> String {
+    let (keyboard, modify_other_keys) = if dead {
+        (0, 0)
+    } else {
+        (terminal.keyboard_flags(), terminal.modify_other_keys_mode())
+    };
+    let flags = replay_reply_flags(terminal, generation);
+    format!("{flags} kbd={keyboard} mok={modify_other_keys}")
 }
 
 /// The closing line's flag space of a pane replay reply: the export-time
@@ -252,23 +271,25 @@ fn graphics_seed_section(terminal: &par_term_emu_core::terminal::Terminal) -> Op
     let mut lines: Vec<String> = Vec::new();
     let mut aggregate = 0usize;
     for graphic in store.iter().rev() {
+        // The line has no field for a source crop or for rows above the
+        // screen: send only the pixels the pane shows.
+        let Some((width, height, pixels)) = graphic.visible_rgba(terminal.cell_dimensions()) else {
+            continue;
+        };
         if lines.len() >= SEED_GRAPHICS_MAX_FRAMES
-            || aggregate + graphic.pixels.len() > SEED_GRAPHICS_MAX_BYTES
+            || aggregate + pixels.len() > SEED_GRAPHICS_MAX_BYTES
         {
             break;
         }
-        if graphic.pixels.len() > SEED_GRAPHICS_MAX_BYTES {
-            continue;
-        }
-        aggregate += graphic.pixels.len();
+        aggregate += pixels.len();
         lines.push(format!(
             "%gfx {} {} {} {} {} {}",
             graphic.id,
             graphic.position.0,
             graphic.position.1,
-            graphic.width,
-            graphic.height,
-            base64::engine::general_purpose::STANDARD.encode(graphic.pixels.as_ref()),
+            width,
+            height,
+            base64::engine::general_purpose::STANDARD.encode(pixels),
         ));
     }
     if lines.is_empty() {
@@ -728,4 +749,71 @@ pub(super) fn cmd_client_snapshot(ctx: &Ctx<'_>, window: Target<WindowId>) -> Ou
         }
     }
     Outcome::ok(ctx, &lines.join("\n"))
+}
+
+#[cfg(test)]
+mod graphics_seed_tests {
+    use super::*;
+
+    /// R3-038: a partly scrolled image seeds a mirror with its visible rows.
+    #[test]
+    fn a_scrolled_image_is_seeded_without_the_rows_above_the_screen() {
+        let mut terminal = par_term_emu_core::terminal::Terminal::new(20, 4);
+        terminal.set_cell_dimensions(10, 20);
+        // 10x60 RGBA, three rows: each row of cells has its own shade.
+        let pixels: Vec<u8> = (0..60u8).flat_map(|y| [y / 20; 40]).collect();
+        let data = base64::engine::general_purpose::STANDARD.encode(&pixels);
+        terminal.process(format!("\x1b_Ga=T,f=32,s=10,v=60;{data}\x1b\\").as_bytes());
+        terminal.process(b"\x1b[4;1H\n");
+
+        let section = graphics_seed_section(&terminal).expect("an image");
+        let line: Vec<&str> = section.lines().nth(1).expect("%gfx").split(' ').collect();
+        assert_eq!(&line[3..6], ["0", "10", "40"], "row, width, height");
+        let sent = base64::engine::general_purpose::STANDARD
+            .decode(line[6])
+            .expect("base64");
+        assert_eq!(sent, &pixels[20 * 40..]);
+    }
+
+    /// R3-038: a placement's source crop is what the pane shows.
+    #[test]
+    fn a_seed_holds_the_placements_source_crop() {
+        use base64::Engine as _;
+        let mut terminal = par_term_emu_core::terminal::Terminal::new(20, 4);
+        terminal.set_cell_dimensions(10, 20);
+        // 4x2 RGBA, every byte distinct.
+        let pixels: Vec<u8> = (0..32).collect();
+        let data = base64::engine::general_purpose::STANDARD.encode(&pixels);
+        terminal.process(format!("\x1b_Ga=T,f=32,s=4,v=2,x=1,y=1,w=2,h=1;{data}\x1b\\").as_bytes());
+
+        let section = graphics_seed_section(&terminal).expect("an image");
+        let line: Vec<&str> = section.lines().nth(1).expect("%gfx").split(' ').collect();
+        assert_eq!(&line[4..6], ["2", "1"], "width, height");
+        let sent = base64::engine::general_purpose::STANDARD
+            .decode(line[6])
+            .expect("base64");
+        assert_eq!(sent, &pixels[20..28]);
+    }
+}
+
+#[cfg(test)]
+mod replay_flag_tests {
+    use super::*;
+
+    /// Both tokens are always there, so that a client tells "none" from a
+    /// daemon that does not say. A dead process asks for nothing.
+    #[test]
+    fn replay_flags_carry_the_panes_keyboard_state() {
+        let mut terminal = par_term_emu_core::terminal::Terminal::new(10, 3);
+        assert_eq!(
+            pane_replay_flags(&terminal, 4, false),
+            "1 gen=4 kbd=0 mok=0"
+        );
+        terminal.process(b"\x1b[>5u\x1b[>4;2m");
+        assert_eq!(
+            pane_replay_flags(&terminal, 4, false),
+            "1 gen=4 kbd=5 mok=2"
+        );
+        assert_eq!(pane_replay_flags(&terminal, 4, true), "1 gen=4 kbd=0 mok=0");
+    }
 }

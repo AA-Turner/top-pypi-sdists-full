@@ -30,8 +30,12 @@ from .composition import (
     EntityLanePositionCondition,
     beside_lane_id,
     EntityPositionDistanceCondition,
+    EntitySightCondition,
+    PlaceSightCondition,
     RelativeSpeedCondition,
     RequestedIndicator,
+    SightLayer,
+    SightState,
     SpeedCondition,
     SpeedCoordinateSystem,
     SpeedDirection,
@@ -60,6 +64,7 @@ from .entity_filter import (
 )
 from .map_area import AreaGround, MapArea, map_area_from_fields
 from .place_clear import PlaceClearCondition
+from .route_arrival_time import RouteArrivalTimeCondition
 from .route_progress import RouteProgressCondition
 from .trajectory_time import TrajectoryTimeCondition
 from .lane_change_settled import LaneChangeSettledCondition
@@ -94,6 +99,7 @@ __all__ = [
     "EntityLanePositionCondition",
     "beside_lane_id",
     "EntityPositionDistanceCondition",
+    "EntitySightCondition",
     "NotCondition",
     "OffRoadFractionCondition",
     "OrCondition",
@@ -102,14 +108,18 @@ __all__ = [
     "MapArea",
     "map_area_from_fields",
     "PlaceClearCondition",
+    "PlaceSightCondition",
     "RelativeDistanceType",
     "RelativeSpeedCondition",
     "RequestedIndicator",
+    "RouteArrivalTimeCondition",
     "RouteProgressCondition",
     "ScalarComparisonRule",
     "SelectedEntity",
     "entity_filter_from_fields",
     "ScenarioResult",
+    "SightLayer",
+    "SightState",
     "SpeedCondition",
     "SpeedCoordinateSystem",
     "SpeedDirection",

@@ -492,7 +492,7 @@ class Transport(_TransportParts):
         headers.update(extra_headers or {})
         # Surface attribution: tag every backend request with the originating
         # product surface, and (MCP only) the tool being served. Headers only.
-        headers[SURFACE_HEADER] = self.surface
+        headers[SURFACE_HEADER] = get_queued_surface() or self.surface
         headers[LEASES_HEADER] = "1"
         tool = current_tool()
         if tool:
@@ -512,7 +512,7 @@ class Transport(_TransportParts):
         else:
             # Said out loud, not only implied by missing session headers: the server stamps
             # `driven_by`, which is how #probe-usage tells an import from the person's own
-            # work (the drainer's surface is `sdk`).
+            # work (an op with no surface of its own goes out as `sdk`, the drainer's).
             headers[ATTRIBUTION_HEADER] = attribution.value
         # An op's own key (an explicit header or `use_idempotency_key`) wins over the command's (E3).
         if not any(name.lower() == "idempotency-key" for name in headers):
@@ -812,6 +812,7 @@ from probe.sdk.delivery.transport.headers import (  # noqa: E402 -- pieces need 
     _event_at_header,
     _session_headers,
     _write_origin_header,
+    get_queued_surface,
     resolve_attribution,
 )
 from probe.sdk.delivery.transport.headers import RequestHeadersMixin  # noqa: E402 -- pieces need each other; the front door loads this one first

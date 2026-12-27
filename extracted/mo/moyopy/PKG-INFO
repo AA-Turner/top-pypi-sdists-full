@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: moyopy
-Version: 0.22.3
+Version: 0.23.0
 Classifier: Development Status :: 4 - Beta
 Classifier: Intended Audience :: Science/Research
 Classifier: License :: OSI Approved :: Apache Software License
@@ -71,6 +71,7 @@ Run from the repo root with `just`:
 just py-install   # uv sync
 just py-build     # maturin develop
 just py-test      # pytest
+just py-check     # ty checks the Python package and stubs
 just py-docs      # build and serve the docs (Zensical)
 ```
 

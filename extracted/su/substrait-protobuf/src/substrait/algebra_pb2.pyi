@@ -3897,7 +3897,10 @@ class Expression(google.protobuf.message.Message):
             CHILD_FIELD_NUMBER: builtins.int
             @property
             def map_key(self) -> Global___Expression.Literal:
-                """literal based reference to specific possible value in map."""
+                """literal based reference to specific possible value in map. If the key
+                appears more than once, the value of its first listed entry is
+                returned.
+                """
 
             @property
             def child(self) -> Global___Expression.ReferenceSegment:
@@ -4222,6 +4225,8 @@ class Expression(google.protobuf.message.Message):
             RelCommon in the plan. Must be >= 1. Must be used instead of steps_out
             when this outer reference appears inside a relation shared via
             ReferenceRel and offset-based resolution via steps_out would be ambiguous.
+            The field is resolved against the input record of that relation, the
+            same record its own expressions are evaluated against.
             """
             def __init__(
                 self,

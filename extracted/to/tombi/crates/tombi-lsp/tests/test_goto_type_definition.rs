@@ -160,7 +160,7 @@ mod goto_type_definition_tests {
                 "#,
                 SourcePath(tombi_test_lib::project_root_path().join("pyproject.toml")),
                 SchemaPath(pyproject_schema_path()),
-            ) -> Ok("https://json.schemastore.org/partial-taskipy.json");
+            ) -> Ok("https://www.schemastore.org/partial-taskipy.json");
         );
 
         test_goto_type_definition!(
@@ -174,6 +174,87 @@ mod goto_type_definition_tests {
                 SourcePath("pyproject.toml".into()),
                 SchemaPath(pyproject_schema_path()),
             ) -> Ok("tombi://www.schemastore.tombi/tombi-document-directive.json");
+        );
+    }
+
+    mod remote_schema_with_another_id {
+        use super::*;
+
+        test_goto_type_definition!(
+            #[tokio::test]
+            async fn returns_the_fetched_url_instead_of_the_id(
+                r#"
+                name█ = "tombi"
+                "#,
+                CachedSchema(
+                    "https://example.org/fetched.schema.json",
+                    r#"{
+                        "$id": "https://example.com/id.schema.json",
+                        "type": "object",
+                        "properties": { "name": { "type": "string" } }
+                    }"#,
+                ),
+                tombi_lsp::backend::Options {
+                    offline: Some(true),
+                    ..Default::default()
+                },
+            ) -> Ok("https://example.org/fetched.schema.json");
+        );
+    }
+
+    mod create_remote_file_disabled {
+        use super::*;
+        use tombi_test_lib::tombi_schema_path;
+
+        test_goto_type_definition!(
+            #[tokio::test]
+            async fn keeps_local_schema(
+                r#"
+                toml-version = "█v1.0.0"
+                "#,
+                SourcePath("tombi.toml".into()),
+                SchemaPath(tombi_schema_path()),
+                CreateRemoteFileDisabled,
+            ) -> Ok(tombi_schema_path());
+        );
+
+        test_goto_type_definition!(
+            #[tokio::test]
+            async fn opens_cached_schema_with_another_id(
+                r#"
+                name█ = "tombi"
+                "#,
+                CreateRemoteFileDisabled,
+                CachedSchema(
+                    "https://example.org/fetched.schema.json",
+                    r#"{
+                        "$id": "https://example.com/id.schema.json",
+                        "type": "object",
+                        "properties": { "name": { "type": "string" } }
+                    }"#,
+                ),
+                tombi_lsp::backend::Options {
+                    offline: Some(true),
+                    ..Default::default()
+                },
+            ) -> Ok(
+                tombi_schema_store::get_http_cache_file_path(
+                    &"https://example.org/fetched.schema.json".parse().unwrap()
+                )
+                .await
+                .unwrap()
+            );
+        );
+
+        test_goto_type_definition!(
+            #[tokio::test]
+            async fn drops_embedded_schema(
+                r#"
+                #:tombi toml-version█ = "v1.0.0"
+                "#,
+                SourcePath("tombi.toml".into()),
+                CreateRemoteFileDisabled,
+            ) -> Ok(None);
         );
     }
 
@@ -969,6 +1050,16 @@ mod goto_type_definition_tests {
     macro_rules! test_goto_type_definition {
         (#[tokio::test] async fn $name:ident(
             $source:expr $(, $arg:expr )* $(,)?
+        ) -> Ok(None)$(;)?) => {
+            test_goto_type_definition!(
+                #[tokio::test]
+                async fn $name(
+                    $source $(, $arg)*, ExpectedRanges(vec![]),
+                ) -> Ok(String::new());
+            );
+        };
+        (#[tokio::test] async fn $name:ident(
+            $source:expr $(, $arg:expr )* $(,)?
         ) -> Ok($expected_schema_path:expr)$(;)?) => {
             #[tokio::test]
             async fn $name() -> Result<(), Box<dyn std::error::Error>> {
@@ -995,6 +1086,9 @@ mod goto_type_definition_tests {
                     subschemas: Vec<SubSchemaPath>,
                     backend_options: tombi_lsp::backend::Options,
                     expected_ranges: Option<Vec<tombi_text::Range>>,
+                    create_remote_file_disabled: bool,
+                    cache_home: Option<tombi_test_lib::TestCacheHome>,
+                    cached_schema: Option<CachedSchema>,
                 }
 
                 #[allow(unused)]
@@ -1008,6 +1102,26 @@ mod goto_type_definition_tests {
                 impl ApplyTestArg for SourcePath {
                     fn apply(self, args: &mut TestArgs) {
                         args.source_file_path = Some(self.0);
+                    }
+                }
+
+                #[allow(unused)]
+                struct CreateRemoteFileDisabled;
+
+                impl ApplyTestArg for CreateRemoteFileDisabled {
+                    fn apply(self, args: &mut TestArgs) {
+                        args.create_remote_file_disabled = true;
+                    }
+                }
+
+                /// The URL and the content of a remote schema in the cache.
+                #[allow(unused)]
+                struct CachedSchema(&'static str, &'static str);
+
+                impl ApplyTestArg for CachedSchema {
+                    fn apply(self, args: &mut TestArgs) {
+                        args.cache_home = Some(tombi_test_lib::TestCacheHome::new());
+                        args.cached_schema = Some(self);
                     }
                 }
 
@@ -1083,6 +1197,23 @@ mod goto_type_definition_tests {
                     }));
                 }
 
+                if let Some(CachedSchema(url, content)) = &args.cached_schema {
+                    let cache_path =
+                        tombi_schema_store::get_http_cache_file_path(&url.parse()?).await;
+                    tombi_cache::save_to_cache(cache_path.as_deref(), content.as_bytes()).await?;
+
+                    schema_items.push(tombi_config::SchemaItem::Root(tombi_config::RootSchema {
+                        toml_version: None,
+                        path: url.to_string(),
+                        include: vec!["*.toml".into()],
+                        exclude: None,
+                        strict: None,
+                        lint: None,
+                        format: None,
+                        overrides: None,
+                    }));
+                }
+
                 for subschema in &args.subschemas {
                     let subschema_uri = tombi_schema_store::SchemaUri::from_file_path(&subschema.path)
                         .expect(
@@ -1134,7 +1265,7 @@ mod goto_type_definition_tests {
                     return Err("failed to convert temporary file path to URL".into());
                 };
 
-                if !schema_items.is_empty() {
+                if !schema_items.is_empty() || args.create_remote_file_disabled {
                     let config_schema_store = backend
                         .config_manager
                         .config_schema_store_for_file(temp_file.path())
@@ -1144,6 +1275,17 @@ mod goto_type_definition_tests {
                     let mut existing_schemas = test_config.schemas.take().unwrap_or_default();
                     existing_schemas.extend(schema_items);
                     test_config.schemas = Some(existing_schemas);
+                    if args.create_remote_file_disabled {
+                        test_config.lsp = Some(tombi_config::LspOptions {
+                            goto_type_definition: Some(tombi_config::LspGotoDefinition {
+                                create_remote_file: Some(tombi_config::LspCreateRemoteFile {
+                                    enabled: Some(false.into()),
+                                }),
+                                ..Default::default()
+                            }),
+                            ..Default::default()
+                        });
+                    }
 
                     if let Some(config_path) = config_schema_store.config_path {
                         backend
@@ -1240,6 +1382,7 @@ mod goto_type_definition_tests {
                             definition_urls,
                             vec![expected_path.into_path_string(); expected_count],
                         );},
+                    None if args.expected_ranges.as_ref().is_some_and(Vec::is_empty) => {}
                     None => {
                         panic!("No type definition link was returned, but expected path: {:?}", expected_path);
                     }

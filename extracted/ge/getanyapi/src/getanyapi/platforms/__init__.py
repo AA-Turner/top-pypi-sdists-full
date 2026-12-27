@@ -100,6 +100,11 @@ REGISTRY: dict[str, tuple[str, str, str]] = {
         "GoogleShoppingNamespace",
         "AsyncGoogleShoppingNamespace",
     ),
+    "ground_travel": (
+        "ground_travel",
+        "GroundTravelNamespace",
+        "AsyncGroundTravelNamespace",
+    ),
     "hackernews": ("hackernews", "HackernewsNamespace", "AsyncHackernewsNamespace"),
     "ikea": ("ikea", "IkeaNamespace", "AsyncIkeaNamespace"),
     "indeed": ("indeed", "IndeedNamespace", "AsyncIndeedNamespace"),

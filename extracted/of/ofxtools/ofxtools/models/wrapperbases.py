@@ -7,15 +7,18 @@ create circular imports.
 
 from __future__ import annotations
 
-__all__ = ["TrnRq", "TrnRs", "SyncRqList", "SyncRsList"]
+__all__ = ["TrnRq", "TrnRs", "SyncRqList", "SyncRsList", "WrapperIds"]
 
 
-from typing import TYPE_CHECKING
+import datetime
+from collections.abc import Sequence
+from typing import TYPE_CHECKING, Annotated
 
 # local imports
-from ofxtools.models.base import Aggregate
+from ofxtools.models.base import Aggregate, typed_init
 from ofxtools.models.common import OFXEXTENSION, STATUS
-from ofxtools.Types import Bool, DateTime, String, SubAggregate
+from ofxtools.Types import Length
+from ofxtools.utils import override
 
 if TYPE_CHECKING:
     from typing import Any
@@ -30,6 +33,7 @@ else:
     _I = TypeVar("_I")
 
 
+@typed_init
 class TrnRq(Aggregate):
     """
     Base class for *TRNRQ wrappers.
@@ -37,12 +41,13 @@ class TrnRq(Aggregate):
     OFX section 2.4.6.1
     """
 
-    trnuid = String(36, required=True)
-    cltcookie = String(32)
-    tan = String(80)
-    ofxextension = SubAggregate(OFXEXTENSION)
+    trnuid: Annotated[str, Length(36)]
+    cltcookie: Annotated[str | None, Length(32)] = None
+    tan: Annotated[str | None, Length(80)] = None
+    ofxextension: OFXEXTENSION | None = None
 
 
+@typed_init
 class TrnRs(Aggregate):
     """
     Base class for *TRNRS wrappers.
@@ -50,10 +55,10 @@ class TrnRs(Aggregate):
     OFX section 2.4.6.1
     """
 
-    trnuid = String(36, required=True)
-    status = SubAggregate(STATUS, required=True)
-    cltcookie = String(32)
-    ofxextension = SubAggregate(OFXEXTENSION)
+    trnuid: Annotated[str, Length(36)]
+    status: STATUS
+    cltcookie: Annotated[str | None, Length(32)] = None
+    ofxextension: OFXEXTENSION | None = None
 
 
 class TranList(Aggregate[_I]):
@@ -63,26 +68,41 @@ class TranList(Aggregate[_I]):
     Cf. OFX section 3.2.7
     """
 
-    dtstart = DateTime(required=True)
-    dtend = DateTime(required=True)
+    dtstart: datetime.datetime
+    dtend: datetime.datetime
 
+    @override
     def __repr__(self) -> str:
         return f"<{self.__class__.__name__} dtstart='{self.dtstart}' dtend='{self.dtend}' len={len(self)}>"
+
+
+class WrapperIds:
+    """
+    Mixin for statements: the message set's ``statements`` property copies
+    TRNUID and CLTCOOKIE onto each statement from its transaction wrapper.
+    They're None on statements obtained otherwise.
+
+    These aren't OFX elements of the statement, so they're declared outside
+    the ``Aggregate``, where annotations declare elements.
+    """
+
+    trnuid: str | None = None
+    cltcookie: str | None = None
 
 
 class SyncRqList(Aggregate[_I]):
     """Base class for *SYNCRQ"""
 
-    token = String(10)
-    tokenonly = Bool()
-    refresh = Bool()
-    rejectifmissing = Bool(required=True)
+    token: Annotated[str | None, Length(10)] = None
+    tokenonly: bool | None = None
+    refresh: bool | None = None
+    rejectifmissing: bool
 
-    requiredMutexes = [["token", "tokenonly", "refresh"]]
+    requiredMutexes: Sequence[Sequence[str]] = [["token", "tokenonly", "refresh"]]
 
 
 class SyncRsList(Aggregate[_I]):
     """Base class for *SYNCRS"""
 
-    token = String(10, required=True)
-    lostsync = Bool()
+    token: Annotated[str, Length(10)]
+    lostsync: bool | None = None

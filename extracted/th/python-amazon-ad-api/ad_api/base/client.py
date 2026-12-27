@@ -139,11 +139,11 @@ class Client(BaseClient):
 
         if mode == "raw":
             next_token = None
-            return ApiResponse(bytes, next_token, headers=r.headers)
+            return ApiResponse(bytes, next_token, headers=r.headers, status_code=r.status_code)
 
         elif mode == "url":
             next_token = None
-            return ApiResponse(r.url, next_token, headers=r.headers)
+            return ApiResponse(r.url, next_token, headers=r.headers, status_code=r.status_code)
 
         elif mode == "data":
             if bytes[0:2] == b'\x1f\x8b':
@@ -152,12 +152,12 @@ class Client(BaseClient):
                 f = gzip.GzipFile(fileobj=buf)
                 read_data = f.read()
                 next_token = None
-                return ApiResponse(json.loads(read_data.decode('utf-8')), next_token, headers=r.headers)
+                return ApiResponse(json.loads(read_data.decode('utf-8')), next_token, headers=r.headers, status_code=r.status_code)
 
             else:
                 log.info("Is bytes snapshot")
                 next_token = None
-                return ApiResponse(json.loads(r.text), next_token, headers=r.headers)
+                return ApiResponse(json.loads(r.text), next_token, headers=r.headers, status_code=r.status_code)
 
         elif mode == "json":
             if bytes[0:2] == b'\x1f\x8b':
@@ -168,13 +168,13 @@ class Client(BaseClient):
                 fo.write(read_data.decode('utf-8'))
                 fo.close()
                 next_token = None
-                return ApiResponse(name + ".json", next_token, headers=r.headers)
+                return ApiResponse(name + ".json", next_token, headers=r.headers, status_code=r.status_code)
             else:
                 fo = open(name + ".json", 'w')
                 fo.write(r.text)
                 fo.close()
                 next_token = None
-                return ApiResponse(name + ".json", next_token, headers=r.headers)
+                return ApiResponse(name + ".json", next_token, headers=r.headers, status_code=r.status_code)
 
         elif mode == "csv":
             if bytes[0:2] == b'\x1f\x8b':
@@ -185,18 +185,18 @@ class Client(BaseClient):
                 fo.write(read_data.decode('utf-8'))
                 fo.close()
                 next_token = None
-                return ApiResponse(name + ".csv", next_token, headers=r.headers)
+                return ApiResponse(name + ".csv", next_token, headers=r.headers, status_code=r.status_code)
             else:
                 fo = open(name + ".csv", 'w')
                 fo.write(r.text)
                 fo.close()
                 next_token = None
-                return ApiResponse(name + ".csv", next_token, headers=r.headers)
+                return ApiResponse(name + ".csv", next_token, headers=r.headers, status_code=r.status_code)
 
         elif mode == "gzip":
             fo = gzip.open(name + ".json.gz", 'wb').write(r.content)
             next_token = None
-            return ApiResponse(name + ".json.gz", next_token, headers=r.headers)
+            return ApiResponse(name + ".json.gz", next_token, headers=r.headers, status_code=r.status_code)
 
         elif mode == "zip":
             if bytes[0:2] == b'\x1f\x8b':
@@ -223,7 +223,7 @@ class Client(BaseClient):
                 os.remove(name + ".json")
 
             next_token = None
-            return ApiResponse(name + ".zip", next_token, headers=r.headers)
+            return ApiResponse(name + ".zip", next_token, headers=r.headers, status_code=r.status_code)
 
         else:
             error = {
@@ -350,7 +350,7 @@ class Client(BaseClient):
         )
 
         if self.debug:
-            log.info(headers or self.headers)
+            log.info(self._masked_headers(headers or self.headers))
 
             if params:
                 str_query = ""
@@ -364,9 +364,19 @@ class Client(BaseClient):
             if data is not None:
                 log.info(data)
 
-            log.info(vars(res))
+            log.info('Response %s %s', res.status_code, dict(res.headers))
 
         return self._check_response(res)
+
+    @staticmethod
+    def _masked_headers(headers):
+        # Debug logs get pasted into issues; the access token must never
+        # be in them. Everything else stays visible on purpose: client id
+        # and scope are what tells you which account a call went to.
+        masked = dict(headers)
+        if 'Authorization' in masked:
+            masked['Authorization'] = 'Bearer ***'
+        return masked
 
     @staticmethod
     def _check_response(res: requests.Response) -> ApiResponse:
@@ -390,7 +400,7 @@ class Client(BaseClient):
 
             next_token = vars(res).get('_next')
 
-            return ApiResponse(js, next_token, headers=headers)
+            return ApiResponse(js, next_token, headers=headers, status_code=res.status_code)
 
         else:
             exception = get_exception_for_code(res.status_code)

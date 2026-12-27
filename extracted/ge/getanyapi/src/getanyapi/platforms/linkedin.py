@@ -1666,7 +1666,7 @@ class LinkedinSearchCompaniesInput(TypedDict, total=False):
     preferQuality: NotRequired[Literal["best_value", "best_quality"]]
     """Optional; omit it and routing is unchanged, with the cheapest source serving. Choose `best_value` to prefer the source with the lowest price per quality-weighted benchmark score, or `best_quality` to prefer the source with the highest published benchmark score, which may choose a dearer source even for a small score difference. This can raise your price: when a dearer source scores better, you are quoted and charged its price. Sources without a current benchmark are tried last, and the request is never refused for lacking one. Cannot be combined with `preferLatencyUnderMs`. Has no effect on an API without a benchmark, and on a paginated walk applies to the first page only: later pages stay with the source that page chose, at the price it was quoted."""
     query: Required[str]
-    """Keyword to search LinkedIn companies for (e.g. marketing agency)."""
+    """Keyword to search LinkedIn company names for (e.g. architecture)."""
     source: NotRequired[list[str]]
     """Optional and experimental: its behavior may change. We recommend leaving it out and letting automatic routing choose: routing serves the cheapest source, uses cheaper sources as they are added, and fails over to another source when one fails, so your requests are not tied to the uptime of one source. To control cost, set a price ceiling instead: on requests paid from your AnyAPI wallet, the `max_cost_usd` REST query parameter or MCP `run_api` argument skips any source that would charge more, and refuses the request with no charge if none is left. Avoid pinning a single source, especially with `allowFallbacks` false: when that source has an outage your requests fail while others are served. If you send it, list source ids from this endpoint's `lanes[].source.id` in /catalog or /apis; they are tried first in the order given, then the others, unless `allowFallbacks` is false. You are charged for the source that serves, plus any source tried before it that charged for its attempt, and never more than the most this endpoint can cost with the sources that may serve. An id that does not serve this endpoint is rejected as invalid input with no charge; a listed source that is not serving right now is skipped and another source serves, or, with `allowFallbacks` false, the request is refused with no charge. On a paginated walk, later pages must include the source that served page one, or omit `source`, unless no listed source is serving right now."""
 
@@ -6204,15 +6204,6 @@ class LinkedinSearchPostsPost(BaseModel):
     text: str = Field(
         description="Text content of the post. Populated whenever the provider has data for the entity."
     )
-    top_comments: list[LinkedinSearchPostsTopComment] | None = Field(
-        default=None,
-        alias="topComments",
-        description="A few of the post's top comments. No source of this search returns comments today, so it is null; use linkedin.web_search_posts for posts with top comments, or linkedin.post_comments for every comment on one post.",
-    )
-    transcript: str | None = Field(
-        default=None,
-        description="Transcript of the post's video. No source of this search returns transcripts today, so it is null; use linkedin.web_search_posts for posts with transcripts.",
-    )
     url: str = Field(
         description="Canonical URL of the post. Populated whenever the provider has data for the entity."
     )
@@ -6236,20 +6227,6 @@ class LinkedinSearchPostsPollOption(BaseModel):
 
     text: str = Field(description="Poll option text.")
     votes: int = Field(description="Votes recorded for this option. Minimum: 0.")
-
-
-class LinkedinSearchPostsTopComment(BaseModel):
-    model_config = ConfigDict(extra="allow", populate_by_name=True)
-
-    author_name: str | None = Field(
-        default=None, alias="authorName", description="Display name of the commenter."
-    )
-    author_url: str | None = Field(
-        default=None,
-        alias="authorUrl",
-        description="LinkedIn profile URL of the commenter.",
-    )
-    text: str | None = Field(default=None, description="Text of the comment.")
 
 
 class LinkedinSearchPostsFullData(BaseModel):
@@ -7600,7 +7577,9 @@ class LinkedinNamespace:
         """LinkedIn Company Search
 
         Search LinkedIn companies by keyword with optional location filtering,
-        returning normalized company records.
+        returning normalized company records. Search matches keywords against
+        company names, so for broader results try "architecture" instead of
+        "architecture firm".
 
         Example:
             res = client.linkedin.search_companies(limit=3, query="fintech")
@@ -8622,7 +8601,9 @@ class AsyncLinkedinNamespace:
         """LinkedIn Company Search
 
         Search LinkedIn companies by keyword with optional location filtering,
-        returning normalized company records.
+        returning normalized company records. Search matches keywords against
+        company names, so for broader results try "architecture" instead of
+        "architecture firm".
 
         Example:
             res = client.linkedin.search_companies(limit=3, query="fintech")

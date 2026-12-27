@@ -72,8 +72,9 @@ def sync_detailed(
 ) -> Response[Error | MarketplacePortfolioItem]:
     """Add a piece of past work to your profile (up to 12).
 
-     Multipart. The optional picture is normalised and stored exactly like a listing picture (JPEG, PNG
-    or WebP; served resized at the edge). A link must be https.
+     Requires `marketplace.sell` in the seller's organisation. Multipart. The optional picture is
+    normalised and stored exactly like a listing picture (JPEG, PNG or WebP; served resized at the
+    edge). A link must be https.
 
     Args:
         body (AddFreelancerPortfolioItemBody):
@@ -104,8 +105,9 @@ def sync(
 ) -> Error | MarketplacePortfolioItem | None:
     """Add a piece of past work to your profile (up to 12).
 
-     Multipart. The optional picture is normalised and stored exactly like a listing picture (JPEG, PNG
-    or WebP; served resized at the edge). A link must be https.
+     Requires `marketplace.sell` in the seller's organisation. Multipart. The optional picture is
+    normalised and stored exactly like a listing picture (JPEG, PNG or WebP; served resized at the
+    edge). A link must be https.
 
     Args:
         body (AddFreelancerPortfolioItemBody):
@@ -131,8 +133,9 @@ async def asyncio_detailed(
 ) -> Response[Error | MarketplacePortfolioItem]:
     """Add a piece of past work to your profile (up to 12).
 
-     Multipart. The optional picture is normalised and stored exactly like a listing picture (JPEG, PNG
-    or WebP; served resized at the edge). A link must be https.
+     Requires `marketplace.sell` in the seller's organisation. Multipart. The optional picture is
+    normalised and stored exactly like a listing picture (JPEG, PNG or WebP; served resized at the
+    edge). A link must be https.
 
     Args:
         body (AddFreelancerPortfolioItemBody):
@@ -161,8 +164,9 @@ async def asyncio(
 ) -> Error | MarketplacePortfolioItem | None:
     """Add a piece of past work to your profile (up to 12).
 
-     Multipart. The optional picture is normalised and stored exactly like a listing picture (JPEG, PNG
-    or WebP; served resized at the edge). A link must be https.
+     Requires `marketplace.sell` in the seller's organisation. Multipart. The optional picture is
+    normalised and stored exactly like a listing picture (JPEG, PNG or WebP; served resized at the
+    edge). A link must be https.
 
     Args:
         body (AddFreelancerPortfolioItemBody):

@@ -230,13 +230,14 @@ class JunctionMember:
 
 @dataclass(frozen=True)
 class Crosswalk:
-    """A crosswalk across one leg of a junction.
+    """A crosswalk across one leg of a junction, or across a stretch of road
+    between junctions (:meth:`MapFeatures.lane_crosswalks`).
 
     Attributes:
         lanelet: The crosswalk lanelet.
-        leg: ``entry`` or ``exit``.
+        leg: ``entry`` or ``exit``; ``lane`` across a stretch of road.
         u: Where it crosses the ego's path, in metres from the junction entry
-            (negative: before it).
+            (negative: before it); from the stretch's start.
         point: That crossing point ``(x, y)``.
         heading: The ego's path direction there (rad).
     """
@@ -537,6 +538,7 @@ class MapFeatures:
     _lengths: dict[int, float]
     _lanes: dict[tuple[int, str], int]
     _opposite: dict[int, Optional[tuple[ConstLanelet, str]]]
+    _opposite_gaps: dict[int, Optional[float]]
     _crosswalks: Optional[
         list[
             tuple[
@@ -571,6 +573,7 @@ class MapFeatures:
         self._lengths = {}
         self._lanes = {}
         self._opposite = {}
+        self._opposite_gaps = {}
         self._crosswalks = None
         self._conflicting = {}
         self._following = {}
@@ -905,6 +908,21 @@ class MapFeatures:
             return None
         return best[2]
 
+    def _barred(
+        self, bound: ConstLineString3d, other: ConstLanelet, at: tuple[float, float]
+    ) -> bool:
+        """Whether a barrier lies across the gap from *bound*'s point *at*
+        to the lanelet *other* beyond it (:meth:`opposite_gap`): *bound* is
+        one, *other*'s bound facing the gap -- the one nearer *at* -- is one,
+        or one crosses the line between the two (:meth:`_parted`)."""
+        near = [
+            (math.hypot(q[0] - at[0], q[1] - at[1]), i, line, q)
+            for i, line in enumerate((other.leftBound, other.rightBound))
+            for q in [self.nearest_on(line, *at)]
+        ]
+        _gap, _i, facing, far = min(near, key=lambda item: item[:2])
+        return _is_barrier(bound) or _is_barrier(facing) or self._parted(at, far)
+
     def _parted(self, a: tuple[float, float], b: tuple[float, float]) -> bool:
         """Whether a linestring of :data:`_BARRIER_TYPES` crosses the
         segment from *a* to *b* (never, when they are one point)."""
@@ -1045,6 +1063,49 @@ class MapFeatures:
             self._opposite[key] = self.opposite_abreast(lanelet, x, y)
         return self._opposite[key]
 
+    def opposite_gap(self, lanelet: ConstLanelet) -> Optional[float]:
+        """How wide the unmapped area between it and its :meth:`opposite`
+        lane is (m), abreast of its middle; ``None`` when it has none, or
+        when a barrier parts them there.
+
+        From the outer bound of the outermost same-direction lane on the
+        opposite road's side -- its point nearest the point abreast on that
+        lane's centreline -- to the opposite lanelet: ``0`` where the two
+        share that bound (or the opposite lanelet reaches over it), the
+        width of a median or of a gap the map leaves unmapped otherwise.
+
+        A gap is open only where no barrier (:data:`_BARRIER_TYPES`: a road
+        border, kerb, fence, guard rail or wall) lies across it: neither
+        bound facing the gap is one, nor does one cross the line from the
+        one bound to the other (:meth:`_parted`, what
+        :meth:`beside_by_position` asks too).  A gap a barrier crosses -- a
+        kerbed median island -- is no way into the opposite lane, so it
+        measures ``None``, as the ego's driver (stl_driver's
+        ``bridge_gaps``) carries the road only across a gap no barrier
+        crosses.
+        """
+        key = int(lanelet.id)
+        if key not in self._opposite_gaps:
+            found = self.opposite(lanelet)
+            gap: Optional[float] = None
+            if found is not None:
+                other, side = found
+                x, y = _point_at(_centreline(lanelet), self.length(lanelet) / 2.0)
+                edge = self.abreast(self.outermost(lanelet, side, x, y), x, y)
+                along, _t = _arc(edge, x, y)
+                mx, my = _point_at(_centreline(edge), along)
+                bound = edge.leftBound if side == "left" else edge.rightBound
+                bx, by = self.nearest_on(bound, mx, my)
+                gap = float(
+                    lanelet2.geometry.distance(
+                        other, lanelet2.core.BasicPoint2d(bx, by)
+                    )
+                )
+                if gap > 0.0 and self._barred(bound, other, (bx, by)):
+                    gap = None
+            self._opposite_gaps[key] = gap
+        return self._opposite_gaps[key]
+
     def opposite_abreast(
         self, lanelet: ConstLanelet, x: float, y: float
     ) -> Optional[tuple[ConstLanelet, str]]:
@@ -1072,6 +1133,48 @@ class MapFeatures:
         if best is None:
             return None
         return best[2], best[3]
+
+    def lanes_across(
+        self, lanelet: ConstLanelet, x: float, y: float
+    ) -> list[tuple[ConstLanelet, bool]]:
+        """Every lane of the road abreast of ``(x, y)``, a point on *lanelet*:
+        ``(lanelet, same)`` of each lane's lanelet abreast of the point,
+        *same* whether it runs *lanelet*'s way.
+
+        *lanelet* first, then the same-direction lanes on its left and on its
+        right (as :meth:`outermost` walks them), then the opposite road's
+        lane abreast of the point (:meth:`opposite_abreast`) and the lanes of
+        that road on each side of it.  A one-way road has only its own lanes.
+        """
+        found: list[tuple[ConstLanelet, bool]] = []
+        seen: set[int] = set()
+
+        def walk(start: ConstLanelet, same: bool) -> None:
+            first = self.abreast(start, x, y)
+            if int(first.id) in seen:
+                return
+            seen.add(int(first.id))
+            found.append((first, same))
+            for side in ("left", "right"):
+                current: ConstLanelet = first
+                for _step in range(_MAX_LANES):
+                    beside = self.neighbour(current, side)
+                    if beside is None:
+                        beside = self.beside_by_position(current, side, x, y)
+                    if beside is None:
+                        break
+                    step: ConstLanelet = self.abreast(beside, x, y)
+                    if int(step.id) in seen:
+                        break
+                    seen.add(int(step.id))
+                    found.append((step, same))
+                    current = step
+
+        walk(lanelet, True)
+        opposite = self.opposite_abreast(lanelet, x, y)
+        if opposite is not None:
+            walk(opposite[0], False)
+        return found
 
     def traffic_side(self) -> Optional[str]:
         """The side of a lane its opposite traffic keeps to on this map:
@@ -1588,7 +1691,59 @@ class MapFeatures:
         if len(path) < 2:
             return []
         through = sum(self.length(ll) for ll in way)
-        u0 = offsets[0]
+        return [
+            Crosswalk(
+                lanelet, "entry" if u <= through / 2.0 else "exit", u, point, heading
+            )
+            for lanelet, u, point, heading in self._crossings(
+                path, offsets[0], -CROSSWALK_WINDOW_M, through + CROSSWALK_WINDOW_M
+            )
+        ]
+
+    def lane_crosswalks(
+        self,
+        lanelets: Sequence[ConstLanelet],
+        start_s: float = 0.0,
+        stop_s: Optional[float] = None,
+    ) -> list[Crosswalk]:
+        """The crosswalks across a stretch of road between junctions, away
+        from them: those the centreline of *lanelets* (from *start_s* along
+        the first to *stop_s* along the last, its end: ``None``) crosses, but
+        not within :data:`CROSSWALK_WINDOW_M` of a junction it starts or
+        ends at -- those cross the junction's leg
+        (:meth:`junction_crosswalks`).  Each with ``leg`` ``"lane"`` and
+        ``u`` metres from *start_s*; ordered by where they cross."""
+        if not lanelets:
+            return []
+        last = len(lanelets) - 1
+        stop = self.length(lanelets[last]) if stop_s is None else stop_s
+        path: list[tuple[float, float]] = []
+        for i, ll in enumerate(lanelets):
+            lo = start_s if i == 0 else 0.0
+            hi = stop if i == last else self.length(ll)
+            points = _slice(_centreline(ll), lo, hi)
+            path.extend(points if not path else points[1:])
+        if len(path) < 2:
+            return []
+        span = math.fsum(self.length(ll) for ll in lanelets[:last]) + stop - start_s
+        lo_u, hi_u = 0.0, span
+        if any(self.is_junction(p) for p in self.previous(lanelets[0])):
+            lo_u = max(lo_u, CROSSWALK_WINDOW_M - start_s)
+        if any(self.is_junction(n) for n in self.following(lanelets[last])):
+            # The junction starts where the last lanelet ends.
+            junction_u = span + self.length(lanelets[last]) - stop
+            hi_u = min(hi_u, junction_u - CROSSWALK_WINDOW_M)
+        return [
+            Crosswalk(lanelet, "lane", u, point, heading)
+            for lanelet, u, point, heading in self._crossings(path, 0.0, lo_u, hi_u)
+        ]
+
+    def _crossings(
+        self, path: list[tuple[float, float]], u0: float, lo_u: float, hi_u: float
+    ) -> list[tuple[ConstLanelet, float, tuple[float, float], float]]:
+        """``(crosswalk, u, point, heading)`` of each crosswalk *path*
+        crosses between *lo_u* and *hi_u* metres along it (its first point
+        at *u0*), the first crossing of each, ordered by *u*."""
         arc = [u0]
         for (x0, y0), (x1, y1) in zip(path, path[1:]):
             arc.append(arc[-1] + math.hypot(x1 - x0, y1 - y0))
@@ -1596,7 +1751,7 @@ class MapFeatures:
         ys = [p[1] for p in path]
         lo_x, hi_x = min(xs) - 1.0, max(xs) + 1.0
         lo_y, hi_y = min(ys) - 1.0, max(ys) + 1.0
-        found: dict[int, Crosswalk] = {}
+        found: dict[int, tuple[ConstLanelet, float, tuple[float, float], float]] = {}
         for crosswalk, line, (min_x, max_x, min_y, max_y) in self._all_crosswalks():
             if max_x < lo_x or min_x > hi_x or max_y < lo_y or min_y > hi_y:
                 continue
@@ -1606,12 +1761,8 @@ class MapFeatures:
                     if hit is None:
                         continue
                     u = arc[i] + hit[0] * (arc[i + 1] - arc[i])
-                    if (
-                        u < -CROSSWALK_WINDOW_M - 1e-6
-                        or u > through + CROSSWALK_WINDOW_M
-                    ):
+                    if u < lo_u - 1e-6 or u > hi_u + 1e-6:
                         continue
-                    leg = "entry" if u <= through / 2.0 else "exit"
                     point = (
                         p0[0] + hit[0] * (p1[0] - p0[0]),
                         p0[1] + hit[0] * (p1[1] - p0[1]),
@@ -1619,8 +1770,8 @@ class MapFeatures:
                     heading = math.atan2(p1[1] - p0[1], p1[0] - p0[0])
                     cid = int(crosswalk.id)
                     if cid not in found:
-                        found[cid] = Crosswalk(crosswalk, leg, u, point, heading)
-        return sorted(found.values(), key=lambda c: (c.u, int(c.lanelet.id)))
+                        found[cid] = (crosswalk, u, point, heading)
+        return sorted(found.values(), key=lambda c: (c[1], int(c[0].id)))
 
 
 #: The last map's :class:`MapFeatures` (one slot, keyed by the map):

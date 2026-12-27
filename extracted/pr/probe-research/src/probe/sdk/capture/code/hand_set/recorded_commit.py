@@ -17,6 +17,7 @@ from .....generated.code_state import (
     SNAPSHOT_ID_KEY,
     SUBMODULES_KEY,
     TRACKED,
+    has_only_files_left_out,
 )
 from ..code import SnapshotError
 from ..diff.changed_file import ChangedFile, describe_missing
@@ -98,6 +99,8 @@ class RecordedCommitSnapshot(CodeSnapshot):
         files = [ChangedFile.from_record(file) for file in self._code.get("changed_files") or [] if isinstance(file, dict)]
         if left_out := [file for file in files if file.is_missing]:
             return CodeState(CHANGES_NOT_SAVED, describe_missing(left_out), True)  # no commit with this tree has them
+        if state.state == CHANGES_NOT_SAVED and has_only_files_left_out(self._code):
+            return None  # an older client called data left out for its size a missing change
         if not is_same and _NEW_FILES_WORDS not in lost:
             return None  # the commit has what the diff did not
         return CodeState(CHANGES_NOT_SAVED, lost or None, True) if lost or state.state == CHANGES_NOT_SAVED else None

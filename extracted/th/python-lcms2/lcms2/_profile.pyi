@@ -12,6 +12,8 @@ from .icc import ICCSpace
 __all__ = ["Profile"]
 
 class Profile(ProfileBuilders, ProfileData, ProfileHeader):
+    _handle: Any
+
     def __init__(
         self,
         source: ProfileLike = None,
@@ -20,6 +22,13 @@ class Profile(ProfileBuilders, ProfileData, ProfileHeader):
         degrees: int = 2,
         temperature: float | None = None,
     ) -> None: ...
+    @classmethod
+    def _from_handle(
+        cls,
+        handle: Any,
+        description: str | None = None,
+        source_bytes: bytes | None = None,
+    ) -> Profile: ...
     @classmethod
     def load(cls, path: str | os.PathLike[str]) -> Profile: ...
     @classmethod

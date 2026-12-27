@@ -5,15 +5,29 @@ import os
 from typing import Any, BinaryIO, Callable, Generator, cast
 
 from sharepoint2text.parsing.exceptions import ExtractionFileFormatNotSupportedError
-from sharepoint2text.parsing.mime_types import MIME_TYPE_MAPPING
+from sharepoint2text.parsing.mime_types import _file_type_from_mime
 from sharepoint2text.parsing.models import ExtractedDocument
+from sharepoint2text.parsing.options import _DEFAULT_OPTIONS, ExtractionOptions
 
 logger = logging.getLogger(__name__)
 
 _ATTACHMENT_AWARE_FILE_TYPES = frozenset({"msg", "eml", "mbox"})
 _ARCHIVE_FILE_TYPES = frozenset({"zip", "tar", "tgz", "tbz2", "txz", "7z"})
-_ATTACHMENT_OPTION_FILE_TYPES = _ATTACHMENT_AWARE_FILE_TYPES | _ARCHIVE_FILE_TYPES
-_ANNOTATION_OPTION_FILE_TYPES = frozenset({"docx", "docm", "pptx", "pptm"})
+_ANNOTATION_OPTION_FILE_TYPES = frozenset(
+    {
+        "docx",
+        "docm",
+        "pptx",
+        "pptm",
+        "xlsx",
+        "xlsm",
+        "xlsb",
+        "xls",
+        "ods",
+        "odp",
+        "key",
+    }
+)
 
 # Mapping from file type identifiers to allowlisted extractor keys.
 # Format: file_type -> extractor_key
@@ -38,6 +52,10 @@ _EXTRACTOR_REGISTRY: dict[str, str] = {
     "ods": "ods",
     "odg": "odg",
     "odf": "odf",
+    # Apple iWork
+    "key": "key",
+    "pages": "pages",
+    "numbers": "numbers",
     # Email formats
     "msg": "msg",
     "mbox": "mbox",
@@ -60,6 +78,7 @@ _EXTRACTOR_REGISTRY: dict[str, str] = {
     "properties": "plain_text",
     # Other formats
     "pdf": "pdf",
+    "svg": "svg",
     "html": "html",
     "epub": "epub",
     "mhtml": "mhtml",
@@ -198,6 +217,18 @@ def _load_registered_extractor(extractor_key: str) -> Any:
             )
 
             return read_odf
+        case "pages":
+            from sharepoint2text.parsing.extractors.osx.pages import read_pages
+
+            return read_pages
+        case "numbers":
+            from sharepoint2text.parsing.extractors.osx.numbers import read_numbers
+
+            return read_numbers
+        case "key":
+            from sharepoint2text.parsing.extractors.osx.keynote import read_keynote
+
+            return read_keynote
         case "msg":
             from sharepoint2text.parsing.extractors.mail.msg_email_extractor import (
                 read_msg_format_mail,
@@ -230,6 +261,10 @@ def _load_registered_extractor(extractor_key: str) -> Any:
             from sharepoint2text.parsing.extractors.pdf.pdf_extractor import read_pdf
 
             return read_pdf
+        case "svg":
+            from sharepoint2text.parsing.extractors.svg_extractor import read_svg
+
+            return read_svg
         case "html":
             from sharepoint2text.parsing.extractors.html_extractor import read_html
 
@@ -256,9 +291,9 @@ def _load_registered_extractor(extractor_key: str) -> Any:
 
 def _get_extractor_for_type(
     file_type: str,
-    ignore_images: bool = False,
-    include_attachments: bool = True,
-    extract_annotations: bool = False,
+    *,
+    options: ExtractionOptions,
+    archive_name: str | None,
 ) -> ExtractorFunction:
     """
     Return the extractor function for a file type using lazy import.
@@ -270,11 +305,8 @@ def _get_extractor_for_type(
 
     Args:
         file_type: File type identifier (e.g., "docx", "pdf", "xlsx").
-        ignore_images: If True, skip image extraction for supported formats.
-        include_attachments: If False, omit email attachments, including from
-            emails contained in archives.
-        extract_annotations: If True, include annotations (comments) in the
-            document text for supported formats (docx, pptx).
+        options: Shared settings for routing and binding the selected extractor.
+        archive_name: Original archive name for in-memory error diagnostics.
 
     Returns:
         Callable extractor function that accepts (binary stream, path) arguments.
@@ -290,19 +322,23 @@ def _get_extractor_for_type(
     extractor_key = _EXTRACTOR_REGISTRY[file_type]
     extractor = cast(ExtractorFunction, _load_registered_extractor(extractor_key))
 
-    needs_partial = (
-        ignore_images
-        or (file_type in _ATTACHMENT_OPTION_FILE_TYPES and not include_attachments)
-        or (file_type in _ANNOTATION_OPTION_FILE_TYPES and extract_annotations)
-    )
-    if needs_partial:
-        partial_kwargs: dict[str, Any] = {}
-        if ignore_images:
+    partial_kwargs: dict[str, Any] = {}
+    if _is_archive_file_type(file_type):
+        if options is not _DEFAULT_OPTIONS:
+            partial_kwargs["options"] = options
+        if archive_name is not None:
+            partial_kwargs["archive_name"] = archive_name
+    else:
+        if not options.include_images:
             partial_kwargs["ignore_images"] = True
-        if file_type in _ATTACHMENT_OPTION_FILE_TYPES and not include_attachments:
+        if (
+            file_type in _ATTACHMENT_AWARE_FILE_TYPES
+            and not options.include_attachments
+        ):
             partial_kwargs["include_attachments"] = False
-        if file_type in _ANNOTATION_OPTION_FILE_TYPES and extract_annotations:
+        if file_type in _ANNOTATION_OPTION_FILE_TYPES and options.annotations_in_text:
             partial_kwargs["extract_annotations"] = True
+    if partial_kwargs:
         return cast(ExtractorFunction, functools.partial(extractor, **partial_kwargs))
     return extractor
 
@@ -374,10 +410,20 @@ def _resolve_file_type(
         return file_type
 
     mime_type, _ = mimetypes.guess_type(path_lower)
-    if mime_type is not None and mime_type in MIME_TYPE_MAPPING:
-        return MIME_TYPE_MAPPING[mime_type]
+    return _file_type_from_mime(mime_type)
 
-    return None
+
+def supported_extensions() -> tuple[str, ...]:
+    """List built-in extensions, including aliases and compound suffixes.
+
+    Returns:
+        Sorted dotted extensions independent of system MIME registrations.
+
+    Example:
+        >>> ".tar.gz" in supported_extensions()
+        True
+    """
+    return tuple(sorted(_SUPPORTED_EXTENSIONS))
 
 
 def is_supported_file(path: str | os.PathLike[str]) -> bool:
@@ -405,15 +451,14 @@ def is_supported_file(path: str | os.PathLike[str]) -> bool:
         return True
 
     mime_type, _ = mimetypes.guess_type(path_lower)
-    return bool(mime_type and mime_type in MIME_TYPE_MAPPING)
+    return _file_type_from_mime(mime_type) is not None
 
 
 def _get_extractor(
     path: str | os.PathLike[str],
-    ignore_images: bool = False,
-    force_plain_text: bool = False,
-    include_attachments: bool = True,
-    extract_annotations: bool = False,
+    *,
+    options: ExtractionOptions = _DEFAULT_OPTIONS,
+    archive_name: str | None = None,
 ) -> ExtractorFunction:
     """
     Analyze a path/filename and return the appropriate extractor callable.
@@ -424,13 +469,8 @@ def _get_extractor(
 
     Args:
         path: File path or filename to analyze.
-        ignore_images: If True, skip image extraction for supported formats.
-        force_plain_text: If True, always route to the plain text extractor,
-            even when extension/MIME detection does not recognize the file.
-        include_attachments: If False, skip extracting/storing supported email
-            attachment payloads.
-        extract_annotations: If True, include annotations (comments) in the
-            document text for supported formats (docx, pptx).
+        options: Shared settings for routing and binding the selected extractor.
+        archive_name: Original archive name for in-memory error diagnostics.
 
     Returns:
         Extractor function with signature ``(binary stream, path) -> Generator`` that
@@ -443,29 +483,31 @@ def _get_extractor(
     path_lower = path_str.lower()
     mime_type, _ = mimetypes.guess_type(path_lower)
 
-    file_type = _resolve_file_type(path_str, force_plain_text=force_plain_text)
+    file_type = _resolve_file_type(path_str, force_plain_text=options.force_plain_text)
     if file_type is not None:
-        if force_plain_text:
-            logger.debug("Forcing plain text extraction for file: %s", path_str)
-        if _file_type_from_extension(path_lower):
+        if logger.isEnabledFor(logging.DEBUG):
+            if options.force_plain_text:
+                strategy = "forced"
+            elif _file_type_from_extension(path_lower):
+                strategy = "extension"
+            else:
+                strategy = "mime"
             logger.debug(
-                "Detected file type: %s (extension) for file: %s", file_type, path_str
+                "Selected extractor",
+                extra={"file_type": file_type, "routing_strategy": strategy},
             )
-        elif mime_type is not None:
-            logger.debug(
-                "Detected file type: %s (MIME: %s) for file: %s",
-                file_type,
-                mime_type,
-                path_str,
-            )
-        extractor = _get_extractor_for_type(
-            file_type,
-            ignore_images=ignore_images,
-            include_attachments=include_attachments,
-            extract_annotations=extract_annotations,
+        return _get_extractor_for_type(
+            file_type, options=options, archive_name=archive_name
         )
-        return extractor
 
+    raise _unsupported_format(path_str, mime_type)
+
+
+def _unsupported_format(
+    path_str: str, mime_type: str | None
+) -> ExtractionFileFormatNotSupportedError:
+    """Describe the suffix and MIME hints that failed to select an extractor."""
+    path_lower = path_str.lower()
     extension = ""
     for compound_ext in _COMPOUND_EXTENSIONS:
         if path_lower.endswith(compound_ext):
@@ -476,7 +518,7 @@ def _get_extractor(
 
     mime_display = mime_type if mime_type is not None else "<unknown>"
     extension_display = extension if extension else "<none>"
-    raise ExtractionFileFormatNotSupportedError(
+    return ExtractionFileFormatNotSupportedError(
         "File type not supported for path "
         f"'{path_str}' (extension: {extension_display}, MIME: {mime_display})"
     )

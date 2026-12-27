@@ -37,6 +37,8 @@ class SocialCalendarItem:
         when (datetime.datetime | None | Unset):
         remote_url (str | Unset):
         error (str | Unset): A machine code; the UI renders it in the reader's language.
+        in_tiktok_inbox (bool | Unset): True while `status` is posted but the video is a draft in the creator's TikTok
+            inbox: it is not public until the creator taps Post in TikTok.
         first_comment (str | Unset): The comment added under the post once it is live.
         first_comment_status (SocialCalendarItemFirstCommentStatus | Unset): The first comment's own outcome. A failed
             comment never un-publishes the post.
@@ -71,6 +73,7 @@ class SocialCalendarItem:
     when: datetime.datetime | None | Unset = UNSET
     remote_url: str | Unset = UNSET
     error: str | Unset = UNSET
+    in_tiktok_inbox: bool | Unset = UNSET
     first_comment: str | Unset = UNSET
     first_comment_status: SocialCalendarItemFirstCommentStatus | Unset = UNSET
     first_comment_url: str | Unset = UNSET
@@ -126,6 +129,8 @@ class SocialCalendarItem:
         remote_url = self.remote_url
 
         error = self.error
+
+        in_tiktok_inbox = self.in_tiktok_inbox
 
         first_comment = self.first_comment
 
@@ -205,6 +210,8 @@ class SocialCalendarItem:
             field_dict["remote_url"] = remote_url
         if error is not UNSET:
             field_dict["error"] = error
+        if in_tiktok_inbox is not UNSET:
+            field_dict["in_tiktok_inbox"] = in_tiktok_inbox
         if first_comment is not UNSET:
             field_dict["first_comment"] = first_comment
         if first_comment_status is not UNSET:
@@ -298,6 +305,8 @@ class SocialCalendarItem:
 
         error = d.pop("error", UNSET)
 
+        in_tiktok_inbox = d.pop("in_tiktok_inbox", UNSET)
+
         first_comment = d.pop("first_comment", UNSET)
 
         _first_comment_status = d.pop("first_comment_status", UNSET)
@@ -388,6 +397,7 @@ class SocialCalendarItem:
             when=when,
             remote_url=remote_url,
             error=error,
+            in_tiktok_inbox=in_tiktok_inbox,
             first_comment=first_comment,
             first_comment_status=first_comment_status,
             first_comment_url=first_comment_url,

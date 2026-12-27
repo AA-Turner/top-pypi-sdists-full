@@ -67,7 +67,8 @@ def sync_detailed(
 ) -> Response[Any | Error]:
     """Disconnect Stripe and remove the verified figures from your listing.
 
-     The kept key (if any) is deleted from Vault, then the connection and both figures.
+     Requires `marketplace.sell` in the seller's organisation. The kept key (if any) is deleted from
+    Vault, then the connection and both figures.
 
     Args:
         listing_id (UUID):
@@ -98,7 +99,8 @@ def sync(
 ) -> Any | Error | None:
     """Disconnect Stripe and remove the verified figures from your listing.
 
-     The kept key (if any) is deleted from Vault, then the connection and both figures.
+     Requires `marketplace.sell` in the seller's organisation. The kept key (if any) is deleted from
+    Vault, then the connection and both figures.
 
     Args:
         listing_id (UUID):
@@ -124,7 +126,8 @@ async def asyncio_detailed(
 ) -> Response[Any | Error]:
     """Disconnect Stripe and remove the verified figures from your listing.
 
-     The kept key (if any) is deleted from Vault, then the connection and both figures.
+     Requires `marketplace.sell` in the seller's organisation. The kept key (if any) is deleted from
+    Vault, then the connection and both figures.
 
     Args:
         listing_id (UUID):
@@ -153,7 +156,8 @@ async def asyncio(
 ) -> Any | Error | None:
     """Disconnect Stripe and remove the verified figures from your listing.
 
-     The kept key (if any) is deleted from Vault, then the connection and both figures.
+     Requires `marketplace.sell` in the seller's organisation. The kept key (if any) is deleted from
+    Vault, then the connection and both figures.
 
     Args:
         listing_id (UUID):

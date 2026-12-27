@@ -80,13 +80,14 @@ def sync_detailed(
 ) -> Response[Error | StartMarketplaceVendorIdentityCheckResponse200]:
     """Start (or resume) this person's Stripe Identity check.
 
-     The identity check is the payout gate: a seller approved to sell verifies the identity of each
-    person on the file by their first payout, and may do it early, before that payout is due. Returns
-    the provider's hosted page to send the seller to; `url` is null when the check is already with the
-    provider and nothing is left for the seller to do. The return URL is built by the server, never
-    taken from the request. Refusals (422, `details[].code`): `NOT_SUBMITTED` (no submitted or
-    automatically approved file), `NOT_IN_GOOD_STANDING`, `ALREADY_VERIFIED`; none of them opens a paid
-    session. An open session is resumed, never paid for twice.
+     Requires `marketplace.sell` in the seller's organisation. The identity check is the payout gate: a
+    seller approved to sell verifies the identity of each person on the file by their first payout, and
+    may do it early, before that payout is due. Returns the provider's hosted page to send the seller
+    to; `url` is null when the check is already with the provider and nothing is left for the seller to
+    do. The return URL is built by the server, never taken from the request. Refusals (422,
+    `details[].code`): `NOT_SUBMITTED` (no submitted or automatically approved file),
+    `NOT_IN_GOOD_STANDING`, `ALREADY_VERIFIED`; none of them opens a paid session. An open session is
+    resumed, never paid for twice.
 
     Args:
         subject_id (UUID):
@@ -117,13 +118,14 @@ def sync(
 ) -> Error | StartMarketplaceVendorIdentityCheckResponse200 | None:
     """Start (or resume) this person's Stripe Identity check.
 
-     The identity check is the payout gate: a seller approved to sell verifies the identity of each
-    person on the file by their first payout, and may do it early, before that payout is due. Returns
-    the provider's hosted page to send the seller to; `url` is null when the check is already with the
-    provider and nothing is left for the seller to do. The return URL is built by the server, never
-    taken from the request. Refusals (422, `details[].code`): `NOT_SUBMITTED` (no submitted or
-    automatically approved file), `NOT_IN_GOOD_STANDING`, `ALREADY_VERIFIED`; none of them opens a paid
-    session. An open session is resumed, never paid for twice.
+     Requires `marketplace.sell` in the seller's organisation. The identity check is the payout gate: a
+    seller approved to sell verifies the identity of each person on the file by their first payout, and
+    may do it early, before that payout is due. Returns the provider's hosted page to send the seller
+    to; `url` is null when the check is already with the provider and nothing is left for the seller to
+    do. The return URL is built by the server, never taken from the request. Refusals (422,
+    `details[].code`): `NOT_SUBMITTED` (no submitted or automatically approved file),
+    `NOT_IN_GOOD_STANDING`, `ALREADY_VERIFIED`; none of them opens a paid session. An open session is
+    resumed, never paid for twice.
 
     Args:
         subject_id (UUID):
@@ -149,13 +151,14 @@ async def asyncio_detailed(
 ) -> Response[Error | StartMarketplaceVendorIdentityCheckResponse200]:
     """Start (or resume) this person's Stripe Identity check.
 
-     The identity check is the payout gate: a seller approved to sell verifies the identity of each
-    person on the file by their first payout, and may do it early, before that payout is due. Returns
-    the provider's hosted page to send the seller to; `url` is null when the check is already with the
-    provider and nothing is left for the seller to do. The return URL is built by the server, never
-    taken from the request. Refusals (422, `details[].code`): `NOT_SUBMITTED` (no submitted or
-    automatically approved file), `NOT_IN_GOOD_STANDING`, `ALREADY_VERIFIED`; none of them opens a paid
-    session. An open session is resumed, never paid for twice.
+     Requires `marketplace.sell` in the seller's organisation. The identity check is the payout gate: a
+    seller approved to sell verifies the identity of each person on the file by their first payout, and
+    may do it early, before that payout is due. Returns the provider's hosted page to send the seller
+    to; `url` is null when the check is already with the provider and nothing is left for the seller to
+    do. The return URL is built by the server, never taken from the request. Refusals (422,
+    `details[].code`): `NOT_SUBMITTED` (no submitted or automatically approved file),
+    `NOT_IN_GOOD_STANDING`, `ALREADY_VERIFIED`; none of them opens a paid session. An open session is
+    resumed, never paid for twice.
 
     Args:
         subject_id (UUID):
@@ -184,13 +187,14 @@ async def asyncio(
 ) -> Error | StartMarketplaceVendorIdentityCheckResponse200 | None:
     """Start (or resume) this person's Stripe Identity check.
 
-     The identity check is the payout gate: a seller approved to sell verifies the identity of each
-    person on the file by their first payout, and may do it early, before that payout is due. Returns
-    the provider's hosted page to send the seller to; `url` is null when the check is already with the
-    provider and nothing is left for the seller to do. The return URL is built by the server, never
-    taken from the request. Refusals (422, `details[].code`): `NOT_SUBMITTED` (no submitted or
-    automatically approved file), `NOT_IN_GOOD_STANDING`, `ALREADY_VERIFIED`; none of them opens a paid
-    session. An open session is resumed, never paid for twice.
+     Requires `marketplace.sell` in the seller's organisation. The identity check is the payout gate: a
+    seller approved to sell verifies the identity of each person on the file by their first payout, and
+    may do it early, before that payout is due. Returns the provider's hosted page to send the seller
+    to; `url` is null when the check is already with the provider and nothing is left for the seller to
+    do. The return URL is built by the server, never taken from the request. Refusals (422,
+    `details[].code`): `NOT_SUBMITTED` (no submitted or automatically approved file),
+    `NOT_IN_GOOD_STANDING`, `ALREADY_VERIFIED`; none of them opens a paid session. An open session is
+    resumed, never paid for twice.
 
     Args:
         subject_id (UUID):

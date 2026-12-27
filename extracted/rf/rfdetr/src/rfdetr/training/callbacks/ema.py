@@ -47,11 +47,7 @@ class RFDETREMACallback(Callback):
     """
 
     def __init__(
-        self,
-        decay: float = 0.993,
-        tau: int = 100,
-        use_buffers: bool = True,
-        update_interval_steps: int = 1,
+        self, decay: float = 0.993, tau: int = 100, use_buffers: bool = True, update_interval_steps: int = 1
     ) -> None:
         super().__init__()
         self._decay = decay
@@ -69,12 +65,7 @@ class RFDETREMACallback(Callback):
 
     # Retained as the per-tensor fallback for non-floating-point groups (see
     # _multi_avg_fn) — no longer the registered AveragedModel avg_fn.
-    def _avg_fn(
-        self,
-        averaged_param: Tensor,
-        model_param: Tensor,
-        num_averaged: Tensor | int,
-    ) -> Tensor:
+    def _avg_fn(self, averaged_param: Tensor, model_param: Tensor, num_averaged: Tensor | int) -> Tensor:
         """Compute the EMA update for a single parameter tensor.
 
         Matches the ``ModelEma`` formula where ``updates`` is 1-indexed: PTL's ``num_averaged`` starts at 0 (incremented
@@ -196,6 +187,9 @@ class RFDETREMACallback(Callback):
                     UserWarning,
                     stacklevel=2,
                 )
+            # AveragedModel copies the live weights while its count is 0, which would drop the restored average on the
+            # first update. The file stores no count, so treat the average as past the tau warm-up.
+            self._average_model.n_averaged.fill_(max(1, 10 * self._tau))
         delattr(pl_module, "_pending_legacy_ema_state")
 
     @staticmethod
@@ -337,11 +331,7 @@ class RFDETREMACallback(Callback):
 
         optimizer = trainer.optimizers[0]
 
-        def update_ema(
-            optimizer: Optimizer,
-            args: tuple[Any, ...],
-            kwargs: dict[str, Any],
-        ) -> None:
+        def update_ema(optimizer: Optimizer, args: tuple[Any, ...], kwargs: dict[str, Any]) -> None:
             """Optimizer step-post-hook callback: update EMA for the step that just completed.
 
             Args:
@@ -371,11 +361,7 @@ class RFDETREMACallback(Callback):
         if should_update_step and self.should_update(step_idx=global_step - 1):
             self._average_model.update_parameters(pl_module)
 
-    def should_update(
-        self,
-        step_idx: int | None = None,
-        epoch_idx: int | None = None,
-    ) -> bool:
+    def should_update(self, step_idx: int | None = None, epoch_idx: int | None = None) -> bool:
         """Return whether either trigger index is present.
 
         ``epoch_idx`` remains part of the callback interface for backwards compatibility and still counts as a
@@ -404,12 +390,7 @@ class RFDETREMACallback(Callback):
         self._swapped_state_dict = None
 
     def on_train_batch_end(
-        self,
-        trainer: Trainer,
-        pl_module: LightningModule,
-        outputs: Any,
-        batch: Any,
-        batch_idx: int,
+        self, trainer: Trainer, pl_module: LightningModule, outputs: Any, batch: Any, batch_idx: int
     ) -> None:
         """Update EMA after optimizer steps on eager accelerators."""
         if pl_module.device.type == "xla":
@@ -479,11 +460,12 @@ class RFDETREMACallback(Callback):
         self._pending_average_state_dict = state_dict.get("average_model_state_dict")
 
     def get_ema_model_state_dict(self) -> dict[str, Tensor] | None:
-        """Expose EMA model weights for external checkpoint callbacks."""
+        """Expose EMA model weights for external checkpoint callbacks, under plain keys also when compiled."""
         if self._average_model is None or not hasattr(self._average_model.module, "model"):
             return None
         average_module = cast("RFDETRModelModule", self._average_model.module)
-        state_dict = self._without_extra_state(average_module.model.state_dict())
+        average_model = getattr(average_module.model, "_orig_mod", average_module.model)
+        state_dict = self._without_extra_state(average_model.state_dict())
         cloned_state_dict = state_dict.copy()
         for key, value in cloned_state_dict.items():
             cloned_state_dict[key] = value.detach().clone()

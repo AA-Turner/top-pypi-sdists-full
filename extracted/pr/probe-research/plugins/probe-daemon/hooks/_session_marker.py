@@ -1324,6 +1324,8 @@ WRITE_GROUPS = frozenset(
         "lineage",
         # Decisions (decisions PR2): `add` records, `list` reads, `remove` removes.
         "decision",
+        # Research threads: `list` and `get` read.
+        "thread",
         # Plan stages: `save`, `update`, `cite` and `uncite` record; `show` reads.
         "plan",
         "trial",
@@ -1458,8 +1460,8 @@ READ_VERBS = frozenset(
 REMOVAL_VERBS = frozenset({"delete", "remove", "rm", "prune", "purge"})
 
 #: ...except these, which are writes: an unpin changes what the whole team sees, so `read` and
-#: `off` refuse it as they refuse `pin add` (pinned views D12).
-REMOVAL_WRITES = frozenset({"pin remove"})
+#: `off` refuse it as they refuse `pin add` (pinned views D12). A thread's delete erases teammates' words.
+REMOVAL_WRITES = frozenset({"pin remove", "thread delete"})
 
 #: "group verb" pairs (three words under a `SUBGROUPS` entry) inside a write
 #: group that are machine plumbing, not a
@@ -1711,9 +1713,10 @@ _COMMAND_SETS = {
         "notes list", "notes show", "notes versions",
         "paper show",
         "plan list", "plan show",
-        "project contributors", "project get", "project list",
+        "project contributors", "project get", "project list", "project suggest",
         "run count", "run group get", "run group list", "run list",
         "source list", "source show",
+        "thread get", "thread list",
     }),
 }
 # END COMMAND_TABLE
@@ -3293,11 +3296,13 @@ DENY_REASON_OFF = (
 #: The two above in an auto chat (`is_auto_chat`), where the agent sets the state itself (probe auto mode).
 DENY_REASON_AUTO_OFF = (
     "Probe is off for this chat (auto mode), so `{matched}` was refused before it ran. If this is ML work, "
-    "run `probe session state on` (or `read` for lookups) in its own call, then retry; otherwise leave Probe alone."
+    "run `probe session state on` (or `read` for lookups) in its own call, then retry. If other work needs this "
+    "write, or a script needs this read, do the same with `inline`, then set `off` again. Otherwise leave Probe alone."
 )
 DENY_REASON_AUTO_READ = (
     "Probe is read-only for this chat (auto mode), so `{matched}` was refused before it ran. If this work "
-    "should be recorded, run `probe session state on` and retry."
+    "should be recorded, run `probe session state on` and retry. If other work needs this command, do the same with "
+    "`inline`, then set `read` again."
 )
 
 
@@ -3390,7 +3395,7 @@ DENY_REASON_DAEMON = (
     "The Probe daemon is recording this conversation (the `daemon` state), so `{matched}` was "
     "refused before it ran: that write is the daemon's (it files runs in an experiment and "
     "group, and renames or moves projects and runs). Yours are starting runs in a project "
-    "(`probe project create <slug> --kind <kind> --name \"...\"` if none fits), the run's own data, the panes you write and "
+    "(`probe project create <slug> --kind <kind> --group <topic> --name \"...\"` if none fits), the run's own data, the panes you write and "
     "`probe run end`; `probe session status` lists them.\n\n" + DIRECTED_RETRY
 )
 
@@ -3406,7 +3411,7 @@ DAEMON_CONTEXT = (
     "The Probe daemon is recording this session: you launch and instrument runs, and the daemon "
     "records. Yours: start runs (a run on this machine naming no project goes to this session's "
     "project, which the daemon sets: `probe session project show` prints it; pass `project=` or "
-    "`--project` for another, and before it is set pass one, or `probe project create <slug> --kind <kind> --name \"...\"` if "
+    "`--project` for another, and before it is set pass one, or `probe project create <slug> --kind <kind> --group <topic> --name \"...\"` if "
     "none fits), "
     "the run's own data (metrics, spans, trials, files the run "
     "itself attaches), the panes you write (`write-pane`), the views you pin or unpin (`probe pin`), "
@@ -4371,6 +4376,16 @@ _COMMAND_WORDS = {
     'sync': (0, 1),
     'team-key create': (),
     'team-key list': (0, 0),
+    'thread add': (),
+    'thread attempt': (),
+    'thread comment': (),
+    'thread delete': (1, 1),
+    'thread get': (1, 1),
+    'thread link': (2, None),
+    'thread list': (0, 0),
+    'thread resolve': (),
+    'thread set': (1, 1),
+    'thread unlink': (2, None),
     'token create': (),
     'token extend': (1, 1),
     'token list': (0, 0),
@@ -4763,7 +4778,7 @@ PROBE_ON_TAIL = ", then type `/probe on`"
 DAEMON_DOWN_AGENT_AUTO = (
     "The Probe daemon is {reason}, so it can't file this chat's runs ({waiting}). Switch this chat to inline now "
     "(`probe session state inline`) and file them yourself: set its project with `probe session project set "
-    "<project>` (the researcher's project, or one that fits from `probe project list`; create one only when none "
+    "<project>` (the researcher's project, or one that fits from `probe project suggest`; create one only when none "
     "fits). Then end your reply to the researcher with this line, as written: \"{footer}\""
 )
 #: `DAEMON_DOWN_AGENT_AUTO` while no run waits yet (the refusal of a Probe write): nothing is filed yet, so the line
@@ -4771,7 +4786,7 @@ DAEMON_DOWN_AGENT_AUTO = (
 DAEMON_DOWN_AGENT_AUTO_NONE_WAITING = (
     "The Probe daemon is {reason}, so it can't record or file this chat ({waiting}). Switch this chat to inline now "
     "(`probe session state inline`) and record it yourself; before a run starts, set its project with `probe "
-    "session project set <project>` (the researcher's project, or one that fits from `probe project list`; create one "
+    "session project set <project>` (the researcher's project, or one that fits from `probe project suggest`; create one "
     "only when none fits). Then end your reply to the researcher with this line, as written: \"{footer}\""
 )
 DAEMON_DOWN_AGENT_MANUAL = (
@@ -5815,8 +5830,8 @@ def agent_writes_freely(session_id: str, state: "str | None" = None, profile: "s
     `full` the agent records (`is_agent_recording`), and in a chat outside the daemon profile a `daemon`
     whose lease is not live (degraded). Not `read-only`, not `off`, not `daemon` with a live lease, nor
     a daemon-profile `daemon` at all, nor a daemon-profile `full` with no open inline stretch: its
-    profile keeps the team's records the daemon's (both gates' `daemon_profile_allows`) until the
-    researcher's `/probe inline`; `--directed` and a run launch still run. `profile`: the chat's plugin profile
+    profile keeps the team's records the daemon's (both gates' `daemon_profile_allows`) until inline opens (the
+    researcher's `/probe inline`, or the agent's own in auto mode); `--directed` and a run launch still run. `profile`: the chat's plugin profile
     when the caller knows it (the lean hook), else its `.profile` mark.
     """
     if state is None:
@@ -5832,8 +5847,8 @@ def agent_writes_freely(session_id: str, state: "str | None" = None, profile: "s
 def is_agent_recording(session_id: str, state: "str | None" = None, profile: "str | None" = None) -> bool:
     """Does the agent record this chat itself, so no daemon profile reserves anything? An open inline
     stretch (`is_inline`, a read-only one too), or a `full` outside the daemon profile. A daemon-profile
-    `full` with no open stretch is closed (anthrogen T15 D7b): only the researcher opens inline (#2323), or
-    the chat's start when no person attends it (`seed_started`, Q3 audit 12-13)."""
+    `full` with no open stretch is closed (anthrogen T15 D7b): inline is opened by the researcher (#2323), by
+    the agent in an auto chat, or by the chat's start when no person attends it (`seed_started`, Q3 audit 12-13)."""
     if state is None:
         state = session_state(session_id)
     return is_inline(session_id, state) or (
@@ -6886,7 +6901,7 @@ TEAM_FEATURES_FILENAME = "team-features.json"
 TEAM_FEATURES_KEEP_S = 30 * 24 * 3600.0
 #: Entries kept, newest first: run-scoped SDK tokens each add one, and every prompt hook parses the file.
 TEAM_FEATURES_MAX_ENTRIES = 16
-#: The team switch for decisions (the daemon's `bite.DECISIONS_FEATURE`, the server's `team_features.DECISIONS`).
+#: The team switch for decisions (the daemon's `switches.DECISIONS`, the server's `team_features.DECISIONS`).
 DECISIONS_FEATURE = "decisions"
 #: Added while the cache says the team has decisions off (D1), to the rules of a chat whose agent records Probe
 #: itself (DECISIONS_LINE_KINDS). Short: every team's note room pays for it (`get_team_note_room`).
@@ -7285,9 +7300,9 @@ def reset_given_rules(session_id: str) -> bool:
 # the daemon off and lets the agent read and write Probe itself, recording by
 # track-work as written. Reachable from any state; any other switch move ends
 # it. The researcher moves it: a typed prompt, pi's `/probe` command or
-# `probe session state inline` from a terminal -- never a tool call the agent
-# can make (the guard ignores `inline` in a Skill call and refuses every switch
-# command the agent types). The one automatic exception is a trusted daemon
+# `probe session state inline` from a terminal. The agent moves it with that same
+# command, in an auto chat or with `--directed`; the guard refuses it otherwise and
+# ignores `inline` in a Skill call. The one automatic exception is a trusted daemon
 # model response with HTTP 429/code budget_exhausted (`inline_on_budget`): full
 # daemon becomes full inline, while read-only daemon stays read-only inline.
 # Replaces the agent-initiated takeover of 10-05.

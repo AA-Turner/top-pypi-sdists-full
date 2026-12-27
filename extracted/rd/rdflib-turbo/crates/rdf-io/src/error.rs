@@ -1,5 +1,6 @@
 //! Why a document could not be read or written.
 
+use oxrdf::QuadRef;
 use rdf_structural_model::DocumentPosition;
 
 /// Why a document could not be read.
@@ -25,12 +26,29 @@ impl ParseError {
         Self::Syntax("Named graphs are not allowed".into())
     }
 
+    /// An N3 formula with statements, in a document that must be one graph.
+    pub(crate) fn formula() -> Self {
+        Self::Syntax(
+            "N3 formulas ({ ... }) are not supported in a Graph yet: the statements inside \
+             the formula would be lost. A Dataset keeps them in a named graph"
+                .into(),
+        )
+    }
+
     /// A codec's reason with the place it was found.
     pub(crate) fn at(reason: impl std::fmt::Display, place: Option<DocumentPosition>) -> Self {
         Self::Syntax(match place {
             Some(place) => format!("Parser error at {place}: {reason}"),
             None => reason.to_string(),
         })
+    }
+}
+
+impl WriteError {
+    /// The statement has a term that no document can say: the store takes any
+    /// blank node label, and `rdf:langString` without a language.
+    pub(crate) fn term(quad: QuadRef<'_>) -> Self {
+        Self::Unwritable(format!("RDF has no syntax for a term of: {quad}"))
     }
 }
 

@@ -8,8 +8,13 @@ from bitfab.trace_metadata import caller_trace_metadata, record_caller_trace_met
 
 RECORDED_OR_PLACEHOLDER: Literal["recorded-or-placeholder"] = "recorded-or-placeholder"
 
+RECORDED_OR_LIVE: Literal["recorded-or-live"] = "recorded-or-live"
+
 MockToolsOnReplay = Union[
-    bool, list[str], tuple[str, ...], Literal["recorded-or-placeholder"]
+    bool,
+    list[str],
+    tuple[str, ...],
+    Literal["recorded-or-placeholder", "recorded-or-live"],
 ]
 
 PLACEHOLDER_TOOL_RESULT = json.dumps(
@@ -23,11 +28,27 @@ UNRECORDED_TOOLS_KEY = "bitfab.unrecorded_tools"
 
 PLACEHOLDER_SPAN_KEY = "bitfab.placeholder"
 
+LIVE_TOOLS_KEY = "bitfab.live_tools"
+
+LIVE_TOOL_SPAN_KEY = "bitfab.live_tool"
+
 
 def mocks_tool(setting: MockToolsOnReplay, name: str) -> bool:
     if isinstance(setting, (list, tuple)):
         return name in setting
-    return setting is True or setting == RECORDED_OR_PLACEHOLDER
+    return setting is True or setting in (RECORDED_OR_PLACEHOLDER, RECORDED_OR_LIVE)
+
+
+def runs_when_unrecorded(setting: MockToolsOnReplay, mock_strategy: str | None) -> bool:
+    return setting == RECORDED_OR_LIVE and mock_strategy == "marked"
+
+
+def fails_when_unrecorded(
+    setting: MockToolsOnReplay, mock_strategy: str | None
+) -> bool:
+    return setting != RECORDED_OR_PLACEHOLDER and not runs_when_unrecorded(
+        setting, mock_strategy
+    )
 
 
 def placeholder_when_unrecorded(
@@ -76,17 +97,13 @@ def no_recorded_result(
     )
 
 
-def with_unrecorded_tool(names: str | None, name: str) -> str:
+def with_tool_name(names: str | None, name: str) -> str:
     return ", ".join(sorted({*(names.split(", ") if names else []), name}))
 
 
-def record_unrecorded_tool(trace_id: str, name: str) -> None:
-    existing = (caller_trace_metadata(trace_id) or {}).get(UNRECORDED_TOOLS_KEY)
+def record_tool_name(trace_id: str, key: str, name: str) -> None:
+    existing = (caller_trace_metadata(trace_id) or {}).get(key)
     record_caller_trace_metadata(
         trace_id,
-        {
-            UNRECORDED_TOOLS_KEY: with_unrecorded_tool(
-                existing if isinstance(existing, str) else None, name
-            )
-        },
+        {key: with_tool_name(existing if isinstance(existing, str) else None, name)},
     )

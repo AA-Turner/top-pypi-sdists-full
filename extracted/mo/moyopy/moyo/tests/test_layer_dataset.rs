@@ -5,10 +5,58 @@ use nalgebra::{Vector3, matrix};
 use test_log::test;
 
 use moyo::MoyoLayerDataset;
-use moyo::base::{AngleTolerance, Cell, Lattice};
-use moyo::data::LayerSetting;
+use moyo::base::{AngleTolerance, Cell, Lattice, MoyoError};
+use moyo::data::{LayerHallNumber, LayerSetting};
 
 const SYMPREC: f64 = 1e-4;
+
+#[test]
+fn test_layer_distinct_species_half_a_cell_apart() {
+    // The eight in-plane square symmetries fix both sites. A z reversal
+    // would need a different reflection plane for each species.
+    for (height, heights, species) in [
+        (2., [0., 0.5], [1, 2]),
+        (2., [0.5, 0.], [2, 1]),
+        (4., [0., 0.25], [1, 2]),
+    ] {
+        let cell = Cell::new(
+            Lattice::new(matrix![1., 0., 0.; 0., 1., 0.; 0., 0., height]),
+            heights.map(|z| Vector3::new(0., 0., z)).to_vec(),
+            species.to_vec(),
+        );
+        let dataset = MoyoLayerDataset::with_default(&cell, SYMPREC).unwrap();
+        assert_eq!(dataset.number, 55);
+        assert_eq!(dataset.num_operations(), 8);
+        assert!(dataset.operations.iter().all(|op| op.rotation[(2, 2)] == 1));
+    }
+}
+
+#[test]
+fn test_layer_mirror_plane() {
+    for (sites, plane) in [
+        (&[(0.75, 1)][..], 0.75),
+        (&[(0.125, 1), (0.875, 1)], 0.5),
+        (&[(0.0625, 2), (0.8125, 2), (0.9375, 1)], 0.9375),
+        (&[(-0.1875, 2), (0.5625, 2), (0.6875, 1)], 0.6875),
+    ] {
+        let cell = Cell::new(
+            Lattice::new(matrix![1., 0., 0.; 0., 1., 0.; 0., 0., 2.]),
+            sites
+                .iter()
+                .map(|&(z, _)| Vector3::new(0., 0., z))
+                .collect(),
+            sites.iter().map(|&(_, species)| species).collect(),
+        );
+        let dataset = MoyoLayerDataset::with_default(&cell, SYMPREC).unwrap();
+        assert_eq!(dataset.number, 61);
+        let mirror = dataset
+            .operations
+            .iter()
+            .find(|op| op.rotation == matrix![1, 0, 0; 0, 1, 0; 0, 0, -1])
+            .unwrap();
+        assert_relative_eq!(mirror.translation.z, 2. * plane);
+    }
+}
 
 /// LG 2 (p-1): triclinic-oblique with two atoms accidentally placed at
 /// inversion-related positions through (0.2, 0.35, 0.15). Verifies
@@ -330,4 +378,39 @@ fn test_layer_dataset_rejects_tilted_c() {
     );
     let result = MoyoLayerDataset::with_default(&cell, SYMPREC);
     assert!(result.is_err());
+}
+
+/// A layer Hall number outside the database is reported as unknown, while a
+/// Hall number of another layer group stays an identification failure.
+#[rstest::rstest]
+#[case::zero(0, MoyoError::UnknownHallNumberError)]
+#[case::above_database(117, MoyoError::UnknownHallNumberError)]
+#[case::negative(-1, MoyoError::UnknownHallNumberError)]
+#[case::i32_min(i32::MIN, MoyoError::UnknownHallNumberError)]
+#[case::i32_max(i32::MAX, MoyoError::UnknownHallNumberError)]
+#[case::another_layer_group(1, MoyoError::LayerGroupTypeIdentificationError)]
+#[test_log::test]
+fn test_layer_dataset_with_rejected_hall_number(
+    #[case] hall_number: LayerHallNumber,
+    #[case] expected: MoyoError,
+) {
+    // LG 61 (p4/mmm), as in `test_layer_dataset_p4_per_mmm`.
+    let cell = Cell::new(
+        Lattice::new(matrix![
+            1.0, 0.0, 0.0;
+            0.0, 1.0, 0.0;
+            0.0, 0.0, 5.0;
+        ]),
+        vec![Vector3::new(0.0, 0.0, 0.1)],
+        vec![1],
+    );
+
+    let result = MoyoLayerDataset::new(
+        &cell,
+        SYMPREC,
+        AngleTolerance::default(),
+        LayerSetting::HallNumber(hall_number),
+        true,
+    );
+    assert_eq!(result.unwrap_err(), expected);
 }

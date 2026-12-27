@@ -1,5 +1,6 @@
 """Tests for timeline related calendar events."""
 
+import asyncio
 import base64
 from collections.abc import Awaitable, Callable, Generator
 import datetime
@@ -85,6 +86,32 @@ async def _auth_username_only_handler(request: web.Request) -> web.Response:
     return web.Response(text=ICS_CONTENT, content_type="text/calendar")
 
 
+async def _header_ics_handler(request: web.Request) -> web.Response:
+    """Fake server handler requiring a custom header."""
+    if request.headers.get("X-Calendar-Token") != "secret":
+        return web.Response(status=401)
+    return web.Response(text=ICS_CONTENT, content_type="text/calendar")
+
+
+async def _auth_header_ics_handler(request: web.Request) -> web.Response:
+    """Fake server handler requiring both HTTP Basic Auth and a custom header."""
+    if (
+        request.headers.get("Authorization") != EXPECTED_AUTH_HEADER
+        or request.headers.get("X-Calendar-Token") != "secret"
+    ):
+        return web.Response(
+            status=401,
+            headers={"WWW-Authenticate": 'Basic realm="Calendar"'},
+        )
+    return web.Response(text=ICS_CONTENT, content_type="text/calendar")
+
+
+async def _slow_ics_handler(request: web.Request) -> web.Response:
+    """Fake server handler that responds after a delay."""
+    await asyncio.sleep(0.3)
+    return web.Response(text=ICS_CONTENT, content_type="text/calendar")
+
+
 @pytest.fixture(name="ics_client")
 async def mock_ics_client(
     aiohttp_client: Callable[[web.Application], Awaitable[TestClient]],
@@ -94,6 +121,9 @@ async def mock_ics_client(
     app.router.add_get("/calendar.ics", _ics_handler)
     app.router.add_get("/auth/calendar.ics", _auth_ics_handler)
     app.router.add_get("/auth/token-only.ics", _auth_username_only_handler)
+    app.router.add_get("/headers/calendar.ics", _header_ics_handler)
+    app.router.add_get("/auth-headers/calendar.ics", _auth_header_ics_handler)
+    app.router.add_get("/slow/calendar.ics", _slow_ics_handler)
     return await aiohttp_client(app)
 
 
@@ -418,28 +448,72 @@ async def test_from_url_colon_in_username() -> None:
         )
 
 
-async def test_from_url_basic_auth_fallback_encoding(
-    ics_client: TestClient,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """Test the base64 fallback when `aiohttp.encode_basic_auth` is unavailable."""
-    monkeypatch.delattr(aiohttp, "encode_basic_auth", raising=False)
-
+async def test_from_url_with_headers(ics_client: TestClient) -> None:
+    """Test fetching an ics feed with custom HTTP headers."""
     stream = await CalendarStream.from_url(
-        "/auth/calendar.ics",
+        "/headers/calendar.ics",
         session=cast(aiohttp.ClientSession, ics_client),
-        username=AUTH_USERNAME,
-        password=AUTH_PASSWORD,
+        headers={"X-Calendar-Token": "secret"},
     )
     assert stream.calendars[0].events[0].summary == "Example Event"
 
-    with pytest.raises(ValueError, match='":"'):
+
+async def test_from_url_with_basic_auth_and_headers(ics_client: TestClient) -> None:
+    """Test HTTP Basic Auth and custom headers are sent together."""
+    stream = await CalendarStream.from_url(
+        "/auth-headers/calendar.ics",
+        session=cast(aiohttp.ClientSession, ics_client),
+        username=AUTH_USERNAME,
+        password=AUTH_PASSWORD,
+        headers={"X-Calendar-Token": "secret"},
+    )
+    assert stream.calendars[0].events[0].summary == "Example Event"
+
+
+@pytest.mark.parametrize(
+    "timeout",
+    [0.05, aiohttp.ClientTimeout(total=0.05)],
+    ids=["seconds", "client-timeout"],
+)
+async def test_from_url_timeout(
+    ics_client: TestClient, timeout: float | aiohttp.ClientTimeout
+) -> None:
+    """Test that a request exceeding the timeout raises CalendarFetchError."""
+    with pytest.raises(CalendarFetchError, match="Failed to fetch calendar"):
         await CalendarStream.from_url(
-            "/auth/calendar.ics",
+            "/slow/calendar.ics",
             session=cast(aiohttp.ClientSession, ics_client),
-            username="bad:user",
-            password=AUTH_PASSWORD,
+            timeout=timeout,
         )
+
+
+async def test_from_url_max_bytes_exceeded(ics_client: TestClient) -> None:
+    """Test that a response larger than max_bytes raises CalendarParseError."""
+    with pytest.raises(CalendarParseError, match="exceeds the maximum size"):
+        await CalendarStream.from_url(
+            "/calendar.ics",
+            session=cast(aiohttp.ClientSession, ics_client),
+            max_bytes=len(ICS_CONTENT.encode()) - 1,
+        )
+
+
+async def test_from_url_max_bytes_allows_exact_size(ics_client: TestClient) -> None:
+    """Test that max_bytes accepts a response of exactly the allowed size."""
+    url = str(ics_client.make_url("/calendar.ics"))
+    stream = await CalendarStream.from_url(url, max_bytes=len(ICS_CONTENT.encode()))
+    assert stream.calendars[0].events[0].summary == "Example Event"
+
+
+async def test_calendar_from_url_forwards_options(ics_client: TestClient) -> None:
+    """Test calendar_from_url forwards timeout, headers, and max_bytes."""
+    calendar = await IcsCalendarStream.calendar_from_url(
+        "/headers/calendar.ics",
+        session=cast(aiohttp.ClientSession, ics_client),
+        timeout=5,
+        headers={"X-Calendar-Token": "secret"},
+        max_bytes=len(ICS_CONTENT.encode()),
+    )
+    assert calendar.events[0].summary == "Example Event"
 
 
 def test_calendar_to_ics_crlf_option() -> None:
@@ -1150,10 +1224,81 @@ def test_default_from_ics_ignores_stray_root_component() -> None:
         ),
         pytest.param(
             "BEGIN:VCALENDAR\nPRODID:-//example//1.2.3\nVERSION:2.0\n"
-            "BEGIN:X-CUSTOM\nUID:custom-1\nEND:X-CUSTOM\n"
+            "BEGIN:X-\nUID:custom-1\nEND:X-\n"
             "END:VCALENDAR\n",
-            "Unsupported component X-CUSTOM inside VCALENDAR",
-            id="unknown-x-component",
+            "Unsupported component X- inside VCALENDAR",
+            id="invalid-x-name-empty-suffix",
+        ),
+        pytest.param(
+            "BEGIN:VCALENDAR\nPRODID:-//example//1.2.3\nVERSION:2.0\n"
+            "BEGIN:X-BAD_NAME\nUID:custom-1\nEND:X-BAD_NAME\n"
+            "END:VCALENDAR\n",
+            "Unsupported component X-BAD_NAME inside VCALENDAR",
+            id="invalid-x-name-underscore",
+        ),
+        pytest.param(
+            "BEGIN:VCALENDAR\nPRODID:-//example//1.2.3\nVERSION:2.0\n"
+            "BEGIN:X-CUSTOM\nBEGIN:V_BAD\nX-A:1\nEND:V_BAD\nEND:X-CUSTOM\n"
+            "END:VCALENDAR\n",
+            "Unsupported component V_BAD inside X-CUSTOM",
+            id="invalid-nested-name-in-x-comp",
+        ),
+        pytest.param(
+            "BEGIN:VCALENDAR\nPRODID:-//example//1.2.3\nVERSION:2.0\n"
+            "BEGIN:X-CUSTOM\nBEGIN:VALARM\nACTION:DISPLAY\nEND:VALARM\nEND:X-CUSTOM\n"
+            "END:VCALENDAR\n",
+            "Unsupported component VALARM inside X-CUSTOM",
+            id="valarm-in-x-comp",
+        ),
+        pytest.param(
+            "BEGIN:VCALENDAR\nPRODID:-//example//1.2.3\nVERSION:2.0\n"
+            "BEGIN:X-CUSTOM\nBEGIN:X-INNER\nBEGIN:VEVENT\nUID:1\nEND:VEVENT\n"
+            "END:X-INNER\nEND:X-CUSTOM\n"
+            "END:VCALENDAR\n",
+            "Unsupported component VEVENT inside X-INNER",
+            id="vevent-in-nested-x-comp",
+        ),
+        pytest.param(
+            "BEGIN:VCALENDAR\nPRODID:-//example//1.2.3\nVERSION:2.0\n"
+            "BEGIN:VEVENT\nUID:ev-1\nDTSTART:20260101T100000Z\n"
+            "BEGIN:VTODO\nUID:todo-1\nEND:VTODO\nEND:VEVENT\n"
+            "END:VCALENDAR\n",
+            "Unsupported component VTODO inside VEVENT",
+            id="vtodo-in-vevent",
+        ),
+        pytest.param(
+            "BEGIN:VCALENDAR\nPRODID:-//example//1.2.3\n"
+            "BEGIN:VEVENT\nUID:ev-1\nDTSTART:20260101T100000Z\nEND:VEVENT\n"
+            "END:VCALENDAR\n",
+            "VERSION property is required",
+            id="missing-version",
+        ),
+        pytest.param(
+            "BEGIN:VCALENDAR\nPRODID:-//example//1.2.3\nVERSION:2.0\nVERSION:2.0\n"
+            "END:VCALENDAR\n",
+            "VERSION property must occur exactly once",
+            id="duplicate-version",
+        ),
+        pytest.param(
+            "BEGIN:VCALENDAR\nPRODID:-//example//1.2.3\nVERSION:1.0\nEND:VCALENDAR\n",
+            "Unsupported VERSION '1.0', expected '2.0'",
+            id="version-1-0",
+        ),
+        pytest.param(
+            "BEGIN:VCALENDAR\nPRODID:-//example//1.2.3\nVERSION:\nEND:VCALENDAR\n",
+            "Unsupported VERSION '', expected '2.0'",
+            id="version-empty",
+        ),
+        pytest.param(
+            "BEGIN:VCALENDAR\nPRODID:-//example//1.2.3\nVERSION: 2.0 \nEND:VCALENDAR\n",
+            "Unsupported VERSION ' 2.0 ', expected '2.0'",
+            id="version-whitespace",
+        ),
+        pytest.param(
+            "BEGIN:VCALENDAR\nPRODID:-//example//1.2.3\nVERSION:2.0\nEND:VCALENDAR\n"
+            "BEGIN:VCALENDAR\nPRODID:-//example//1.2.3\nEND:VCALENDAR\n",
+            "VERSION property is required",
+            id="second-calendar-missing-version",
         ),
         pytest.param(
             "BEGIN:VCALENDAR\nPRODID:-//example//1.2.3\nVERSION:2.0\n"
@@ -1193,11 +1338,12 @@ def test_default_from_ics_ignores_stray_root_component() -> None:
     ],
 )
 def test_strict_from_ics_rejects_invalid_envelopes(content: str, match: str) -> None:
-    """strict=True rejects empty streams, bad roots, and unknown VCALENDAR entries."""
-    with pytest.raises(CalendarParseError, match=match):
-        CalendarStream.from_ics(content, strict=True)
-    with pytest.raises(CalendarParseError, match=match):
-        IcsCalendarStream.calendar_from_ics(content, strict=True)
+    """CompatOptions.strict() rejects empty streams, bad roots, and invalid envelopes."""
+    with with_compat_options(CompatOptions.strict()):
+        with pytest.raises(CalendarParseError, match=match):
+            CalendarStream.from_ics(content)
+        with pytest.raises(CalendarParseError, match=match):
+            IcsCalendarStream.calendar_from_ics(content)
 
 
 _STRICT_VALID_ICS = textwrap.dedent(
@@ -1217,29 +1363,53 @@ _STRICT_VALID_ICS = textwrap.dedent(
 
 
 def test_strict_from_ics_accepts_valid_calendar() -> None:
-    """strict=True accepts a valid VCALENDAR with unknown properties."""
-    calendar = IcsCalendarStream.calendar_from_ics(_STRICT_VALID_ICS, strict=True)
+    """CompatOptions.strict() accepts a valid VCALENDAR with unknown properties."""
+    with with_compat_options(CompatOptions.strict()):
+        calendar = IcsCalendarStream.calendar_from_ics(_STRICT_VALID_ICS)
     assert [e.summary for e in calendar.timeline] == ["Strict Event"]
     assert calendar.extras == [ExtraProperty(name="x-wr-calname", value="Work")]
 
 
 def test_strict_from_ics_multiple_calendars() -> None:
-    """strict=True accepts multi-calendar streams only via CalendarStream.from_ics."""
+    """CompatOptions.strict() accepts multi-calendar streams only via CalendarStream.from_ics."""
     multi_ics = f"{_STRICT_VALID_ICS}\n{_STRICT_VALID_ICS}\n"
-    stream = CalendarStream.from_ics(multi_ics, strict=True)
-    assert len(stream.calendars) == 2
-    with pytest.raises(CalendarParseError, match="more than one calendar"):
-        IcsCalendarStream.calendar_from_ics(multi_ics, strict=True)
+    with with_compat_options(CompatOptions.strict()):
+        stream = CalendarStream.from_ics(multi_ics)
+        assert len(stream.calendars) == 2
+        with pytest.raises(CalendarParseError, match="more than one calendar"):
+            IcsCalendarStream.calendar_from_ics(multi_ics)
+
+
+def test_strict_preset_enforces_both_stream_and_uid() -> None:
+    """CompatOptions.strict() enforces both strict stream rules and required UID."""
+    missing_uid_ics = (
+        "BEGIN:VCALENDAR\nPRODID:-//example//1.2.3\nVERSION:2.0\n"
+        "BEGIN:VEVENT\nDTSTART:20260101T100000Z\nEND:VEVENT\nEND:VCALENDAR\n"
+    )
+    with (
+        pytest.raises(CalendarParseError, match="UID is required"),
+        with_compat_options(CompatOptions.strict()),
+    ):
+        IcsCalendarStream.calendar_from_ics(missing_uid_ics)
+
+    # Toggling only allow_lenient_stream=False keeps default UID synthesis.
+    with with_compat_options(CompatOptions(allow_lenient_stream=False)):
+        cal = IcsCalendarStream.calendar_from_ics(missing_uid_ics)
+    assert cal.events[0].uid
 
 
 def test_strict_from_ics_composes_with_allow_partial_parse() -> None:
-    """strict=True still rejects unknown components while partial parse skips bad events."""
+    """CompatOptions.strict() still rejects unknown components while partial parse skips bad events."""
     unknown_ics = (
         "BEGIN:VCALENDAR\nPRODID:-//example//1.2.3\nVERSION:2.0\n"
         "BEGIN:VPOLL\nEND:VPOLL\nEND:VCALENDAR\n"
     )
-    with pytest.raises(CalendarParseError, match="VPOLL"), allow_partial_parse():
-        IcsCalendarStream.calendar_from_ics(unknown_ics, strict=True)
+    with (
+        pytest.raises(CalendarParseError, match="VPOLL"),
+        allow_partial_parse(),
+        with_compat_options(CompatOptions.strict()),
+    ):
+        IcsCalendarStream.calendar_from_ics(unknown_ics)
 
     bad_event_ics = (
         "BEGIN:VCALENDAR\nPRODID:-//example//1.2.3\nVERSION:2.0\n"
@@ -1248,9 +1418,127 @@ def test_strict_from_ics_composes_with_allow_partial_parse() -> None:
         "DTEND:20260101T110000Z\nSUMMARY:Good\nEND:VEVENT\n"
         "END:VCALENDAR\n"
     )
-    with allow_partial_parse():
-        calendar = IcsCalendarStream.calendar_from_ics(bad_event_ics, strict=True)
+    with allow_partial_parse(), with_compat_options(CompatOptions.strict()):
+        calendar = IcsCalendarStream.calendar_from_ics(bad_event_ics)
     assert [e.summary for e in calendar.timeline] == ["Good"]
+
+
+def test_strict_from_ics_allow_partial_parse_rejects_missing_version() -> None:
+    """CompatOptions.strict() still rejects missing VERSION when allow_partial_parse() is active."""
+    missing_version_ics = (
+        "BEGIN:VCALENDAR\nPRODID:-//example//1.2.3\n"
+        "BEGIN:VEVENT\nUID:good\nDTSTART:20260101T100000Z\nEND:VEVENT\n"
+        "END:VCALENDAR\n"
+    )
+    with (
+        pytest.raises(CalendarParseError, match="VERSION property is required"),
+        allow_partial_parse(),
+        with_compat_options(CompatOptions.strict()),
+    ):
+        IcsCalendarStream.calendar_from_ics(missing_version_ics)
+
+
+def test_strict_from_ics_allow_partial_parse_preserves_top_level_x_comp() -> None:
+    """allow_partial_parse() keeps valid top-level x-comp alongside skipped bad events."""
+    ics = (
+        "BEGIN:VCALENDAR\nPRODID:-//example//1.2.3\nVERSION:2.0\n"
+        "BEGIN:X-CUSTOM\nX-A:1\nEND:X-CUSTOM\n"
+        "BEGIN:VEVENT\nUID:bad\nDTSTART:NOT-A-DATE\nEND:VEVENT\n"
+        "BEGIN:VEVENT\nUID:good\nDTSTART:20260101T100000Z\n"
+        "DTEND:20260101T110000Z\nSUMMARY:Good\nEND:VEVENT\n"
+        "END:VCALENDAR\n"
+    )
+    with allow_partial_parse(), with_compat_options(CompatOptions.strict()):
+        calendar = IcsCalendarStream.calendar_from_ics(ics)
+    assert [e.summary for e in calendar.timeline] == ["Good"]
+    assert calendar.extra_components == [
+        ExtraComponent(
+            name="x-custom", properties=[ExtraProperty(name="x-a", value="1")]
+        )
+    ]
+
+
+@pytest.mark.parametrize(
+    "version_line",
+    [
+        pytest.param("version:2.0\n", id="lowercase-name"),
+        pytest.param("VERSION;X-FOO=1:2.0\n", id="x-param"),
+    ],
+)
+def test_strict_from_ics_accepts_valid_version_forms(version_line: str) -> None:
+    """CompatOptions.strict() accepts VERSION:2.0 with lowercase names or extra params."""
+    ics = f"BEGIN:VCALENDAR\nPRODID:-//example//1.2.3\n{version_line}END:VCALENDAR\n"
+    with with_compat_options(CompatOptions.strict()):
+        calendar = IcsCalendarStream.calendar_from_ics(ics)
+    assert calendar.version == "2.0"
+
+
+@pytest.mark.parametrize(
+    ("version_line", "expected_version"),
+    [
+        pytest.param("", "2.0", id="missing-defaults-to-2-0"),
+        pytest.param("VERSION:1.0\n", "1.0", id="version-1-0"),
+    ],
+)
+def test_default_from_ics_keeps_lenient_version_handling(
+    version_line: str, expected_version: str
+) -> None:
+    """Default non-strict parsing continues to default missing VERSION and accept others."""
+    ics = f"BEGIN:VCALENDAR\nPRODID:-//example//1.2.3\n{version_line}END:VCALENDAR\n"
+    calendar = IcsCalendarStream.calendar_from_ics(ics)
+    assert calendar.version == expected_version
+
+
+@pytest.mark.parametrize(
+    ("x_comp_block", "expected_extra"),
+    [
+        pytest.param(
+            "BEGIN:X-CUSTOM\r\nX-A:1\r\nEND:X-CUSTOM\r\n",
+            ExtraComponent(
+                name="x-custom", properties=[ExtraProperty(name="x-a", value="1")]
+            ),
+            id="x-custom",
+        ),
+        pytest.param(
+            "BEGIN:x-acme-meta\r\nX-FLAG:yes\r\nEND:x-acme-meta\r\n",
+            ExtraComponent(
+                name="x-acme-meta",
+                properties=[ExtraProperty(name="x-flag", value="yes")],
+            ),
+            id="lowercase-vendor-x-comp",
+        ),
+        pytest.param(
+            "BEGIN:X-CUSTOM\r\nBEGIN:X-INNER\r\nX-B:2\r\nEND:X-INNER\r\nEND:X-CUSTOM\r\n",
+            ExtraComponent(
+                name="x-custom",
+                components=[
+                    ExtraComponent(
+                        name="x-inner",
+                        properties=[ExtraProperty(name="x-b", value="2")],
+                    )
+                ],
+            ),
+            id="nested-x-inner",
+        ),
+    ],
+)
+def test_strict_from_ics_accepts_and_roundtrips_top_level_x_comp(
+    x_comp_block: str, expected_extra: ExtraComponent
+) -> None:
+    """CompatOptions.strict() accepts RFC 5545 §3.6 top-level x-comp blocks and preserves them."""
+    ics = (
+        "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//example//1.2.3\r\n"
+        f"{x_comp_block}"
+        "END:VCALENDAR\r\n"
+    )
+    with with_compat_options(CompatOptions.strict()):
+        calendar = IcsCalendarStream.calendar_from_ics(ics)
+        assert calendar.extra_components == [expected_extra]
+        roundtripped = IcsCalendarStream.calendar_to_ics(
+            calendar, options=EncodeOptions(crlf=True)
+        )
+        reparsed = IcsCalendarStream.calendar_from_ics(roundtripped)
+    assert reparsed.extra_components == [expected_extra]
 
 
 _STRICT_UID_COMPONENTS = [
@@ -1456,3 +1744,353 @@ def test_strict_uid_composes_with_allow_partial_parse(
     assert [e.summary for e in cal.timeline] == ["Valid Event"]
     assert "UID is required" in caplog.text
     assert "UID must not be empty" in caplog.text
+
+
+_NY_VTIMEZONE = (
+    "BEGIN:VTIMEZONE\n"
+    "TZID:America/New_York\n"
+    "BEGIN:STANDARD\n"
+    "DTSTART:19701101T020000\n"
+    "TZOFFSETFROM:-0400\n"
+    "TZOFFSETTO:-0500\n"
+    "TZNAME:EST\n"
+    "END:STANDARD\n"
+    "END:VTIMEZONE\n"
+)
+
+_BERLIN_VTIMEZONE = (
+    "BEGIN:VTIMEZONE\n"
+    "TZID:Europe/Berlin\n"
+    "BEGIN:STANDARD\n"
+    "DTSTART:19701025T030000\n"
+    "TZOFFSETFROM:+0200\n"
+    "TZOFFSETTO:+0100\n"
+    "TZNAME:CET\n"
+    "END:STANDARD\n"
+    "END:VTIMEZONE\n"
+)
+
+
+def _wrap_vcalendar(body: str, header: str = "") -> str:
+    return (
+        "BEGIN:VCALENDAR\n"
+        "PRODID:-//example//1.2.3\n"
+        "VERSION:2.0\n"
+        f"{header}"
+        f"{body}"
+        "END:VCALENDAR\n"
+    )
+
+
+def test_default_parsing_allows_missing_vtimezone_for_iana_tzid() -> None:
+    """Default mode (allow_missing_vtimezone=True) resolves IANA TZID without VTIMEZONE."""
+    ics = _wrap_vcalendar(
+        "BEGIN:VEVENT\nUID:ny-1\nDTSTART;TZID=America/New_York:20260115T090000\n"
+        "DTEND;TZID=America/New_York:20260115T100000\nSUMMARY:NY Meeting\nEND:VEVENT\n"
+    )
+    cal = IcsCalendarStream.calendar_from_ics(ics)
+    assert [e.summary for e in cal.timeline] == ["NY Meeting"]
+    assert isinstance(cal.events[0].start, datetime.datetime)
+    assert str(cal.events[0].start.tzinfo) == "America/New_York"
+    assert cal.timezones == []
+
+
+@pytest.mark.parametrize(
+    ("ics", "expected_summary", "expected_tz", "expected_vtz_ids"),
+    [
+        pytest.param(
+            _wrap_vcalendar(
+                "BEGIN:VEVENT\nUID:u1\nDTSTART:20260115T140000Z\n"
+                "DTEND:20260115T150000Z\nSUMMARY:UTC\nEND:VEVENT\n"
+            ),
+            "UTC",
+            "UTC",
+            [],
+            id="utc",
+        ),
+        pytest.param(
+            _wrap_vcalendar(
+                "BEGIN:VEVENT\nUID:f1\nDTSTART:20260115T090000\n"
+                "DTEND:20260115T100000\nSUMMARY:Floating\nEND:VEVENT\n"
+            ),
+            "Floating",
+            None,
+            [],
+            id="floating",
+        ),
+        pytest.param(
+            _wrap_vcalendar(
+                "BEGIN:VEVENT\nUID:d1\nDTSTART;VALUE=DATE:20260115\n"
+                "DTEND;VALUE=DATE:20260116\nSUMMARY:All Day\nEND:VEVENT\n"
+            ),
+            "All Day",
+            None,
+            [],
+            id="value-date",
+        ),
+        pytest.param(
+            _wrap_vcalendar(
+                "BEGIN:VEVENT\nUID:xwr1\nDTSTART:20260115T090000\n"
+                "DTEND:20260115T100000\nSUMMARY:XWR\nEND:VEVENT\n",
+                header="X-WR-TIMEZONE:America/New_York\n",
+            ),
+            "XWR",
+            "America/New_York",
+            ["America/New_York"],
+            id="x-wr-timezone-floating",
+        ),
+        pytest.param(
+            _wrap_vcalendar(
+                f"{_NY_VTIMEZONE}BEGIN:VEVENT\nUID:ny1\n"
+                "DTSTART;TZID=America/New_York:20260115T090000\n"
+                "DTEND;TZID=America/New_York:20260115T100000\nSUMMARY:NY\nEND:VEVENT\n"
+            ),
+            "NY",
+            "America/New_York",
+            ["America/New_York"],
+            id="matching-iana-vtimezone",
+        ),
+        pytest.param(
+            _wrap_vcalendar(
+                "BEGIN:VTIMEZONE\nTZID:Custom/MyZone\nBEGIN:STANDARD\n"
+                "DTSTART:19700101T000000\nTZOFFSETFROM:+0200\nTZOFFSETTO:+0200\n"
+                "TZNAME:CST\nEND:STANDARD\nEND:VTIMEZONE\n"
+                "BEGIN:VEVENT\nUID:c1\nDTSTART;TZID=Custom/MyZone:20260115T090000\n"
+                "DTEND;TZID=Custom/MyZone:20260115T100000\nSUMMARY:Custom\nEND:VEVENT\n"
+            ),
+            "Custom",
+            "Custom/MyZone",
+            ["Custom/MyZone"],
+            id="matching-custom-vtimezone",
+        ),
+        pytest.param(
+            _wrap_vcalendar(
+                f"{_NY_VTIMEZONE}BEGIN:VEVENT\nUID:unused1\nDTSTART:20260115T140000Z\n"
+                "DTEND:20260115T150000Z\nSUMMARY:Unused TZ\nEND:VEVENT\n"
+            ),
+            "Unused TZ",
+            "UTC",
+            ["America/New_York"],
+            id="unused-unique-vtimezone",
+        ),
+    ],
+)
+def test_strict_vtimezone_accepts_valid_calendars(
+    ics: str,
+    expected_summary: str,
+    expected_tz: str | None,
+    expected_vtz_ids: list[str],
+) -> None:
+    """allow_missing_vtimezone=False accepts valid TZID/VTIMEZONE, UTC, floating, and DATE events."""
+    with with_compat_options(CompatOptions(allow_missing_vtimezone=False)):
+        cal = IcsCalendarStream.calendar_from_ics(ics)
+    assert [e.summary for e in cal.timeline] == [expected_summary]
+    assert [tz.tz_id for tz in cal.timezones] == expected_vtz_ids
+    start = cal.events[0].start
+    actual_tz = (
+        str(start.tzinfo)
+        if isinstance(start, datetime.datetime) and start.tzinfo is not None
+        else None
+    )
+    assert actual_tz == expected_tz
+
+
+@pytest.mark.parametrize(
+    ("ics", "match"),
+    [
+        pytest.param(
+            _wrap_vcalendar(
+                "BEGIN:VEVENT\nUID:m1\n"
+                "DTSTART;TZID=America/New_York:20260115T090000\nEND:VEVENT\n"
+            ),
+            "Missing VTIMEZONE for referenced TZID\\(s\\): America/New_York",
+            id="missing-iana-vtimezone",
+        ),
+        pytest.param(
+            _wrap_vcalendar(
+                f"{_BERLIN_VTIMEZONE}BEGIN:VEVENT\nUID:w1\n"
+                "DTSTART;TZID=America/New_York:20260115T090000\nEND:VEVENT\n"
+            ),
+            "Missing VTIMEZONE for referenced TZID\\(s\\): America/New_York",
+            id="wrong-vtimezone",
+        ),
+        pytest.param(
+            _wrap_vcalendar(
+                "BEGIN:VEVENT\nUID:xwr-mask\n"
+                "DTSTART;TZID=America/New_York:20260115T090000\nEND:VEVENT\n",
+                header="X-WR-TIMEZONE:America/New_York\n",
+            ),
+            "Missing VTIMEZONE for referenced TZID\\(s\\): America/New_York",
+            id="x-wr-timezone-does-not-mask-missing-vtimezone",
+        ),
+        pytest.param(
+            _wrap_vcalendar(
+                f"{_NY_VTIMEZONE}BEGIN:VEVENT\nUID:case1\n"
+                "DTSTART;TZID=america/new_york:20260115T090000\nEND:VEVENT\n"
+            ),
+            "Missing VTIMEZONE for referenced TZID\\(s\\): america/new_york",
+            id="case-sensitive-tzid-mismatch",
+        ),
+        pytest.param(
+            _wrap_vcalendar(
+                "BEGIN:VEVENT\nUID:ex1\nDTSTART:20260115T140000Z\n"
+                "RRULE:FREQ=DAILY;COUNT=3\n"
+                "EXDATE;TZID=America/New_York:20260116T090000\nEND:VEVENT\n"
+            ),
+            "Missing VTIMEZONE for referenced TZID\\(s\\): America/New_York",
+            id="missing-vtimezone-on-exdate",
+        ),
+        pytest.param(
+            _wrap_vcalendar(
+                "BEGIN:VTODO\nUID:t1\nDUE;TZID=America/New_York:20260115T090000\nEND:VTODO\n"
+            ),
+            "Missing VTIMEZONE for referenced TZID\\(s\\): America/New_York",
+            id="missing-vtimezone-on-vtodo-due",
+        ),
+        pytest.param(
+            _wrap_vcalendar(
+                "BEGIN:X-CUSTOM\nX-START;TZID=America/New_York:20260115T090000\nEND:X-CUSTOM\n"
+            ),
+            "Missing VTIMEZONE for referenced TZID\\(s\\): America/New_York",
+            id="missing-vtimezone-in-x-component",
+        ),
+        pytest.param(
+            _wrap_vcalendar(
+                f"{_NY_VTIMEZONE}{_BERLIN_VTIMEZONE}BEGIN:VEVENT\nUID:dup-param\n"
+                "DTSTART;TZID=America/New_York;TZID=Europe/Berlin:20260115T090000\nEND:VEVENT\n"
+            ),
+            "Property DTSTART must not specify multiple TZID parameters",
+            id="duplicate-tzid-param-both-defined",
+        ),
+        pytest.param(
+            _wrap_vcalendar(
+                f"{_NY_VTIMEZONE}{_BERLIN_VTIMEZONE}BEGIN:VEVENT\nUID:mv-param\n"
+                "DTSTART;TZID=America/New_York,Europe/Berlin:20260115T090000\nEND:VEVENT\n"
+            ),
+            "TZID parameter must specify a single non-empty value",
+            id="multivalued-tzid-param-both-defined",
+        ),
+        pytest.param(
+            _wrap_vcalendar(
+                'BEGIN:VEVENT\nUID:ws-param\nDTSTART;TZID="   ":20260115T090000\nEND:VEVENT\n'
+            ),
+            "TZID parameter must specify a single non-empty value",
+            id="whitespace-tzid-parameter",
+        ),
+        pytest.param(
+            _wrap_vcalendar(
+                f"{_NY_VTIMEZONE}{_NY_VTIMEZONE}"
+                "BEGIN:VEVENT\nUID:dup1\nDTSTART:20260115T140000Z\nEND:VEVENT\n"
+            ),
+            "Duplicate VTIMEZONE for TZID 'America/New_York'",
+            id="duplicate-vtimezone",
+        ),
+        pytest.param(
+            _wrap_vcalendar("BEGIN:VTIMEZONE\nEND:VTIMEZONE\n"),
+            "VTIMEZONE must specify exactly one non-empty TZID",
+            id="vtimezone-missing-tzid",
+        ),
+        pytest.param(
+            _wrap_vcalendar("BEGIN:VTIMEZONE\nTZID:   \nEND:VTIMEZONE\n"),
+            "VTIMEZONE must specify exactly one non-empty TZID",
+            id="vtimezone-whitespace-tzid",
+        ),
+        pytest.param(
+            _wrap_vcalendar(
+                "BEGIN:VTIMEZONE\nTZID:America/New_York\nTZID:Europe/Berlin\nEND:VTIMEZONE\n"
+            ),
+            "VTIMEZONE must specify exactly one non-empty TZID",
+            id="vtimezone-duplicate-tzid-property",
+        ),
+        pytest.param(
+            _wrap_vcalendar(
+                "BEGIN:VEVENT\nUID:two-missing\n"
+                "DTSTART;TZID=Zeta/Two:20260115T090000\n"
+                "DTEND;TZID=Alpha/One:20260115T100000\nEND:VEVENT\n"
+            ),
+            "Missing VTIMEZONE for referenced TZID\\(s\\): Alpha/One, Zeta/Two",
+            id="multiple-missing-tzids-sorted",
+        ),
+    ],
+)
+def test_strict_vtimezone_rejects_invalid_vtimezone_and_tzid(
+    ics: str, match: str
+) -> None:
+    """allow_missing_vtimezone=False rejects missing, empty, duplicate, and multi-valued VTIMEZONE/TZID."""
+    with (
+        pytest.raises(CalendarParseError, match=match),
+        with_compat_options(CompatOptions(allow_missing_vtimezone=False)),
+    ):
+        IcsCalendarStream.calendar_from_ics(ics)
+
+
+def test_strict_preset_enforces_and_allows_opting_out_of_vtimezone() -> None:
+    """CompatOptions.strict() enforces VTIMEZONE-per-TZID and can opt out individually."""
+    ics = _wrap_vcalendar(
+        "BEGIN:VEVENT\nUID:opt-out\n"
+        "DTSTART;TZID=America/New_York:20260115T090000\n"
+        "DTEND;TZID=America/New_York:20260115T100000\n"
+        "SUMMARY:Opt Out\nEND:VEVENT\n"
+    )
+    with (
+        pytest.raises(
+            CalendarParseError,
+            match="Missing VTIMEZONE for referenced TZID\\(s\\): America/New_York",
+        ),
+        with_compat_options(CompatOptions.strict()),
+    ):
+        IcsCalendarStream.calendar_from_ics(ics)
+
+    strict_without_vtz = CompatOptions.strict().merge(
+        CompatOptions(allow_missing_vtimezone=True)
+    )
+    with with_compat_options(strict_without_vtz):
+        cal = IcsCalendarStream.calendar_from_ics(ics)
+    assert [e.summary for e in cal.timeline] == ["Opt Out"]
+
+
+def test_strict_vtimezone_independent_of_lenient_stream() -> None:
+    """allow_missing_vtimezone=False enforces VTIMEZONE rules while stream leniency stays enabled."""
+    valid_with_vpoll = _wrap_vcalendar(
+        f"{_NY_VTIMEZONE}BEGIN:VPOLL\nEND:VPOLL\nBEGIN:VEVENT\nUID:p2\n"
+        "DTSTART;TZID=America/New_York:20260115T090000\n"
+        "DTEND;TZID=America/New_York:20260115T100000\n"
+        "SUMMARY:Lenient Stream\nEND:VEVENT\n"
+    )
+    with with_compat_options(CompatOptions(allow_missing_vtimezone=False)):
+        cal = IcsCalendarStream.calendar_from_ics(valid_with_vpoll)
+    assert [e.summary for e in cal.timeline] == ["Lenient Stream"]
+    assert [tz.tz_id for tz in cal.timezones] == ["America/New_York"]
+
+
+def test_strict_vtimezone_partial_parse_rejects_dropped_referenced_vtimezone() -> None:
+    """allow_partial_parse() cannot silently drop a VTIMEZONE referenced by a TZID."""
+    ics = _wrap_vcalendar(
+        "BEGIN:VTIMEZONE\nTZID:America/New_York\nEND:VTIMEZONE\n"
+        "BEGIN:VEVENT\nUID:p1\nDTSTART;TZID=America/New_York:20260115T090000\nEND:VEVENT\n"
+    )
+    with (
+        pytest.raises(
+            CalendarParseError,
+            match="Missing VTIMEZONE for referenced TZID\\(s\\): America/New_York",
+        ),
+        allow_partial_parse(),
+        with_compat_options(CompatOptions(allow_missing_vtimezone=False)),
+    ):
+        IcsCalendarStream.calendar_from_ics(ics)
+
+
+def test_strict_vtimezone_partial_parse_skips_dropped_unreferenced_vtimezone() -> None:
+    """allow_partial_parse() still skips a broken VTIMEZONE when no property references it."""
+    ics = _wrap_vcalendar(
+        f"{_NY_VTIMEZONE}BEGIN:VTIMEZONE\nTZID:Europe/Berlin\nEND:VTIMEZONE\n"
+        "BEGIN:VEVENT\nUID:p2\nDTSTART;TZID=America/New_York:20260115T090000\n"
+        "DTEND;TZID=America/New_York:20260115T100000\nSUMMARY:Kept\nEND:VEVENT\n"
+    )
+    with (
+        allow_partial_parse(),
+        with_compat_options(CompatOptions(allow_missing_vtimezone=False)),
+    ):
+        cal = IcsCalendarStream.calendar_from_ics(ics)
+    assert [e.summary for e in cal.timeline] == ["Kept"]
+    assert [tz.tz_id for tz in cal.timezones] == ["America/New_York"]

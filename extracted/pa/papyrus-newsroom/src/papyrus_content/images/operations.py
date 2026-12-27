@@ -202,7 +202,7 @@ ERRORS = (
     ErrorCode("capability_unsupported", "The configured model cannot do what was asked.", details="alternatives lists fallbacks the caller may opt into"),
     ErrorCode("provider_failed", "The image provider refused or failed.", retryable=True, details="providerMessage, retryable"),
     ErrorCode("provider_busy", "The image provider is busy. Try again shortly.", retryable=True, details="retryAfterSeconds"),
-    ErrorCode("spend_ceiling_exceeded", "The site's spending ceiling for a round or a day is reached, so this picture was not made.", details="the ceiling"),
+    ErrorCode("spend_ceiling_exceeded", "The site's spending ceiling for a round or a day, or its AI budget, is reached or would be exceeded, so this picture was not made.", details="the ceiling"),
     ErrorCode("batch_expired", "The picture was not ready within the batch window (24 hours). Nothing was charged.", retryable=True),
     ErrorCode("stale_version", "The Story or the Delivery has a newer version than the one you named. Read it again.",
               details="for a Delivery, replacedBy names the version that replaced the one you read (number, by, at) and head the newest version"),
@@ -949,6 +949,19 @@ ANNOUNCEMENT_OPERATIONS: tuple[Operation, ...] = (
         (Example({"delivery": "announcement-1#x#handle-1#g1"}, {"id": "announcement-1#x#handle-1#g1", "state": "ready"}),), positional=("delivery",), group="announcements", agent_rung=PERSON_ONLY,
         notes="Only a failed Delivery is retried; any other state is refused as "
               "constraint_conflict with the state named. A Delivery whose draft was blocked by a failed check is not retried: change its words or answer its review request.",
+    ),
+    Operation(
+        "announcements_recheck", ("recheck",), "Run the facts check on the newest words of an X Delivery. A pass takes a Delivery that a failed check blocked back to ready; a failure says which sentence of this version the Story does not support.", "write",
+        obj({"delivery": text("The Delivery's id.")}, ("delivery",)),
+        record({"id": text(), "version": whole(minimum=1), "state": text("The Delivery's state afterwards."), "passed": flag(), "unblocked": flag("Whether a Delivery blocked by a failed check went back to ready."),
+                "problems": many(text("A sentence of this version the Story does not support, or another check's problem, in plain words.")),
+                "checks": many(record({"name": text(), "passed": flag()}, ("name", "passed")))}, ("id", "version", "state", "passed", "unblocked", "problems")),
+        ("not_found", "constraint_conflict"),
+        (Example({"delivery": "announcement-1#x#handle-1#g1"}, {"id": "announcement-1#x#handle-1#g1", "version": 2, "state": "ready", "passed": True, "unblocked": True, "problems": [],
+                                                              "checks": [{"name": "length", "passed": True}, {"name": "facts", "passed": True}]}),),
+        positional=("delivery",), group="announcements", agent_rung="draft", delegable=True,
+        notes="Makes the one model call a draft's facts check makes, on the words as they are now, counted against the site's AI budget (a site at its budget makes no call and says so); nothing is sent and no review changes. Saving new words on an X Delivery (save-revision) runs the same check on the saved version, "
+              "so this is for a Delivery whose words were saved before, or to run the check again. Only an X Delivery that has not gone is checked. The answer never carries an older version's result: `version` is the one judged.",
     ),
     Operation(
         "announcements_opportunities_search", ("opportunities", "search"),

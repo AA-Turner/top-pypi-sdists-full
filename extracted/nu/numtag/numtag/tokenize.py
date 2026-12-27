@@ -6,6 +6,8 @@ from dataclasses import dataclass, field, replace
 from functools import cache, cached_property
 from typing import TYPE_CHECKING
 
+from numtag import digits
+
 if TYPE_CHECKING:
     from numtag.lexicon import Lexicon
 
@@ -35,6 +37,13 @@ _APOSTROPHES = str.maketrans({"\u2019": "'", "\u02bc": "'"})
 
 # The hyphen-minus and the minus sign that start a signed digit string.
 SIGNS = "-\u2212"
+
+# The slash of a digit fraction, and the fraction slash of "1\u20442".
+SLASHES = ("/", "\u2044")
+
+#: The numerator and the denominator of each fraction character ("½", "⅔").
+FRACTION_CHARACTERS = {chr(code): tuple(unicodedata.normalize("NFKC", chr(code)).split("\u2044"))
+                       for code in (*range(0xBC, 0xBF), *range(0x2150, 0x215F))}
 
 
 def fold(word: str) -> str:
@@ -141,12 +150,19 @@ def token_pattern(lexicon: "Lexicon") -> re.Pattern:
     in ``group_mark_forms`` ("1’234"). After any other run ("9'58", "2’3") the
     digits are two numbers. The modifier apostrophe (U+02BC) counts as a
     letter in Unicode; in a language with compounds it is an apostrophe that ends a word, as in
-    "bintʼi un"."""
+    "bintʼi un". A fraction character stands alone or behind digits, with its sign ("2½", "-½"). Behind a letter ("n½")
+    it is a letter of the word, except in a text with no spaces."""
     script, group_mark, group_forms = lexicon.script, lexicon.group_mark, lexicon.group_mark_forms
     marks = ".," + "".join(re.escape(n) for n, a in script.native_digits if not a.isdigit())
     groups = "".join(map(re.escape, group_mark + group_forms))
     joins = SOFT_HYPHEN + "".join(re.escape(a) for a in sorted(lexicon.word_apostrophes))
+    fractions = "".join(FRACTION_CHARACTERS)
+    fraction = rf"(?:(?<![^\s(\[])[{SIGNS}])?[{fractions}]"
     letter = r"[^\W\d_ʼ]" if lexicon.compounds else r"[^\W\d_]"
+    if lexicon.word_spaces:
+        fraction = rf"(?<!{letter}){fraction}"
+    else:
+        letter = rf"[^\W\d_{fractions}]"
     if script.fold_marks or script.word_chars:
         inner = (_combining_marks() if script.fold_marks else "") + re.escape(script.word_chars)
         word = rf"{letter}(?:{letter}|[{inner}]|[{joins}]{letter})*"
@@ -155,13 +171,14 @@ def token_pattern(lexicon: "Lexicon") -> re.Pattern:
     if group_mark.isspace():
         # a space joins a group of three digits, or a group that no slash
         # and digit follow: "5 1/2" is 5 and 1/2, not "5 1" and 2
-        joined = rf"[{marks}]\d+|{re.escape(group_mark)}(?:\d{{3}}(?!\d)|\d+(?!\d|/\d))"
+        joined = rf"[{marks}]\d+|{re.escape(group_mark)}(?:\d{{3}}(?!\d)|\d+(?!\d|[{''.join(SLASHES)}]\d))"
     else:
         joined = rf"[{marks}]\d+" if group_mark in ".," else rf"[{marks}]\d+|[{groups}]\d{{3}}(?!\d)"
     if group_forms:
         # another form of the mark joins only a group of three: "1’234", not "9’58"
         joined += rf"|[{''.join(map(re.escape, group_forms))}]\d{{3}}(?!\d)"
-    return re.compile(rf"(?P<digits>(?:(?<![^\s(\[])(?:[{SIGNS}][{marks}]?|[{marks}]))?\d+(?:{joined})*)|(?P<word>{word})")
+    return re.compile(rf"(?P<digits>(?:(?<![^\s(\[])(?:[{SIGNS}][{marks}]?|[{marks}]))?\d+(?:{joined})*)"
+                      rf"|(?P<fraction>{fraction})|(?P<word>{word})")
 
 
 @cache
@@ -213,6 +230,11 @@ class Token:
         if self.key is not None:
             return self.key
         return self.folded or fold(self.text)
+
+    @cached_property
+    def is_fraction(self) -> bool:
+        """A fraction character, with or without its sign: "½"."""
+        return self.text.lstrip(SIGNS) in FRACTION_CHARACTERS
 
     @property
     def latin(self) -> str:
@@ -272,9 +294,16 @@ def _words_and_digits(text: str, scan: str, lexicon: "Lexicon") -> list[Token]:
             token, read = _digit_token(text, scan, matches, index, read, previous, lexicon)
             if token:
                 tokens.append(token)
+        elif match.lastgroup == "fraction":
+            tokens.append(Token(text[start:end], start, end, False, scan[read:start]))
+            read = end
+        elif previous and (previous.is_digits or previous.is_fraction) and not previous.suffix and (
+                scale := _short_scale(text, match, tokens, scan[read:start], lexicon)):
+            tokens.append(scale)
+            read = end
         elif match.group().casefold() not in lexicon.abbreviations or not _abbreviated(scan, end):
             gap = scan[read:start]
-            if previous and previous.is_digits and not previous.suffix and previous.end == read \
+            if previous and (previous.is_digits or previous.is_fraction) and not previous.suffix and previous.end == read \
                     and gap in lexicon.digit_suffix_marks:
                 if gap == "" and (scales := _digit_scales(match, lexicon)):
                     tokens += scales
@@ -343,6 +372,48 @@ def _links_digits(word: Token, lexicon: "Lexicon") -> bool:
         # "fl-1964" is an article with its hyphen, and "IT-3" a code
         word.text[-1] in script.word_chars and prefix in script.clitic_prefixes
         and not (len(word.text) > 2 and word.text.isupper()))
+
+
+def _short_scale(text: str, match: re.Match, tokens: list[Token], gap: str, lexicon: "Lexicon") -> Token | None:
+    """The token of a short scale word right behind the digits that end ``tokens`` ("3 Mio.", "$3bn"), read as the scale
+    word that it names. The token holds the period of the lexicon word, and the period ends the run."""
+    start, end = match.span()
+    # "€15m2" is a price for a square metre
+    if gap and not (len(gap) == 1 and gap.isspace()) or text[end:end + 1].isdigit():
+        return None
+    key = fold(lexicon.script.fold(match.group()))
+    dotted = lexicon.scale_abbreviations.get(key + ".", ()) if text[end:end + 1] == "." else ()
+    forms = (*dotted, *lexicon.scale_abbreviations.get(key, ()))
+    if not forms:
+        return None
+    fraction = tokens[-1].gap in SLASHES
+    # "£15/2m" and "£1/2m" are prices for a length
+    if fraction and (len(key) == 1 or len(tokens) > 2 and tokens[-2].gap in SLASHES or not proper_fraction(text, *tokens[-2:])):
+        return None
+    # the sign of a fraction stands before its numerator, and the sign of "$2½bn" before the whole number
+    mixed = tokens[-1].is_fraction and len(tokens) > 1 and tokens[-2].is_digits and tokens[-1].gap.strip() == ""
+    number = tokens[:-1] if fraction or mixed else tokens
+    # a single letter after a sign touches the digits: "£3m", not "£3 m"
+    priced = _priced_after(text, end) or (gap == "" or len(key) > 1) and priced_before(text, number, lexicon)
+    for form in forms:
+        stop = end + form.word.endswith(".")
+        written = text[start:stop]
+        # es "30 m €" is no sure million: a single letter in lower case never stands for the capital "M" of the source
+        if priced and (len(key) > 1 or form.word.islower() or not written.islower()) \
+                or not form.beside_currency and (written == form.word or written.islower() and form.word.islower()):
+            return Token(written, start, stop, False, gap, key=form.named, attached=gap == "")
+    return None
+
+
+def proper_fraction(text: str, top: Token, bottom: Token) -> bool:
+    """The terms around a slash are a fraction below one. A leading zero is a date ("03/04"), and a sign that is no part
+    of the numerator joins it to the text before ("5-1/2"). Before the fraction slash, two digits can be a mixed number
+    that lost its form: NFKC writes "1¹⁄₆₄" as "11⁄64"."""
+    terms = top.latin.lstrip(SIGNS), bottom.latin
+    if bottom.gap != "/" and len(terms[0]) > 1:
+        return False
+    return all(t.isdigit() and t[0] != "0" for t in terms) and digits.compare(*terms) < 0 \
+        and not text.endswith(tuple(SIGNS), 0, top.start)
 
 
 def _digit_scales(match: re.Match, lexicon: "Lexicon") -> list[Token]:
@@ -447,8 +518,60 @@ def _link_apostrophes(tokens: list[Token], lexicon: "Lexicon") -> list[Token]:
 def _measured(text: str, start: int, end: int) -> bool:
     """A percent sign follows the digits, or a currency sign stands beside them."""
     before, after = text[:start].rstrip()[-1:], text[end:].lstrip()[:1]
-    return after != "" and (after in "%٪‰" or unicodedata.category(after) == "Sc") \
-        or before != "" and unicodedata.category(before) == "Sc"
+    return after != "" and after in "%٪‰" or _is_currency(after) or _is_currency(before)
+
+
+# The ISO 4217 codes of the most traded currencies and of the languages of the lexicons, without the codes that are also
+# a word in capitals ("TRY", "ALL", "MAD", "ILS").
+_CODES = ("USD|EUR|GBP|JPY|CHF|CAD|AUD|NZD|CNY|INR|BRL|RUB|UAH|PLN|CZK|HUF|RON|BGN|RSD|SEK|NOK|DKK|ISK|AZN|KRW|MXN|ZAR|SGD|HKD"
+          "|IDR|AED|SAR|QAR|KWD|EGP|IRR|PKR|BDT|THB|VND|KES|TZS|NGN|ARS|CLP|COP|XOF|XAF")
+_CODE_BEFORE = re.compile(rf"(?<!\w)(?:{_CODES})\s$")
+_CODE_AFTER = re.compile(rf"\s?(?:{_CODES})(?!\w)(?!\s?[.,]?\d)")
+
+
+def _priced_after(text: str, end: int) -> bool:
+    """A currency sign or code stands at ``end``: "€" after "3 M". A sign after a space may be the sign of the next number:
+    "a 4K € 300 TV", "a 3m £.50 cable"."""
+    if _CODE_AFTER.match(text, end):
+        return True
+    if not text[end:end + 1].isspace():
+        return _is_currency(text[end:end + 1])
+    return _is_currency(text[end + 1:end + 2]) and not text[end + 2:end + 5].lstrip(" .,")[:1].isdigit()
+
+
+def priced_before(text: str, tokens: list[Token], lexicon: "Lexicon") -> bool:
+    """A currency sign or code stands before the digits that end ``tokens``: "£" before "3m", "USD" before "3m". Between two
+    numbers, one with a space after it belongs to the first number: "5M€ 3m cable", "five € 3m cable", "5 USD 3m cable".
+    The sign of a range stands before its first number: "€3-5m", "€3m-5m". A dash with spaces ends the price ("€30 - 5m
+    cable"), and so does a smaller number after one with no scale word ("€30-5m cable")."""
+    digits, before = tokens[-1], tokens[:-1]
+    if before and digits.gap in ("-", "–", "—"):
+        first = before if before[-1].is_digits else before[:-1]
+        return bool(first) and first[-1].is_digits and priced_before(text, first, lexicon) \
+            and (first is not before or _rises(first[-1], digits, lexicon))
+    if _CODE_BEFORE.search(text[max(0, digits.start - 5):digits.start]):
+        return len(before) < 2 or not _is_number(before[-2], lexicon)
+    sign = text[max(0, digits.start - 2):digits.start].strip()[-1:]
+    if not _is_currency(sign):
+        return False
+    if not before or digits.gap.strip() != sign:
+        return True
+    return not _is_number(before[-1], lexicon) or digits.gap[0].isspace() and not digits.gap[-1].isspace()
+
+
+def _rises(first: Token, second: Token, lexicon: "Lexicon") -> bool:
+    """True when the value of the digits goes up: "3-5", "1,5-2"."""
+    (low, _, low_fraction), (high, _, high_fraction) = (t.latin.partition(lexicon.decimal_mark) for t in (first, second))
+    order = digits.compare(*("".join(c for c in whole if c.isdigit()) for whole in (low, high)))
+    return order < 0 or order == 0 and low_fraction < high_fraction
+
+
+def _is_number(token: Token, lexicon: "Lexicon") -> bool:
+    return token.is_digits or token.norm in lexicon.readings and token.norm not in lexicon.articles
+
+
+def _is_currency(char: str) -> bool:
+    return char != "" and unicodedata.category(char) == "Sc"
 
 
 # A key suffix that no lexicon word holds, so the piece reads as a word.
@@ -475,17 +598,25 @@ def _split_unspaced(tokens: list[Token], lexicon: "Lexicon") -> list[Token]:
             rest = script.fold(tokens[index + 1].text)
         # across a space a cue sees the word before only for a word that ends there: "一 百", not "五 百姓"
         prev = found[-1].norm if found and (linked or spaced and not rest) else None
+        # a scale word counts a digit string of any length, so its cue sees the last digit: "10兆", "1.5兆"
+        counted = linked and bool(found) and found[-1].is_digits and any(e.role == "scale_numeral" for e in lexicon.readings.get(key, ()))
+        if counted:
+            prev = prev[-1]
+            if not rest and index + 1 < len(tokens) and tokens[index + 1].gap == "":
+                rest = tokens[index + 1].norm  # "1京2000兆"
+                if index + 2 < len(tokens) and tokens[index + 2].gap == "":
+                    rest += script.fold(tokens[index + 2].text)
         for cue in cues.get(key, ()):
             # a cue of two letters or more is the end of the text before the word: "分之" before "百"
             if ((cue.prev is None or prev in cue.prev or any(len(w) > 1 and before.endswith(w) for w in cue.prev))
                     and (cue.next is None or any(_starts(rest, w) for w in cue.next)
                          # "@end": the numeral and this word are the whole text
-                         or "@end" in cue.next and not rest and len(tokens) == 1 and all(c in cue.prev for c in before))):
+                         or "@end" in cue.next and not rest and len(tokens) == 1 + counted and all(c in cue.prev for c in before))):
                 return cue.then != "number"
         return True
 
     for index, token in enumerate(tokens):
-        if token.is_digits:
+        if token.is_digits or token.is_fraction:
             found.append(token)
             continue
         word, k, after_number = token.text, 0, False
@@ -759,10 +890,10 @@ def _drop_compound_nouns(text: str, tokens: list[Token], lexicon: "Lexicon") -> 
         if i < len(tokens) and (tokens[i].gap == "-" or tokens[i].gap in _WORD_DOTS or tokens[i].glued):
             continue
         compound = tokens[start:i]
-        if len(compound) > 1 and any(not t.is_digits and t.norm not in lexicon.number_words
+        if len(compound) > 1 and any(not t.is_digits and not t.is_fraction and t.norm not in lexicon.number_words
                                      and not (k > start and t.norm in half_units and tokens[k - 1].norm in lexicon.half_words)
                                      for k, t in enumerate(compound, start)):
-            dropped.update(k for k in range(start, i) if not tokens[k].is_digits)
+            dropped.update(k for k in range(start, i) if not tokens[k].is_digits and not tokens[k].is_fraction)
         start = i
     kept: list[Token] = []
     origins: list[int] = []

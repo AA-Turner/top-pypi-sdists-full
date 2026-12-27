@@ -7,6 +7,7 @@ class WebsocketChannelEnum(str, Enum):
     CAR_MOVEMENT = "car_movement"  # 車輛動態
     USER_BELL_NOTIFICATION = "user_bell_notification"  # 個人小鈴噹
     DAILY_DELIVERY_SUMMARY = "daily_delivery_summary"  # 當日交車統計
+    DAILY_OVERDUE_SUMMARY = "daily_overdue_summary"  # 當日超時報表
     WALK_IN_CAR_ORDER = "walk_in_car_order"  # 自來車預開單
     CAR_TRANSFER_CONFIG = "car_transfer_config"  # 取送車量能設置
     BOOKING = "booking"  # 預約

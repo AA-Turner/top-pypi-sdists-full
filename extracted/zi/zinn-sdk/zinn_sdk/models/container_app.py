@@ -20,6 +20,7 @@ if TYPE_CHECKING:
     from ..models.container_app_runtime import ContainerAppRuntime
     from ..models.container_app_sleep import ContainerAppSleep
     from ..models.container_app_upgrade_to_type_1 import ContainerAppUpgradeToType1
+    from ..models.container_deploy_hook import ContainerDeployHook
     from ..models.container_health_summary import ContainerHealthSummary
 
 
@@ -37,6 +38,7 @@ class ContainerApp:
         host (str): The app's free address, `<label>.<containers domain>`: the name the customer picked
             (`changeContainerAddress`), else the slug it was created with.
         plan (str):
+        location (str): Where the app runs, a `code` of `listContainers`' `locations`.
         status (ContainerAppStatus): `sleeping`: a free app with no request for `sleep.idle_minutes` runs 0 replicas;
             its address serves a branded "waking up" page and the first request wakes it (it turns `running` again within
             seconds). Paid plans never sleep. `suspended`: stopped (0 replicas, releases and secrets kept) because the plan
@@ -48,7 +50,9 @@ class ContainerApp:
             liveness check stopped it because nothing answered on `port` (or `health_path`), whatever exit code that stop
             left; `out_of_memory`: stopped for using more memory than the plan has; `starting`: first run, up for under two
             minutes and not answering yet (still booting, not a fault); `not_listening`: it runs but nothing answers on
-            `port`; `image_pull`: the image could not be downloaded; `other`: the cluster's own `reason`.
+            `port`; `image_pull`: the image could not be downloaded; `waiting_room`: our server has no free place for it
+            (`reason` is `full` or `maintenance`, `since` when the wait began), no fault of the app, which starts by itself;
+            `other`: the cluster's own `reason`.
         port (int):
         health_path (str):
         volume (bool):
@@ -79,12 +83,17 @@ class ContainerApp:
         sleep (ContainerAppSleep | Unset): Sleep when idle. Free apps sleep after `idle_minutes` with no request and
             wake on the next one; paid plans are always on (`sleeps_when_idle` false).
         source (ContainerAppSource | Unset): How the app came to exist: empty for the dashboard, API or MCP form;
-            `readme_button` when a visitor clicked a "Deploy to Zinn®" README button.
+            `readme_button` when a visitor clicked a "Deploy to Zinn®" README button; `trial` for a no-sign-up trial app;
+            `import_<platform>` when it was imported from Vercel, Netlify, Render or Heroku.
         auto_deploy (bool | Unset): Push to deploy. On: a `git push` to the repository and branch of the app's latest
             build starts a new build and deploy, through the `zinn-deploy` GitHub App installed on that repository's
             account. Default on.
         runtime (ContainerAppRuntime | Unset): The runtime line picked per stack, e.g. `{"node": "24"}`. A stack not
             listed builds with what the repository declares, else our default.
+        deploy_hook (ContainerDeployHook | Unset): The app's deploy hook. Never the token or its hash.
+        maintenance_since (datetime.datetime | None | Unset): When maintenance mode was turned on (ZDQ-04 S4); null =
+            off. While it is on the app keeps running (workers and cron jobs too) and every address answers our translated
+            "down for maintenance" page with 503 and `Retry-After: 300`.
         processes (list[ContainerAppProcessesItem] | Unset): The app's cron jobs and background workers (ZDQ-04 S3).
             Their live state is `getContainerProcesses`.
         health_email (bool | Unset): The weekly health e-mail for this app: uptime, errors, speed and the one fix most
@@ -107,6 +116,7 @@ class ContainerApp:
     slug: str
     host: str
     plan: str
+    location: str
     status: ContainerAppStatus
     status_detail: str
     crash: ContainerAppCrashType0 | None
@@ -131,6 +141,8 @@ class ContainerApp:
     source: ContainerAppSource | Unset = UNSET
     auto_deploy: bool | Unset = UNSET
     runtime: ContainerAppRuntime | Unset = UNSET
+    deploy_hook: ContainerDeployHook | Unset = UNSET
+    maintenance_since: datetime.datetime | None | Unset = UNSET
     processes: list[ContainerAppProcessesItem] | Unset = UNSET
     health_email: bool | Unset = UNSET
     pr_previews: bool | Unset = UNSET
@@ -155,6 +167,8 @@ class ContainerApp:
         host = self.host
 
         plan = self.plan
+
+        location = self.location
 
         status = self.status.value
 
@@ -236,6 +250,18 @@ class ContainerApp:
         if not isinstance(self.runtime, Unset):
             runtime = self.runtime.to_dict()
 
+        deploy_hook: dict[str, Any] | Unset = UNSET
+        if not isinstance(self.deploy_hook, Unset):
+            deploy_hook = self.deploy_hook.to_dict()
+
+        maintenance_since: None | str | Unset
+        if isinstance(self.maintenance_since, Unset):
+            maintenance_since = UNSET
+        elif isinstance(self.maintenance_since, datetime.datetime):
+            maintenance_since = self.maintenance_since.isoformat()
+        else:
+            maintenance_since = self.maintenance_since
+
         processes: list[dict[str, Any]] | Unset = UNSET
         if not isinstance(self.processes, Unset):
             processes = []
@@ -277,6 +303,7 @@ class ContainerApp:
                 "slug": slug,
                 "host": host,
                 "plan": plan,
+                "location": location,
                 "status": status,
                 "status_detail": status_detail,
                 "crash": crash,
@@ -314,6 +341,10 @@ class ContainerApp:
             field_dict["auto_deploy"] = auto_deploy
         if runtime is not UNSET:
             field_dict["runtime"] = runtime
+        if deploy_hook is not UNSET:
+            field_dict["deploy_hook"] = deploy_hook
+        if maintenance_since is not UNSET:
+            field_dict["maintenance_since"] = maintenance_since
         if processes is not UNSET:
             field_dict["processes"] = processes
         if health_email is not UNSET:
@@ -338,6 +369,7 @@ class ContainerApp:
         from ..models.container_app_runtime import ContainerAppRuntime  # noqa: PLC0415
         from ..models.container_app_sleep import ContainerAppSleep  # noqa: PLC0415
         from ..models.container_app_upgrade_to_type_1 import ContainerAppUpgradeToType1  # noqa: PLC0415
+        from ..models.container_deploy_hook import ContainerDeployHook  # noqa: PLC0415
         from ..models.container_health_summary import ContainerHealthSummary  # noqa: PLC0415
 
         d = dict(src_dict)
@@ -352,6 +384,8 @@ class ContainerApp:
         host = d.pop("host")
 
         plan = d.pop("plan")
+
+        location = d.pop("location")
 
         status = ContainerAppStatus(d.pop("status"))
 
@@ -484,6 +518,30 @@ class ContainerApp:
         else:
             runtime = ContainerAppRuntime.from_dict(_runtime)
 
+        _deploy_hook = d.pop("deploy_hook", UNSET)
+        deploy_hook: ContainerDeployHook | Unset
+        if isinstance(_deploy_hook, Unset):
+            deploy_hook = UNSET
+        else:
+            deploy_hook = ContainerDeployHook.from_dict(_deploy_hook)
+
+        def _parse_maintenance_since(data: object) -> datetime.datetime | None | Unset:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            try:
+                if not isinstance(data, str):
+                    raise TypeError()
+                maintenance_since_type_0 = datetime.datetime.fromisoformat(data)
+
+                return maintenance_since_type_0
+            except (TypeError, ValueError, AttributeError, KeyError):
+                pass
+            return cast(datetime.datetime | None | Unset, data)
+
+        maintenance_since = _parse_maintenance_since(d.pop("maintenance_since", UNSET))
+
         _processes = d.pop("processes", UNSET)
         processes: list[ContainerAppProcessesItem] | Unset = UNSET
         if _processes is not UNSET:
@@ -540,6 +598,7 @@ class ContainerApp:
             slug=slug,
             host=host,
             plan=plan,
+            location=location,
             status=status,
             status_detail=status_detail,
             crash=crash,
@@ -564,6 +623,8 @@ class ContainerApp:
             source=source,
             auto_deploy=auto_deploy,
             runtime=runtime,
+            deploy_hook=deploy_hook,
+            maintenance_since=maintenance_since,
             processes=processes,
             health_email=health_email,
             pr_previews=pr_previews,

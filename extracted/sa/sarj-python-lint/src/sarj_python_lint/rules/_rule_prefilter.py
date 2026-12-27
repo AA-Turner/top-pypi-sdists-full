@@ -86,6 +86,7 @@ RULE_PREFILTERS: Mapping[str, RulePrefilter] = MappingProxyType(
             None, ((False, ("FastAPI", "APIRouter")), (False, ("delete", "api_route")), (False, ("@",)))
         ),
         "duplicate-adjacent-exception-handler": RulePrefilter(None, ((False, ("except",)), (False, ("try",)))),
+        "duplicate-branch-tail": RulePrefilter(None, ((False, ("if",)), (False, ("else",)))),
         "duplicate-closed-pure-helper": RulePrefilter(None, ((False, (".group",)),)),
         "duplicate-module-helper": RulePrefilter("prod"),
         "duplicate-pytest-fixture-params": RulePrefilter("test", ((False, ("params",)),)),
@@ -117,7 +118,9 @@ RULE_PREFILTERS: Mapping[str, RulePrefilter] = MappingProxyType(
         ),
         "no-async-function-cache": RulePrefilter(None, ((False, ("async",)),)),
         "no-asyncio-mark-in-auto-mode": RulePrefilter("test", ((False, ("asyncio",)),)),
-        "no-bare-mock-call-assertion": RulePrefilter("test", ((False, ("assert_called", "assert_awaited")),)),
+        "no-bare-mock-call-assertion": RulePrefilter(
+            "test", ((False, ("called", "assert_awaited", "call_count", "await_count")),)
+        ),
         "no-bare-test-phase-comments": RulePrefilter("test"),
         "no-before-validator-input-mutation": RulePrefilter(None, ((False, ("field_validator", "model_validator")),)),
         "no-blanket-suppression": RulePrefilter(
@@ -142,6 +145,7 @@ RULE_PREFILTERS: Mapping[str, RulePrefilter] = MappingProxyType(
         ),
         "no-credential-delete-on-any-error-status": RulePrefilter("prod"),
         "no-database-programmability": RulePrefilter(None, ((True, ("function", "trigger")),)),
+        "no-default-only-field": RulePrefilter(None, ((False, ("Field",)), (False, ("class",)))),
         "no-delete-statement": RulePrefilter(None, ((False, ("del",)),)),
         "no-dict-literal-from-dict": RulePrefilter("prod", ((False, ("from_dict", "model_validate")),)),
         "no-dual-shape-model-field-reader": RulePrefilter(None, ((False, ("getattr",)),)),
@@ -283,6 +287,8 @@ RULE_PREFILTERS: Mapping[str, RulePrefilter] = MappingProxyType(
         "no-recording-store": RulePrefilter("test", ((False, ("class",)),)),
         "no-redeclared-shared-constant": RulePrefilter("prod"),
         "no-redundant-attribute-unpacking": RulePrefilter(None, ((False, ("def", "async")),)),
+        "no-redundant-hypothesis-fixture-suppression": RulePrefilter(None, ((False, ("suppress_health_check",)),)),
+        "no-redundant-hypothesis-max-examples": RulePrefilter("test", ((False, ("max_examples",)),)),
         "no-redundant-module-alias-exports": RulePrefilter(None, ((False, ("=",)),)),
         "no-redundant-sql-alias": RulePrefilter(None, ((False, ("import",)),)),
         "no-repeated-isinstance-unwrap": RulePrefilter(None, ((False, ("Unset",)), (False, ("isinstance",)))),
@@ -349,6 +355,7 @@ RULE_PREFILTERS: Mapping[str, RulePrefilter] = MappingProxyType(
         "prefer-configured-cloud-scope": RulePrefilter("prod"),
         "prefer-connection-execute": RulePrefilter(None, ((False, ("psycopg",)), (False, ("cursor",)))),
         "prefer-constant-time-secret-compare": RulePrefilter("prod", ((False, ("==", "!=")),)),
+        "prefer-contextlib-closing": RulePrefilter(None, ((False, ("finally",)), (False, ("close",)))),
         "prefer-contextvar-token-with": RulePrefilter(None, ((False, ("ContextVar",)),)),
         "prefer-coordinated-state-owner": RulePrefilter("prod", ((False, ("dict",)),)),
         "prefer-dataclass-slots": RulePrefilter("prod", ((False, ("dataclass",)),)),
@@ -457,6 +464,7 @@ RULE_PREFILTERS: Mapping[str, RulePrefilter] = MappingProxyType(
         "repeated-test-composition": RulePrefilter("test"),
         "replay-contract-insert-requires-duplicate-policy": RulePrefilter(None, ((True, ("insert",)),)),
         "require-bounded-while-loop": RulePrefilter("prod", ((False, ("while",)),)),
+        "require-clickhouse-final-prewhere": RulePrefilter("prod", ((True, ("final",)), (True, ("where",)))),
         "require-constrained-api-integer": RulePrefilter("prod", ((False, ("def", "async")),)),
         "require-exp-on-jwt-decode": RulePrefilter("prod", ((False, ("jwt",)),)),
         "require-explicit-frozen-settings-model": RulePrefilter("prod"),

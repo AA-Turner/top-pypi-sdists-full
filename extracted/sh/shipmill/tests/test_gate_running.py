@@ -9,12 +9,16 @@ from pathlib import Path
 
 import pytest
 
+from shipmill.domain.gate.gate_records import Action
 from shipmill.domain.gate.item_identity import fingerprint
+from shipmill.domain.gate.launch import Launch, Process
 from shipmill.domain.gate.session_state import DEAD_WITHIN
 from shipmill.errors import ReleaseError
-from shipmill.gate import RECORD, Action, Launch, Process, busy, load_launch, save_launch, state_dir, still_working
 from shipmill.host.claude_session import ClaudeCli
-from shipmill.host.git import Git
+from shipmill.host.git import Git, state_dir
+from shipmill.reconcile.running import busy
+from shipmill.store.launches import RECORD, load_launch, save_launch
+from shipmill.store.live_sessions import still_running
 from shipmill.store.session_log import SessionLog
 
 from .test_gate import ISSUES, NOW, FakeClaude, bg
@@ -112,7 +116,7 @@ def test_s048_15_a_headless_running_line_names_its_item_run_and_log(checkout: Gi
 
 def test_s048_15_a_headless_record_without_its_item_says_so(tmp_path: Path) -> None:
     log = written(SessionLog.of(tmp_path, str(SESSION)).path, "", NOW)
-    decision = still_working(headless_launch(item=None), tmp_path, same(STARTED), NOW + dt.timedelta(minutes=3))
+    decision = still_running(headless_launch(item=None), tmp_path, same(STARTED), NOW + dt.timedelta(minutes=3))
     assert decision is not None
     assert decision.reason == (
         f"session {SESSION} on item not recorded, running 3 min, log grew 3 min ago: tail -f {log}"

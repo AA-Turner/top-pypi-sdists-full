@@ -40,6 +40,7 @@ REFUSED_MODULE: Final = (
     "change the plan; review and fix them by hand"
 )
 _PYTHON_SOURCE: Final = "sarj-python-lint"
+_PARAMETER_RULE: Final = "prefer-read-only-container-parameter"
 _ANY_MESSAGE: Final = ""
 _DECLARATION_CODE: Final = "SARJ224"
 _DEFAULT_RULE: Final = "no-unused-module-default"
@@ -51,12 +52,17 @@ class CheckBesideFixes(Protocol):
 
     def release(self) -> None: ...
 
+    def cancel(self) -> None: ...
+
 
 class NoCheckBesideFixes:
     def start(self) -> None:
         return
 
     def release(self) -> None:
+        return
+
+    def cancel(self) -> None:
         return
 
 
@@ -145,6 +151,7 @@ class BaselineFixResult:
 class _Selection:
     formatter: tuple[str, ...]
     native: tuple[str, ...]
+    python: tuple[str, ...]
     typescript: tuple[str, ...]
     iac: tuple[str, ...]
 
@@ -249,7 +256,9 @@ def _started_overlap(
     oxlint_fixes = oxlint and _oxlint_owns(root, [path for path, name in relative.items() if name not in held])
     if oxlint_fixes and not suppressed.isdisjoint(relative.values()):
         overlap.check = _NO_CHECK
-    if oxlint and selection.typescript and not oxlint_fixes and not selection.iac:
+    early_ts = oxlint and bool(selection.typescript) and not oxlint_fixes
+    early_py = bool(selection.python) and not oxlint_fixes
+    if (early_ts or early_py) and not selection.iac:
         overlap.start()
     return overlap
 
@@ -268,8 +277,11 @@ class _CheckOverlap:
     def release(self) -> None:
         if self.before is None:
             self.start()
-        if self.before is not None and not self.rewrote:
-            self.check.release()
+        if self.before is not None:
+            if self.rewrote:
+                self.check.cancel()
+            else:
+                self.check.release()
 
     @property
     def rewrote(self) -> bool:
@@ -412,6 +424,7 @@ def _selection(root: Path, paths: Sequence[str], *, policy: Policy, default_scop
             )
         ),
         tuple(dict.fromkeys((*python, *native_other))),
+        python,
         tuple(grouped.typescript),
         tuple(grouped.iac),
     )
@@ -496,7 +509,7 @@ def fix_baselined(
     )
     plan = plan_with(held=held)
     held_files = _held_files(plan_with(), plan) if held and not scope.moves_blocks else ()
-    if scope.rule == "prefer-read-only-container-parameter":
+    if scope.rule == _PARAMETER_RULE:
         plan = _keep_parameter_chains_together(plan, held_files)
     transaction.assert_expected(root, ledger, original_ledger)
     if not plan.changes:
@@ -718,11 +731,7 @@ def _held_lines(
     extra = _accepted_ruff(policy, scope.candidates, rows, enabled=ruff)
     for diagnostic in chain(report.iter_diagnostics(), extra):
         path = root / diagnostic.location.path
-        if (
-            path not in held
-            or (diagnostic.source == source and diagnostic.rule_id == scope.rule)
-            or (not scope.moves_blocks and not _blocks_commit(diagnostic, policy))
-        ):
+        if path not in held or not _holds_line(diagnostic, scope, source=source, policy=policy):
             continue
         region, position = diagnostic.location.region, diagnostic.location.position
         if region is not None:
@@ -732,6 +741,12 @@ def _held_lines(
         else:
             whole.add(path)
     return {path: range(1, sys.maxsize) if path in whole else lines for path, lines in held.items()}
+
+
+def _holds_line(diagnostic: Diagnostic, scope: _BaselinedScope, *, source: str, policy: Policy) -> bool:
+    if diagnostic.source == source and diagnostic.rule_id == scope.rule:
+        return scope.rule == _PARAMETER_RULE and not diagnostic.fixes and _blocks_commit(diagnostic, policy)
+    return scope.moves_blocks or _blocks_commit(diagnostic, policy)
 
 
 def _held_region(diagnostic: Diagnostic, region: Region) -> range:

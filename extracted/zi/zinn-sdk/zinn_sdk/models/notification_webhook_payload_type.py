@@ -75,6 +75,7 @@ class NotificationWebhookPayloadType(StrEnum):
     COMPUTE_CONTAINER_ADVISORIES_FOUND = "compute.container_advisories_found"
     COMPUTE_CONTAINER_APP_DOWN = "compute.container_app_down"
     COMPUTE_CONTAINER_APP_UP = "compute.container_app_up"
+    COMPUTE_CONTAINER_APP_WAITING = "compute.container_app_waiting"
     COMPUTE_CONTAINER_DEPLOYED = "compute.container_deployed"
     COMPUTE_CONTAINER_DEPLOY_FAILED = "compute.container_deploy_failed"
     COMPUTE_CONTAINER_HEALTH_CLEAN = "compute.container_health_clean"

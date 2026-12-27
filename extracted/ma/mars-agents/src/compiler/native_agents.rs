@@ -8,7 +8,7 @@ use super::NativeAgentsPolicy;
 use super::agents::opencode_permission;
 use super::effective_tools::effective_tools;
 use super::lossiness::{Lossiness, LossyField, ProjectLoss};
-use crate::build::policy::{ModelList, PolicyInput, ResolvedPolicy, RouteEnv, RoutedModel};
+use crate::build::policy::{ModelList, PolicyInput, ResolvedPolicy, RouteEnv};
 use crate::compiler::agents::lower::NativeModel;
 use crate::config::EffectiveProjectConfig;
 use crate::diagnostic::{Diagnostic, DiagnosticCollector};
@@ -21,6 +21,7 @@ use crate::routing::acceptance::MatchPolicy;
 use crate::target_sync::removal::Removal;
 use mars_schema::HarnessId;
 use mars_schema::agent::AgentMode;
+use mars_schema::alias::name_model;
 
 /// Whether the harness's own agent tool is a route for the agent, wherever a file for it is
 /// written (`every_agent = true` writes one for every agent). `mars agents` reads this too.
@@ -384,21 +385,20 @@ impl<'a> NativeModelRoutingRuntime<'a> {
         token: Option<&str>,
         harness: mars_schema::HarnessId,
     ) -> crate::build::policy::ModelProfile {
-        let resolved = token
-            .and_then(|token| RoutedModel::resolve(token, &self.aliases.merged, self.env.cache()));
+        let rows = &self.env.cache().models;
+        let named = token.and_then(|token| {
+            let named = name_model(token, &self.aliases.merged, rows).ok()?;
+            (!named.unresolved && !named.id.trim().is_empty()).then_some((token, named))
+        });
         crate::build::policy::profile_for_model(
             agent.profile,
             agent.overlay,
             &self.config.layers,
             &crate::build::policy::agent_rules(Some(agent.name), agent.profile, None),
-            &self.aliases.view(&self.env.cache().models),
-            resolved
+            &self.aliases.view(rows),
+            named
                 .as_ref()
-                .map(|resolved| crate::build::policy::ModelRef {
-                    token: &resolved.token,
-                    canonical_id: &resolved.model_id,
-                    alias: self.aliases.merged.get(&resolved.token),
-                }),
+                .map(|(token, named)| crate::build::policy::ModelRef::new(token, named, rows)),
             &crate::build::policy::EffortRoute {
                 harness,
                 catalog: &self.env.cache().catalog,
@@ -438,7 +438,13 @@ fn is_native_agent_dest_path(dest_rel: &str) -> bool {
     name.ends_with(".md") || name.ends_with(".toml")
 }
 
-pub(crate) fn scan_mars_agents(mars_dir: &Path, diag: &mut DiagnosticCollector) -> MarsAgentScan {
+/// Read the canonical agents `is_installed` accepts, by their path in `.mars/`. Any other file in
+/// `.mars/agents/` is the user's: it is not emitted, and one Mars cannot read fails nothing.
+pub(crate) fn scan_mars_agents(
+    mars_dir: &Path,
+    is_installed: impl Fn(&str) -> bool,
+    diag: &mut DiagnosticCollector,
+) -> MarsAgentScan {
     let agents_dir = mars_dir.join("agents");
     let Ok(entries) = std::fs::read_dir(&agents_dir) else {
         return MarsAgentScan {
@@ -460,14 +466,20 @@ pub(crate) fn scan_mars_agents(mars_dir: &Path, diag: &mut DiagnosticCollector) 
             .unwrap_or("unknown")
             .to_string();
         let canonical_dest_path = format!("agents/{canonical_file_stem}.md");
+        if !is_installed(&canonical_dest_path) {
+            continue;
+        }
 
         let content = match std::fs::read_to_string(&path) {
             Ok(c) => c,
             Err(e) => {
-                diag.warn(
-                    "native-agent-read",
-                    format!("could not read {}: {e}", path.display()),
-                );
+                // The user replaced the file with a folder, which sync reports as an edit.
+                if !path.is_dir() {
+                    diag.error(
+                        "native-agent-read",
+                        format!("could not read {}: {e}", path.display()),
+                    );
+                }
                 failed_canonical_paths.insert(canonical_dest_path);
                 continue;
             }
@@ -545,10 +557,9 @@ pub(crate) fn reconcile_native_agent_surfaces(
                     crate::target_sync::removal::report_kept(&output.target_root, &dest_rel, diag);
                     removed.kept.push((output.target_root.clone(), dest_rel));
                 }
-                Removal::Failed(error) => diag.warn(
-                    "native-agent-remove",
-                    format!("could not remove {}: {error}", native_path.display()),
-                ),
+                Removal::Failed(error) => {
+                    crate::target_sync::removal::report_failed(&output.target_root, &error, diag);
+                }
             }
         }
     }
@@ -840,22 +851,13 @@ pub(crate) struct AgentEmissions {
 /// Route each managed Agent in `.mars/agents/` once.
 pub(crate) fn plan_agent_emissions(
     scan: &MarsAgentScan,
-    canonical_lock: &crate::lock::LockFile,
     policy: &NativeAgentsPolicy,
     harnesses: &[HarnessId],
     config: &EffectiveProjectConfig,
     model_router: &mut NativeModelRoutingRuntime<'_>,
 ) -> Vec<AgentEmissions> {
-    let managed = resolve_native_agent_profiles(&scan.agents, config)
-        .into_iter()
-        .filter(|agent| {
-            canonical_lock.contains_output(
-                crate::lock::CANONICAL_TARGET_ROOT,
-                &agent.canonical_dest_path,
-            )
-        })
-        .collect();
-    agent_emissions(managed, policy, harnesses, model_router)
+    let agents = resolve_native_agent_profiles(&scan.agents, config);
+    agent_emissions(agents, policy, harnesses, model_router)
 }
 
 /// Harnesses the plan gives a declared Agent a file in, or `None` when `.mars/agents/` does not
@@ -1165,18 +1167,17 @@ fn emit_lowered_native_agent(
         return Some(concerns);
     }
 
-    if let Err(e) = std::fs::create_dir_all(&native_agents_dir) {
-        diag.warn(
-            "dual-surface-mkdir",
-            format!("could not create {}: {e}", native_agents_dir.display()),
-        );
-        return Some(concerns);
-    }
-
-    if let Err(e) = crate::fs::atomic_write(&native_path, &lowered.bytes) {
-        diag.warn(
-            "dual-surface-write",
-            format!("could not write {}: {e}", native_path.display()),
+    let written = std::fs::create_dir_all(&native_agents_dir)
+        .map_err(|error| MarsError::io("create directory", &native_agents_dir, error))
+        .and_then(|()| crate::fs::atomic_write(&native_path, &lowered.bytes));
+    if let Err(error) = written {
+        diag.error_each(
+            crate::diagnostic::ItemGroup {
+                code: "native-agent-write",
+                subject: target_dir,
+                describe: crate::target_sync::describe_failed,
+            },
+            error.to_string(),
         );
     } else {
         records.push(CompiledNativeOutput {
@@ -1204,7 +1205,7 @@ pub(crate) fn model_aliases_for_native_agents(resolved: &crate::sync::ResolvedSt
 /// whose model is not `provider/model`.
 fn copy_model(
     harness: mars_schema::HarnessId,
-    routing: &crate::build::bundle::Routing,
+    routing: &mars_schema::launch_bundle::Routing,
 ) -> Option<crate::compiler::agents::lower::NativeModel> {
     use crate::compiler::agents::lower::NativeModel;
     if routing.model_token.is_empty() {
@@ -1258,7 +1259,7 @@ pub(crate) fn installed_agent_tools(
     config: &crate::config::EffectiveProjectConfig,
     diag: &mut DiagnosticCollector,
 ) -> Vec<(String, mars_schema::tool_policy::EffectiveToolPolicy)> {
-    let scan = scan_mars_agents(mars_dir, diag);
+    let scan = scan_mars_agents(mars_dir, |_| true, diag);
     let mut agents: Vec<_> = resolve_native_agent_profiles(&scan.agents, config)
         .into_iter()
         .map(|agent| (agent.agent_name, agent.profile.tools))

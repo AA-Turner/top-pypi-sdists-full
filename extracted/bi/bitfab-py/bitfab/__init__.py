@@ -165,6 +165,7 @@ from bitfab.sandbox import (
     Sandbox,
     SandboxStartCtx,
     sandbox_active,
+    sandbox_has_recording,
     sandbox_now,
     sandbox_state,
     without_sandbox,
@@ -240,7 +241,11 @@ from bitfab.traces import (
     TraceTarget,
     TraceTargetOccurrence,
 )
-from bitfab.unrecorded_tools import RECORDED_OR_PLACEHOLDER, MockToolsOnReplay
+from bitfab.unrecorded_tools import (
+    RECORDED_OR_LIVE,
+    RECORDED_OR_PLACEHOLDER,
+    MockToolsOnReplay,
+)
 from bitfab.verdicts import (
     AssertionVerdict,
     ExternalVerdictOutcome,
@@ -266,6 +271,7 @@ from bitfab.verdicts import (
 __all__ = [
     "BITFAB_PROGRESS_PREFIX",
     "NO_MOCK_OVERRIDE",
+    "RECORDED_OR_LIVE",
     "RECORDED_OR_PLACEHOLDER",
     "AdaptContext",
     "AddDatasetGradersResult",
@@ -487,6 +493,7 @@ __all__ = [
     "report_replay_progress",
     "reseed_from_registry",
     "sandbox_active",
+    "sandbox_has_recording",
     "sandbox_now",
     "sandbox_state",
     "seed_from_registry",

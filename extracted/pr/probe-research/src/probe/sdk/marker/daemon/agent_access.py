@@ -4,8 +4,8 @@ def agent_writes_freely(session_id: str, state: "str | None" = None, profile: "s
     `full` the agent records (`is_agent_recording`), and in a chat outside the daemon profile a `daemon`
     whose lease is not live (degraded). Not `read-only`, not `off`, not `daemon` with a live lease, nor
     a daemon-profile `daemon` at all, nor a daemon-profile `full` with no open inline stretch: its
-    profile keeps the team's records the daemon's (both gates' `daemon_profile_allows`) until the
-    researcher's `/probe inline`; `--directed` and a run launch still run. `profile`: the chat's plugin profile
+    profile keeps the team's records the daemon's (both gates' `daemon_profile_allows`) until inline opens (the
+    researcher's `/probe inline`, or the agent's own in auto mode); `--directed` and a run launch still run. `profile`: the chat's plugin profile
     when the caller knows it (the lean hook), else its `.profile` mark.
     """
     if state is None:
@@ -21,8 +21,8 @@ def agent_writes_freely(session_id: str, state: "str | None" = None, profile: "s
 def is_agent_recording(session_id: str, state: "str | None" = None, profile: "str | None" = None) -> bool:
     """Does the agent record this chat itself, so no daemon profile reserves anything? An open inline
     stretch (`is_inline`, a read-only one too), or a `full` outside the daemon profile. A daemon-profile
-    `full` with no open stretch is closed (anthrogen T15 D7b): only the researcher opens inline (#2323), or
-    the chat's start when no person attends it (`seed_started`, Q3 audit 12-13)."""
+    `full` with no open stretch is closed (anthrogen T15 D7b): inline is opened by the researcher (#2323), by
+    the agent in an auto chat, or by the chat's start when no person attends it (`seed_started`, Q3 audit 12-13)."""
     if state is None:
         state = session_state(session_id)
     return is_inline(session_id, state) or (

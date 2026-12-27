@@ -96,6 +96,22 @@ class PolarsTransform:
     altair: Any | None
 
 
+def _unique_column_names(names: list[str]) -> list[str]:
+    """Number repeated names, since Polars needs unique column names but MySQL does not."""
+    taken = set(names)
+    seen: set[str] = set()
+    unique_names = []
+    for name in names:
+        unique_name = name
+        suffix = 1
+        while unique_name in seen or (suffix > 1 and unique_name in taken):
+            unique_name = f'{name}_{suffix}'
+            suffix += 1
+        seen.add(unique_name)
+        unique_names.append(unique_name)
+    return unique_names
+
+
 def _is_coerceable_scalarish(value: Any) -> bool:
     # pretend str/bytes are scalars
     return isinstance(
@@ -154,13 +170,13 @@ def parse_polars_transform(command: str) -> PolarsPipeline | None:
 
     first_index = pipe_index if pipe_index is not None else parquet_index
     assert first_index is not None
-    sql = command[: tokens[first_index].start].strip()
+    sql = command[: tokens[first_index].start].strip().removesuffix(delimiter_command.current).rstrip()
     expression: str | None = None
     output_path: str | None = None
     if pipe_index is not None:
         pipe_operator = tokens[pipe_index + 1]
         expression_end = tokens[parquet_index].start if parquet_index is not None else len(command)
-        expression = command[pipe_operator.end + 1 : expression_end].strip()
+        expression = command[pipe_operator.end + 1 : expression_end].strip().removesuffix(delimiter_command.current).rstrip()
     if parquet_index is not None:
         parquet_operator = tokens[parquet_index + 1]
         output_path = command[parquet_operator.end + 1 :].strip()
@@ -180,7 +196,7 @@ def parse_polars_transform(command: str) -> PolarsPipeline | None:
     if shell_redirect is not None and output_mode == 'explorer':
         raise PolarsTransformError('Explorer output cannot be combined with shell redirection.')
 
-    for delimiter in (delimiter_command.current, r'\G', r'\g', r'\x'):
+    for delimiter in (r'\G', r'\g', r'\x'):
         sql = sql.removesuffix(delimiter).rstrip()
         if expression is not None:
             expression = expression.removesuffix(delimiter).rstrip()
@@ -333,6 +349,8 @@ def run_polars_transform(
     if not isinstance(result.header, list) or result.rows is None:
         raise PolarsTransformError('Polars transforms require a tabular SQL result.')
 
+    column_names = _unique_column_names(result.header)
+
     if isinstance(result.rows, Cursor):
         # should be faster than inferring
 
@@ -433,10 +451,10 @@ def run_polars_transform(
                 for row in rows
             ]
 
-        schema = list(zip(result.header, polars_types, strict=True))
+        schema = list(zip(column_names, polars_types, strict=True))
         dataframe = transform.polars.DataFrame(rows, schema=schema, orient='row', infer_schema_length=None)
     else:
-        dataframe = transform.polars.DataFrame(list(result.rows), schema=result.header, orient='row', infer_schema_length=None)
+        dataframe = transform.polars.DataFrame(list(result.rows), schema=column_names, orient='row', infer_schema_length=None)
 
     try:
         value = eval(

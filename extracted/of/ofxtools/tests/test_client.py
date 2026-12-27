@@ -1,12 +1,18 @@
 """Unit tests for ofxtools.Client"""
 
 # stdlib imports
+import tempfile
 import unittest
 import xml.etree.ElementTree as ET
 from datetime import datetime
+from io import BytesIO
+from pathlib import Path
 from unittest.mock import DEFAULT, Mock, patch
 
 # local imports
+import test_models_msgsets as msgsets
+import test_models_profile as profile
+
 from ofxtools.Client import (
     CcStmtEndRq,
     CcStmtRq,
@@ -14,7 +20,11 @@ from ofxtools.Client import (
     OFXClient,
     StmtEndRq,
     StmtRq,
+    wrap_stmtrq,
 )
+from ofxtools.header import make_header
+from ofxtools.models.ofx import OFX
+from ofxtools.models.profile import MSGSETLIST, PROFMSGSRSV1
 from ofxtools.models.signon import SIGNONMSGSRQV1, SONRQ
 from ofxtools.utils import UTC, indent, tostring_unclosed_elements
 
@@ -33,7 +43,7 @@ class OFXClientV1TestCase(unittest.TestCase):
             version=103,
             bankid="123456789",
             brokerid="example.com",
-            persist_cookies=False,  # TESTME - need to test `persist_cookies`=True
+            persist_cookies=False,  # True is tested in test_client_http.py
         )
         # Mock out OFXClient._get_service_urls(), which hits the Internet.
         client._get_service_urls = Mock(
@@ -204,9 +214,8 @@ class OFXClientV1TestCase(unittest.TestCase):
                     #  OFXClient.download()
                     mock_post.return_value = b"Some OFX Response"
 
-                    #  FIXME mock out the 2 different cases for USE_REQUESTS
-                    #  (i.e. ``urllib`` vs. ``requests``) and test the arguments
-                    #  used to call the underlying URL openers
+                    #  post_request() itself, through urllib and requests, is
+                    #  tested in test_client_http.py
 
                     #  With the necessary mocks in place, call the function with
                     #  the given arguments.
@@ -607,6 +616,21 @@ class OFXClientV1TestCase(unittest.TestCase):
                 self.client.request_statements, "t0ps3kr1t", "I SHOULD BE A STMTRQ"
             )
 
+    def testStmtRqRequiresAcct(self):
+        # The account fields are required when the request is made, not
+        # later when it's sent (where None fails validation)
+        with self.assertRaises(TypeError):
+            StmtRq(accttype="CHECKING")  # pyright: ignore[reportCallIssue]
+        with self.assertRaises(TypeError):
+            StmtEndRq(acctid="123")  # pyright: ignore[reportCallIssue]
+        with self.assertRaises(TypeError):
+            CcStmtRq()  # pyright: ignore[reportCallIssue]
+
+    def testWrapStmtrqMixedGroup(self):
+        # Every request wrapped together must be of the same type
+        with self.assertRaises(TypeError):
+            wrap_stmtrq(self.stmtRq0, [self.stmtRq0, self.ccStmtRq], self.client)
+
     def testRequestEndStatements(self):
         data = self._testRequest(
             self.client.request_statements, "t0ps3kr1t", self.stmtEndRq
@@ -722,60 +746,6 @@ class OFXClientV1TestCase(unittest.TestCase):
 
         self.assertEqual(data, request)
 
-    # FIXME - this is going to be more difficult to test; we need to mock
-    # out quite a bit of stuff to shortcut the disk caching and request parsing.
-    #  def testRequestProfile(self):
-    #      client = OFXClient(
-    #          "https://example.com/ofx",
-    #          org="FIORG",
-    #          fid="FID",
-    #          version=103,
-    #          bankid="123456789",
-    #          brokerid="example.com",
-    #          persist_cookies=False,
-    #      )
-    #      data = self._testRequest(client.request_profile)
-
-    #      request = (
-    #          "OFXHEADER:100\r\n"
-    #          "DATA:OFXSGML\r\n"
-    #          "VERSION:103\r\n"
-    #          "SECURITY:NONE\r\n"
-    #          "ENCODING:USASCII\r\n"
-    #          "CHARSET:NONE\r\n"
-    #          "COMPRESSION:NONE\r\n"
-    #          "OLDFILEUID:NONE\r\n"
-    #          "NEWFILEUID:DEADBEEF\r\n"
-    #          "\r\n"
-    #          "<OFX>"
-    #          "<SIGNONMSGSRQV1>"
-    #          "<SONRQ>"
-    #          "<DTCLIENT>20170401000000.000[+0:UTC]</DTCLIENT>"
-    #          "<USERID>anonymous00000000000000000000000</USERID>"
-    #          "<USERPASS>anonymous00000000000000000000000</USERPASS>"
-    #          "<LANGUAGE>ENG</LANGUAGE>"
-    #          "<FI>"
-    #          "<ORG>FIORG</ORG>"
-    #          "<FID>FID</FID>"
-    #          "</FI>"
-    #          "<APPID>{appid}</APPID>"
-    #          "<APPVER>{appver}</APPVER>"
-    #          "</SONRQ>"
-    #          "</SIGNONMSGSRQV1>"
-    #          "<PROFMSGSRQV1>"
-    #          "<PROFTRNRQ>"
-    #          "<TRNUID>DEADBEEF</TRNUID>"
-    #          "<PROFRQ>"
-    #          "<CLIENTROUTING>NONE</CLIENTROUTING>"
-    #          "<DTPROFUP>19900101000000.000[+0:UTC]</DTPROFUP>"
-    #          "</PROFRQ>"
-    #          "</PROFTRNRQ>"
-    #          "</PROFMSGSRQV1>"
-    #          "</OFX>"
-    #      ).format(appid=DEFAULT_APPID, appver=DEFAULT_APPVER)
-
-    #      self.assertEqual(data, request)
-
     def testRequestAccounts(self):
         data = self._testRequest(
             self.client.request_accounts,
@@ -821,6 +791,140 @@ class OFXClientV1TestCase(unittest.TestCase):
         )
 
         self.assertEqual(data, request)
+
+    def testRequestAccountsVersion(self):
+        data = self._testRequest(
+            self.client.request_accounts,
+            "t0ps3kr1t",
+            datetime(1954, 10, 31, tzinfo=UTC),
+            version=102,
+        )
+        self.assertIn("VERSION:102\r\n", data)
+
+    def testRequestProfile(self):
+        # With no cached profile, ask for the FI's profile as of 1990
+        data = self._testRequest(self.client._request_profile)
+
+        request = (
+            "OFXHEADER:100\r\n"
+            "DATA:OFXSGML\r\n"
+            "VERSION:103\r\n"
+            "SECURITY:NONE\r\n"
+            "ENCODING:USASCII\r\n"
+            "CHARSET:NONE\r\n"
+            "COMPRESSION:NONE\r\n"
+            "OLDFILEUID:NONE\r\n"
+            "NEWFILEUID:DEADBEEF\r\n"
+            "\r\n"
+            "<OFX>"
+            "<SIGNONMSGSRQV1>"
+            "<SONRQ>"
+            "<DTCLIENT>20170401000000.000[+0:UTC]</DTCLIENT>"
+            "<USERID>anonymous00000000000000000000000</USERID>"
+            "<USERPASS>anonymous00000000000000000000000</USERPASS>"
+            "<LANGUAGE>ENG</LANGUAGE>"
+            "<FI>"
+            "<ORG>FIORG</ORG>"
+            "<FID>FID</FID>"
+            "</FI>"
+            f"<APPID>{DEFAULT_APPID}</APPID>"
+            f"<APPVER>{DEFAULT_APPVER}</APPVER>"
+            "</SONRQ>"
+            "</SIGNONMSGSRQV1>"
+            "<PROFMSGSRQV1>"
+            "<PROFTRNRQ>"
+            "<TRNUID>DEADBEEF</TRNUID>"
+            "<PROFRQ>"
+            "<CLIENTROUTING>NONE</CLIENTROUTING>"
+            "<DTPROFUP>19900101000000.000[+0:UTC]</DTPROFUP>"
+            "</PROFRQ>"
+            "</PROFTRNRQ>"
+            "</PROFMSGSRQV1>"
+            "</OFX>"
+        )
+        self.assertEqual(data, request)
+
+    def testRequestProfilePersist(self):
+        # ``self.client`` makes a new client on each access; patch and call one
+        client = self.client
+        ofx = OFX(
+            signonmsgsrsv1=msgsets.Signonmsgsrsv1TestCase.aggregate,
+            profmsgsrsv1=msgsets.Profmsgsrsv1TestCase.aggregate,
+        )
+        profrs = (
+            str(make_header(version=220))
+            + ET.tostring(ofx.to_etree(), encoding="unicode")
+        ).encode()
+        with tempfile.TemporaryDirectory() as tmp:
+            cachedir = Path(tmp) / "fiprofiles"
+            with (
+                patch("ofxtools.Client.DATADIR", Path(tmp)),
+                patch(
+                    "ofxtools.Client.OFXClient.post_request",
+                    side_effect=AssertionError("unexpected network request"),
+                ),
+                patch.object(
+                    client,
+                    "_request_profile",
+                    side_effect=lambda **kwargs: BytesIO(profrs),
+                ),
+            ):
+                client.request_profile(persist=False)
+                self.assertEqual(list(cachedir.iterdir()), [])
+
+                client.request_profile()
+                self.assertEqual(len(list(cachedir.iterdir())), 1)
+
+    def _profile_markup(self, proftrnrs):
+        ofx = OFX(
+            signonmsgsrsv1=msgsets.Signonmsgsrsv1TestCase.aggregate,
+            profmsgsrsv1=PROFMSGSRSV1(proftrnrs),
+        )
+        return (
+            str(make_header(version=220))
+            + ET.tostring(ofx.to_etree(), encoding="unicode")
+        ).encode()
+
+    def testGetServiceUrls(self):
+        bank = msgsets.BankmsgsetTestCase.aggregate
+        bank.bankmsgsetv1.msgsetcore.url = "https://bank.example.com"
+        cc = msgsets.CreditcardmsgsetTestCase.aggregate
+        cc.creditcardmsgsetv1.msgsetcore.url = "https://cc.example.com"
+        cc.creditcardmsgsetv1.closingavail = False
+        inv = msgsets.InvstmtmsgsetTestCase.aggregate
+        inv.invstmtmsgsetv1.msgsetcore.url = "https://inv.example.com"
+        proftrnrs = profile.ProftrnrsTestCase.aggregate
+        proftrnrs.profrs.msgsetlist = MSGSETLIST(
+            msgsets.SignonmsgsetTestCase.aggregate, bank, cc, inv
+        )
+
+        # Not self.client, which mocks out _get_service_urls()
+        client = OFXClient("https://example.com/ofx")
+        markup = self._profile_markup(proftrnrs)
+        with patch.object(client, "request_profile", return_value=BytesIO(markup)):
+            urls = client._get_service_urls()
+
+        # CLOSINGAVAIL is Y for the bank but N for the credit card
+        self.assertEqual(
+            urls,
+            {
+                StmtRq: "https://bank.example.com",
+                StmtEndRq: "https://bank.example.com",
+                CcStmtRq: "https://cc.example.com",
+                InvStmtRq: "https://inv.example.com",
+            },
+        )
+
+    def testGetServiceUrlsMissingProfrs(self):
+        proftrnrs = profile.ProftrnrsTestCase.aggregate
+        proftrnrs.profrs = None
+
+        # Not self.client, which mocks out _get_service_urls()
+        client = OFXClient("https://example.com/ofx")
+        markup = self._profile_markup(proftrnrs)
+        with patch.object(client, "request_profile", return_value=BytesIO(markup)):
+            with self.assertRaisesRegex(ValueError, "missing PROFRS"):
+                client._get_service_urls()
 
     def testRequestTax1099Acctnum(self):
         data = self._testRequest(

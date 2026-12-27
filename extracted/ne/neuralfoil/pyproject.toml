@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "NeuralFoil"
-version = "0.4.3"
+version = "0.4.4"
 description = "NeuralFoil is an airfoil aerodynamics analysis tool using physics-informed machine learning, in pure Python/NumPy."
 readme = "README.md"
 requires-python = ">=3.11"
@@ -59,6 +59,7 @@ test = [
 ]
 
 [project.urls]
+Documentation = "https://peterdsharpe.github.io/NeuralFoil/"
 Source = "https://github.com/peterdsharpe/NeuralFoil"
 "Bug Reports" = "https://github.com/peterdsharpe/NeuralFoil/issues"
 
@@ -104,12 +105,14 @@ markers = [
 [tool.ruff]
 line-length = 100
 target-version = "py311"
-# One-off scripts, studies, papers, and media aren't part of the enforced surface.
+# One-off scripts, studies, papers, and media aren't part of the enforced surface. Neither are the
+# tutorials, whose code is written for beginners.
 extend-exclude = [
     "studies",
     "benchmarking",
     "paper",
     "media",
+    "tutorials",
 ]
 
 [tool.ruff.lint]

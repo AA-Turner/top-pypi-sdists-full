@@ -1,4 +1,4 @@
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use crate::error::MarsError;
 use crate::fs::{atomic_install_dir, atomic_write};
@@ -43,12 +43,13 @@ pub fn execute(
     options: &SyncOptions,
 ) -> Result<ApplyResult, MarsError> {
     let mut outcomes = Vec::new();
+    let staying = staying(root, plan);
 
     for action in &plan.actions {
         let outcome = if options.dry_run {
             dry_run_action(action)
         } else {
-            execute_action(root, action)?
+            execute_action(root, action, &staying)?
         };
         outcomes.push(outcome);
     }
@@ -56,7 +57,48 @@ pub fn execute(
     Ok(ApplyResult { outcomes })
 }
 
-fn execute_action(root: &Path, action: &PlannedAction) -> Result<ActionOutcome, MarsError> {
+/// Where each item this sync leaves installed sits, and whether all in it is that item's: not when
+/// the user edited it and it is kept.
+fn staying(root: &Path, plan: &SyncPlan) -> Vec<(PathBuf, bool)> {
+    plan.actions
+        .iter()
+        .filter(|action| !matches!(action, PlannedAction::Remove { .. }))
+        .map(|action| {
+            let (dest, kind) = action.dest();
+            let whole = !matches!(action, PlannedAction::KeepLocal { .. });
+            (installed_path(root, dest, kind), whole)
+        })
+        .collect()
+}
+
+/// Remove what is at `path` but nothing of an item that stays: an older lock can record a path
+/// inside one, or one that holds it.
+fn remove_around(path: &Path, staying: &[(PathBuf, bool)]) -> Result<(), MarsError> {
+    if staying
+        .iter()
+        .any(|(item, whole)| item == path || *whole && path.starts_with(item))
+    {
+        return Ok(());
+    }
+    if staying.iter().any(|(item, _)| item.starts_with(path)) {
+        // What a link leads to is not Mars's to remove.
+        if path.is_symlink() {
+            return Ok(());
+        }
+        let failed = |error| MarsError::io("read directory", path, error);
+        for entry in std::fs::read_dir(path).map_err(failed)? {
+            remove_around(&entry.map_err(failed)?.path(), staying)?;
+        }
+        return Ok(());
+    }
+    fs_ops::safe_remove(path)
+}
+
+fn execute_action(
+    root: &Path,
+    action: &PlannedAction,
+    staying: &[(PathBuf, bool)],
+) -> Result<ActionOutcome, MarsError> {
     match action {
         PlannedAction::Install { target } => {
             let dest = target.dest_path.resolve(root);
@@ -91,7 +133,7 @@ fn execute_action(root: &Path, action: &PlannedAction) -> Result<ActionOutcome, 
         PlannedAction::Remove { locked, .. } => {
             let dest = installed_path(root, &locked.dest_path, locked.kind);
             if dest.exists() {
-                fs_ops::safe_remove(&dest)?;
+                remove_around(&dest, staying)?;
                 crate::target_sync::removal::remove_emptied_parents(
                     &dest,
                     locked.dest_path.as_str(),
@@ -114,18 +156,23 @@ fn execute_action(root: &Path, action: &PlannedAction) -> Result<ActionOutcome, 
         }
 
         PlannedAction::Skip {
+            source,
             item_id,
             dest_path,
             source_name,
             installed_checksum,
-        } => Ok(ActionOutcome {
-            item_id: item_id.clone(),
-            action: ActionTaken::Skipped,
-            dest_path: dest_path.clone(),
-            source_name: source_name.clone(),
-            source_checksum: None,
-            installed_checksum: installed_checksum.clone(),
-        }),
+        } => {
+            let dest = installed_path(root, dest_path, item_id.kind);
+            fs_ops::match_executable_bits(source, &dest)?;
+            Ok(ActionOutcome {
+                item_id: item_id.clone(),
+                action: ActionTaken::Skipped,
+                dest_path: dest_path.clone(),
+                source_name: source_name.clone(),
+                source_checksum: None,
+                installed_checksum: installed_checksum.clone(),
+            })
+        }
 
         PlannedAction::KeepLocal {
             item_id,
@@ -179,6 +226,7 @@ fn dry_run_action(action: &PlannedAction) -> ActionOutcome {
             dest_path,
             source_name,
             installed_checksum,
+            ..
         } => ActionOutcome {
             item_id: item_id.clone(),
             action: ActionTaken::Skipped,
@@ -205,7 +253,7 @@ fn dry_run_action(action: &PlannedAction) -> ActionOutcome {
 /// Install `target` (a skill) into a fresh temporary directory, at `skill` inside it, as apply would
 /// install it in `.mars`: what a dry run reads to preview the copy a sync would give each target.
 pub(crate) fn stage(target: &TargetItem) -> Result<tempfile::TempDir, MarsError> {
-    let dir = tempfile::TempDir::new()?;
+    let dir = crate::fs::temp_dir()?;
     install_item(target, &dir.path().join("skill"))?;
     Ok(dir)
 }
@@ -223,27 +271,21 @@ fn install_item(target: &TargetItem, dest: &Path) -> Result<ContentHash, MarsErr
                     dest.display()
                 ))
             })?;
-            atomic_install_dir(&target.source_path, doc_dest)?;
+            atomic_install_dir(&target.source_path, doc_dest, &[], None)?;
             crate::hash::compute_hash(doc_dest, ItemKind::BootstrapDoc).map(ContentHash::from)
         }
         ItemKind::Skill | ItemKind::Hook | ItemKind::McpServer => {
-            if target.is_flat_skill {
-                crate::fs::atomic_install_dir_filtered(
-                    &target.source_path,
-                    dest,
-                    crate::fs::FLAT_SKILL_EXCLUDED_TOP_LEVEL,
-                )?;
+            let excluded = if target.is_flat_skill {
+                crate::fs::FLAT_SKILL_EXCLUDED_TOP_LEVEL
             } else {
-                atomic_install_dir(&target.source_path, dest)?;
-            }
-            if target.id.kind == ItemKind::Skill
-                && let Some(content) = &target.rewritten_content
-            {
-                crate::fs::atomic_write_preserving_permissions(
-                    &dest.join("SKILL.md"),
-                    content.as_bytes(),
-                )?;
-            }
+                &[]
+            };
+            let rewritten = target
+                .rewritten_content
+                .as_deref()
+                .filter(|_| target.id.kind == ItemKind::Skill)
+                .map(|content| ("SKILL.md", content));
+            atomic_install_dir(&target.source_path, dest, excluded, rewritten)?;
             crate::hash::compute_hash(dest, target.id.kind).map(ContentHash::from)
         }
     }
@@ -252,14 +294,14 @@ fn install_item(target: &TargetItem, dest: &Path) -> Result<ContentHash, MarsErr
 fn write_file_and_verify(dest: &Path, content: &[u8]) -> Result<ContentHash, MarsError> {
     atomic_write(dest, content)?;
     let expected = ContentHash::from(crate::hash::hash_bytes(content));
-    let persisted = std::fs::read(dest)?;
+    let persisted = std::fs::read(dest).map_err(|error| MarsError::io("read", dest, error))?;
     let actual = ContentHash::from(crate::hash::hash_bytes(&persisted));
     if expected != actual {
-        return Err(std::io::Error::other(format!(
-            "post-write verification failed for {}: expected {expected}, got {actual}",
-            dest.display()
-        ))
-        .into());
+        return Err(MarsError::io(
+            "verify what was written",
+            dest,
+            std::io::Error::other(format!("expected {expected}, got {actual}")),
+        ));
     }
     Ok(actual)
 }
@@ -267,10 +309,13 @@ fn write_file_and_verify(dest: &Path, content: &[u8]) -> Result<ContentHash, Mar
 fn content_to_install(target: &TargetItem) -> Result<Vec<u8>, MarsError> {
     if let Some(content) = &target.rewritten_content {
         Ok(content.as_bytes().to_vec())
-    } else if target.id.kind == ItemKind::BootstrapDoc {
-        Ok(std::fs::read(target.source_path.join("BOOTSTRAP.md"))?)
     } else {
-        Ok(std::fs::read(&target.source_path)?)
+        let path = if target.id.kind == ItemKind::BootstrapDoc {
+            target.source_path.join("BOOTSTRAP.md")
+        } else {
+            target.source_path.clone()
+        };
+        std::fs::read(&path).map_err(|error| MarsError::io("read", &path, error))
     }
 }
 
@@ -302,7 +347,6 @@ mod tests {
     use crate::sync::plan::{PlannedAction, SyncPlan};
     use crate::sync::target::TargetItem;
     use std::fs;
-    use std::path::PathBuf;
     use tempfile::TempDir;
 
     fn make_agent_target(name: &str, source_path: PathBuf, content: &[u8]) -> TargetItem {
@@ -318,6 +362,7 @@ mod tests {
             is_flat_skill: false,
             rewritten_content: None,
             ignore_meta: None,
+            renamed: None,
         }
     }
 
@@ -336,6 +381,7 @@ mod tests {
             is_flat_skill: false,
             rewritten_content: None,
             ignore_meta: None,
+            renamed: None,
         }
     }
 
@@ -495,6 +541,46 @@ mod tests {
         assert!(!root.path().join("skills/old-skill").exists());
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn removing_around_a_staying_item_does_not_follow_a_link() {
+        let root = TempDir::new().unwrap();
+        let outside = TempDir::new().unwrap();
+        fs::create_dir(outside.path().join("stays")).unwrap();
+        fs::write(outside.path().join("userfile"), b"mine").unwrap();
+        std::os::unix::fs::symlink(outside.path(), root.path().join("skills")).unwrap();
+
+        let plan = SyncPlan {
+            actions: vec![
+                PlannedAction::Skip {
+                    source: PathBuf::new(),
+                    item_id: ItemId {
+                        kind: ItemKind::Skill,
+                        name: "stays".into(),
+                    },
+                    dest_path: "skills/stays".into(),
+                    source_name: "base".into(),
+                    installed_checksum: None,
+                },
+                PlannedAction::Remove {
+                    locked: LockedItem {
+                        source: "base".into(),
+                        kind: ItemKind::Skill,
+                        version: None,
+                        source_checksum: "sha256:aaa".into(),
+                        installed_checksum: "sha256:bbb".into(),
+                        dest_path: "skills".into(),
+                    },
+                    edited: false,
+                },
+            ],
+        };
+
+        execute(root.path(), &plan, &SyncOptions::default()).unwrap();
+        assert!(outside.path().join("userfile").exists());
+        assert!(root.path().join("skills/stays").exists());
+    }
+
     #[test]
     fn remove_bootstrap_doc_removes_container_directory() {
         let root = TempDir::new().unwrap();
@@ -586,6 +672,7 @@ mod tests {
 
         let plan = SyncPlan {
             actions: vec![PlannedAction::Skip {
+                source: PathBuf::new(),
                 item_id: ItemId {
                     kind: ItemKind::Agent,
                     name: "stable".into(),
@@ -661,6 +748,7 @@ mod tests {
             is_flat_skill: false,
             rewritten_content: None,
             ignore_meta: None,
+            renamed: None,
         };
 
         let plan = SyncPlan {
@@ -714,6 +802,7 @@ mod tests {
             is_flat_skill: true,
             rewritten_content: None,
             ignore_meta: None,
+            renamed: None,
         };
 
         let plan = SyncPlan {

@@ -1,8 +1,9 @@
 import ast
 from collections import defaultdict
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from enum import StrEnum
 from io import StringIO
+import re
 import tokenize
 from typing import TYPE_CHECKING, Final, Literal, final, override
 
@@ -21,11 +22,13 @@ from sarj_python_lint.rule_base import (
 )
 from sarj_python_lint.rules._abc_import_edit import missing_abc_import
 from sarj_python_lint.rules._ast_index import walk as walk_ast
-from sarj_python_lint.rules._class_uses import ClassUses, has_plain_bases
+from sarj_python_lint.rules._checker_only_names import TYPE_CHECKING_NAMES, cannot_be_evaluated, is_unshadowed
+from sarj_python_lint.rules._class_uses import ClassUses
 from sarj_python_lint.rules._namespace_access import names_can_be_rebound
 from sarj_python_lint.rules._nullable_outcome import nullable_annotation
 from sarj_python_lint.rules._paths import is_test_path, is_test_support_path
 from sarj_python_lint.rules._pydantic_strictness import single_non_none
+from sarj_python_lint.rules._runtime_abc_import import move_to_runtime
 from sarj_python_lint.rules._runtime_names import RuntimeNames
 from sarj_python_lint.rules.no_erased_enum_argument import (
     _ArgumentResolver,  # pyright: ignore[reportPrivateUsage] -- reuse the first-party call slot resolver.
@@ -78,7 +81,7 @@ class _HeadImport:
 class _EligibleFix:
     target: _FindingTarget
     head_import: _HeadImport
-    import_edits: tuple[TextEdit, ...]
+    import_edits: tuple[TextEdit, ...] | None
 
 
 _READ_ONLY_TYPE: Final[Mapping[str, _ReadOnlyType]] = {
@@ -167,19 +170,33 @@ _SIGNATURE_KEEPING_DECORATORS: Final = frozenset(
     }
 )
 _SLOT_KEEPING_DECORATORS: Final = _SIGNATURE_KEEPING_DECORATORS | {"abc.abstractmethod"}
+_CLASS_CONSTANTS: Final = frozenset(
+    {"typing.ClassVar", "typing.Final", "typing_extensions.ClassVar", "typing_extensions.Final"}
+)
 _PROTOCOLS: Final = frozenset({"typing.Protocol", "typing_extensions.Protocol"})
 _OPTIONAL: Final = frozenset({"typing.Optional", "typing_extensions.Optional"})
 _UNION: Final = frozenset({"typing.Union", "typing_extensions.Union"})
 _ANNOTATED: Final = frozenset({"typing.Annotated", "typing_extensions.Annotated"})
 _LAZY_ANNOTATIONS: Final = (3, 14)
+_CONSTRUCTOR: Final = "__init__"
 _FIRST_ARGUMENT: Final = ""
 _PLAIN_CALLERS: Final = frozenset(
     {
         ("asyncio.to_thread", _FIRST_ARGUMENT),
+        ("functools.reduce", _FIRST_ARGUMENT),
+        ("itertools.starmap", _FIRST_ARGUMENT),
         ("json.load", "object_pairs_hook"),
         ("json.loads", "object_pairs_hook"),
         ("threading.Thread", "target"),
     }
+)
+_PLAIN_BUILTIN_CALLERS: Final = frozenset(
+    {("filter", _FIRST_ARGUMENT), ("map", _FIRST_ARGUMENT), ("max", "key"), ("min", "key"), ("sorted", "key")}
+)
+_VALIDATORS: Final = frozenset(
+    f"{module}.{name}Validator"
+    for module in ("pydantic", "pydantic.functional_validators")
+    for name in ("After", "Before", "Plain", "Wrap")
 )
 _PLAIN_CALLER_NAMES: Final = frozenset(name.rpartition(".")[2] for name, _ in _PLAIN_CALLERS)
 _FINAL_DECORATORS: Final = frozenset({"typing.final", "typing_extensions.final"})
@@ -188,7 +205,6 @@ _BUILTIN_CONTAINERS: Final = frozenset({"list", "dict", "set"})
 _BARE_GENERICS: Final = frozenset(
     {"dict", "frozenset", "list", "set", "tuple", "Dict", "FrozenSet", "List", "Set", "Tuple"}
 )
-_TYPE_CHECKING_NAMES: Final = frozenset({"typing.TYPE_CHECKING", "typing_extensions.TYPE_CHECKING"})
 _REFLECTION_NAMES: Final = frozenset({"__annotations__", "get_type_hints", "get_annotations"})
 _REFLECTION_QUALIFIED: Final = frozenset(
     {
@@ -335,20 +351,27 @@ class PreferReadOnlyContainerParameter(ProjectRule):
                 "The safe autofix replaces only the container head (`list` to `Sequence`, `dict` to `Mapping`, "
                 "`set` to `Collection`). It uses the target ABC when it is already imported at module level from "
                 "`collections.abc` or `typing` (or under `TYPE_CHECKING` when `from __future__ import annotations` "
-                "is present, or for a private function when the project requires Python 3.14) and unshadowed in the "
+                "is present, or when the project requires Python 3.14 for a private or nested function, or one with a "
+                "parameter without a default whose plain type (no `Annotated`) only the checker imports, because its annotations cannot be "
+                "evaluated today either; never for a function given to a pydantic validator) and unshadowed in the "
                 "function scope and PEP 695 type "
                 "parameters. When the module neither binds nor reads that name, it adds a runtime import from "
                 "`collections.abc`, also to a module that has no import and starts with a function, a class or a "
                 "docstring; it bails out when a comment sits in a "
                 "multi-line `collections.abc` import or directly above the only place for the new line. It applies "
                 "only to functions and methods that their module only calls, never passes as a value (a use in another "
-                "module is not seen), except to `asyncio.to_thread`, `threading.Thread(target=...)` and "
-                "`object_pairs_hook` of `json`: module-level functions, functions nested directly in a function, "
+                "module is not seen), except to callers that read no annotations: `map`, `filter`, `functools.reduce`, "
+                "`itertools.starmap`, the `key` of `sorted`, `max` and `min`, `asyncio.to_thread`, "
+                "`threading.Thread(target=...)`, `object_pairs_hook` of `json` and the pydantic validator markers: module-level functions, functions nested directly in a function, "
                 "`@staticmethod` methods, private methods, or methods on `@final`, private, or non-subclassed "
                 "classes. When one file is fixed, Git is searched once for the public classes and their methods. A public "
-                "class is changed only when it has no decorator and no base class but `ABC`, `Protocol`, `Generic` or `object`, when "
+                "class is changed only when it has no decorator but the standard `dataclass`, when its base classes are "
+                "`ABC`, `Protocol`, `Generic`, `object`, pydantic's `BaseModel` or first-party classes that hook into nothing "
+                "(a constructor is changed only when its class has no decorator, no model base and no first-party base), when "
                 "every file that names it only calls it, annotates with it or checks a type, and when no file uses the "
-                "method as a value. Code that receives an object and reads its methods by a computed name is not seen. The fixer bails out when replacing an imported container would leave an unused "
+                "method as a value. `set` becomes `Collection` only when no file of the "
+                "checkout uses the function, or the class of a constructor, as a value, because FastAPI rejects a `Collection` "
+                "parameter of a dependency when the app starts. A private name counts there only when another file imports it or reads it from something other than `self` or `cls`, so `Depends(self._load)` on an inherited method is not seen. Code that receives an object and reads its methods by a computed name is not seen. The fixer bails out when replacing an imported container would leave an unused "
                 "import, when the container is forwarded to a parameter that this run leaves mutable, when a class in the module overrides the method, when a view of the "
                 "mapping is reversed, when a type argument "
                 "is a bare `dict` or `list`, when `__annotations__`, `get_type_hints`, `get_annotations`, or `inspect.signature` is "
@@ -810,10 +833,12 @@ def _same_reference(left: ast.expr, right: ast.expr) -> bool:
     return False
 
 
-def _keeps_signature(decorator: ast.expr, names: RuntimeNames) -> bool:
+def _keeps_signature(
+    decorator: ast.expr, names: RuntimeNames, allowed: frozenset[str] = _SIGNATURE_KEEPING_DECORATORS
+) -> bool:
     if isinstance(decorator, ast.Name) and names.builtin(decorator):
-        return f"builtins.{decorator.id}" in _SIGNATURE_KEEPING_DECORATORS
-    return names.qualified(decorator) in _SIGNATURE_KEEPING_DECORATORS
+        return f"builtins.{decorator.id}" in allowed
+    return names.qualified(decorator) in allowed
 
 
 def _plain_body(function: ast.FunctionDef | ast.AsyncFunctionDef) -> bool:
@@ -1026,7 +1051,16 @@ class _AutofixPlanner:
         self._comments: tuple[tokenize.TokenInfo, ...] | None = None
         self._lines: tuple[str, ...] | None = None
         self._lazy = False
-        self._uses = ClassUses(context, [target.function for target in targets])
+        self._uses = ClassUses(
+            context,
+            [target.function for target in targets],
+            [
+                self._name_as_value(target.function)
+                for target in targets
+                if target.candidate.kind is _ReadOnlyType.COLLECTION
+                and not _is_dunder(self._name_as_value(target.function))
+            ],
+        )
 
     def fixes(self) -> Mapping[_FindingTarget, tuple[Fix, ...]]:
         tree = self._tree
@@ -1047,9 +1081,10 @@ class _AutofixPlanner:
             _EligibleFix(target, head_import, import_edits)
             for target in self._targets
             if (import_edits := self._import_edits(target, tree, has_future=has_future)) is not None
+            or self._may_move_import(target, tree)
             if (head_import := self._eligible_head_import(target, local_bases, provenance)) is not None
         ]
-        eligible = self._consistent(eligible, provenance)
+        eligible = self._with_moved_imports(self._consistent(eligible, provenance), tree, provenance)
         if not eligible:
             return {}
         digest = python_source_hash(self._context.source)
@@ -1060,8 +1095,86 @@ class _AutofixPlanner:
                 continue
             kind = item.target.candidate.kind
             edit = TextEdit(head.lineno, head.col_offset + 1, head.end_lineno, head.end_col_offset + 1, kind.value)
-            planned[item.target] = (Fix(f"Use {kind.value}", AutofixPolicy.SAFE, digest, (*item.import_edits, edit)),)
+            edits = (*(item.import_edits or ()), edit)
+            planned[item.target] = (Fix(f"Use {kind.value}", AutofixPolicy.SAFE, digest, edits),)
         return planned
+
+    def _may_move_import(self, target: _FindingTarget, tree: ast.Module) -> bool:
+        name = target.candidate.kind.value
+        return (
+            target.candidate.kind is not _ReadOnlyType.COLLECTION
+            and is_unshadowed(name, target.function, self._context, tree)
+            and self._is_checker_import(name, tree)
+            and not self._is_quoted(name)
+            and not any(
+                self._may_change_a_contract(read) for read in self._context.binding_inventory.reads.get(name, ())
+            )
+        )
+
+    def _is_checker_import(self, name: str, tree: ast.Module) -> bool:
+        bindings = self._context.binding_inventory.bindings.get(tree, {}).get(name, ())
+        return bool(bindings) and all(
+            _abc_import_binding(binding, name, self._context, self._names, tree) == "type_checking"
+            for binding in bindings
+        )
+
+    def _may_change_a_contract(self, read: ast.expr) -> bool:
+        node: ast.AST = read
+        owner = self._context.parents.get(node)
+        while owner is not None and not isinstance(owner, ast.stmt | ast.arguments):
+            node, owner = owner, self._context.parents.get(owner)
+        match owner:
+            case ast.arguments():
+                function = self._context.parents.get(owner)
+            case ast.FunctionDef() | ast.AsyncFunctionDef() if node is owner.returns:
+                function = owner
+            case ast.AnnAssign() if node is owner.annotation:
+                return isinstance(self._context.parents.get(owner), ast.ClassDef) and not self._is_class_constant(owner)
+            case ast.TypeAlias():
+                return True
+            case _:
+                return False
+        return isinstance(function, ast.FunctionDef | ast.AsyncFunctionDef) and not self._is_plainly_private(function)
+
+    def _is_class_constant(self, field: ast.AnnAssign) -> bool:
+        head = field.annotation.value if isinstance(field.annotation, ast.Subscript) else field.annotation
+        return self._names.qualified(head) in _CLASS_CONSTANTS
+
+    def _is_plainly_private(self, function: ast.FunctionDef | ast.AsyncFunctionDef) -> bool:
+        return (
+            self._stays_private(function)
+            and all(
+                _keeps_signature(decorator, self._names, _SLOT_KEEPING_DECORATORS)
+                for decorator in function.decorator_list
+            )
+            and _only_called(function.name, self._context)
+            and not _passed_as_attribute(function.name, self._context)
+        )
+
+    def _is_quoted(self, name: str) -> bool:
+        word = re.compile(rf"\b{name}\b")
+        return any(
+            isinstance(node.value, str)
+            and word.search(node.value)
+            and not isinstance(self._context.parents.get(node), ast.Expr)
+            for node in self._context.nodes(ast.Constant)
+        )
+
+    def _with_moved_imports(
+        self, eligible: Sequence[_EligibleFix], tree: ast.Module, provenance: ResourceProvenance
+    ) -> list[_EligibleFix]:
+        if all(item.import_edits is not None for item in eligible):
+            return list(eligible)
+        moved = {item.target.candidate.kind.value for item in eligible if item.import_edits is None}
+        missing = {item.target.candidate.kind.value for item in eligible if item.import_edits}
+        edits = move_to_runtime(moved, missing, self._context, before_line=self._first_owner_line(eligible, tree))
+        if edits is None:
+            return self._consistent([item for item in eligible if item.import_edits is not None], provenance)
+        return [replace(item, import_edits=() if item.import_edits == () else edits) for item in eligible]
+
+    def _first_owner_line(self, eligible: Sequence[_EligibleFix], tree: ast.Module) -> int:
+        owners = [_top_level_statement(item.target.function, self._context, tree) for item in eligible]
+        return min((owner.lineno for owner in owners if owner is not None), default=0)
 
     def _consistent(self, eligible: Sequence[_EligibleFix], provenance: ResourceProvenance) -> list[_EligibleFix]:
         current = list(eligible)
@@ -1090,25 +1203,54 @@ class _AutofixPlanner:
             or head.end_col_offset is None
             or self._has_head_comment(head)
             or _rejected_by_the_type_checker(target)
-            or not _allows_autofix_owner(target.function, self._context, self._names, local_bases, self._uses)
+            or not self._allows_owner(target, local_bases)
         ):
             return None
         return _head_import_binding(head, self._context, self._names, provenance)
+
+    def _allows_owner(self, target: _FindingTarget, local_bases: frozenset[str]) -> bool:
+        return _allows_autofix_owner(target.function, self._context, self._names, local_bases, self._uses) and (
+            target.candidate.kind is not _ReadOnlyType.COLLECTION or not self._may_be_a_dependency(target.function)
+        )
+
+    def _may_be_a_dependency(self, function: ast.FunctionDef | ast.AsyncFunctionDef) -> bool:
+        if isinstance(self._context.parents.get(function), ast.FunctionDef | ast.AsyncFunctionDef):
+            return False
+        name = self._name_as_value(function)
+        if _is_dunder(name):
+            return True
+        is_judged_already = _is_private_name(function.name)
+        return not ((is_judged_already or self._uses.is_never_a_value_here(name)) and self._uses.is_never_a_value(name))
+
+    def _name_as_value(self, function: ast.FunctionDef | ast.AsyncFunctionDef) -> str:
+        owner = self._context.parents.get(function)
+        return owner.name if isinstance(owner, ast.ClassDef) and function.name == _CONSTRUCTOR else function.name
 
     def _import_edits(
         self, target: _FindingTarget, tree: ast.Module, *, has_future: bool
     ) -> tuple[TextEdit, ...] | None:
         name = target.candidate.kind.value
-        has_future = has_future or (self._lazy and self._stays_private(target.function))
+        has_future = has_future or (self._lazy and self._never_evaluated(target.function))
         if _abc_available(name, target.function, self._context, self._names, tree, has_future=has_future):
             return ()
         owner = _top_level_statement(target.function, self._context, tree)
         edit = None if owner is None else missing_abc_import(name, self._context, before_line=owner.lineno)
         return None if edit is None else (edit,)
 
+    def _never_evaluated(self, function: ast.FunctionDef | ast.AsyncFunctionDef) -> bool:
+        if _is_handed_to_a_validator(function.name, self._context):
+            return False
+        return (
+            self._stays_private(function)
+            or cannot_be_evaluated(function, self._context, self._names)
+            or isinstance(self._context.parents.get(function), ast.FunctionDef | ast.AsyncFunctionDef)
+        )
+
     def _stays_private(self, function: ast.FunctionDef | ast.AsyncFunctionDef) -> bool:
         owner = self._context.parents.get(function)
-        return _is_private_name(function.name) and (not isinstance(owner, ast.ClassDef) or has_plain_bases(owner))
+        return _is_private_name(function.name) and (
+            not isinstance(owner, ast.ClassDef) or self._uses.inherits_plainly(owner)
+        )
 
     def _has_head_comment(self, head: ast.expr) -> bool:
         if head.end_lineno is None or head.end_col_offset is None or head.end_lineno == head.lineno:
@@ -1230,6 +1372,19 @@ def _allows_autofix_owner(
     return _project_class_not_subclassed(context, project, owner.name)
 
 
+def _is_handed_to_a_validator(name: str, context: PythonFileContext) -> bool:
+    reads = (
+        *context.binding_inventory.reads.get(name, ()),
+        *(node for node in context.nodes(ast.Attribute) if node.attr == name),
+    )
+    return any(
+        isinstance(call := context.parents.get(read), ast.Call)
+        and call.func is not read
+        and context.imports.resolved_qualified_name(call.func) in _VALIDATORS
+        for read in reads
+    )
+
+
 def _only_called(name: str, context: PythonFileContext) -> bool:
     return all(
         (isinstance(call := context.parents.get(read), ast.Call) and call.func is read)
@@ -1248,8 +1403,12 @@ def _handed_to_a_plain_caller(read: ast.expr, context: PythonFileContext) -> boo
             return False
     if not isinstance(call, ast.Call):
         return False
+    if isinstance(call.func, ast.Name) and (call.func.id, slot) in _PLAIN_BUILTIN_CALLERS:
+        return RuntimeNames(context).builtin(call.func)
     name = context.imports.resolved_qualified_name(call.func)
-    return (name, slot) in _PLAIN_CALLERS and _is_the_module_import(call.func, context)
+    return ((name, slot) in _PLAIN_CALLERS or (name in _VALIDATORS and slot in {_FIRST_ARGUMENT, "func"})) and (
+        _is_the_module_import(call.func, context)
+    )
 
 
 def _is_the_module_import(function: ast.expr, context: PythonFileContext) -> bool:
@@ -1321,7 +1480,11 @@ def _is_staticmethod_decorator(decorator: ast.expr, names: RuntimeNames) -> bool
 
 
 def _is_private_name(name: str) -> bool:
-    return name.startswith("_") and not (name.startswith("__") and name.endswith("__"))
+    return name.startswith("_") and not _is_dunder(name)
+
+
+def _is_dunder(name: str) -> bool:
+    return name.startswith("__") and name.endswith("__")
 
 
 def _project_class_not_subclassed(context: PythonFileContext, project: ProjectIndexSet, class_name: str) -> bool:
@@ -1341,7 +1504,7 @@ def _abc_available(
     has_future: bool,
 ) -> bool:
     module_bindings = context.binding_inventory.bindings.get(tree, {}).get(abc_name, ())
-    if not module_bindings or not _abc_unshadowed(abc_name, function, context, tree):
+    if not module_bindings or not is_unshadowed(abc_name, function, context, tree):
         return False
     earliest_runtime_line: int | None = None
     has_type_checking_import = False
@@ -1382,30 +1545,10 @@ def _abc_import_binding(
         isinstance(owner, ast.If)
         and context.parents.get(owner) is tree
         and statement in owner.body
-        and names.qualified(owner.test) in _TYPE_CHECKING_NAMES
+        and names.qualified(owner.test) in TYPE_CHECKING_NAMES
     ):
         return "type_checking"
     return None
-
-
-def _abc_unshadowed(
-    abc_name: str,
-    function: ast.FunctionDef | ast.AsyncFunctionDef,
-    context: PythonFileContext,
-    tree: ast.Module,
-) -> bool:
-    scope: ast.AST | None = function
-    while scope is not None and scope is not tree:
-        if abc_name in context.binding_inventory.bindings.get(scope, {}) or (
-            isinstance(scope, ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef | ast.TypeAlias)
-            and any(
-                isinstance(parameter, ast.TypeVar | ast.ParamSpec | ast.TypeVarTuple) and parameter.name == abc_name
-                for parameter in scope.type_params
-            )
-        ):
-            return False
-        scope = context.parents.get(scope)
-    return True
 
 
 def _top_level_statement(node: ast.AST, context: PythonFileContext, tree: ast.Module) -> ast.stmt | None:

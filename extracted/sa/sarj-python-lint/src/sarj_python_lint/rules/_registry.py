@@ -291,6 +291,7 @@ from sarj_python_lint.rules.async_subprocess_cancellation_cleanup import AsyncSu
 from sarj_python_lint.rules.cancel_owned_task_without_join import CancelOwnedTaskWithoutJoin
 from sarj_python_lint.rules.delete_route_returns_no_content import DeleteRouteReturnsNoContent
 from sarj_python_lint.rules.duplicate_adjacent_exception_handler import DuplicateAdjacentExceptionHandler
+from sarj_python_lint.rules.duplicate_branch_tail import DuplicateBranchTail
 from sarj_python_lint.rules.duplicate_closed_pure_helper import DuplicateClosedPureHelper
 from sarj_python_lint.rules.duplicate_module_helper import DuplicateModuleHelper
 from sarj_python_lint.rules.duplicate_pytest_fixture_params import DuplicatePytestFixtureParams
@@ -316,6 +317,7 @@ from sarj_python_lint.rules.no_conflicting_pydantic_alias_validation import NoCo
 from sarj_python_lint.rules.no_contradictory_type_guard import NoContradictoryTypeGuard
 from sarj_python_lint.rules.no_create_verb_in_post_path import NoCreateVerbInPostPath
 from sarj_python_lint.rules.no_custom_control_flow_exception import NoCustomControlFlowException
+from sarj_python_lint.rules.no_default_only_field import NoDefaultOnlyField
 from sarj_python_lint.rules.no_defaulted_environment_setting import NoDefaultedEnvironmentSetting
 from sarj_python_lint.rules.no_dict_literal_from_dict import NoDictLiteralFromDict
 from sarj_python_lint.rules.no_discarded_tagged_outcome import NoDiscardedTaggedOutcome
@@ -381,6 +383,8 @@ from sarj_python_lint.rules.no_raising_protocol_method import NoRaisingProtocolM
 from sarj_python_lint.rules.no_raw_feature_flag_key import NoRawFeatureFlagKey
 from sarj_python_lint.rules.no_raw_redirect_target_check import NoRawRedirectTargetCheck
 from sarj_python_lint.rules.no_recording_store import NoRecordingStore
+from sarj_python_lint.rules.no_redundant_hypothesis_fixture_suppression import NoRedundantHypothesisFixtureSuppression
+from sarj_python_lint.rules.no_redundant_hypothesis_max_examples import NoRedundantHypothesisMaxExamples
 from sarj_python_lint.rules.no_redundant_local_alias import NoRedundantLocalAlias
 from sarj_python_lint.rules.no_redundant_sql_alias import NoRedundantSqlAlias
 from sarj_python_lint.rules.no_repeated_isinstance_unwrap import NoRepeatedIsinstanceUnwrap
@@ -410,6 +414,7 @@ from sarj_python_lint.rules.numeric_literal_separators import NumericLiteralSepa
 from sarj_python_lint.rules.prefer_application_model_joins import PreferApplicationModelJoins
 from sarj_python_lint.rules.prefer_bulk_upsert import PreferBulkUpsert
 from sarj_python_lint.rules.prefer_connection_execute import PreferConnectionExecute
+from sarj_python_lint.rules.prefer_contextlib_closing import PreferContextlibClosing
 from sarj_python_lint.rules.prefer_contextvar_token_with import PreferContextvarTokenWith
 from sarj_python_lint.rules.prefer_coordinated_state_owner import PreferCoordinatedStateOwner
 from sarj_python_lint.rules.prefer_dataclass_slots import PreferDataclassSlots
@@ -467,6 +472,7 @@ from sarj_python_lint.rules.pytest_test_size_budget import PytestTestSizeBudget
 from sarj_python_lint.rules.redundant_test_constructor_forwarder import RedundantTestConstructorForwarder
 from sarj_python_lint.rules.require_bounded_fetchall import RequireBoundedFetchall
 from sarj_python_lint.rules.require_bounded_while_loop import RequireBoundedWhileLoop
+from sarj_python_lint.rules.require_clickhouse_final_prewhere import RequireClickhouseFinalPrewhere
 from sarj_python_lint.rules.require_entry_point_lifecycle import RequireEntryPointLifecycle
 from sarj_python_lint.rules.require_exp_on_jwt_decode import RequireExpOnJwtDecode
 from sarj_python_lint.rules.require_explicit_frozen_settings_model import RequireExplicitFrozenSettingsModel
@@ -491,6 +497,11 @@ from sarj_python_lint.rules.validator_returns_witness import ValidatorReturnsWit
 
 _AUTHORING_REGISTRY: Mapping[str, type[Rule]] = MappingProxyType(
     {
+        DuplicateBranchTail.id: DuplicateBranchTail,
+        RequireClickhouseFinalPrewhere.id: RequireClickhouseFinalPrewhere,
+        NoRedundantHypothesisMaxExamples.id: NoRedundantHypothesisMaxExamples,
+        NoRedundantHypothesisFixtureSuppression.id: NoRedundantHypothesisFixtureSuppression,
+        NoDefaultOnlyField.id: NoDefaultOnlyField,
         NoAsyncioMarkInAutoMode.id: NoAsyncioMarkInAutoMode,
         NoMatchForEarlyReturn.id: NoMatchForEarlyReturn,
         NoUnusedPrivateDefault.id: NoUnusedPrivateDefault,
@@ -504,6 +515,7 @@ _AUTHORING_REGISTRY: Mapping[str, type[Rule]] = MappingProxyType(
         NoTrailingBareReturn.id: NoTrailingBareReturn,
         NoBareMockCallAssertion.id: NoBareMockCallAssertion,
         PreferConnectionExecute.id: PreferConnectionExecute,
+        PreferContextlibClosing.id: PreferContextlibClosing,
         PytestLargeTableAsCases.id: PytestLargeTableAsCases,
         NoAppImportPerTestCase.id: NoAppImportPerTestCase,
         PreferContextvarTokenWith.id: PreferContextvarTokenWith,

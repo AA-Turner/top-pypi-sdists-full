@@ -33,7 +33,7 @@ use crate::resolver::Resolver;
 use crate::symbols::ModuleSymbols;
 use crate::timings::Timings;
 
-use class_members::Classes;
+use class_members::{Classes, Inheritance};
 use findings::{MODULE_LINE, findings, transitive_findings};
 use graph::{Graph, Reachable};
 use imports::{import_siblings, is_external, is_external_import, missing_packages, search_path};
@@ -80,11 +80,13 @@ struct Project {
 ///
 /// Returns a finding for each unused definition, for each problem with an ignore comment, and for each
 /// file that does not parse or path that cannot be read, sorted by path, line and column. Measures the
-/// wall time of each phase in the timings.
+/// wall time of each phase in the timings. `exits` tells that the process exits after the check, which
+/// then does not free its memory.
 pub(crate) fn find_unused(
     options: &Config,
     paths: &[PathBuf],
     timings: &mut Timings,
+    exits: bool,
 ) -> Vec<Finding> {
     let enabled: FxHashSet<Framework> = Framework::ALL
         .iter()
@@ -95,6 +97,9 @@ pub(crate) fn find_unused(
     let discovery = discover(paths, options);
     let discovered: Vec<Arc<Path>> = discovery.files.into_iter().map(Arc::from).collect();
     timings.end("discovery");
+    timings.note(concat!("unref ", env!("CARGO_PKG_VERSION")));
+    timings.note(format!("threads: {}", rayon::current_num_threads()));
+    timings.note(format!("files: {}", discovered.len()));
     // Only a directory can have a namespace package under it. A hook of prek or pre-commit gives every
     // file of the project, and checking each directory against each of them takes quadratic time.
     let roots: Vec<PathBuf> = paths
@@ -107,10 +112,16 @@ pub(crate) fn find_unused(
         .as_ref()
         .filter(|_| discovery.errors.is_empty())
         .and_then(|cache| cached::entry(cache, options));
+    if cache.is_none() {
+        timings.note("no cache");
+    }
     let mut keys = Vec::new();
-    if let (Some(cache), Some(entry)) = (&cache, &entry)
-        && let Some(findings) = cached::read(entry, cache, &roots, &discovered, &mut keys)
+    if let (Some(opened), Some(entry)) = (&cache, &entry)
+        && let Some(findings) = cached::read(entry, opened, &roots, &discovered, &mut keys, timings)
     {
+        if let Some(cache) = cache {
+            cache.save();
+        }
         timings.end("cached findings");
         return findings;
     }
@@ -133,6 +144,10 @@ pub(crate) fn find_unused(
         }
     }
     timings.end("parse and walk");
+    if let Some(cache) = cache {
+        cache.save();
+        timings.end("write sources to the cache");
+    }
 
     // Naming a module reads the directories above it, which takes most of the time of this phase.
     let directories = Directories::default();
@@ -183,7 +198,13 @@ pub(crate) fn find_unused(
         definition_files.extend(std::iter::repeat_n(index, file_definitions.len()));
         definitions.extend(file_definitions);
     }
-    let mut project = Project {
+    // The reads that only the uses are found from are taken out of the facts, which are kept for the
+    // whole check, so that those of each file are freed once its uses are found.
+    let mut reads: Vec<FileReads> = facts
+        .iter_mut()
+        .map(|file_facts| std::mem::take(&mut file_facts.reads))
+        .collect();
+    let project = Project {
         files,
         sources,
         facts,
@@ -210,21 +231,7 @@ pub(crate) fn find_unused(
         .collect();
     let resolver = Resolver::new(modules, project.files_by_name.clone(), external);
     let hierarchy = ClassHierarchy::new(resolver);
-    // The hierarchy resolves the bases of each class when first asked, so the time to do it lands in
-    // whichever of the phases below asks first.
-    timings.end("symbols and class hierarchy");
-    let classes = Classes::new(&project, &hierarchy);
-    let mut facts = std::mem::take(&mut project.facts);
-    expand_name_patterns(&mut facts, &project, &classes);
-    // The reads that only the uses are found from are taken out of the facts, which are kept for the
-    // whole check, so that those of each file are freed once its uses are found.
-    let reads: Vec<FileReads> = facts
-        .iter_mut()
-        .map(|file_facts| std::mem::take(&mut file_facts.reads))
-        .collect();
-    project.facts = facts;
-    timings.end("TypedDict and enum attributes, classes");
-
+    timings.end("symbols");
     let file_definitions: Vec<ProjectFile> = (0..project.files.len())
         .map(|index| ProjectFile {
             path: &project.files[index],
@@ -242,19 +249,31 @@ pub(crate) fn find_unused(
         .iter()
         .map(|file| resolve(file))
         .collect();
-    let rules = FrameworkRules::new(
-        &enabled,
-        &file_definitions,
-        &project.names,
-        &project.root_names,
-        &hierarchy,
-        &Settings {
-            sphinx_configuration: sphinx_configuration.as_ref(),
-            django_setting_files: &django_settings,
-            django_setting_modules: &options.pytest_django_settings,
+    let inheritance = Inheritance::new(&project, &hierarchy);
+    timings.end("class hierarchy");
+    // The frameworks do not need the members of the classes, and neither keeps every thread busy.
+    let (classes, rules) = rayon::join(
+        || {
+            let classes = Classes::new(&project, &hierarchy, inheritance);
+            expand_name_patterns(&mut reads, &project, &classes);
+            classes
+        },
+        || {
+            FrameworkRules::new(
+                &enabled,
+                &file_definitions,
+                &project.names,
+                &project.root_names,
+                &hierarchy,
+                &Settings {
+                    sphinx_configuration: sphinx_configuration.as_ref(),
+                    django_setting_files: &django_settings,
+                    django_setting_modules: &options.pytest_django_settings,
+                },
+            )
         },
     );
-    timings.end("framework rules");
+    timings.end("class members and framework rules");
     let reveals = project
         .facts
         .iter()
@@ -288,7 +307,15 @@ pub(crate) fn find_unused(
         Some(_) => Vec::new(),
         None => kept.iter().map(|(id, _)| *id).collect(),
     };
-    let mut graph = Graph::new(&project, &uses, classes, reveals, reachable);
+    let (mut graph, (missing, overloads)) = rayon::join(
+        || Graph::new(&project, &uses, classes, reveals, reachable),
+        || {
+            rayon::join(
+                || missing_packages(&project, hierarchy.resolver()),
+                || overload_groups(&project),
+            )
+        },
+    );
 
     // An ignore comment is needed for a module that does not run without it, or for a definition that
     // is unused without it. Such a module then runs, such a definition is used, and so is what they
@@ -307,7 +334,6 @@ pub(crate) fn find_unused(
     let needed: Vec<DefinitionId> = ignored.into_iter().filter(|id| !kept_used[*id]).collect();
     let mut all_used = graph.use_definitions(needed.iter().copied());
     share_used(&project, &mut all_used);
-    let overloads = overload_groups(&project);
     share_overloads(&overloads, &mut all_used);
     let unused: Vec<DefinitionId> = (0..project.definitions.len())
         .filter(|id| !all_used[*id])
@@ -321,7 +347,6 @@ pub(crate) fn find_unused(
 
     let revealer =
         reveals.then(|| Revealer::new(&project, &graph, &all_used, &rules, &kept, &needed));
-    let missing = missing_packages(&project, hierarchy.resolver());
     let mut findings = findings(
         &project,
         &missing,
@@ -341,6 +366,7 @@ pub(crate) fn find_unused(
             (&left.path, left.line, left.column).cmp(&(&right.path, right.line, right.column))
         });
     }
+    timings.end("findings");
     if let Some(entry) = entry
         && !syntax_errors
             .values()
@@ -351,20 +377,25 @@ pub(crate) fn find_unused(
             external.include(previous);
         }
         cached::write(&entry, keys, &discovered, &project, external, &findings);
+        timings.end("write findings to the cache");
     }
-    timings.end("findings");
 
-    // The command exits after the check, and the system frees its memory at once, which is faster than
-    // dropping the many small parts of these one by one, as clang does too. A caller that checks many
-    // times in one process would need them dropped.
-    std::mem::forget(graph);
-    std::mem::forget(rules);
-    std::mem::forget(file_definitions);
-    std::mem::forget(uses);
-    std::mem::forget(hierarchy);
-    std::mem::forget(project);
+    release(graph, exits);
+    release(rules, exits);
+    release(file_definitions, exits);
+    release(uses, exits);
+    release(hierarchy, exits);
+    release(project, exits);
 
     findings
+}
+
+/// Drop a part of the check, unless the process exits after it. The system then frees its memory at
+/// once, which is faster than dropping its many small parts one by one, as clang does too.
+fn release<T>(part: T, exits: bool) {
+    if exits {
+        std::mem::forget(part);
+    }
 }
 
 impl Project {

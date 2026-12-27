@@ -62,6 +62,8 @@ def sync_detailed(
 ) -> Response[Any | Error]:
     """Remove the Amazon report figures from your listing.
 
+     Requires `marketplace.sell` in the seller's organisation.
+
     Args:
         listing_id (UUID):
 
@@ -91,6 +93,8 @@ def sync(
 ) -> Any | Error | None:
     """Remove the Amazon report figures from your listing.
 
+     Requires `marketplace.sell` in the seller's organisation.
+
     Args:
         listing_id (UUID):
 
@@ -114,6 +118,8 @@ async def asyncio_detailed(
     client: AuthenticatedClient | Client,
 ) -> Response[Any | Error]:
     """Remove the Amazon report figures from your listing.
+
+     Requires `marketplace.sell` in the seller's organisation.
 
     Args:
         listing_id (UUID):
@@ -141,6 +147,8 @@ async def asyncio(
     client: AuthenticatedClient | Client,
 ) -> Any | Error | None:
     """Remove the Amazon report figures from your listing.
+
+     Requires `marketplace.sell` in the seller's organisation.
 
     Args:
         listing_id (UUID):

@@ -1,4 +1,6 @@
 import numpy as np
+import pandas as pd
+from scipy.ndimage import median_filter
 
 from wfdb.processing._api_aliases import keyword_alias
 from wfdb.processing.basic import smooth
@@ -11,6 +13,9 @@ def find_peaks(sig):
     - Hard peak: a peak that is either /\ or \/.
     - Soft peak: a peak that is either /-*\ or \-*/.
       In this case we define the middle as the peak.
+
+    Equal neighboring samples, including infinities of the same sign, form
+    a flat section. A peak cannot span a missing sample (NaN).
 
     Parameters
     ----------
@@ -28,34 +33,31 @@ def find_peaks(sig):
     if len(sig) == 0:
         return np.empty([0]), np.empty([0])
 
-    tmp = sig[1:]
-    tmp = np.append(tmp, [sig[-1]])
-    if np.asarray(sig).dtype.kind in "iu":
-        # Comparing integer samples avoids overflow before slopes are classified.
-        tmp = (sig > tmp).astype(np.int8) - (sig < tmp).astype(np.int8)
-    else:
-        tmp = sig - tmp
-    tmp[np.where(tmp > 0)] = 1
-    tmp[np.where(tmp == 0)] = 0
-    tmp[np.where(tmp < 0)] = -1
-    tmp2 = tmp[1:]
-    tmp2 = np.append(tmp2, [0])
-    tmp = tmp - tmp2
+    sig = np.asarray(sig)
+    # NaNs compare unequal to themselves, even in object arrays. Ordering
+    # them in an object array can raise on Windows, so use a placeholder
+    # for the comparisons and mark the affected slopes as missing below.
+    missing = np.not_equal(sig, sig)
+    has_missing = missing.any()
+    if has_missing and sig.dtype.kind == "O":
+        sig = np.where(missing, 0, sig)
 
-    hard_peaks = np.where(np.logical_or(tmp == -2, tmp == +2))[0] + 1
-    soft_peaks = []
+    # Compare neighbors to avoid integer overflow and inf - inf on flat sections.
+    left, right = sig[:-1], sig[1:]
+    slopes = np.subtract(right > left, right < left, dtype=np.int8)
+    if has_missing:
+        slopes = np.where(missing[:-1] | missing[1:], np.nan, slopes)
 
-    for iv in np.where(np.logical_or(tmp == -1, tmp == +1))[0]:
-        t = tmp[iv]
-        i = iv + 1
-        while True:
-            if i == len(tmp) or tmp[i] == -t or tmp[i] == -2 or tmp[i] == 2:
-                break
-            if tmp[i] == t:
-                soft_peaks.append(int(iv + (i - iv) / 2))
-                break
-            i += 1
-    soft_peaks = np.array(soft_peaks, dtype="int") + 1
+    slope_changes = np.diff(slopes)
+    hard_peaks = np.flatnonzero(np.abs(slope_changes) == 2) + 1
+
+    # A flat top or bottom is entered and left by two changes of slope with the
+    # same sign, with no other change between them. The peak is the midpoint.
+    # Keep NaNs between changes so we never pair slopes across a gap.
+    changes = np.flatnonzero(slope_changes != 0)
+    values = slope_changes[changes]
+    flat = np.flatnonzero((np.abs(values[:-1]) == 1) & (values[:-1] == values[1:]))
+    soft_peaks = (changes[flat] + changes[flat + 1]) // 2 + 1
 
     return hard_peaks, soft_peaks
 
@@ -186,11 +188,13 @@ def correct_peaks(
     Parameters
     ----------
     signal : ndarray
-        The 1d signal array. ``sig`` remains an alias.
+        The 1d signal array. Missing samples (NaN) are skipped. ``sig``
+        remains an alias.
     peak_indices : np array
         Array of the original peak indices. ``peak_inds`` remains an alias.
     search_radius : int
-        The radius within which the original peaks may be shifted.
+        The radius within which the original peaks may be shifted. A peak
+        with only missing samples in this radius is not shifted.
     smooth_window_size : int
         The window size of the moving average filter applied on the
         signal. Peak distance is calculated on the difference between
@@ -216,8 +220,14 @@ def correct_peaks(
     sig_len = sig.shape[0]
     n_peaks = len(peak_inds)
 
+    # A NaN would spread to all smoothed samples within half a window, so draw a
+    # line across missing samples first
+    filled = sig
+    if np.isnan(sig).any():
+        filled = pd.Series(sig).interpolate(limit_direction="both").values
+
     # Subtract the smoothed signal from the original
-    sig = sig - smooth(sig=sig, window_size=smooth_window_size)
+    sig = sig - smooth(sig=filled, window_size=smooth_window_size)
 
     # Shift peaks to local maxima
     if peak_dir == "up":
@@ -255,9 +265,10 @@ def correct_peaks(
             peak_up=False,
         )
 
-        # Choose the direction with the biggest deviation
-        up_dist = np.mean(np.abs(sig[shifted_peak_inds_up]))
-        down_dist = np.mean(np.abs(sig[shifted_peak_inds_down]))
+        # Choose the direction with the biggest deviation. Peaks left on a missing
+        # sample are the same in both directions, so the sums compare like the means.
+        up_dist = np.nansum(np.abs(sig[shifted_peak_inds_up]))
+        down_dist = np.nansum(np.abs(sig[shifted_peak_inds_down]))
 
         if up_dist >= down_dist:
             shifted_peak_inds = shifted_peak_inds_up
@@ -277,11 +288,13 @@ def shift_peaks(sig, peak_inds, search_radius, peak_up):
     Parameters
     ----------
     signal : ndarray
-        The 1d signal array. ``sig`` remains an alias.
+        The 1d signal array. Missing samples (NaN) are skipped. ``sig``
+        remains an alias.
     peak_indices : np array
         Array of the original peak indices. ``peak_inds`` remains an alias.
     search_radius : int
-        The radius within which the original peaks may be shifted.
+        The radius within which the original peaks may be shifted. A peak
+        with only missing samples in this radius is not shifted.
     peak_up : bool
         Whether the expected peak direction is up.
 
@@ -317,10 +330,13 @@ def shift_peaks(sig, peak_inds, search_radius, peak_up):
             max(0, ind - search_radius) : min(ind + search_radius + 1, sig_len)
         ]
 
-        if peak_up:
-            shift_inds[i] = np.argmax(local_sig)
+        if local_sig.size and np.isnan(local_sig).all():
+            # There is no sample to shift to, so keep the peak where it is
+            shift_inds[i] = min(ind, search_radius)
+        elif peak_up:
+            shift_inds[i] = np.nanargmax(local_sig)
         else:
-            shift_inds[i] = np.argmin(local_sig)
+            shift_inds[i] = np.nanargmin(local_sig)
 
     # May have to adjust early values
     for i in range(n_peaks):
@@ -333,3 +349,194 @@ def shift_peaks(sig, peak_inds, search_radius, peak_up):
     shifted_peak_inds = peak_inds + shift_inds - search_radius
 
     return shifted_peak_inds
+
+
+# Rules for correct_beats, as fractions of the local median RR interval
+_RR_MEDIAN_WINDOW = 11
+_SHORT_RR = 0.5
+_MERGED_RR_TOLERANCE = 0.3
+_AMPLITUDE_RATIO = 2.0
+_LONG_RR = 1.5
+_MISSED_RR_TOLERANCE = 0.2
+_MIN_MISSED_AMPLITUDE = 0.5
+_SEARCH_RADIUS = 0.2
+# Half-width in seconds of the window used to measure a beat's amplitude
+_AMPLITUDE_HALF_WIDTH = 0.05
+
+
+def correct_beats(signal, beat_indices, fs, fill_missed=False):
+    """Remove extra beats from a series of detected beats, and fill missed ones.
+
+    QRS detectors sometimes detect a beat twice, or detect a T wave or noise
+    as a beat, and sometimes miss a beat altogether. This function uses the
+    RR intervals around each beat, and the signal itself, to remove extra
+    beats and optionally to add missed ones. Unlike :func:`correct_peaks`,
+    which moves each beat to a nearby peak, it changes the number of beats.
+
+    Parameters
+    ----------
+    signal : ndarray
+        The 1d ECG signal that the beats were detected in.
+    beat_indices : array_like
+        The sample indices of the detected beats.
+    fs : int, float
+        The sampling frequency of the signal.
+    fill_missed : bool, optional
+        Whether to add beats where an RR interval is about a whole multiple
+        of the local median RR interval and the signal shows a beat there.
+        This is off by default, because long pauses can be real.
+
+    Returns
+    -------
+    ndarray
+        The sorted sample indices of the corrected beats.
+
+    Notes
+    -----
+    Each rule compares an RR interval with the median of the 11 RR intervals
+    around it. The amplitude of a beat is the peak-to-peak amplitude of the
+    signal within 50 ms of it.
+
+    - **Extra beats.** Where an RR interval is shorter than half the local
+      median, the two beats are compared. If one has less than half the
+      amplitude of the other, and removing it leaves an RR interval within
+      30% of the local median, it is removed. Premature beats, which are
+      followed by a longer interval, are kept, as are pairs of beats with
+      similar amplitudes.
+    - **Missed beats** (if ``fill_missed`` is True). Where an RR interval is
+      more than 1.5 times the local median, and within 20% of a whole
+      multiple of it, a beat is added at each expected position: at the
+      largest deflection of the signal within 20% of the median RR interval.
+      It is only added if its amplitude is at least half the median
+      amplitude of the beats around it.
+
+    Evaluated with :func:`bxb` on channel 0 of the MIT-BIH Arrhythmia
+    Database, removing extra beats reduced the false detections of
+    :func:`gqrs_detect` from 471 to 280, missing 19 more beats, and changed
+    little for :func:`xqrs_detect`. Filling missed beats as well reduced the
+    beats missed by ``xqrs_detect`` from 594 to 423, with 17 more false
+    detections, but did not help ``gqrs_detect``. Results for other detectors
+    and recordings will differ, so check them against reference annotations
+    where possible.
+
+    Examples
+    --------
+    >>> import wfdb
+    >>> from wfdb import processing
+    >>> signal, fields = wfdb.rdsamp("sample-data/100", channels=[0])
+    >>> beats = processing.xqrs_detect(signal[:, 0], fields["fs"], verbose=False)
+    >>> corrected = processing.correct_beats(signal[:, 0], beats, fields["fs"])
+
+    """
+    signal = np.asarray(signal)
+    if signal.ndim != 1:
+        raise ValueError("signal must be a 1d array")
+    if not (np.isscalar(fs) and np.isreal(fs)) or not 0 < fs < np.inf:
+        raise ValueError("fs must be a positive number")
+    beats = np.asarray(beat_indices)
+    if beats.ndim != 1:
+        raise ValueError("beat_indices must be a 1d array")
+    if beats.size and beats.dtype.kind not in "iu":
+        if beats.dtype.kind != "f" or np.any(beats != np.round(beats)):
+            raise TypeError("beat_indices must contain whole numbers")
+    if beats.size and (np.min(beats) < 0 or np.max(beats) >= signal.shape[0]):
+        raise ValueError("beat_indices must be within the signal")
+    beats = np.unique(beats.astype(np.intp))
+
+    signal = signal.astype(np.float64, copy=False)
+    half_width = max(1, int(round(_AMPLITUDE_HALF_WIDTH * fs)))
+    amplitudes = _beat_amplitudes(signal, beats, half_width)
+    beats, amplitudes = _remove_extra_beats(beats, amplitudes)
+    if fill_missed:
+        beats = _fill_missed_beats(signal, beats, amplitudes, half_width)
+    return beats
+
+
+def _beat_amplitudes(signal, beats, half_width):
+    """Return the peak-to-peak amplitude of the signal around each beat."""
+    amplitudes = np.empty(len(beats))
+    for i, beat in enumerate(beats):
+        window = signal[max(0, beat - half_width) : beat + half_width + 1]
+        amplitudes[i] = np.ptp(window)
+    return amplitudes
+
+
+def _local_median_rr(beats):
+    """Return the RR intervals and the median of those around each one.
+
+    The window is reflected at the ends of the record rather than padded by
+    repeating the first and last intervals. A repeated interval is counted
+    five times in its own window, so a short interval next to the first or
+    last beat becomes the local median itself and is never treated as short.
+    """
+    rr = np.diff(beats).astype(np.float64)
+    return rr, median_filter(rr, size=_RR_MEDIAN_WINDOW, mode="reflect")
+
+
+def _remove_extra_beats(beats, amplitudes):
+    """Remove the weaker beat of short intervals that merge into normal ones."""
+    while len(beats) >= 4:
+        rr, median_rr = _local_median_rr(beats)
+        short = np.flatnonzero(rr < _SHORT_RR * median_rr)
+        remove = []
+        resolved = set()
+        # Resolve the shortest intervals first, one per neighbourhood, and
+        # look again once the RR intervals have been updated
+        for j in short[np.argsort(rr[short] / median_rr[short])]:
+            if resolved & {j - 1, j, j + 1}:
+                continue
+            first, second = amplitudes[j], amplitudes[j + 1]
+            # Without a deflection at either beat there is nothing to compare
+            if not max(first, second) > 0:
+                continue
+            if second * _AMPLITUDE_RATIO <= first:
+                drop = j + 1
+                merged = rr[j] + rr[j + 1] if j + 1 < len(rr) else None
+            elif first * _AMPLITUDE_RATIO <= second:
+                drop = j
+                merged = rr[j] + rr[j - 1] if j > 0 else None
+            else:
+                continue
+            if (
+                merged is not None
+                and abs(merged / median_rr[j] - 1) >= _MERGED_RR_TOLERANCE
+            ):
+                continue
+            remove.append(drop)
+            resolved.add(j)
+        if not remove:
+            break
+        beats = np.delete(beats, remove)
+        amplitudes = np.delete(amplitudes, remove)
+    return beats, amplitudes
+
+
+def _fill_missed_beats(signal, beats, amplitudes, half_width):
+    """Add beats in long intervals where the signal shows a beat."""
+    if len(beats) < 4:
+        return beats
+    rr, median_rr = _local_median_rr(beats)
+    added = []
+    for j in np.flatnonzero(rr > _LONG_RR * median_rr):
+        n_intervals = int(round(rr[j] / median_rr[j]))
+        if abs(rr[j] / n_intervals / median_rr[j] - 1) > _MISSED_RR_TOLERANCE:
+            continue
+        nearby = np.median(amplitudes[max(0, j - 5) : j + 7])
+        if not nearby > 0:
+            continue
+        radius = int(_SEARCH_RADIUS * median_rr[j])
+        for k in range(1, n_intervals):
+            expected = beats[j] + int(round(rr[j] * k / n_intervals))
+            start = max(beats[j] + 1, expected - radius)
+            stop = min(beats[j + 1], expected + radius + 1)
+            window = signal[start:stop]
+            beat = start + int(np.argmax(np.abs(window - np.median(window))))
+            amplitude = np.ptp(
+                signal[max(0, beat - half_width) : beat + half_width + 1]
+            )
+            # Add a beat only where the signal shows a deflection
+            if amplitude > 0 and amplitude >= _MIN_MISSED_AMPLITUDE * nearby:
+                added.append(beat)
+    if not added:
+        return beats
+    return np.unique(np.concatenate([beats, np.asarray(added, dtype=np.intp)]))

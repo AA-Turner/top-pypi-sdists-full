@@ -1,12 +1,16 @@
 from pathlib import Path
-from typing import Collection, Dict, List, Mapping, Optional
+from threading import get_ident
+from typing import Collection, Dict, List, Mapping, Optional, Union
 import os
 import os.path
+import posixpath
 import re
 
+from docker.errors import DockerException
 from docker.models.containers import Container as DockerContainer
 from docker.models.images import Image as DockerImage
 from docker.types import Mount
+from docker.utils import parse_bytes
 from tox.config.sets import ConfigSet
 
 # nanoseconds in a second; named "SECOND" so that "1.5 * SECOND" makes sense
@@ -19,26 +23,31 @@ IMAGE_NAME = re.compile(
     r"^"
     r"("
     r"(?:(?=[^:\/]{1,253})(?!-)[a-zA-Z0-9-]{1,63}(?<!-)(?:\.(?!-)[a-zA-Z0-9-]{1,63}(?<!-))*(?::[0-9]{1,5})?/)?"
-    r"(?![._-])(?:[a-z0-9._-]*)(?<![._-])(?:/(?![._-])[a-z0-9._-]*(?<![._-]))*"
+    r"(?![._-])(?:[a-z0-9._-]+)(?<![._-])(?:/(?![._-])[a-z0-9._-]+(?<![._-]))*"
     r")"
     r"(?::((?![.-])[a-zA-Z0-9_.-]{1,128}))?"
-    r"$"
+    r"(?:@(sha256:[a-f0-9]{64}))?"
+    r"\Z"
 )
 
+KEY_VALUE_SEPARATOR = "="
 ENV_VAR = re.compile("[A-Z0-9_]+")
 
 
-def runas_name(container_name: str, pid: Optional[int] = None) -> str:
+def runas_name(container_name: str) -> str:
     """
     Generate a name safe for use in parallel scenarios
 
     This can be either separate invocations of tox (eg on a busy CI server)
-    or `tox -p`. The returned name will be stable for a given container name,
-    to avoid needing to maintain a mapping.
+    or `tox -p`. Process and thread IDs distinguish concurrent runs without
+    needing to maintain a mapping.
+
+    The name depends on the calling thread, so an env's containers must be
+    started and linked on the thread that runs that env. Cleanup finds
+    containers by label instead, so it doesn't depend on the thread.
 
     """
-    pid = pid or os.getpid()
-    return f"{container_name}-tox-{pid}"
+    return f"{container_name}-tox-{os.getpid()}-{get_ident()}"
 
 
 class Image:
@@ -46,12 +55,17 @@ class Image:
         match = IMAGE_NAME.match(config_line)
         if not match:
             raise ValueError(f"{config_line!r} is not a valid image name")
-        self.name, self.tag = match.groups()
+        self.name: str = match.group(1)
+        self.tag: Optional[str] = match.group(2)
+        self.digest: Optional[str] = match.group(3)
 
     def __str__(self) -> str:
+        result = self.name
         if self.tag:
-            return f"{self.name}:{self.tag}"
-        return self.name
+            result = f"{result}:{self.tag}"
+        if self.digest:
+            result = f"{result}@{self.digest}"
+        return result
 
     def __repr__(self) -> str:
         return repr(str(self))
@@ -69,7 +83,7 @@ class Dockerfile:
 
 class ExposedPort:
     def __init__(self, config_line: str) -> None:
-        env_var, _, container_port_proto = config_line.partition("=")
+        env_var, _, container_port_proto = config_line.partition(KEY_VALUE_SEPARATOR)
         container_port, _, protocol = container_port_proto.partition("/")
 
         if not ENV_VAR.match(env_var):
@@ -81,7 +95,7 @@ class ExposedPort:
 
         self.env_var = env_var
         self.container_port = container_port
-        self.protocol = protocol
+        self.protocol = protocol.lower()
 
     @property
     def container_port_proto(self) -> str:
@@ -108,7 +122,8 @@ class Link:
         if sep and not alias:
             raise ValueError(f"Link '{target}:' missing alias")
 
-        self.target = runas_name(target)
+        # Resolve the running name in docker_run() on the starting thread.
+        self.target = target
 
         # this is what the target will be known as INSIDE the
         # container, so don't substitute the runas_name here
@@ -118,25 +133,106 @@ class Link:
 class Volume:
     def __init__(self, config_line: str) -> None:
         parts = config_line.split(":")
-        if len(parts) != 4:
+        if len(parts) < 3 or len(parts) > 4:
             raise ValueError(f"Volume {config_line!r} is malformed")
-        if parts[0] != "bind":
-            raise ValueError(f"Volume {config_line!r} type must be 'bind:'")
-        if parts[1] not in ("ro", "rw"):
-            raise ValueError(f"Volume {config_line!r} options must be 'ro' or 'rw'")
 
-        volume_type, mode, outside, inside = parts
-        if not os.path.isabs(outside):
-            raise ValueError(f"Volume source {outside!r} must be an absolute path")
-        if not os.path.isabs(inside):
-            raise ValueError(f"Mount point {inside!r} must be an absolute path")
+        volume_type, options_str, *_outside_path, inside_path = parts
 
-        self.docker_mount = Mount(
-            source=outside,
-            target=inside,
-            type=volume_type,
-            read_only=bool(mode == "ro"),
-        )
+        if volume_type not in ("bind", "tmpfs"):
+            raise ValueError(f"Volume {config_line!r} type must be 'bind' or 'tmpfs'")
+
+        if not os.path.isabs(inside_path):
+            raise ValueError(f"Mount point {inside_path!r} must be an absolute path")
+
+        mount_params = {
+            "target": inside_path,
+            "type": volume_type,
+            **self._parse_options(config_line, volume_type, options_str),
+        }
+
+        # bind-specific checks and setup
+        if volume_type == "bind":
+            if len(_outside_path) != 1:
+                raise ValueError(
+                    f"Volume {config_line!r} of type 'bind' must have an outside path"
+                )
+            outside = _outside_path[0]
+
+            if not os.path.isabs(outside):
+                raise ValueError(f"Volume source {outside!r} must be an absolute path")
+            mount_params["source"] = outside
+        else:
+            # tmpfs-specific setup
+            if _outside_path:
+                raise ValueError(
+                    f"Volume {config_line!r} of type 'tmpfs' must not have an outside path"
+                )
+            # tmpfs does not have source, so empty string
+            mount_params["source"] = ""
+
+        self.docker_mount = Mount(**mount_params)
+
+    def _parse_options(
+        self, config_line: str, volume_type: str, options_str: str
+    ) -> dict:
+        """Parse volume options into `Mount()` params."""
+        result: Dict[str, Union[str, int, bool]] = {}
+        (
+            access_mode,
+            *other_options,
+        ) = options_str.split(";")
+
+        # parsing access mode
+        if access_mode not in ("ro", "rw"):
+            raise ValueError(f"Volume {config_line!r} access mode must be 'ro' or 'rw'")
+        result["read_only"] = bool(access_mode == "ro")
+
+        # parsing additional options
+        seen_options = set()
+        for other_option in other_options:
+            key, separator, value = other_option.partition(KEY_VALUE_SEPARATOR)
+            key = key.strip()
+            value = value.strip()
+            if not separator or KEY_VALUE_SEPARATOR in value or not key:
+                raise ValueError(
+                    f"Invalid option {other_option!r} in volume {config_line!r}: "
+                    f"expected exactly one {KEY_VALUE_SEPARATOR!r}"
+                )
+            if key in seen_options:
+                raise ValueError(f"Duplicate option {key!r} in volume {config_line!r}")
+            seen_options.add(key)
+
+            if volume_type == "tmpfs" and key == "size":  # e.g. 64m
+                try:
+                    size = parse_bytes(value)
+                except (DockerException, TypeError, ValueError, OverflowError) as error:
+                    raise ValueError(
+                        f"Invalid size for volume {config_line!r}"
+                    ) from error
+                if size <= 0:
+                    raise ValueError(
+                        f"Size must be greater than zero in volume {config_line!r}"
+                    )
+                result["tmpfs_size"] = size
+            elif volume_type == "tmpfs" and key == "mode":  # e.g. 1777
+                try:
+                    mode = int(value, 8)
+                except (TypeError, ValueError) as error:
+                    raise ValueError(
+                        f"Invalid mode for volume {config_line!r}"
+                    ) from error
+                if not 0 < mode <= 0o7777:
+                    raise ValueError(
+                        f"Mode must be between 1 and 0o7777 in volume {config_line!r}"
+                    )
+                result["tmpfs_mode"] = mode
+            else:
+                raise ValueError(
+                    f"{other_option!r} is not a valid option for volume "
+                    f"of type {volume_type!r} in {config_line!r}"
+                )
+
+        return result
 
 
 class ContainerConfig:
@@ -157,6 +253,7 @@ class ContainerConfig:
         host_var: Optional[HostVar] = None,
         links: Optional[Collection[Link]] = None,
         volumes: Optional[Collection[Volume]] = None,
+        write_env_file: Optional[str] = None,
     ) -> None:
         self.name = name
         self.runas_name = runas_name(name)
@@ -169,6 +266,7 @@ class ContainerConfig:
         self.host_var = str(host_var) if host_var else ""
         self.links: Collection[Link] = links or []
         self.mounts: Collection[Mount] = [v.docker_mount for v in volumes or ()]
+        self.write_env_file = write_env_file
 
         self.healthcheck_cmd = healthcheck_cmd
         self.healthcheck_interval = (
@@ -246,6 +344,15 @@ class DockerConfigSet(ConfigSet):
             default=[],
             desc="volumes to attach",
         )
+        self.add_config(
+            keys=["write_env_file"],
+            of_type=Optional[str],
+            default=None,
+            desc=(
+                "after start, write host and port variables to this "
+                "absolute path inside the container"
+            ),
+        )
 
         self.add_config(
             keys=["healthcheck_cmd"],
@@ -293,6 +400,17 @@ def parse_container_config(docker_config: DockerConfigSet) -> ContainerConfig:
             f"{docker_config.name}: dockerfile_target specified, but no dockerfile"
         )
 
+    write_env_file = docker_config["write_env_file"]
+    if write_env_file is not None and not (
+        posixpath.isabs(write_env_file)
+        and posixpath.normpath(write_env_file) == write_env_file
+        and posixpath.basename(write_env_file)  # rejects / and // filepaths
+    ):
+        raise ValueError(
+            f"{docker_config.name}: write_env_file must be an absolute path to a file, "
+            f"with no '.' or '..' parts"
+        )
+
     return ContainerConfig(
         name=docker_config.name,
         image=docker_config["image"],
@@ -309,4 +427,5 @@ def parse_container_config(docker_config: DockerConfigSet) -> ContainerConfig:
         host_var=docker_config["host_var"],
         links=docker_config["links"],
         volumes=docker_config["volumes"],
+        write_env_file=docker_config["write_env_file"],
     )

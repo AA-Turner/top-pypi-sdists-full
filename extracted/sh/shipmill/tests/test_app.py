@@ -3,6 +3,7 @@
 import base64
 import datetime as dt
 import json
+import os
 import shutil
 import subprocess
 from collections.abc import Mapping
@@ -27,12 +28,15 @@ from shipmill.app import (
     jwt,
 )
 from shipmill.autonomy import Hold
-from shipmill.cli import main
+from shipmill.commands.gate import Machine
+from shipmill.commands.gate import run as gate_command
+from shipmill.domain.gate.gate_records import Action
 from shipmill.domain.gate.session_launch import Session
 from shipmill.domain.gate.watch_row import WatchRow as Finding
 from shipmill.errors import ReleaseError
-from shipmill.gate import RECORD, Action, state_dir
-from shipmill.host.git import Git
+from shipmill.host.git import Git, state_dir
+from shipmill.plugin import SWITCHED
+from shipmill.store.launches import RECORD
 
 from .conftest import inited_checkout
 from .test_gate import ISSUES, NO_PRUNE, NOW, FakeClaude, bg, host, write_config
@@ -153,8 +157,12 @@ def test_s004_2_the_cli_passes_app_key_to_the_gate(tmp_path: Path) -> None:
     """A checkout whose origin is another repo: the CLI no longer refuses before the gate's own checks"""
     write_config(tmp_path, '[agents]\nprompt = "/t"\n')
     inited_checkout(tmp_path, "https://github.com/x/y.git")
+    switched = {"PATH": os.environ["PATH"], SWITCHED: "0.0.1"}  # so no plugin is read and nothing re-executes
     with pytest.raises(ReleaseError, match="not romamo/demo"):
-        main(["--repo", str(tmp_path), "gate", REPO, "--app-key", str(tmp_path / "k.pem")])
+        gate_command(
+            ["--repo", str(tmp_path), REPO, "--app-key", str(tmp_path / "k.pem")],
+            Machine(environ=switched, home=tmp_path / "home"),
+        )
 
 
 def _git(*args: str, cwd: Path) -> None:

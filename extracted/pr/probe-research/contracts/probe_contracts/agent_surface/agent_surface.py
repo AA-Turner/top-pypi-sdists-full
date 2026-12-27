@@ -39,6 +39,8 @@ class ViewKind(StrEnum):
     DATASET = "dataset"
     SOURCE = "source"
     CHECKPOINT = "checkpoint"
+    #: One research thread, by its id or `PROJECT#12`. MCP-only; `probe thread` writes.
+    THREAD = "thread"
 
 
 class View(StrEnum):
@@ -132,6 +134,9 @@ class View(StrEnum):
     #: A project's plan: its stages in order (key, title, done-when, status) and the runs and experiments behind
     #: each. MCP-only and read-only; `probe plan save` writes (GET /v1/projects/{P}/plan).
     PLAN = "plan"
+    #: Research threads: on a project its board, on an experiment or run every thread linking to it. MCP-only and
+    #: read-only; `probe thread` writes (GET /v1/projects/{P}/threads, GET /v1/threads?link=).
+    THREADS = "threads"
 
 
 #: What a view MEANS on a kind. The union across both surfaces; each declares the
@@ -165,6 +170,8 @@ VIEW_MATRIX: dict[ViewKind, frozenset[View]] = {
             View.DECISIONS,
             # Its plan's stages and the records behind each (GET /v1/projects/{P}/plan).
             View.PLAN,
+            # Its board of threads (GET /v1/projects/{P}/threads).
+            View.THREADS,
         }
     ),
     ViewKind.EXPERIMENT: frozenset(
@@ -196,6 +203,8 @@ VIEW_MATRIX: dict[ViewKind, frozenset[View]] = {
             View.PANES,
             # Decisions filed under it or naming it (GET /v1/decisions?about=experiment:{E}).
             View.DECISIONS,
+            # Threads linking to it (GET /v1/threads?link=experiment:{E}).
+            View.THREADS,
         }
     ),
     ViewKind.RUN: frozenset(
@@ -224,6 +233,8 @@ VIEW_MATRIX: dict[ViewKind, frozenset[View]] = {
             View.COMPARE,
             # Decisions naming it (GET /v1/decisions?about=run:{ref}).
             View.DECISIONS,
+            # Threads linking to it (GET /v1/threads?link=run:{ref}).
+            View.THREADS,
             # The panes on its page (GET /v1/projects/{run}/panes: a run is served by its id there).
             View.PANES,
         }
@@ -251,6 +262,8 @@ VIEW_MATRIX: dict[ViewKind, frozenset[View]] = {
     ViewKind.DATASET: frozenset({View.CARD, View.RECORD, View.VERSIONS, View.LINEAGE}),
     ViewKind.CHECKPOINT: frozenset({View.CARD, View.RECORD, View.VERSIONS, View.LINEAGE}),
     ViewKind.SOURCE: frozenset({View.CARD, View.RECORD, View.LINEAGE}),
+    #: `card` is the whole thread with its newest history; `events` the history before it.
+    ViewKind.THREAD: frozenset({View.CARD, View.EVENTS}),
 }
 
 
@@ -272,7 +285,7 @@ VIEW_PURPOSE: dict[View, str] = {
         " means); view_options.key drills to raw points"
     ),
     View.TRAJECTORY: "the spans themselves",
-    View.EVENTS: "the append-only lifecycle log",
+    View.EVENTS: "the append-only lifecycle log; a thread's whole history, newest first",
     View.LINEAGE: "what it came from: parents, files read, and who wrote them",
     View.REPRODUCE: "everything needed to run it again, plus a completeness verdict",
     View.HANDOFF: "what a new session needs to continue the work",
@@ -298,6 +311,7 @@ VIEW_PURPOSE: dict[View, str] = {
     View.PANES: "the visuals an agent wrote on its page: slug, title, place, what each reads; no HTML",
     View.DECISIONS: "why the work changed: each choice, its reason, who, when, what it touched; oldest first",
     View.PLAN: "the plan's stages in order: key, title, done-when, status, and the runs and experiments behind each",
+    View.THREADS: "open questions, problems and ideas, and what was tried: a project's, or those linking to this",
 }
 
 
@@ -384,6 +398,8 @@ VIEW_ADMISSION: dict[View, Admits] = {
     View.DECISIONS: Admits.NOTHING,
     # What the work is for and how far it got: an account of intent, never a measurement.
     View.PLAN: Admits.NOTHING,
+    # What people asked and tried: their words about results, never a measurement.
+    View.THREADS: Admits.NOTHING,
 }
 
 

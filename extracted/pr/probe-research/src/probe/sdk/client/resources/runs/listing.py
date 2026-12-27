@@ -142,8 +142,9 @@ class RunListingMixin:
 
         ``filter`` is a dict of clauses, ANDed, sent as JSON (``{"config.lr": {"$gt": 1e-3}, "metric.loss":
         {"$lt": 0.5}}``; grammar: the server's ``app/runs/listing/DESIGN.md``, which answers a bad one with a
-        422). ``order`` (``"-metric.loss"``, ``"config.lr"``, ``"name"``) other than ``-created_at`` answers
-        ONE page of up to ``limit`` runs and no cursor (``iter_runs`` sorts every run). ``latest_metrics``
+        422). ``order`` is ``-created_at`` unless given. ``updated_at``, ``steps``, ``duration_s`` and, in one project or
+        experiment, ``metric.<key>`` page by cursor too; ``name``, ``config.<path>`` and the others answer ONE page of up
+        to ``limit`` runs and no cursor (``iter_runs`` sorts every run). ``latest_metrics``
         (up to 50 keys) adds each row's final values; ``["*"]`` (``KEY_METRICS``) asks for the page's key metrics
         and the page's ``latest_metrics_keys`` names the keys that resolved to. ``view="light"`` leaves config, metadata, notes,
         description, foreign keys and summary off the rows. A server without these (``run_list_query``)

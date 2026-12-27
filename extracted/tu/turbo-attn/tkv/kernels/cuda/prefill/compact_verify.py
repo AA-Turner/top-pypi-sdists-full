@@ -1,26 +1,8 @@
 # SPDX-License-Identifier: Apache-2.0
 """Single-sequence verify over bounded paged TKV4. Shares the int8 split arena."""
 
-import triton
-import triton.language as tl
-
-from tkv.kernels.cuda.prefill.compact_launch import launch_compact
+from tkv.kernels.cuda.prefill.compact_launch import launch_compact, launch_compact_merge
 from tkv.kernels.cuda.prefill.split_scratch import get_split_scratch
-
-
-@triton.jit
-def _merge(parts, lse, out, G: tl.constexpr, D: tl.constexpr):
-    row = tl.program_id(0)
-    split = row * G + tl.arange(0, G)
-    dim = tl.program_id(1) * 32 + tl.arange(0, 32)
-    z = tl.load(lse + split)
-    # Unused splits only write LSE. Their partials may be uninitialised.
-    live = z != -float("inf")
-    vals = tl.load(parts + split[:, None] * D + dim[None, :], live[:, None], 0.0)
-    peak = tl.max(z, 0)
-    weight = tl.where(live, tl.exp(z - peak), 0.0)
-    result = tl.sum(vals * weight[:, None], 0) / tl.maximum(tl.sum(weight, 0), 1.0e-20)
-    tl.store(out + row * D + dim, result)
 
 
 def run(q, cache, table, cu_k, *, kt, vt, k_unit, v_unit, scale, ring, splits, out):
@@ -58,7 +40,7 @@ def run(q, cache, table, cu_k, *, kt, vt, k_unit, v_unit, scale, ring, splits, o
         v_unit=v_unit,
         ring=ring,
     )
-    _merge[(rows * heads, dim // 32)](parts, lse, out, splits, dim, num_warps=1)
+    launch_compact_merge(parts, lse, out, splits=splits, page_size=cache.shape[1])
     return out
 
 

@@ -10,6 +10,7 @@ from typing import Any
 
 from .. import errors
 from ...foundation.durable import removal
+from ...foundation.idempotency import add_body_key, can_wait
 from ...foundation.safe_warn import safe_warn as _diagnostics
 from . import sink as _sink
 from .. import routes
@@ -154,6 +155,7 @@ class Delivery:
     ):
         """`Client.write`'s pipeline; its docstring says what every flag means."""
         client = self._client
+        path = routes.get_plain_path(path)
         if self._is_uninstalled():
             # Probe was uninstalled under this run (vespper U-D5): it keeps training, and nothing
             # of Probe's is made again here, sent or queued. A strict write raises: its caller
@@ -182,6 +184,11 @@ class Delivery:
             _warn_unstorable(unstorable_reasons)
             if not body.get("points"):
                 return None
+        if not can_wait(method, path, body):  # sent now or refused, never queued for whoever holds its name later
+            durable = False
+            from .sender.sender import refuse_waiting_name
+
+            refuse_waiting_name(client, path, body, method=method)
         policy = resolve_policy(client, strict=strict, sync=sync, durable=durable, raise_permanent=raise_permanent)
         slots = getattr(client, "_uploader_slots", None)
         if slots is not None and method.upper() != "GET":
@@ -195,6 +202,7 @@ class Delivery:
             validation_error = str(exc)
         if client._redact is not None and body is not None:
             body = client._redact(body)
+        body = add_body_key(method, path, body)  # last: a redactor may keep only the fields it knows
         # The runs this process writes: the delivery notices name only
         # trouble of these (plan 1.7).
         run_ref = routes.run_ref_of(path)

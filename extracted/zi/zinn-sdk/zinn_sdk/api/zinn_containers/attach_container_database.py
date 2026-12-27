@@ -106,17 +106,21 @@ def sync_detailed(
     client: AuthenticatedClient | Client,
     body: AttachContainerDatabaseBody,
 ) -> Response[AttachContainerDatabaseResponse200 | Error]:
-    """Attach a managed PostgreSQL database to the app (`zinnector apps db add`).
+    """Attach a managed database to the app (`zinnector apps db add`).
 
-     Gated on `hosting.deploy.manage` (the app), `databases.manage` (its allow-list) and
-    `databases.credentials.reveal` (the password moves into the app); app and database must be in the
-    SAME organisation. In one call, on the server: every public address Zinn® Deploy apps connect from
-    is added to the database's allow-list (rules described "Zinn® Deploy apps (added by apps db add)",
-    kept current when app nodes change; they admit the app pool, so the password and TLS stay the
-    boundary); the connection string (with `sslmode=verify-full` and `sslrootcert`) is stored as a
-    write-only secret named `env_name`; and `PGSSLROOTCERT` points at the platform root CA, mounted into
-    the app. The password never crosses this API. The app gets one new release. Nothing is written when
-    the call is refused. Audit-logged as `container.database_attached` (no secret).
+     PostgreSQL, MySQL or Redis. Gated on `hosting.deploy.manage` (the app), `databases.manage` (its
+    allow-list) and `databases.credentials.reveal` (the password moves into the app); app and database
+    must be in the SAME organisation. In one call, on the server: every public address Zinn® Deploy apps
+    connect from is added to the database's allow-list (rules described "Zinn® Deploy apps (added by
+    apps db add)", kept current when app nodes change; they admit the app pool, so the password and TLS
+    stay the boundary); the connection string (it asks for a verified server certificate) is stored as a
+    write-only secret named `env_name`; and the platform root CA is mounted into the app, with
+    `ZINN_DATABASE_CA_FILE`, `NODE_EXTRA_CA_CERTS` (unless the app sets its own) and, for PostgreSQL,
+    `PGSSLROOTCERT` naming it. The password never crosses this API. The app gets one new release.
+    Nothing is written when the call is refused. Audit-logged as `container.database_attached` (no
+    secret). A name the app already uses is refused with `ENV_NAME_TAKEN`: choose another `env_name`, or
+    send `replace_existing: true`. A replaced secret is kept in the app, unread, and is used again when
+    the database is detached.
 
     Args:
         app_id (UUID):
@@ -148,17 +152,21 @@ def sync(
     client: AuthenticatedClient | Client,
     body: AttachContainerDatabaseBody,
 ) -> AttachContainerDatabaseResponse200 | Error | None:
-    """Attach a managed PostgreSQL database to the app (`zinnector apps db add`).
+    """Attach a managed database to the app (`zinnector apps db add`).
 
-     Gated on `hosting.deploy.manage` (the app), `databases.manage` (its allow-list) and
-    `databases.credentials.reveal` (the password moves into the app); app and database must be in the
-    SAME organisation. In one call, on the server: every public address Zinn® Deploy apps connect from
-    is added to the database's allow-list (rules described "Zinn® Deploy apps (added by apps db add)",
-    kept current when app nodes change; they admit the app pool, so the password and TLS stay the
-    boundary); the connection string (with `sslmode=verify-full` and `sslrootcert`) is stored as a
-    write-only secret named `env_name`; and `PGSSLROOTCERT` points at the platform root CA, mounted into
-    the app. The password never crosses this API. The app gets one new release. Nothing is written when
-    the call is refused. Audit-logged as `container.database_attached` (no secret).
+     PostgreSQL, MySQL or Redis. Gated on `hosting.deploy.manage` (the app), `databases.manage` (its
+    allow-list) and `databases.credentials.reveal` (the password moves into the app); app and database
+    must be in the SAME organisation. In one call, on the server: every public address Zinn® Deploy apps
+    connect from is added to the database's allow-list (rules described "Zinn® Deploy apps (added by
+    apps db add)", kept current when app nodes change; they admit the app pool, so the password and TLS
+    stay the boundary); the connection string (it asks for a verified server certificate) is stored as a
+    write-only secret named `env_name`; and the platform root CA is mounted into the app, with
+    `ZINN_DATABASE_CA_FILE`, `NODE_EXTRA_CA_CERTS` (unless the app sets its own) and, for PostgreSQL,
+    `PGSSLROOTCERT` naming it. The password never crosses this API. The app gets one new release.
+    Nothing is written when the call is refused. Audit-logged as `container.database_attached` (no
+    secret). A name the app already uses is refused with `ENV_NAME_TAKEN`: choose another `env_name`, or
+    send `replace_existing: true`. A replaced secret is kept in the app, unread, and is used again when
+    the database is detached.
 
     Args:
         app_id (UUID):
@@ -185,17 +193,21 @@ async def asyncio_detailed(
     client: AuthenticatedClient | Client,
     body: AttachContainerDatabaseBody,
 ) -> Response[AttachContainerDatabaseResponse200 | Error]:
-    """Attach a managed PostgreSQL database to the app (`zinnector apps db add`).
+    """Attach a managed database to the app (`zinnector apps db add`).
 
-     Gated on `hosting.deploy.manage` (the app), `databases.manage` (its allow-list) and
-    `databases.credentials.reveal` (the password moves into the app); app and database must be in the
-    SAME organisation. In one call, on the server: every public address Zinn® Deploy apps connect from
-    is added to the database's allow-list (rules described "Zinn® Deploy apps (added by apps db add)",
-    kept current when app nodes change; they admit the app pool, so the password and TLS stay the
-    boundary); the connection string (with `sslmode=verify-full` and `sslrootcert`) is stored as a
-    write-only secret named `env_name`; and `PGSSLROOTCERT` points at the platform root CA, mounted into
-    the app. The password never crosses this API. The app gets one new release. Nothing is written when
-    the call is refused. Audit-logged as `container.database_attached` (no secret).
+     PostgreSQL, MySQL or Redis. Gated on `hosting.deploy.manage` (the app), `databases.manage` (its
+    allow-list) and `databases.credentials.reveal` (the password moves into the app); app and database
+    must be in the SAME organisation. In one call, on the server: every public address Zinn® Deploy apps
+    connect from is added to the database's allow-list (rules described "Zinn® Deploy apps (added by
+    apps db add)", kept current when app nodes change; they admit the app pool, so the password and TLS
+    stay the boundary); the connection string (it asks for a verified server certificate) is stored as a
+    write-only secret named `env_name`; and the platform root CA is mounted into the app, with
+    `ZINN_DATABASE_CA_FILE`, `NODE_EXTRA_CA_CERTS` (unless the app sets its own) and, for PostgreSQL,
+    `PGSSLROOTCERT` naming it. The password never crosses this API. The app gets one new release.
+    Nothing is written when the call is refused. Audit-logged as `container.database_attached` (no
+    secret). A name the app already uses is refused with `ENV_NAME_TAKEN`: choose another `env_name`, or
+    send `replace_existing: true`. A replaced secret is kept in the app, unread, and is used again when
+    the database is detached.
 
     Args:
         app_id (UUID):
@@ -225,17 +237,21 @@ async def asyncio(
     client: AuthenticatedClient | Client,
     body: AttachContainerDatabaseBody,
 ) -> AttachContainerDatabaseResponse200 | Error | None:
-    """Attach a managed PostgreSQL database to the app (`zinnector apps db add`).
+    """Attach a managed database to the app (`zinnector apps db add`).
 
-     Gated on `hosting.deploy.manage` (the app), `databases.manage` (its allow-list) and
-    `databases.credentials.reveal` (the password moves into the app); app and database must be in the
-    SAME organisation. In one call, on the server: every public address Zinn® Deploy apps connect from
-    is added to the database's allow-list (rules described "Zinn® Deploy apps (added by apps db add)",
-    kept current when app nodes change; they admit the app pool, so the password and TLS stay the
-    boundary); the connection string (with `sslmode=verify-full` and `sslrootcert`) is stored as a
-    write-only secret named `env_name`; and `PGSSLROOTCERT` points at the platform root CA, mounted into
-    the app. The password never crosses this API. The app gets one new release. Nothing is written when
-    the call is refused. Audit-logged as `container.database_attached` (no secret).
+     PostgreSQL, MySQL or Redis. Gated on `hosting.deploy.manage` (the app), `databases.manage` (its
+    allow-list) and `databases.credentials.reveal` (the password moves into the app); app and database
+    must be in the SAME organisation. In one call, on the server: every public address Zinn® Deploy apps
+    connect from is added to the database's allow-list (rules described "Zinn® Deploy apps (added by
+    apps db add)", kept current when app nodes change; they admit the app pool, so the password and TLS
+    stay the boundary); the connection string (it asks for a verified server certificate) is stored as a
+    write-only secret named `env_name`; and the platform root CA is mounted into the app, with
+    `ZINN_DATABASE_CA_FILE`, `NODE_EXTRA_CA_CERTS` (unless the app sets its own) and, for PostgreSQL,
+    `PGSSLROOTCERT` naming it. The password never crosses this API. The app gets one new release.
+    Nothing is written when the call is refused. Audit-logged as `container.database_attached` (no
+    secret). A name the app already uses is refused with `ENV_NAME_TAKEN`: choose another `env_name`, or
+    send `replace_existing: true`. A replaced secret is kept in the app, unread, and is used again when
+    the database is detached.
 
     Args:
         app_id (UUID):

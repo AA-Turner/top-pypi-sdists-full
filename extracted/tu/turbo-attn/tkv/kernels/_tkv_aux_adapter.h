@@ -100,8 +100,8 @@ std::shared_ptr<SingleModule<Meta>> single(const std::string& path, const char* 
 }
 
 // The module's constants by field name, for tests and diagnostics (loads it).
-template <typename Meta>
-py::cpp_function meta_of(std::shared_ptr<SingleModule<Meta>> mod,
+template <typename Mod>
+py::cpp_function meta_of(std::shared_ptr<Mod> mod,
                          std::vector<const char*> names)
 {
     return py::cpp_function([mod, names]() {
@@ -143,14 +143,34 @@ py::object bind_page_metadata(const std::string& path)
     return namespace_of(attrs);
 }
 
-// The compact kernel has one fatbin per (head dimension, page size).
+// The compact kernel has one fatbin per (head dimension, page size), carrying
+// both the split-KV verify kernel (role 0) and its PDL merge kernel (role 1).
 struct CompactMeta {
     int abi, dim, page;
 };
 
+struct CompactModule : tkv_aux::Kernels<2> {
+    std::once_flag once;
+    tkv_devmod::Library lib;
+    CompactMeta m{};
+
+    const CompactModule& ready()
+    {
+        std::call_once(once, [this] {
+            lib.file = file;
+            lib.load();
+            read_checked_meta(lib, "_Z23tkv_compact_meta_kernelIJ", &m);
+            k[0] = find_kernel(lib, "compact_verify_strided");
+            k[1] = find_kernel(lib, "compact_verify_merge");
+        });
+        return *this;
+    }
+};
+
 py::object bind_compact_verify(const std::string& path)
 {
-    auto mod = single<CompactMeta>(path, "_Z23tkv_compact_meta_kernelIJ", "compact_verify_strided");
+    auto mod = std::make_shared<CompactModule>();
+    mod->file = path;
     py::dict attrs;
     attrs["__file__"] = path;
     attrs["compact_verify"] = py::cpp_function(torch::wrap_pybind_function(
@@ -219,6 +239,28 @@ py::object bind_compact_verify(const std::string& path)
                      parts.data_ptr(), lse.data_ptr(), cu_k.data_ptr(), int(cache.stride(0)), t,
                      sm, k_unit, v_unit, rq ? rq->data_ptr() : nullptr, rs ? rs->data_ptr() : nullptr,
                      tag ? tag->data_ptr() : nullptr, w, entries);
+        }));
+    attrs["compact_verify_merge"] = py::cpp_function(torch::wrap_pybind_function(
+        [mod](torch::Tensor parts, torch::Tensor lse, torch::Tensor out, int splits) {
+            const auto& v = mod->ready();
+            const int d = v.m.dim;
+            const auto stream = c10::cuda::getCurrentCUDAStream();
+            TORCH_CHECK(out.is_cuda() && out.get_device() == stream.device_index() &&
+                        out.scalar_type() == torch::kBFloat16 && out.is_contiguous() &&
+                        out.dim() == 3 && out.size(2) == d,
+                        "compact verify merge: expected contiguous bf16 out (T, H, D)");
+            const int t = out.size(0), heads = out.size(1);
+            TORCH_CHECK(splits > 0 && splits <= 65535 &&
+                        parts.device() == out.device() && parts.scalar_type() == torch::kFloat32 &&
+                        parts.is_contiguous() &&
+                        parts.sizes() == at::IntArrayRef({splits, t, heads, d}) &&
+                        uintptr_t(parts.data_ptr()) % 16 == 0 &&
+                        uintptr_t(out.data_ptr()) % 8 == 0 &&
+                        lse.device() == out.device() && lse.scalar_type() == torch::kFloat32 &&
+                        lse.is_contiguous() && lse.sizes() == at::IntArrayRef({splits, t, heads}),
+                        "compact verify merge: bad partial or LSE scratch");
+            v.launch(1, dim3(t * heads, d / 128), dim3(32), 0, stream.stream(),
+                     parts.data_ptr(), lse.data_ptr(), out.data_ptr(), splits);
         }));
     attrs["meta"] = meta_of(mod, {"abi", "dim", "page"});
     attrs["preload"] = tkv_devmod::preload_entry(mod);

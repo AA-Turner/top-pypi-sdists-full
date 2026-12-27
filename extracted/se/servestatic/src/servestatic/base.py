@@ -84,14 +84,12 @@ class ServeStaticBase:
 
     def insert_directory(self, root: str | os.PathLike[str], prefix: str) -> None:
         root = os.fspath(root)
-        # Exit early if the directory is already in the list
-        for existing_root, existing_prefix in self.directories:
-            if existing_root == root and existing_prefix == prefix:
-                return
-
         # Later calls to `add_files` overwrite earlier ones, hence we need
         # to store the list of directories in reverse order so later ones
-        # match first when they're checked in "autorefresh" mode
+        # match first when they're checked in "autorefresh" mode. If the same
+        # (root, prefix) is added again, promote it to the front.
+        with contextlib.suppress(ValueError):
+            self.directories.remove((root, prefix))
         self.directories.insert(0, (root, prefix))
 
     def add_files(self, root: str | os.PathLike[str], prefix: str | None = None) -> None:
@@ -108,7 +106,7 @@ class ServeStaticBase:
     def update_files_dictionary(self, root: str, prefix: str) -> None:
         # Build a mapping from paths to the results of `os.stat` calls
         # so we only have to touch the filesystem once
-        stat_cache = dict(scantree(root))
+        stat_cache = dict(scantree(root, should_descend=lambda path: self.path_within_root(root, path)))
         for path in stat_cache:
             relative_path = path[len(root) :]
             relative_url = relative_path.replace("\\", "/")
@@ -130,9 +128,10 @@ class ServeStaticBase:
             index_url = url[: -len(self.index_file)]
             index_no_slash = index_url.rstrip("/")
             self.files[url] = self.redirect(url, index_url)
-            self.files[index_no_slash] = self.redirect(index_no_slash, index_url)
+            if index_no_slash:
+                self.files[index_no_slash] = self.redirect(index_no_slash, index_url)
             url = index_url
-        static_file = self.get_static_file(path, url, stat_cache=stat_cache)
+        static_file = self.get_static_file(path, url, stat_cache=stat_cache, root=root)
         self.files[url] = static_file
 
     def find_file(self, url: str) -> StaticFile | Redirect | None:
@@ -143,8 +142,28 @@ class ServeStaticBase:
             return
         for path in self.candidate_paths_for_url(url):
             with contextlib.suppress(MissingFileError):
-                return self.find_file_at_path(path, url)
+                return self.find_file_at_path(path, url, root=self._find_root_for_path(path, url=url))
         return None
+
+    def _find_root_for_path(self, path: str, url: str | None = None) -> str | None:
+        matching_roots: list[str] = []
+        for root, prefix in self.directories:
+            if url is not None and not (
+                url.startswith(prefix) or (self.index_file is not None and prefix != "/" and url == prefix.rstrip("/"))
+            ):
+                continue
+            if self.path_within_root(root, path):
+                matching_roots.append(root)
+        if not matching_roots:
+            return None
+        # Choose the most specific (deepest) matching root so a broader outer
+        # root cannot relax containment checks for a nested inner root.
+        return max(
+            matching_roots,
+            key=lambda r: len(os.path.normpath(r))
+            if getattr(self, "allow_unsafe_symlinks", False)
+            else len(os.path.realpath(r)),
+        )
 
     def candidate_paths_for_url(self, url: str) -> Iterator[str]:
         for root, prefix in self.directories:
@@ -152,6 +171,8 @@ class ServeStaticBase:
                 path = os.path.join(root, url[len(prefix) :])
                 if self.path_within_root(root, path):
                     yield path
+            elif self.index_file is not None and prefix != "/" and url == prefix.rstrip("/"):
+                yield root
 
     def path_within_root(self, root: str | os.PathLike[str], path: str | os.PathLike[str]) -> bool:
         normalized_root = os.path.normpath(os.fspath(root))
@@ -179,26 +200,34 @@ class ServeStaticBase:
             return os.path.commonpath((root, path)) == root
         return False
 
-    def find_file_at_path(self, path: str, url: str) -> StaticFile | Redirect:
+    def find_file_at_path(
+        self,
+        path: str,
+        url: str,
+        root: str | os.PathLike[str] | None = None,
+    ) -> StaticFile | Redirect:
         if self.is_compressed_variant(path):
             raise MissingFileError(path)
 
         if self.index_file is not None:
             if url.endswith("/"):
                 path = os.path.join(path, self.index_file)
-                return self.get_static_file(path, url)
+                if root and not self.path_within_root(root, path):
+                    raise MissingFileError(path)
+                return self.get_static_file(path, url, root=root)
             if url.endswith(f"/{self.index_file}"):
-                if os.path.isfile(path):
+                if (not root or self.path_within_root(root, path)) and os.path.isfile(path):
                     return self.redirect(url, url[: -len(self.index_file)])
             else:
                 try:
-                    return self.get_static_file(path, url)
+                    return self.get_static_file(path, url, root=root)
                 except IsDirectoryError:
-                    if os.path.isfile(os.path.join(path, self.index_file)):
+                    index_path = os.path.join(path, self.index_file)
+                    if (not root or self.path_within_root(root, index_path)) and os.path.isfile(index_path):
                         return self.redirect(url, f"{url}/")
             raise MissingFileError(path)
 
-        return self.get_static_file(path, url)
+        return self.get_static_file(path, url, root=root)
 
     @staticmethod
     def url_is_canonical(url: str) -> bool:
@@ -206,7 +235,7 @@ class ServeStaticBase:
         Check that the URL path is in canonical format i.e. has normalised
         slashes and no path traversal elements
         """
-        if "\\" in url:
+        if "\\" in url or "\x00" in url or url.startswith("//"):
             return False
         normalised = normpath(url)
         if url.endswith("/") and url != "/":
@@ -215,15 +244,22 @@ class ServeStaticBase:
 
     @staticmethod
     def is_compressed_variant(path: str, stat_cache: dict[str, os.stat_result] | None = None) -> bool:
+        path_lower = path.lower()
         for suffix in (".gz", ".br", ".zstd"):
-            if path.endswith(suffix):
+            if path_lower.endswith(suffix):
                 uncompressed_path = path[: -len(suffix)]
                 if stat_cache is None:
                     return os.path.isfile(uncompressed_path)
                 return uncompressed_path in stat_cache
         return False
 
-    def get_static_file(self, path: str, url: str, stat_cache: dict[str, os.stat_result] | None = None) -> StaticFile:
+    def get_static_file(
+        self,
+        path: str,
+        url: str,
+        stat_cache: dict[str, os.stat_result] | None = None,
+        root: str | os.PathLike[str] | None = None,
+    ) -> StaticFile:
         # Optimization: bail early if file does not exist
         if stat_cache is None and not os.path.exists(path):
             raise MissingFileError(path)
@@ -234,11 +270,14 @@ class ServeStaticBase:
             headers["Access-Control-Allow-Origin"] = "*"
         if self.add_headers_function is not None:
             self.add_headers_function(headers, path, url)
+        encodings = {"zstd": f"{path}.zstd", "gzip": f"{path}.gz", "br": f"{path}.br"}
+        if root is not None:
+            encodings = {enc: alt for enc, alt in encodings.items() if self.path_within_root(root, alt)}
         return StaticFile(
             path,
             headers.items(),
             stat_cache=stat_cache,
-            encodings={"zstd": f"{path}.zstd", "gzip": f"{path}.gz", "br": f"{path}.br"},
+            encodings=encodings,
         )
 
     def add_mime_headers(self, headers: Headers, path: str, url: str) -> None:

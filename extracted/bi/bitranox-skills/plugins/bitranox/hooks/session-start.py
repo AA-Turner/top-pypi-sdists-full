@@ -20,8 +20,6 @@ or slow hook never blocks or delays a session.
 import datetime
 import json
 import os
-import re
-import subprocess
 import sys
 import time
 from collections.abc import Sequence
@@ -29,6 +27,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 import claude_paths
+from lazy_load import lazy_module, lazy_re
 import open_work
 from self_improve_signals import (
     MEMORY_DIRNAME,
@@ -43,6 +42,11 @@ from self_improve_signals import (
     project_unseeded,
     read_contributions,
 )
+
+if TYPE_CHECKING:
+    import subprocess
+else:
+    subprocess = lazy_module("subprocess")
 
 if TYPE_CHECKING:  # the engine is imported lazily at run time, inside _self_heal
     from memory_engine import SlugReason
@@ -294,7 +298,7 @@ def _fit_listing(head, lines, allowed, more):
 #: open item sharing its rank with another line.
 _SHARED_RANK = ("%s %s label%s more than one line of OPEN-WORK.md (closed lines included): give "
                 "the open item a free number before citing it as 'rank N'.\n")
-_ISO_DATE_RX = re.compile(r"(\d{4})-(\d{2})-(\d{2})\??$")
+_ISO_DATE_RX = lazy_re(r"(\d{4})-(\d{2})-(\d{2})\??$")
 #: The whole essentials block must stay small or the harness persists it to a file and injects
 #: only a ~2KB preview, which is how the retrieval rule once stopped reaching context at all.
 #: The open-work block therefore gets what the OTHER blocks left, never a fixed share: a fixed
@@ -385,7 +389,7 @@ _GIT_SCOPE_VARS = ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_OBJECT_DIR
                    "GIT_LITERAL_PATHSPECS", "GIT_GLOB_PATHSPECS", "GIT_NOGLOB_PATHSPECS",
                    "GIT_ICASE_PATHSPECS")
 _BEHIND_READ_UPSTREAM = ("This checkout is %(n)s behind %(ref)s as of the last fetch, so this list "
-                         "is read from %(ref)s. Other files on disk (handover.md too) are older "
+                         "is read from %(ref)s. Other files on disk (a handover too) are older "
                          "than %(ref)s: fast-forward the checkout before reading them.\n")
 _BEHIND_KEPT_LOCAL = ("This checkout is %(n)s behind %(ref)s as of the last fetch and has its own "
                       "changes to OPEN-WORK.md, so this list is the local copy and may be stale: "
@@ -454,7 +458,7 @@ def _due_line(raw, now):
 def open_work_context(proj, today=None, budget=None, now=None):
     """Surface the STANDING backlog, ranked, and - like the contribution queue - do NOT consume it.
 
-    `handover.md` describes one moment and is overwritten wholesale, so anything outliving the
+    A handover describes one moment and is overwritten wholesale, so anything outliving the
     session survives only by being retyped from memory, and shrinks on every rewrite: measured,
     five tracked items lost their sizes and then their heading across three rewrites in one day.
     This block is the durable half, and it prints rank-first so age cannot be mistaken for

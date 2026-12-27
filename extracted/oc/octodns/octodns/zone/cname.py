@@ -3,7 +3,7 @@
 #
 
 from .base import Zone
-from .validator import ValidationReason, ZoneValidator
+from .validator import ValidationReason, ZoneValidator, target_exists
 
 
 class CnameCoexistenceValidator(ZoneValidator):
@@ -96,7 +96,13 @@ class CnameTargetResolvableInZoneZoneValidator(ZoneValidator):
     Checks that ``CNAME`` and ``ALIAS`` records pointing to targets within the
     same zone have a corresponding record at that target. This helps detect
     "dangling" references that can occur after refactors or deletions.
+
+    Because it reports missing records it requires a complete zone and is
+    skipped when the zone is only partially populated, e.g. by
+    ``octodns-validate`` for zones with non-YAML sources.
     '''
+
+    requires_complete_zone = True
 
     def validate(self, zone):
         reasons = []
@@ -105,7 +111,7 @@ class CnameTargetResolvableInZoneZoneValidator(ZoneValidator):
                 target = str(record.value)
                 if zone.owns('A', target):
                     hostname = zone.hostname_from_fqdn(target)
-                    if not zone.get(hostname):
+                    if not target_exists(zone, hostname, record):
                         reasons.append(
                             ValidationReason(
                                 f'{record._type} record "{record.decoded_fqdn}" points to in-zone target "{target}" that does not exist',

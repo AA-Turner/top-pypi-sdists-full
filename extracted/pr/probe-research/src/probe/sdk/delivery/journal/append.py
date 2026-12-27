@@ -285,9 +285,10 @@ class AppendMixin:
             "attempts": 0,
             "last_error": None,
         }
-        event_at = queued_event_at()
-        if event_at:
+        if event_at := queued_event_at():
             op["event_at"] = event_at
+        if self.surface:
+            op["surface"] = self.surface
         if origin := run_write_origin(session):
             op["write_origin"] = origin
         stamp_queued_op(op, run_ref, anchor_run, path_run)

@@ -305,22 +305,19 @@ pub(super) fn emit_stdout(text: &str) -> std::process::ExitCode {
 /// only so `par-mux --list-servers` reads uniformly with the other
 /// client-mode flags.
 pub(super) fn run_list_servers(cli: &Cli) -> std::process::ExitCode {
-    use std::io::Write as _;
     let base = discovery_base(cli);
     let found = par_mux::mux::discovery::enumerate(&base);
-    let mut out = std::io::stdout().lock();
     let default_socket = par_mux::mux::resolve_socket_path(None, None, None);
+    let mut rows = String::new();
     for server in &found.live {
         let row = par_mux::mux::discovery::describe_server(server, Some(&default_socket));
-        if writeln!(out, "{row}").is_err() {
-            break;
-        }
+        rows.push_str(&row);
+        rows.push('\n');
     }
-    let _ = out.flush();
     if found.live.is_empty() {
         eprintln!("par-mux: no running par-mux servers");
     }
-    std::process::ExitCode::SUCCESS
+    emit_stdout(&rows)
 }
 
 /// The registry base this invocation reads and writes: `--state-dir`'s
@@ -441,7 +438,11 @@ pub(super) fn daemon_state_dir(socket: &std::path::Path) -> std::io::Result<Opti
     let Ok(mut client) = par_mux::mux::client::MuxClient::connect(socket) else {
         return Ok(None);
     };
-    let reply = client.send_checked("show-options")?;
+    let reply = client.send_checked("show-options");
+    // `--restart` forks next, which needs this process single-threaded.
+    #[cfg(unix)]
+    client.close_and_join();
+    let reply = reply?;
     reply
         .body
         .iter()
@@ -521,11 +522,22 @@ fn run_status_budgeted(
         .next()
         .unwrap_or_else(|| "?".to_string());
     out.push_str(&format!("displayed: {displayed}\n"));
-    let panes = section(&mut client, "list-panes")
-        .into_iter()
-        .filter(|l| l.starts_with('%'))
-        .count();
+    let rows = section(&mut client, "list-panes");
+    let panes = if rows == ["?"] {
+        "?".to_string()
+    } else {
+        rows.iter()
+            .filter(|l| l.starts_with('%'))
+            .count()
+            .to_string()
+    };
     out.push_str(&format!("panes: {panes}\n"));
+    // Present only while saves fail; an older daemon never says it.
+    for line in section(&mut client, "show-options") {
+        if let Some(reason) = line.strip_prefix("last-save-error=") {
+            out.push_str(&format!("last state save failed: {reason}\n"));
+        }
+    }
     emit_stdout(&out)
 }
 
@@ -1118,5 +1130,37 @@ mod run_command_tests {
         );
         release.send(()).unwrap();
         holder.join().unwrap();
+    }
+}
+
+/// `--restart` forks right after asking for the state directory, and the fork
+/// needs a single-threaded process.
+#[cfg(all(test, unix))]
+mod state_dir_thread_tests {
+    use std::io::{BufRead as _, BufReader, Read as _, Write as _};
+
+    #[test]
+    fn asking_for_the_state_dir_leaves_no_reader_thread() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let socket = dir.path().join("s.sock");
+        let listener = std::os::unix::net::UnixListener::bind(&socket).expect("bind");
+        let daemon = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().expect("accept");
+            let mut line = String::new();
+            BufReader::new(stream.try_clone().expect("clone"))
+                .read_line(&mut line)
+                .expect("command");
+            stream
+                .write_all(b"%begin 1 1 1\nstate-dir=/x\n%end 1 1 1\n")
+                .expect("reply");
+            stream
+        });
+        let answered = super::daemon_state_dir(&socket).expect("reply");
+        assert_eq!(answered.as_deref(), Some("/x"));
+        let mut peer = daemon.join().expect("daemon");
+        // The reader thread holds the connection until it ends.
+        peer.set_nonblocking(true).expect("nonblocking");
+        let end = peer.read(&mut [0u8; 1]);
+        assert!(matches!(end, Ok(0)), "still connected: {end:?}");
     }
 }

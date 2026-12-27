@@ -42,7 +42,8 @@ Homepage = "https://github.com/hardbyte/python-common-expression-language"
 Repository = "https://github.com/hardbyte/python-common-expression-language"
 
 [build-system]
-requires = ["maturin>=1.8,<2.0"]
+# 1.14 is the first maturin that discovers free-threaded (3.14t+) interpreters.
+requires = ["maturin>=1.14,<2.0"]
 build-backend = "maturin"
 
 
@@ -54,8 +55,9 @@ python-source = "python"
 dev = [
     "pytest>=8.4.1",
     "maturin>=1.8.0",
-    "ruff>=0.16.3,<0.17",
-    "mypy>=1.17.1",
+    "ruff>=0.17.8,<0.18",
+    # 2.5.0 rejects the nested dict of callables in stdlib.py
+    "mypy>=1.17.1,!=2.5.0",
 ]
 docs = [
     "mkdocs>=1.5.0",

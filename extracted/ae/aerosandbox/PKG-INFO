@@ -1,6 +1,6 @@
 Metadata-Version: 2.5
 Name: AeroSandbox
-Version: 4.4.1
+Version: 4.5.0
 Summary: AeroSandbox is a Python package that helps you design and optimize aircraft and other engineered systems.
 Project-URL: Homepage, https://peterdsharpe.github.io/AeroSandbox/
 Project-URL: Documentation, https://peterdsharpe.github.io/AeroSandbox/get-started/installation.html

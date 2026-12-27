@@ -9,11 +9,13 @@ interface and implements specific 3D augmentation logic.
 
 import math
 from collections.abc import Mapping
+from itertools import permutations, product
 from typing import Annotated, Any, ClassVar, Final, Literal, Self, cast
 
 import numpy as np
 import torch
-from pydantic import AfterValidator, field_validator, model_validator
+from albucore import ImageInputT, flip_volume
+from pydantic import AfterValidator, NonNegativeInt, field_validator, model_validator
 
 from albumentations.augmentations.crops._sampling import SamplingMethod, sample_3d_crop_shape
 from albumentations.augmentations.geometric import functional as fgeometric
@@ -27,7 +29,12 @@ from albumentations.core.invocation import SamplingContext
 from albumentations.core.keypoints_utils import KeypointsProcessor
 from albumentations.core.pydantic import check_range_bounds, nondecreasing
 from albumentations.core.transform_params import SampledParams, SampledParamsError, TargetSet
-from albumentations.core.transforms_interface import BaseTransformInitSchema, Transform3D
+from albumentations.core.transforms_interface import (
+    BaseTransformInitSchema,
+    BasicTransform,
+    Transform3D,
+    VolumeOnlyTransform,
+)
 from albumentations.core.type_definitions import (
     C4_INVERSE,
     CV2_BORDER_CONSTANT,
@@ -43,21 +50,28 @@ from albumentations.core.type_definitions import (
 __all__ = [
     "Affine3D",
     "CenterCrop3D",
+    "ClipPercentiles",
     "CoarseDropout3D",
+    "CoarseShuffle3D",
     "CubicSymmetry",
     "ElasticTransform3D",
+    "FixedMeanContrast",
     "Flip3D",
     "GridShuffle3D",
     "Pad3D",
     "PadIfNeeded3D",
+    "PatchSwap3D",
     "RandomCrop3D",
     "RandomResizedCrop3D",
     "RandomRotate90_3D",
     "Resize3D",
+    "StdShiftIntensity",
+    "TransposeAxes3D",
 ]
 
 NUM_DIMENSIONS: Final = 3
 AxisIndex3D = Literal[0, 1, 2]
+AxisOrder3D = tuple[AxisIndex3D, AxisIndex3D, AxisIndex3D]
 AxisPair3D = tuple[AxisIndex3D, AxisIndex3D]
 RotationCount3D = Literal[0, 1, 2, 3]
 AxisName3D = Literal["x", "y", "z"]
@@ -70,7 +84,7 @@ PositiveAxisRange3D = Annotated[
 AxisRanges3D = dict[AxisName3D, AxisRange3D]
 PositiveAxisRanges3D = dict[AxisName3D, PositiveAxisRange3D]
 DEFAULT_ROTATION_AXIS_PAIRS: tuple[AxisPair3D, ...] = ((0, 1), (0, 2), (1, 2))
-DEFAULT_FLIP_AXES: tuple[AxisIndex3D, ...] = (0, 1, 2)
+SPATIAL_AXES_3D: tuple[AxisIndex3D, ...] = (0, 1, 2)
 AXIS_NAMES_3D: tuple[AxisName3D, ...] = ("x", "y", "z")
 
 
@@ -2247,13 +2261,13 @@ class CoarseDropout3D(Transform3D):
 
 
 class Flip3D(Transform3D):
-    """Reflect a volume independently across depth, height, and width voxel-index axes while retaining its shape and
-    channel layout.
+    """Reflect a volume across one randomly chosen spatial axis or a subset of axes to vary orientation
+    while keeping masks and landmarks aligned.
 
-    In random mode, each allowed axis is independently reflected, including the empty subset (identity). This samples
-    the full reflection group uniformly. Set `flip_axes` to a fixed subset, including `()`, for reversible test-time
-    augmentation; reflections are self-inverse. This is a voxel-index reflection only: it does not update affine
-    metadata or perform a physical-space reorientation.
+    By default, each allowed axis has a 50% chance of being flipped independently, so the volume can
+    stay unchanged. Set `flip_axes` to a fixed subset, including `()`, for reversible test-time
+    augmentation. Reflections are self-inverse. This operation leaves affine metadata unchanged. NumPy
+    outputs can share storage with the input, including when processing a batch.
 
     Args:
         axes (tuple[int, ...]): Non-empty spatial axes that random mode may flip, in `(depth, height, width)` order.
@@ -2261,6 +2275,8 @@ class Flip3D(Transform3D):
         flip_axes (tuple[int, ...] | None): Fixed subset of `axes` to reflect for deterministic test-time augmentation.
             Use `()` for identity. Default: None.
         p (float): Probability of applying the transform. Default: 1.0.
+        single_axis (bool): If True, choose exactly one axis uniformly from `axes` on each application.
+            A fixed `flip_axes` must then contain exactly one axis. Default: False.
 
     Targets:
         volume, volumes, mask3d, masks3d, keypoints, gradient3d, displacement3d, vector_field3d, normal3d
@@ -2269,6 +2285,8 @@ class Flip3D(Transform3D):
         uint8, float16, float32
 
     Note:
+        - Load random single-axis recipes only with versions that support `single_axis`. Older versions can
+          ignore this option and sample each allowed axis independently.
         - A realized reflection across an odd number of axes emits the `Flip3D` label-mapping event. Its semantic-mask
           mapping applies only to `mask3d` and `masks3d`; keypoint label mappings rename label values without changing
           coordinate-row order.
@@ -2279,7 +2297,7 @@ class Flip3D(Transform3D):
         >>> import numpy as np
         >>> import albumentations as A
         >>> volume = np.arange(2 * 3 * 5, dtype=np.uint8).reshape(2, 3, 5, 1)
-        >>> transform = A.Flip3D(flip_axes=(0, 2), p=1.0)
+        >>> transform = A.Flip3D(axes=(0, 2), single_axis=True)
         >>> result = transform(volume=volume)
         >>> result["volume"].shape
         (2, 3, 5, 1)
@@ -2293,9 +2311,21 @@ class Flip3D(Transform3D):
     _sampling_spatial_rank = None
     _replay_reference_shape = (3, "volume_shape")
 
+    _target_apply_methods: ClassVar[Mapping[str, str]] = {
+        "volumes": "_flip_batch",
+        "masks3d": "_flip_batch",
+    }
+
+    def __init_subclass__(cls, **kwargs: Any) -> None:
+        super().__init_subclass__(**kwargs)
+        # The inherited batch handlers dispatch through the subclass's single-item methods.
+        if cls._target_apply_methods is Flip3D._target_apply_methods:
+            cls._target_apply_methods = {}
+
     class InitSchema(BaseTransformInitSchema):
         axes: tuple[AxisIndex3D, ...]
         flip_axes: tuple[AxisIndex3D, ...] | None
+        single_axis: bool
 
         @model_validator(mode="after")
         def _validate_flip_config(self) -> Self:
@@ -2304,6 +2334,8 @@ class Flip3D(Transform3D):
             if len(self.axes) != len(set(self.axes)):
                 raise ValueError("axes must not contain duplicate spatial axes")
             if self.flip_axes is not None:
+                if self.single_axis and len(self.flip_axes) != 1:
+                    raise ValueError("single_axis=True requires exactly one axis in flip_axes when specified")
                 if len(self.flip_axes) != len(set(self.flip_axes)):
                     raise ValueError("flip_axes must not contain duplicate spatial axes")
                 if not set(self.flip_axes).issubset(self.axes):
@@ -2312,19 +2344,24 @@ class Flip3D(Transform3D):
 
     def __init__(
         self,
-        axes: tuple[AxisIndex3D, ...] = DEFAULT_FLIP_AXES,
+        axes: tuple[AxisIndex3D, ...] = SPATIAL_AXES_3D,
         flip_axes: tuple[AxisIndex3D, ...] | None = None,
         p: float = 1.0,
+        *,
+        single_axis: bool = False,
     ):
         super().__init__(p=p)
         self.axes = axes
         self.flip_axes = flip_axes
+        self.single_axis = single_axis
 
     def get_transform_init_args(self) -> dict[str, Any]:
         """Return constructor arguments while preserving the empty axis tuple that selects deterministic identity
         instead of random sampling.
         """
         args = super().get_transform_init_args()
+        if not self.single_axis and type(self).__init__ is Flip3D.__init__:
+            args.pop("single_axis")
         if self.flip_axes == ():
             args["flip_axes"] = self.flip_axes
         return args
@@ -2338,7 +2375,10 @@ class Flip3D(Transform3D):
     ) -> SampledParams:
         flip_axes = self.flip_axes
         if flip_axes is None:
-            flip_axes = tuple(axis for axis in self.axes if sampling.py_random.random() < 0.5)
+            if self.single_axis:
+                flip_axes = (sampling.py_random.choice(self.axes),)
+            else:
+                flip_axes = tuple(axis for axis in self.axes if sampling.py_random.random() < 0.5)
 
         sampling.applied_overrides["flip_axes"] = flip_axes
         return SampledParams(params={"flip_axes": flip_axes, "volume_shape": _reference_volume_shape(targets)})
@@ -2354,27 +2394,38 @@ class Flip3D(Transform3D):
         flip_axes = params.get("flip_axes", ())
         return "Flip3D" if len(flip_axes) % 2 else None
 
+    def _reads_strided(self, key: str, value: np.ndarray) -> bool:
+        return type(self) is Flip3D
+
     def apply_to_volume(
         self,
-        volume: VolumeType,
+        volume: Annotated[VolumeType, torch.Tensor],
         flip_axes: tuple[AxisIndex3D, ...],
         **params: Any,
     ) -> VolumeType:
         if not flip_axes:
             return volume
-        flipped: np.ndarray = np.flip(volume, axis=flip_axes)
-        return cast("VolumeType", flipped)
+        axes = tuple(axis - 3 for axis in flip_axes) if isinstance(volume, torch.Tensor) else flip_axes
+        return flip_volume(volume, axes)
 
     def apply_to_mask3d(
         self,
-        mask3d: VolumeType,
+        mask3d: Annotated[VolumeType, torch.Tensor],
         flip_axes: tuple[AxisIndex3D, ...],
         **params: Any,
     ) -> VolumeType:
+        return Flip3D.apply_to_volume(self, mask3d, flip_axes)
+
+    def _flip_batch(
+        self,
+        volumes: Annotated[np.ndarray, torch.Tensor],
+        flip_axes: tuple[AxisIndex3D, ...],
+        **params: Any,
+    ) -> np.ndarray:
         if not flip_axes:
-            return mask3d
-        flipped: np.ndarray = np.flip(mask3d, axis=flip_axes)
-        return cast("VolumeType", flipped)
+            return volumes
+        offset = -3 if isinstance(volumes, torch.Tensor) else 1
+        return flip_volume(volumes, tuple(axis + offset for axis in flip_axes))
 
     def _apply_vector_field_target(
         self,
@@ -2410,6 +2461,124 @@ class Flip3D(Transform3D):
         if self.flip_axes is None:
             raise ValueError("Cannot invert Flip3D in random mode. Set flip_axes for TTA.")
         return type(self)(axes=self.axes, flip_axes=self.flip_axes, p=1.0)
+
+
+def _axis_orders(axes: tuple[AxisIndex3D, ...]) -> tuple[AxisOrder3D, ...]:
+    return tuple(
+        (depth, height, width)
+        for depth, height, width in permutations(SPATIAL_AXES_3D)
+        if all(axis == source or axis in axes for axis, source in enumerate((depth, height, width)))
+    )
+
+
+class TransposeAxes3D(Transform3D):
+    """Permute spatial axes without flipping or interpolating voxels to train on scans stored in different
+    axis orders while preserving landmark alignment.
+
+    Swapping two axes reverses orientation and triggers configured label mappings. The identity and
+    cyclic permutations preserve orientation. The output can share storage with the input.
+
+    Args:
+        axes (tuple[int, ...]): Two or three distinct axes eligible for permutation. Depth, height and
+            width are numbered 0, 1 and 2. All permutations, including the identity, are equally likely.
+            Default: (0, 1, 2).
+        order (tuple[int, int, int] | None): Source axes in output depth, height and width order.
+            Axes outside `axes` must stay in place. Default: None (sample a permutation).
+        p (float): Probability of applying the transform. Default: 1.0.
+
+    Targets:
+        volume, volumes, mask3d, masks3d, keypoints, gradient3d, displacement3d, vector_field3d, normal3d
+
+    Image types:
+        uint8, float16, float32
+
+    Examples:
+        >>> import albumentations as A
+        >>> import numpy as np
+        >>> volume = np.zeros((2, 3, 5), dtype=np.float32)
+        >>> pipeline = A.Compose([A.TransposeAxes3D(order=(2, 0, 1))])
+        >>> pipeline(volume=volume)["volume"].shape
+        (5, 2, 3)
+
+    See Also:
+        - `CubicSymmetry`: Include rotations and reflections.
+        - `RandomRotate90_3D`: Rotate in a selected plane by multiples of 90 degrees.
+
+    """
+
+    _targets = VOLUME_GEOMETRIC_TARGETS
+    _sampling_spatial_rank = None
+
+    _target_apply_methods: ClassVar[Mapping[str, str]] = {
+        "volume": "apply_to_volume",
+        "mask3d": "apply_to_volume",
+        "masks3d": "apply_to_volumes",
+    }
+
+    class InitSchema(BaseTransformInitSchema):
+        axes: tuple[AxisIndex3D, ...]
+        order: AxisOrder3D | None
+
+        @model_validator(mode="after")
+        def _validate_axes(self) -> Self:
+            if len(self.axes) < 2 or len(set(self.axes)) != len(self.axes):
+                raise ValueError("axes must contain two or three distinct spatial axes")
+            if self.order is not None and self.order not in _axis_orders(self.axes):
+                raise ValueError("order must permute only the selected axes")
+            return self
+
+    def __init__(
+        self,
+        axes: tuple[AxisIndex3D, ...] = SPATIAL_AXES_3D,
+        order: AxisOrder3D | None = None,
+        p: float = 1.0,
+    ):
+        super().__init__(p=p)
+        self.axes = axes
+        self.order = order
+        self._orders = _axis_orders(axes) if order is None else ()
+
+    def sample_parameters(
+        self,
+        params: dict[str, Any],
+        data: dict[str, Any],
+        targets: TargetSet,
+        sampling: SamplingContext,
+    ) -> SampledParams:
+        order = self.order if self.order is not None else sampling.py_random.choice(self._orders)
+        sampling.applied_overrides["order"] = order
+        return SampledParams(params={"order": order})
+
+    def _get_label_transform_name(self, **params: Any) -> str | None:
+        return "TransposeAxes3D" if params["order"] in ((0, 2, 1), (1, 0, 2), (2, 1, 0)) else None
+
+    def _reads_strided(self, key: str, value: np.ndarray) -> bool:
+        return True
+
+    def apply_to_volume(
+        self,
+        volume: Annotated[VolumeType, torch.Tensor],
+        order: AxisOrder3D,
+        **params: Any,
+    ) -> VolumeType:
+        return f3d.transpose_axes_3d(volume, order)
+
+    def apply_to_volumes(
+        self,
+        volumes: Annotated[np.ndarray, torch.Tensor],
+        order: AxisOrder3D,
+        **params: Any,
+    ) -> np.ndarray:
+        return f3d.transpose_axes_3d(volumes, order, batched=True)
+
+    def apply_to_keypoints(self, keypoints: np.ndarray, order: AxisOrder3D, **params: Any) -> np.ndarray:
+        return f3d.keypoints_transpose_axes_3d(keypoints, order)
+
+    def _apply_vector_field_target(self, target: str, field: np.ndarray, **params: Any) -> np.ndarray:
+        order = params["order"]
+        if order == SPATIAL_AXES_3D:
+            return field
+        return _apply_reindexed_vector_field_3d(field, _CUBE_AXIS_PROBE.transpose(order))
 
 
 class CubicSymmetry(Transform3D):
@@ -2695,6 +2864,520 @@ class RandomRotate90_3D(Transform3D):  # noqa: N801 - Public API name specified 
             group_element=C4_INVERSE[self.group_element],
             p=1.0,
         )
+
+
+PatchOrigin3D = Annotated[tuple[int, int, int], AfterValidator(check_range_bounds(0, None))]
+PatchPair3D = tuple[PatchOrigin3D, PatchOrigin3D]
+
+
+def _patches_overlap(starts: PatchPair3D, patch_size: tuple[int, int, int]) -> bool:
+    first, second = starts
+    return (
+        abs(first[0] - second[0]) < patch_size[0]
+        and abs(first[1] - second[1]) < patch_size[1]
+        and abs(first[2] - second[2]) < patch_size[2]
+    )
+
+
+def _patch_start_limits(targets: TargetSet, patch_size: tuple[int, int, int]) -> tuple[int, int, int]:
+    depth, height, width = targets.ordered[0].raster_shape
+    for view in targets.ordered[1:]:
+        other_depth, other_height, other_width = view.raster_shape
+        depth = min(depth, other_depth)
+        height = min(height, other_height)
+        width = min(width, other_width)
+    patch_depth, patch_height, patch_width = patch_size
+    return (depth - patch_depth, height - patch_height, width - patch_width)
+
+
+def _patches_fit(starts: tuple[PatchOrigin3D, ...], limits: tuple[int, int, int]) -> bool:
+    return all(z <= limits[0] and y <= limits[1] and x <= limits[2] for z, y, x in starts)
+
+
+def _materialize_patch_operation(
+    params: Mapping[str, Any],
+    targets: TargetSet,
+    transform: BasicTransform,
+) -> Mapping[str, Any] | None:
+    starts = params["starts"]
+    if starts is None or not targets.ordered:
+        return None
+    if transform.replay_mode:
+        limits = _patch_start_limits(targets, cast("PatchSwap3D | CoarseShuffle3D", transform).patch_size)
+        if not _patches_fit(starts, limits):
+            return None
+    return params
+
+
+class PatchSwap3D(VolumeOnlyTransform):
+    """Exchange two disjoint cuboids within a volume to disrupt local context while preserving voxel values
+    for self-supervised restoration tasks.
+
+    The same regions move in every channel and every volume in a batch. Masks and annotations stay in
+    place. For targets of different sizes, both patches must fit inside their shared spatial extent.
+    If either patch cannot fit or the pair cannot be separated, all targets stay unchanged.
+    After eight overlapping draws, the transform uses opposite corners.
+
+    Args:
+        patch_size (tuple[int, int, int]): Positive depth, height and width in voxels. Default: (4, 8, 8).
+        starts (tuple[tuple[int, int, int], tuple[int, int, int]] | Literal["identity"] | None): Two
+            nonnegative origins in (depth, height, width) order. The cuboids may touch but cannot overlap.
+            Use "identity" to keep the input unchanged even when a swap would fit. Default: None (random).
+        p (float): Probability of applying the swap. Default: 0.5.
+
+    Targets:
+        volume, volumes
+
+    Image types:
+        uint8, float16, float32
+
+    Examples:
+        >>> import albumentations as A
+        >>> import numpy as np
+        >>> volume = np.arange(8, dtype=np.uint8).reshape(1, 2, 4)
+        >>> swap = A.PatchSwap3D(patch_size=(1, 2, 2), p=1)
+        >>> A.Compose([swap])(volume=volume)["volume"].tolist()
+        [[[2, 3, 0, 1], [6, 7, 4, 5]]]
+
+    See Also:
+        - `GridShuffle3D`: Rearrange whole grid cells together with their annotations.
+        - `CoarseDropout3D`: Replace regions with a fill value.
+
+    """
+
+    _target_apply_methods: ClassVar[Mapping[str, str]] = {"volumes": "apply_to_volume"}
+    _runtime_param_materializer = staticmethod(_materialize_patch_operation)
+
+    class InitSchema(BaseTransformInitSchema):
+        patch_size: Annotated[tuple[int, int, int], AfterValidator(check_range_bounds(1, None))]
+        starts: PatchPair3D | Literal["identity"] | None
+
+        @model_validator(mode="after")
+        def _validate_disjoint_patches(self) -> Self:
+            if isinstance(self.starts, tuple) and _patches_overlap(self.starts, self.patch_size):
+                raise ValueError("starts must define two non-overlapping patches")
+            return self
+
+    def __init__(
+        self,
+        patch_size: tuple[int, int, int] = (4, 8, 8),
+        starts: PatchPair3D | Literal["identity"] | None = None,
+        p: float = 0.5,
+    ):
+        super().__init__(p=p)
+        self.patch_size = patch_size
+        self.starts = starts
+
+    def sample_parameters(
+        self,
+        params: dict[str, Any],
+        data: dict[str, Any],
+        targets: TargetSet,
+        sampling: SamplingContext,
+    ) -> SampledParams:
+        starts = self.starts
+        if starts == "identity" or not targets.ordered:
+            sampling.applied_overrides["starts"] = "identity"
+            return SampledParams(params={"starts": None})
+        limits = _patch_start_limits(targets, self.patch_size)
+        corners = ((0, 0, 0), limits)
+        cannot_fit = (
+            min(limits) < 0 or _patches_overlap(corners, self.patch_size)
+            if starts is None
+            else not _patches_fit(starts, limits)
+        )
+        if cannot_fit:
+            sampling.applied_overrides["starts"] = "identity"
+            return SampledParams(params={"starts": None})
+
+        if starts is None:
+            # One flat draw selects two independent origins, including the last legal start on every axis.
+            columns = limits[2] + 1
+            plane = columns * (limits[1] + 1)
+            count = plane * (limits[0] + 1)
+            for _ in range(8):
+                first, second = divmod(sampling.py_random.randrange(count * count), count)
+                first_z, first_plane = divmod(first, plane)
+                second_z, second_plane = divmod(second, plane)
+                first_y, first_x = divmod(first_plane, columns)
+                second_y, second_x = divmod(second_plane, columns)
+                starts = ((first_z, first_y, first_x), (second_z, second_y, second_x))
+                if not _patches_overlap(starts, self.patch_size):
+                    break
+            else:
+                starts = corners
+            sampling.applied_overrides["starts"] = starts
+        return SampledParams(params={"starts": starts})
+
+    def _reads_strided(self, key: str, value: np.ndarray) -> bool:
+        return True
+
+    def apply_to_volume(
+        self,
+        volume: Annotated[ImageInputT, torch.Tensor],
+        starts: PatchPair3D,
+        **params: Any,
+    ) -> ImageInputT:
+        return f3d.swap_patches_3d(volume, self.patch_size, starts)
+
+
+def _sample_shuffle_starts(
+    limits: tuple[int, int, int],
+    size: tuple[int, int, int],
+    count: int,
+    sampling: SamplingContext,
+) -> tuple[PatchOrigin3D, ...]:
+    rng = sampling.py_random
+    if count == 1:
+        return ((rng.randint(0, limits[0]), rng.randint(0, limits[1]), rng.randint(0, limits[2])),)
+    layers, rows, columns = (limit // step + 1 for limit, step in zip(limits, size, strict=True))
+    capacity = layers * rows * columns
+    z0, y0, x0 = (rng.randint(0, limit % step) for limit, step in zip(limits, size, strict=True))
+    starts = []
+    for index in rng.sample(range(capacity), min(count, capacity)):
+        layer, cell = divmod(index, rows * columns)
+        row, column = divmod(cell, columns)
+        starts.append((z0 + layer * size[0], y0 + row * size[1], x0 + column * size[2]))
+    return tuple(starts)
+
+
+_NEIGHBORING_PATCH_CELLS: Final = tuple(product((-1, 0, 1), repeat=3))
+
+
+def _has_overlapping_patches(starts: tuple[PatchOrigin3D, ...], size: tuple[int, int, int]) -> bool:
+    if len(starts) <= 1:
+        return False
+    depth, height, width = size
+    first_z, first_y, first_x = starts[0]
+    offset = (first_z % depth, first_y % height, first_x % width)
+    if all((z % depth, y % height, x % width) == offset for z, y, x in starts):
+        return len(set(starts)) != len(starts)
+
+    # Overlapping origins can only occupy the same cell or neighboring cells.
+    occupied: dict[tuple[int, int, int], PatchOrigin3D] = {}
+    for origin in starts:
+        z, y, x = origin
+        cell = (z // depth, y // height, x // width)
+        for dz, dy, dx in _NEIGHBORING_PATCH_CELLS:
+            neighbor = occupied.get((cell[0] + dz, cell[1] + dy, cell[2] + dx))
+            if neighbor is not None and _patches_overlap((origin, neighbor), size):
+                return True
+        occupied[cell] = origin
+    return False
+
+
+class FixedMeanContrast(VolumeOnlyTransform):
+    """Scale a volume's contrast around its global mean to change intensity spread while keeping the
+    same center whenever clipping permits.
+
+    Args:
+        factor_range (tuple[float, float]): Inclusive range for the nonnegative contrast factor.
+            Zero produces a constant at the global mean. One preserves the input. Values above one
+            increase contrast. Default: (0.75, 1.25).
+        clip_to_input_bounds (bool): Clip to the minimum and maximum of each input volume when enabled.
+            Otherwise clip to the dtype's image range. Default: False.
+        p (float): Probability of applying the transform. Default: 0.5.
+
+    Targets:
+        volume, volumes
+
+    Image types:
+        uint8, float16, float32
+
+    Note:
+        - The mean includes every channel and voxel in each volume. The same factor applies across a batch.
+        - Clipping or integer quantization can change the mean. Masks and landmarks stay unchanged.
+
+    Examples:
+        >>> import albumentations as A
+        >>> import numpy as np
+        >>> volume = np.array([[[0.25]], [[0.75]]], dtype=np.float32)
+        >>> pipeline = A.Compose([A.FixedMeanContrast(factor_range=(2, 2), p=1)])
+        >>> pipeline(volume=volume)["volume"].ravel().tolist()
+        [0.0, 1.0]
+
+    See Also:
+        - `RandomBrightnessContrast`: Adjust brightness and contrast in images and volumes.
+        - `Invert`: Reverse contrast about the midpoint or individual channel means.
+
+    """
+
+    class InitSchema(BaseTransformInitSchema):
+        factor_range: Annotated[
+            tuple[float, float],
+            AfterValidator(check_range_bounds(0, float(np.finfo(np.float32).max))),
+            AfterValidator(nondecreasing),
+        ]
+        clip_to_input_bounds: bool
+
+    def __init__(
+        self,
+        factor_range: tuple[float, float] = (0.75, 1.25),
+        clip_to_input_bounds: bool = False,
+        p: float = 0.5,
+    ):
+        super().__init__(p=p)
+        self.factor_range = factor_range
+        self.clip_to_input_bounds = clip_to_input_bounds
+
+    def sample_parameters(
+        self,
+        params: dict[str, Any],
+        data: dict[str, Any],
+        targets: TargetSet,
+        sampling: SamplingContext,
+    ) -> SampledParams:
+        lower, upper = self.factor_range
+        factor = lower if lower == upper else sampling.py_random.uniform(lower, upper)
+        sampling.applied_overrides["factor_range"] = (factor, factor)
+        return SampledParams(params={"factor": factor})
+
+    def apply_to_volume(
+        self,
+        volume: Annotated[ImageInputT, torch.Tensor],
+        factor: float,
+        **params: Any,
+    ) -> ImageInputT:
+        return f3d.fixed_mean_contrast(volume, factor, self.clip_to_input_bounds)
+
+
+class ClipPercentiles(VolumeOnlyTransform):
+    """Clamp a volume's intensity tails at chosen percentiles to suppress outliers while preserving
+    values between the two cutoffs.
+
+    Args:
+        percentiles (tuple[float, float]): Lower and upper percentiles from 0 to 100, using linear
+            interpolation between ranks. Equal percentiles select a single value. Default: (1, 99).
+        scope (Literal["volume", "channel"]): Use shared cutoffs from the full volume or separate
+            cutoffs from each channel's spatial values. Default: "volume".
+        p (float): Probability of applying the transform. Default: 0.5.
+
+    Targets:
+        volume, volumes
+
+    Image types:
+        uint8, float16, float32
+
+    Note:
+        - Each volume in a batch computes its own cutoffs. Constant volumes stay unchanged.
+        - Cutoffs are represented in the input dtype. For uint8, fractional cutoffs round to the
+          nearest integer with ties to even.
+
+    Examples:
+        >>> import albumentations as A
+        >>> import numpy as np
+        >>> volume = np.array([[[0, 4, 8, 12]]], dtype=np.uint8)
+        >>> pipeline = A.Compose([A.ClipPercentiles(percentiles=(25, 75), p=1)])
+        >>> pipeline(volume=volume)["volume"].tolist()
+        [[[3, 4, 8, 9]]]
+
+    See Also:
+        - `AutoContrast`: Stretch the remaining intensity range after cutting histogram tails.
+        - `FixedMeanContrast`: Scale deviations around the volume mean.
+
+    """
+
+    class InitSchema(BaseTransformInitSchema):
+        percentiles: Annotated[
+            tuple[float, float], AfterValidator(check_range_bounds(0, 100)), AfterValidator(nondecreasing)
+        ]
+        scope: Literal["volume", "channel"]
+
+    def __init__(
+        self,
+        percentiles: tuple[float, float] = (1, 99),
+        scope: Literal["volume", "channel"] = "volume",
+        p: float = 0.5,
+    ):
+        super().__init__(p=p)
+        self.percentiles = percentiles
+        self.scope = scope
+
+    def apply_to_volume(self, volume: Annotated[ImageInputT, torch.Tensor], **params: Any) -> ImageInputT:
+        return f3d.clip_percentiles(volume, self.percentiles, self.scope)
+
+
+class StdShiftIntensity(VolumeOnlyTransform):
+    """Shift a volume's brightness by a multiple of its population standard deviation to scale the
+    perturbation with the input's contrast.
+
+    Args:
+        factor_range (tuple[float, float]): Inclusive range of signed multipliers. Negative values
+            darken the volume and positive values brighten it. Default: (-0.1, 0.1).
+        scope (Literal["volume", "channel"]): Compute one statistic over every voxel and channel,
+            or compute one over the spatial axes of each channel. Default: "volume".
+        p (float): Probability of applying the transform. Default: 0.5.
+
+    Targets:
+        volume, volumes
+
+    Image types:
+        uint8, float16, float32
+
+    Note:
+        - A batch shares the sampled factor. Each volume computes its own standard deviation.
+        - A zero standard deviation gives zero shift. The output is clipped to the dtype's image range.
+          For uint8, the offset is truncated toward zero before addition.
+
+    Examples:
+        >>> import albumentations as A
+        >>> import numpy as np
+        >>> volume = np.array([[[0.25, 0.75]]], dtype=np.float32)
+        >>> pipeline = A.Compose([A.StdShiftIntensity(factor_range=(0.5, 0.5), p=1)])
+        >>> pipeline(volume=volume)["volume"].tolist()
+        [[[0.375, 0.875]]]
+
+    See Also:
+        - `FixedMeanContrast`: Scale intensity deviations around the volume mean.
+        - `RandomBrightnessContrast`: Adjust brightness with an offset independent of standard deviation.
+
+    """
+
+    class InitSchema(BaseTransformInitSchema):
+        factor_range: Annotated[
+            tuple[float, float],
+            AfterValidator(check_range_bounds(-float(np.finfo(np.float32).max), float(np.finfo(np.float32).max))),
+            AfterValidator(nondecreasing),
+        ]
+        scope: Literal["volume", "channel"]
+
+    def __init__(
+        self,
+        factor_range: tuple[float, float] = (-0.1, 0.1),
+        scope: Literal["volume", "channel"] = "volume",
+        p: float = 0.5,
+    ):
+        super().__init__(p=p)
+        self.factor_range = factor_range
+        self.scope = scope
+
+    def sample_parameters(
+        self,
+        params: dict[str, Any],
+        data: dict[str, Any],
+        targets: TargetSet,
+        sampling: SamplingContext,
+    ) -> SampledParams:
+        lower, upper = self.factor_range
+        factor = lower if lower == upper else sampling.py_random.uniform(lower, upper)
+        sampling.applied_overrides["factor_range"] = (factor, factor)
+        return SampledParams(params={"factor": factor})
+
+    def apply_to_volume(
+        self,
+        volume: Annotated[ImageInputT, torch.Tensor],
+        factor: float,
+        **params: Any,
+    ) -> ImageInputT:
+        return f3d.std_shift_intensity(volume, factor, self.scope)
+
+
+class CoarseShuffle3D(VolumeOnlyTransform):
+    """Shuffle voxels within local cuboids to disrupt texture while preserving each channel's histogram
+    and leaving the surrounding volume unchanged.
+
+    Each channel gets an independent permutation. A batch shares the regions and permutations across items.
+    Masks and annotations stay in place. If a patch cannot fit in every volume, all volumes stay unchanged.
+
+    Args:
+        patch_size (tuple[int, int, int]): Positive depth, height and width in voxels. Default: (4, 8, 8).
+        num_patches (int): Number of non-overlapping cuboids. A single patch can start anywhere it fits.
+            Multiple patches occupy distinct cells of a randomly offset grid, up to its capacity.
+            Zero selects the identity. Default: 1.
+        starts (tuple[tuple[int, int, int], ...] | None): Fixed origins in (depth, height, width) order.
+            Provide one per patch or use None for random locations. Default: None.
+        shuffle_seed (int | None): Nonnegative seed for the within-patch permutations. Set together
+            with `starts` to reproduce the same shuffle. Default: None (sample on each call).
+        p (float): Probability of applying the transform. Default: 0.5.
+
+    Targets:
+        volume, volumes
+
+    Image types:
+        uint8, float16, float32
+
+    Examples:
+        >>> import numpy as np
+        >>> import albumentations as A
+        >>> volume = np.arange(64, dtype=np.uint8).reshape(2, 4, 8)
+        >>> pipeline = A.Compose([A.CoarseShuffle3D(patch_size=(2, 2, 3), num_patches=2, p=1)])
+        >>> output = pipeline(volume=volume)["volume"]
+        >>> np.array_equal(np.sort(output, axis=None), volume.ravel())
+        True
+
+    See Also:
+        - `PatchSwap3D`: Exchange two patches while keeping their contents intact.
+        - `GridShuffle3D`: Move grid cells and associated annotations together.
+
+    """
+
+    _target_apply_methods: ClassVar[Mapping[str, str]] = {"volumes": "apply_to_volume"}
+    _runtime_param_materializer = staticmethod(_materialize_patch_operation)
+
+    class InitSchema(BaseTransformInitSchema):
+        patch_size: Annotated[tuple[int, int, int], AfterValidator(check_range_bounds(1, None))]
+        num_patches: NonNegativeInt
+        starts: tuple[PatchOrigin3D, ...] | None
+        shuffle_seed: NonNegativeInt | None
+
+        @model_validator(mode="after")
+        def _validate_origins(self) -> Self:
+            if self.starts is not None:
+                if len(self.starts) != self.num_patches:
+                    raise ValueError("starts must contain one origin per patch")
+                if _has_overlapping_patches(self.starts, self.patch_size):
+                    raise ValueError("starts must define non-overlapping patches")
+            return self
+
+    def __init__(
+        self,
+        patch_size: tuple[int, int, int] = (4, 8, 8),
+        num_patches: int = 1,
+        starts: tuple[PatchOrigin3D, ...] | None = None,
+        shuffle_seed: int | None = None,
+        p: float = 0.5,
+    ):
+        super().__init__(p=p)
+        self.patch_size = patch_size
+        self.num_patches = num_patches
+        self.starts = starts
+        self.shuffle_seed = shuffle_seed
+
+    def sample_parameters(
+        self,
+        params: dict[str, Any],
+        data: dict[str, Any],
+        targets: TargetSet,
+        sampling: SamplingContext,
+    ) -> SampledParams:
+        starts = self.starts
+        if self.num_patches and targets.ordered and self.patch_size != (1, 1, 1):
+            limits = _patch_start_limits(targets, self.patch_size)
+            if starts is None and min(limits) >= 0:
+                starts = _sample_shuffle_starts(limits, self.patch_size, self.num_patches, sampling)
+            elif starts is not None and not _patches_fit(starts, limits):
+                starts = None
+        else:
+            starts = None
+        if not starts:
+            sampling.applied_overrides.update({"starts": None, "num_patches": 0})
+            return SampledParams(params={"starts": None, "shuffle_seed": None})
+
+        seed = self.shuffle_seed if self.shuffle_seed is not None else sampling.py_random.getrandbits(63)
+        sampling.applied_overrides.update({"num_patches": len(starts), "starts": starts, "shuffle_seed": seed})
+        return SampledParams(params={"starts": starts, "shuffle_seed": seed})
+
+    def _reads_strided(self, key: str, value: np.ndarray) -> bool:
+        return True
+
+    def apply_to_volume(
+        self,
+        volume: Annotated[ImageInputT, torch.Tensor],
+        starts: tuple[PatchOrigin3D, ...],
+        shuffle_seed: int,
+        **params: Any,
+    ) -> ImageInputT:
+        return f3d.shuffle_patches_3d(volume, self.patch_size, starts, np.random.default_rng(shuffle_seed))
 
 
 class GridShuffle3D(Transform3D):

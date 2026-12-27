@@ -7,6 +7,7 @@ from sarj_standards.libs.linting.text_rules.agent_instruction_budget import Agen
 from sarj_standards.libs.linting.text_rules.baseline_gate_regeneration_command import BaselineGateRegenerationCommand
 from sarj_standards.libs.linting.text_rules.build_image_digest import BuildImageDigest
 from sarj_standards.libs.linting.text_rules.cloudbuild_contract import CloudBuildContract
+from sarj_standards.libs.linting.text_rules.cloudbuild_explicit_logging import CloudBuildExplicitLogging
 from sarj_standards.libs.linting.text_rules.curl_without_fail import CurlWithoutFail
 from sarj_standards.libs.linting.text_rules.gh_list_filter_without_limit import GhListFilterWithoutLimit
 from sarj_standards.libs.linting.text_rules.no_bare_python_script_launch import NoBarePythonScriptLaunch
@@ -19,6 +20,7 @@ from sarj_standards.libs.linting.text_rules.require_download_checksum import Req
 from sarj_standards.libs.linting.text_rules.slack_event_text_in_mrkdwn import SlackEventTextInMrkdwn
 from sarj_standards.libs.linting.text_rules.subshell_masked_pipeline_failure import SubshellMaskedPipelineFailure
 from sarj_standards.libs.linting.text_rules.uncollected_test_file import UncollectedTestFile
+from sarj_standards.libs.linting.text_rules.workflow_artifact_missing_files import WorkflowArtifactMissingFiles
 from sarj_standards.libs.linting.text_rules.workflow_artifact_retention import WorkflowArtifactRetention
 from sarj_standards.libs.linting.text_rules.workflow_job_timeout import WorkflowJobTimeout
 from sarj_standards.libs.linting.text_rules.workflow_pull_request_concurrency import WorkflowPullRequestConcurrency
@@ -32,6 +34,7 @@ if TYPE_CHECKING:
 
 REGISTRY: Mapping[str, type[Rule]] = MappingProxyType(
     {
+        WorkflowArtifactMissingFiles.id: WorkflowArtifactMissingFiles,
         WorkflowArtifactRetention.id: WorkflowArtifactRetention,
         WorkflowPullRequestConcurrency.id: WorkflowPullRequestConcurrency,
         SubshellMaskedPipelineFailure.id: SubshellMaskedPipelineFailure,
@@ -39,6 +42,7 @@ REGISTRY: Mapping[str, type[Rule]] = MappingProxyType(
         NoShellComments.id: NoShellComments,
         SlackEventTextInMrkdwn.id: SlackEventTextInMrkdwn,
         CloudBuildContract.id: CloudBuildContract,
+        CloudBuildExplicitLogging.id: CloudBuildExplicitLogging,
         NoBarePythonScriptLaunch.id: NoBarePythonScriptLaunch,
         NoCollapsedSecretsBaseline.id: NoCollapsedSecretsBaseline,
         UncollectedTestFile.id: UncollectedTestFile,

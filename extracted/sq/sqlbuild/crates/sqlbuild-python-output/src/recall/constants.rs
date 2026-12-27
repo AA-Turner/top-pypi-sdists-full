@@ -25,6 +25,10 @@ pub(crate) const RECALL_HISTORY: &str = "Recall history";
 
 /// The database the ClickHouse client takes as none, so the server uses the user's default: a store whose database is missing connects with it to create or report the database.
 pub(crate) const SERVER_DEFAULT_DATABASE: &str = "__default__";
+/// The ClickHouse client setting that bounds each request of a worker's live Recall copy.
+pub(crate) const LIVE_SINK_TIMEOUT_KEY: &str = "send_receive_timeout";
+/// Seconds a worker's live Recall copy waits on one ClickHouse request, so a slow store stops the copy instead of holding up the server's.
+pub(crate) const LIVE_SINK_TIMEOUT_SECONDS: i64 = 2;
 
 /// The compute-log stream index of stdout; every other output index is stderr.
 pub(crate) const STDOUT_STREAM_INDEX: usize = 0;
@@ -171,9 +175,3 @@ pub(crate) const STATEMENT_FAILED: &str = "statement_failed";
 
 /// The invocation a location's Recall delivery pass names when it creates or upgrades the target's store.
 pub(crate) const RECALL_DELIVERY_INVOCATION: &str = "location-recall-delivery";
-
-/// Seconds one delivery pass copies for before it reports and leaves the rest to the next.
-pub(crate) const RECALL_DELIVERY_PASS_SECONDS: u64 = 60;
-
-/// Characters of a failed pass's redacted error that its health report keeps.
-pub(crate) const RECALL_DELIVERY_ERROR_CHARACTERS: usize = 500;

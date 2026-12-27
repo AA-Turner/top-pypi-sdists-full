@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: fastkml
-Version: 1.4.0
+Version: 1.5.0
 Summary: Fast KML processing in python
 Author-email: Christian Ledermann <christian.ledermann@gmail.com>
 License: LGPL
@@ -13,8 +13,6 @@ Classifier: License :: OSI Approved :: GNU Library or Lesser General Public Lice
 Classifier: Operating System :: OS Independent
 Classifier: Programming Language :: Python
 Classifier: Programming Language :: Python :: 3 :: Only
-Classifier: Programming Language :: Python :: 3.9
-Classifier: Programming Language :: Python :: 3.10
 Classifier: Programming Language :: Python :: 3.11
 Classifier: Programming Language :: Python :: 3.12
 Classifier: Programming Language :: Python :: 3.13
@@ -28,8 +26,9 @@ Classifier: Topic :: Software Development :: Libraries
 Classifier: Topic :: Software Development :: Libraries :: Python Modules
 Classifier: Topic :: Text Processing :: Markup :: XML
 Classifier: Typing :: Typed
-Requires-Python: >=3.9
+Requires-Python: >=3.11
 Description-Content-Type: text/x-rst
+License-File: LICENSE
 Requires-Dist: arrow
 Requires-Dist: pygeoif>=1.5
 Requires-Dist: typing-extensions>4
@@ -38,7 +37,7 @@ Requires-Dist: complexipy; extra == "complexity"
 Requires-Dist: lizard; extra == "complexity"
 Requires-Dist: radon; extra == "complexity"
 Provides-Extra: dev
-Requires-Dist: fastkml[complexity,docs,linting,lxml,tests,typing]; extra == "dev"
+Requires-Dist: fastkml[complexity,docs,linting,lxml,pyuppsala,tests,typing]; extra == "dev"
 Requires-Dist: pre-commit; extra == "dev"
 Requires-Dist: shapely; extra == "dev"
 Provides-Extra: docs
@@ -56,15 +55,21 @@ Requires-Dist: ruff; extra == "linting"
 Requires-Dist: yamllint; extra == "linting"
 Provides-Extra: lxml
 Requires-Dist: lxml; extra == "lxml"
+Requires-Dist: xmldiff; extra == "lxml"
+Provides-Extra: pyuppsala
+Requires-Dist: pyuppsala>=0.13.3; extra == "pyuppsala"
 Provides-Extra: tests
-Requires-Dist: hypothesis[dateutil]; extra == "tests"
+Requires-Dist: hypothesis[dateutil]<6.156; extra == "tests"
 Requires-Dist: pytest; extra == "tests"
 Requires-Dist: pytest-cov; extra == "tests"
 Requires-Dist: pytz; extra == "tests"
 Requires-Dist: tzdata; extra == "tests"
 Provides-Extra: typing
-Requires-Dist: mypy; extra == "typing"
-Requires-Dist: types-python-dateutil; extra == "typing"
+Requires-Dist: lxml-stubs; extra == "typing"
+Requires-Dist: pyrefly; extra == "typing"
+Requires-Dist: ty; extra == "typing"
+Requires-Dist: zuban; extra == "typing"
+Dynamic: license-file
 
 FastKML
 =======
@@ -103,7 +108,7 @@ Features
 * **Simple and fast**: Easy-to-use API with fast performance
 * **Geometry support**: Handles geometries as pygeoif_ objects, compatible with any geometry that implements the ``__geo_interface__`` protocol, such as shapely_
 * **Cross-platform compatibility**: Tested on `CPython <https://python.org>`_, `PyPy <https://www.pypy.org/>`_ and `GraalPy <https://www.graalvm.org/python/>`_
-* **Python 3.9+**: Works on alternative Python implementations that support Python *>=3.9*
+* **Python 3.11+**: Works on alternative Python implementations that support Python *>=3.11*
 
 Status
 ======
@@ -190,11 +195,13 @@ Installation
 Basic Installation
 ------------------
 
-Install the package using pip:
+Add FastKML to your project by installing it from PyPI.
+You can install it using uv, pip, or conda.
 
 .. code-block:: bash
 
-    pip install fastkml
+    uv add fastkml
+
 
 This will install FastKML with all required dependencies.
 
@@ -205,7 +212,21 @@ For enhanced performance, install with lxml:
 
 .. code-block:: bash
 
-    pip install "fastkml[lxml]"
+    uv add "fastkml[lxml]"
+
+Alternatively, pyuppsala_ (a pure-Rust, memory-safe XML library) can be used
+in place of lxml:
+
+.. code-block:: bash
+
+    uv add "fastkml[pyuppsala]"
+
+Using pip
+---------
+
+.. code-block:: bash
+
+    pip install fastkml
 
 Using Conda
 -----------
@@ -229,6 +250,7 @@ Optional Dependencies
 ---------------------
 
 * lxml_ - For improved XML parsing performance (recommended)
+* pyuppsala_ - A pure-Rust, memory-safe alternative to lxml
 
 Documentation
 =============
@@ -238,9 +260,9 @@ You can find all of the documentation for FastKML at `fastkml.readthedocs.org <h
 Limitations
 ===========
 
-Currently, the only major feature missing for the full Google Earth experience
-is the `gx extension
-<https://developers.google.com/kml/documentation/kmlreference#kmlextensions>`_.
+FastKML does not model every element of the KML specification -- for example
+``xal:AddressDetails`` and the ``<kml>`` root's arbitrary ``hint`` attribute
+are not currently supported.
 
 Please submit a PR with the features you'd like to see implemented.
 
@@ -251,6 +273,7 @@ We welcome contributions! Please check out our `contributing guide <docs/contrib
 
 .. _pygeoif: https://pypi.python.org/pypi/pygeoif/
 .. _lxml: https://pypi.python.org/pypi/lxml
+.. _pyuppsala: https://pypi.python.org/pypi/pyuppsala
 .. _arrow: https://pypi.python.org/pypi/arrow
 .. _OGC: https://www.ogc.org/standard/kml/
 .. _shapely: https://shapely.readthedocs.io/

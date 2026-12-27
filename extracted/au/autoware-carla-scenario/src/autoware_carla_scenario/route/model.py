@@ -442,6 +442,14 @@ class LaneSegmentSpec:
         opposite_lane: Whether a lane of the opposite direction runs beside
             the road -- on every lanelet of the segment (``yes``), on none
             (``no``), or either.
+        opposite_lane_gap: How wide the unmapped area between the road and
+            its opposite lane is (m), on every lanelet of the segment,
+            abreast of its middle (:meth:`~.geometry.MapFeatures.opposite_gap`):
+            ``0`` where they share a bound, a median's width where the map
+            leaves one between them; a gap a barrier crosses (a kerbed median
+            island) holds no range.  Set, a lanelet without an opposite lane
+            holds no range, so it asks for one (``opposite_lane: no`` with it
+            is refused).
         shape: ``straight``, ``curved_left`` or ``curved_right`` by its net
             heading change (:data:`STRAIGHT_MAX_TURN_DEG`); ``any``.
         stop_line: Whether the segment ends at a stop line no traffic
@@ -453,6 +461,14 @@ class LaneSegmentSpec:
         private: Whether its lanelets lie in a private area (a car park, a
             site) off the public road: every one (``yes``), none (``no``),
             or either.
+        crosswalk: Whether a crosswalk crosses it between its start and its
+            end, away from the junctions it meets: not within
+            :data:`~.geometry.CROSSWALK_WINDOW_M` of one, where a crosswalk
+            crosses the junction's leg (a junction segment's
+            ``crosswalk_entry`` / ``crosswalk_exit``)
+            (:meth:`~.geometry.MapFeatures.lane_crosswalks`).  A mid-block
+            crosswalk; ``crosswalk segment=K`` places on it and
+            ``segment:K:crosswalk`` measures from it.
         speed_limit: The speed limit (km/h, Lanelet2's ``speed_limit``) of
             every lanelet of the segment that has one: a road an ego can be
             put on at a given speed without braking at once to its limit.
@@ -465,11 +481,13 @@ class LaneSegmentSpec:
     lanes_kerb: Range = field(default_factory=Range)
     lanes_offside: Range = field(default_factory=Range)
     opposite_lane: str = "any"
+    opposite_lane_gap: Range = field(default_factory=Range)
     shape: str = "any"
     stop_line: str = "any"
     traffic_light_stop_line: str = "any"
     private: str = "any"
     speed_limit: Range = field(default_factory=Range)
+    crosswalk: str = "any"
     kind: str = "lane"
 
     @property
@@ -649,11 +667,13 @@ _LANE_KEYS = {
     "lanes_kerb",
     "lanes_offside",
     "opposite_lane",
+    "opposite_lane_gap",
     "shape",
     "stop_line",
     "traffic_light_stop_line",
     "private",
     "speed_limit",
+    "crosswalk",
 }
 _JUNCTION_KEYS = {
     "kind",
@@ -772,6 +792,17 @@ def _parse_segment(index: int, raw: Any) -> "LaneSegmentSpec | JunctionSegmentSp
             speed_limit.max is not None and speed_limit.max < 0.0
         ):
             raise ValueError(f"{where}.speed_limit must not be negative")
+        opposite_lane = _tristate(f"{where}.opposite_lane", raw.get("opposite_lane"))
+        gap = Range.parse(f"{where}.opposite_lane_gap", raw.get("opposite_lane_gap"))
+        if (gap.min or 0.0) < 0.0 or (gap.max is not None and gap.max < 0.0):
+            raise ValueError(f"{where}.opposite_lane_gap must not be negative")
+        if gap.is_set and opposite_lane == "no":
+            # A gap is measured to an opposite lane, so a lanelet without
+            # one holds no range: the segment could never match.
+            raise ValueError(
+                f"{where}: opposite_lane_gap measures the way to an opposite"
+                ' lane, so it cannot go with opposite_lane: "no"'
+            )
 
         return _one_naming(
             where,
@@ -781,9 +812,8 @@ def _parse_segment(index: int, raw: Any) -> "LaneSegmentSpec | JunctionSegmentSp
                 lanes_right=lanes("lanes_right"),
                 lanes_kerb=lanes("lanes_kerb"),
                 lanes_offside=lanes("lanes_offside"),
-                opposite_lane=_tristate(
-                    f"{where}.opposite_lane", raw.get("opposite_lane")
-                ),
+                opposite_lane=opposite_lane,
+                opposite_lane_gap=gap,
                 shape=shape,
                 stop_line=_tristate(f"{where}.stop_line", raw.get("stop_line")),
                 traffic_light_stop_line=_tristate(
@@ -792,6 +822,7 @@ def _parse_segment(index: int, raw: Any) -> "LaneSegmentSpec | JunctionSegmentSp
                 ),
                 private=_tristate(f"{where}.private", raw.get("private")),
                 speed_limit=speed_limit,
+                crosswalk=_tristate(f"{where}.crosswalk", raw.get("crosswalk")),
             ),
         )
     if kind == "junction":
@@ -1035,7 +1066,9 @@ class RouteSearchSpec:
         ego_goal: Whether the ego's goal is the route's end.
         ego_goal_margin: How far before the route's end the goal is (m).
         match_index: Which match a run that was not expanded takes.
-        max_matches: How many matches the search returns at most.
+        max_matches: How many matches the search returns at most; with
+            an ``accept`` (the matches a case is made of), how many it
+            accepts (:func:`~.search.find_route_matches`).
         seed: ``None`` keeps the matches in their sorted order; a number
             shuffles them with it (deterministically) before ``max_matches``
             cuts the list, for a sample spread over the map.
@@ -1410,7 +1443,7 @@ class RouteMatch:
             ValueError: On an anchor that names something the route lacks.
         """
         kind, index, end = parse_anchor(anchor or "start")
-        if kind == "cross" or end == "centre":
+        if kind == "cross" or end in _MAP_ANCHORS:
             raise ValueError(
                 f"anchor {anchor!r} is placed on the map, not by the route's "
                 "segments alone: resolve it on the route's frame "
@@ -1604,19 +1637,21 @@ class RouteMatch:
 # Anchors
 # ---------------------------------------------------------------------------
 
-#: ``start``, ``end``, ``segment:K:start|end``, ``junction:K:entry|exit|centre``
+#: ``start``, ``end``, ``segment:K:start|end``, ``junction:K:entry|exit|centre|stop``,
+#: ``segment:K:crosswalk``
 #: or ``cross:K:<approach>[:<turn>[:<path>]]`` (a path only after a turn
 #: other than ``any``: :func:`parse_anchor` refuses ``any:<path>``).
 ANCHOR_PATTERN = re.compile(
-    r"^(?:(start|end)|(segment):(\d+):(start|end)"
-    r"|(junction):(\d+):(entry|exit|centre)"
+    r"^(?:(start|end)|(segment):(\d+):(start|end|crosswalk)"
+    r"|(junction):(\d+):(entry|exit|centre|stop)"
     rf"|(cross):(\d+):((?:{'|'.join(PATH_APPROACHES)})"
     rf"(?::(?:{'|'.join((*PATH_TURNS, 'any'))})(?::[1-9]\d*)?)?))$"
 )
 
 #: The anchors whose route s needs the map, not only the match: where another
-#: path crosses the route, the junction's centre (:func:`anchor_needs_map`).
-_MAP_ANCHORS = ("cross", "centre")
+#: path crosses the route, the junction's centre, the stop line the route
+#: stops at going into it, a lane segment's crosswalk (:func:`anchor_needs_map`).
+_MAP_ANCHORS = ("cross", "centre", "stop", "crosswalk")
 
 
 def parse_anchor(anchor: str) -> tuple[str, int, str]:
@@ -1624,7 +1659,8 @@ def parse_anchor(anchor: str) -> tuple[str, int, str]:
 
     ``cross:K:<approach>[:<turn>[:<path>]]`` gives ``("cross", K,
     "<approach>[:<turn>[:<path>]]")`` (:func:`parse_cross`), and
-    ``junction:K:centre`` ``("junction", K, "centre")``.
+    ``junction:K:centre`` ``("junction", K, "centre")`` (and ``junction:K:stop``
+    ``("junction", K, "stop")``).
 
     Raises:
         ValueError: On text that is not an anchor, and on a ``cross`` anchor
@@ -1634,8 +1670,8 @@ def parse_anchor(anchor: str) -> tuple[str, int, str]:
     if match is None:
         raise ValueError(
             f"{anchor!r} is not a route anchor: write start, end, "
-            "segment:K:start, segment:K:end, junction:K:entry, junction:K:exit, "
-            "junction:K:centre or cross:K:<approach>[:<turn>[:<path>]]"
+            "segment:K:start, segment:K:end, segment:K:crosswalk, junction:K:entry, junction:K:exit, "
+            "junction:K:centre, junction:K:stop or cross:K:<approach>[:<turn>[:<path>]]"
         )
     # These groups always matched.
     if match.group(1):
@@ -1687,7 +1723,9 @@ def parse_cross(end: str) -> tuple[str, Optional[str], Optional[int]]:
 
 def anchor_needs_map(anchor: Optional[str]) -> bool:
     """Whether *anchor*'s route s needs the map's geometry
-    (``cross:...``, ``junction:K:centre``), not only the match's segments:
+    (``cross:...``, ``junction:K:centre``, ``junction:K:stop``,
+    ``segment:K:crosswalk``), not only the
+    match's segments:
     resolved by :func:`~autoware_carla_scenario.route.positions.route_anchor_s`.
     """
     if anchor is None or not str(anchor).strip():
@@ -1697,17 +1735,38 @@ def anchor_needs_map(anchor: Optional[str]) -> bool:
 
 
 def anchor_problem(
-    anchor: Optional[str], segment_count: int, junction_count: int
+    anchor: Optional[str],
+    segment_count: int,
+    junction_count: int,
+    segment_kinds: Optional[Sequence[str]] = None,
 ) -> Optional[str]:
-    """Why *anchor* names nothing on a pattern of that shape, or ``None``."""
+    """Why *anchor* names nothing on a pattern of that shape, or ``None``.
+
+    Given the pattern's *segment_kinds* (``"lane"`` / ``"junction"``, every
+    segment in order), a ``segment:K:crosswalk`` anchor is also refused when
+    segment ``K`` is no lane segment: only a lane segment has a crosswalk of
+    its own (:meth:`~.frame.RouteFrame.lane_crosswalks`), as a
+    ``crosswalk segment=K`` vertex needs one (#4292).
+    """
     if anchor is None or not str(anchor).strip():
         return None
     try:
-        kind, index, _end = parse_anchor(anchor)
+        kind, index, end = parse_anchor(anchor)
     except ValueError as exc:
         return str(exc)
     if kind == "segment" and index >= segment_count:
         return f"anchor {anchor!r}: the route has {segment_count} segment(s)"
+    if (
+        kind == "segment"
+        and end == "crosswalk"
+        and segment_kinds is not None
+        and index < len(segment_kinds)
+        and segment_kinds[index] != "lane"
+    ):
+        return (
+            f"anchor {anchor!r}: the route search's segment {index} is no "
+            "lane segment"
+        )
     if kind in ("junction", "cross") and index >= junction_count:
         return f"anchor {anchor!r}: the route has {junction_count} junction(s)"
     return None

@@ -15,9 +15,96 @@ from wfdb.io._coreio import (
     _split_path,
     warn_deprecated_pn_dir,
 )
-from wfdb.io._signal import _checksum
+from wfdb.io._signal import BIT_RES, _checksum, _digi_nan
 from wfdb.io.annotation import Annotation, format_ann_from_df, wrann
 from wfdb.io.record import SIG_UNITS, Record, rdrecord
+
+
+def _startdate_year(record_id):
+    """Return the year in the EDF+ Startdate of a recording identification.
+
+    Parameters
+    ----------
+    record_id : str
+        The local recording identification field of the EDF header.
+
+    Returns
+    -------
+    int
+        The four-digit year of the Startdate subfield.
+
+    """
+    fields = record_id.split()
+    if len(fields) >= 2 and fields[0] == "Startdate":
+        year = fields[1].split("-")[-1]
+        if len(year) == 4 and year.isdigit():
+            return int(year)
+    raise ValueError(
+        "The start date has the year 'yy', but the recording identification "
+        "has no EDF+ Startdate with a four-digit year"
+    )
+
+
+def _block_duration_field(block_frames, fs):
+    """Return the duration of a data block as text for the EDF header.
+
+    Parameters
+    ----------
+    block_frames : int
+        The number of frames in each data block.
+    fs : float
+        The number of frames per second.
+
+    Returns
+    -------
+    str
+        The duration in seconds, as precise as the 8 characters of the header
+        field allow.
+
+    """
+    duration = block_frames / fs
+    for precision in range(8, 0, -1):
+        field = f"{duration:.{precision}g}"
+        if len(field) <= 8:
+            break
+    return field
+
+
+def _physical_range_fields(physical_min, physical_max):
+    """Return a physical range as text for the EDF header.
+
+    Both ends are rounded to the same decimal place, so that rounding a range
+    around 0 does not shift the signal.
+
+    Parameters
+    ----------
+    physical_min : float
+        The physical value of the digital minimum.
+    physical_max : float
+        The physical value of the digital maximum.
+
+    Returns
+    -------
+    list of str
+        The two ends, as precise as the 8 characters of their header fields
+        allow.
+
+    """
+    values = [physical_min, physical_max]
+    decimals = 7 - math.floor(math.log10(max(abs(v) for v in values)))
+    while True:
+        fields = []
+        for value in values:
+            field = f"{value:.{max(decimals, 0)}f}"
+            if "." in field:
+                field = field.rstrip("0").rstrip(".")
+            if len(field) > 8:
+                # An exponent is shorter for very large and very small values
+                field = f"{value * 10.0**decimals:.0f}e{-decimals}"
+            fields.append(field)
+        if all(len(field) <= 8 for field in fields):
+            return fields
+        decimals -= 1
 
 
 @warn_deprecated_pn_dir
@@ -197,12 +284,19 @@ def read_edf(
     start_date = struct.unpack("<8s", edf_file.read(8))[0].decode(encoding)
     if verbose:
         print(f"Recording Date: {start_date}")
-    start_day, start_month, start_year = [int(i) for i in start_date.split(".")]
-    # This should work for a while
-    if start_year < 1970:
-        start_year += 1900
-    if start_year < 1970:
-        start_year += 100
+    start_day, start_month, start_year = start_date.split(".")
+    start_day = int(start_day)
+    start_month = int(start_month)
+    if start_year.strip().lower() == "yy":
+        # EDF+ writes "yy" for a year outside 1985 to 2084 and gives the
+        # full year in the Startdate of the recording identification.
+        start_year = _startdate_year(record_id)
+    else:
+        # EDF reads a two-digit year 85 to 99 as 1985 to 1999 and 00 to 84 as
+        # 2000 to 2084.
+        start_year = int(start_year)
+        if start_year < 100:
+            start_year += 1900 if start_year >= 85 else 2000
 
     # Start time of recording (hh.mm.ss) (8 bytes)
     start_time = struct.unpack("<8s", edf_file.read(8))[0].decode(encoding)
@@ -585,6 +679,9 @@ def wfdb_to_edf(
     standard signal and unit names specified for EDF is permitted but not
     enforced by `wfdb_to_edf`.
 
+    EDF has no value for missing samples. They are written as the digital value
+    -32768, whatever the format of the WFDB record, as WFDB's ``mit2edf`` does.
+
     Parameters
     ----------
     record_name : str
@@ -723,13 +820,10 @@ def wfdb_to_edf(
         frames_per_block /= 10
         bytes_per_block = samples_per_frame * 2 * frames_per_block
 
-    seconds_per_block = int(frames_per_block / frames_per_second)
-
     if (frames_per_block < 1) and (bytes_per_block < edf_max_block / 60):
         # The number of frames/minute
         frames_per_block = frames_per_minute
         bytes_per_block = 2 * samples_per_frame * frames_per_block
-        seconds_per_block = 60
 
     if bytes_per_block > edf_max_block:
         print(
@@ -739,11 +833,26 @@ def wfdb_to_edf(
             "using 'sampfrom' and 'sampto'."
         )
 
+    # A block holds a whole number of frames, and its duration gives the sampling
+    # frequency when the file is read. If the duration does not fit exactly in
+    # the 8 characters of its header field, use the largest block of up to ten
+    # seconds for which it does. If there is none, keep the rounded duration.
+    block_frames = int(frames_per_block)
+    seconds_per_block = _block_duration_field(block_frames, record.fs)
+    if block_frames / float(seconds_per_block) != record.fs:
+        max_frames = min(edf_max_block // (2 * samples_per_frame), int(10 * record.fs))
+        for frames in range(max_frames, 0, -1):
+            field = _block_duration_field(frames, record.fs)
+            if frames / float(field) == record.fs:
+                block_frames = frames
+                seconds_per_block = field
+                break
+    bytes_per_block = 2 * samples_per_frame * block_frames
+
     # Calculate the number of blocks to be written. The calculation rounds
     # up so that we don't lose any frames, even if the number of frames is not
-    # an exact multiple of frames_per_block
+    # an exact multiple of block_frames
     total_frames = record.sig_len
-    block_frames = int(frames_per_block)
     num_blocks = (total_frames + block_frames - 1) // block_frames
 
     digital_min = []
@@ -752,28 +861,19 @@ def wfdb_to_edf(
     physical_max = []
     # Calculate the physical and digital extrema
     for i in range(record.n_sig):
-        # Invalid ADC resolution in input .hea file
-        if record.adc_res[i] < 1:
-            # Guess the ADC resolution based on format
-            if record.fmt[i] == "24":
-                temp_adc_res = 24
-            elif record.fmt[i] == "32":
-                temp_adc_res = 32
-            elif record.fmt[i] == "80":
-                temp_adc_res = 8
-            elif record.fmt[i] == "212":
-                temp_adc_res = 12
-            elif (record.fmt[i] == "310") or (record.fmt[i] == "311"):
-                temp_adc_res = 10
-            else:
-                temp_adc_res = 16
-        else:
-            temp_adc_res = record.adc_res[i]
+        # An ADC resolution that is omitted or 0 is unknown, so use the resolution
+        # of the signal format. EDF stores up to 16 bits.
+        adc_res = min(record.adc_res[i] or BIT_RES[record.fmt[i]], 16)
         # Determine the physical and digital extrema
-        digital_max.append(int(record.adc_zero[i] + (1 << (temp_adc_res - 1)) - 1))
-        digital_min.append(int(record.adc_zero[i] - (1 << (temp_adc_res - 1))))
+        adc_zero = record.adc_zero[i] or 0
+        digital_max.append(int(adc_zero + (1 << (adc_res - 1)) - 1))
+        digital_min.append(int(adc_zero - (1 << (adc_res - 1))))
         physical_max.append((digital_max[i] - record.baseline[i]) / record.adc_gain[i])
         physical_min.append((digital_min[i] - record.baseline[i]) / record.adc_gain[i])
+    physical_fields = [
+        _physical_range_fields(pmin, pmax)
+        for pmin, pmax in zip(physical_min, physical_max)
+    ]
 
     # The maximum record name length to write is 80 bytes
     if len(record_name_out) > 80:
@@ -781,15 +881,11 @@ def wfdb_to_edf(
     else:
         record_name_write = record_name_out
 
-    # The maximum seconds per block length to write is 8 bytes
-    if len(str(seconds_per_block)) > 8:
-        seconds_per_block_write = seconds_per_block[:7] + "\0"
-    else:
-        seconds_per_block_write = seconds_per_block
-
     # The maximum signal name length to write is 16 bytes
     sig_name_write = len(record.sig_name) * []
     for s in record.sig_name:
+        # The label is left blank if the header has no signal description
+        s = s or ""
         if len(s) > 16:
             sig_name_write.append(s[:15] + "\0")
         else:
@@ -803,22 +899,25 @@ def wfdb_to_edf(
         else:
             units_write.append(s)
 
-    # Configure the output datetime
-    if hasattr("record", "base_datetime"):
-        start_second = int(record.base_datetime.second)
-        start_minute = int(record.base_datetime.minute)
-        start_hour = int(record.base_datetime.hour)
-        start_day = int(record.base_datetime.day)
-        start_month = int(record.base_datetime.month)
-        start_year = int(record.base_datetime.year)
+    # Configure the output datetime. Without a start date, use the start of
+    # the EDF epoch, but keep the start time if the record has one.
+    has_start_date = record.base_date is not None
+    if has_start_date:
+        start_day = record.base_date.day
+        start_month = record.base_date.month
+        start_year = record.base_date.year
     else:
-        # Set date to start of EDF epoch
-        start_second = 0
-        start_minute = 0
-        start_hour = 0
         start_day = 1
         start_month = 1
         start_year = 1985
+    if record.base_time is not None:
+        start_second = record.base_time.second
+        start_minute = record.base_time.minute
+        start_hour = record.base_time.hour
+    else:
+        start_second = 0
+        start_minute = 0
+        start_hour = 0
 
     # Determine the number of bytes in the header
     header_bytes = 256 * (record.n_sig + 1)
@@ -826,7 +925,7 @@ def wfdb_to_edf(
     # Determine the number of samples per data record
     samps_per_record = []
     for spf in record.samps_per_frame:
-        samps_per_record.append(int(frames_per_block) * spf)
+        samps_per_record.append(block_frames * spf)
 
     # Determine the output data
     # NOTE: The output data will be close (+-1) but not equal due to the
@@ -843,6 +942,13 @@ def wfdb_to_edf(
         temp_data = record.adc()
         temp_data = [v for v in np.transpose(temp_data)]
 
+    # Each WFDB format has its own value for missing samples. Write -32768 for all
+    # of them, as mit2edf does.
+    for sig, fmt in zip(temp_data, record.fmt):
+        invalid = _digi_nan(fmt)
+        if invalid is not None:
+            sig[sig == invalid] = -32768
+
     # EDF stores 16-bit samples, and casting would wrap larger values silently
     for sig, name in zip(temp_data, record.sig_name):
         if len(sig) and (np.min(sig) < -32768 or np.max(sig) > 32767):
@@ -851,13 +957,15 @@ def wfdb_to_edf(
                 f"values from {np.min(sig)} to {np.max(sig)}, outside -32768 to "
                 "32767"
             )
-    out_data = np.concatenate(
-        [
-            sig[i * count : (i + 1) * count]
-            for i in range(num_blocks)
-            for sig, count in zip(temp_data, samps_per_record)
-        ]
-    ).astype(np.int16)
+    # Each data block holds every signal's samples in turn, so a signal that
+    # ends inside the last block is padded there with invalid samples, as
+    # mit2edf does, rather than at the end of the file.
+    blocks = []
+    for i in range(num_blocks):
+        for sig, count in zip(temp_data, samps_per_record):
+            part = sig[i * count : (i + 1) * count]
+            blocks.append(np.pad(part, (0, count - len(part)), constant_values=-32768))
+    out_data = np.concatenate(blocks).astype(np.int16)
 
     # Start writing the file
     if output_filename == "":
@@ -885,11 +993,11 @@ def wfdb_to_edf(
         # including an abbreviated month name in English and a full (4-digit)
         # year, as is done here if this information is available in the input
         # record. EDF+ requires this.
-        if hasattr("record", "base_datetime"):
+        if has_start_date:
             f.write(
                 struct.pack(
                     "<80s",
-                    f"Startdate {start_day}-{month_names[start_month - 1]}-{start_year}".encode(
+                    f"Startdate {start_day:02d}-{month_names[start_month - 1]}-{start_year}".encode(
                         "ascii"
                     ),
                 ).replace(b"\x00", b"\x20")
@@ -898,16 +1006,20 @@ def wfdb_to_edf(
             f.write(
                 struct.pack("<80s", b"Startdate not recorded").replace(b"\x00", b"\x20")
             )
-        if edf_plus:
-            print("WARNING: EDF+ requires start date (not specified)")
+            if edf_plus:
+                print("WARNING: EDF+ requires start date (not specified)")
 
-        # Start date of recording (dd.mm.yy) (8 bytes)
+        # Start date of recording (dd.mm.yy) (8 bytes). EDF+ reads a two-digit
+        # year as 1985 to 2084 and asks for the literal "yy" outside that
+        # range, where only the Startdate above gives the year.
+        if 1985 <= start_year <= 2084:
+            year_field = f"{start_year % 100:02d}"
+        else:
+            year_field = "yy"
         f.write(
             struct.pack(
                 "<8s",
-                f"{start_day:02d}.{start_month:02d}.{start_year % 100:02d}".encode(
-                    "ascii"
-                ),
+                f"{start_day:02d}.{start_month:02d}.{year_field}".encode("ascii"),
             ).replace(b"\x00", b"\x20")
         )
 
@@ -943,7 +1055,7 @@ def wfdb_to_edf(
 
         # Duration of a block, in seconds (8 bytes)
         f.write(
-            struct.pack("<8s", f"{seconds_per_block_write:g}".encode("ascii")).replace(
+            struct.pack("<8s", seconds_per_block.encode("ascii")).replace(
                 b"\x00", b"\x20"
             )
         )
@@ -976,20 +1088,12 @@ def wfdb_to_edf(
             )
 
         # Physical minimum (e.g., -500 or 34) (8 bytes each)
-        for pmin in physical_min:
-            f.write(
-                struct.pack("<8s", f"{pmin:g}".encode("ascii")).replace(
-                    b"\x00", b"\x20"
-                )
-            )
+        for pmin, _ in physical_fields:
+            f.write(struct.pack("<8s", pmin.encode("ascii")).replace(b"\x00", b"\x20"))
 
         # Physical maximum (e.g., 500 or 40) (8 bytes each)
-        for pmax in physical_max:
-            f.write(
-                struct.pack("<8s", f"{pmax:g}".encode("ascii")).replace(
-                    b"\x00", b"\x20"
-                )
-            )
+        for _, pmax in physical_fields:
+            f.write(struct.pack("<8s", pmax.encode("ascii")).replace(b"\x00", b"\x20"))
 
         # Digital minimum (e.g., -2048) (8 bytes each)
         for dmin in digital_min:
@@ -1028,33 +1132,26 @@ def wfdb_to_edf(
         # Write the data blocks
         out_data.tofile(f, format="%d")
 
-        # Add the buffer
-        correct_bytes = num_blocks * sum(samps_per_record)
-        current_bytes = len(out_data)
-        num_to_write = correct_bytes - current_bytes
-        for i in range(num_to_write):
-            f.write(b"\x00\x80")
-
     print(f"Header block size: {(record.n_sig + 1) * 256:d} bytes")
     print(
-        f"Data block size: {seconds_per_block:g} seconds ({int(frames_per_block):d} frames or {int(bytes_per_block):d} bytes)"
+        f"Data block size: {seconds_per_block} seconds ({block_frames:d} frames or {bytes_per_block:d} bytes)"
     )
     print(
         "Recording length: {:d} ({:d} data blocks, {:d} frames, {:d} bytes)".format(
             sum(
                 [
                     num_blocks,
-                    num_blocks * int(frames_per_block),
-                    num_blocks * int(bytes_per_block),
+                    num_blocks * block_frames,
+                    num_blocks * bytes_per_block,
                 ]
             ),
             num_blocks,
-            num_blocks * int(frames_per_block),
-            num_blocks * int(bytes_per_block),
+            num_blocks * block_frames,
+            num_blocks * bytes_per_block,
         )
     )
     print(
-        f"Total length of file to be written: {int((record.n_sig + 1) * 256 + num_blocks * bytes_per_block):d} bytes"
+        f"Total length of file to be written: {(record.n_sig + 1) * 256 + num_blocks * bytes_per_block:d} bytes"
     )
 
     if edf_plus:

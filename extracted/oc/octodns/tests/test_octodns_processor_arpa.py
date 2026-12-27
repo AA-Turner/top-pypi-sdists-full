@@ -130,6 +130,8 @@ class TestAutoArpa(TestCase):
             },
             aa._records,
         )
+        # the geo values must not end up in the record's own values
+        self.assertEqual(['1.2.3.4', '1.2.3.5'], record.values)
 
     def test_dynamic(self):
         zone = Zone('unit.tests.', [])
@@ -180,6 +182,8 @@ class TestAutoArpa(TestCase):
                 aa._records[f'{zone}'], 999
             )
             self.assertEqual([(3600, 'dynamic.unit.tests.')], unique_values)
+        # the pool values must not end up in the record's own values
+        self.assertEqual(['1.2.3.4', '1.2.3.5'], record.values)
 
     def test_multiple_names(self):
         zone = Zone('unit.tests.', [])
@@ -386,4 +390,31 @@ class TestAutoArpa(TestCase):
         self.assertEqual(
             {'4.3.2.1.in-addr.arpa.': [(999, 3600, 'wildcard.unit.tests.')]},
             aa._records,
+        )
+
+    def test_wildcard_below_name(self):
+        zone = Zone('unit.tests.', [])
+        for name in ('*.sub', 'www'):
+            record = Record.new(
+                zone, name, {'ttl': 32, 'type': 'A', 'value': '1.2.3.4'}
+            )
+            zone.add_record(record)
+
+        # with defaults, wildcards are ignored wherever they are in the zone,
+        # they aren't valid PTR values
+        aa = AutoArpa('auto-arpa')
+        aa.process_source_zone(zone, [])
+        arpa = Zone('3.2.1.in-addr.arpa.', [])
+        aa.populate(arpa)
+        (ptr,) = arpa.records
+        self.assertEqual(['www.unit.tests.'], ptr.values)
+
+        # with a wildcard fill-in set they are included using it
+        aa = AutoArpa('auto-arpa', wildcard_replacement='wildcard')
+        aa.process_source_zone(zone, [])
+        arpa = Zone('3.2.1.in-addr.arpa.', [])
+        aa.populate(arpa)
+        (ptr,) = arpa.records
+        self.assertEqual(
+            ['wildcard.sub.unit.tests.', 'www.unit.tests.'], ptr.values
         )

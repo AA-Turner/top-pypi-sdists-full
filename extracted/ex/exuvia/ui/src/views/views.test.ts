@@ -114,6 +114,11 @@ describe("evaluateBundle", () => {
 describe("protocol", () => {
   it("accepts only well-formed messages on its channel", () => {
     expect(isToHost({ channel: CHANNEL, type: "ready" })).toBe(true);
+    expect(isToHost({ channel: CHANNEL, type: "context", context: { region: "South" } })).toBe(true);
+    expect(isToHost({ channel: CHANNEL, type: "context", context: null })).toBe(true);
+    expect(isToHost({ channel: CHANNEL, type: "context", context: ["South"] })).toBe(false);
+    expect(isToHost({ channel: CHANNEL, type: "context", context: { rows: "x".repeat(5000) } })).toBe(false);
+    expect(isToHost({ channel: CHANNEL, type: "context", context: { n: 1n } })).toBe(false); // not JSON
     expect(isToHost({ channel: CHANNEL, type: "request", id: 1, method: "table", args: { node: "prices" } })).toBe(true);
     expect(isToHost({ channel: CHANNEL, type: "request", id: 1, method: "query", args: { sql: "select 1" } })).toBe(true);
     expect(isToHost({ channel: CHANNEL, type: "request", id: 1, method: "setParams", args: { params: { as_of: "x" } } })).toBe(true);
@@ -175,11 +180,21 @@ describe("host", () => {
     // Bytes the frame already holds (its pictures, fonts, models), never an address.
     expect(csp).toContain("connect-src data: blob:;");
     expect(csp).toContain("script-src 'nonce-abc123' 'unsafe-eval'");
+    expect(csp).toContain("form-action 'none'");
+    expect(csp).toContain("base-uri 'none'");
     expect(csp).not.toMatch(/https?:|'self'|\*|script-src[^;]*'unsafe-inline'/);
     expect(doc).not.toMatch(/<script[^>]* src=/);
     expect(doc.match(/<script/g)).toHaveLength(1);
     expect(doc).toContain('<script nonce="abc123">');
     expect(doc).toContain(`"${CHANNEL}"`);
+  });
+
+  it("allows React form onSubmit in the sandbox while CSP still blocks actual form navigation (#857)", () => {
+    const frameSrc = readFileSync(new URL("./frame.tsx", import.meta.url), "utf8");
+    expect(frameSrc).toContain('sandbox="allow-scripts allow-forms"');
+    expect(frameSrc).not.toContain('sandbox="allow-scripts"');
+    const csp = /Content-Security-Policy" content="([^"]+)"/.exec(frameDocument(false, "n"))?.[1] ?? "";
+    expect(csp).toContain("form-action 'none'");
   });
 
   it("keeps the frame on its srcdoc: the page lets no frame go to an address", () => {

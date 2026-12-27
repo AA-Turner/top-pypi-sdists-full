@@ -7,6 +7,7 @@ class ContainerLogsCauseCause(StrEnum):
     HEALTH_CHECK_FAILING = "health_check_failing"
     MISSING_ENV = "missing_env"
     MODULE_MISSING = "module_missing"
+    NEEDS_ROOT = "needs_root"
     PERMISSION_DENIED = "permission_denied"
     PORT_IN_USE = "port_in_use"
     SLOW_START = "slow_start"

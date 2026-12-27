@@ -106,6 +106,8 @@ pub struct MuxClient {
     /// wake so the handle dropping closes the connection instead of leaving
     /// it to whichever daemon push arrives next.
     closed: Arc<AtomicBool>,
+    #[cfg_attr(not(unix), allow(dead_code))]
+    reader: Option<std::thread::JoinHandle<()>>,
 }
 
 /// Who a not-yet-arrived reply block belongs to.
@@ -285,6 +287,7 @@ impl MuxClient {
     }
 
     fn from_stream(stream: LocalStream) -> io::Result<Self> {
+        #[cfg(unix)]
         use interprocess::local_socket::traits::Stream as _;
 
         let writer = stream.try_clone()?;
@@ -299,7 +302,7 @@ impl MuxClient {
         let _ = stream.set_recv_timeout(Some(CLIENT_READER_POLL));
         let closed = Arc::new(AtomicBool::new(false));
         let reader_closed = Arc::clone(&closed);
-        std::thread::spawn(move || {
+        let reader = std::thread::spawn(move || {
             reader_loop(stream, reply_tx, notification_tx, &discard, reader_closed)
         });
         Ok(Self {
@@ -312,7 +315,22 @@ impl MuxClient {
             completed: VecDeque::new(),
             next_token: 0,
             closed,
+            reader: Some(reader),
         })
+    }
+
+    /// Drop the handle and wait for its reader thread to end, within
+    /// [`CLIENT_READER_POLL`]: a caller that forks next must have one thread.
+    // Unix only: a named pipe's read has no timeout to end it.
+    #[cfg(unix)]
+    #[doc(hidden)]
+    pub fn close_and_join(mut self) {
+        let reader = self.reader.take();
+        drop(self);
+        if let Some(reader) = reader {
+            // A reader that panicked has ended too.
+            let _ = reader.join();
+        }
     }
 
     /// Run one command and return its reply block's body lines.
@@ -515,23 +533,33 @@ pub struct Reply {
     /// row off the daemon grid. `false` for every other reply, on an error
     /// close, and from a daemon older than the flag.
     pub reflow: bool,
+    /// The replayed pane's keyboard state, which the body does not carry:
+    /// its Kitty keyboard flags (`kbd=<flags>`) and modifyOtherKeys level
+    /// (`mok=<level>`). `None` from a daemon that does not say.
+    pub keyboard: Option<(u16, u8)>,
 }
 
 /// The daemon's flag space on a reply's closing line (`%end <command-number>
 /// <ok> …`): the replay fence `gen=<N>` (card 01a205ba) and the replayed
-/// pane's resize reflow `reflow=1` (card 01a22d75). Only the tokens after
-/// the fixed prefix read as flags.
-fn closing_flags(line: &str) -> (Option<u64>, bool) {
+/// pane's resize reflow `reflow=1` (card 01a22d75) and keyboard state
+/// `kbd=<flags> mok=<level>`. Only the tokens after the fixed prefix read as
+/// flags.
+fn closing_flags(line: &str) -> (Option<u64>, bool, Option<(u16, u8)>) {
     let mut generation = None;
     let mut reflow = false;
+    let (mut keyboard, mut modify_other_keys) = (None, None);
     for token in line.split_whitespace().skip(3) {
         if let Some(digits) = token.strip_prefix("gen=") {
             generation = digits.parse().ok();
         } else if token == "reflow=1" {
             reflow = true;
+        } else if let Some(digits) = token.strip_prefix("kbd=") {
+            keyboard = digits.parse().ok();
+        } else if let Some(digits) = token.strip_prefix("mok=") {
+            modify_other_keys = digits.parse().ok();
         }
     }
-    (generation, reflow)
+    (generation, reflow, keyboard.zip(modify_other_keys))
 }
 
 impl Drop for MuxClient {
@@ -542,9 +570,19 @@ impl Drop for MuxClient {
         // dead channel. Flag it instead: with a recv timeout set (Unix), the
         // reader wakes within [`CLIENT_READER_POLL`], drops the stream, and
         // the daemon sees EOF. Named pipes (Windows) reject recv timeouts,
-        // so there the close still waits for the next push — the flag makes
-        // that push terminal rather than ignored.
+        // so there a command is sent to make the daemon answer: without it a
+        // quiet daemon keeps this dropped client attached, with its size claim.
         self.closed.store(true, Ordering::Relaxed);
+        #[cfg(windows)]
+        {
+            if let Ok(mut wake) = self.writer.try_clone() {
+                // Off this thread: a write to a hung daemon can block.
+                std::thread::spawn(move || {
+                    let _ = writeln!(wake, "version");
+                    let _ = wake.flush();
+                });
+            }
+        }
     }
 }
 
@@ -734,12 +772,13 @@ fn reader_loop(
                 // The closing line's trailing tokens are the daemon's flag
                 // space: the replay fence and the replayed pane's resize
                 // reflow ride there (cards 01a205ba, 01a22d75).
-                let (generation, reflow) = closing_flags(&line);
+                let (generation, reflow, keyboard) = closing_flags(&line);
                 let reply = Reply {
                     body,
                     ok: kind == Framing::End,
                     generation,
                     reflow,
+                    keyboard,
                 };
                 if reply_tx.send(reply).is_err() {
                     break;
@@ -1371,6 +1410,7 @@ mod tests {
                 ok: true,
                 generation: None,
                 reflow: false,
+                keyboard: None,
             },
             "mismatched framing numbers are content"
         );
@@ -1394,6 +1434,7 @@ mod tests {
                 ok: false,
                 generation: None,
                 reflow: false,
+                keyboard: None,
             }
         );
 
@@ -1565,6 +1606,40 @@ mod tests {
             );
             std::thread::sleep(Duration::from_millis(2));
         }
+    }
+
+    /// A dropped handle leaves the daemon even when the daemon pushes
+    /// nothing: the server reads EOF.
+    #[test]
+    fn a_dropped_client_disconnects_from_a_quiet_daemon() {
+        use interprocess::TryClone as _;
+        use std::io::Write as _;
+        let (_dir, socket) = temp_socket("drop.sock");
+        let listener = bind_local_listener(&socket).expect("bind");
+        let (ended_tx, ended) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let stream = listener.accept().expect("accept");
+            let mut writer = stream.try_clone().expect("clone");
+            for (i, line) in std::io::BufReader::new(stream).lines().enumerate() {
+                if line.is_err() {
+                    break;
+                }
+                let reply = crate::mux::emit_block(i as u32, "ok", true);
+                if writer.write_all(reply.as_bytes()).is_err() {
+                    break;
+                }
+            }
+            let _ = ended_tx.send(());
+        });
+        let mut client = MuxClient::connect(&socket).expect("connect");
+        client.send_checked("version").expect("a reply");
+        // A drop that beats the reader to its next read ends it without a
+        // wake; nothing reports that the read has begun.
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        drop(client);
+        ended
+            .recv_timeout(std::time::Duration::from_secs(20))
+            .expect("the daemon never saw the dropped client leave");
     }
 
     /// `read_daemon_line` strips `\n` and one preceding `\r` like `Lines`,
@@ -2005,13 +2080,25 @@ mod tests {
     /// after the fixed prefix read as flags, and only `reflow=1` counts.
     #[test]
     fn closing_flags_carry_the_fence_and_the_replay_reflow() {
-        assert_eq!(closing_flags("%end 7 1 gen=42 reflow=1"), (Some(42), true));
-        assert_eq!(closing_flags("%end 7 1 reflow=1"), (None, true));
-        assert_eq!(closing_flags("%end 7 1 gen=42"), (Some(42), false));
+        assert_eq!(
+            closing_flags("%end 7 1 gen=42 reflow=1"),
+            (Some(42), true, None)
+        );
+        assert_eq!(closing_flags("%end 7 1 reflow=1"), (None, true, None));
+        assert_eq!(closing_flags("%end 7 1 gen=42"), (Some(42), false, None));
         // A pre-flag daemon's plain close, and malformed values.
-        assert_eq!(closing_flags("%end 7 1"), (None, false));
-        assert_eq!(closing_flags("%error 7 1 gen=x reflow=0"), (None, false));
+        assert_eq!(closing_flags("%end 7 1"), (None, false, None));
+        assert_eq!(
+            closing_flags("%end 7 1 gen=4 reflow=1 kbd=5 mok=0"),
+            (Some(4), true, Some((5, 0)))
+        );
+        // One token alone says nothing.
+        assert_eq!(closing_flags("%end 7 1 kbd=5"), (None, false, None));
+        assert_eq!(
+            closing_flags("%error 7 1 gen=x reflow=0"),
+            (None, false, None)
+        );
         // The command number is not a flag.
-        assert_eq!(closing_flags("%end gen=1 1 reflow=1"), (None, true));
+        assert_eq!(closing_flags("%end gen=1 1 reflow=1"), (None, true, None));
     }
 }

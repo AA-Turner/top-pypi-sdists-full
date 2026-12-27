@@ -46,6 +46,7 @@ __all__ = [
     "build_off_road_fraction_condition",
     "build_entity_lane_position_condition",
     "build_entity_road_position_condition",
+    "build_route_arrival_time_condition",
     "build_route_progress_condition",
     "build_speed_condition",
     "build_standstill_condition",
@@ -56,6 +57,8 @@ __all__ = [
     "build_entity_distance_condition",
     "build_distance_condition",
     "build_area_distance_condition",
+    "build_entity_sight_condition",
+    "build_place_sight_condition",
     "build_relative_speed_condition",
     "build_entity_count_condition",
     "build_ttc_condition",
@@ -501,6 +504,29 @@ def build_entity_road_position_condition(
     )
 
 
+def build_route_arrival_time_condition(
+    compiled: "CompiledCondition",
+    children: "list[BaseCondition]",
+    ctx: "BuildContext",
+) -> "BaseCondition":
+    """Build a :class:`RouteArrivalTimeCondition`."""
+    from ..conditions import RouteArrivalTimeCondition  # noqa: PLC0415
+    from ..conditions import ComparisonRule  # noqa: PLC0415
+
+    params = compiled.params
+    return RouteArrivalTimeCondition(
+        entity_name=(str(params["entity"]) if params["entity"] is not None else None),
+        seconds=params["seconds"],
+        rule=ComparisonRule[str(params["rule"]).upper()],
+        anchor=(str(params["anchor"]) if params["anchor"] is not None else None),
+        value=params["value"],
+        tolerance=params["tolerance"],
+        partner=(str(params["partner"]) if params["partner"] is not None else None),
+        partner_speed_ms=params["partner_speed_ms"],
+        label=compiled.label,
+    )
+
+
 def build_route_progress_condition(
     compiled: "CompiledCondition",
     children: "list[BaseCondition]",
@@ -703,6 +729,7 @@ def build_distance_condition(
     from ..conditions import EntityPositionDistanceCondition  # noqa: PLC0415
     from ..trajectory.authoring import authored_place  # noqa: PLC0415
     from ..conditions import ComparisonRule  # noqa: PLC0415
+    from ..conditions import RelativeDistanceType  # noqa: PLC0415
 
     params = compiled.params
     position = authored_place(
@@ -716,6 +743,7 @@ def build_distance_condition(
         value=params["distance"],
         rule=ComparisonRule[str(params["rule"]).upper()],
         tolerance=params["tolerance"],
+        distance_type=RelativeDistanceType[str(params["distance_type"])],
         label=compiled.label,
     )
 
@@ -745,6 +773,58 @@ def build_area_distance_condition(
         tolerance=params["tolerance"],
         label=compiled.label,
         levels=str(params["levels"]),
+    )
+
+
+def build_entity_sight_condition(
+    compiled: "CompiledCondition",
+    children: "list[BaseCondition]",
+    ctx: "BuildContext",
+) -> "BaseCondition":
+    """Build an :class:`EntitySightCondition`."""
+    from ..conditions import EntitySightCondition  # noqa: PLC0415
+    from ..conditions import SightState  # noqa: PLC0415
+    from ..conditions import SightLayer  # noqa: PLC0415
+
+    params = compiled.params
+    return EntitySightCondition(
+        observer=str(params["observer"]),
+        target=str(params["target"]),
+        state=SightState[str(params["state"])],
+        eye_height=params["eye_height"],
+        layer=SightLayer[str(params["layer"])],
+        label=compiled.label,
+    )
+
+
+def build_place_sight_condition(
+    compiled: "CompiledCondition",
+    children: "list[BaseCondition]",
+    ctx: "BuildContext",
+) -> "BaseCondition":
+    """Build a :class:`PlaceSightCondition`."""
+    from ..conditions import PlaceSightCondition  # noqa: PLC0415
+    from ..trajectory.authoring import authored_place  # noqa: PLC0415
+    from ..conditions import SightState  # noqa: PLC0415
+    from ..conditions import SightLayer  # noqa: PLC0415
+
+    params = compiled.params
+    position = authored_place(
+        lanelet_id=params["lanelet_id"],
+        s=params["s"],
+        t=params["t"],
+        route_vertex=params["route_pose"],
+    )
+    return PlaceSightCondition(
+        observer=str(params["observer"]),
+        position=position,
+        state=SightState[str(params["state"])],
+        length=params["length"],
+        width=params["width"],
+        height=params["height"],
+        eye_height=params["eye_height"],
+        layer=SightLayer[str(params["layer"])],
+        label=compiled.label,
     )
 
 
@@ -1218,6 +1298,7 @@ def build_construction_zone_action(
         timing=timing,
         label=compiled.label,
         route_pose=route_pose,
+        close_road=params["close_road"],
     )
 
 
@@ -1980,6 +2061,7 @@ def build_arrive_together_action(
         actor_reference=actor_reference,
         condition=condition,
         timing=timing,
+        min_speed_ms=params["min_speed_ms"],
         label=compiled.label,
         once=compiled.node.once,
     )

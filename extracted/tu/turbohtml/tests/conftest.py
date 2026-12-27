@@ -5,6 +5,7 @@ import subprocess  # ruff:ignore[suspicious-subprocess-import]  # runs a fixed a
 import sys
 import sysconfig
 from pathlib import Path
+from types import MappingProxyType
 from typing import TYPE_CHECKING, Final, TypeVar
 
 import pytest
@@ -52,6 +53,24 @@ def xslt_result_tree_bytes() -> Iterator[Callable[[int], None]]:  # pragma: no c
         yield setter
     finally:
         setter(0)
+
+
+@pytest.fixture
+def query_memo_limit() -> Iterator[int]:
+    # The selector query memo limit for the test: a C coverage build lowers it so a test fills 2**15 entries rather than
+    # 2**21, while other builds keep the default through a stand-in that converts the size as the hook does.
+    setter: Callable[[int], object] = getattr(_html, "_coverage_query_memo_limit", lambda limit: limit.to_bytes(8))
+    limit = _QUERY_MEMO_LIMITS[hasattr(_html, "_coverage_query_memo_limit")]
+    with pytest.raises(OverflowError):
+        setter(-1)
+    setter(limit)
+    try:
+        yield limit
+    finally:
+        setter(0)
+
+
+_QUERY_MEMO_LIMITS: Final[MappingProxyType[bool, int]] = MappingProxyType({False: 1 << 21, True: 1 << 15})
 
 
 def pytest_collection_finish() -> None:

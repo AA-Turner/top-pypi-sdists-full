@@ -3,12 +3,13 @@ Command for backup database.
 """
 
 import json
+import warnings
 
 from django.core.files.base import ContentFile
 from django.core.management.base import CommandError
 
 from dbbackup import settings, utils
-from dbbackup.db.base import get_connector
+from dbbackup.db.base import BaseCommandDBConnector, get_connector
 from dbbackup.management.commands._base import BaseDbBackupCommand, make_option
 from dbbackup.signals import post_backup, pre_backup
 from dbbackup.storage import StorageError, get_storage
@@ -17,6 +18,8 @@ from dbbackup.storage import StorageError, get_storage
 class Command(BaseDbBackupCommand):
     help = "Backup a database, encrypt and/or compress."
     content_type = "db"
+    dump_options = None
+    dump_suffix = None
 
     option_list = (
         *BaseDbBackupCommand.option_list,
@@ -44,6 +47,23 @@ class Command(BaseDbBackupCommand):
             default=[],
             help="Specify schema(s) to backup. Can be used multiple times.",
         ),
+        make_option(
+            "--dump-options",
+            default=None,
+            help=(
+                "Additional options passed to the database dump command "
+                "(command-line connectors only; overrides DBBACKUP_CONNECTORS DUMP_OPTIONS). "
+                "Use '=' for values starting with '-', e.g. --dump-options='--no-owner'."
+            ),
+        ),
+        make_option(
+            "--dump-suffix",
+            default=None,
+            help=(
+                "Deprecated: use --dump-options instead. "
+                "Additional suffix arguments appended to the database dump command."
+            ),
+        ),
     )
 
     @utils.email_uncaught_exception
@@ -63,18 +83,45 @@ class Command(BaseDbBackupCommand):
         self.exclude_tables = options.get("exclude_tables")
         self.storage = get_storage()
         self.schemas = options.get("schema")
+        self.dump_options = options.get("dump_options")
+        self.dump_suffix = options.get("dump_suffix")
+        if self.dump_options is not None and self.dump_suffix is not None:
+            msg = "Cannot combine --dump-options with deprecated --dump-suffix. Use --dump-options only."
+            raise CommandError(msg)
+        self._warned_cli_dump_suffix = False
+        if self.dump_suffix is not None:
+            warnings.warn(
+                "--dump-suffix is deprecated and will be removed in a future release. Use --dump-options instead.",
+                DeprecationWarning,
+                stacklevel=2,
+            )
+            self._warned_cli_dump_suffix = True
 
         self.database = options.get("database") or ""
 
-        for database_key in self._get_database_keys():
+        database_keys = self._get_database_keys()
+        if self.path and len(database_keys) > 1:
+            # A single --output-path target would be silently overwritten by
+            # every database's backup (regression: multi-DB + --output-path).
+            msg = (
+                "The --output-path option cannot be used with multiple databases "
+                "because each backup would overwrite the previous one. "
+                "Back up the databases separately or omit --output-path."
+            )
+            raise CommandError(msg)
+
+        for database_key in database_keys:
             self.connector = get_connector(database_key)
             if self.connector and self.exclude_tables:
-                self.connector.exclude.extend(list(self.exclude_tables.replace(" ", "").split(",")))
+                # Filter out empty items so trailing/double commas don't
+                # inject an empty table name into the exclude list.
+                excluded = [t for t in self.exclude_tables.replace(" ", "").split(",") if t]
+                self.connector.exclude.extend(excluded)
             database = self.connector.settings
             try:
                 self._save_new_backup(database)
                 if self.clean:
-                    self._cleanup_old_backups(database=database_key)
+                    self._cleanup_old_backups(database=database_key, servername=self.servername)
             except StorageError as err:
                 raise CommandError(err) from err
 
@@ -122,6 +169,26 @@ class Command(BaseDbBackupCommand):
         """
         self.logger.info("Backing Up Database: %s", database["NAME"])
 
+        if self.dump_options is not None:
+            if isinstance(self.connector, BaseCommandDBConnector):
+                self.connector.dump_options = self.dump_options
+                self.connector.dump_suffix = ""
+            else:
+                self.logger.warning(
+                    "--dump-options is only supported by command-line connectors; ignoring for %s.",
+                    self.connector.__class__.__name__,
+                )
+        elif self.dump_suffix is not None:
+            if isinstance(self.connector, BaseCommandDBConnector):
+                self.connector.dump_suffix = self.dump_suffix
+                if getattr(self, "_warned_cli_dump_suffix", False):
+                    self.connector._warned_deprecations.add("dump_suffix")
+            else:
+                self.logger.warning(
+                    "--dump-suffix is only supported by command-line connectors; ignoring for %s.",
+                    self.connector.__class__.__name__,
+                )
+
         # Send pre_backup signal
         pre_backup.send(
             sender=self.__class__,
@@ -141,10 +208,14 @@ class Command(BaseDbBackupCommand):
         # Apply trans
         if self.compress:
             compressed_file, filename = utils.compress_file(outputfile, filename)
+            # The dump has been fully consumed by compression; release it.
+            outputfile.close()
             outputfile = compressed_file
 
         if self.encrypt:
             encrypted_file, filename = utils.encrypt_file(outputfile, filename)
+            # The intermediate file has been fully consumed by encryption; release it.
+            outputfile.close()
             outputfile = encrypted_file
 
         # Set file name
@@ -155,15 +226,30 @@ class Command(BaseDbBackupCommand):
         outputfile.seek(0)
 
         if self.path is None:
-            self.write_to_storage(outputfile, filename)
+            # Storage backends may retain the given file object, so the
+            # backup file is intentionally not closed here.  Closing it
+            # would break storage that re-reads the saved content (and the
+            # in-memory test storage double); real backends consume the
+            # content synchronously but may keep a reference to it.
+            saved_filename = self.write_to_storage(outputfile, filename)
+            if isinstance(saved_filename, str) and saved_filename:
+                filename = saved_filename
+            signal_filename = filename
             self._save_metadata(filename)
         elif self.path.startswith("s3://"):
             # Handle S3 URIs through storage backend
-            self.write_to_storage(outputfile, self.path)
-            self._save_metadata(self.path)
+            saved_filename = self.write_to_storage(outputfile, self.path)
+            if isinstance(saved_filename, str) and saved_filename:
+                signal_filename = saved_filename
+            else:
+                signal_filename = self.path
+            self._save_metadata(signal_filename)
         else:
+            signal_filename = self.path
             self.write_local_file(outputfile, self.path)
             self._save_metadata(self.path, local=True)
+            # write_local_file has fully consumed the file; release it.
+            outputfile.close()
 
         # Send post_backup signal
         post_backup.send(
@@ -171,6 +257,6 @@ class Command(BaseDbBackupCommand):
             database=database,
             connector=self.connector,
             servername=self.servername,
-            filename=filename,
+            filename=signal_filename,
             storage=self.storage,
         )

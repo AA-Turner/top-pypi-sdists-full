@@ -85,7 +85,11 @@ from bitfab.sandbox_modes import (
     sandboxes_for_trace,
     sandboxes_named_by_replay,
 )
-from bitfab.sandbox_stores import read_sandbox_store_state, write_sandbox_stores
+from bitfab.sandbox_stores import (
+    read_sandbox_store_state,
+    read_saved_sandbox_state,
+    write_sandbox_stores,
+)
 from bitfab.scenario_input_types import (
     convert_to_annotated_types,
     input_meta_has_recorded_types,
@@ -3557,7 +3561,12 @@ def _sandbox_store_binding(
     def write(states: dict[str, Any]) -> Any:
         return write_sandbox_stores(client.http_client, save_to, states)
 
-    return SandboxStoreBinding(read=read, write=write)
+    def read_saved(sandbox: str) -> dict[str, Any] | None:
+        return read_saved_sandbox_state(
+            client.http_client, sandbox, start_from, scenario_id
+        )
+
+    return SandboxStoreBinding(read=read, write=write, read_saved=read_saved)
 
 
 def _tree_nodes(root: dict[str, Any]) -> list[dict[str, Any]]:

@@ -9,6 +9,7 @@ class ContainerAppCrashType0Kind(StrEnum):
     OTHER = "other"
     OUT_OF_MEMORY = "out_of_memory"
     STARTING = "starting"
+    WAITING_ROOM = "waiting_room"
 
     def __str__(self) -> str:
         return str(self.value)

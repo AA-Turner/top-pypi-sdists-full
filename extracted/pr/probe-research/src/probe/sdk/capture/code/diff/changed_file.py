@@ -10,14 +10,11 @@ from dataclasses import dataclass, replace
 from datetime import datetime, timezone
 from typing import Any
 
-from .....generated.code_state import OVER_1_MB, describe_files_left_out
+from .....generated.code_state import describe_files_left_out, is_data_reference
 from ....held_files import mask_path
 
 ADDED, MODIFIED, DELETED, RENAMED = "added", "modified", "deleted", "renamed"
 
-#: The largest file a diff holds (D62): a larger one is listed by name, size and date only. Of a text file git tracks, the
-#: largest patch.
-MAX_FILE_BYTES = 1024 * 1024
 #: How much of such larger text files one snapshot compares, submodules included, the smallest first: 10 MB cost a run's start 0.3 s, and 2 s
 #: when every line moved (DESIGN.md).
 MAX_LARGE_TEXT_BYTES = 10 * 1024 * 1024
@@ -27,7 +24,6 @@ LARGE_TEXT_SECONDS = 1.5
 #: What asking whether large files still hold what git has may cost it, in all: about 1 GB read.
 COMPARE_SECONDS = 1.5
 _TEXT_CHECK_BYTES = 8000
-LFS_FILE = "Git LFS file"
 IGNORED_BY_GIT = "ignored by git"
 NOT_READABLE = "not readable"
 OUTSIDE_FOLDER = "outside the launch folder"
@@ -56,7 +52,13 @@ class ChangedFile:
     @property
     def is_missing(self) -> bool:
         """Whether the run's code cannot be rebuilt without what was left out here."""
-        return self.not_saved is not None and not self.is_optional
+        return self.not_saved is not None and not self.is_optional and not self.is_data_reference
+
+    @property
+    def is_data_reference(self) -> bool:
+        """Whether this is large data the record has by path and size only (`code_state.is_data_reference`)."""
+        return is_data_reference({"path": self.path, "not_saved": self.not_saved, "size_bytes": self.size_bytes,
+                                  "is_repository": self.is_repository})  # fmt: skip
 
     def make_optional(self, is_optional: bool) -> ChangedFile:
         return replace(self, is_optional=is_optional)
@@ -75,14 +77,15 @@ class ChangedFile:
 
     @classmethod
     def from_record(cls, entry: dict[str, Any]) -> ChangedFile:
-        return cls(str(entry.get("path")), str(entry.get("status") or MODIFIED), not_saved=entry.get("not_saved"),
-                   is_optional=bool(entry.get("is_optional")))  # fmt: skip
+        return cls(str(entry.get("path")), str(entry.get("status") or MODIFIED), size_bytes=entry.get("size_bytes"),
+                   not_saved=entry.get("not_saved"), is_optional=bool(entry.get("is_optional")),
+                   is_repository=bool(entry.get("is_repository")))  # fmt: skip
 
     def to_record(self) -> dict[str, Any]:
         """The record's `changed_files` entry."""
         fields = {
             "path": self.path, "status": self.status, "old_path": self.old_path, "size_bytes": self.size_bytes,
-            "modified_at": self.modified_at, "not_saved": self.not_saved, "is_optional": self.is_optional or None,
+            "modified_at": self.modified_at, "not_saved": self.not_saved, "is_optional": self.is_optional or self.is_data_reference or None,
             "is_repository": self.is_repository or None,
         }  # fmt: skip
         return {key: value for key, value in fields.items() if value is not None}

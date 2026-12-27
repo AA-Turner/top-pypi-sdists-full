@@ -82,8 +82,9 @@ def sync_detailed(
 ) -> Response[Error | MarketplacePayoutMethod]:
     """Propose a destination to be paid at.
 
-     The row is created **unverified** and can receive nothing: only staff verification makes it payable,
-    and then only after the 48-hour cooling-off.
+     Requires `billing.payment.manage` in your organisation. The row is created **unverified** and can
+    receive nothing: only staff verification makes it payable, and then only after the 48-hour cooling-
+    off.
 
     ⛔⛔ **A change of destination is a new row, never an edit** — there is deliberately no endpoint that
     changes `destination` on an existing one.: *"Change of payout details is the account-takeover cash-
@@ -126,8 +127,9 @@ def sync(
 ) -> Error | MarketplacePayoutMethod | None:
     """Propose a destination to be paid at.
 
-     The row is created **unverified** and can receive nothing: only staff verification makes it payable,
-    and then only after the 48-hour cooling-off.
+     Requires `billing.payment.manage` in your organisation. The row is created **unverified** and can
+    receive nothing: only staff verification makes it payable, and then only after the 48-hour cooling-
+    off.
 
     ⛔⛔ **A change of destination is a new row, never an edit** — there is deliberately no endpoint that
     changes `destination` on an existing one.: *"Change of payout details is the account-takeover cash-
@@ -165,8 +167,9 @@ async def asyncio_detailed(
 ) -> Response[Error | MarketplacePayoutMethod]:
     """Propose a destination to be paid at.
 
-     The row is created **unverified** and can receive nothing: only staff verification makes it payable,
-    and then only after the 48-hour cooling-off.
+     Requires `billing.payment.manage` in your organisation. The row is created **unverified** and can
+    receive nothing: only staff verification makes it payable, and then only after the 48-hour cooling-
+    off.
 
     ⛔⛔ **A change of destination is a new row, never an edit** — there is deliberately no endpoint that
     changes `destination` on an existing one.: *"Change of payout details is the account-takeover cash-
@@ -207,8 +210,9 @@ async def asyncio(
 ) -> Error | MarketplacePayoutMethod | None:
     """Propose a destination to be paid at.
 
-     The row is created **unverified** and can receive nothing: only staff verification makes it payable,
-    and then only after the 48-hour cooling-off.
+     Requires `billing.payment.manage` in your organisation. The row is created **unverified** and can
+    receive nothing: only staff verification makes it payable, and then only after the 48-hour cooling-
+    off.
 
     ⛔⛔ **A change of destination is a new row, never an edit** — there is deliberately no endpoint that
     changes `destination` on an existing one.: *"Change of payout details is the account-takeover cash-

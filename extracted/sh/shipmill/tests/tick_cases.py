@@ -23,6 +23,9 @@ To record again, on purpose only (a slice records the cases it names, spec 173 s
 
     SHIPMILL_TICK_RECORD=1 uv run pytest -q tests/test_gate_tick.py
 
+A call of the whole gate runs `commands.gate.tick` (through tests/tick_v2.py, S-173-21 to S-173-25), held to
+what the old gate did, which wrote the records.
+
 A test recorded replaces its own record alone, and `uv run python -m tests.tick_cases` then drops the
 records of tests that are gone. Slice 22 of spec 173 deletes this file and the golden files."""
 
@@ -49,30 +52,35 @@ from typing import Any, TextIO
 
 import pytest
 
-from shipmill import gate as old_gate
 from shipmill import refused
-from shipmill.cli import _gate_exit
 from shipmill.domain.gate.change_check import Changes, Source
 from shipmill.domain.gate.claim import Claim
 from shipmill.domain.gate.credential import ApiKey, Token
 from shipmill.domain.gate.gate_records import Handed, WaitedItem
 from shipmill.domain.gate.gate_session import GateSession
+from shipmill.domain.gate.listing import LISTING_VIEWS
 from shipmill.domain.gate.session_launch import Session
+from shipmill.domain.gate.session_waits import Waiting
 from shipmill.domain.gate.start import Held
+from shipmill.domain.gate.tick_answer import answer
+from shipmill.domain.gate.tick_report import TickReport
 from shipmill.domain.gate.walked import Live, Met, Pick, Sweep, Walked
+from shipmill.domain.gate.worktrees import Judged
 from shipmill.domain.items.clause import Clause
 from shipmill.domain.items.holder import Holder
 from shipmill.domain.reference import ItemRef
 from shipmill.errors import ReleaseError
 from shipmill.host.claude import credential_id
 from shipmill.host.claude_session import Claude, ClaudeCli
-from shipmill.host.git import Git
+from shipmill.host.git import Git, state_dir
 from shipmill.policy.sandbox import MACOS
 from shipmill.reconcile import walk as v2_walk
 from shipmill.reconcile.walk import WalkInput
 from shipmill.requires import running as running_version
 from shipmill.version import Version
-from shipmill.views.gate import LISTING_VIEWS
+from shipmill.views.gate import tick_lines
+
+from . import old_tick, tick_reads, tick_v2
 
 ROOT = Path(__file__).resolve().parent.parent
 GOLDEN = ROOT / "tests" / "golden" / "gate"
@@ -102,6 +110,7 @@ class Case:
     calls: list[Json] = dataclasses.field(default_factory=list)
     commits: dict[str, str] = dataclasses.field(default_factory=dict)  # a commit -> its placeholder
     sessions: int = 0  # the session ids given out
+    reads: list[tick_reads.Record | None] = dataclasses.field(default_factory=list)  # of GitHub, by call
 
     @property
     def file(self) -> Path:
@@ -112,6 +121,23 @@ class Case:
     def name(self) -> str:
         return record_name(self.id)
 
+    @property
+    def test(self) -> str:
+        """The test's key in the counts of reads, which are of the repo's own records alone"""
+        return f"{self.file.stem}::{self.name}"
+
+    def read(self, counts: Mapping[str, int]) -> None:
+        """What the last call read of GitHub, no more than its record holds"""
+        self.reads[-1] = dict(sorted(counts.items()))
+        if self.record or self.golden != GOLDEN:
+            return
+        kept = tick_reads.load().get(self.test, [])
+        number = len(self.reads)
+        if number > len(kept):
+            raise AssertionError(f"{self.id}, tick {number} read {self.reads[-1]} of GitHub, not no record")
+        if above := list(tick_reads.more(kept[number - 1] or {}, counts)):
+            raise AssertionError(f"{self.id}, tick {number} read more of GitHub: {'; '.join(above)}")
+
     def session(self) -> uuid.UUID:
         """The next session id: the test's calls count on, as two ticks never share one"""
         self.sessions += 1
@@ -120,6 +146,7 @@ class Case:
     def made(self, call: Json) -> None:
         """Compare one more call with its record, or keep it to be written"""
         self.calls.append(call)
+        self.reads.append(None)
         if self.record:
             return
         kept = [hosted(call) for call in load(self.file).get(self.name, [])]
@@ -136,6 +163,8 @@ class Case:
         """The test passed: write its record, or hold it to as many calls as its record has"""
         if self.record:
             save(self.file, self.name, self.calls)
+            if self.golden == GOLDEN:
+                tick_reads.save(self.test, self.reads)
             return
         kept = len(load(self.file).get(self.name, []))
         if kept != len(self.calls):
@@ -166,6 +195,13 @@ def _version() -> re.Pattern[str]:
 def record_name(test: str) -> str:
     """A test's name in its golden file; a parameter may hold the running version"""
     return unversioned(test.partition("::")[2])
+
+
+def calls_the_gate(test: str) -> bool:
+    """Whether a test has a call of the whole gate"""
+    case = Case(test, Path())
+    whole = tick_reads.load().get(case.test, [])  # None for a call of the walk alone
+    return any(reads is not None for reads in whole)
 
 
 def again(test: str) -> str:
@@ -476,14 +512,34 @@ class Scrub:
 # --- The effects, watched where they leave the tick ---------------------------------------------
 
 
+OWN_FILES = frozenset({"helpers", "listing kept"})  # effects that write shipmill's own files alone (D-237)
+
+
+def outside_ops() -> str | None:
+    """The module of `reconcile` that asked for what runs now, when no operation stands between; None when one
+    does, or when no tick of `reconcile` asked"""
+    frame = inspect.currentframe()
+    while frame is not None:
+        name = str(frame.f_globals.get("__name__", ""))
+        if name.startswith("shipmill.ops."):
+            return None
+        if name.startswith("shipmill.reconcile."):
+            return f"{name}.{frame.f_code.co_name}"
+        frame = frame.f_back
+    return None
+
+
 class Effects:
     """The tick's effects in their order"""
 
     def __init__(self) -> None:
         self.seen: list[Effect] = []
+        self.v2 = False  # v2's tick decides, so each effect of it on GitHub or the machine is an operation's
 
     def did[T](self, kind: str, what: Json, act: Callable[[], T]) -> T:
         """act, written down before it runs, so one it starts comes after it, with how it failed"""
+        if self.v2 and kind not in OWN_FILES and (caller := outside_ops()) is not None:
+            raise AssertionError(f"{kind} {what} by {caller}, no operation's (S-173-22)")
         effect: Effect = {kind: what}
         self.seen.append(effect)
         try:
@@ -615,6 +671,7 @@ def call[R](
     effects: Effects,
     run: Callable[[], R],
     told: Callable[[R], Json],
+    counts: tick_reads.Counts | None = None,
 ) -> R:
     """Run one call and hold what it did to its record"""
     before = files(folders)
@@ -624,6 +681,8 @@ def call[R](
         printed = {name: lines(tee.kept.getvalue()) for name, tee in (("out", out), ("err", err)) if tee.kept.tell()}
         found |= {"printed": printed, "files": changed(before, files(folders)), "effects": effects.seen}
         case.made(Scrub(case, given)({k: v for k, v in found.items() if v not in ({}, [])}))
+        if counts is not None:
+            case.read(counts)
 
     try:
         with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
@@ -653,10 +712,12 @@ class Tee(io.TextIOBase):
 
 def bound(old: Callable[..., object], args: Sequence[Any], kwargs: Mapping[str, Any]) -> dict[str, Any]:
     """A call's arguments by name, the ones it leaves to their defaults left out"""
-    return dict(inspect.signature(old).bind(*args, **kwargs).arguments)
+    found = dict(inspect.signature(old).bind(*args, **kwargs).arguments)
+    more: dict[str, Any] = found.pop("given", {})
+    return found | more
 
 
-def recorded[**P, R](old: Callable[P, R], how: Callable[[Case, dict[str, Any]], R]) -> Callable[P, R]:
+def recorded[**P, R](old: Callable[P, object], how: Callable[[Case, dict[str, Any]], R]) -> Callable[P, R]:
     """old's signature, run by how"""
 
     @functools.wraps(old)
@@ -666,8 +727,11 @@ def recorded[**P, R](old: Callable[P, R], how: Callable[[Case, dict[str, Any]], 
     return run
 
 
-def _gate(case: Case, given: dict[str, Any]) -> Any:
+def _gate(
+    case: Case, given: dict[str, Any]
+) -> tuple[old_tick.Decision, str | None, tuple[Waiting, ...], tuple[Judged, ...]]:
     effects = Effects()
+    counts = tick_reads.watched(given)
     git: Git = given["git"]
     now: dt.datetime = given["now"]
     dry_run = bool(given.get("dry_run", False))
@@ -747,6 +811,7 @@ def _gate(case: Case, given: dict[str, Any]) -> Any:
     given.setdefault("version", lambda: VERSION)
     given.setdefault("started", lambda pid: None)  # a fake's pid may be a real process here
     given["git"] = watched_git(git, effects)
+    effects.v2 = True
     seams = given.get("host_seams")
     folders = {
         "state": state_of(git),
@@ -754,35 +819,36 @@ def _gate(case: Case, given: dict[str, Any]) -> Any:
         "host": None if seams is None else seams.folder,
     }
 
-    def told(found: Any) -> Json:
-        decision, launched, waiting, removed = found
-        shown = functools.partial(old_gate.tick_lines, decision, launched, waiting, removed, dry_run)
+    def told(report: TickReport) -> Json:
         record: Json = {
-            "decision": plain(old_gate.tick_record(decision, launched, waiting, removed, dry_run)),
-            "lines": shown(),
-            "exit": _gate_exit(decision),
+            "decision": plain(answer(report, dry_run)),
+            "lines": tick_lines(report, dry_run),
+            "exit": 2 if report.failing else 0,
         }
-        if decision.listing is not None:
-            record["listing_by"] = {v: shown(v) for v in LISTING_VIEWS[1:]}
+        if report.decision.walk is not None and report.decision.walk.listing is not None:
+            record["listing_by"] = {v: tick_lines(report, dry_run, v) for v in LISTING_VIEWS[1:]}
         return record
 
-    return call(case, folders, Given(git.root, now, secrets), effects, lambda: old_gate.gate(**given), told)
+    case_of = Given(git.root, now, secrets)
+    report = call(case, folders, case_of, effects, lambda: tick_v2.gate(**given), told, counts)
+    return old_tick.of_report(report)
 
 
 def state_of(git: Git) -> Path | None:
     """The gate's state folder, None where the checkout is no repository, which the tick then refuses"""
     try:
-        return old_gate.state_dir(git)
+        return state_dir(git)
     except ReleaseError:
         return None
 
 
-def _tick_walk(case: Case, given: dict[str, Any]) -> Any:
+def _tick_walk(case: Case, given: dict[str, Any]) -> old_tick.Ticked:
     def told(found: Any) -> Json:
         return {"decision": plain(found)}
 
-    run = functools.partial(old_gate.tick_walk, **given)
-    return call(case, {"state": given["state"]}, Given(given["state"]), Effects(), run, told)
+    run = functools.partial(old_tick.tick_walk, **given)
+    found: old_tick.Ticked = call(case, {"state": given["state"]}, Given(given["state"]), Effects(), run, told)
+    return found
 
 
 def old_walk_call(
@@ -831,15 +897,16 @@ def old_walk_call(
     return v2_walk.walk(given, trace)
 
 
-def _walk(case: Case, given: dict[str, Any]) -> Any:
+def _walk(case: Case, given: dict[str, Any]) -> Walked:
     def told(found: Any) -> Json:
         return {"decision": plain(found)}
 
-    return call(case, {}, Given(), Effects(), functools.partial(old_walk_call, **given), told)
+    found: Walked = call(case, {}, Given(), Effects(), functools.partial(old_walk_call, **given), told)
+    return found
 
 
-gate = recorded(old_gate.gate, _gate)
-tick_walk = recorded(old_gate.tick_walk, _tick_walk)
+gate = recorded(tick_v2.gate, _gate)
+tick_walk = recorded(old_tick.tick_walk, _tick_walk)
 walk = recorded(old_walk_call, _walk)
 
 
@@ -880,6 +947,7 @@ def main() -> None:
         for name in list(load(path)):
             if (source.name, name) not in kept:
                 save(path, name, [])
+                tick_reads.save(f"{path.stem}::{name}", [])
                 print(f"{path.name}: dropped {name}")
 
 

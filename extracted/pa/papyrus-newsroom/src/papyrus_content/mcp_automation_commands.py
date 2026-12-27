@@ -296,12 +296,28 @@ class StaffAutomationCommands:
 
     def procedure_runs(self, principal, *, id: str, limit: int | None = None) -> dict:
         from .automations import DEFAULT_RUN_LIMIT
+        from .job_kinds import is_job_key
 
+        if is_job_key(id):
+            return {"runs": self._runs_of_a_job_kind(id, limit or DEFAULT_RUN_LIMIT), "outsideRuns": [], "outsideNotice": None}
         overview = self._overview(principal, id, limit)
         if overview.get("monitoring") not in (None, "ready"):
             raise _tools().Unavailable(f"The run history needs the monitoring table: {overview.get('monitoring')}.")
         item = self._only(overview.get("automations") or [], id)
         return {"runs": (item.get("runs") or [])[:limit or DEFAULT_RUN_LIMIT], "outsideRuns": item.get("outsideRuns") or [], "outsideNotice": item.get("outsideNotice")}
+
+    def _runs_of_a_job_kind(self, key: str, limit: int) -> list[dict]:
+        """The newest runs of ``job:<kind>``. A job has no automation and no trigger row, so the caller's own token reads its run records by index."""
+        from .automations import run_entry
+        from .job_kinds import discovered_kinds, records
+
+        kinds = {kind.procedure_key: kind for kind in discovered_kinds().values()}
+        kind = kinds.get(key)
+        if kind is None:
+            raise _tools().NotFound(f"There is no job kind {_tools()._shown(key)}. The kinds are: {', '.join(sorted(kinds))}.")
+        rows = records.newest_runs(self.client, kind, getattr(self.client, "tenant_id", None), limit)
+        return [{**run_entry({"runId": row["id"], "startedAt": row.get("startedAt") or row.get("requestedAt"), "requestedBy": row.get("requestedBy")}, row),
+                 "origin": "manual", "reason": row.get("resultSummary")} for row in rows]
 
     def procedure_run_get(self, principal, *, run: str) -> dict:
         from . import agent_poke_in, agent_run_conduct, agent_run_undo, automations
@@ -397,9 +413,12 @@ class StaffAutomationCommands:
             if not dimension or not value:
                 raise tools.InvalidArgument("--scope takes DIMENSION=VALUE, for example --scope channel=linkedin.", field="scope")
             named[dimension] = value
-        tenant_id = getattr(self.client, "tenant_id", None)
+        from .site_tenancy import policy_owner_of_client
+
+        tenant_id = policy_owner_of_client(self.client)
         if not tenant_id:
-            raise tools.InvalidArgument("The site's tenant is not known, so the policy of one site cannot be named. On the command line, pass --site or sign in to the site.")
+            raise tools.InvalidArgument("The site's tenant is not known, and the site's runtime record names no policy owner for it, so the policy of one site cannot be named. "
+                                        "On the command line, pass --site or sign in to the site; a site with no tenant needs its deploy to have written its record.")
         try:
             policy = definitions_cli._policy_store_for_site(self.client)
         except ValueError as error:   # the command line does not know the site's bucket: the message says how to sign in
@@ -491,6 +510,10 @@ class StaffAutomationCommands:
 
     def monitor_disable(self, principal, *, id: str, reason: str | None = None, scope: str | None = None) -> dict:
         return self._monitor_change(principal, "disable", scope, {"id": id, "reason": reason})
+
+    def monitor_prime_rubric(self, principal, *, id: str, send: bool | None = None, reason: str | None = None) -> dict:
+        """The rubric that would prime this site's classifier, exactly as it would be sent (no Cyclotron call); with ``send`` an admin sends it."""
+        return self._monitor_change(principal, "prime-rubric", None, {"id": id, "send": send, "reason": reason})
 
     def monitor_pause_site(self, principal, *, publication: str, monitor: str | None = None, dryRun: bool | None = None, reason: str | None = None, scope: str | None = None) -> dict:
         return self._monitor_change(principal, "pause-site", scope, {"publication": publication, "monitor": monitor, "dryRun": dryRun, "reason": reason})

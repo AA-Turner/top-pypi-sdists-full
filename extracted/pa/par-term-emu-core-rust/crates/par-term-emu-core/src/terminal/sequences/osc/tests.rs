@@ -2345,11 +2345,12 @@ fn dynamic_color_reset_restores_the_hosts_colors_or_the_built_ins() {
     let mut plain = Terminal::new(80, 24);
     plain.process(set);
     plain.process(reset);
-    let built_in = Color::Rgb(0xE5, 0xE5, 0xE5);
-    assert_eq!(
-        colors(&plain),
-        (built_in, Color::Rgb(0x14, 0x19, 0x1E), built_in)
-    );
+    // What a terminal that was never told a colour has, so reset cells and
+    // the pen stay default (R3-034).
+    assert_eq!(colors(&plain), colors(&Terminal::new(80, 24)));
+    plain.process(b"x\r\n");
+    let restore = plain.export_screen_restore_sequence();
+    assert!(!restore.contains("38;2;"), "{restore:?}");
 
     let mut themed = Terminal::new(80, 24);
     let theme = (
@@ -2365,4 +2366,122 @@ fn dynamic_color_reset_restores_the_hosts_colors_or_the_built_ins() {
     themed.process(b"\x1bc");
     themed.process(reset);
     assert_eq!(colors(&themed), theme);
+}
+
+/// The command of the `command_executed` event and of the output zone after
+/// `133;C` with the given tail, following a command named "earlier".
+fn command_after(tail: &str) -> Option<String> {
+    let mut term = Terminal::new(80, 24);
+    term.process(b"\x1b]133;C;earlier\x07\x1b]133;D;0\x07\x1b]133;A\x07\x1b]133;B\x07\r\n");
+    term.process(format!("\x1b]133;C{tail}\x07").as_bytes());
+    let command = term.shell_integration().command().map(str::to_string);
+    let zone = term.get_zones().last().unwrap().command.clone();
+    assert_eq!(zone, command, "{tail:?}");
+    command
+}
+
+/// R3-041: an empty command text is "no command", not the earlier one.
+#[test]
+fn osc133_c_with_empty_text_clears_the_command() {
+    assert_eq!(command_after(";"), None);
+    assert_eq!(command_after(";   "), None);
+}
+
+/// R3-042: the OSC parser splits at every `;`, the command keeps them.
+#[test]
+fn osc133_c_keeps_semicolons_in_the_command() {
+    for command in ["echo a; false", "a;b;;c;", "ls ; echo \u{e9}"] {
+        assert_eq!(
+            command_after(&format!(";{command}")).as_deref(),
+            Some(command)
+        );
+    }
+}
+
+/// R3-043: semantic-prompt options are not the command; `cmdline_url=` and
+/// `cmdline=` carry it.
+#[test]
+fn osc133_c_reads_options_instead_of_reporting_them() {
+    for (tail, want) in [
+        (";cmdline_url=echo%20hi", Some("echo hi")),
+        (
+            ";cmdline_url=echo%20a%3B%20b%C3%A9;aid=1",
+            Some("echo a; b\u{e9}"),
+        ),
+        (";aid=7;cmdline=ls -l", Some("ls -l")),
+        // Control characters do not come back through the encoding.
+        (";cmdline_url=a%1B%5Bm%0Ab", Some("a[m b")),
+        (";cmdline_url=100%", Some("100%")),
+        (";cmdline_url=", None),
+        (";aid=123", None),
+        (";special_key=1;click_events=1", None),
+        // Anything else is the command as sent.
+        (";FOO=1 make", Some("FOO=1 make")),
+        (";x=1; echo $x", Some("x=1; echo $x")),
+        (";k=1 ./run", Some("k=1 ./run")),
+    ] {
+        assert_eq!(command_after(tail).as_deref(), want, "{tail:?}");
+    }
+}
+
+/// R3-041: after `D`, neither a text field that is not UTF-8 nor the next
+/// `B` may name the finished command again.
+#[test]
+fn osc133_finished_command_does_not_name_the_next_one() {
+    let mut term = Terminal::new(80, 24);
+    term.process(b"\x1b]133;C;earlier\x07\x1b]133;D;0\x07\x1b]133;A\x07\x1b]133;B\x07");
+    assert_eq!(term.get_zones().last().unwrap().command, None);
+    assert_eq!(term.shell_integration().command(), Some("earlier"));
+    term.process(b"\r\n\x1b]133;C\x07");
+    assert_eq!(term.get_zones().last().unwrap().command, None);
+    term.process(b"\x1b]133;D;0\x07\x1b]133;C;ls \xff\x07");
+    assert_eq!(term.shell_integration().command(), Some("ls \u{fffd}"));
+}
+
+/// R3-042: past its 16th parameter the OSC parser drops the text, so the
+/// guard keeps the later `;` of a `133;C` mark inside the last one.
+#[test]
+fn osc133_c_keeps_a_command_with_many_semicolons() {
+    let command = (0..30).map(|i| format!("c{i};")).collect::<String>() + "end";
+    assert_eq!(
+        command_after(&format!(";{command}")).as_deref(),
+        Some(command.as_str())
+    );
+    // Split at every byte, and nothing carries into the next sequence.
+    let mut term = Terminal::new(80, 24);
+    let data = format!(
+        "\x1b]133;C;{command}\x07\x1b]8;id=x;u{}\x07x",
+        ";a".repeat(20)
+    );
+    for byte in data.as_bytes() {
+        term.process(&[*byte]);
+    }
+    assert_eq!(term.shell_integration().command(), Some(command.as_str()));
+    let id = term.active_grid().get(0, 0).unwrap().flags.hyperlink_id;
+    assert_eq!(
+        term.get_hyperlink_url(id.unwrap().get()),
+        Some(format!("u{}", ";a".repeat(13)))
+    );
+}
+
+/// A RIS met while the guard reads ahead keeps all of its place in the OSC
+/// that follows: the folding of `;` and the payload cap.
+#[test]
+fn a_ris_ahead_of_an_osc_keeps_the_guard_in_step() {
+    let command = ";a".repeat(30);
+    let mut term = Terminal::new(80, 24);
+    term.process(format!("\x1bc\x1b]133;C;x{command}\x07").as_bytes());
+    assert_eq!(
+        term.shell_integration().command(),
+        Some(format!("x{command}").as_str())
+    );
+    for head in ["\x1bc\x1b]0;aaa", "\x1bc\x1b]133;C;a;;;;;;;;;;;;;;;;;;"] {
+        let mut term = Terminal::new(80, 24);
+        term.set_max_osc_data_length(64);
+        term.process(head.as_bytes());
+        term.process(&[b'b'; 200]);
+        term.process(b"\x07");
+        assert_eq!(term.title(), "", "{head:?}");
+        assert_eq!(term.shell_integration().command(), None, "{head:?}");
+    }
 }

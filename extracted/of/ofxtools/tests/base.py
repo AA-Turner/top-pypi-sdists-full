@@ -1,6 +1,7 @@
 """Common classes reused by unit tests in this package"""
 
 # stdlib imports
+import inspect
 import itertools
 import unittest
 import xml.etree.ElementTree as ET
@@ -10,14 +11,98 @@ from typing import Any
 
 # local imports
 import ofxtools.models
-from ofxtools.models.base import Aggregate, PrivateTagWarning, UnknownTagWarning
+from ofxtools.models.base import (
+    Aggregate,
+    PrivateTagWarning,
+    UnknownTagWarning,
+    _models_by_tag,
+)
 from ofxtools.models.common import STATUS
 from ofxtools.Parser import OFXTree, TreeBuilder
-from ofxtools.utils import classproperty, indent
+from ofxtools.utils import classproperty
+
+
+def reordered(etree, tag, before):
+    """
+    A copy of ``etree`` with its child ``tag`` moved in front of its child
+    ``before``, to make the order invalid
+    """
+    etree = deepcopy(etree)
+    child = etree.find(tag)
+    etree.remove(child)
+    etree.insert(list(etree).index(etree.find(before)), child)
+    return etree
 
 
 class TestAggregate:
+    """
+    Generic tests for an ``Aggregate`` subclass, driven by the data a test
+    class supplies (``etree``, ``aggregate``, ``requiredElements`` and so on).
+
+    A concrete test class (one that's also a ``unittest.TestCase``) gets only
+    the generic tests that have something to check for it; see
+    ``__init_subclass__()``.
+    """
+
     __test__ = False
+
+    # Generic tests that check nothing unless the test class supplies this data
+    _needs_data = {
+        "testRequired": "requiredElements",
+        "testOptional": "optionalElements",
+        "testOneOf": "oneOfs",
+        "testUnsupported": "unsupported",
+    }
+    # Generic tests that check only the default unless the test class
+    # overrides this classproperty
+    _needs_override = {
+        "testValidSoup": "validSoup",
+        "testInvalidSoup": "invalidSoup",
+    }
+    # Generic tests of Aggregate.from_etree()'s handling of unknown and private
+    # tags, which test_models_base.py tests directly.  Run them only for a
+    # model with its own groom(), which renames tags before from_etree() sees
+    # them.
+    _needs_groom = ("testExtraElement", "testPrivateTagElement")
+
+    def __init_subclass__(cls, **kwargs):
+        super().__init_subclass__(**kwargs)
+        if not issubclass(cls, unittest.TestCase):
+            return  # Abstract mixin, e.g. TrnrqTestCase
+
+        def keep(test, wanted):
+            # A test the class defines itself is always kept.  Otherwise set
+            # it to None, which unittest and pytest don't collect.
+            if test in cls.__dict__ and cls.__dict__[test] is not None:
+                return
+            setattr(cls, test, getattr(TestAggregate, test) if wanted else None)
+
+        def supplied(attr):
+            try:
+                return bool(getattr(cls, attr))
+            except Exception:
+                return True  # Let the test run, and fail, rather than hide it
+
+        def overridden(attr):
+            default = TestAggregate.__dict__[attr]
+            return inspect.getattr_static(cls, attr) is not default
+
+        def grooms():
+            # The model is named after the test class, e.g. MFINFO for
+            # MfinfoTestCase.  (Its ``aggregate`` may not be buildable yet,
+            # if it uses test classes defined further down the module.)
+            name = cls.__name__.removesuffix("TestCase").upper()
+            model = getattr(ofxtools.models, name, None)
+            if not (isinstance(model, type) and issubclass(model, Aggregate)):
+                return True
+            return model.groom is not Aggregate.groom
+
+        for test, attr in cls._needs_data.items():
+            keep(test, supplied(attr))
+        for test, attr in cls._needs_override.items():
+            keep(test, overridden(attr))
+        for test in cls._needs_groom:
+            keep(test, grooms())
 
     # Here "Element" refers to ``xml.etree.ElementTree.Element``,
     # not ``ofxtools.Types.Element`` (i.e. includes both Aggregates & Elements)
@@ -389,13 +474,19 @@ class TranlistTestCase(TestAggregate):
         ET.SubElement(root, "DTEND").text = "20161231000000.000[+0:UTC]"
         yield root
 
+    # Don't need to test missing DTSTART/DTEND, since this case is
+    # tested by ``requiredElements``
     @classproperty
     @classmethod
     def invalidSoup(cls):
-        # Don't need to test missing DTSTART/DTEND, since this case is
-        # tested by ``requiredElements``
-        # FIXME
-        yield from ()
+        # DTEND before DTSTART
+        yield reordered(cls.etree, "DTEND", "DTSTART")
+        # A list item before DTEND
+        etree = deepcopy(cls.etree)
+        item = etree[-1]
+        etree.remove(item)
+        etree.insert(1, item)
+        yield etree
 
 
 class SyncrqTestCase(TestAggregate):
@@ -525,19 +616,49 @@ class OfxTestCase:
             else:
                 self.assertEqual(item0, item1)
 
-    def _eqOfx(self, string0, string1):
-        string0 = string0.strip()
-        string1 = string0.strip()
-        for line0, line1 in zip(string0.splitlines(), string1.splitlines()):
-            self.assertEqual(line0.strip(), line1.strip())
+    # Elements whose attribute name differs from their tag, because the tag
+    # is a Python keyword; the models' groom() and ungroom() rename them
+    _groomed_attrs = {"yield": "yld", "from": "frm"}
+
+    def _eqLeaf(self, parent, expected, actual):
+        """
+        Compare the text of leaf elements ``expected`` and ``actual``, children
+        of an aggregate tagged ``parent``.  Text that differs must convert to
+        the same value, e.g. ``20051029101000`` and ``20051029101000.000[+0:UTC]``.
+        """
+        if expected.text == actual.text:
+            return
+        model = _models_by_tag[parent]
+        attr = expected.tag.lower()
+        converter = model.spec[self._groomed_attrs.get(attr, attr)]
+        self.assertEqual(
+            converter.convert(expected.text),
+            converter.convert(actual.text),
+            f"<{parent}><{expected.tag}>: {expected.text!r} != {actual.text!r}",
+        )
+
+    def _eqOfxTree(self, expected, actual, path=""):
+        """
+        Compare ``expected``, the parsed OFX, with ``actual``, the aggregate
+        converted to an element tree: the same tags in the same order, and leaf
+        texts with the same values.
+        """
+        path = f"{path}/{expected.tag}"
+        self.assertEqual(expected.tag, actual.tag, path)
+        self.assertEqual(
+            [child.tag for child in expected], [child.tag for child in actual], path
+        )
+        for child0, child1 in zip(expected, actual, strict=True):
+            if len(child0) or len(child1):
+                self._eqOfxTree(child0, child1, path)
+            else:
+                self._eqLeaf(expected.tag, child0, child1)
 
     def testFromOfx(self):
         self.assertIsInstance(self.tree._root, ET.Element)
-        self._eqAggregate(self.aggregate, self.tree.convert())
+        converted = self.tree.convert(type(self.aggregate))
+        self._eqAggregate(self.aggregate, converted)
 
     def testToOfx(self):
-        root = self.aggregate.to_etree()
-        indent(root)
-        # ``method="html"`` skips the initial XML declaration
-        ofx = ET.tostring(root, method="html").decode()
-        self._eqOfx(self.ofx, ofx)
+        # Converting the aggregate gives the parsed OFX back
+        self._eqOfxTree(self.tree._root, self.aggregate.to_etree())

@@ -39,7 +39,7 @@ CAPTION_MATCH = rc(
         \|(?!\|)
     )?
     (?P<caption>.*?)
-    (?:\R[\|\!]|\|\|)
+    (?:\R[\t \0]*+[\|\!]|\|\|)
     """,
     DOTALL | VERBOSE,
 ).match
@@ -384,10 +384,7 @@ class Table(SubWikiTextWithAttrs):
         shadow = self._shadow
         m = CAPTION_MATCH(shadow)
         if m:
-            s = m.end('attrs')
-            self[s if s != -1 else m.end('preattrs') : m.end('caption')] = (
-                newcaption
-            )
+            self[m.start('caption') : m.end('caption')] = newcaption
             return
         # There is no caption. Create one.
         m = FIRST_LINEBREAK(shadow)
@@ -426,9 +423,14 @@ class Table(SubWikiTextWithAttrs):
             flb = FIRST_LINEBREAK(shadow)
             self.insert(flb.end(), '|+' + attrs + '|' + flb[0].decode())
         else:  # Caption and attrs or Caption but no attrs
-            end = m.end('attrs')
-            if end != -1:
-                self[m.end('preattrs') : end] = attrs
+            end = m.end
+            e = end('attrs')
+            if e != -1:
+                self[end('preattrs') : e] = attrs
+            else:
+                i = end('preattrs')
+                sep = '| ' if shadow[i : i + 1] == b'|' else '|'
+                self.insert(i, attrs + sep)
 
     @property
     def row_attrs(self) -> list[dict[str, str]]:

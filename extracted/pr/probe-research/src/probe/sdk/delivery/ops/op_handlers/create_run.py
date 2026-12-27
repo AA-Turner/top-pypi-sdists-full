@@ -399,8 +399,9 @@ def _no_home(key: str, journal: Journal | None = None, *, op_id: str | None = No
 
 #: A refused deferred run's fix (M2): it waits in the outbox, which no `--project` refiles.
 CREATE_HOME_TEXT = (
-    "Create the project or experiment it names (`probe project create <slug>`, `probe experiment create <slug> "
-    "--question \"<the question it answers>\"`), then `probe outbox retry` sends it and what it recorded."
+    "Create the project or experiment it names (`probe project create <slug> --kind <kind> --group <topic> "
+    "--name \"...\"`, `probe experiment create <slug> --question \"<the question it answers>\"`), "
+    "then `probe outbox retry` sends it and what it recorded."
 )
 
 

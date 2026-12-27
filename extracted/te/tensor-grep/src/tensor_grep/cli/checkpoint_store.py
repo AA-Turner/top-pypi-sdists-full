@@ -47,12 +47,14 @@ from tensor_grep.cli.checkpoint_scope import (
 from tensor_grep.cli.checkpoint_undo_io import (
     PriorContent,
     close_published_identity,
+    drop_unchanged,
     publish_restored_file,
     publish_restored_symlink,
     read_for_rollback,
     rollback_overwrites,
     rollback_removes,
     stage_snapshot_entry,
+    still_ours,
     unlink_with_pinned_parent,
 )
 from tensor_grep.cli.diff_impact_git import git_cmd, git_env
@@ -324,7 +326,6 @@ class CheckpointUndoResult:
     # Task #308. Paths whose working-tree copy was MODIFIED AFTER this checkpoint was taken and
     # whose post-checkpoint content undo then discarded. Defaults to an empty list so an ordinary
     # undo payload is unchanged; the CLI/JSON surface emits it only when non-empty.
-    #
     # Undo ALWAYS discards post-checkpoint work -- that is what it is for -- so this is not a
     # warning that something went wrong. It is the answer to "what did I just lose?", which the
     # result previously could not express at all: it carried counts and no paths. That gap is the
@@ -1181,6 +1182,7 @@ def undo_checkpoint(
     path: str = ".",
     *,
     _resolved_scope: tuple[Path, str] | None = None,
+    only_rewritten: bool | dict[str, bytes] = False,
 ) -> CheckpointUndoResult:
     root, mode = (
         _resolved_scope if _resolved_scope is not None else _detect_checkpoint_root(Path(path))
@@ -1231,7 +1233,6 @@ def undo_checkpoint(
     )
 
     # --- STAGING PHASE (validate + copy under pinned parent handles, no tree mutations yet) ---
-    #
     # Stage every snapshot before attempting working-tree mutations; commit rollback is best effort.
 
     scope_kind = str(metadata.get("scope", "tree"))
@@ -1262,7 +1263,6 @@ def undo_checkpoint(
     try:
         staging_root = Path(staging_dir_obj.name)
 
-        restored_files = 0
         missing: list[str] = []
         for rel_path, exists in entries.items():
             target = resolved_targets[rel_path]
@@ -1277,20 +1277,18 @@ def undo_checkpoint(
                     missing.append(rel_path)
                     continue
                 staging_pairs.append((staged, target, is_dir_symlink))
-                restored_files += 1
 
         if missing:
-            first = missing[0]
             raise CheckpointCorruptError(
                 f"Checkpoint {checkpoint_id!r} is corrupt: "
                 f"{len(missing)} snapshot file(s) are missing or unreadable "
-                f"(first: {first!r}). "
+                f"(first: {missing[0]!r}). "
                 "No working-tree files were modified.",
                 missing_files=missing,
             )
+        staging_pairs = drop_unchanged(staging_pairs, only_rewritten)
 
         # --- COMMIT PHASE (mutate working tree only after all copies succeed) ---
-        #
         # At this point every file to be restored lives in the staging dir.
         # Now we perform the actual working-tree mutations.  If any step fails
         # here we attempt a best-effort revert of already-committed changes.
@@ -1317,7 +1315,7 @@ def undo_checkpoint(
                 root / Path(rel_path)
                 for rel_path in sorted(set(current_entries) - expected_paths, reverse=True)
             ] + [resolved_targets[rel_path] for rel_path, exists in entries.items() if not exists]
-            for remove_path in removal_targets:
+            for remove_path in [] if only_rewritten is not False else removal_targets:
                 if os.path.lexists(remove_path):
                     # Task #297: fail CLOSED if rollback capture fails, rolling back already
                     # applied mutations so no file is permanently lost.
@@ -1360,6 +1358,8 @@ def undo_checkpoint(
                     )
                     if (prior_info.st_dev, prior_info.st_ino) != prior_leaf_identity:
                         raise OSError("checkpoint restore target changed during rollback read")
+                if not still_ours(only_rewritten, target, prior_bytes):
+                    continue
                 published_identity: list[tuple[int, int] | None] = [None, None]
                 publication_state = [False]
                 committed_overwrites.append((
@@ -1493,7 +1493,7 @@ def undo_checkpoint(
         checkpoint_id=checkpoint_id,
         mode=mode,
         root=str(root),
-        restored_files=restored_files,
+        restored_files=len(committed_overwrites),
         removed_paths=removed_paths,
         diverged_paths=diverged_paths,
         divergence_unchecked_paths=divergence_unchecked_paths,

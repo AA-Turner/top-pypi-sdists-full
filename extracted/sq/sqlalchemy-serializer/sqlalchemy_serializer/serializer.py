@@ -92,7 +92,8 @@ class SerializerMixin:
                 if kwargs.get("max_serialization_depth") is not None
                 else self.max_serialization_depth
             ),
-            "serialize_columns": kwargs.get("serialize_columns") or self.serialize_columns,
+            # Model defaults are applied by Serializer.serialize_model
+            "serialize_columns": kwargs.get("serialize_columns") or {},
         }
 
     def to_dict(
@@ -147,7 +148,8 @@ class SerializerMixin:
 
 Options = namedtuple(
     "Options",
-    "date_format datetime_format time_format decimal_format tzinfo serialize_types exclude_values max_serialization_depth serialize_columns",  # noqa: E501
+    "date_format datetime_format time_format decimal_format tzinfo serialize_types "
+    "exclude_values max_serialization_depth serialize_columns",
 )
 
 
@@ -184,6 +186,9 @@ class Serializer:
         self.init_callbacks()
 
         self.schema = Schema()
+        # Serializers declared by the current model and the models it is nested in.
+        # Serializers passed explicitly (opts.serialize_columns) win over these
+        self.model_columns: dict = {}
 
     def __call__(self, value, only=(), extend=()):
         """Serialization starts here
@@ -279,6 +284,7 @@ class Serializer:
         serializer = Serializer(**self.opts._asdict())
         serializer.set_serialization_depth(self.serialization_depth + 1)
         serializer.schema = self.schema.fork(key=key)
+        serializer.model_columns = self.model_columns
 
         logger.debug("Fork serializer for key:%s", key)
         return serializer
@@ -321,9 +327,8 @@ class Serializer:
 
     def serialize_with_fork(self, value, key):
         """Serialize value with a forked serializer"""
-        # Check if there's a custom serializer for this column
-        if self.opts.serialize_columns and key in self.opts.serialize_columns:
-            custom_serializer = self.opts.serialize_columns[key]
+        custom_serializer = self._column_serializer(key)
+        if custom_serializer is not _UNSPECIFIED:
             logger.debug("Apply custom serializer for key:%s", key)
             return custom_serializer(value)
 
@@ -362,9 +367,33 @@ class Serializer:
                 logger.debug("Skip key:%s of dict", k)
         return res
 
-    def serialize_model(self, value) -> dict:
-        self.schema.update(only=value.serialize_only, extend=value.serialize_rules)
+    def _column_serializer(self, key: str):
+        """Return the custom serializer for a column or _UNSPECIFIED.
 
+        Priority: explicit option, then the nearest model that declares the key.
+        A declared None is returned as is, so that calling it fails
+        instead of exposing the raw value.
+        """
+        for columns in (self.opts.serialize_columns, self.model_columns):
+            if columns and key in columns:
+                return columns[key]
+        return _UNSPECIFIED
+
+    def serialize_model(self, value) -> dict:
+        previous_schema = self.schema
+        previous_columns = self.model_columns
+        if value.serialize_only or value.serialize_rules:
+            self.schema = previous_schema.copy()
+        self.schema.update(only=value.serialize_only, extend=value.serialize_rules)
+        if value.serialize_columns:
+            self.model_columns = {**previous_columns, **value.serialize_columns}
+        try:
+            return self._collect_model_fields(value)
+        finally:
+            self.schema = previous_schema
+            self.model_columns = previous_columns
+
+    def _collect_model_fields(self, value) -> dict:
         res = {}
         keys = self.schema.keys
         if self.schema.is_greedy:
@@ -382,7 +411,6 @@ class Serializer:
                 result = self.serialize(value=v, key=k)
                 if result is not _UNSPECIFIED:
                     res[k] = result
-
             else:
                 logger.debug("Skip key:%s of model:%s", k, get_type(value))
         return res
@@ -396,40 +424,78 @@ def get_type(value) -> str:
     return type(value).__name__
 
 
-def serialize_collection(iterable: t.Iterable, *args, **kwargs) -> list:
-    """Serialize a collection of model instances efficiently by reusing a single Serializer.
+def serialize_collection(
+    iterable: t.Iterable,
+    only=(),
+    rules=(),
+    *,
+    date_format=None,
+    datetime_format=None,
+    time_format=None,
+    tzinfo=None,
+    decimal_format=None,
+    serialize_types=None,
+    exclude_values=None,
+    max_serialization_depth=None,
+    serialize_columns=None,
+) -> list:
+    """Serialize a collection of model instances.
 
-    This optimized version creates a single Serializer instance and reuses it for all items,
-    eliminating redundant object creation overhead for large collections.
+    Each item uses its own serializer options, matching ``item.to_dict()``.
+    Call arguments override matching keys. A Serializer is reused for items of
+    the same class while their options stay the same.
+    Items that cannot be serialized or are excluded by ``exclude_values`` are skipped.
+
+    See ``SerializerMixin.to_dict`` for the description of the arguments.
     """
-    iterable = list(iterable)  # Convert to list to allow multiple passes
+    iterable = list(iterable)
     if not iterable:
         return []
 
-    # Get options from first item to create a shared Serializer
-    first_item = iterable[0]
-    options = first_item._get_serializer_options(**kwargs)
+    # These may be one-shot iterators, but they are needed for every item
+    only = tuple(only or ())
+    rules = tuple(rules or ())
+    if exclude_values:
+        exclude_values = set(exclude_values)
 
-    # Extract only and rules from kwargs or positional args
-    # to_dict accepts only and rules as positional args, so handle both cases
-    only = kwargs.get("only", args[0] if len(args) > 0 else ())
-    rules = kwargs.get("rules", args[1] if len(args) > 1 else ())
-
-    # Create a single Serializer instance to reuse for all items
-    serializer = Serializer(**options)
-
-    # Serialize each item using the shared Serializer
+    serializers: dict[type, tuple[Serializer, dict]] = {}
     result = []
     for item in iterable:
-        # Reset and update schema for this item (reuse instead of creating new)
-        serializer.schema.reset()
+        owner = item if isinstance(item, SerializerMixin) else iterable[0]
+        options = owner._get_serializer_options(
+            date_format=date_format,
+            datetime_format=datetime_format,
+            time_format=time_format,
+            decimal_format=decimal_format,
+            tzinfo=tzinfo,
+            serialize_types=serialize_types,
+            exclude_values=exclude_values,
+            max_serialization_depth=max_serialization_depth,
+            serialize_columns=serialize_columns,
+        )
+        serializer = _cached_serializer(serializers, type(owner), options)
+        # Set for every item, since instances may override class-level serializers
+        serializer.model_columns = owner.serialize_columns or {}
         serializer.schema.update(only=only, extend=rules)
-
-        # Serialize the item - serialize_model will update the schema again
-        # with item.serialize_only and item.serialize_rules, which matches
-        # the original behavior where __call__ updates schema, then serialize_model
-        # updates it again
         serialized = serializer.serialize(item)
-        result.append(serialized)
+        if serialized is not _UNSPECIFIED:
+            result.append(serialized)
 
     return result
+
+
+def _cached_serializer(
+    serializers: dict[type, tuple[Serializer, dict]],
+    cls: type,
+    options: dict,
+) -> Serializer:
+    cached = serializers.get(cls)
+    if cached is not None and cached[1] == options:
+        serializer = cached[0]
+        serializer.schema.reset()
+        serializer.set_serialization_depth(0)
+        return serializer
+
+    serializer = Serializer(**options)
+    serializers[cls] = (serializer, options)
+    return serializer

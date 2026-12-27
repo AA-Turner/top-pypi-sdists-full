@@ -1264,7 +1264,8 @@ def deployments_create(
         help="π0.5: bimanual_yam, so101, arx5 or custom; FLUX 3 Action: bimanual_xarm7; ABC-VLA "
         "and Xiaomi-Robotics-1: bimanual_yam or custom; Verne V0.5: bimanual_yam; GR00T N1.7 "
         "and Isaac 0.5: bimanual_yam, so101 or custom; MolmoAct2: so101, bimanual_yam, droid "
-        "or custom.",
+        "or custom; Rho: bimanual_yam, so101, libero, roboeval or custom; LingBot-VA: "
+        "bimanual_yam, so101, droid or custom.",
     ),
     camera: list[str] | None = _CAMERA_OPTION,
     image_size: str | None = typer.Option(
@@ -1318,8 +1319,8 @@ def deployments_create(
     ),
     rtc: str | None = typer.Option(
         None, "--rtc", help="π0.5 and Isaac 0.5: off, test-time or trained; ABC-VLA, "
-        "Xiaomi-Robotics-1, Verne V0.5 and MolmoAct2: off or trained; GR00T N1.7 and Praxis-1: "
-        "off (default: detected)."
+        "Xiaomi-Robotics-1, Verne V0.5 and MolmoAct2: off or trained; GR00T N1.7, Praxis-1, "
+        "Rho and LingBot-VA: off (default: detected)."
     ),
     rtc_prefix: int | None = typer.Option(
         None, "--rtc-prefix", help="Isaac 0.5, ABC-VLA, Xiaomi-Robotics-1, Verne V0.5 and "
@@ -1889,9 +1890,10 @@ def train_create(
         help="Start from pi0.5 (π0.5 base), flux-3-action-base (FLUX 3 Action), "
         "xiaomi-robotics-1 (Xiaomi-Robotics-1), gr00t-n1.7 (GR00T N1.7), praxis-1-base "
         "(Praxis-1; any robot), cosmos3-nano-policy (Cosmos 3 Nano Policy), abc-vla-base "
-        "(ABC-VLA), molmoact2-base (MolmoAct2), isaac05-base (Isaac 0.5; alias isaac0.5), "
-        "isaac-0.5-yam (Isaac 0.5 YAM), isaac-0.5-so101 (Isaac 0.5 SO-101) or pi0.5-rtc-yam "
-        "(π0.5 RTC YAM, our "
+        "(ABC-VLA), molmoact2-base (MolmoAct2), rho-base (Rho; alias rho), lingbot-va-base "
+        "(LingBot-VA; alias lingbot-va), isaac05-base "
+        "(Isaac 0.5; alias isaac0.5), isaac-0.5-yam (Isaac 0.5 YAM), isaac-0.5-so101 "
+        "(Isaac 0.5 SO-101) or pi0.5-rtc-yam (π0.5 RTC YAM, our "
         "checkpoint trained on bimanual YAM; any robot) where your organization has them, one of "
         "your runs (tr_…: its latest checkpoint, or --base-step), or one of your deployments: one "
         "made from a run, or a π0.5, FLUX 3 Action or Xiaomi-Robotics-1 checkpoint you imported "

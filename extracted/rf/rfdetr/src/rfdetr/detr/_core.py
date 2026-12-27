@@ -33,7 +33,7 @@ from rfdetr.datasets._aug_utils import cycle_channel_stats
 from rfdetr.datasets.webdataset.index import index_name, read_shard_index
 from rfdetr.detr._checkpoint import load_from_checkpoint
 from rfdetr.detr._export import _ExportMixin
-from rfdetr.detr._labels import _DatasetLabelsMixin
+from rfdetr.detr._labels import _DatasetLabelsMixin, _resume_file
 from rfdetr.detr._runtime import (
     _CUDAGraphInferenceModel,
     _default_compile_backend,
@@ -58,6 +58,7 @@ from rfdetr.models.postprocess import PostProcess
 from rfdetr.utilities.class_names import _task_of, prediction_labels
 from rfdetr.utilities.compiler import torchscript_freeze, torchscript_trace
 from rfdetr.utilities.distributed import _is_launcher_main_process, is_main_process
+from rfdetr.utilities.keypoints import _is_bg_first_schema
 from rfdetr.utilities.logger import get_logger
 from rfdetr.utilities.shapes import as_pair
 
@@ -105,7 +106,7 @@ class RFDETR(_ExportMixin, _DatasetLabelsMixin):
     size: str | None = None
     _model_config_class: type[ModelConfig] = ModelConfig
     _train_config_class: type[TrainConfig] = TrainConfig
-    #: Per-instance memo for :meth:`_memoized_coco_categories`, created on first use like ``_keypoint_schema_cache``.
+    #: Memo for :meth:`_memoized_coco_categories`, emptied by every :meth:`train` like ``_keypoint_schema_cache``.
     _coco_categories_cache: dict[str, list[dict[str, Any]]]
 
     def __init__(self, *, trust_checkpoint: bool = False, **kwargs: Any) -> None:
@@ -335,7 +336,7 @@ class RFDETR(_ExportMixin, _DatasetLabelsMixin):
           variant; a :class:`ValueError` is raised otherwise.
           :attr:`model_config.positional_encoding_size` is also updated when the config derives it formulaically (``PE
           == resolution // patch_size``); configs with a pretrained-specific PE value (e.g. ``RFDETRBase`` uses DINOv2's
-          PE=37 at 560 px) are left unchanged to preserve checkpoint compatibility.
+          PE=37 at 560 px) are left unchanged to preserve checkpoint compatibility, and so is a PE passed explicitly.
         * ``device`` — normalized via :class:`torch.device` and mapped to PyTorch
           Lightning trainer arguments. ``"cpu"`` becomes ``accelerator="cpu"``; ``"cuda"`` and ``"cuda:N"`` become
           ``accelerator="gpu"`` and optionally ``devices=[N]``; ``"mps"`` becomes ``accelerator="mps"``; ``"xla"``
@@ -350,7 +351,8 @@ class RFDETR(_ExportMixin, _DatasetLabelsMixin):
         schedule's progress carry over, and the learning-rate and weight-decay settings (``lr``, ``lr_encoder``,
         ``lr_vit_layer_decay``, ``lr_component_decay``, ``weight_decay``) follow the order defaults, then the
         checkpoint, then the keyword arguments: one passed here wins, and one left out takes the value recorded in the
-        checkpoint (#1613).
+        checkpoint (#1613). Positional embeddings resized because the model's grid differs from the checkpoint's are
+        the exception for the moments: they restart with fresh optimizer state.
 
         After training completes the underlying ``nn.Module`` is synced back onto ``self.model.model`` so that
         :meth:`predict` and :meth:`export` continue to work without reloading the checkpoint. When a best checkpoint was
@@ -388,6 +390,11 @@ class RFDETR(_ExportMixin, _DatasetLabelsMixin):
                 UserWarning,
                 stacklevel=3,
             )
+
+        # The dataset at a path may have been replaced since the last run, so what was read from it is shared within
+        # one run only.
+        self._coco_categories_cache = {}
+        self._keypoint_schema_cache = {}
 
         # Absorb the special train/evaluate kwargs (device, resolution, deprecated knobs),
         # build the TrainConfig, and resolve any auto batch size.  Shared with evaluate()
@@ -481,10 +488,17 @@ class RFDETR(_ExportMixin, _DatasetLabelsMixin):
         # Auto-detect num_classes from the training dataset and align model_config.
         # This must run before RFDETRModelModule is constructed so that weight loading
         # inside the module uses the correct (dataset-derived) class count.
+        checkpoint_path = config.resume or None
         dataset_dir = getattr(config, "dataset_dir", None)
         if dataset_dir:
             self._align_keypoint_schema_from_dataset(config)
-            self._align_num_classes_from_dataset(dataset_dir)
+            if config.dataset_file in ("coco", "o365"):
+                resume_file = _resume_file(config.resume, config.output_dir)
+                if resume_file:
+                    checkpoint_path = str(resume_file)
+                self._align_num_classes_from_dataset(dataset_dir, config.dataset_file, resume_file)
+            else:
+                self._align_num_classes_from_dataset(dataset_dir, config.dataset_file)
 
         # Record the run's configuration before anything expensive starts, so a run interrupted while the model is
         # built, while dataset grids render, or during training itself still leaves one behind (#1493). Rewritten
@@ -492,10 +506,10 @@ class RFDETR(_ExportMixin, _DatasetLabelsMixin):
         # the last thing that mutates them, and neither module construction nor build_trainer touches them.
         #
         # The dataset's class names are not known until the datamodule builds a dataset inside fit(), so read the
-        # label space straight off disk instead: the COCO/YOLO readers first, then the train shard index of a
-        # packed dataset_file="webdataset" directory. Best-effort on the same exception tuple as the num_classes
-        # alignment above: a layout none of these understand records class_names: null until the post-fit write
-        # fills it in, rather than blocking training.
+        # label space straight off disk instead: from the train shard index when dataset_file="webdataset" trains from
+        # packed shards, else from the COCO/YOLO readers. Best-effort on the same exception tuple as the num_classes
+        # alignment above: a layout none of these understand records class_names: null until the post-fit write fills
+        # it in, rather than blocking training.
         #
         # Guarded on the launcher's environment rather than is_main_process(), which reports rank 0 in every
         # process until trainer.fit() initializes torch.distributed; several ranks would otherwise write this one
@@ -513,13 +527,13 @@ class RFDETR(_ExportMixin, _DatasetLabelsMixin):
         ):
             from rfdetr.training.module_data import _check_class_names_match_dataset
 
-            if not hasattr(self, "_coco_categories_cache"):
-                self._coco_categories_cache = {}
             try:
                 dataset_class_names, labels_remapped = RFDETR._dataset_label_space_on_disk(
                     dataset_dir,
                     config.dataset_file,
-                    coco_categories=RFDETR._memoized_coco_categories(self._coco_categories_cache, dataset_dir),
+                    coco_categories=RFDETR._memoized_coco_categories(
+                        self._coco_categories_cache, dataset_dir, config.dataset_file
+                    ),
                 )
             except (FileNotFoundError, ValueError, KeyError, OSError) as exc:
                 # Best-effort, like the read below: an unreadable layout fails with a better message inside fit().
@@ -534,18 +548,20 @@ class RFDETR(_ExportMixin, _DatasetLabelsMixin):
             # Keypoint mode stays null: the readers below return the detection basis (e.g. ['person']), but the
             # slot layout — a background-first schema such as [0, 17] pads a leading '' — is only known post-fit.
             if pre_fit_class_names is None and dataset_dir and not self.model_config.use_grouppose_keypoints:
-                if not hasattr(self, "_coco_categories_cache"):
-                    self._coco_categories_cache = {}
-                try:
-                    # Reuses the parse the num_classes alignment above just did, when the layout is COCO.
-                    pre_fit_class_names = RFDETR._load_classes(
-                        dataset_dir,
-                        coco_categories=RFDETR._memoized_coco_categories(self._coco_categories_cache, dataset_dir),
-                    )
-                except (FileNotFoundError, ValueError, KeyError, OSError) as exc:
-                    logger.debug("Could not read class names from dataset '%s': %s", dataset_dir, exc)
-                    pre_fit_class_names = None
-                if pre_fit_class_names is None and (Path(dataset_dir) / index_name("train")).exists():
+                if config.dataset_file != "webdataset":
+                    try:
+                        # Reuses the parse the num_classes alignment above just did, when the layout is COCO.
+                        pre_fit_class_names = RFDETR._load_classes(
+                            dataset_dir,
+                            dataset_file=config.dataset_file,
+                            coco_categories=RFDETR._memoized_coco_categories(
+                                self._coco_categories_cache, dataset_dir, config.dataset_file
+                            ),
+                        )
+                    except (FileNotFoundError, ValueError, KeyError, OSError) as exc:
+                        logger.debug("Could not read class names from dataset '%s': %s", dataset_dir, exc)
+                        pre_fit_class_names = None
+                elif (Path(dataset_dir) / index_name("train")).exists():
                     # A packed directory has no raw annotation file for _load_classes; its train shard index
                     # carries the categories under the same "remap"/"raw" convention the num_classes alignment
                     # above read. The tuple is wider than _detect_num_classes_for_training's own
@@ -597,11 +613,14 @@ class RFDETR(_ExportMixin, _DatasetLabelsMixin):
 
             trainer_kwargs["extra_callbacks"] = [_DistributedAutoBatch(_devices, pre_fit_class_names)]
         trainer = build_trainer(config, self.model_config, **trainer_kwargs)
-        trainer.fit(module, datamodule, ckpt_path=config.resume or None)
+        trainer.fit(module, datamodule, ckpt_path=checkpoint_path)
 
         # Sync the trained weights back so predict() / export() see the updated model. BestModelCallback.on_fit_end
         # has loaded checkpoint_best_total.pth into it, so these are the selected weights, not the final epoch's.
         self.model.model = module.model
+        # They were built for the config's resolution, which may have been assigned to `model_config` directly rather
+        # than passed as `resolution=`; predict(), inference() and export() default to the one cached here.
+        self.model.resolution = self.model_config.resolution
         # Rebuild model.args from the real training config (#1199): it was previously left as the
         # construction-time snapshot built from a dummy TrainConfig, so overrides like lr/lr_encoder
         # never appeared in model.model.__dict__['args'] even though the optimizer used them correctly.
@@ -653,8 +672,9 @@ class RFDETR(_ExportMixin, _DatasetLabelsMixin):
         checkpointing, early-stopping, or logger callbacks, so those fields have nothing to attach to.
 
         Unlike :meth:`train`, this method never adapts the detection head to the dataset: the model is evaluated exactly
-        as configured. If the dataset's class count differs from the model's ``num_classes`` a :class:`UserWarning` is
-        emitted and evaluation proceeds with the model's head unchanged.
+        as configured. If the dataset's class layout differs from the model's, a :class:`UserWarning` is emitted and
+        evaluation proceeds with the model's head unchanged. The extra logit at index ``num_classes`` is available for
+        raw category IDs and legacy keypoint layouts with a reserved slot zero.
 
         Unlike :meth:`train`, a ``resolution`` override does **not** persist: :attr:`model_config` (and any cached
         ``model.resolution`` / ``model.args`` inference context) is restored to its pre-call values once the
@@ -682,7 +702,7 @@ class RFDETR(_ExportMixin, _DatasetLabelsMixin):
                 ``pip install "rfdetr[train,loggers]"``.
             ValueError: If ``split`` is not ``"test"`` or ``"val"``.
         """
-        from rfdetr.models.weights import _recorded_pe_grid, interpolate_position_embeddings
+        from rfdetr.models.weights import _live_pe_grid, interpolate_position_embeddings
 
         # Training extras (pytorch_lightning et al.) are optional; mirror train()'s import guard.
         try:
@@ -753,12 +773,11 @@ class RFDETR(_ExportMixin, _DatasetLabelsMixin):
             self.model.model = source_model
         try:
             source_state = source_model.state_dict()
-            # Reconcile DINOv2 positional embeddings when a `resolution` override changed the PE grid
-            # (no-op when unchanged), so the transplant works at the evaluation resolution.
-            # The live weights lie on the grid the config had before the override.
-            source_pe_size = _recorded_pe_grid({"model_config": {"positional_encoding_size": _orig_pe}}, source_state)
+            # Reconcile DINOv2 positional embeddings when a `resolution` override, or an assignment to `model_config`
+            # since the model was built, changed the PE grid (no-op when unchanged), so the transplant works at the
+            # evaluation resolution. The source grid comes from the live weights: the config may no longer match them.
             interpolate_position_embeddings(
-                source_state, eval_model_config.positional_encoding_size, source_pe_size=source_pe_size
+                source_state, eval_model_config.positional_encoding_size, source_pe_size=_live_pe_grid(source_model)
             )
             module.model.load_state_dict(source_state)
         finally:
@@ -772,11 +791,22 @@ class RFDETR(_ExportMixin, _DatasetLabelsMixin):
         # Warn (do not adapt) when the dataset class count differs from the model's head.
         stage = "test" if split == "test" else "validate"
         datamodule.setup(stage)
-        dataset_class_names = getattr(datamodule, "class_names", None)
-        if isinstance(dataset_class_names, list) and len(dataset_class_names) != self.model_config.num_classes:
+        dataset_class_names, labels_remapped = datamodule._dataset_label_space()
+        num_classes = self.model_config.num_classes
+        # YOLO labels are already contiguous. Raw COCO and raw shards can use all num_classes + 1 logits.
+        raw_labels = not labels_remapped and config.dataset_file in ("coco", "o365", "webdataset")
+        background_first = self.model_config.use_grouppose_keypoints and _is_bg_first_schema(
+            self.model_config.num_keypoints_per_class
+        )
+        reserved_zero = background_first and dataset_class_names is not None and dataset_class_names[:1] == [""]
+        if dataset_class_names is not None and len(dataset_class_names) not in (
+            num_classes,
+            num_classes + (raw_labels or reserved_zero),
+        ):
+            unit = "label slots" if raw_labels or reserved_zero else "classes"
             warnings.warn(
-                f"Dataset '{config.dataset_dir}' has {len(dataset_class_names)} classes but the model has "
-                f"num_classes={self.model_config.num_classes}. Evaluating with the model's head unchanged; "
+                f"Dataset '{config.dataset_dir}' has {len(dataset_class_names)} {unit} but the model has "
+                f"num_classes={num_classes}. Evaluating with the model's head unchanged; "
                 "class indices may not line up with the dataset.",
                 UserWarning,
                 stacklevel=2,

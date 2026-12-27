@@ -5,7 +5,9 @@ use std::io::{self, Cursor};
 use std::path::{Component, Path, PathBuf};
 
 use crate::error::MarsError;
-use crate::platform::fs::{publish_cache_dir_if_absent, safe_remove};
+use crate::platform::fs::{
+    installed_mode_from, publish_cache_dir_if_absent, safe_remove, set_mode,
+};
 use flate2::read::GzDecoder;
 use tar::Archive;
 
@@ -18,13 +20,15 @@ where
     }
 
     let archives_dir = cache_path.parent().unwrap_or(Path::new("."));
-    fs::create_dir_all(archives_dir)?;
+    fs::create_dir_all(archives_dir)
+        .map_err(|error| MarsError::io("create directory", archives_dir, error))?;
 
     let temp_dir = tempfile::Builder::new()
         .prefix(".tmp-")
-        .tempdir_in(archives_dir)?;
+        .tempdir_in(archives_dir)
+        .map_err(|error| MarsError::io("write", cache_path, crate::fs::without_temp_name(error)))?;
 
-    populate(temp_dir.path())?;
+    populate(temp_dir.path()).map_err(|error| error.relocated(temp_dir.path(), cache_path))?;
 
     let temp_path = temp_dir.keep();
     if let Err(err) = publish_cache_dir_if_absent(&temp_path, cache_path) {
@@ -94,7 +98,8 @@ pub(crate) fn extract_and_strip_archive(
         let target_path = dest.join(&relative_path);
 
         if entry_type.is_dir() {
-            fs::create_dir_all(&target_path)?;
+            fs::create_dir_all(&target_path)
+                .map_err(|error| MarsError::io("create directory", &target_path, error))?;
             continue;
         }
 
@@ -103,11 +108,14 @@ pub(crate) fn extract_and_strip_archive(
         }
 
         if let Some(parent) = target_path.parent() {
-            fs::create_dir_all(parent)?;
+            fs::create_dir_all(parent)
+                .map_err(|error| MarsError::io("create directory", parent, error))?;
         }
 
-        let mut output = fs::File::create(&target_path)?;
-        io::copy(&mut entry, &mut output)?;
+        fs::File::create(&target_path)
+            .and_then(|mut output| io::copy(&mut entry, &mut output))
+            .map_err(|error| MarsError::io("unpack", &target_path, error))?;
+        set_mode(&target_path, installed_mode_from(entry.header().mode()?))?;
     }
 
     Ok(())

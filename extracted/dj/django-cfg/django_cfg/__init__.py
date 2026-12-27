@@ -29,7 +29,7 @@ Example:
 """
 
 # Version information
-__version__ = "2.4.261"
+__version__ = "2.4.271"
 __license__ = "MIT"
 
 # Setup warnings debug early (checks env var only at this point)
@@ -63,7 +63,7 @@ from .core.exceptions import (
     EnvironmentError,
     ValidationError,
 )
-from .core.integration import add_django_cfg_urls, get_django_cfg_urls_info
+from .core.integration import add_django_cfg_urls, extension_urlpatterns, get_django_cfg_urls_info
 from .core.site import Site, SiteConfig, site_for, site_key, sites
 from .core.utils.url_helpers import build_api_url, build_media_url, get_api_url, get_media_url
 from .icons import IconCategories, Icons
@@ -101,6 +101,7 @@ from .models.django.django_rq import DjangoRQConfig, RQQueueConfig, RQScheduleCo
 # [GROUP 4] Django models
 # ---------------------------------------------------------------------------
 from .models.django.environment import EnvironmentConfig
+from .models.django.extension import Extension, ExtensionRoute, ExtensionSecret
 from .models.django.geo import GeoConfig
 from .models.django.indexnow import IndexNowConfig, IndexNowSite
 from .models.django.openapi import OpenAPIClientConfig
@@ -146,6 +147,8 @@ from .modules.django_email import (
 # ---------------------------------------------------------------------------
 from .modules.django_generator.openapi.pipeline.config import OpenAPIConfig, OpenAPIGroupConfig
 from .modules.django_logging.__cfg__ import DjangoLoggingConfig
+from .modules.django_form_check.__cfg__ import FormCheck
+from .modules.django_leads.__cfg__ import LeadReceiver
 from .modules.django_notion import NotionConfig, NotionLead, NotionTarget
 from .core.base.config_model import FrontendErrorsConfig
 from .modules.django_telegram import (
@@ -270,7 +273,7 @@ __all__ = [
     "LIB_NAME", "LIB_SITE_URL", "LIB_HEALTH_URL",
     # core
     "DjangoConfig", "StartupInfoMode", "set_current_config",
-    "add_django_cfg_urls", "get_django_cfg_urls_info", "admin_urlpatterns",
+    "add_django_cfg_urls", "get_django_cfg_urls_info", "extension_urlpatterns", "admin_urlpatterns",
     "DjangoCfgException", "ConfigurationError", "ValidationError",
     "DatabaseError", "CacheError", "EnvironmentError",
     "get_media_url", "build_media_url", "build_api_url", "get_api_url",
@@ -282,12 +285,13 @@ __all__ = [
     "ApiKeys", "EgressConfig", "LLMGovernanceConfig", "TwoFactorConfig", "AccountEmailsConfig", "RegistrationConfig", "TestAccountsConfig",
     # Django models
     "EnvironmentConfig", "AxesConfig",
+    "Extension", "ExtensionRoute", "ExtensionSecret",
     "DjangoRQConfig", "RQQueueConfig", "RQScheduleConfig",
     "RQHealthConfig", "QueueHealthThresholds",
     "DjangoLoggingConfig",
     "CurrencyConfig", "PaymentsConfig", "StripeConfig", "AdminAccessConfig", "OperatorAccessConfig", "AIAgentPolicy", "EdgeConfig", "VisitorGeoConfig", "GeoOverride", "RealtimeConfig", "GeoConfig", "IndexNowConfig", "IndexNowSite", "Site", "SiteConfig", "site_for", "site_key", "sites", "AnalyticsConfig", "AttachmentsConfig", "ChatConfig", "ChatHandoffConfig", "ChatProviderConfig", "ChatSpendConfig", "ChatSpendRate", "ChatVisitorSpendConfig", "KnowledgeConfig", "KnowledgeBindingConfig", "KnowledgeEmbeddingConfig", "SimpleHistoryConfig",
     "ConstanceConfig", "ConstanceField", "StorageConfig", "FileCleanupConfig", "CDNPurgeConfig", "S3StorageConfig", "OpenAPIClientConfig",
-    "EmailConfig", "TelegramConfig", "NotionConfig", "NotionTarget", "NotionLead", "FrontendErrorsConfig",
+    "EmailConfig", "TelegramConfig", "NotionConfig", "NotionTarget", "NotionLead", "LeadReceiver", "FormCheck", "FrontendErrorsConfig",
     # middleware (lazy — DRF reads settings at import time)
     "DefaultPagination", "LargePagination", "SmallPagination", "NoPagination",
     # utils & testing

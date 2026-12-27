@@ -81,8 +81,9 @@ def sync_detailed(
 ) -> Response[Error | MarketplaceImage]:
     """Set the alt text, the gallery position, or make this the cover.
 
-     Promoting a cover demotes the incumbent in the same write — there is a partial unique constraint
-    allowing exactly one cover per listing, so doing it in two steps would fail.
+     Requires `marketplace.sell` in the seller's organisation. Promoting a cover demotes the incumbent in
+    the same write — there is a partial unique constraint allowing exactly one cover per listing, so
+    doing it in two steps would fail.
 
     Args:
         listing_id (UUID):
@@ -119,8 +120,9 @@ def sync(
 ) -> Error | MarketplaceImage | None:
     """Set the alt text, the gallery position, or make this the cover.
 
-     Promoting a cover demotes the incumbent in the same write — there is a partial unique constraint
-    allowing exactly one cover per listing, so doing it in two steps would fail.
+     Requires `marketplace.sell` in the seller's organisation. Promoting a cover demotes the incumbent in
+    the same write — there is a partial unique constraint allowing exactly one cover per listing, so
+    doing it in two steps would fail.
 
     Args:
         listing_id (UUID):
@@ -152,8 +154,9 @@ async def asyncio_detailed(
 ) -> Response[Error | MarketplaceImage]:
     """Set the alt text, the gallery position, or make this the cover.
 
-     Promoting a cover demotes the incumbent in the same write — there is a partial unique constraint
-    allowing exactly one cover per listing, so doing it in two steps would fail.
+     Requires `marketplace.sell` in the seller's organisation. Promoting a cover demotes the incumbent in
+    the same write — there is a partial unique constraint allowing exactly one cover per listing, so
+    doing it in two steps would fail.
 
     Args:
         listing_id (UUID):
@@ -188,8 +191,9 @@ async def asyncio(
 ) -> Error | MarketplaceImage | None:
     """Set the alt text, the gallery position, or make this the cover.
 
-     Promoting a cover demotes the incumbent in the same write — there is a partial unique constraint
-    allowing exactly one cover per listing, so doing it in two steps would fail.
+     Requires `marketplace.sell` in the seller's organisation. Promoting a cover demotes the incumbent in
+    the same write — there is a partial unique constraint allowing exactly one cover per listing, so
+    doing it in two steps would fail.
 
     Args:
         listing_id (UUID):

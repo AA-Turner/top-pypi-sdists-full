@@ -1,6 +1,6 @@
 Metadata-Version: 2.5
 Name: code-standards
-Version: 9.939.0
+Version: 9.967.0
 Summary: One deterministic quality gate for Sarj Python, TypeScript, Swift, Kotlin, shell, SQL, IaC, and repository policy.
 Project-URL: Homepage, https://code-standards.sarj.ai/
 Project-URL: Documentation, https://code-standards.sarj.ai/cli/
@@ -31,10 +31,10 @@ Requires-Dist: pyyaml==6.0.5
 Requires-Dist: referencing==0.37.0
 Requires-Dist: repo-standards==8.31.0
 Requires-Dist: ruff==0.17.8
-Requires-Dist: sarj-iac-lint==0.164.0
-Requires-Dist: sarj-python-lint==1.722.0
+Requires-Dist: sarj-iac-lint==0.175.0
+Requires-Dist: sarj-python-lint==1.745.0
 Requires-Dist: sarj-rule-contracts==0.14.0
-Requires-Dist: sarj-sql-lint==0.102.0
+Requires-Dist: sarj-sql-lint==0.105.0
 Requires-Dist: shellcheck-py==0.12.0.1; (sys_platform == 'darwin' and platform_machine == 'arm64') or (sys_platform == 'darwin' and platform_machine == 'x86_64') or (sys_platform == 'linux' and platform_machine == 'x86_64') or (sys_platform == 'win32' and platform_machine == 'AMD64')
 Requires-Dist: sqlfluff==4.6.1
 Requires-Dist: typer==0.29.5
@@ -81,6 +81,8 @@ To refresh without accepting new debt, save the reviewed consumer baseline uncha
 
 `code-standards baseline show PATH --rule RULE` counts the recorded findings per rule and per path, without a scan and without writing. Use it instead of opening the baseline file; `--format json` lists every matching row.
 
+`.repo-standards/baseline.json` goes out of date when a commit changes the declared documentation, artifacts or test roots in `.repo-standards/repository.toml`, or fixes an accepted finding. Stage the change, run `code-standards baseline repository`, and stage the result. The command removes rows and updates the recorded scope; it never accepts a new finding. It keeps rows whose finding depends on the base branch or is absent from the last commit, because the whole pull request may still need them.
+
 `code-standards baseline update PATH...` analyzes only the given files or directories and replaces only the baseline rows under those paths; every other row stays byte-identical. Rows under a requested directory whose file no longer exists are pruned. A run without paths rewrites the whole baseline, which also prunes rows for deleted files. With `--rule`, only rows that match both the rule and the paths are replaced.
 
 Trusted staged and PR checks preserve existing diagnostic fingerprint/count budgets for Python files whose only changes are descriptions after pre-existing coded inline `# type: ignore[...]` or `# noqa: CODE` suppressions. The suppression prefix, target codes, scope, and every other source byte must stay identical. Reasons use ` — ` or ` -- ` and cannot contain checker pragmas. This is a bounded lexical proof using real comment tokens, not general AST equivalence. Immutable Git inputs and the exact worktree postimage are validated again after comparison. New findings, count growth, and required source policies still fail. Trusted `check --staged --fix` preserves these proven Python sources without applying unrelated native or Ruff fixes.
@@ -93,7 +95,7 @@ The complete Python and JavaScript/TypeScript source gate requires named, line-l
 
 The complete Standards gate enforces Ruff's ban on `typing.cast` and `typing_extensions.cast` even when source comments, consumer Ruff configuration or manifest rule exceptions suppress `banned-api`; these cast findings cannot enter or consume the diagnostic baseline. Wildcard imports, bounded literal `getattr` names and proven read-only typing module namespace lookups through `__dict__`, `vars` and `__getattribute__` retain the same ban. Other banned APIs retain their existing exception policy.
 
-Terraform, Kubernetes, and GitHub Actions adoption adds isolated Checkov and zizmor runtimes. Setup and generated CI prewarm these tools; checks run offline with packaged policy. Use `--rule checkov:CKV_GCP_95` or `--rule zizmor:template-injection` to select upstream audits. Their findings start as warnings, except host access (privileged containers, host PID or IPC namespace, Docker socket, `SYS_ADMIN`), which is an error like the reviewed zizmor audits. They use the canonical diagnostic baseline and retain upstream IDs. Checkov honors its inline suppression directives; zizmor ignore comments are disabled. Explicit zizmor selectors include auditor-persona checks; online-only audits cannot run offline. Parsing or execution failures leave the analysis incomplete. Image digest evidence for source templates is deferred to their rendered deployment artifacts.
+Terraform, Kubernetes, and GitHub Actions adoption adds isolated Checkov and zizmor runtimes. Setup and generated CI prewarm these tools; checks run offline with packaged policy. Use `--rule checkov:CKV_GCP_95` or `--rule zizmor:template-injection` to select upstream audits. Most findings start as warnings. Host access (privileged containers, host PID or IPC namespace, Docker socket, `SYS_ADMIN`), wildcard RBAC permissions, bindings to the default ServiceAccount and the reviewed zizmor audits are errors. In named stable core, apps and batch Kubernetes YAML, `CKV_K8S_25` blocks extra Linux capabilities on regular and init containers. Drop `ALL` and add back only `NET_BIND_SERVICE` if needed. `SYS_ADMIN` has its own error (`CKV_K8S_39`). Standards skips `CKV_K8S_25` for Windows, template placeholders and Terraform. Raw Checkov also flags `NET_BIND_SERVICE`. In Kubernetes YAML, `CKV_K8S_26` blocks positive `hostPort` values on regular and init containers. Use a Service so replicas can share a node without competing for a port. Zero and null are allowed. Standards skips this check in Terraform because Checkov 3.4.16 checks only the first container and checks for the field regardless of its value. Pods without `serviceAccountName` share the namespace's default account. Bind the role to a dedicated ServiceAccount and set `serviceAccountName` on the pods that need it. `CKV_K8S_42` checks direct ServiceAccount subjects in YAML and typed Terraform RoleBindings and ClusterRoleBindings. It can miss computed names and grants through groups. For Roles and ClusterRoles, Checkov 3.4.16 (`CKV_K8S_49`) checks only the first rule in YAML. In typed Terraform rule blocks it catches a literal `*` list entry but can miss `*/scale`. Name the required API groups, resources and verbs in every rule to avoid granting access to future APIs. Findings use the canonical diagnostic baseline and retain upstream IDs. Checkov honors its inline suppression directives; zizmor ignore comments are disabled. Explicit zizmor selectors include auditor-persona checks; online-only audits cannot run offline. Parsing or execution failures leave the analysis incomplete. Image digest evidence for source templates is deferred to their rendered deployment artifacts.
 
 The opt-in `jscpd` capability runs the jscpd copy-paste detector, which setup installs through mise. Setup and upgrades list it in `[capabilities].disable`; remove it there to enable it. Each check scans Python, TypeScript, Swift and Kotlin source outside test directories, because a copy can only be found by comparing it with the whole tree. Every repeated block of at least 50 tokens is a `jscpd:duplicate-code` warning on its own lines that names the other copies, so the changed-line baseline reports it when either side is edited. The repository's own jscpd configuration is ignored.
 

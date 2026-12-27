@@ -137,6 +137,7 @@ from bitfab.sandbox import (
     is_sandbox_off,
     leaves_calls_to_the_service,
     seeding_session,
+    serves_recording_in_seed,
 )
 from bitfab.sandbox_modes import (
     SANDBOX_RECORDING_CONTEXT_KEY,
@@ -187,9 +188,12 @@ from bitfab.trace_metadata import (
 from bitfab.trace_payload import RAW_TRACE_KEY
 from bitfab.traces import TracesClient
 from bitfab.unrecorded_tools import (
+    LIVE_TOOL_SPAN_KEY,
+    LIVE_TOOLS_KEY,
     PLACEHOLDER_SPAN_KEY,
+    UNRECORDED_TOOLS_KEY,
     MockToolsOnReplay,
-    record_unrecorded_tool,
+    record_tool_name,
     recorded_calls_description,
     shown_arguments,
 )
@@ -1640,8 +1644,23 @@ def _event_loop_is_running() -> bool:
     return True
 
 
-async def _await(value: Awaitable[Any]) -> Any:
-    return await value
+async def _await_seeded(value: Awaitable[Any], session: SandboxSession | None) -> Any:
+    try:
+        return await value
+    finally:
+        if session is not None:
+            await session.end_item()
+
+
+def _end_seeded_item(session: SandboxSession | None) -> None:
+    if session is None or not session.has_work_at_item_end():
+        return
+    if not _event_loop_is_running():
+        asyncio.run(session.end_item())
+        return
+    ending = threading.Thread(target=lambda: asyncio.run(session.end_item()))
+    ending.start()
+    ending.join()
 
 
 class Bitfab:
@@ -2400,6 +2419,11 @@ class Bitfab:
                 naming it in the replay trace's ``bitfab.unrecorded_tools``
                 metadata, and marking its span with ``bitfab.placeholder``
                 metadata.
+                Under ``"recorded-or-live"`` such a call runs the tool live,
+                real effects included, on every replay. The replay trace names
+                those tools in its ``bitfab.live_tools`` metadata, and their
+                spans carry ``bitfab.live_tool`` metadata. With ``mock="all"``
+                nothing runs live, so such a call fails the item.
             trace_each_turn: Whether each turn of a recorded call is also a trace
                 of its own. ``False`` (the default) records one trace for the
                 call, with its turns as spans in it, so a turn cannot be
@@ -2681,6 +2705,11 @@ class Bitfab:
                 naming it in the replay trace's ``bitfab.unrecorded_tools``
                 metadata, and marking its span with ``bitfab.placeholder``
                 metadata.
+                Under ``"recorded-or-live"`` such a call runs the tool live,
+                real effects included, on every replay. The replay trace names
+                those tools in its ``bitfab.live_tools`` metadata, and their
+                spans carry ``bitfab.live_tool`` metadata. With ``mock="all"``
+                nothing runs live, so such a call fails the item.
         """
         from bitfab.langgraph import BitfabLangGraphCallbackHandler
         from bitfab.langgraph_integration import BitfabLangGraphIntegration
@@ -2738,6 +2767,11 @@ class Bitfab:
                 naming it in the replay trace's ``bitfab.unrecorded_tools``
                 metadata, and marking its span with ``bitfab.placeholder``
                 metadata.
+                Under ``"recorded-or-live"`` such a call runs the tool live,
+                real effects included, on every replay. The replay trace names
+                those tools in its ``bitfab.live_tools`` metadata, and their
+                spans carry ``bitfab.live_tool`` metadata. With ``mock="all"``
+                nothing runs live, so such a call fails the item.
             call_trace_function_key: Also records each whole call as one trace
                 under this key, from ``session.start`` until the session
                 closes, holding each turn. Each turn is then a span of the
@@ -2820,6 +2854,11 @@ class Bitfab:
                 naming it in the replay trace's ``bitfab.unrecorded_tools``
                 metadata, and marking its span with ``bitfab.placeholder``
                 metadata.
+                Under ``"recorded-or-live"`` such a call runs the tool live,
+                real effects included, on every replay. The replay trace names
+                those tools in its ``bitfab.live_tools`` metadata, and their
+                spans carry ``bitfab.live_tool`` metadata. With ``mock="all"``
+                nothing runs live, so such a call fails the item.
 
         This API may change before it is stable.
         """
@@ -2929,7 +2968,13 @@ class Bitfab:
                 inside the run. A call the sandbox refuses raises after the
                 trace is recorded, even when ``fn`` caught it. ``None``
                 (default) runs with no sandbox, and calls reach the real
-                services.
+                services. ``browserbase_sandbox(recording_trace_id=...)``
+                serves the run's browser pages from the recording on that
+                trace and links the new trace to it, so every replay serves
+                them too. The linked trace is read before ``fn`` runs, and a
+                missing one or one with no browser recording raises then.
+                Without ``recording_trace_id`` the Browserbase sandbox serves
+                nothing in a seed, and the browser uses the live web.
 
         Returns:
             The trace ID, usable with ``replay(trace_ids=[...])``.
@@ -3004,6 +3049,8 @@ class Bitfab:
                 replay_item_running(sandbox_session.sandboxes, self, seed=True)
             )
         try:
+            if sandbox_session is not None:
+                sandbox_session.load_linked_recordings()
             result = target(*call_args, **call_kwargs)
             if inspect.isawaitable(result):
                 if _event_loop_is_running():
@@ -3012,8 +3059,9 @@ class Bitfab:
                     raise RuntimeError(
                         _SEED_INSIDE_RUNNING_LOOP.format(key=trace_function_key)
                     )
-                asyncio.run(_await(result))
+                asyncio.run(_await_seeded(result, sandbox_session))
         finally:
+            _end_seeded_item(sandbox_session)
             seeding.close()
             _seed_context.reset(token)
             google_calls.restore_replaced_tokens()
@@ -3782,6 +3830,7 @@ class Bitfab:
         owns_trace_function_key: bool = False,
         offers_root_to_integration: bool = False,
         placeholder_when_unrecorded: Callable[[], Any] | None = None,
+        runs_when_unrecorded: bool = False,
         match_arguments: bool = False,
         waits_for_simulation_plan: bool = True,
     ) -> Callable[[Callable[P, T]], Callable[P, T]]:
@@ -4149,7 +4198,7 @@ class Bitfab:
                 live: bool = False,
             ) -> tuple[Any, ...] | None:
                 session = (replay_ctx or {}).get(SANDBOX_SESSION_KEY)
-                if session is None and not live:
+                if session is None:
                     session = seeding_session()
                 if session is None or is_root_span:
                     return None
@@ -4162,6 +4211,12 @@ class Bitfab:
                 sandbox = session.find(node)
                 if sandbox is None or is_live_sandbox(sandbox) != live:
                     return None
+                if (
+                    live
+                    and replay_ctx is None
+                    and not serves_recording_in_seed(sandbox)
+                ):
+                    return None
                 if service_calls.current_call() is None and leaves_calls_to_the_service(
                     sandbox
                 ):
@@ -4171,10 +4226,9 @@ class Bitfab:
             def _plan_live_sandbox(
                 is_root_span: bool, variant: str | None
             ) -> tuple[Any, ...] | None:
-                replay_ctx = _replay_context.get()
-                if replay_ctx is None:
-                    return None
-                return _plan_sandbox(replay_ctx, is_root_span, variant, live=True)
+                return _plan_sandbox(
+                    _replay_context.get(), is_root_span, variant, live=True
+                )
 
             def _live_sandbox_call(
                 plan: tuple[Any, ...],
@@ -4376,6 +4430,8 @@ class Bitfab:
                     return None
                 if not mock_entry and placeholder_when_unrecorded is not None:
                     return ("placeholder",)
+                if not mock_entry and runs_when_unrecorded and strategy == "marked":
+                    return ("live",)
                 if not mock_entry:
                     raise missing_recording(call_index, matched_chain, args)
                 return ("base", mock_entry, fetch_span_output)
@@ -4402,9 +4458,17 @@ class Bitfab:
                 )
 
             def _placeholder_output(span_context: SpanContext) -> Any:
-                record_unrecorded_tool(span_context["traceId"], span_name)
+                record_tool_name(
+                    span_context["traceId"], UNRECORDED_TOOLS_KEY, span_name
+                )
                 CurrentSpan(span_context).set_metadata({PLACEHOLDER_SPAN_KEY: True})
                 return placeholder_when_unrecorded()  # type: ignore[misc]
+
+            def _run_live_tool(new_stack: list[SpanContext]) -> Any:
+                span_context = new_stack[-1]
+                record_tool_name(span_context["traceId"], LIVE_TOOLS_KEY, span_name)
+                CurrentSpan(span_context).set_metadata({LIVE_TOOL_SPAN_KEY: True})
+                return NO_MOCK_OVERRIDE
 
             def _send_placeholder(
                 new_stack: list[SpanContext], base_params: dict[str, Any]
@@ -4440,6 +4504,8 @@ class Bitfab:
                 kind = plan[0]
                 if kind == "placeholder":
                     return _send_placeholder(new_stack, base_params)
+                if kind == "live":
+                    return _run_live_tool(new_stack)
                 if kind == "sandbox":
                     _, session, sandbox, node = plan
 
@@ -4539,6 +4605,12 @@ class Bitfab:
                             return NO_MOCK_OVERRIDE
                         if not mock_entry and placeholder_when_unrecorded is not None:
                             return _send_placeholder(new_stack, base_params)
+                        if (
+                            not mock_entry
+                            and runs_when_unrecorded
+                            and strategy == "marked"
+                        ):
+                            return _run_live_tool(new_stack)
                         if not mock_entry:
                             raise missing_recording(call_index, matched_chain, args)
                         injected = _resolve_recorded_output(
@@ -5535,6 +5607,7 @@ class Bitfab:
         framework_parent_span_id: str | None = None,
         keeps_own_key: bool = False,
         placeholder_when_unrecorded: Callable[[], Any] | None = None,
+        runs_when_unrecorded: bool = False,
         match_arguments: bool = False,
         nests_as_own_trace: bool = False,
         own_trace: bool = True,
@@ -5557,6 +5630,7 @@ class Bitfab:
                     instrumentation=instrumentation,
                     framework_parent_span_id=framework_parent_span_id,
                     placeholder_when_unrecorded=placeholder_when_unrecorded,
+                    runs_when_unrecorded=runs_when_unrecorded,
                     match_arguments=match_arguments,
                     waits_for_simulation_plan=waits_for_simulation_plan,
                 )(fn)
@@ -5612,6 +5686,7 @@ class Bitfab:
                 instrumentation=instrumentation,
                 own_trace_function_key=trace_function_key if keeps_own_key else None,
                 placeholder_when_unrecorded=placeholder_when_unrecorded,
+                runs_when_unrecorded=runs_when_unrecorded,
                 match_arguments=match_arguments,
             )
             configured._bitfab_wrapped = True  # type: ignore[attr-defined]
@@ -5780,6 +5855,7 @@ class Bitfab:
         owns_llm_call: bool = False,
         own_trace_function_key: str | None = None,
         placeholder_when_unrecorded: Callable[[], Any] | None = None,
+        runs_when_unrecorded: bool = False,
         match_arguments: bool = False,
     ) -> Callable[P, T]:
         code = getattr(fn, "__code__", None)
@@ -5883,6 +5959,7 @@ class Bitfab:
                     owns_llm_call=owns_llm_call,
                     owns_trace_function_key=own_trace_function_key is not None,
                     placeholder_when_unrecorded=placeholder_when_unrecorded,
+                    runs_when_unrecorded=runs_when_unrecorded,
                     match_arguments=match_arguments,
                 )(fn)
                 traced_by_policy[policy_key] = traced
@@ -8067,10 +8144,12 @@ class BitfabFunction:
             mock_tools_on_replay: Which tool calls replay answers with the
                 recorded result instead of running the tool: ``False`` (the
                 default) none, so every tool runs live, ``True`` every tool, a
-                list or tuple of tool names only those, and
+                list or tuple of tool names only those,
                 ``"recorded-or-placeholder"`` every tool, with a placeholder
                 result for a tool call the recorded run never made instead of
-                failing the replay item.
+                failing the replay item, and ``"recorded-or-live"`` every tool
+                call the recording made with the same arguments, running the
+                live tool, real effects included, for any other.
         """
         return self._client.get_langgraph_integration(
             self._trace_function_key,
@@ -8095,10 +8174,12 @@ class BitfabFunction:
             mock_tools_on_replay: Which tool calls replay answers with the
                 recorded result instead of running the tool: ``False`` (the
                 default) none, so every tool runs live, ``True`` every tool, a
-                list or tuple of tool names only those, and
+                list or tuple of tool names only those,
                 ``"recorded-or-placeholder"`` every tool, with a placeholder
                 result for a tool call the recorded run never made instead of
-                failing the replay item.
+                failing the replay item, and ``"recorded-or-live"`` every tool
+                call the recording made with the same arguments, running the
+                live tool, real effects included, for any other.
             call_trace_function_key: Also records each whole call as one trace
                 under this key.
             trace_each_turn: Also saves each turn as its own trace, so
@@ -8132,10 +8213,12 @@ class BitfabFunction:
             mock_tools_on_replay: Which tool calls replay answers with the
                 recorded result instead of running the tool: ``False`` (the
                 default) none, so every tool runs live, ``True`` every tool, a
-                list or tuple of tool names only those, and
+                list or tuple of tool names only those,
                 ``"recorded-or-placeholder"`` every tool, with a placeholder
                 result for a tool call the recorded run never made instead of
-                failing the replay item.
+                failing the replay item, and ``"recorded-or-live"`` every tool
+                call the recording made with the same arguments, running the
+                live tool, real effects included, for any other.
             trace_each_turn: ``True`` also records each turn of a call as a trace of
                 its own, which ``run_turn`` needs. ``False`` (the default)
                 records one trace for the call, with its turns as spans in it.
@@ -8206,10 +8289,12 @@ class BitfabFunction:
             mock_tools_on_replay: Which tool calls replay answers with the
                 recorded result instead of running the tool: ``False`` (the
                 default) none, so every tool runs live, ``True`` every tool, a
-                list or tuple of tool names only those, and
+                list or tuple of tool names only those,
                 ``"recorded-or-placeholder"`` every tool, with a placeholder
                 result for a tool call the recorded run never made instead of
-                failing the replay item.
+                failing the replay item, and ``"recorded-or-live"`` every tool
+                call the recording made with the same arguments, running the
+                live tool, real effects included, for any other.
         """
         return self._client.get_deep_agents_integration(
             self._trace_function_key,

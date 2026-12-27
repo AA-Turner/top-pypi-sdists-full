@@ -858,7 +858,16 @@ def run(
         "--files-with-matches",
         help="Print only paths with at least one AST match.",
     ),
+    policy: str | None = typer.Option(
+        None,
+        "--policy",
+        help=(
+            "Apply under this policy file (lint, test and rollback rules). Needs --apply, not "
+            "--interactive; the file must lie inside the searched path, under the current directory."
+        ),
+    ),
 ) -> None:
+    from tensor_grep.cli.ast_workflows import lone_path_error
     from tensor_grep.cli.ast_workflows import run_command as execute_run
 
     if update_all and rewrite is None:
@@ -890,28 +899,12 @@ def run(
         if len(positional_args) > 2:
             typer.echo("Error: tg run accepts at most PATTERN and PATH positionals.", err=True)
             raise typer.Exit(code=2)
-        if (
-            (selector is not None or strictness is not None or stdin or globs)
-            and len(positional_args) == 1
-            and Path(positional_args[0]).exists()
-        ):
-            typer.echo(
-                "Error: tg run ast-grep semantic options require --pattern <PATTERN> "
-                "before PATH; positional arguments without --pattern are treated as PATTERN.",
-                err=True,
-            )
-            raise typer.Exit(code=2)
-        # L9: a lone positional that resolves to an existing file/dir is almost certainly
-        # a PATH supplied without a PATTERN. Previously it was swallowed as the AST
-        # pattern, yielding a silent zero-match exit 1. Fail loudly with a clear message
-        # instead so the missing pattern is obvious.
-        if len(positional_args) == 1 and Path(positional_args[0]).exists():
-            typer.echo(
-                "Error: tg run requires a PATTERN. Received only a PATH "
-                f"({positional_args[0]!r}); pass the AST pattern before the path "
-                "(tg run <PATTERN> <PATH>) or use --pattern <PATTERN>.",
-                err=True,
-            )
+        error = lone_path_error(
+            positional_args,
+            semantic_options=bool(selector is not None or strictness is not None or stdin or globs),
+        )
+        if error:
+            typer.echo(f"Error: {error}", err=True)
             raise typer.Exit(code=2)
         resolved_pattern = positional_args[0]
         resolved_path = positional_args[1] if len(positional_args) > 1 else None
@@ -928,6 +921,7 @@ def run(
         interactive=interactive,
         filter_regex=filter_regex,
         files_with_matches=files_with_matches,
+        policy=policy,
         selector=selector,
         strictness=strictness,
         stdin=stdin,

@@ -90,10 +90,10 @@ def _solver_compiles_kernels(cost: Tensor) -> bool:
     """Tell whether the solver compiles a GPU kernel for this cost instead of solving it with SciPy.
 
     ``torch-hungarian`` 0.2.0 to 0.4.0 does not expose its route, so this repeats its device rule:
-    an NVIDIA CUDA tensor on Linux with Torch 2.4 or newer, compute capability 8.0 or newer and the
-    ``triton`` package installed. It leaves out the library's shortcut that solves very small
-    batches with SciPy. A host or batch where the answer is wrong only gets wider SciPy problems or
-    more kernel compiles.
+    an NVIDIA CUDA tensor on Linux, compute capability 8.0 or newer and the ``triton`` package
+    installed. It leaves out the library's Torch 2.4 minimum, which every Torch that RF-DETR
+    supports meets, and its shortcut that solves very small batches with SciPy. A host or batch
+    where the answer is wrong only gets wider SciPy problems or more kernel compiles.
 
     Args:
         cost: Any tensor on the device the solve runs on.
@@ -107,12 +107,7 @@ def _solver_compiles_kernels(cost: Tensor) -> bool:
     """
     if not cost.is_cuda or sys.platform != "linux" or torch.version.cuda is None:
         return False
-    # `torch.__version__` compares as a version, not as text, so 2.10 counts as newer than 2.4.
-    return (
-        torch.__version__ >= "2.4"
-        and torch.cuda.get_device_capability(cost.device) >= (8, 0)
-        and is_installed("triton")
-    )
+    return torch.cuda.get_device_capability(cost.device) >= (8, 0) and is_installed("triton")
 
 
 def _padded_target_count(cost: Tensor, max_size: int, group_width: int) -> int:
@@ -138,11 +133,7 @@ def _padded_target_count(cost: Tensor, max_size: int, group_width: int) -> int:
 
 
 def _stack_padded(
-    cost_matrices: list[Tensor],
-    sizes: list[int],
-    group_width: int,
-    group_detr: int,
-    max_size: int,
+    cost_matrices: list[Tensor], sizes: list[int], group_width: int, group_detr: int, max_size: int
 ) -> Tensor:
     """Fold every ``(layer, image, group)`` problem into one uniformly shaped batch.
 
@@ -187,10 +178,7 @@ def _stack_padded(
 
 
 def _assign_padded(
-    cost_matrices: list[Tensor],
-    sizes: list[int],
-    group_width: int,
-    group_detr: int,
+    cost_matrices: list[Tensor], sizes: list[int], group_width: int, group_detr: int
 ) -> list[list[tuple[Tensor, Tensor]]]:
     """Solve every layer in one batched call, then drop the padded columns on the host.
 
@@ -237,10 +225,7 @@ def _assign_padded(
 
 
 def _assign_bucketed_by_size(
-    cost_matrices: list[Tensor],
-    sizes: list[int],
-    group_widths: list[int],
-    group_detr: int,
+    cost_matrices: list[Tensor], sizes: list[int], group_widths: list[int], group_detr: int
 ) -> list[list[tuple[Tensor, Tensor]]]:
     """Solve one batched call per distinct problem shape.
 
@@ -307,9 +292,7 @@ def _assign_bucketed_by_size(
 
 
 def assign_many_bucketed(
-    cost_matrices: list[Tensor],
-    sizes: list[int],
-    group_detr: int,
+    cost_matrices: list[Tensor], sizes: list[int], group_detr: int
 ) -> list[list[tuple[Tensor, Tensor]]]:
     """Solve every layer's compact cost matrix with as few batched device calls as possible.
 

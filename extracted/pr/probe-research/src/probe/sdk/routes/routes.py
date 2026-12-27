@@ -7,8 +7,10 @@ import functools
 import re
 import uuid
 from dataclasses import dataclass
+from urllib.parse import quote, unquote
 
 from ...foundation.compat.compat import StrEnum
+from .. import errors
 
 
 class WriteOp(StrEnum):
@@ -127,6 +129,13 @@ def is_span_batch(method: str, path: str) -> bool:
 
 # -- the run a path addresses -------------------------------------------------------------------
 _RUN_PATH = re.compile(r"^/v1/runs/([^/]+)(?:/|$)")
+#: The routes whose address holds a project's, thread's or workspace's name. None takes one with a slash in it.
+_NAMING_ROUTE = re.compile(r"/v1/(?:projects|threads|workspaces)(?:/|$)")
+_DOTS = frozenset((".", ".."))
+#: A letter, digit, `-`, `_` or `~` written as `%73`: the same address either way, and the rules read the plain one.
+_NEEDLESS_CODE = re.compile(r"%(?:2D|5F|7E|3\d|[46][1-9A-F]|[57][0-9A])", re.IGNORECASE)
+#: A path `get_plain_path` may change; a whole address is left alone.
+_UNPLAIN = re.compile(r"(?!https?://)(?:[^/]|//|[^?#]*/\.{1,2}(?:[/?#]|$)|[^?#]*%|[^#]*#)")
 
 
 _ARTIFACT_WRITE = "POST /v1/runs/{run}/artifacts"
@@ -162,6 +171,23 @@ def is_storage_grant(method: str, path: str | None) -> bool:
                 (want is None and bool(got)) or want == got for want, got in zip(tail, segments[-len(tail):])):
             return True
     return False
+
+
+def get_plain_path(path: str) -> str:
+    """``path`` in the one spelling every rule reads: a leading slash, no `#fragment`, no letter encoded (`%73essions`),
+    and in an address that holds a name nothing encoded that need not be (the server reads `%2F` as a slash). A part `.` or
+    `..` is refused: the HTTP client would drop it with the part before, and a write that takes off the reference `..`
+    would delete the project."""
+    if not _UNPLAIN.match(path):
+        return path
+    bare, mark, query = path.partition("#")[0].partition("?")
+    parts = _NEEDLESS_CODE.sub(lambda code: unquote(code[0]), bare).lstrip("/").split("/")
+    read = unquote(bare).lstrip("/").split("/")
+    if _NAMING_ROUTE.match("/" + "/".join(part for part in read if part not in _DOTS)):
+        parts = [quote(part, safe="") for part in read]
+    if not _DOTS.isdisjoint(parts):
+        raise errors.ValidationError(f"`.` and `..` name nothing in an address ({path[:200]!r}); nothing was sent", status=422)
+    return "/" + "/".join(parts) + mark + query
 
 
 def run_ref_of(path: str) -> str | None:
@@ -243,6 +269,7 @@ ROUTE_WORDS = frozenset("""
     repositories settings-request stages stats stints tasks turns uninstall uninstalled
     update-reports updates verdict watch weights queue queue-access idle-alerts idle-action insights
     agent-session agent-activity job-runs goodbye billing checkout old-copy
+    threads neighbors link-targets comments attempts at-step
 """.split())
 #: A segment after one of these names one thing (an id, a slug, a digest): never kept, even
 #: when it happens to spell a route word.

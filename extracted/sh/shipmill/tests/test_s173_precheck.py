@@ -11,8 +11,9 @@ from typing import Any
 
 import pytest
 
-from shipmill import agents, app, gate
-from shipmill.commands import script_precheck, state_watch
+from shipmill import agents, app
+from shipmill.commands import gate, script_precheck, state_watch
+from shipmill.commands.gate import Prechecker
 from shipmill.commands.script_precheck import Outcome, Prechecked, kept_at
 from shipmill.domain.errors import ShipmillError
 from shipmill.domain.gate.precheck import KeptRead, kept_reads
@@ -20,12 +21,14 @@ from shipmill.domain.gate.session_launch import Session
 from shipmill.domain.gate.session_state import DEAD_STREAK, Deaths
 from shipmill.forge import tick_read
 from shipmill.forge.precheck import paths, read_all
-from shipmill.gate import RECORD as LAUNCHES
-from shipmill.gate import GateSide, Prechecker, load_launches, state_dir
-from shipmill.host.git import Git
+from shipmill.host.git import Git, state_dir
 from shipmill.reconcile.precheck import side_reason
+from shipmill.store.launches import RECORD as LAUNCHES
+from shipmill.store.launches import load_launches
+from shipmill.store.precheck_side import GateSide
 from shipmill.views.script_precheck import VIEWS
 
+from .old_tick import prechecked
 from .precheck_cases import (
     NOW,
     RECORD,
@@ -58,7 +61,7 @@ def decided(asked: Asked) -> dict[str, Any]:
     sessions = [Session("s1", f"shipmill gate {REPO}", "busy", "working")] if asked.working else []
     config = agents.AgentsConfig(prompt="/t", prs=False, retry_hours=24)
     given = (asked.state, lambda: config, sessions, lambda pid: None, NOW, asked.forced)
-    return answered(gate.prechecked(prechecker, REPO, *given))
+    return answered(prechecked(prechecker, REPO, *given))
 
 
 def test_s173_16_each_case_is_recorded_once() -> None:
@@ -81,8 +84,10 @@ def test_s173_16_the_ticks_read_token_is_minted_as_0_415_1_minted_it(case: Token
 
 
 def test_s173_16_state_watch_and_the_tick_call_the_commands_read() -> None:
-    assert vars(gate)["script_precheck"] is script_precheck and vars(state_watch)["prechecked"] is script_precheck.read
-    assert "script_precheck.read(" in inspect.getsource(Prechecker.read)
+    assert (
+        vars(gate)["read_precheck"] is script_precheck.read and vars(state_watch)["prechecked"] is script_precheck.read
+    )
+    assert "read_precheck(" in inspect.getsource(Prechecker.read)
     assert "prechecked(" in inspect.getsource(state_watch.fresh_snapshot)
 
 

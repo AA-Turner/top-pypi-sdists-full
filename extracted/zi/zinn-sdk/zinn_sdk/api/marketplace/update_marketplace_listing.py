@@ -92,10 +92,10 @@ def sync_detailed(
 ) -> Response[Error | MarketplaceListing]:
     """Edit a Zinn®, or publish it.
 
-     `publish: true` validates every value against the stamped schema version, requires at least one
-    package, recomputes the price cache and takes the listing live — in one transaction, because a
-    listing that went live with a stale price sorts wrongly on every storefront page and quotes a price
-    nobody agreed to, and nothing raises.
+     Requires `marketplace.sell` in the seller's organisation. `publish: true` validates every value
+    against the stamped schema version, requires at least one package, recomputes the price cache and
+    takes the listing live — in one transaction, because a listing that went live with a stale price
+    sorts wrongly on every storefront page and quotes a price nobody agreed to, and nothing raises.
 
     ⛔ A live Zinn®'s `slug` is permanent: it is the public URL, and changing it breaks every link to it
     and loses the ranking that link earned.
@@ -138,10 +138,10 @@ def sync(
 ) -> Error | MarketplaceListing | None:
     """Edit a Zinn®, or publish it.
 
-     `publish: true` validates every value against the stamped schema version, requires at least one
-    package, recomputes the price cache and takes the listing live — in one transaction, because a
-    listing that went live with a stale price sorts wrongly on every storefront page and quotes a price
-    nobody agreed to, and nothing raises.
+     Requires `marketplace.sell` in the seller's organisation. `publish: true` validates every value
+    against the stamped schema version, requires at least one package, recomputes the price cache and
+    takes the listing live — in one transaction, because a listing that went live with a stale price
+    sorts wrongly on every storefront page and quotes a price nobody agreed to, and nothing raises.
 
     ⛔ A live Zinn®'s `slug` is permanent: it is the public URL, and changing it breaks every link to it
     and loses the ranking that link earned.
@@ -179,10 +179,10 @@ async def asyncio_detailed(
 ) -> Response[Error | MarketplaceListing]:
     """Edit a Zinn®, or publish it.
 
-     `publish: true` validates every value against the stamped schema version, requires at least one
-    package, recomputes the price cache and takes the listing live — in one transaction, because a
-    listing that went live with a stale price sorts wrongly on every storefront page and quotes a price
-    nobody agreed to, and nothing raises.
+     Requires `marketplace.sell` in the seller's organisation. `publish: true` validates every value
+    against the stamped schema version, requires at least one package, recomputes the price cache and
+    takes the listing live — in one transaction, because a listing that went live with a stale price
+    sorts wrongly on every storefront page and quotes a price nobody agreed to, and nothing raises.
 
     ⛔ A live Zinn®'s `slug` is permanent: it is the public URL, and changing it breaks every link to it
     and loses the ranking that link earned.
@@ -223,10 +223,10 @@ async def asyncio(
 ) -> Error | MarketplaceListing | None:
     """Edit a Zinn®, or publish it.
 
-     `publish: true` validates every value against the stamped schema version, requires at least one
-    package, recomputes the price cache and takes the listing live — in one transaction, because a
-    listing that went live with a stale price sorts wrongly on every storefront page and quotes a price
-    nobody agreed to, and nothing raises.
+     Requires `marketplace.sell` in the seller's organisation. `publish: true` validates every value
+    against the stamped schema version, requires at least one package, recomputes the price cache and
+    takes the listing live — in one transaction, because a listing that went live with a stale price
+    sorts wrongly on every storefront page and quotes a price nobody agreed to, and nothing raises.
 
     ⛔ A live Zinn®'s `slug` is permanent: it is the public URL, and changing it breaks every link to it
     and loses the ranking that link earned.

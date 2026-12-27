@@ -95,22 +95,50 @@ impl Session {
             render::PaneEmulator::shadow(shadow_cols, shadow_rows),
         );
         self.emulator.feed(&bytes);
-        // A dead process's reporting was taken back at its exit.
-        let keys = if resized && self.exited.is_none() {
-            super::keyboard_restore(old.terminal(), self.emulator.terminal())
-        } else {
-            Vec::new()
-        };
-        // The host kept its own stack across the redraw; the shadow starts
-        // one, so the application's pop finds the same there.
-        if !keys.is_empty() {
+        // The reply names the pane's keyboard state. A daemon that does not
+        // say leaves what this client tracked.
+        let keys = if let Some((flags, modify_other_keys)) = reply.keyboard {
+            // The flags the old shadow holds are on the host already: set
+            // those, and push where it holds none, so that the
+            // application's pop still ends at none.
+            let had = (
+                old.terminal().keyboard_flags(),
+                old.terminal().modify_other_keys_mode(),
+            );
+            let mut keys = if had.0 == 0 {
+                reporting::pushed_flags(flags)
+            } else {
+                format!("\x1b[={flags};1u").into_bytes()
+            };
+            if modify_other_keys != 0 || had.1 != 0 {
+                keys.extend_from_slice(format!("\x1b[>4;{modify_other_keys}m").as_bytes());
+            }
+            self.emulator.feed(&reporting::pushed_flags(flags));
             self.emulator
-                .feed(&reporting::pushed_flags(old.terminal().keyboard_flags()));
-        }
-        self.emulator.feed(&keys);
+                .terminal_mut()
+                .set_modify_other_keys_mode(modify_other_keys);
+            keys
+        } else {
+            // A dead process's reporting was taken back at its exit.
+            let keys = if resized && self.exited.is_none() {
+                super::keyboard_restore(old.terminal(), self.emulator.terminal())
+            } else {
+                Vec::new()
+            };
+            // The host kept its own stack across the redraw; the shadow
+            // starts one, so the application's pop finds the same there.
+            if !keys.is_empty() {
+                self.emulator
+                    .feed(&reporting::pushed_flags(old.terminal().keyboard_flags()));
+            }
+            self.emulator.feed(&keys);
+            keys
+        };
         // The host kept the pane's colors across the redraw.
         self.emulator.feed(&reporting::colors(old.terminal()));
-        let returned = self.reporting.restore(self.emulator.terminal());
+        let returned = self
+            .reporting
+            .restore(self.emulator.terminal(), reply.keyboard.is_none());
         self.emulator.feed(&returned);
         self.note_host_tabs();
         // The reply's export-time generation fences the pane's feed (card
@@ -371,6 +399,9 @@ impl Session {
         self.report_border_features(features);
         let mut filter = super::input::BorderProbeInput {
             awaiting_da1: probe.awaiting_border_da1,
+            until: probe
+                .awaiting_border_da1
+                .then(|| std::time::Instant::now() + super::REPLY_WAIT),
             ..Default::default()
         };
         let mut stdin = Stdin::new_with_primer(probe.primer);
@@ -444,9 +475,6 @@ impl Session {
         features: &mut Option<par_term_emu_core::cell_borders::CellBorderFeatures>,
     ) -> PumpOutcome {
         let mut status_dirty = StatusDirty::dirty();
-        // The flash cue's lifetime in loop polls (~1 s at POLL = 16 ms).
-        const FLASH_POLLS: u32 = 60;
-        let mut flash_polls = 0u32;
         // Periodic status redraw (~0.5 s): a full-screen pane app can wipe
         // the reserved bottom row or reset the host's scroll margins (the
         // manual-pass htop report) — one small absolute-CUP run restores
@@ -501,6 +529,10 @@ impl Session {
             if self.pump_stdin(stdin, filter, features) {
                 return PumpOutcome::Detached;
             }
+            let held = filter.expire(std::time::Instant::now());
+            if !held.is_empty() && self.route_bytes(&held) {
+                return PumpOutcome::Detached;
+            }
             self.flush_expired_keys(std::time::Instant::now());
             if self.pane != previous_pane {
                 self.report_border_features(*features);
@@ -525,13 +557,7 @@ impl Session {
                 status_dirty.mark();
             }
             if status_dirty.needs_redraw() || self.size_changed() || self.flash.is_some() {
-                if self.flash.is_some() {
-                    flash_polls += 1;
-                    if flash_polls > FLASH_POLLS {
-                        self.flash = None;
-                        flash_polls = 0;
-                    }
-                }
+                self.age_flash();
                 status_dirty.clear();
                 status_polls = 0;
                 if self.refresh_status() {

@@ -24,7 +24,7 @@ from excel_mcp.operations.sheet_shapes import copy_shapes, copy_sheet_elements
 from excel_mcp.operations.sheets import validate_sheet_name
 from excel_mcp.operations.slicer_manage import copy_slicers
 from excel_mcp.operations.tables import taken_names
-from excel_mcp.package import arrays, extensions, state_of
+from excel_mcp.package import arrays, charts, extensions, state_of
 from excel_mcp.rewrite import chart_references
 from excel_mcp.workspace import get_sheet
 
@@ -192,11 +192,17 @@ def _copy_drawings(
         clone.width, clone.height = image.width, image.height
         clone.anchor = deepcopy(image.anchor)
         target.add_image(clone)
+
+    def copied(text: str) -> str:
+        moved = refs.operand(text, target.title)
+        return text if moved == text else storable_operand(moved, workbook.sheetnames)
+
     for chart in source._charts:
         clone = deepcopy(chart)
         for plot in clone._charts:
             for reference in chart_references(plot):
-                reference.f = refs.operand(str(reference.f), target.title)
+                reference.f = copied(str(reference.f))
+        charts.rewrite_references(clone, copied)
         target.add_chart(clone)
     chartex.copy(source, target, refs)
     copy_shapes(workbook, source, target, refs)

@@ -77,10 +77,10 @@ def sync_detailed(
 ) -> Response[Error | MarketplacePayoutMethod]:
     """Confirm a PayPal or crypto payout e-mail from the link we sent to it.
 
-     The seller page calls this with the `payout_confirm` token from the e-mailed link. Verifies the
-    destination and starts its cooling-off (48 hours; 72 for crypto). Scoped to the signed-in seller — a
-    forwarded link confirms nothing on another account. The link expires after 48 hours
-    (`LINK_EXPIRED`).
+     Requires `billing.payment.manage` in your organisation. The seller page calls this with the
+    `payout_confirm` token from the e-mailed link. Verifies the destination and starts its cooling-off
+    (48 hours; 72 for crypto). Scoped to the signed-in seller — a forwarded link confirms nothing on
+    another account. The link expires after 48 hours (`LINK_EXPIRED`).
 
     Args:
         body (ConfirmMarketplaceVendorPayoutMethodBody):
@@ -111,10 +111,10 @@ def sync(
 ) -> Error | MarketplacePayoutMethod | None:
     """Confirm a PayPal or crypto payout e-mail from the link we sent to it.
 
-     The seller page calls this with the `payout_confirm` token from the e-mailed link. Verifies the
-    destination and starts its cooling-off (48 hours; 72 for crypto). Scoped to the signed-in seller — a
-    forwarded link confirms nothing on another account. The link expires after 48 hours
-    (`LINK_EXPIRED`).
+     Requires `billing.payment.manage` in your organisation. The seller page calls this with the
+    `payout_confirm` token from the e-mailed link. Verifies the destination and starts its cooling-off
+    (48 hours; 72 for crypto). Scoped to the signed-in seller — a forwarded link confirms nothing on
+    another account. The link expires after 48 hours (`LINK_EXPIRED`).
 
     Args:
         body (ConfirmMarketplaceVendorPayoutMethodBody):
@@ -140,10 +140,10 @@ async def asyncio_detailed(
 ) -> Response[Error | MarketplacePayoutMethod]:
     """Confirm a PayPal or crypto payout e-mail from the link we sent to it.
 
-     The seller page calls this with the `payout_confirm` token from the e-mailed link. Verifies the
-    destination and starts its cooling-off (48 hours; 72 for crypto). Scoped to the signed-in seller — a
-    forwarded link confirms nothing on another account. The link expires after 48 hours
-    (`LINK_EXPIRED`).
+     Requires `billing.payment.manage` in your organisation. The seller page calls this with the
+    `payout_confirm` token from the e-mailed link. Verifies the destination and starts its cooling-off
+    (48 hours; 72 for crypto). Scoped to the signed-in seller — a forwarded link confirms nothing on
+    another account. The link expires after 48 hours (`LINK_EXPIRED`).
 
     Args:
         body (ConfirmMarketplaceVendorPayoutMethodBody):
@@ -172,10 +172,10 @@ async def asyncio(
 ) -> Error | MarketplacePayoutMethod | None:
     """Confirm a PayPal or crypto payout e-mail from the link we sent to it.
 
-     The seller page calls this with the `payout_confirm` token from the e-mailed link. Verifies the
-    destination and starts its cooling-off (48 hours; 72 for crypto). Scoped to the signed-in seller — a
-    forwarded link confirms nothing on another account. The link expires after 48 hours
-    (`LINK_EXPIRED`).
+     Requires `billing.payment.manage` in your organisation. The seller page calls this with the
+    `payout_confirm` token from the e-mailed link. Verifies the destination and starts its cooling-off
+    (48 hours; 72 for crypto). Scoped to the signed-in seller — a forwarded link confirms nothing on
+    another account. The link expires after 48 hours (`LINK_EXPIRED`).
 
     Args:
         body (ConfirmMarketplaceVendorPayoutMethodBody):

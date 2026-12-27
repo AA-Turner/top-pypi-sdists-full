@@ -4,9 +4,10 @@ held back as possible keys (D14 b)."""
 from __future__ import annotations
 
 import shlex
+import sys
 from typing import Any
 
-from probe.generated.code_state import SET_BY_HAND, describe_code_fix, describe_code_state, is_code_warning
+from probe.generated.code_state import SET_BY_HAND, describe_code_fix, describe_code_state, describe_data_references, is_code_warning
 from probe.generated.hold_reasons import describe_where
 
 from ....foundation.safe_warn import safe_warn as _diagnostics
@@ -26,6 +27,17 @@ def warn_code_state(code: CodeSnapshot, run_ref: str) -> None:
         _diagnostics.warn(f"probe: {what}. To fix: {fix}.", stacklevel=3)
     elif state.state == SET_BY_HAND:
         _diagnostics.warn(f"probe: {what}.", stacklevel=3)
+
+
+def print_data_note(code: CodeSnapshot) -> None:
+    """One line about the data that is not saved, none without any. Not a warning: a run's code is whole without it."""
+    said = describe_data_references([file.to_record() for file in code.changed_files if file.is_data_reference])
+    if not said or not _diagnostics.streams_allowed():
+        return
+    try:
+        print(f"probe: {said}", file=sys.stderr, flush=True)
+    except (OSError, ValueError):  # a closed stderr is no reason to fail a run
+        pass
 
 
 def warn_credential_skips(

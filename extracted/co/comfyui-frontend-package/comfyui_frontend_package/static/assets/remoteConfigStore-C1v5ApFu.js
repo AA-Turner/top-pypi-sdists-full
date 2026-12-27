@@ -1,1 +1,0 @@
-export{n as useRemoteConfigStore}from"./remoteConfigStore-DkDDGEMf.js";

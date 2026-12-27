@@ -33,6 +33,7 @@ from sharepoint2text.parsing.extractors.open_office._shared import (
 )
 from sharepoint2text.parsing.extractors.util.encryption import is_odf_encrypted
 from sharepoint2text.parsing.extractors.util.zip_context import ZipContext
+from sharepoint2text.parsing.extractors.util.zip_utils import PACKAGE_ERRORS
 from sharepoint2text.parsing.models import (
     ContentUnit,
     DocumentMetadata,
@@ -177,6 +178,10 @@ def _extract_images(ctx: ZipContext, drawing_root: ET.Element) -> list[ImageAsse
                     )
                 )
         except (KeyError, OSError, ValueError) as exc:
+            logger.warning(
+                "Keeping ODG image metadata without content",
+                extra={"error_type": type(exc).__name__},
+            )
             images.append(
                 ImageAsset(
                     number=image_counter,
@@ -226,7 +231,8 @@ def read_odg(
             ctx.close()
 
         logger.debug(
-            "Extracted ODG: characters=%d, images=%d", len(full_text), len(images)
+            "Extracted ODG",
+            extra={"character_count": len(full_text), "image_count": len(images)},
         )
         yield ExtractedDocument(
             format="odg",
@@ -243,5 +249,5 @@ def read_odg(
         )
     except ExtractionError:
         raise
-    except (KeyError, ET.ParseError, OSError, ValueError) as exc:
+    except PACKAGE_ERRORS as exc:
         raise ExtractionFailedError("Failed to extract ODG file", cause=exc) from exc

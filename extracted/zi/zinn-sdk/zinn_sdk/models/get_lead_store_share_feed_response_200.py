@@ -24,6 +24,10 @@ class GetLeadStoreShareFeedResponse200:
         resume (str):
         records (list[GetLeadStoreShareFeedResponse200RecordsItem]):
         suppressed (list[str]):
+        suppressed_domains (list[str]): Every whole-domain stop, complete on every page (not by cursor), as the hex
+            SHA-256 of `"domain:" + <registrable domain>` in lower case. Nobody at that domain is ever mailed, in any
+            project: hash the registrable domain of your own lead's address and website and compare. Never compare these
+            with address hashes.
         legal_desk_local_parts (list[str]): The legal/complaint-desk local parts (privacy, legal, dmca, gdpr, abuse...).
             An address whose local part (any +tag dropped) is on this list is never mailed and never sent to ZeroBounce, in
             any project; such leads are never in `records`.
@@ -35,6 +39,7 @@ class GetLeadStoreShareFeedResponse200:
     resume: str
     records: list[GetLeadStoreShareFeedResponse200RecordsItem]
     suppressed: list[str]
+    suppressed_domains: list[str]
     legal_desk_local_parts: list[str]
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
@@ -55,6 +60,8 @@ class GetLeadStoreShareFeedResponse200:
 
         suppressed = self.suppressed
 
+        suppressed_domains = self.suppressed_domains
+
         legal_desk_local_parts = self.legal_desk_local_parts
 
         field_dict: dict[str, Any] = {}
@@ -67,6 +74,7 @@ class GetLeadStoreShareFeedResponse200:
                 "resume": resume,
                 "records": records,
                 "suppressed": suppressed,
+                "suppressed_domains": suppressed_domains,
                 "legal_desk_local_parts": legal_desk_local_parts,
             }
         )
@@ -102,6 +110,8 @@ class GetLeadStoreShareFeedResponse200:
 
         suppressed = cast(list[str], d.pop("suppressed"))
 
+        suppressed_domains = cast(list[str], d.pop("suppressed_domains"))
+
         legal_desk_local_parts = cast(list[str], d.pop("legal_desk_local_parts"))
 
         get_lead_store_share_feed_response_200 = cls(
@@ -111,6 +121,7 @@ class GetLeadStoreShareFeedResponse200:
             resume=resume,
             records=records,
             suppressed=suppressed,
+            suppressed_domains=suppressed_domains,
             legal_desk_local_parts=legal_desk_local_parts,
         )
 

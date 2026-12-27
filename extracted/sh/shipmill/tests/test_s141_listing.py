@@ -19,7 +19,7 @@ from shipmill.commands.script_pr__gate import NAME, Asked, Exit, Place, PrGate, 
 from shipmill.domain.errors import ShipmillError
 from shipmill.domain.gate.change_check import Pull
 from shipmill.domain.gate.claim import Claim, ClaimNumber, Holder, Until
-from shipmill.domain.gate.gate_records import End, Hand, Handed, Head
+from shipmill.domain.gate.gate_records import Action, End, Hand, Handed, Head
 from shipmill.domain.gate.gate_session import GateSession
 from shipmill.domain.gate.item_identity import item_key
 from shipmill.domain.gate.listing import LISTING_SCHEMA, GateVerdict, Listed, ListingReads, Verdicts, listing
@@ -28,8 +28,7 @@ from shipmill.domain.gate.walked import Live
 from shipmill.domain.gate.watch_row import WatchRow as Finding
 from shipmill.errors import ReleaseError
 from shipmill.forge import gh_call
-from shipmill.gate import Action, Ticked, state_dir, tick_lines, tick_record
-from shipmill.host.git import Git
+from shipmill.host.git import Git, state_dir
 from shipmill.item_list import Blocker, Listing
 from shipmill.item_list import Listed as ListedItem
 from shipmill.model import Kind, Labels, Walk
@@ -40,6 +39,7 @@ from shipmill.store.gate_snapshot import SNAPSHOT
 from shipmill.store.walk_records import LISTED, save_listed
 from shipmill.views.gate import lines
 
+from .old_tick import Ticked, tick_lines, tick_record
 from .test_gate_walk import NOW, REPO, Source, tick
 from .test_gate_walk import checkout as checkout
 from .tick_cases import tick_walk
@@ -395,10 +395,10 @@ def test_s141_6_json_is_the_same_under_both_views_and_view_needs_dry_run_walk(ch
     tier = tick_lines(decision, None, (), (), True, "tier")
     assert holder != tier and holder[0] == tier[0]  # the decision's lines, then the listing by view
     assert decision.listing is not None and json.dumps(decision.listing.record())  # one record for both views
-    from shipmill.cli import main
+    from shipmill.commands.gate import Machine, run
 
-    with pytest.raises(ReleaseError, match="--view"):
-        main(["--repo", str(checkout.root), "gate", REPO, "--view", "tier"])
+    with pytest.raises(ReleaseError, match="--view"):  # before the plugin is read, or GitHub
+        run(["--repo", str(checkout.root), REPO, "--view", "tier"], Machine(environ={}))
 
 
 def test_s141_listing_waits_on_and_blocks_come_from_the_readings(tmp_path: Path) -> None:

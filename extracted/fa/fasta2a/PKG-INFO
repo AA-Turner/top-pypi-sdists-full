@@ -1,11 +1,11 @@
 Metadata-Version: 2.5
 Name: fasta2a
-Version: 2.1.1
+Version: 2.1.3
 Summary: Convert an AI Agent into a A2A server! ✨
-Project-URL: Homepage, https://pydantic.github.io/fasta2a
-Project-URL: Source, https://github.com/pydantic/fasta2a
-Project-URL: Documentation, https://pydantic.github.io/fasta2a
-Project-URL: Changelog, https://github.com/pydantic/fasta2a/releases
+Project-URL: Homepage, https://github.com/datalayer/fasta2a
+Project-URL: Source, https://github.com/datalayer/fasta2a
+Project-URL: Documentation, https://github.com/datalayer/fasta2a#readme
+Project-URL: Changelog, https://github.com/datalayer/fasta2a/releases
 Author-email: Marcelo Trylesinski <marcelotryle@gmail.com>
 License-Expression: MIT
 License-File: LICENSE
@@ -84,7 +84,7 @@ from typing import Any
 
 from fasta2a import FastA2A, Worker
 from fasta2a.broker import InMemoryBroker
-from fasta2a.schema import Artifact, Message, TaskIdParams, TaskSendParams, TextPart
+from fasta2a.schema import Artifact, Message, Part, TaskIdParams, TaskSendParams
 from fasta2a.storage import InMemoryStorage
 
 Context = list[Message]
@@ -104,8 +104,7 @@ class InMemoryWorker(Worker[Context]):
         # Call your agent here...
         message = Message(
             role='agent',
-            parts=[TextPart(text=f'Your context is {len(context) + 1} messages long.', kind='text')],
-            kind='message',
+            parts=[Part(text=f'Your context is {len(context) + 1} messages long.')],
             message_id=str(uuid.uuid4()),
         )
 

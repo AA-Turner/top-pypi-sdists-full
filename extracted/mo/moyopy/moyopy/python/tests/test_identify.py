@@ -4,8 +4,10 @@ import pytest
 
 from moyopy import (
     LayerGroup,
+    LayerSetting,
     MagneticSpaceGroup,
     PointGroup,
+    Setting,
     SpaceGroup,
     UnimodularTransformation,
     integral_normalizer,
@@ -13,6 +15,8 @@ from moyopy import (
     operations_from_layer_number,
     operations_from_number,
 )
+
+IDENTITY_BASIS = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]]
 
 
 @pytest.mark.parametrize(
@@ -29,6 +33,30 @@ def test_identify_point_group(number: int, arithmetic_number: int):
 
 
 @pytest.mark.parametrize(
+    "rotation",
+    [
+        pytest.param([[0, 0, 0], [0, 0, 0], [0, 0, 0]], id="singular"),
+        pytest.param([[2, 0, 0], [0, 1, 0], [0, 0, 1]], id="det2"),
+        pytest.param([[2**31 - 1, 0, 0], [0, 2**31 - 1, 0], [0, 0, 2**31 - 1]], id="i32_max"),
+    ],
+)
+def test_identify_non_crystallographic_rotation(rotation: list[list[int]]):
+    rotations = [[[1, 0, 0], [0, 1, 0], [0, 0, 1]], rotation]
+    translations = [[0.0, 0.0, 0.0], [0.0, 0.0, 0.0]]
+
+    message = "Geometric crystal class identification failed"
+    with pytest.raises(ValueError, match=message):
+        PointGroup(rotations)
+    with pytest.raises(ValueError, match=message):
+        SpaceGroup(rotations, translations)
+    with pytest.raises(ValueError, match=message):
+        LayerGroup(rotations, translations)
+    with pytest.raises(ValueError, match=message):
+        MagneticSpaceGroup(rotations, translations, [False, False])
+    assert integral_normalizer(rotations, translations, prim_generators=[0]) == []
+
+
+@pytest.mark.parametrize(
     "number",
     [
         158,  # P3c1
@@ -41,6 +69,38 @@ def test_identify_space_group(number: int):
         prim_rotations=operations.rotations, prim_translations=operations.translations
     )
     assert space_group.number == number
+
+
+@pytest.mark.parametrize("hall_number", [0, 531, -1, -(2**31), 2**31 - 1])
+@pytest.mark.parametrize("basis", [None, IDENTITY_BASIS], ids=["no_basis", "basis"])
+def test_identify_space_group_unknown_hall_number(
+    hall_number: int, basis: list[list[float]] | None
+):
+    # Pmmm; the explicit basis exercises the from_lattice path.
+    operations = operations_from_number(47, primitive=True)
+    with pytest.raises(ValueError, match="Unknown hall_number"):
+        SpaceGroup(
+            prim_rotations=operations.rotations,
+            prim_translations=operations.translations,
+            basis=basis,
+            setting=Setting.hall_number(hall_number),
+        )
+
+
+def test_identify_space_group_nan_epsilon():
+    operations = operations_from_number(225, primitive=True)
+    with pytest.raises(ValueError, match="Space group type identification failed"):
+        SpaceGroup(operations.rotations, operations.translations, epsilon=float("nan"))
+
+
+@pytest.mark.parametrize("value", [float("nan"), float("inf")])
+@pytest.mark.parametrize("index", range(4))
+def test_identify_space_group_non_finite_translation(index: int, value: float):
+    operations = operations_from_number(16, primitive=True)  # P222
+    translations = [list(translation) for translation in operations.translations]
+    translations[index][0] = value
+    with pytest.raises(ValueError, match="Space group type identification failed"):
+        SpaceGroup(operations.rotations, translations)
 
 
 @pytest.mark.parametrize(
@@ -82,6 +142,22 @@ def test_identify_layer_group_with_basis(number: int):
         basis=identity_basis,
     )
     assert layer_group.number == number
+
+
+@pytest.mark.parametrize("hall_number", [0, 117, -1, -(2**31), 2**31 - 1])
+@pytest.mark.parametrize("basis", [None, IDENTITY_BASIS], ids=["no_basis", "basis"])
+def test_identify_layer_group_unknown_hall_number(
+    hall_number: int, basis: list[list[float]] | None
+):
+    # p 2 1 1; the explicit basis exercises the from_lattice path.
+    operations = operations_from_layer_number(8, primitive=True)
+    with pytest.raises(ValueError, match="Unknown hall_number"):
+        LayerGroup(
+            prim_rotations=operations.rotations,
+            prim_translations=operations.translations,
+            basis=basis,
+            setting=LayerSetting.hall_number(hall_number),
+        )
 
 
 @pytest.mark.parametrize(
@@ -136,6 +212,12 @@ def test_integral_normalizer_defaults_to_small_generators():
     assert all(len(transformation.linear) == 3 for transformation in actual)
     assert all(len(row) == 3 for transformation in actual for row in transformation.linear)
     assert all(len(transformation.origin_shift) == 3 for transformation in actual)
+
+
+def test_integral_normalizer_p1():
+    # The identity needs no generator, and every unimodular matrix normalizes it.
+    normalizer = integral_normalizer([[[1, 0, 0], [0, 1, 0], [0, 0, 1]]], [[0.0, 0.0, 0.0]])
+    assert len(normalizer) == 1
 
 
 def test_integral_normalizer_invalid_generator_index():

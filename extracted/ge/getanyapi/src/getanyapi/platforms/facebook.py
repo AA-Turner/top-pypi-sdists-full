@@ -1303,7 +1303,7 @@ class FacebookCommentRepliesReplie(BaseModel):
 
     author_id: str = Field(
         alias="authorId",
-        description="Identifier of the reply author. Populated whenever the provider has data for the entity.",
+        description='Facebook id of the reply\'s author, as a string. A number, or for some personal profiles an encoded id that starts with "pfbid". Populated whenever the provider has data for the entity.',
     )
     author_name: str = Field(
         alias="authorName",
@@ -1856,7 +1856,7 @@ class FacebookGroupPostsPost(BaseModel):
 
     author_id: str = Field(
         alias="authorId",
-        description="Populated whenever the provider has data for the entity.",
+        description='Facebook id of the page or profile that posted, as a string. Usually a number; for some personal profiles it is an encoded id that starts with "pfbid". Populated whenever the provider has data for the entity.',
     )
     author_name: str = Field(
         alias="authorName",
@@ -2307,7 +2307,9 @@ class FacebookPageReviewsReview(BaseModel):
 
     author: str | None = Field(default=None, description="Reviewer display name.")
     author_id: str | None = Field(
-        default=None, alias="authorId", description="Reviewer's Facebook id."
+        default=None,
+        alias="authorId",
+        description='Facebook id of the reviewer. A number, or for some personal profiles an encoded id that starts with "pfbid".',
     )
     author_url: str | None = Field(
         default=None,
@@ -2408,7 +2410,7 @@ class FacebookPostData(BaseModel):
     author_id: str | None = Field(
         default=None,
         alias="authorId",
-        description="Numeric Facebook id of the page or profile that posted.",
+        description='Facebook id of the page or profile that posted, as a string. Usually a number; for some personal profiles it is an encoded id that starts with "pfbid".',
     )
     author_image: str | None = Field(
         default=None,
@@ -2527,7 +2529,7 @@ class FacebookPostCommentsComment(BaseModel):
     author_id: str | None = Field(
         default=None,
         alias="authorId",
-        description="Facebook id of the commenter, as a string.",
+        description='Facebook id of the commenter, as a string. A number, or for some personal profiles an encoded id that starts with "pfbid".',
     )
     author_image: str | None = Field(
         default=None,
@@ -2696,7 +2698,7 @@ class FacebookProfilePostsPost(BaseModel):
     author_id: str | None = Field(
         default=None,
         alias="authorId",
-        description="Numeric Facebook id of the page or profile that posted, as a string.",
+        description='Facebook id of the page or profile that posted, as a string. Usually a number; for some personal profiles it is an encoded id that starts with "pfbid".',
     )
     comments: int | None = Field(default=None, description="Comment count on the post.")
     created_utc: float = Field(
@@ -2799,7 +2801,7 @@ class FacebookProfileReelsReel(BaseModel):
     author_id: str | None = Field(
         default=None,
         alias="authorId",
-        description="Numeric Facebook id of the page or profile that posted the reel, as a string.",
+        description='Facebook id of the page or profile that posted the reel, as a string. Usually a number; for some personal profiles it is an encoded id that starts with "pfbid".',
     )
     author_image: str | None = Field(
         default=None,
@@ -3004,54 +3006,8 @@ class FacebookSearchPagesItem(BaseModel):
 
 
 class FacebookSearchPostsData(BaseModel):
-    model_config = ConfigDict(populate_by_name=True)
-
-    album_preview: list[FacebookSearchPostsAlbumPreview] | None = Field(
-        default=None,
-        alias="albumPreview",
-        description="Preview of the photos attached to the post.",
-    )
-    author_id: str | None = Field(
-        default=None,
-        alias="authorId",
-        description="Numeric Facebook id of the page or profile that posted, as a string.",
-    )
-    author_image: str | None = Field(
-        default=None,
-        alias="authorImage",
-        description="Profile picture URL of the page or profile that posted.",
-    )
-    images_count: int | None = Field(
-        default=None,
-        alias="imagesCount",
-        description="Number of images attached to the post. Null when the source does not report it.",
-    )
     items: list[FacebookSearchPostsItem] = Field(
         description="Matching public Facebook post records for the query. Populated whenever the provider has data for the entity."
-    )
-    reactions: FacebookSearchPostsReaction | None = Field(
-        default=None,
-        description="Reaction counts on the post, broken down by reaction type.",
-    )
-    type_: str | None = Field(
-        default=None,
-        alias="type",
-        description='Kind of record Facebook returned, e.g. "post".',
-    )
-
-
-class FacebookSearchPostsAlbumPreview(BaseModel):
-    model_config = ConfigDict(extra="allow", populate_by_name=True)
-
-    id: str | None = Field(
-        default=None, description="Numeric Facebook id of the photo, as a string."
-    )
-    image: str | None = Field(default=None, description="Image URL of the photo.")
-    type_: str | None = Field(
-        default=None, alias="type", description='Kind of attachment, e.g. "photo".'
-    )
-    url: str | None = Field(
-        default=None, description="Canonical Facebook URL of the photo."
     )
 
 
@@ -3066,7 +3022,7 @@ class FacebookSearchPostsItem(BaseModel):
     author_id: str | None = Field(
         default=None,
         alias="authorId",
-        description="Numeric Facebook id of the page or profile that posted, as a string.",
+        description='Facebook id of the page or profile that posted, as a string. Usually a number; for some personal profiles it is an encoded id that starts with "pfbid".',
     )
     author_image: str | None = Field(
         default=None,
@@ -3128,6 +3084,21 @@ class FacebookSearchPostsItem(BaseModel):
     )
     url: str = Field(
         description="Canonical URL of the post. A post with no page path keeps the query that identifies it (permalink.php?story_fbid=...&id=...). Populated whenever the provider has data for the entity."
+    )
+
+
+class FacebookSearchPostsAlbumPreview(BaseModel):
+    model_config = ConfigDict(extra="allow", populate_by_name=True)
+
+    id: str | None = Field(
+        default=None, description="Numeric Facebook id of the photo, as a string."
+    )
+    image: str | None = Field(default=None, description="Image URL of the photo.")
+    type_: str | None = Field(
+        default=None, alias="type", description='Kind of attachment, e.g. "photo".'
+    )
+    url: str | None = Field(
+        default=None, description="Canonical Facebook URL of the photo."
     )
 
 

@@ -38,7 +38,8 @@ class _UDPHandler(socketserver.BaseRequestHandler):
         for r in resp:
             if not isinstance(r, tuple):
                 r = [r]
-            msg = build_msg(r[0], r[1:])
+            # A list, as build_msg() takes a tuple of 4 bytes for a MIDI packet.
+            msg = build_msg(r[0], list(r[1:]))
             self.socket.sendto(msg.dgram, self.client_address)
 
 
@@ -165,8 +166,8 @@ class AsyncIOOSCUDPServer:
         Args:
             server_address: IP and port of server
             dispatcher: Dispatcher this server shall use
-            loop: Event loop to add the server task to. Use ``asyncio.get_event_loop()`` unless you know what you're
-                doing.
+            loop: Event loop to add the server task to. Use ``asyncio.get_running_loop()`` in a coroutine and
+                ``asyncio.new_event_loop()`` in synchronous code.
         """
 
         self._server_address = server_address
@@ -202,7 +203,8 @@ class AsyncIOOSCUDPServer:
             for r in resp:
                 if not isinstance(r, tuple):
                     r = [r]
-                msg = build_msg(r[0], r[1:])
+                # A list, as build_msg() takes a tuple of 4 bytes for a MIDI packet.
+                msg = build_msg(r[0], list(r[1:]))
                 self.transport.sendto(msg.dgram, client_address)
 
         def datagram_received(
@@ -223,8 +225,8 @@ class AsyncIOOSCUDPServer:
     def serve(self) -> None:
         """Creates a datagram endpoint and registers it with event loop.
 
-        Use this only in synchronous code (i.e. not from within a coroutine). This will start the server and run it
-        forever or until a ``stop()`` is called on the event loop.
+        Use this only in synchronous code (i.e. not from within a coroutine). This returns once the endpoint exists.
+        Call ``run_forever()`` on the event loop afterwards to handle messages until its ``stop()`` is called.
         """
         self._loop.run_until_complete(self.create_serve_endpoint())
 

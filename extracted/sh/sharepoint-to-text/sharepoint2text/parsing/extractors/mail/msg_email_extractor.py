@@ -108,10 +108,6 @@ from msg_parser import MsOxMessage  # type: ignore[import-untyped]
 from olefile import OleFileIO  # type: ignore[import-untyped]
 
 from sharepoint2text.parsing.exceptions import ExtractionError, ExtractionFailedError
-from sharepoint2text.parsing.extractors.html_extractor import (
-    _HtmlTextExtractor,
-    _HtmlTreeBuilder,
-)
 from sharepoint2text.parsing.extractors.mail._model import Address, build_email_document
 from sharepoint2text.parsing.mime_types import is_supported_mime_type
 from sharepoint2text.parsing.models import Attachment, ExtractedDocument
@@ -119,7 +115,7 @@ from sharepoint2text.parsing.models import Attachment, ExtractedDocument
 logger = logging.getLogger(__name__)
 
 _HTML_HINT_RE = re.compile(
-    r"<(html|head|body|p|div|br|span|table|tr|td|style|script)(\\s|>)",
+    r"<(html|head|body|p|div|br|span|table|tr|td|style|script)(\s|>)",
     re.IGNORECASE,
 )
 
@@ -133,19 +129,6 @@ def _looks_like_html(text: str) -> bool:
     return _HTML_HINT_RE.search(text) is not None
 
 
-def _html_to_text(html_text: str) -> str:
-    try:
-        parser = _HtmlTreeBuilder()
-        parser.feed(html_text)
-        root = parser.get_tree()
-        extractor = _HtmlTextExtractor(root)
-        text = extractor.extract()
-        text = text.replace("\u200b", "").replace("\ufeff", "")
-        return text.strip()
-    except (ValueError, RecursionError):
-        return html_text.strip()
-
-
 def _read_ole_string(ole: OleFileIO, storage: str, stream_name: str) -> str:
     try:
         raw = ole.openstream([storage, stream_name]).read()
@@ -154,7 +137,11 @@ def _read_ole_string(ole: OleFileIO, storage: str, stream_name: str) -> str:
     try:
         raw_str: str = raw.decode("utf-16-le", errors="ignore").rstrip("\x00")
         return raw_str
-    except (UnicodeDecodeError, ValueError):
+    except (UnicodeDecodeError, ValueError) as exc:
+        logger.warning(
+            "Ignoring undecodable MSG attachment metadata",
+            extra={"error_type": type(exc).__name__},
+        )
         return ""
 
 
@@ -219,7 +206,11 @@ def _extract_msg_attachments_from_ole(file_like: io.BytesIO) -> list[Attachment]
         for index, storage in enumerate(attach_storages, start=1):
             try:
                 data = ole.openstream([storage, "__substg1.0_37010102"]).read()
-            except (OSError, IOError):
+            except (OSError, IOError) as exc:
+                logger.warning(
+                    "Skipping unreadable MSG attachment",
+                    extra={"error_type": type(exc).__name__},
+                )
                 continue
 
             filename = (
@@ -409,7 +400,7 @@ def read_msg_format_mail(
         - Sender is extracted via sender property and parsed as recipient list
         - To, Cc, Bcc fields may be strings or lists depending on msg_parser version
         - reply_to is normalized to List[EmailAddress]
-        - body_plain is plain text; HTML is converted when detected
+        - HTML messages retain the raw body and expose readable unit text
         - Attachments are returned as EmailAttachment dataclasses
         - For HTML body, additional extraction from RTF may be needed
 
@@ -430,8 +421,11 @@ def read_msg_format_mail(
         if msg.sent_date:
             try:
                 sent_date = parsedate_to_datetime(msg.sent_date).isoformat()
-            except (TypeError, ValueError):
-                logger.debug("Unable to parse MSG sent_date: %r", msg.sent_date)
+            except (TypeError, ValueError) as exc:
+                logger.warning(
+                    "Ignoring invalid MSG date",
+                    extra={"error_type": type(exc).__name__},
+                )
 
         # Parse sender - expecting at least one result
         # msg.sender may be a single string or list depending on version
@@ -450,7 +444,7 @@ def read_msg_format_mail(
 
         raw_body = msg.body or ""
         if _looks_like_html(raw_body):
-            body_plain = _html_to_text(raw_body)
+            body_plain = ""
             body_html = raw_body
         else:
             body_plain = raw_body
@@ -473,7 +467,7 @@ def read_msg_format_mail(
             message_id=msg.message_id or "",
         )
 
-        logger.debug("Extracted MSG: attachments=%d", len(attachments))
+        logger.debug("Extracted MSG", extra={"attachment_count": len(attachments)})
         yield content
     except ExtractionError:
         raise

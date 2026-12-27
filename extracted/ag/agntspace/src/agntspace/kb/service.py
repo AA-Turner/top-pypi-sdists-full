@@ -3124,14 +3124,13 @@ class KnowledgeBaseService:
         if not criteria:
             return "", None
         state = {"title": title, "excerpt": site.excerpt(body_excerpt)}
-        min_p = site.threshold("min_probability", 0.5)
         base_ctx = {"title": title[:80], "options": len(criteria)}
         try:
             if fits_one_stage(criteria):
                 outcome = await router.decide(
                     _TYPED_TAXONOMY_SITE, state, runtime_criteria={"leaf": criteria}, context=base_ctx,
                 )
-                return self._accept_typed_leaf(outcome, min_p), outcome
+                return self._accept_typed_leaf(outcome, site), outcome
             # Two stages: the top-level area first, then the node within it.
             tops: dict[str, str] = {}
             for path in criteria:
@@ -3143,7 +3142,7 @@ class KnowledgeBaseService:
                 _TYPED_TAXONOMY_SITE, state, runtime_criteria={"leaf": tops},
                 context={**base_ctx, "stage": 1, "options": len(tops)},
             )
-            area = self._accept_typed_leaf(first, min_p)
+            area = self._accept_typed_leaf(first, site)
             if not area:
                 return "", first
             within = {p: d for p, d in criteria.items() if p.startswith(area + "/")}
@@ -3153,22 +3152,29 @@ class KnowledgeBaseService:
                 _TYPED_TAXONOMY_SITE, state, runtime_criteria={"leaf": within},
                 context={**base_ctx, "stage": 2, "options": len(within)},
             )
-            return self._accept_typed_leaf(second, min_p), second
+            return self._accept_typed_leaf(second, site), second
         except Exception:
             log.error("typed taxonomy pick raised; using the structural classifier", exc_info=True)
             return "", None
 
     @staticmethod
-    def _accept_typed_leaf(outcome: object | None, min_probability: float) -> str:
+    def _accept_typed_leaf(outcome: object | None, site: Any) -> str:
         """The chosen node when the answer applies and its probability clears
         the bar; ``""`` otherwise. A pick with NO reported probability is not
         applied — the bar exists to gate low-confidence filing, and a number
-        that was not reported is not derived (Rule 16)."""
+        that was not reported is not derived (Rule 16).
+
+        A choice ALWAYS picks an option, even for a document whose title and
+        opening say nothing about it, so the companion ``subject_clear``
+        question has to agree there was something to file by."""
         if outcome is None or not getattr(outcome, "applies", False):
+            return ""
+        clear = outcome.probability("subject_clear")
+        if clear is None or clear < site.threshold("subject_clear", 0.5):
             return ""
         choice = outcome.choice("leaf")
         p = outcome.choice_probability("leaf")
-        if not choice or p is None or p < min_probability:
+        if not choice or p is None or p < site.threshold("min_probability", 0.5):
             return ""
         return str(choice)
 
@@ -7586,9 +7592,15 @@ class KnowledgeBaseService:
                 # leaf is empty or not a real node, a typed choice over the
                 # taxonomy (site `ingest_taxonomy`, excerpts tier) sits
                 # between it and the structural fallback.
+                # The source file's real headline, when it has one: a legacy
+                # "Digest:"/"Source:" prefix or a bare "<file>.md" is a
+                # placeholder, not a title.
+                _src_title = str(source_meta.get("title") or "").strip()
+                if _src_title.startswith(("Digest:", "Source:")) or _src_title.lower().endswith(".md"):
+                    _src_title = ""
                 source_taxonomy_path = await self._resolve_source_taxonomy_path(
                     taxonomy_path_raw,
-                    title=Path(fname).stem,
+                    title=_src_title or Path(fname).stem,
                     body_excerpt=source_text,
                     fallback_etype="source_summary",
                     fallback_category=source_type,
@@ -7610,15 +7622,8 @@ class KnowledgeBaseService:
                 # recognizable ("Deadly Typhoon Bursts Dam Wall…" instead of
                 # "Digest: nytimes-com-video-world-asia-…-html.md"). Fall back to
                 # the filename only when the source title is itself a placeholder
-                # (a legacy "Digest:"/"Source:" prefix or a bare "<file>.md").
-                _src_title = str(source_meta.get("title") or "").strip()
-                _display_title = (
-                    _src_title
-                    if _src_title
-                    and not _src_title.startswith(("Digest:", "Source:"))
-                    and not _src_title.lower().endswith(".md")
-                    else fname
-                )
+                # (resolved above, before the filing question that also uses it).
+                _display_title = _src_title or fname
                 source_page = self._render_template("source_summary",
                     title=_display_title, filename=fname, category=source_type,
                     taxonomy_path=source_taxonomy_path,

@@ -13,17 +13,17 @@ import pytest
 
 from shipmill.autonomy import Autonomy
 from shipmill.domain.gate.change_check import Changes, Pull
-from shipmill.domain.gate.gate_records import End, Hand, Handed, Head, WaitedItem
+from shipmill.domain.gate.gate_records import Action, End, Hand, Handed, Head, WaitedItem
 from shipmill.domain.gate.gate_session import GateSession
 from shipmill.domain.gate.walk_records import CURSOR_OVERLAP, Cursor, Swept
 from shipmill.domain.gate.walked import Live
 from shipmill.domain.gate.watch_row import WatchRow as Finding
-from shipmill.gate import Action, Decision, cleared_pulls, state_dir
-from shipmill.host.git import Git
+from shipmill.host.git import Git, state_dir
 from shipmill.model import ItemRef
 from shipmill.store.gate_records import HAND_EXTRA, HAND_KEYS, HANDED, PULL_KEYS, save_handed
 from shipmill.store.walk_records import CURSOR, save_cursor
 
+from .old_tick import Decision, cleared_pulls
 from .test_gate import checkout
 from .test_gate_parked_holds import pr
 from .test_gate_walk import NOW, REPO, Source, cfg, handed, tick
@@ -122,7 +122,7 @@ def test_s137_7_cleared_pulls_reads_the_latest_close_of_open_non_draft_pull_requ
     prs += [pr(7, (own,), draft=True), pr(8, (own,), fork=True), pr(9, (f"{REPO}#4",))]
     pulls = {int(p["number"]): Pull(Head(OLD, "SUCCESS"), NOW) for p in prs}
     # #5 names an open item, #6 none, #7 is a draft, #8 a fork's (D-16), #9 an open pull request the check lists
-    assert cleared_pulls(Changes("sig", known={"prs": prs}, pulls=pulls), REPO, read) == {4: late}
+    assert cleared_pulls(Changes("sig", known={"prs": prs}, pulls=pulls), read) == {4: late}
 
 
 @pytest.mark.parametrize("idle", [False, True], ids=["unmarked", "marked-idle-before-the-close"])

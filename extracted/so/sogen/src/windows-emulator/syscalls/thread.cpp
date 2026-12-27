@@ -391,8 +391,23 @@ namespace sogen
             }
 
             if (info_class == ThreadSchedulerSharedDataSlot || info_class == ThreadBasePriority || info_class == ThreadActualBasePriority ||
-                info_class == ThreadAffinityMask || info_class == ThreadPriorityBoost || info_class == ThreadEnableAlignmentFaultFixup)
+                info_class == ThreadAffinityMask || info_class == ThreadPriorityBoost)
             {
+                return STATUS_SUCCESS;
+            }
+
+            if (info_class == ThreadEnableAlignmentFaultFixup)
+            {
+                BOOLEAN enabled{};
+                if (thread_information_length != sizeof(enabled))
+                {
+                    return STATUS_INFO_LENGTH_MISMATCH;
+                }
+                if (!c.win_emu.memory.try_read_memory(thread_information, &enabled, sizeof(enabled)))
+                {
+                    return STATUS_ACCESS_VIOLATION;
+                }
+                thread->alignment_fault_fixup = enabled != FALSE;
                 return STATUS_SUCCESS;
             }
 
@@ -1641,7 +1656,10 @@ namespace sogen
             auto* active = c.vcpu.active_thread;
             if (&thread == active && !c.vcpu.active_thread_saved)
             {
-                access();
+                if (access())
+                {
+                    c.emu.discard_pending_exception();
+                }
                 return true;
             }
 
@@ -1711,6 +1729,7 @@ namespace sogen
             }
             else
             {
+                c.emu.discard_pending_exception();
                 thread.save(c.emu);
             }
 

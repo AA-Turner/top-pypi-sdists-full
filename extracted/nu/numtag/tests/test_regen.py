@@ -1,6 +1,7 @@
 """scripts/regen.py has a step for every generated file, and a clean tree passes its check."""
 import gzip
 import json
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -16,7 +17,7 @@ import regen  # noqa: E402
 import writers_summary  # noqa: E402
 
 GENERATED = [
-    "tests/golden/readings.jsonl.gz",
+    *(str(p.relative_to(ROOT)) for p in (ROOT / "tests/golden/readings").glob("*.jsonl.gz")),
     "benchmarks/results.json",
     "docs/languages/index.md",
     *(f"numtag/lexicon/{p.stem}.json" for p in (ROOT / "numtag/lexicon").glob("*.json")
@@ -49,10 +50,15 @@ def test_every_maker_script_has_a_command():
     makers = {str(p.relative_to(ROOT)) for pattern in ("scripts/writer_*.py", "docs/img/plot_*.py")
               for p in ROOT.glob(pattern) if p.name != "plot_style.py"}
     assert makers <= commands, sorted(makers - commands)
-    assert {"tests/golden.py", "scripts/language_table.py", "scripts/allow_list.py"} <= commands
+    assert {"tests/golden.py", "scripts/language_table.py", "scripts/allow_list.py", "scripts/rulings.py"} <= commands
 
 
-@pytest.mark.parametrize("step", ["writers-summary", "revisions", "figures", "known-defects"])
+def test_the_guide_lists_each_step_in_its_order():
+    rows = (ROOT / "docs" / "adding-a-language.md").read_text(encoding="utf-8").split("| Step | Writes |")[1].split("\n\n")[0]
+    assert re.findall(r"^\| `([^`]+)`", rows, re.M) == [step[0] for step in regen.STEPS]
+
+
+@pytest.mark.parametrize("step", ["writers-summary", "revisions", "figures", "rulings", "known-defects"])
 def test_check_passes_on_a_clean_tree(step):
     run = subprocess.run([sys.executable, str(ROOT / "scripts/regen.py"), "--check", "--only", step],
                          cwd=ROOT, capture_output=True, text=True)
@@ -115,9 +121,9 @@ def test_regen_gives_the_languages_that_may_lose_rows_to_the_counting_steps(monk
         "scripts/language_table.py": ["--measure", "--allow-fewer", "am", "lb"]}
 
 
-@pytest.mark.parametrize("extra, stale", [(b"", []), (b"{}\n", ["tests/golden/readings.jsonl.gz"])])
+@pytest.mark.parametrize("extra, stale", [(b"", []), (b"{}\n", ["tests/golden/readings/en.jsonl.gz"])])
 def test_a_gz_file_is_stale_only_when_its_rows_differ(tmp_path, extra, stale):
-    golden = "tests/golden/readings.jsonl.gz"
+    golden = "tests/golden/readings/en.jsonl.gz"
     (tmp_path / "rows").write_bytes(gzip.decompress((ROOT / golden).read_bytes()) + extra)
     code = (f"import gzip; rows = open({str(tmp_path / 'rows')!r}, 'rb').read(); "
             f"open({golden!r}, 'wb').write(gzip.compress(rows, 1, mtime=0))")

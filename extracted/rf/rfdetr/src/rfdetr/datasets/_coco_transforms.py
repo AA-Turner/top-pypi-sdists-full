@@ -54,10 +54,7 @@ _Resolution: TypeAlias = int | tuple[int, int]
 
 
 def compute_multi_scale_scales(
-    resolution: _Resolution,
-    expanded_scales: bool = False,
-    patch_size: int = 16,
-    num_windows: int = 4,
+    resolution: _Resolution, expanded_scales: bool = False, patch_size: int = 16, num_windows: int = 4
 ) -> list[_Resolution]:
     """Return the multi-scale training scales around *resolution*.
 
@@ -195,11 +192,7 @@ def _random_sized_crop_config(height: int, width: int) -> dict[str, Any]:
 
 
 def _build_train_resize_config(
-    scales: Sequence[_Resolution],
-    *,
-    square: bool,
-    max_size: int | None = None,
-    scale_jitter: bool = True,
+    scales: Sequence[_Resolution], *, square: bool, max_size: int | None = None, scale_jitter: bool = True
 ) -> list[dict[str, Any]]:
     """Build the training resize pipeline as an Albumentations config list.
 
@@ -281,7 +274,7 @@ def _build_train_resize_config(
                         "OneOf": {
                             "transforms": [
                                 {"RandomSizedCrop": {"min_max_height": [384, 600], "height": s, "width": s}}
-                                for s in short_sides
+                                for s in (min(side, cap) for side in short_sides)
                             ],
                         }
                     },
@@ -749,9 +742,10 @@ def make_coco_transforms(
     the prefix pad small images before cropping. Normalisation, when this pipeline applies it, comes last.
     For ``"val"``, ``"test"``, and ``"val_speed"`` only resize and normalisation are applied — no augmentation.
 
-    When *gpu_postprocess* is ``True``, both the Albumentations augmentation wrappers and the ``Normalize`` step are
-    omitted from the ``"train"`` pipeline. The ``RFDETRDataModule`` then applies
-    augmentation and normalization on the device in ``on_after_batch_transfer`` instead.
+    When *gpu_postprocess* is ``True``, the ``Normalize`` step is omitted from the ``"train"`` pipeline, and so are
+    the augmentations, except the ``aug_config`` entries that must run before the resize (see ``gpu_postprocess``
+    below). The ``RFDETRDataModule`` then applies the remaining augmentation and normalization on the device in
+    ``on_after_batch_transfer`` instead.
 
     Args:
         image_set: Dataset split identifier — ``"train"``, ``"val"``, ``"test"``,
@@ -777,8 +771,9 @@ def make_coco_transforms(
               (``RandomHorizontalFlip(p=0.5)``, gated by ``keypoint_flip_pairs`` —
               see below).  See the ``UserWarning`` emitted at runtime for details
               of this behaviour change.
-            * ``{}`` (empty dict) — disable all optional training augmentation
-              including the default horizontal flip.
+            * ``{}`` (empty dict) — no augmentation, not even the default horizontal
+              flip. The training resize still follows ``multi_scale`` and ``scale_jitter``, so the default
+              ``scale_jitter=True`` still random-crops some samples.
             * non-empty dict — pass to the optional Albumentations backend;
               requires ``rfdetr[augment]`` to be installed.
 
@@ -792,8 +787,11 @@ def make_coco_transforms(
         gpu_postprocess: When ``True``, skip CPU augmentation and
             ``Normalize`` from the CPU pipeline.  The ``RFDETRDataModule`` then applies both augmentation and
             normalization on the GPU in ``on_after_batch_transfer`` — except the geometric ``aug_config`` entries
-            (rotation, shear, perspective), which run on the CPU before the resize instead, since applying them on
-            the GPU after the square resize would produce shapes no camera produces (roboflow/rf-detr#1769).
+            (rotation, shear, perspective, ``translate_px``) and the entries listed before them, which run on the CPU
+            before the resize instead, since applying them on the GPU after the square resize would produce shapes no
+            camera produces (roboflow/rf-detr#1769). Those entries run through Kornia on the CPU. The exception is an
+            ``Affine`` that sets ``translate_px`` with options Kornia cannot express, which runs in a strict
+            Albumentations wrapper.
             Has no effect on val/test splits.
         keypoint_flip_pairs: Keypoint left/right swap pairs, or ``None`` for a
             detection-only pipeline.  On the torchvision-native default backend
@@ -898,11 +896,14 @@ def make_coco_transforms_square_div_64(
             a direct resize (Option A) and a resize → crop → resize sequence (Option B) for scale
             variation.  Set to ``False`` to use Option A only — no random crop, annotations near
             image borders stay intact.
-        gpu_postprocess: When ``True``, skip Albumentations augmentation wrappers and
-            ``Normalize`` from the CPU pipeline.  The ``RFDETRDataModule`` then applies both augmentation and
+        gpu_postprocess: When ``True``, skip augmentation and ``Normalize`` in the CPU pipeline.  The
+            ``RFDETRDataModule`` then applies both augmentation and
             normalization on the GPU in ``on_after_batch_transfer`` — except the geometric ``aug_config`` entries
-            (rotation, shear, perspective), which run on the CPU before the resize instead, since applying them on
-            the GPU after the square resize would produce shapes no camera produces (roboflow/rf-detr#1769).
+            (rotation, shear, perspective, ``translate_px``) and the entries listed before them, which run on the CPU
+            before the resize instead, since applying them on the GPU after the square resize would produce shapes no
+            camera produces (roboflow/rf-detr#1769). Those entries run through Kornia on the CPU. The exception is an
+            ``Affine`` that sets ``translate_px`` with options Kornia cannot express, which runs in a strict
+            Albumentations wrapper.
             Has no effect on val/test splits.
         keypoint_flip_pairs: Keypoint left/right swap pairs, or ``None`` for a
             detection-only pipeline.  On the torchvision-native default backend

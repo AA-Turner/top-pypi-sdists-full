@@ -99,9 +99,17 @@ NOT_LEDGERS: dict[tuple[str, str], str] = {
         "ALLOWED",
     ): "each function's join is safe for the reason it is listed under",
     (
+        "test_newer_index_format_is_never_written.py",
+        "NOT_AN_INDEX_SAVE",
+    ): "they write a database that is not a repo's index, or a cache beside its rows",
+    (
         "test_no_project_text_asks_another_host.py",
         "NOT_RUN",
     ): "tools that need a network or a model, or change settings",
+    (
+        "test_git_reads_start_no_program_of_the_project.py",
+        "NOT_A_READ",
+    ): "where Git is started without the helper, each with its reason",
     (
         "test_path_arguments.py",
         "NOT_MAPPED",

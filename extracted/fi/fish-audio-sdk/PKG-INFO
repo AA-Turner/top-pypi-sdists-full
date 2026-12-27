@@ -1,6 +1,6 @@
 Metadata-Version: 2.5
 Name: fish-audio-sdk
-Version: 1.23.1
+Version: 1.23.2
 Summary: The official Python library for the Fish Audio API
 Project-URL: Homepage, https://fish.audio
 Project-URL: Documentation, https://docs.fish.audio
@@ -86,7 +86,7 @@ The [SDK guide](https://github.com/fishaudio/fish-audio-python/blob/main/docs/gu
 Give your assistant the Fish Audio docs skills, which describe this SDK and the API:
 
 ```bash
-npx skills add https://docs.fish.audio
+npx skills add fishaudio/docs
 ```
 
 Or point it at [docs.fish.audio/llms.txt](https://docs.fish.audio/llms.txt), or connect it to the docs MCP server at `https://docs.fish.audio/mcp`.

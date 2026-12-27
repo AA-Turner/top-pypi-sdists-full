@@ -324,15 +324,19 @@ class TimeSeries:
         if target_length == 0:
             return None
 
-        df = self.fetch()
+        df = self.fetch(clean=False)
 
         # No data but dates are defined = 0% complete
         if df is None:
             return 0.0
 
         if parameter:
+            # Count the squashed frame fetch() returns, not the raw data:
+            # the same timestamp may be present once per source, and
+            # counting every source row would report completeness above 1.
+            # Skip cleaning so values that fail validation still count
             return round(
-                self.count(parameter) / target_length,
+                df[parameter].count() / target_length,
                 2,
             )
 
@@ -363,7 +367,15 @@ class TimeSeries:
                 continue
             for validator in parameter.validators:
                 if isinstance(validator, Validator):
-                    test = validator.test(df[col], df, col)
+                    if validator.ignore_na:
+                        # Missing values are not invalid values: only test
+                        # the rows which actually carry a value, like
+                        # schema cleaning does. Otherwise any gap (including
+                        # the rows fill=True adds) fails validation.
+                        present = df[col].notna()
+                        test = validator.test(df.loc[present, col], df[present], col)
+                    else:
+                        test = validator.test(df[col], df, col)
                 else:
                     test = validator(df[col], df, col)
 

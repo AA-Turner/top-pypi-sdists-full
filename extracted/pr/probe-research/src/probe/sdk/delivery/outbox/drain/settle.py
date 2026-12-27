@@ -874,9 +874,9 @@ class DrainSettleMixin:
             # is queued in the run's lane, as `settle_for_close` queues one, never lost with the bytes (C-11).
             try:
                 row = self.journal._base_op("http", op.get("run_ref"), path=shaped[0])
-                # Sent as the upload would have been: its credential and attribution, not this drain's.
+                # Sent as the upload would have been: its credential, attribution and surface, not this drain's.
                 row.update(context=op.get("context"), attribution=op.get("attribution", row["attribution"]))
-                for key in ("agent_session", "event_at", "write_origin", "keep_secrets", UPLOADER_SESSION_KEY):
+                for key in ("agent_session", "event_at", "write_origin", "surface", "keep_secrets", UPLOADER_SESSION_KEY):
                     if key in op:
                         row[key] = op[key]
                     else:

@@ -30,6 +30,8 @@ WRITE_GROUPS = frozenset(
         "lineage",
         # Decisions (decisions PR2): `add` records, `list` reads, `remove` removes.
         "decision",
+        # Research threads: `list` and `get` read.
+        "thread",
         # Plan stages: `save`, `update`, `cite` and `uncite` record; `show` reads.
         "plan",
         "trial",
@@ -164,8 +166,8 @@ READ_VERBS = frozenset(
 REMOVAL_VERBS = frozenset({"delete", "remove", "rm", "prune", "purge"})
 
 #: ...except these, which are writes: an unpin changes what the whole team sees, so `read` and
-#: `off` refuse it as they refuse `pin add` (pinned views D12).
-REMOVAL_WRITES = frozenset({"pin remove"})
+#: `off` refuse it as they refuse `pin add` (pinned views D12). A thread's delete erases teammates' words.
+REMOVAL_WRITES = frozenset({"pin remove", "thread delete"})
 
 #: "group verb" pairs (three words under a `SUBGROUPS` entry) inside a write
 #: group that are machine plumbing, not a
@@ -417,9 +419,10 @@ _COMMAND_SETS = {
         "notes list", "notes show", "notes versions",
         "paper show",
         "plan list", "plan show",
-        "project contributors", "project get", "project list",
+        "project contributors", "project get", "project list", "project suggest",
         "run count", "run group get", "run group list", "run list",
         "source list", "source show",
+        "thread get", "thread list",
     }),
 }
 # END COMMAND_TABLE
@@ -1999,11 +2002,13 @@ DENY_REASON_OFF = (
 #: The two above in an auto chat (`is_auto_chat`), where the agent sets the state itself (probe auto mode).
 DENY_REASON_AUTO_OFF = (
     "Probe is off for this chat (auto mode), so `{matched}` was refused before it ran. If this is ML work, "
-    "run `probe session state on` (or `read` for lookups) in its own call, then retry; otherwise leave Probe alone."
+    "run `probe session state on` (or `read` for lookups) in its own call, then retry. If other work needs this "
+    "write, or a script needs this read, do the same with `inline`, then set `off` again. Otherwise leave Probe alone."
 )
 DENY_REASON_AUTO_READ = (
     "Probe is read-only for this chat (auto mode), so `{matched}` was refused before it ran. If this work "
-    "should be recorded, run `probe session state on` and retry."
+    "should be recorded, run `probe session state on` and retry. If other work needs this command, do the same with "
+    "`inline`, then set `read` again."
 )
 
 
@@ -2096,7 +2101,7 @@ DENY_REASON_DAEMON = (
     "The Probe daemon is recording this conversation (the `daemon` state), so `{matched}` was "
     "refused before it ran: that write is the daemon's (it files runs in an experiment and "
     "group, and renames or moves projects and runs). Yours are starting runs in a project "
-    "(`probe project create <slug> --kind <kind> --name \"...\"` if none fits), the run's own data, the panes you write and "
+    "(`probe project create <slug> --kind <kind> --group <topic> --name \"...\"` if none fits), the run's own data, the panes you write and "
     "`probe run end`; `probe session status` lists them.\n\n" + DIRECTED_RETRY
 )
 
@@ -2112,7 +2117,7 @@ DAEMON_CONTEXT = (
     "The Probe daemon is recording this session: you launch and instrument runs, and the daemon "
     "records. Yours: start runs (a run on this machine naming no project goes to this session's "
     "project, which the daemon sets: `probe session project show` prints it; pass `project=` or "
-    "`--project` for another, and before it is set pass one, or `probe project create <slug> --kind <kind> --name \"...\"` if "
+    "`--project` for another, and before it is set pass one, or `probe project create <slug> --kind <kind> --group <topic> --name \"...\"` if "
     "none fits), "
     "the run's own data (metrics, spans, trials, files the run "
     "itself attaches), the panes you write (`write-pane`), the views you pin or unpin (`probe pin`), "

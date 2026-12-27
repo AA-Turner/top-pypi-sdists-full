@@ -25,6 +25,7 @@ class ViewKind(StrEnum):
     DATASET = "dataset"
     SOURCE = "source"
     CHECKPOINT = "checkpoint"
+    THREAD = "thread"
 
 
 class View(StrEnum):
@@ -62,6 +63,7 @@ class View(StrEnum):
     PANES = "panes"
     DECISIONS = "decisions"
     PLAN = "plan"
+    THREADS = "threads"
 
 
 #: What a view MEANS on a kind -- the union across both agent
@@ -90,6 +92,7 @@ VIEW_MATRIX: dict[ViewKind, frozenset[View]] = {
             View.SESSIONS,
             View.SUMMARY,
             View.SUMMARY_HISTORY,
+            View.THREADS,
             View.VERSIONS,
         }
     ),
@@ -114,6 +117,7 @@ VIEW_MATRIX: dict[ViewKind, frozenset[View]] = {
             View.SESSIONS,
             View.SUMMARY,
             View.SUMMARY_HISTORY,
+            View.THREADS,
         }
     ),
     ViewKind.RUN: frozenset(
@@ -135,6 +139,7 @@ VIEW_MATRIX: dict[ViewKind, frozenset[View]] = {
             View.RECORD,
             View.REPRODUCE,
             View.SESSIONS,
+            View.THREADS,
             View.TRAJECTORY,
             View.VIEWS,
         }
@@ -143,6 +148,7 @@ VIEW_MATRIX: dict[ViewKind, frozenset[View]] = {
     ViewKind.SOURCE: frozenset({View.CARD, View.LINEAGE, View.RECORD}),
     ViewKind.SUB_NOTE: frozenset({View.CARD}),
     ViewKind.TEAM_NOTE: frozenset({View.CARD, View.RECORD}),
+    ViewKind.THREAD: frozenset({View.CARD, View.EVENTS}),
 }
 
 
@@ -159,7 +165,7 @@ VIEW_PURPOSE: dict[View, str] = {
     View.DECISIONS: "why the work changed: each choice, its reason, who, when, what it touched; oldest first",
     View.DIFF: "what changed, against the comparison this kind defines",
     View.EDITS: "the run's data edits, newest first: who changed what, how, why, and whether it was undone",
-    View.EVENTS: "the append-only lifecycle log",
+    View.EVENTS: "the append-only lifecycle log; a thread's whole history, newest first",
     View.GROUPS: "sweeps and ensembles under an experiment",
     View.HANDOFF: "what a new session needs to continue the work",
     View.INHERITED: "what a fork reads live from its source: its files, or its runs with runs=true",
@@ -177,6 +183,7 @@ VIEW_PURPOSE: dict[View, str] = {
     View.SESSIONS: "the captured agent sessions that touched this entity",
     View.SUMMARY: "the dashboard's Summary tab as text (Markdown; charts as placeholders)",
     View.SUMMARY_HISTORY: "the summary's versions, newest first; view_options.version=N reads one's markdown",
+    View.THREADS: "open questions, problems and ideas, and what was tried: a project's, or those linking to this",
     View.TRAJECTORY: "the spans themselves",
     View.TRANSCRIPT: "a captured session's text; view_options.grep or view_options.start_line",
     View.VERSIONS: "an artifact's or dataset's versions (a checkpoint: its run's saves); the reuse check",

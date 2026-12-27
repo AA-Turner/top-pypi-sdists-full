@@ -3276,12 +3276,15 @@ def test_select_bounds_repeated_sibling_checks() -> None:
 )
 @pytest.mark.parametrize("subject", ["b", "*"])  # the element index serves b; * walks the tree
 def test_select_stops_once_the_sibling_memo_fills(
-    work_steps: WorkSteps, query: Callable[[Document, str], object], subject: str
+    work_steps: WorkSteps,
+    query_memo_limit: int,
+    query: Callable[[Document, str], object],
+    subject: str,
 ) -> None:
     # the four nested <b> take over the records of each alternative, so each outer <b> past the first 32 stores one
-    # sibling answer per alternative and the memo fills near the 1,600th; past it every remaining <b> would walk all
-    # its siblings once per alternative
-    selector = ",".join(f"a{index} ~ {subject}" for index in range(1000))
+    # sibling answer per alternative; at one alternative per 2,048 memo entries the memo fills near the 1,600th, and
+    # past it every remaining <b> would walk all its siblings once per alternative
+    selector = ",".join(f"a{index} ~ {subject}" for index in range(query_memo_limit // 2048))
     work_steps.assert_within(
         partial(_query_over_memo, query, _indexed_run(4000), selector),
         partial(_query_over_memo, query, _indexed_run(2000), selector),

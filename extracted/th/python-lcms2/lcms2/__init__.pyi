@@ -6,6 +6,7 @@ from . import (
     icc as icc,
     spaces as spaces,
 )
+from ._cache import clear_cache as clear_cache
 from ._cms_settings import (
     set_adaptation_state as set_adaptation_state,
     supported_intents as supported_intents,
@@ -74,6 +75,7 @@ __all__ = [
     "set_adaptation_state",
     "set_threads",
     "get_threads",
+    "clear_cache",
 ]
 
 __version__: str

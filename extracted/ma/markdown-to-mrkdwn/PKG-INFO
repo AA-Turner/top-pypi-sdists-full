@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: markdown_to_mrkdwn
-Version: 0.4.0
+Version: 0.4.1
 Summary: A library to convert Markdown to Slack's mrkdwn format
 Home-page: https://github.com/fla9ua/markdown_to_mrkdwn
 Download-URL: https://github.com/fla9ua/markdown_to_mrkdwn
@@ -117,6 +117,7 @@ print(mrkdwn_text)
 | `![Image](https://example.com/img.png)` | `<https://example.com/img.png>` |
 | `- List item` | `• List item` |
 | `* List item` | `• List item` |
+| `+ List item` | `• List item` |
 | `1. Ordered item` | `1. Ordered item` |
 | `- [ ] Task` | `• ☐ Task` |
 | `- [x] Task` | `• ☑ Task` |
@@ -215,4 +216,4 @@ Please make sure to update tests as appropriate.
 
 ## License
 
-This project is licensed under the MIT License - see the [LICENSE](LICENSE) file for details.
+This project is licensed under the MIT License - see the [LICENSE](https://github.com/fla9ua/markdown_to_mrkdwn/blob/main/LICENSE) file for details.

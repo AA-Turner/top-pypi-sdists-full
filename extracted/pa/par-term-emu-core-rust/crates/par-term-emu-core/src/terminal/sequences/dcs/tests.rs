@@ -1012,3 +1012,18 @@ fn pm006_probe_sixel_height_advances_by_cell_height() {
         "the image parks the cursor on its last row; the payload's newline completes the move"
     );
 }
+
+/// A raster declaration with next to no data costs its buffer, not a pass
+/// over every declared pixel (R3-050): the decoder's buffer is the image's.
+#[test]
+fn a_declared_but_undrawn_sixel_is_not_copied_pixel_by_pixel() {
+    let mut term = crate::terminal::Terminal::new(80, 24);
+    term.process(b"\x1bPq\"1;1;1024;1024~\x1b\\");
+    let image = term.all_graphics().last().cloned();
+    let image = image.unwrap_or_else(|| term.all_scrollback_graphics().last().unwrap().clone());
+    assert_eq!(image.pixels.len(), 1024 * 1024 * 4);
+    assert_eq!(
+        image.pixels.as_ptr() as usize,
+        crate::sixel::LAST_BUILT_PIXELS.get()
+    );
+}

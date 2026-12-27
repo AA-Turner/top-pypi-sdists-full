@@ -20,7 +20,11 @@ from .base import (
 from .chunked import _ChunkedValue, chunked_value_validator
 from .rr import RdataParseError
 from .target import _check_target_format, _check_target_trailing_dot
-from .validator import ValidationReason, ValueValidator
+from .validator import (
+    ValidationReason,
+    ValueValidator,
+    values_required_validator,
+)
 
 SUPPORTED_PARAMS = {}
 
@@ -125,6 +129,7 @@ def validate_svcparam_ech(svcparamvalue, validator_id=None):
                 'ech SvcParam is invalid Base64', validator_id=validator_id
             )
         ]
+    return []
 
 
 def validate_svckey_number(paramkey, validator_id=None):
@@ -148,9 +153,7 @@ def validate_svckey_number(paramkey, validator_id=None):
 
 
 def _svcparamvalue_list_from_rdata_text(svcparamvalue):
-    if svcparamvalue.startswith('"'):
-        svcparamvalue = svcparamvalue[1:-1]
-    return svcparamvalue.split(',')
+    return unquote(svcparamvalue).split(',')
 
 
 # ``SUPPORTED_PARAMS`` is the extension point 3rd-parties use to register
@@ -243,7 +246,7 @@ class SvcbValueValidator(ValueValidator):
                                 validator_id=self.id,
                             )
                         )
-                except ValueError:
+                except (ValueError, TypeError):
                     reasons.append(
                         ValidationReason(
                             f'invalid priority "{value["svcpriority"]}"',
@@ -340,18 +343,14 @@ class _SvcbValueBase(EqualityTupleMixin, dict):
         targetname = unquote(targetname)
         params = dict()
         for svcparam in svcparams:
-            paramkey, *paramvalue = svcparam.split('=')
+            paramkey, *paramvalue = svcparam.split('=', maxsplit=1)
             if paramkey in params.keys():
                 raise RdataParseError(f'{paramkey} is specified twice')
             if len(paramvalue) != 0:
                 param_parser = _svcparam_parser(paramkey)
                 if param_parser is None:
-                    v = paramvalue[0]
-                    if v.startswith('"'):
-                        v = v[1:-1]
-                    params[paramkey] = v
-                else:
-                    params[paramkey] = param_parser(paramvalue[0])
+                    param_parser = unquote
+                params[paramkey] = param_parser(paramvalue[0])
             else:
                 params[paramkey] = None
         return {
@@ -478,6 +477,7 @@ class SvcbValueBestPracticeValidator(ValueValidator):
 
 class SvcbValue(_SvcbValueBase):
     VALIDATORS = [
+        values_required_validator,
         SvcbValueValidator('svcb-value-rfc', sets={'legacy', 'strict'}),
         SvcbValueBestPracticeValidator(
             'svcb-value-best-practice', sets={'best-practice'}

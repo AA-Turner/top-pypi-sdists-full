@@ -10,7 +10,7 @@ import signal
 import sys
 import time
 from dataclasses import dataclass
-from typing import Any, Dict, Optional
+from typing import Any, Dict, List, Optional
 
 from prompt_toolkit import PromptSession
 from prompt_toolkit.cursor_shapes import CursorShape
@@ -23,6 +23,7 @@ from rich.text import Text
 
 from agent_runtimes.agent import AgentSession, SessionSync, SlashCommandRegistry
 from agent_runtimes.agent.session import SESSION_AGUI_PATH, is_session_agui_url
+from agent_runtimes.displays.tool_displays import display_of, render_display
 
 from .banner import (
     TOKENS_DOWN,
@@ -31,6 +32,13 @@ from .banner import (
 from .commands import SlashCommandSpec, build_registry
 from .execution import TuxExecutionGateway
 from .markdown_stream import MarkdownStream
+from .output import (
+    MACHINE_OUTPUTS,
+    default_output,
+    dump_turn,
+    output_format,
+    turn_record,
+)
 
 # Rich styles matching Datalayer brand
 # Brand color reference (from BRAND_MANUAL.md):
@@ -72,6 +80,8 @@ RUNS_WITHOUT_RUNTIME = frozenset(
         "collaborators",
         "channels",
         "policy",
+        # How this terminal writes the answers.
+        "output",
     }
 )
 
@@ -191,6 +201,7 @@ class CliTux:
         voice: bool = False,
         speak: bool = False,
         cloud_runtime: Optional[str] = None,
+        output: Optional[str] = None,
     ):
         """Initialize the TUX.
 
@@ -208,6 +219,8 @@ class CliTux:
                 (a cloud runtime on Datalayer, reached through ``server_url``)
             cloud_runtime: The Datalayer runtime the agent runs on: its tool calls
                 that wait on an approval are read from ai-agents, said, and waited for
+            output: How the answers are written (`chat.output`): markdown, plain,
+                json or yaml; markdown on a terminal and plain elsewhere when not given
         """
         self.agent_url = agent_url
         # `server_url` is the one address every slash command reads and acts
@@ -255,6 +268,11 @@ class CliTux:
         # width, so an answer stays one greppable line per line it has.
         self.console = Console(soft_wrap=not sys.stdout.isatty())
         self._stderr_console = Console(stderr=True, soft_wrap=True)
+        #: How the answers are written (``--output``, ``/output``): one of
+        #: `output.OUTPUT_FORMATS`; an unknown name is refused here.
+        self.output = (
+            output_format(output) if output else default_output(sys.stdout.isatty())
+        )
         #: Why the last line run did not run, in a sentence, or None. A slash
         #: command that refuses what it is asked (a model the runtime does
         #: not serve) has run: it is not an error.
@@ -313,6 +331,9 @@ class CliTux:
         # What the others in its session say, read live (`follow_session_said`).
         self._said_follower: Optional["asyncio.Task[None]"] = None
         self._said_follower_of = ""
+        # Who is in its session now, as its ui socket last told it
+        # (`sessions.presence`): what `/who` and `/collaborators` show.
+        self.session_presence: List[Dict[str, Any]] = []
 
         # Initialize prompt session with slash command completer
         # Style for the completion menu matching Datalayer brand colors
@@ -335,9 +356,38 @@ class CliTux:
 
         Read from a terminal, everything is one conversation on one screen.
         Piped, standard output carries only the answers and what the slash
-        commands print, and the rest goes to standard error.
+        commands print, and the rest goes to standard error. With the ``json``
+        and ``yaml`` outputs, standard output carries the turns alone.
         """
-        return self.console if self.console.is_terminal else self._stderr_console
+        if self.console.is_terminal and self.output not in MACHINE_OUTPUTS:
+            return self.console
+        return self._stderr_console
+
+    @property
+    def preamble_console(self) -> Console:
+        """Where the welcome, the start's lines and a stopped turn's line go:
+        standard output, but standard error with the ``json`` and ``yaml``
+        outputs, whose standard output carries the turns alone.
+        """
+        if self.output in MACHINE_OUTPUTS:
+            return self._stderr_console
+        return self.console
+
+    @property
+    def display_console(self) -> Console:
+        """Where the tools' displays are drawn: the console, without colour
+        with the ``plain`` output (read as it is now: ``/output`` switches it).
+        """
+        if self.output != "plain":
+            return self.console
+        colourless = Console(
+            file=self.console.file,
+            color_system=None,
+            width=self.console.width,
+            soft_wrap=self.console.soft_wrap,
+            highlight=False,
+        )
+        return colourless
 
     def _failed(self, problem: str) -> None:
         """Say why the line did not run, and keep it as the line's error."""
@@ -578,7 +628,11 @@ class CliTux:
         rain (``--preamble-matrix``), the black hole (``--preamble-gif``). Nothing where no
         terminal draws them; an animation that fails is skipped.
         """
-        if not CliTux.welcome_animations or not sys.stdout.isatty():
+        if not CliTux.welcome_animations:
+            return
+        # Drawn where the welcome is: standard error with json and yaml.
+        console = self.preamble_console
+        if not (sys.stderr if self.output in MACHINE_OUTPUTS else sys.stdout).isatty():
             return
         import asyncio
         import threading
@@ -590,7 +644,7 @@ class CliTux:
         def play() -> None:
             for name in CliTux.welcome_animations:
                 try:
-                    asyncio.run(known[name](self.console))
+                    asyncio.run(known[name](console))
                 except Exception:  # noqa: BLE001 - an easter egg never stops the start
                     pass
 
@@ -604,13 +658,14 @@ class CliTux:
         """Draw the welcome banner, and how to sign in under it when signed out."""
         from agent_runtimes.agent.launch import key_source
 
-        from .welcome import SIGN_IN_NOTE, draw
+        from .welcome import SIGN_IN_NOTE, draw, resuming_of
 
         draw(
-            self.console,
+            self.preamble_console,
             self._welcome_lines(self._get_display_name()),
             self._get_cwd(),
             "" if key_source() is not None else SIGN_IN_NOTE,
+            resuming_of(sys.argv[1:]),
         )
 
     async def _show_foreign_turns(self) -> None:
@@ -665,6 +720,7 @@ class CliTux:
         """
         from prompt_toolkit.application import run_in_terminal
 
+        from agent_runtimes.sessions.presence import PRESENCE_KEY, presence_changes
         from agent_runtimes.sessions.said import (
             SaidRefused,
             listen,
@@ -673,12 +729,26 @@ class CliTux:
         )
 
         me = uid_of_token(token)
+        self.session_presence = []
 
         def show(line: str) -> None:
             self.console.print(line, style=STYLE_MUTED, markup=False, highlight=False)
 
         try:
-            async for body in listen(base, token, session_uid):
+            async for body in listen(base, token, session_uid, channel="cli"):
+                if PRESENCE_KEY in body:
+                    # Who came or left, in a quiet line; who was there as it
+                    # connected is not said again (`/who` says it).
+                    people = list(body[PRESENCE_KEY])
+                    changes = (
+                        []
+                        if body.get("replayed")
+                        else presence_changes(self.session_presence, people, me)
+                    )
+                    self.session_presence = people
+                    for change in changes:
+                        await run_in_terminal(lambda change=change: show(change))
+                    continue
                 line = said_line(body, me)
                 if line:
                     await run_in_terminal(lambda line=line: show(line))
@@ -1565,6 +1635,17 @@ class CliTux:
         self.tool_calls = []  # Reset tool calls for this response
         current_tool_call: Optional[ToolCallInfo] = None
         turn_start = time.monotonic()
+        # What the turn's record says (`output.turn_record`), started before
+        # anything connects: a turn that fails is said too, with what came.
+        # A turn said as JSON or YAML is the only thing on standard output.
+        said_whole = self.output in MACHINE_OUTPUTS
+        response_text = ""
+        turn_input_tokens = 0
+        turn_output_tokens = 0
+        # What the tools showed (cards, Reactor displays), for json/yaml.
+        displays: list[dict[str, Any]] = []
+        run_error: Optional[str] = None
+        stopped = False
 
         try:
             # Create or reuse the AG-UI client for conversation history
@@ -1576,9 +1657,12 @@ class CliTux:
                 if is_session_agui_url(self.agent_url):
                     # A session's turns are signed as the session commands
                     # are: its record is written in the person's name.
+                    from agent_runtimes.sessions.presence import CHANNEL_HEADER
+
                     from .commands.sessions_shared import signing_headers
 
-                    headers = signing_headers(self)
+                    # Said from the terminal: the others see it in its presence.
+                    headers = {**signing_headers(self), CHANNEL_HEADER: "cli"}
                 self._agui_client = AGUIClient(self.agent_url, headers=headers)
                 await self._agui_client.connect()
 
@@ -1597,7 +1681,7 @@ class CliTux:
 
             # Show thinking indicator: on a terminal only, nothing animates
             # into a pipe.
-            animated = self.console.is_terminal
+            animated = self.console.is_terminal and not said_whole
             if animated:
                 from agent_runtimes.chat.spinners import spinning
 
@@ -1627,9 +1711,6 @@ class CliTux:
                 if show_bullet:
                     self.console.print("● ", style=STYLE_PRIMARY, end="")
 
-            response_text = ""
-            turn_input_tokens = 0
-            turn_output_tokens = 0
             stream_input_tokens: Optional[int] = None
             stream_output_tokens: Optional[int] = None
             run_finished = False
@@ -1650,7 +1731,7 @@ class CliTux:
 
             # The answer's text, drawn as Markdown while it streams; held on
             # the instance so that whatever ends the turn closes it.
-            answer = self._answer = MarkdownStream(self.console)
+            answer = self._answer = MarkdownStream(self.console, self.output)
             spoken, self._spoken_line = self._spoken_line, None
             try:
                 async for event in client.run(
@@ -1733,9 +1814,14 @@ class CliTux:
                             if tc.tool_call_id == tool_call_id:
                                 tc.result = str(result) if result else ""
                                 tc.status = "complete"
+                                # What it shows (a card, a Reactor display) is
+                                # drawn here, as the web chat draws it.
+                                shown = display_of(tc.result)
                                 # Show completion
                                 result_preview = (
-                                    tc.result[:80] + "..."
+                                    f"shown: {shown.kind}"
+                                    if shown is not None
+                                    else tc.result[:80] + "..."
                                     if len(tc.result) > 80
                                     else tc.result
                                 )
@@ -1745,6 +1831,18 @@ class CliTux:
                                     style=STYLE_ACCENT,
                                     markup=False,
                                 )
+                                if shown is not None:
+                                    displays.append(
+                                        {
+                                            "tool_call_id": tc.tool_call_id,
+                                            "tool_name": tc.tool_name,
+                                            **shown.to_dict(),
+                                        }
+                                    )
+                                    if not said_whole:
+                                        self.display_console.print(
+                                            render_display(shown)
+                                        )
                                 break
                         current_tool_call = None
 
@@ -1765,7 +1863,9 @@ class CliTux:
                         answer.end()
                         if current_tool_call:
                             current_tool_call.status = "error"
-                        self.console.print()
+                        if not said_whole:
+                            self.console.print()
+                        run_error = str(event.error or "")
                         self._failed(f"Error: {event.error}")
                         break
             except asyncio.CancelledError:
@@ -1795,7 +1895,9 @@ class CliTux:
             except (asyncio.TimeoutError, asyncio.CancelledError, Exception):
                 pass
 
-            self.console.print()
+            if not said_whole:
+                # The answer's last line ends on standard output.
+                self.console.print()
 
             # Show tool calls summary if any occurred
             if self.tool_calls:
@@ -1912,11 +2014,40 @@ class CliTux:
             )
             self.status_console.print()
 
+        except asyncio.CancelledError:
+            # Stopped (Ctrl+C): no turn to say, the prompt comes back.
+            stopped = True
+            raise
         except ConnectionRefusedError:
-            self._failed("Error: Could not connect to agent server")
+            run_error = "Could not connect to agent server"
+            self._failed(f"Error: {run_error}")
         except Exception as e:
+            # An HTTP error, a connection that failed, a timeout: the turn is
+            # still said, with the text that came before it.
+            run_error = str(e) or type(e).__name__
             self._failed(f"Error: {e}")
         finally:
+            if said_whole and not stopped:
+                # The turn, whole, in the format asked: one object on stdout.
+                self.console.print(
+                    dump_turn(
+                        turn_record(
+                            message=message,
+                            text=response_text,
+                            tool_calls=self.tool_calls,
+                            displays=displays,
+                            input_tokens=turn_input_tokens,
+                            output_tokens=turn_output_tokens,
+                            seconds=time.monotonic() - turn_start,
+                            model=self.model_name,
+                            error=run_error,
+                        ),
+                        self.output,
+                    ),
+                    markup=False,
+                    highlight=False,
+                    soft_wrap=True,
+                )
             # An answer cut short (an error, an interrupt) is still closed and drawn.
             if self._answer is not None:
                 self._answer.end()
@@ -1946,14 +2077,9 @@ class CliTux:
             tools_str += f" (+{len(self.tool_calls) - 3} more)"
 
         self.status_console.print(
-            f"  ⚙ {completed}/{total} tools executed: {tools_str}  ",
+            f"  ⚙ {completed}/{total} tools executed: {tools_str}",
             style=STYLE_MUTED,
-            end="",
             markup=False,
-        )
-        self.status_console.print(
-            "\\[/tools-last for details]",
-            style=Style(color="rgb(89,89,92)", italic=True),
         )
 
     async def _say(self, text: str) -> None:
@@ -2009,8 +2135,10 @@ class CliTux:
         except asyncio.CancelledError:
             if not stopped:
                 raise
-            self.console.print()
-            self.console.print(
+            # Not a turn: off standard output with json and yaml.
+            said = self.preamble_console
+            said.print()
+            said.print(
                 "● Stopped. The agent's answer was cut short.", style=STYLE_MUTED
             )
             return False
@@ -2089,7 +2217,7 @@ class CliTux:
             else:
                 from agent_runtimes.voice.cli import microphone_name
 
-                self.console.print(
+                self.preamble_console.print(
                     f"● Voice: Ctrl+T to listen with {microphone_name()}, heard "
                     f"{'on this machine' if self.voice_session().hearing.where == 'local' else 'on Datalayer’s servers'}"
                     + (
@@ -2108,12 +2236,14 @@ class CliTux:
                 speaker = self.voice_session().speaker
                 if speaker is not None and speaker.not_here:
                     # Kokoro is installed but could not speak here.
-                    self.console.print(f"● {speaker.not_here}", style=STYLE_MUTED)
+                    self.preamble_console.print(
+                        f"● {speaker.not_here}", style=STYLE_MUTED
+                    )
         if self.startup_message:
             # The message carries raw ANSI color codes; parse them so Rich
             # renders the colors instead of printing the escape sequences.
-            self.console.print(Text.from_ansi(self.startup_message))
-            self.console.print()
+            self.preamble_console.print(Text.from_ansi(self.startup_message))
+            self.preamble_console.print()
         if self.resume_at_start:
             # The paused session picked at the start: its conversation
             # loaded, so the first message goes on with it.
@@ -2179,6 +2309,7 @@ async def run_tux(
     speak: bool = False,
     cloud_runtime: Optional[str] = None,
     resume: Optional[str] = None,
+    output: Optional[str] = None,
 ) -> None:
     """Run the Agent assistant TUX.
 
@@ -2191,6 +2322,7 @@ async def run_tux(
         extra_suggestions: Additional suggestions provided via --suggestions flag
         startup_message: Optional startup summary line shown right after banner
         where: Where the agent runs when it is not this machine, in words
+        output: How the answers are written (`chat.output`)
     """
     tux = CliTux(
         agent_url,
@@ -2204,6 +2336,7 @@ async def run_tux(
         voice=voice,
         speak=speak,
         cloud_runtime=cloud_runtime,
+        output=output,
     )
     # A paused session picked as `agent` started: resumed before the first prompt.
     tux.resume_at_start = resume

@@ -248,24 +248,12 @@ def _parse_iso_datetime(dt_string: str) -> datetime | None:
     Handles formats like: 2024-01-15T10:30:00Z, 2024-01-15T10:30:00.123Z
     """
     try:
-        # Handle the 'Z' suffix (UTC)
-        if dt_string.endswith("Z"):
-            dt_string = dt_string[:-1] + "+00:00"
-        # Python 3.11+ has fromisoformat that handles this, but for compatibility:
-        # Remove microseconds if present for simpler parsing
-        if "." in dt_string:
-            # Split at the dot and reconstruct with timezone
-            base, rest = dt_string.split(".", 1)
-            # Find timezone info (+ or - after the dot)
-            tz_idx = rest.find("+")
-            if tz_idx == -1:
-                tz_idx = rest.find("-")
-            if tz_idx != -1:
-                dt_string = base + rest[tz_idx:]
-            else:
-                dt_string = base
         return datetime.fromisoformat(dt_string)
-    except (ValueError, AttributeError):
+    except (ValueError, TypeError) as exc:
+        logger.warning(
+            "Excluding SharePoint file with invalid timestamp",
+            extra={"error_type": type(exc).__name__},
+        )
         return None
 
 
@@ -296,8 +284,7 @@ class SharePointRestClient:
         token_url = _TOKEN_ENDPOINT_TEMPLATE.format(
             tenant_id=self._credentials.tenant_id
         )
-        logger.info("Fetching SharePoint access token")
-        logger.debug("SharePoint token endpoint: %s", token_url)
+        logger.debug("Fetching SharePoint access token")
         payload = urlencode(
             {
                 "client_id": self._credentials.client_id,
@@ -368,7 +355,6 @@ class SharePointRestClient:
                 url=url,
             )
         self._site_id = site_id
-        logger.debug("Resolved SharePoint site ID: %s", site_id)
         return site_id
 
     def list_all_files(
@@ -382,13 +368,16 @@ class SharePointRestClient:
         Uses Microsoft Graph API to traverse folders recursively.
 
         Args:
-            include_root_files: Backward-compatible flag. Files in the root are
-                currently always included regardless of this value.
+            include_root_files: Include files directly under the drive root.
 
         Returns:
             A list of file metadata objects. Each item contains the file name,
             id, URLs, timestamps, and any detected custom fields.
         """
+        logger.debug(
+            "Starting SharePoint listing",
+            extra={"include_root_files": include_root_files},
+        )
         site_id = self.get_site_id()
         files: list[SharePointFileMetadata] = []
 
@@ -398,7 +387,7 @@ class SharePointRestClient:
                 continue
             files.append(file_meta)
 
-        logger.info("SharePoint listing complete: files=%d", len(files))
+        logger.info("SharePoint listing complete", extra={"file_count": len(files)})
         return files
 
     def list_files_filtered(
@@ -451,6 +440,10 @@ class SharePointRestClient:
         site_id = self.get_site_id()
         target_folders = file_filter.get_target_folders()
 
+        logger.debug(
+            "Starting SharePoint filter",
+            extra={"target_folder_count": len(target_folders)},
+        )
         matches: list[SharePointFileMetadata] = []
 
         if target_folders:
@@ -475,7 +468,7 @@ class SharePointRestClient:
                 )
             )
 
-        logger.info("SharePoint filter complete: matches=%d", len(matches))
+        logger.info("SharePoint filter complete", extra={"match_count": len(matches)})
         return matches
 
     def _walk_and_filter(
@@ -502,10 +495,10 @@ class SharePointRestClient:
             # Get the folder item ID first, then walk from there
             folder_item = self._get_folder_by_path(site_id, folder_path, drive_id)
             if folder_item is None:
-                logger.warning("SharePoint folder not found: %s", folder_path)
+                logger.warning("SharePoint folder not found")
                 return
             item_id = folder_item.get("id")
-            parent_path = folder_path
+            parent_path = folder_path.strip("/")
         else:
             item_id = None
             parent_path = ""
@@ -624,9 +617,7 @@ class SharePointRestClient:
         """
         site_id = self.get_site_id()
         url = f"{_GRAPH_API_BASE}/sites/{site_id}/drives"
-        data = self._get_json(url)
-        drives: list[Any] = data.get("value", [])
-        return drives
+        return list(self._iter_items(url))
 
     def list_files_in_folder(
         self,
@@ -648,24 +639,21 @@ class SharePointRestClient:
         """
         site_id = self.get_site_id()
 
-        if drive_id is None:
-            # Use default drive
-            if folder_path == "/" or not folder_path:
-                base = f"{_GRAPH_API_BASE}/sites/{site_id}/drive/root/children"
-            else:
-                encoded_path = quote(folder_path.strip("/"), safe="")
-                base = f"{_GRAPH_API_BASE}/sites/{site_id}/drive/root:/{encoded_path}:/children"
+        parent = folder_path.strip("/")
+        if parent:
+            drive = "drive" if drive_id is None else f"drives/{drive_id}"
+            path = quote(parent, safe="/")
+            url = (
+                f"{_GRAPH_API_BASE}/sites/{site_id}/{drive}/root:/{path}:/children"
+                "?$expand=listItem($expand=fields)"
+            )
         else:
-            if folder_path == "/" or not folder_path:
-                base = (
-                    f"{_GRAPH_API_BASE}/sites/{site_id}/drives/{drive_id}/root/children"
-                )
-            else:
-                encoded_path = quote(folder_path.strip("/"), safe="")
-                base = f"{_GRAPH_API_BASE}/sites/{site_id}/drives/{drive_id}/root:/{encoded_path}:/children"
-
-        url = f"{base}?$expand=listItem($expand=fields)"
-        return list(self._list_items_paginated(url))
+            url = self._build_children_url(site_id, None, drive_id)
+        return [
+            self._parse_file_item(item, parent)
+            for item in self._iter_items(url)
+            if "file" in item and "folder" not in item
+        ]
 
     def download_file(self, file_id: str, *, drive_id: str | None = None) -> bytes:
         """Download a file by Graph item id.
@@ -758,65 +746,30 @@ class SharePointRestClient:
         """Recursively walk through drive items and yield file metadata."""
         url = self._build_children_url(site_id, item_id, drive_id)
 
-        for item in self._list_items_paginated(url, parent_path=parent_path):
-            yield item
+        folders: list[tuple[str, str]] = []
+        for item in self._iter_items(url):
+            if "folder" in item:
+                if item.get("id"):
+                    folders.append((item["id"], item.get("name", "")))
+            elif "file" in item:
+                yield self._parse_file_item(item, parent_path)
 
-        # We need to get the folders separately to recurse into them
-        folder_items: list[dict[str, Any]] = self._get_folders_from_url(url)
-        for folder_item in folder_items:
-            folder_name: str = str(folder_item.get("name", ""))
-            folder_id: str | None = folder_item.get("id")
-            new_parent_path = (
-                f"{parent_path}/{folder_name}" if parent_path else folder_name
+        for folder_id, name in folders:
+            yield from self._walk_drive_items(
+                site_id,
+                folder_id,
+                drive_id=drive_id,
+                parent_path=f"{parent_path}/{name}" if parent_path else name,
             )
-            if folder_id:
-                yield from self._walk_drive_items(
-                    site_id,
-                    folder_id,
-                    drive_id=drive_id,
-                    parent_path=new_parent_path,
-                )
 
-    def _get_folders_from_url(self, url: str) -> list[dict[str, Any]]:
-        """Get folder items from a URL."""
-        folders = []
+    def _iter_items(self, url: str) -> Iterator[dict[str, Any]]:
+        """Yield Graph collection items, following each continuation as supplied."""
         current_url: str | None = url
-
         while current_url:
             data = self._get_json(current_url)
-            items = data.get("value", [])
-
-            for item in items:
-                if isinstance(item, dict) and "folder" in item:
-                    folders.append(item)
-
-            current_url = data.get("@odata.nextLink")
-
-        return folders
-
-    def _list_items_paginated(
-        self, url: str, *, parent_path: str = ""
-    ) -> Iterator[SharePointFileMetadata]:
-        """List items with pagination support, yielding only files."""
-        current_url: str | None = url
-
-        while current_url:
-            data = self._get_json(current_url)
-            items = data.get("value", [])
-
-            for item in items:
-                if not isinstance(item, dict):
-                    continue
-
-                # Skip folders, only yield files
-                if "folder" in item:
-                    continue
-
-                # This is a file
-                if "file" in item:
-                    yield self._parse_file_item(item, parent_path)
-
-            # Handle pagination
+            for item in data.get("value", []):
+                if isinstance(item, dict):
+                    yield item
             current_url = data.get("@odata.nextLink")
 
     def _parse_file_item(
@@ -909,8 +862,14 @@ class SharePointRestClient:
             if response is not None:
                 try:
                     response.close()  # type: ignore[union-attr]
-                except (OSError, ValueError):
-                    pass
+                except (OSError, ValueError) as exc:
+                    logger.warning(
+                        "Could not close SharePoint response",
+                        extra={
+                            "request_kind": request_kind,
+                            "error_type": type(exc).__name__,
+                        },
+                    )
 
         if status is None or not (200 <= status < 300):
             raise SharePointRequestError(
@@ -919,4 +878,8 @@ class SharePointRestClient:
                 body=body.decode("utf-8", errors="replace") if body else None,
                 url=request.full_url,
             )
+        logger.debug(
+            "SharePoint request succeeded",
+            extra={"request_kind": request_kind, "status_code": status},
+        )
         return status, body

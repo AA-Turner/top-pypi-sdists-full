@@ -87,19 +87,21 @@ class TestCardinals(unittest.TestCase):
         self.assertEqual(en("two million and one hundred and fifty million"),
                          [("two million", "2000000", C), ("one hundred and fifty million", "150000000", C)])
 
-    def test_a_well_formed_count_with_thousand_and_counts_a_larger_noun(self):
-        # (500000 + 2) x 10^6 = 500002000000
+    def test_a_unit_after_thousand_and_counts_the_larger_noun_alone(self):
+        # 500 x 1000; 2 x 10^6. English has "billion", so nobody counts 500002 million
         self.assertEqual(en("five hundred thousand and two million"),
-                         [("five hundred thousand and two million", "500002000000", C)])
+                         [("five hundred thousand", "500000", C), ("two million", "2000000", C)])
 
     def test_and_after_thousand_takes_only_a_last_group_below_a_hundred(self):
         # "two thousand and five hundred" is no count of "million": 2000 and
         # 500 x 10^6
         self.assertEqual(en("two thousand and five hundred million"),
                          [("two thousand", "2000", C), ("five hundred million", "500000000", C)])
-        # 2000 + 1 = 2001: a group below a hundred
+        # (2000 + 50) x 10^6: a group below a hundred
+        self.assertEqual(en("two thousand and fifty million"),
+                         [("two thousand and fifty million", "2050000000", C)])
         self.assertEqual(en("two thousand and one million"),
-                         [("two thousand and one million", "2001000000", C)])
+                         [("two thousand", "2000", C), ("one million", "1000000", C)])
 
     def test_two_numbers_split_where_the_fewest_digits_are(self):
         # 2000 and 150 x 1000 tie with 2100 and 50 x 1000 on significant
@@ -125,9 +127,11 @@ class TestCardinals(unittest.TestCase):
 
     def test_a_scale_word_keeps_the_singular_after_a_count(self):
         self.assertEqual(en("two million"), [("two million", "2000000", C)])
-        # (1000 + 1) x 10^6
+        # (1000 + 11) x 10^6
+        self.assertEqual(en("one thousand and eleven million"),
+                         [("one thousand and eleven million", "1011000000", C)])
         self.assertEqual(en("one thousand and one million"),
-                         [("one thousand and one million", "1001000000", C)])
+                         [("one thousand", "1000", C), ("one million", "1000000", C)])
 
     def test_the_first_number_takes_a_plain_group_before_a_compound_count(self):
         # 10^6 + 500 x 1000 = 1500000; 2 x 10^6
@@ -821,3 +825,18 @@ class TestDecimalBeforeAPart(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+@pytest.mark.parametrize("text, values", [
+    # OALD, «million»: "You say a, one, two, several, etc. million without a final ‘s’ on ‘million’"
+    ("in 2020 millions of people lost their jobs", ["2020"]), ("In 1945 thousands of soldiers came home", ["1945"]),
+    ("Since 2008 billions of dollars and trillions of yen", ["2008"]), ("By 2030 millions more will need care", ["2030"]),
+    # the counted form, a group mark and a number that is no year keep the count: 2020 x 10^6, 12 x 10^6, 2500 x 10^6
+    ("2020 million people", ["2020000000"]), ("2,020 millions", ["2020000000"]), ("12 millions", ["12000000"]),
+    ("2500 millions", ["2500000000"]), ("in 2020 3 million people", ["2020", "3000000"]),
+    # money is no year: 2000 x 10^6, 1200 x 10^6, 1500 x 10^6
+    ("$2000 millions", ["2000000000"]), ("€1200 millions of debt", ["1200000000"]), ("USD 1500 millions", ["1500000000"]),
+    ("$1500-2000 millions", ["1500", "2000000000"]), ("$20 in 2020 millions of people", ["20", "2020"]),
+    ("a $5 fee in 2020 millions paid", ["5", "2020"])])
+def test_a_year_before_a_plural_scale_noun_is_no_count(text, values):
+    assert [m.value for m in tag_numbers(text, "en")] == values

@@ -93,7 +93,7 @@ import sys
 import os
 from typing import Iterator, Union, Tuple, Optional, Any
 from .lattice import Lattice, Node, SurfaceNode, BOS, EOS, NodeType
-from .dic import UserDictionary, CompiledUserDictionary
+from .dic import UserDictionary
 from .system_dic import SystemDictionary, MMapSystemDictionary
 from .fst import Matcher
 
@@ -136,7 +136,7 @@ class Token(object):
         elif name == "node_type":
             return self.node.node_type
         else:
-            None
+            raise AttributeError(f"'{type(self).__name__}' object has no attribute '{name}'")
 
     def __setattr__(self, name: str, value: Any) -> None:
         # see https://stackoverflow.com/questions/61213745/typechecking-dynamically-added-attributes
@@ -156,6 +156,7 @@ class Tokenizer(object):
 
     MAX_CHUNK_SIZE = 1024
     CHUNK_SIZE = 500
+    _LOOKUP_SIZE = 50
 
     def __init__(
         self,
@@ -171,7 +172,7 @@ class Tokenizer(object):
         """
         Initialize Tokenizer object with optional arguments.
 
-        :param udic: (Optional) user dictionary file (CSV format) or directory path to compiled dictionary data
+        :param udic: (Optional) path to the source user dictionary file (CSV format)
         :param udic_enc: (Optional) character encoding for user dictionary. default is 'utf-8'
         :param udic_type: (Optional) user dictionray type. supported types are 'ipadic' and 'simpledic'.
                           default is 'ipadic'
@@ -181,25 +182,23 @@ class Tokenizer(object):
                      Set this option to False on any environments that do not support mmap.
                      Default is True on 64bit architecture; otherwise False.
 
+        :raises ValueError: if udic points to a directory
+
         .. seealso:: https://janome.mocobeta.dev/en/#how-to-use-with-user-defined-dictionary
         """
         self.sys_dic: Union[SystemDictionary, MMapSystemDictionary]
-        self.user_dic: Optional[Union[UserDictionary, CompiledUserDictionary]]
+        if udic and os.path.isdir(udic):
+            raise ValueError("Pass the source user dictionary CSV file to Tokenizer instead of a directory.")
+
+        self.user_dic: Optional[UserDictionary]
         self.wakati = wakati
         self.matcher = Matcher(all_fstdata())
         if mmap:
             self.sys_dic = MMapSystemDictionary.instance()
         else:
             self.sys_dic = SystemDictionary.instance()
-        if udic:
-            if udic.endswith(".csv"):
-                # build user dictionary from CSV
-                self.user_dic = UserDictionary(udic, udic_enc, udic_type, connections)
-            elif os.path.isdir(udic):
-                # load compiled user dictionary
-                self.user_dic = CompiledUserDictionary(udic, connections)
-            else:
-                self.user_dic = None
+        if udic and udic.endswith(".csv"):
+            self.user_dic = UserDictionary(udic, udic_enc, udic_type, connections)
         else:
             self.user_dic = None
         self.max_unknown_length = max_unknown_length
@@ -209,6 +208,9 @@ class Tokenizer(object):
     ) -> Iterator[Union[Token, str]]:
         """
         Tokenize the input text.
+
+        When a long passage has no natural break, the next chunk reconsiders
+        trailing tokens so a dictionary match can cross the buffer boundary.
 
         :param text: unicode string to be tokenized
         :param wakati: (Optinal) if given True returns surface forms only. default is False.
@@ -244,7 +246,8 @@ class Tokenizer(object):
         lattice = Lattice(chunk_size, self.sys_dic)
         pos = 0
         while not self.__should_split(text, pos):
-            encoded_partial_text = text[pos : pos + min(50, chunk_size - pos)].encode("utf-8")
+            encoded_partial_text = text[pos : pos + min(self._LOOKUP_SIZE, chunk_size - pos)].encode("utf-8")
+            matched = False
             # user dictionary
             if self.user_dic:
                 entries = self.user_dic.lookup(encoded_partial_text)
@@ -256,7 +259,7 @@ class Tokenizer(object):
             entries = self.sys_dic.lookup(encoded_partial_text, self.matcher)
             for e in entries:
                 lattice.add(SurfaceNode(e, NodeType.SYS_DICT))
-            matched = len(entries) > 0
+            matched = matched or len(entries) > 0
 
             # unknown
             cates = self.sys_dic.get_char_categories(text[pos])
@@ -273,7 +276,7 @@ class Tokenizer(object):
                     assert length >= 0
                     # buffer for unknown word
                     buf = text[pos]
-                    for p in range(pos + 1, min(chunk_size, pos + length + 1)):
+                    for p in range(pos + 1, min(chunk_size, pos + length)):
                         _cates = self.sys_dic.get_char_categories(text[p])
                         if cate in _cates or any(cate in _compat_cates for _compat_cates in _cates.values()):
                             buf += text[p]
@@ -292,11 +295,17 @@ class Tokenizer(object):
         min_cost_path = lattice.backward()
         assert isinstance(min_cost_path[0], BOS)
         assert isinstance(min_cost_path[-1], EOS)
+        nodes = min_cost_path[1:-1]
+        if pos == self.MAX_CHUNK_SIZE and pos < len(text) and not self.__splittable(text[:pos]):
+            # Revisit the last lookup window with more context. Always emit at
+            # least one token, even when one unknown word fills the buffer.
+            while len(nodes) > 1 and pos > chunk_size - self._LOOKUP_SIZE:
+                pos -= len(nodes.pop().surface)
         if wakati:
-            tokens = [node.surface for node in min_cost_path[1:-1]]
+            tokens = [node.surface for node in nodes]
         else:
             tokens = []
-            for node in min_cost_path[1:-1]:
+            for node in nodes:
                 if type(node) is SurfaceNode and node.node_type is NodeType.SYS_DICT:
                     tokens.append(Token(node, self.sys_dic.lookup_extra(node.num)))
                 elif self.user_dic is not None and type(node) is SurfaceNode and node.node_type is NodeType.USER_DICT:

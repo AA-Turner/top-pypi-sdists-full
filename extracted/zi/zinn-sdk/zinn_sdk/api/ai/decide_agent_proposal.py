@@ -95,6 +95,9 @@ def sync_detailed(
     which is the correct answer — a retry that applied the change twice would be a second cache purge or
     a second policy write nobody asked for.
 
+    Approving a proposal with `needs_confirmation: true` without `confirmed: true` is also a `422`:
+    nothing changes and the proposal stays open.
+
     Args:
         proposal_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
@@ -137,6 +140,9 @@ def sync(
     which is the correct answer — a retry that applied the change twice would be a second cache purge or
     a second policy write nobody asked for.
 
+    Approving a proposal with `needs_confirmation: true` without `confirmed: true` is also a `422`:
+    nothing changes and the proposal stays open.
+
     Args:
         proposal_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
@@ -173,6 +179,9 @@ async def asyncio_detailed(
     ⛔ Not idempotent and not retryable. A second approval of an already-decided proposal is a `422`,
     which is the correct answer — a retry that applied the change twice would be a second cache purge or
     a second policy write nobody asked for.
+
+    Approving a proposal with `needs_confirmation: true` without `confirmed: true` is also a `422`:
+    nothing changes and the proposal stays open.
 
     Args:
         proposal_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
@@ -213,6 +222,9 @@ async def asyncio(
     ⛔ Not idempotent and not retryable. A second approval of an already-decided proposal is a `422`,
     which is the correct answer — a retry that applied the change twice would be a second cache purge or
     a second policy write nobody asked for.
+
+    Approving a proposal with `needs_confirmation: true` without `confirmed: true` is also a `422`:
+    nothing changes and the proposal stays open.
 
     Args:
         proposal_id (UUID): UUIDv7 identifier — sortable by creation time. Example:

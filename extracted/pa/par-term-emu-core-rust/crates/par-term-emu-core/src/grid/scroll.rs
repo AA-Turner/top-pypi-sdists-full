@@ -1,7 +1,8 @@
 //! Scrolling and reflow logic for the terminal grid
 
-use crate::cell::Cell;
-
+use crate::cell::{Cell, PackedColor};
+use crate::color::Color;
+use crate::grid::erase::DEFAULT_BG;
 use crate::grid::Grid;
 
 impl Grid {
@@ -11,10 +12,12 @@ impl Grid {
     /// copied. When `to_scrollback` (an upward scroll of a region anchored
     /// at the top of the screen), the rows leaving the top move into the
     /// scrollback, oldest first, and the rows the scrollback evicts are
-    /// reused as the blank rows. A blank row takes the border pen
-    /// `border_id` (never a background colour): a bordered blank is content,
+    /// reused as the blank rows. A blank row takes the background `bg` and
+    /// the border pen `border_id`: a coloured or bordered blank is content,
     /// so such a row is whole its written part. Returns how many lines
     /// reached the scrollback.
+    // The region, its direction, its destination and the blank pen.
+    #[allow(clippy::too_many_arguments)]
     pub(in crate::grid) fn rotate_region(
         &mut self,
         n: usize,
@@ -22,6 +25,7 @@ impl Grid {
         bottom: usize,
         up: bool,
         to_scrollback: bool,
+        bg: Color,
         border_id: u32,
     ) -> usize {
         let n = n.min(bottom + 1 - top);
@@ -43,6 +47,15 @@ impl Grid {
             top..=(top + n - 1)
         };
         let to_scrollback = to_scrollback && self.max_scrollback > 0 && self.cols > 0;
+        // Lines that leave for the scrollback take their wrap with them.
+        // Otherwise the line above the region lost its continuation, and so
+        // did the row a downward move left at the bottom.
+        if !to_scrollback {
+            self.end_wrap_into(top);
+        }
+        if !up && self.is_line_wrapped(bottom) {
+            self.set_line_wrapped(bottom, false);
+        }
         for row in blanks.clone() {
             let wrapped = std::mem::replace(&mut self.wrapped[row], false);
             let used = std::mem::replace(&mut self.row_used[row], 0).min(self.cols);
@@ -51,8 +64,9 @@ impl Grid {
             } else {
                 self.screen[row][..used].fill(Cell::default());
             }
-            if border_id != 0 {
+            if bg != DEFAULT_BG || border_id != 0 {
                 self.screen[row].fill(Cell {
+                    bg: PackedColor::pack(bg),
                     border_id,
                     ..Cell::default()
                 });
@@ -111,12 +125,12 @@ impl Grid {
 
     /// Scroll up by n lines
     pub fn scroll_up(&mut self, n: usize) {
-        self.scroll_up_with_pen(n, 0);
+        self.scroll_up_with_pen(n, DEFAULT_BG, 0);
     }
 
-    /// [`Grid::scroll_up`] with a border pen on the lines that enter at the
-    /// bottom.
-    pub(crate) fn scroll_up_with_pen(&mut self, n: usize, border_id: u32) {
+    /// [`Grid::scroll_up`] with a background and a border pen on the lines that
+    /// enter at the bottom.
+    pub(crate) fn scroll_up_with_pen(&mut self, n: usize, bg: Color, border_id: u32) {
         let n = n.min(self.rows);
         if n == 0 {
             return;
@@ -125,19 +139,19 @@ impl Grid {
         // clone), the rest shift up by pointer, and the n fresh blank rows
         // at the bottom take fresh content stamps (ENH-038).
         let bottom = self.rows - 1;
-        self.rotate_region(n, 0, bottom, true, true, border_id);
+        self.rotate_region(n, 0, bottom, true, true, bg, border_id);
         self.mark_rows_damage(0, bottom);
         self.record_scroll_op(0, bottom, n as i32);
     }
 
     /// Scroll down by n lines
     pub fn scroll_down(&mut self, n: usize) {
-        self.scroll_down_with_pen(n, 0);
+        self.scroll_down_with_pen(n, DEFAULT_BG, 0);
     }
 
-    /// [`Grid::scroll_down`] with a border pen on the lines that enter at
-    /// the top.
-    pub(crate) fn scroll_down_with_pen(&mut self, n: usize, border_id: u32) {
+    /// [`Grid::scroll_down`] with a background and a border pen on the lines that
+    /// enter at the top.
+    pub(crate) fn scroll_down_with_pen(&mut self, n: usize, bg: Color, border_id: u32) {
         let n = n.min(self.rows);
         if n == 0 {
             return;
@@ -145,23 +159,24 @@ impl Grid {
         // Rows move down by pointer; rows [0, n) land on stale bottom
         // content and are cleared.
         let bottom = self.rows - 1;
-        self.rotate_region(n, 0, bottom, false, false, border_id);
+        self.rotate_region(n, 0, bottom, false, false, bg, border_id);
         self.mark_rows_damage(0, bottom);
         self.record_scroll_op(0, bottom, -(n as i32));
     }
 
     /// Scroll up within a region. Returns `false` if parameters are invalid.
     pub fn scroll_region_up(&mut self, n: usize, top: usize, bottom: usize) -> bool {
-        self.scroll_region_up_with_pen(n, top, bottom, 0)
+        self.scroll_region_up_with_pen(n, top, bottom, DEFAULT_BG, 0)
     }
 
-    /// [`Grid::scroll_region_up`] with a border pen on the lines that enter
-    /// at the bottom of the region.
+    /// [`Grid::scroll_region_up`] with a background and a border pen on the lines
+    /// that enter at the bottom of the region.
     pub(crate) fn scroll_region_up_with_pen(
         &mut self,
         n: usize,
         top: usize,
         bottom: usize,
+        bg: Color,
         border_id: u32,
     ) -> bool {
         if top >= self.rows || bottom >= self.rows || top > bottom {
@@ -178,7 +193,7 @@ impl Grid {
         let whole_screen = top == 0 && bottom == self.rows - 1 && self.max_scrollback > 0;
         if whole_screen && n > 0 {
             // scroll_up marks every row damaged itself.
-            self.scroll_up_with_pen(n, border_id);
+            self.scroll_up_with_pen(n, bg, border_id);
             return true;
         }
         self.mark_rows_damage(top, bottom);
@@ -188,7 +203,7 @@ impl Grid {
 
         // A region anchored at the top of the screen (a status line below
         // it) still sends its departing lines to the scrollback.
-        self.rotate_region(n, top, bottom, true, top == 0, border_id);
+        self.rotate_region(n, top, bottom, true, top == 0, bg, border_id);
         if n > 0 {
             self.record_scroll_op(top, bottom, n as i32);
         }
@@ -197,16 +212,17 @@ impl Grid {
 
     /// Scroll down within a region. Returns `false` if parameters are invalid.
     pub fn scroll_region_down(&mut self, n: usize, top: usize, bottom: usize) -> bool {
-        self.scroll_region_down_with_pen(n, top, bottom, 0)
+        self.scroll_region_down_with_pen(n, top, bottom, DEFAULT_BG, 0)
     }
 
-    /// [`Grid::scroll_region_down`] with a border pen on the lines that
-    /// enter at the top of the region.
+    /// [`Grid::scroll_region_down`] with a background and a border pen on the lines
+    /// that enter at the top of the region.
     pub(crate) fn scroll_region_down_with_pen(
         &mut self,
         n: usize,
         top: usize,
         bottom: usize,
+        bg: Color,
         border_id: u32,
     ) -> bool {
         if top >= self.rows || bottom >= self.rows || top > bottom {
@@ -220,7 +236,7 @@ impl Grid {
 
         let n = n.min(bottom - top + 1);
         self.mark_rows_damage(top, bottom);
-        self.rotate_region(n, top, bottom, false, false, border_id);
+        self.rotate_region(n, top, bottom, false, false, bg, border_id);
         if n > 0 {
             self.record_scroll_op(top, bottom, -(n as i32));
         }
@@ -291,7 +307,7 @@ impl Grid {
     /// keeps the cursor's line. Every visible row is marked damaged. A no-op when the size is unchanged or either
     /// dimension is zero.
     pub fn resize(&mut self, cols: usize, rows: usize) {
-        self.resize_inner(cols, rows, None, &mut false);
+        self.resize_inner(cols, rows, None, &mut false, &[]);
     }
 
     /// [`Grid::resize`] for a screen with a cursor, which follows its text
@@ -301,7 +317,8 @@ impl Grid {
     /// line's first row still on the screen when the reflow pushed its own into
     /// the scrollback. Past its line's text it stays that far past it, as far as
     /// the row has room. A pending wrap survives only where the cursor lands in
-    /// the last column. Without a width change, a shrink that would cut the
+    /// the last column, or one is gained where the cursor's text now ends exactly
+    /// at the row's end. Without a width change, a shrink that would cut the
     /// cursor's row off first scrolls the rows above it into the scrollback
     /// (dropped when the grid keeps none), and both positions move up with
     /// their lines; otherwise the cursor is only clamped into the new width.
@@ -312,21 +329,26 @@ impl Grid {
         rows: usize,
         positions: &mut ScreenPositions,
     ) {
-        self.resize_inner(cols, rows, Some(positions), &mut false);
+        self.resize_inner(cols, rows, Some(positions), &mut false, &[]);
     }
 
     /// [`Grid::resize_with_cursor`] for a saved cursor that may hold a
     /// pending wrap. `saved_wrap` says whether it does, and on a width change
     /// comes back saying whether it still does; otherwise it is left as it
-    /// was.
+    /// was. After a reflow, returns the row each old screen row's first cell
+    /// moved to, negative for one that left the screen at the top.
+    ///
+    /// `covered` holds `(row, rows)` spans something besides text occupies;
+    /// a reflow counts them as content, so they stay on the screen.
     pub(crate) fn resize_with_saved_wrap(
         &mut self,
         cols: usize,
         rows: usize,
         positions: &mut ScreenPositions,
         saved_wrap: &mut bool,
-    ) {
-        self.resize_inner(cols, rows, Some(positions), saved_wrap);
+        covered: &[(usize, usize)],
+    ) -> Option<Vec<isize>> {
+        self.resize_inner(cols, rows, Some(positions), saved_wrap, covered)
     }
 
     fn resize_inner(
@@ -335,13 +357,14 @@ impl Grid {
         rows: usize,
         positions: Option<&mut ScreenPositions>,
         saved_wrap: &mut bool,
-    ) {
+        covered: &[(usize, usize)],
+    ) -> Option<Vec<isize>> {
         if self.cols == cols && self.rows == rows {
-            return;
+            return None;
         }
 
         if cols == 0 || rows == 0 {
-            return;
+            return None;
         }
 
         if self.cols == cols {
@@ -373,27 +396,20 @@ impl Grid {
             }
 
             // Growing pulls nothing back from the scrollback
-            return;
+            return None;
         }
 
         // Width changed: reflow the visible screen. Scrollback lines keep
         // their original widths — resizing cost is bounded by the viewport
         // rows, never the scrollback. (`Grid::resize_xterm` is the other
         // way: the scrollback and the screen reflow as one buffer.)
-        let old_cols = self.cols;
-        let old_rows = self.rows;
-        let moved = self.reflow_main_grid(
-            old_cols,
-            old_rows,
-            cols,
-            rows,
-            positions.as_deref(),
-            saved_wrap,
-        );
+        let (moved, moved_rows) =
+            self.reflow_main_grid(cols, rows, positions.as_deref(), saved_wrap, covered);
         self.reset_damage_for_resize();
         if let (Some(positions), Some(moved)) = (positions, moved) {
             *positions = moved;
         }
+        Some(moved_rows)
     }
 
     /// Push reflowed excess lines into scrollback (resize path) with the
@@ -425,13 +441,13 @@ impl Grid {
     /// ([`Grid::resize_with_cursor`]).
     fn reflow_main_grid(
         &mut self,
-        old_cols: usize,
-        old_rows: usize,
         new_cols: usize,
         new_rows: usize,
         positions: Option<&ScreenPositions>,
         saved_wrap: &mut bool,
-    ) -> Option<ScreenPositions> {
+        covered: &[(usize, usize)],
+    ) -> (Option<ScreenPositions>, Vec<isize>) {
+        let (old_cols, old_rows) = (self.cols, self.rows);
         let positions = positions.copied();
         let tracked = positions.map(|positions| {
             [
@@ -440,20 +456,26 @@ impl Grid {
             ]
             .map(|position| {
                 position.map(|(col, row, pending_wrap)| {
-                    (self.logical_position(col, row, pending_wrap), pending_wrap)
+                    (
+                        self.logical_position(col, row, pending_wrap),
+                        pending_wrap,
+                        self.follows_written_text(col, row),
+                    )
                 })
             })
         });
-        let logical_lines = self.extract_main_grid_logical_lines(old_cols, old_rows);
+        let (logical_lines, row_starts) = self.extract_main_grid_logical_lines(old_cols, old_rows);
+        let mut moved_rows = Vec::with_capacity(old_rows);
         let mut all_cells = Vec::new();
         let mut all_wrapped = Vec::new();
+        let mut all_used = Vec::new();
         // Each tracked position's row and column in the reflowed buffer.
         let mut tracked_screen: [Option<(usize, usize)>; 2] = [None, None];
 
         for (line_index, logical_line) in logical_lines.iter().enumerate() {
             if let Some(tracked) = &tracked {
                 for (slot, screen) in tracked.iter().zip(tracked_screen.iter_mut()) {
-                    if let Some(((index, logical_col), _)) = slot {
+                    if let Some(((index, logical_col), ..)) = slot {
                         if *index == line_index {
                             let (row_in_line, col) =
                                 place_in_line(logical_line, new_cols, *logical_col);
@@ -463,13 +485,23 @@ impl Grid {
                 }
             }
 
-            let (cells, wrapped_flags) = self.rewrap_logical_line(logical_line, new_cols);
+            // Old rows are in line order, so theirs come next.
+            while let Some(&(index, column)) = row_starts.get(moved_rows.len()) {
+                if index != line_index {
+                    break;
+                }
+                let row_in_line = place_in_line(logical_line, new_cols, column).0;
+                moved_rows.push((all_wrapped.len() + row_in_line) as isize);
+            }
+
+            let (cells, rows) = self.rewrap_logical_line(logical_line, new_cols);
 
             if cells.is_empty() {
                 for _ in 0..new_cols {
                     all_cells.push(Cell::default());
                 }
                 all_wrapped.push(false);
+                all_used.push(0);
                 continue;
             }
 
@@ -478,7 +510,9 @@ impl Grid {
                 while all_cells.len() % new_cols != 0 {
                     all_cells.push(Cell::default());
                 }
-                all_wrapped.push(wrapped_flags.get(i).copied().unwrap_or(false));
+                let (wrapped, used) = rows.get(i).copied().unwrap_or((false, new_cols));
+                all_wrapped.push(wrapped);
+                all_used.push(used);
             }
         }
 
@@ -488,19 +522,34 @@ impl Grid {
             let end = (start + new_cols).min(all_cells.len());
             if all_cells[start..end]
                 .iter()
-                .any(|c| c.c != ' ' || !c.is_empty())
+                .any(|c| c.c != ' ' || !c.is_empty() || c.has_combining_chars())
             {
                 last_content_line = line_idx + 1;
             }
         }
 
-        let effective_lines = last_content_line.max(1);
+        // A blank last row that says it wraps belongs to no line.
+        moved_rows.resize(old_rows, all_wrapped.len() as isize);
+        let effective_lines = covered
+            .iter()
+            .filter_map(|&(row, rows)| Some(*moved_rows.get(row)? as usize + rows))
+            .fold(last_content_line.max(1), usize::max);
+        // A span can reach past the last reflowed line.
+        if effective_lines > all_wrapped.len() {
+            all_cells.resize(effective_lines * new_cols, Cell::default());
+            all_wrapped.resize(effective_lines, false);
+            all_used.resize(effective_lines, 0);
+        }
         let excess_lines = effective_lines.saturating_sub(new_rows);
+        for row in &mut moved_rows {
+            *row -= excess_lines as isize;
+        }
         if excess_lines > 0 {
             self.reflow_push_lines(&all_cells, &all_wrapped, new_cols, excess_lines);
             let keep_start = excess_lines * new_cols;
             all_cells = all_cells[keep_start..].to_vec();
             all_wrapped = all_wrapped[excess_lines..].to_vec();
+            all_used.drain(..excess_lines);
         }
 
         // A position whose own row left for the scrollback lands on the
@@ -523,20 +572,26 @@ impl Grid {
                 && col == new_cols - 1
                 && tracked_screen[slot].is_some_and(|(_, col)| col >= new_cols)
         };
-        if let (Some(tracked), Some((col, _))) = (&tracked, landed[1]) {
-            *saved_wrap = tracked[1].is_some_and(|(_, wrapped)| still_wraps(1, wrapped, col));
-        }
-        let moved = match (positions, tracked) {
-            (Some(positions), Some(tracked)) => {
-                tracked[0]
-                    .zip(landed[0])
-                    .map(|((_, pending_wrap), (col, row))| ScreenPositions {
-                        cursor: (col, row, still_wraps(0, pending_wrap, col)),
-                        saved: landed[1].or(positions.saved),
-                    })
-            }
-            _ => None,
+        // A position also starts to wrap when the reflow leaves it past a
+        // row that its own text fills.
+        let wraps_now = |slot: usize, wrapped: bool, follows_text: bool, col: usize| {
+            still_wraps(slot, wrapped, col)
+                || (follows_text && tracked_screen[slot].is_some_and(|(_, col)| col == new_cols))
         };
+        if let (Some(tracked), Some((col, _))) = (&tracked, landed[1]) {
+            *saved_wrap = tracked[1]
+                .is_some_and(|(_, wrapped, follows_text)| wraps_now(1, wrapped, follows_text, col));
+        }
+        let moved =
+            match (positions, tracked) {
+                (Some(positions), Some(tracked)) => tracked[0].zip(landed[0]).map(
+                    |((_, pending_wrap, follows_text), (col, row))| ScreenPositions {
+                        cursor: (col, row, wraps_now(0, pending_wrap, follows_text, col)),
+                        saved: landed[1].or(positions.saved),
+                    },
+                ),
+                _ => None,
+            };
 
         let mut new_wrapped = vec![false; new_rows];
         let lines_to_copy = all_wrapped.len().min(new_rows);
@@ -549,9 +604,17 @@ impl Grid {
         self.cols = new_cols;
         self.rows = new_rows;
         self.screen = super::rows_from_cells(&all_cells, new_cols, new_rows);
-        self.row_used = vec![new_cols; new_rows];
+        all_used.resize(new_rows, new_cols);
+        self.row_used = all_used;
         self.wrapped = new_wrapped;
-        moved
+        (moved, moved_rows)
+    }
+
+    /// Whether `col` of screen row `row` is directly after what was printed
+    /// there: its written part, or its last cell that is not blank.
+    fn follows_written_text(&self, col: usize, row: usize) -> bool {
+        self.row(row)
+            .is_some_and(|cells| col == self.row_used[row] || col == super::used_len(cells))
     }
 
     /// The logical line screen row `row` is part of, by its index among the
@@ -575,14 +638,30 @@ impl Grid {
         } else {
             col
         };
-        (line_index, (row - line_start) * self.cols + col)
+        let pads = (line_start..row)
+            .filter(|&above| {
+                self.row_without_pad(above)
+                    .is_some_and(|c| c.len() < self.cols)
+            })
+            .count();
+        (line_index, (row - line_start) * self.cols + col - pads)
     }
 
-    fn extract_main_grid_logical_lines(&self, old_cols: usize, old_rows: usize) -> Vec<Line> {
+    /// The screen's logical lines, and for each row the line it is part of
+    /// and the column of that line its first cell holds.
+    fn extract_main_grid_logical_lines(
+        &self,
+        old_cols: usize,
+        old_rows: usize,
+    ) -> (Vec<Line>, Vec<(usize, usize)>) {
         let mut logical_lines = Vec::new();
         let mut current_line: Line = Vec::new();
+        let mut row_starts = Vec::with_capacity(old_rows);
+        let mut column = 0;
         for row in 0..old_rows {
-            for col in 0..old_cols {
+            row_starts.push((logical_lines.len(), column));
+            let end = self.row_without_pad(row).map_or(old_cols, <[Cell]>::len);
+            for col in 0..end {
                 if let Some(cell) = self.get(col, row) {
                     if cell.flags.wide_char_spacer() {
                         continue;
@@ -594,6 +673,7 @@ impl Grid {
                         .get(col + 1, row)
                         .filter(|next| next.flags.wide_char_spacer())
                         .map_or(0, |next| next.border_id);
+                    column += cell.width();
                     current_line.push(LogicalCell {
                         cell: cell.clone(),
                         spacer_border_id,
@@ -603,32 +683,40 @@ impl Grid {
             if !self.is_line_wrapped(row) {
                 while current_line
                     .last()
-                    .is_some_and(|lc| lc.cell.c == ' ' && lc.cell.is_empty())
+                    .is_some_and(|lc| lc.cell == Cell::default())
                 {
                     current_line.pop();
                 }
                 logical_lines.push(std::mem::take(&mut current_line));
+                column = 0;
             }
         }
         if !current_line.is_empty() {
             logical_lines.push(current_line);
         }
-        logical_lines
+        (logical_lines, row_starts)
     }
 
-    fn rewrap_logical_line(&self, line: &Line, width: usize) -> (Vec<Cell>, Vec<bool>) {
+    /// `line` cut into rows of `width`: the cells, and for each row whether it
+    /// continues on the next one and its written part. The coloured blanks
+    /// that end a line stop at the end of the text's last row.
+    fn rewrap_logical_line(&self, line: &Line, width: usize) -> (Vec<Cell>, Vec<(bool, usize)>) {
         let mut new_cells = Vec::new();
-        let mut wrapped_flags = Vec::new();
+        let mut rows = Vec::new();
         let mut current_col = 0;
+        let text = text_len(line);
 
-        for lc in line {
+        for (index, lc) in line.iter().enumerate() {
             let char_width = lc.cell.width();
             if current_col + char_width > width {
+                if index >= text {
+                    break;
+                }
+                rows.push((true, current_col));
                 while current_col < width {
                     new_cells.push(Cell::default());
                     current_col += 1;
                 }
-                wrapped_flags.push(true);
                 current_col = 0;
             }
             new_cells.push(lc.cell.clone());
@@ -637,8 +725,8 @@ impl Grid {
                 new_cells.push(lc.cell.spacer_after(lc.spacer_border_id));
             }
         }
-        wrapped_flags.push(false);
-        (new_cells, wrapped_flags)
+        rows.push((false, current_col));
+        (new_cells, rows)
     }
 }
 
@@ -664,7 +752,7 @@ fn place_in_line(line: &Line, width: usize, logical_col: usize) -> (usize, usize
     // The columns before the cell at `col`; a wide cell that does not fit
     // leaves `col` short of them at the row's end.
     let mut columns = 0;
-    for lc in line {
+    for lc in &line[..text_len(line)] {
         let char_width = lc.cell.width();
         if col + char_width > width {
             row += 1;
@@ -677,6 +765,14 @@ fn place_in_line(line: &Line, width: usize, logical_col: usize) -> (usize, usize
         col += char_width;
     }
     (row, col + logical_col.saturating_sub(columns))
+}
+
+/// How many leading cells of `line` are its text. The rest are blanks that
+/// carry only colours: they are kept, but never start a row of their own.
+fn text_len(line: &[LogicalCell]) -> usize {
+    line.iter()
+        .rposition(|lc| lc.cell.c != ' ' || !lc.cell.is_empty() || lc.cell.has_combining_chars())
+        .map_or(0, |last| last + 1)
 }
 
 /// One non-spacer cell of a logical line during a reflow, with the border

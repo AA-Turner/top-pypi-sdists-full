@@ -15,31 +15,23 @@ import pytest
 
 from shipmill.app import Identity
 from shipmill.autonomy import Hold
-from shipmill.cli import _gate_exit
 from shipmill.domain.gate.credential import ClaudeAuth, Token
-from shipmill.domain.gate.gate_records import End
+from shipmill.domain.gate.gate_records import Action, End, Running
 from shipmill.domain.gate.item_identity import fingerprint
+from shipmill.domain.gate.launch import Launch, Process
 from shipmill.domain.gate.watch_row import WatchRow as Finding
 from shipmill.errors import ReleaseError
-from shipmill.gate import (
-    RECORD,
-    Action,
-    Launch,
-    Process,
-    Running,
-    busy,
-    load_launch,
-    save_launch,
-    state_dir,
-    tick_record,
-)
 from shipmill.github_auth import GitHubAuth
 from shipmill.host.claude_session import stop_group
-from shipmill.host.git import Git
+from shipmill.host.git import Git, state_dir
+from shipmill.reconcile.running import busy
 from shipmill.store.gate_records import HANDED
+from shipmill.store.launches import RECORD, load_launch, save_launch
 from shipmill.store.session_log import ended_dead
 from shipmill.store.walk_records import CURSOR
 
+from .gate_wiring import exit_of
+from .old_tick import tick_record
 from .test_app import REPO
 from .test_gate import ISSUES, NO_PRUNE, NOW, FakeClaude, bg
 from .test_gate_headless import (
@@ -175,7 +167,7 @@ def test_s048_20_a_stalled_tick_stops_the_process_group_and_starts_nothing(check
     assert (claude.started, claude.launched, claude.stopped) == ([], [], [])
     assert files(checkout) == before  # no cursor.json, and the item stays handed in handed.json
     assert load_launch(state_dir(checkout) / RECORD).stopped == NOW + 40 * MINUTE  # type: ignore[union-attr]
-    assert _gate_exit(decision) == 0
+    assert exit_of(decision) == 0
 
 
 def test_s048_20_a_start_time_that_changed_since_the_first_read_is_never_signalled(checkout: Git) -> None:
@@ -323,7 +315,7 @@ def test_s048_16_json_prints_running_null_on_any_other_decision(checkout: Git, r
 
 
 def test_s048_16_a_waiting_session_prints_running_null() -> None:
-    decision = busy([bg("s1", "idle", "blocked")])
+    decision = busy([bg("s1", "idle", "blocked")], None, NOW)
     assert decision is not None and decision.action is Action.WAITING and decision.running is None
 
 

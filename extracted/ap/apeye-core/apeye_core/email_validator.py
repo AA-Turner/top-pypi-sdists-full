@@ -23,14 +23,14 @@ from typing import Any, Dict, Optional, Union
 import idna  # implements IDNA 2008; Python's codec is only IDNA 2003
 from domdf_python_tools.doctools import prettify_docstrings
 
-__all__ = [
+__all__ = (
 		"EmailSyntaxError",
 		"ValidatedEmail",
 		"main",
 		"validate_email",
 		"validate_email_domain_part",
-		"validate_email_local_part"
-		]
+		"validate_email_local_part",
+		)
 
 # Based on RFC 2822 section 3.2.4 / RFC 5322 section 3.2.3, these
 # characters are permitted in email addresses (not taking into
@@ -157,7 +157,7 @@ class ValidatedEmail:
 
 		return f"<ValidatedEmail {self.email}>"
 
-	def __eq__(self, other) -> bool:
+	def __eq__(self, other) -> bool:  # noqa: MAN001,PRM002
 		"""
 		Return ``self == other``.
 		"""
@@ -185,7 +185,7 @@ class ValidatedEmail:
 				}
 
 
-def __get_length_reason(addr: str, utf8: bool = False, limit: int = EMAIL_MAX_LENGTH):
+def __get_length_reason(addr: str, utf8: bool = False, limit: int = EMAIL_MAX_LENGTH) -> str:
 	diff = len(addr) - limit
 	prefix = "at least " if utf8 else ''
 	suffix = 's' if diff > 1 else ''
@@ -344,10 +344,10 @@ def validate_email_local_part(
 							c
 							for c in local
 							if not re.match('[' + (ATEXT if not allow_smtputf8 else ATEXT_UTF8) + ']', c)
-							})
+							}),
 					)
 			raise EmailSyntaxError(
-					f"The email address contains invalid characters before the @-sign: {bad_chars}."
+					f"The email address contains invalid characters before the @-sign: {bad_chars}.",
 					)
 
 		# It would be valid if internationalized characters were allowed by the caller.
@@ -458,7 +458,7 @@ def validate_email_domain_part(domain: str) -> Dict[str, str]:
 		raise EmailSyntaxError("The domain name %s is not valid. It should have a period." % domain_i18n)
 	if not re.search(r"[A-Za-z]\Z", ascii_domain):
 		raise EmailSyntaxError(
-				"The domain name %s is not valid. It is not within a valid top-level domain." % domain_i18n
+				"The domain name %s is not valid. It is not within a valid top-level domain." % domain_i18n,
 				)
 
 	# Return the IDNA ASCII-encoded form of the domain, which is how it
@@ -473,7 +473,7 @@ def validate_email_domain_part(domain: str) -> Dict[str, str]:
 			}
 
 
-def main():  # noqa: D103
+def main() -> None:  # noqa: D103
 	# stdlib
 	import json
 
@@ -495,4 +495,4 @@ def main():  # noqa: D103
 
 
 if __name__ == "__main__":
-	sys.exit(main())
+	main()

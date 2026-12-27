@@ -8,9 +8,6 @@ def rgb_to_hsv(rgb: np.ndarray) -> np.ndarray: ...
 
 class HSVSpace(ColorSpace):
     name: str
-    n_channels: int
-    icc_colour_space_signature: bytes
-    device_domain: list[tuple[float, float]]
 
     def to_xyz(self, hsv: np.ndarray) -> np.ndarray: ...
     def from_xyz(self, xyz: np.ndarray) -> np.ndarray: ...

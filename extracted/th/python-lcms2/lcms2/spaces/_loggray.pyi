@@ -7,7 +7,6 @@ __all__ = ["LogGraySpace", "loggray"]
 
 class LogGraySpace(ColorSpace):
     name: str
-    n_channels: int
     black: Any
     white: Any
 

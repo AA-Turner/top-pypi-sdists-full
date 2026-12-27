@@ -1,3 +1,4 @@
+import operator
 import posixpath
 
 import numpy as np
@@ -38,9 +39,24 @@ def compute_hr(sig_len, qrs_inds, fs):
     Raises
     ------
     ValueError
-        If `qrs_inds` is not strictly increasing.
+        If `n_samples` is not a non-negative integer, if `fs` is not a positive
+        finite number, or if `qrs_indices` is not strictly increasing.
 
     """
+    if (
+        isinstance(sig_len, bool)
+        or not isinstance(sig_len, (int, np.integer))
+        or sig_len < 0
+    ):
+        raise ValueError(f"n_samples must be a non-negative integer, got {sig_len!r}")
+    if (
+        isinstance(fs, bool)
+        or not isinstance(fs, (int, float, np.number))
+        or not np.isfinite(fs)
+        or fs <= 0
+    ):
+        raise ValueError(f"fs must be a positive finite sampling frequency, got {fs!r}")
+
     # Compare neighbours directly, since np.diff wraps for unsigned integers.
     q = np.asarray(qrs_inds)
     not_increasing = np.flatnonzero(q[1:] <= q[:-1])
@@ -61,10 +77,12 @@ def compute_hr(sig_len, qrs_inds, fs):
     for i in range(0, len(qrs_inds) - 1):
         a = qrs_inds[i]
         b = qrs_inds[i + 1]
-        end = qrs_inds[i + 2] + 1 if i + 2 < len(qrs_inds) else sig_len
+        # Add one in Python so slice bounds cannot wrap at the NumPy dtype limit.
+        start = operator.index(b) + 1
+        end = operator.index(qrs_inds[i + 2]) + 1 if i + 2 < len(qrs_inds) else sig_len
         rr = (b - a) * (1.0 / fs) * 1000
         hr = 60000.0 / rr
-        heart_rate[b + 1 : end] = hr
+        heart_rate[start:end] = hr
 
     return heart_rate
 
@@ -88,11 +106,9 @@ def calc_rr(
         Sampling frequency of the original signal. Needed if
         `qrs_units` does not match `rr_units`.
     min_rr : float, optional
-        The minimum allowed R-R interval. Values below this are excluded
-        from the returned R-R intervals. Units are in `rr_units`.
+        The minimum allowed R-R interval, inclusive, in `rr_units`.
     max_rr : float, optional
-        The maximum allowed R-R interval. Values above this are excluded
-        from the returned R-R intervals. Units are in `rr_units`.
+        The maximum allowed R-R interval, inclusive, in `rr_units`.
     qrs_units : str, optional
         The time unit of `qrs_locations`. Must be one of: 'samples',
         'seconds'.
@@ -106,6 +122,18 @@ def calc_rr(
         Array of R-R intervals.
 
     """
+    # Validate arguments first, so the result does not depend on the input length
+    valid_units = ("samples", "seconds")
+    if qrs_units not in valid_units:
+        raise ValueError(f"qrs_units must be one of {valid_units}, got {qrs_units!r}")
+    if rr_units not in valid_units:
+        raise ValueError(f"rr_units must be one of {valid_units}, got {rr_units!r}")
+    if qrs_units != rr_units and (fs is None or not np.isfinite(fs) or fs <= 0):
+        raise ValueError(
+            "A positive sampling frequency fs is required when converting "
+            "between 'samples' and 'seconds'."
+        )
+
     rr = np.diff(qrs_locs)
 
     # Empty input qrs_locs
@@ -113,17 +141,22 @@ def calc_rr(
         return rr
 
     # Convert to desired output rr units if needed
-    if qrs_units == "samples" and rr_units == "seconds":
-        rr = rr / fs
-    elif qrs_units == "seconds" and rr_units == "samples":
-        rr = rr * fs
+    if qrs_units != rr_units:
+        if qrs_units == "samples" and rr_units == "seconds":
+            rr = rr / fs
+        else:
+            rr = rr * fs
 
-    # Apply R-R interval filters
+    return _filter_rr(rr, min_rr, max_rr)
+
+
+def _filter_rr(rr, min_rr, max_rr):
+    """Keep R-R intervals within the inclusive limits."""
     if min_rr is not None:
-        rr = rr[rr > min_rr]
+        rr = rr[rr >= min_rr]
 
     if max_rr is not None:
-        rr = rr[rr < max_rr]
+        rr = rr[rr <= max_rr]
 
     return rr
 
@@ -142,11 +175,9 @@ def calc_mean_hr(rr, fs=None, min_rr=None, max_rr=None, rr_units="samples"):
         The corresponding signal's sampling frequency. Required if
         `rr_units` is 'samples'.
     min_rr : float, optional
-        The minimum allowed R-R interval. Values below this are excluded
-        when calculating the heart rate. Units are in `rr_units`.
+        The minimum allowed R-R interval, inclusive, in `rr_units`.
     max_rr : float, optional
-        The maximum allowed R-R interval. Values above this are excluded
-        when calculating the heart rate. Units are in `rr_units`.
+        The maximum allowed R-R interval, inclusive, in `rr_units`.
     rr_units : str, optional
         The time units of the input R-R intervals. Must be one of:
         'samples', 'seconds'.
@@ -157,13 +188,16 @@ def calc_mean_hr(rr, fs=None, min_rr=None, max_rr=None, rr_units="samples"):
         The mean heart rate in beats per minute.
 
     """
-    rr = np.asarray(rr)
+    # Validate arguments first, so the result does not depend on the input length
+    valid_units = ("samples", "seconds")
+    if rr_units not in valid_units:
+        raise ValueError(f"rr_units must be one of {valid_units}, got {rr_units!r}")
+    if rr_units == "samples" and (fs is None or not np.isfinite(fs) or fs <= 0):
+        raise ValueError(
+            "A positive sampling frequency fs is required when rr_units='samples'."
+        )
 
-    if min_rr is not None:
-        rr = rr[rr > min_rr]
-
-    if max_rr is not None:
-        rr = rr[rr < max_rr]
+    rr = _filter_rr(np.asarray(rr), min_rr, max_rr)
 
     # Check after filtering, so that no intervals left also gives 0
     if not len(rr):
@@ -217,9 +251,11 @@ def ann2rr(
         The time in the record, in seconds, at which to stop. Only
         intervals ending at or before this time are returned.
     format : str, optional
-        Print intervals in the specified format. By default, intervals are
-        printed in units of sample intervals. Other formats include
-        's' (seconds), 'm' (minutes), 'h' (hours). Set to 'None' for samples.
+        Print intervals in the specified format: 's' (seconds), 'm' (minutes)
+        or 'h' (hours). The default, 'None', gives sample intervals. Any
+        other value raises a ValueError. WFDB's ann2rr also accepts 't', which
+        prints the time at the end of each interval rather than the interval
+        itself; that is not supported here.
     as_array : bool, optional
         If True, return an 'ndarray', else print the output.
     all_annotations : bool, optional
@@ -236,7 +272,9 @@ def ann2rr(
     Raises
     ------
     ValueError
-        If `start_time` is after `stop_time`.
+        If `format` is not one of None, 's', 'm' or 'h', if `start_time` is
+        after `stop_time`, or if the annotation file has no sampling
+        frequency and `format`, `start_time` or `stop_time` needs one.
 
     Examples
     --------
@@ -246,6 +284,9 @@ def ann2rr(
     array([ 77, 293])
 
     """
+    if format not in (None, "s", "m", "h"):
+        raise ValueError(f"format must be None, 's', 'm' or 'h', not {format!r}")
+
     if start_time is not None and stop_time is not None and start_time > stop_time:
         raise ValueError("start_time must not be after stop_time")
 
@@ -258,6 +299,14 @@ def ann2rr(
     ann = rdann(
         record_name, extension, pn_dir=pn_dir, return_label_elements=["label_store"]
     )
+
+    if ann.fs is None and (
+        format in ("s", "m", "h") or start_time is not None or stop_time is not None
+    ):
+        raise ValueError(
+            "The annotation file has no sampling frequency, so times and "
+            "intervals in seconds, minutes or hours cannot be computed"
+        )
 
     samples = ann.sample
     if not all_annotations:
@@ -277,17 +326,15 @@ def ann2rr(
     if samples.size:
         rr_interval = np.insert(rr_interval, 0, samples[0] - start)
 
-    time_interval = rr_interval / ann.fs
-
-    # Already given in seconds (format == 's')
     if format == "s":
-        out_interval = time_interval
+        out_interval = rr_interval / ann.fs
     elif format == "m":
-        out_interval = time_interval / 60
+        out_interval = rr_interval / ann.fs / 60
     elif format == "h":
-        out_interval = time_interval / (60 * 60)
+        out_interval = rr_interval / ann.fs / (60 * 60)
     else:
-        out_interval = np.around(time_interval * ann.fs).astype(np.int64)
+        # Sample intervals need no sampling frequency
+        out_interval = np.asarray(rr_interval, dtype=np.int64)
 
     if as_array:
         return out_interval
@@ -301,6 +348,11 @@ def rr2ann(rr_array, record_name, extension, fs=250, as_time=False):
     The intervals should usually be a Numpy array in the format produced by `ann2rr`.
     (For exceptions, see the `as_time` parameter below.). An optional second column may
     be provided which gives the respective annotation mnemonic.
+
+    Times and cumulative intervals are rounded to the nearest sample with halves
+    rounding up, as in the WFDB library. When `as_time` is False, zero and negative
+    intervals are skipped, matching WFDB's ``rr2ann``. Unlike WFDB's ``rr2ann``, a
+    time of 0 is kept when `as_time` is True.
 
     Parameters
     ----------
@@ -333,6 +385,11 @@ def rr2ann(rr_array, record_name, extension, fs=250, as_time=False):
     -------
     N/A
 
+    Raises
+    ------
+    ValueError
+        If `rr_array` contains non-finite values (NaN or infinity).
+
     Examples
     --------
     Using times of occurrence as input:
@@ -348,21 +405,30 @@ def rr2ann(rr_array, record_name, extension, fs=250, as_time=False):
     >>> processing.rr2ann(rr_array, 'sample_ann', 'atr')
 
     """
+    rr_array = np.asarray(rr_array)
     try:
         ann_sample = rr_array[:, 0]
     except IndexError:
         ann_sample = rr_array
 
-    # With a symbol column, the array holds strings, so convert the numbers.
-    if as_time:
-        ann_sample = np.round(fs * ann_sample.astype(np.float64)).astype(np.int64)
-    else:
-        # Sum as floats and round once, so fractional intervals don't drift.
-        ann_sample = np.round(np.cumsum(ann_sample.astype(np.float64))).astype(np.int64)
-
     try:
         ann_symbol = rr_array[:, 1].tolist()
     except IndexError:
         ann_symbol = rr_array.shape[0] * ['"']
+
+    # With a symbol column, the array holds strings, so convert the numbers.
+    # Halves round up, as in the WFDB library.
+    values = ann_sample.astype(np.float64)
+    if not np.all(np.isfinite(values)):
+        raise ValueError("rr_array must only contain finite values")
+    if as_time:
+        ann_sample = np.floor(fs * values + 0.5).astype(np.int64)
+    else:
+        # Skip zero and negative intervals, as WFDB's rr2ann does.
+        keep = values > 0
+        values = values[keep]
+        ann_symbol = [sym for sym, k in zip(ann_symbol, keep) if k]
+        # Sum as floats and round once, so fractional intervals don't drift.
+        ann_sample = np.floor(np.cumsum(values) + 0.5).astype(np.int64)
 
     wrann(record_name, extension, ann_sample, symbol=ann_symbol)

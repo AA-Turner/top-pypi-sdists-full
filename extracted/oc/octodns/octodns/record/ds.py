@@ -14,7 +14,11 @@ from .base import (
     _deprecated_rdata_text,
 )
 from .rr import RdataParseError
-from .validator import ValidationReason, ValueValidator
+from .validator import (
+    ValidationReason,
+    ValueValidator,
+    values_required_validator,
+)
 
 
 class DsValueValidator(ValueValidator):
@@ -44,7 +48,7 @@ class DsValueValidator(ValueValidator):
                     reasons.append(
                         ValidationReason('missing flags', validator_id=self.id)
                     )
-                except ValueError:
+                except (ValueError, TypeError):
                     reasons.append(
                         ValidationReason(
                             f'invalid flags "{value["flags"]}"',
@@ -59,7 +63,7 @@ class DsValueValidator(ValueValidator):
                             'missing protocol', validator_id=self.id
                         )
                     )
-                except ValueError:
+                except (ValueError, TypeError):
                     reasons.append(
                         ValidationReason(
                             f'invalid protocol "{value["protocol"]}"',
@@ -74,7 +78,7 @@ class DsValueValidator(ValueValidator):
                             'missing algorithm', validator_id=self.id
                         )
                     )
-                except ValueError:
+                except (ValueError, TypeError):
                     reasons.append(
                         ValidationReason(
                             f'invalid algorithm "{value["algorithm"]}"',
@@ -97,7 +101,7 @@ class DsValueValidator(ValueValidator):
                             'missing key_tag', validator_id=self.id
                         )
                     )
-                except ValueError:
+                except (ValueError, TypeError):
                     reasons.append(
                         ValidationReason(
                             f'invalid key_tag "{value["key_tag"]}"',
@@ -112,7 +116,7 @@ class DsValueValidator(ValueValidator):
                             'missing algorithm', validator_id=self.id
                         )
                     )
-                except ValueError:
+                except (ValueError, TypeError):
                     reasons.append(
                         ValidationReason(
                             f'invalid algorithm "{value["algorithm"]}"',
@@ -127,7 +131,7 @@ class DsValueValidator(ValueValidator):
                             'missing digest_type', validator_id=self.id
                         )
                     )
-                except ValueError:
+                except (ValueError, TypeError):
                     reasons.append(
                         ValidationReason(
                             f'invalid digest_type "{value["digest_type"]}"',
@@ -290,6 +294,7 @@ class DsValue(EqualityTupleMixin, dict):
     log = getLogger('DsValue')
 
     VALIDATORS = [
+        values_required_validator,
         DsValueValidator('ds-value', sets={'legacy'}),
         DsValueRfcValidator('ds-value-rfc', sets={'strict'}),
         DsValueBestPracticeValidator(
@@ -331,7 +336,7 @@ class DsValue(EqualityTupleMixin, dict):
         :raises octodns.record.rr.RdataParseError: if ``value`` is invalid
         '''
         try:
-            key_tag, algorithm, digest_type, digest = value.split(' ')
+            key_tag, algorithm, digest_type, digest = value.split(None, 3)
         except ValueError:
             raise RdataParseError()
         try:
@@ -346,6 +351,8 @@ class DsValue(EqualityTupleMixin, dict):
             digest_type = int(digest_type)
         except ValueError:
             pass
+        # whitespace is allowed within the digest, RFC 4034 section 5.3
+        digest = ''.join(digest.split())
         return {
             'key_tag': key_tag,
             'algorithm': algorithm,

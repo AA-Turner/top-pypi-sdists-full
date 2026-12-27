@@ -14,6 +14,8 @@ import re
 import shutil
 import time
 import warnings
+from email import policy
+from email.parser import BytesFeedParser
 from io import BytesIO
 from typing import TextIO, Union, List, Dict, Optional, Set, Callable, Literal, Tuple, Any
 from urllib.parse import quote
@@ -30,10 +32,10 @@ from .scrape_config import ScrapeConfig
 from .screenshot_config import ScreenshotConfig
 from .extraction_config import ExtractionConfig
 from .classify import ClassifyResult
-from .crawler import CrawlerConfig, CrawlerStartResponse, CrawlerStatusResponse, CrawlerArtifactResponse, CrawlerUrlsResponse, CrawlerSearchResponse, CrawlerPromptEvent, CrawlerRefreshState, CrawlerRefreshEntry, CrawlerExtractResponse
+from .crawler import ContentFormat, CrawlerConfig, CrawlerStartResponse, CrawlerStatusResponse, CrawlerArtifactResponse, CrawlerUrlsResponse, CrawlerSearchResponse, CrawlerPromptEvent, CrawlerRefreshState, CrawlerRefreshEntry, CrawlerExtractResponse
 from .browser_config import BrowserConfig, LinkedService
 from .schedule import ScheduleClientMixin
-from .transport import Call, Sleep, Steps, Streamed, operation, ready, retry_delay, streaming
+from .transport import Call, Sleep, Steps, Streamed, Work, operation, ready, retry_delay, streaming
 from . import __version__, ScrapeApiResponse, ScreenshotApiResponse, ExtractionApiResponse, HttpError, UpstreamHttpError
 
 logger = logging.getLogger(__name__)
@@ -43,6 +45,9 @@ NetworkError = (
     RequestExceptions.ConnectionError,
     RequestExceptions.ReadTimeout
 )
+
+# The answer of a batch of crawl contents is parsed in pieces of this size.
+BATCH_SLICE_BYTES = 8192
 
 class PromptEventDecoder:
     """
@@ -161,6 +166,8 @@ class ScrapflyApi(ScheduleClientMixin):
     DEFAULT_SCREENSHOT_API_READ_TIMEOUT = 130  # 120 real
     DEFAULT_EXTRACTION_API_READ_TIMEOUT = 165 # 155 real
     DEFAULT_CRAWLER_API_READ_TIMEOUT = 30
+    # Every page of a batch is read before the first byte of the answer.
+    DEFAULT_CRAWLER_CONTENTS_BATCH_API_READ_TIMEOUT = 160
     # A search fans out over every requested crawl before answering.
     DEFAULT_CRAWLER_SEARCH_API_READ_TIMEOUT = 60
     # Retrieval plus generation. The whole exchange is budgeted under the
@@ -1004,7 +1011,7 @@ class ScrapflyApi(ScheduleClientMixin):
             seen_correlations[cfg.correlation_id] = idx
             config_by_correlation[cfg.correlation_id] = cfg
 
-            # Drop `key` (batch key goes in the URL); pass everything
+            # Drop `key`: the batch request carries it; pass everything
             # else as a flat query-param dict. The server feeds each
             # entry through NewScrapeConfigFromRequest identically to
             # a /scrape call, so the wire contract is identical.
@@ -1045,11 +1052,8 @@ class ScrapflyApi(ScheduleClientMixin):
             # Batch-level error (plan gate, validation, insufficient
             # concurrency, etc.): a single body, msgpack when it was accepted, not multipart.
             try:
-                if self.body_handler.support(response.headers):
-                    body = self.body_handler(response.content, response.headers['content-type'])
-                else:
-                    body = response.json()
-            except (EncoderError, Exception):
+                body = self.body_handler.payload(response)
+            except Exception:
                 body = {"message": response.text, "code": "ERR::API::INTERNAL_ERROR"}
             err_code = body.get("code", "ERR::API::INTERNAL_ERROR")
             err_msg = body.get("message", "") or body.get("reason", "")
@@ -1419,7 +1423,7 @@ class ScrapflyApi(ScheduleClientMixin):
         url = f'{self.host}/crawl'
         body = crawler_config.to_request_body()
 
-        logger.debug(f"Crawler API POST {url}?key=*** with a {'multipart' if 'files' in body else 'JSON'} body")
+        logger.debug(f"Crawler API POST {url} with a {'multipart' if 'files' in body else 'JSON'} body")
 
         response = yield Call(
             method='POST',
@@ -1432,15 +1436,9 @@ class ScrapflyApi(ScheduleClientMixin):
         )
 
         if response.status_code not in (200, 201):
-            # Log error details for debugging
-            try:
-                error_detail = response.json()
-            except ValueError:
-                error_detail = response.text
-            logger.debug(f"Crawler API error ({response.status_code}): {error_detail}")
             self._handle_crawler_error_response(response)
 
-        result = response.json()
+        result = self.body_handler.payload(response)
         return CrawlerStartResponse(result)
 
     @operation
@@ -1467,7 +1465,7 @@ class ScrapflyApi(ScheduleClientMixin):
         response = yield Call(tries=5, 
             method='GET',
             url=f'{self.host}/crawl/{self._path_segment(uuid)}/status',
-            params={'key': self.key},  # key as query param (already correct)
+            params={'key': self.key},
             timeout=timeout,
             headers={'User-Agent': self.ua},
             verify=self.verify
@@ -1476,7 +1474,7 @@ class ScrapflyApi(ScheduleClientMixin):
         if response.status_code != 200:
             self._handle_crawler_error_response(response)
 
-        result = response.json()
+        result = self.body_handler.payload(response)
         return CrawlerStatusResponse(result)
 
     @operation
@@ -1573,28 +1571,31 @@ class ScrapflyApi(ScheduleClientMixin):
     def get_crawl_contents(
         self,
         uuid: str,
-        format: Literal['html', 'clean_html', 'markdown', 'axtree', 'json', 'text', 'extracted_data', 'page_metadata'] = 'html'
+        format: ContentFormat = 'html',
+        limit: Optional[int] = None,
+        offset: Optional[int] = None
     ) -> Steps[Dict[str, Any]]:
         """
-        Get crawl contents in a specific format
+        Get a page of crawl contents
 
-        Retrieves extracted content from crawled pages in the format(s) specified
-        in your crawl configuration (via content_formats parameter).
+        Every format the crawl kept is returned for each URL. A URL without content
+        is left out after the page is cut: a short or empty page is not the last one.
+        Add ``limit`` to ``offset`` until it reaches the crawl's ``state.urls_visited``.
 
         :param uuid: Crawler job UUID
         :param format: Content format - 'html', 'clean_html', 'markdown', 'axtree', 'json', 'text',
-                      'extracted_data', 'page_metadata'
-        :return: Dictionary with format {"contents": {url: content, ...}, "links": {...}}
+                      'extracted_data', 'page_metadata'. The other formats are returned too
+        :param limit: URLs in the page, 50 at most, 10 when it is None
+        :param offset: URLs to skip, none when it is None
+        :return: Dictionary with format {"contents": {url: {format: content, ...}, ...}, "links": {...}}
 
         Example:
             ```python
-            # Get all content in markdown format
-            result = client.get_crawl_contents(uuid, format='markdown')
-            contents = result['contents']
+            result = client.get_crawl_contents(uuid, format='markdown', limit=50)
 
-            # Access specific URL
-            for url, content in contents.items():
-                print(f"{url}: {len(content)} chars")
+            for url, content in result['contents'].items():
+                if 'markdown' in content:
+                    print(f"{url}: {len(content['markdown'])} chars")
             ```
         """
         timeout = (self.connect_timeout, self.DEFAULT_CRAWLER_API_READ_TIMEOUT)
@@ -1603,6 +1604,12 @@ class ScrapflyApi(ScheduleClientMixin):
             'key': self.key,
             'format': format
         }
+
+        if limit is not None:
+            params['limit'] = limit
+
+        if offset is not None:
+            params['offset'] = offset
 
         response = yield Call(tries=5, 
             method='GET',
@@ -1616,7 +1623,155 @@ class ScrapflyApi(ScheduleClientMixin):
         if response.status_code != 200:
             self._handle_crawler_error_response(response)
 
-        return response.json()
+        return self.body_handler.payload(response)
+
+    @operation
+    def get_crawl_contents_batch(
+        self,
+        uuid: str,
+        urls: List[str],
+        formats: Optional[List[ContentFormat]] = None
+    ) -> Steps[Dict[str, Dict[str, str]]]:
+        """
+        Get the contents of several crawled URLs in one call
+
+        :param uuid: Crawler job UUID
+        :param urls: URLs to retrieve, 100 at most
+        :param formats: Content formats to retrieve, ['html'] by default
+        :return: Dictionary with format {url: {format: content, ...}, ...}
+
+        Example:
+            ```python
+            urls = ['https://web-scraping.dev/product/1', 'https://web-scraping.dev/product/2']
+            contents = client.get_crawl_contents_batch(uuid, urls, formats=['markdown', 'text'])
+
+            for url, formats in contents.items():
+                print(f"{url}: {len(formats['markdown'])} chars")
+            ```
+        """
+        if len(urls) > 100:
+            raise ValueError("Maximum 100 URLs per batch request")
+
+        if not urls:
+            return {}
+
+        if formats is None:
+            formats = ['html']
+
+        timeout = (self.connect_timeout, self.DEFAULT_CRAWLER_CONTENTS_BATCH_API_READ_TIMEOUT)
+
+        params = {
+            'key': self.key,
+            'formats': ','.join(formats)
+        }
+
+        response = yield Call(tries=5,
+            method='POST',
+            url=f'{self.host}/crawl/{self._path_segment(uuid)}/contents/batch',
+            params=params,
+            data='\n'.join(urls).encode('utf-8'),
+            timeout=timeout,
+            headers={'User-Agent': self.ua, 'Content-Type': 'text/plain'},
+            verify=self.verify
+        )
+
+        if response.status_code != 200:
+            message, code = self._crawler_error(response)
+
+            raise ScrapflyCrawlerError(
+                message=f"Batch content request failed: {response.status_code}: {message} ({code})",
+                code="BATCH_REQUEST_FAILED",
+                http_status_code=response.status_code
+            )
+
+        return (yield Work(self._batch_contents, response, formats))
+
+    @staticmethod
+    def _batch_contents(response: Response, formats: List[str]) -> Dict[str, Dict[str, str]]:
+        """The contents of a multipart answer by URL and format, `formats` being the ones asked for."""
+        content_type = response.headers.get('Content-Type', '')
+        if not content_type.startswith('multipart/related'):
+            raise ScrapflyCrawlerError(
+                message=f"Unexpected content type: {content_type}",
+                code="INVALID_RESPONSE",
+                http_status_code=500
+            )
+
+        # Extract boundary from Content-Type header
+        boundary = None
+        for part in content_type.split(';'):
+            part = part.strip()
+            if part.startswith('boundary='):
+                boundary = part.split('=', 1)[1]
+                break
+
+        if not boundary:
+            raise ScrapflyCrawlerError(
+                message="No boundary found in multipart response",
+                code="INVALID_RESPONSE",
+                http_status_code=500
+            )
+
+        # Feed the Content-Type header, then the body in slices
+        parser = BytesFeedParser(policy=policy.default)
+        parser.feed(f"Content-Type: {content_type}\r\n\r\n".encode('utf-8'))
+        body = response.content
+
+        for start in range(0, len(body), BATCH_SLICE_BYTES):
+            parser.feed(body[start:start + BATCH_SLICE_BYTES])
+
+        message = parser.close()
+
+        # Extract content from each part
+        result = {}
+
+        for part in message.walk():
+            # Skip the container itself
+            if part.get_content_maintype() == 'multipart':
+                continue
+
+            # Get the URL from Content-Location header
+            content_location = None
+            for name, value in part.raw_items():
+                if name.lower() == 'content-location':
+                    content_location = value.encode('ascii', 'surrogateescape').decode('utf-8', 'replace').strip()
+
+            if not content_location:
+                continue
+
+            # Prefer explicit format header to disambiguate shared MIME types (e.g. text/plain for axtree and text)
+            explicit_format = (part.get('X-Scrapfly-Content-Format') or '').strip().lower()
+            part_content_type = part.get_content_type()
+            format_type = explicit_format or None
+
+            if not format_type:
+                # Map MIME types to format names
+                if 'markdown' in part_content_type:
+                    format_type = 'markdown'
+                elif 'plain' in part_content_type:
+                    if len(formats) == 1 and str(formats[0]).lower() == 'axtree':
+                        format_type = 'axtree'
+                    else:
+                        format_type = 'text'
+                elif 'html' in part_content_type:
+                    format_type = 'html'
+                elif 'json' in part_content_type:
+                    format_type = 'json'
+
+            if not format_type:
+                continue
+
+            # Get content
+            content = part.get_payload(decode=True).decode(part.get_content_charset('utf-8'), errors='replace')
+
+            # Initialize URL dict if needed
+            if content_location not in result:
+                result[content_location] = {}
+
+            # Store content
+            result[content_location][format_type] = content
+
+        return result
 
     @operation
     def get_crawl_urls(
@@ -1634,16 +1789,14 @@ class ScrapflyApi(ScheduleClientMixin):
         'skipped'. JSON is not offered on the success path, the endpoint being
         sized for millions of records per job.
 
-        ``page`` and ``per_page`` are sent for parity with the other SDKs and
-        echoed on the response, but the API forwards only the status filter to
-        the crawler, so one call answers with the whole server-side page.
+        A page with fewer URLs than ``per_page`` is the last one.
 
         :param uuid: Crawler job UUID
         :param status: URL status filter - 'visited', 'pending', 'failed',
                        'skipped'. None leaves the server default ('visited').
         :param page: 1-based page number
-        :param per_page: Page size
-        :return: CrawlerUrlsResponse with the parsed entries and the echoed pagination
+        :param per_page: Page size, 1000 at most
+        :return: CrawlerUrlsResponse with the parsed entries of the page
 
         Example:
             ```python
@@ -1776,7 +1929,7 @@ class ScrapflyApi(ScheduleClientMixin):
         if response.status_code != 200:
             self._handle_crawler_error_response(response, error_class=CrawlerSearchError)
 
-        return CrawlerSearchResponse(response.json())
+        return CrawlerSearchResponse(self.body_handler.payload(response))
 
     @operation
     def crawl_prompt(
@@ -1855,7 +2008,7 @@ class ScrapflyApi(ScheduleClientMixin):
             self._handle_crawler_error_response(response, error_class=CrawlerPromptError)
 
         if not stream:
-            return response.json()
+            return self.body_handler.payload(response)
 
         return Streamed(response=response, decoder=PromptEventDecoder(response.status_code), chunk_size=512)
 
@@ -1928,7 +2081,7 @@ class ScrapflyApi(ScheduleClientMixin):
         if response.status_code != 200:
             self._handle_crawler_error_response(response, error_class=CrawlerExtractError)
 
-        return CrawlerExtractResponse(response.json())
+        return CrawlerExtractResponse(self.body_handler.payload(response))
 
     @operation
     def crawl_refresh_now(self, uuid: str) -> Steps[CrawlerRefreshState]:
@@ -1976,7 +2129,7 @@ class ScrapflyApi(ScheduleClientMixin):
         if response.status_code not in (200, 202):
             self._handle_crawler_error_response(response, error_class=CrawlerRefreshError)
 
-        return CrawlerRefreshState(response.json())
+        return CrawlerRefreshState(self.body_handler.payload(response))
 
     @operation
     def crawl_refresh_settings(
@@ -2041,7 +2194,7 @@ class ScrapflyApi(ScheduleClientMixin):
         if response.status_code != 200:
             self._handle_crawler_error_response(response, error_class=CrawlerRefreshError)
 
-        return CrawlerRefreshState(response.json())
+        return CrawlerRefreshState(self.body_handler.payload(response))
 
     @operation
     def crawl_refresh_history(self, uuid: str, limit: Optional[int] = None) -> Steps[List[CrawlerRefreshEntry]]:
@@ -2083,7 +2236,17 @@ class ScrapflyApi(ScheduleClientMixin):
         if response.status_code != 200:
             self._handle_crawler_error_response(response, error_class=CrawlerRefreshError)
 
-        return CrawlerRefreshState(response.json()).history
+        return CrawlerRefreshState(self.body_handler.payload(response)).history
+
+    @staticmethod
+    def _crawler_error(response: Response) -> Tuple[str, str]:
+        """The message and the code of an error answer of the Crawler API."""
+        try:
+            error_data = ResponseBodyHandler.payload(response)
+            # The message is under message or error.
+            return error_data.get('message') or error_data.get('error') or 'Unknown error', error_data.get('code', 'ERR::CRAWLER::UNKNOWN')
+        except Exception:
+            return response.text, 'ERR::CRAWLER::UNKNOWN'
 
     def _handle_crawler_error_response(self, response: Response, error_class: Optional[type] = None):
         """
@@ -2093,14 +2256,7 @@ class ScrapflyApi(ScheduleClientMixin):
             HttpError. Endpoint-specific codes (ERR::CRAWLER::SEARCH_*) are
             worth catching on their own, and HttpError cannot be narrowed.
         """
-        try:
-            error_data = response.json()
-            # The engine relays its own failures as {error: message, code}.
-            error_msg = error_data.get('message') or error_data.get('error') or 'Unknown error'
-            error_code = error_data.get('code', 'ERR::CRAWLER::UNKNOWN')
-        except Exception:
-            error_msg = response.text
-            error_code = 'ERR::CRAWLER::UNKNOWN'
+        error_msg, error_code = self._crawler_error(response)
 
         message = f"Crawler API error ({response.status_code}): {error_msg}"
 
@@ -2243,7 +2399,7 @@ class ScrapflyApi(ScheduleClientMixin):
 
         response.raise_for_status()
 
-        return response.json()
+        return self.body_handler.payload(response)
 
     @staticmethod
     def _path_segment(value: str) -> str:
@@ -2292,7 +2448,7 @@ class ScrapflyApi(ScheduleClientMixin):
 
         response.raise_for_status()
 
-        return response.json()
+        return self.body_handler.payload(response)
 
     @operation
     def cloud_browser_run_info(self, run_id: str) -> Steps[Dict]:
@@ -2316,7 +2472,7 @@ class ScrapflyApi(ScheduleClientMixin):
 
         response.raise_for_status()
 
-        return response.json()
+        return self.body_handler.payload(response)
 
     @operation
     def cloud_browser_run_stop(self, run_id: str) -> Steps[Dict]:
@@ -2338,7 +2494,7 @@ class ScrapflyApi(ScheduleClientMixin):
 
         response.raise_for_status()
 
-        return response.json()
+        return self.body_handler.payload(response)
 
     @operation
     def cloud_browser_session(self, session_id: str) -> Steps[Dict]:
@@ -2363,7 +2519,7 @@ class ScrapflyApi(ScheduleClientMixin):
 
         response.raise_for_status()
 
-        return response.json()
+        return self.body_handler.payload(response)
 
     @operation
     def cloud_browser_wait_for_playback(
@@ -2444,7 +2600,7 @@ class ScrapflyApi(ScheduleClientMixin):
         )
 
         response.raise_for_status()
-        return response.json()
+        return self.body_handler.payload(response)
 
     @operation
     def cloud_browser_extension_get(self, extension_id: str) -> Steps[Dict]:
@@ -2465,7 +2621,7 @@ class ScrapflyApi(ScheduleClientMixin):
         )
 
         response.raise_for_status()
-        return response.json()
+        return self.body_handler.payload(response)
 
     @operation
     def cloud_browser_extension_upload(self, file_path: str) -> Steps[Dict]:
@@ -2488,7 +2644,7 @@ class ScrapflyApi(ScheduleClientMixin):
             )
 
         response.raise_for_status()
-        return response.json()
+        return self.body_handler.payload(response)
 
     @operation
     def cloud_browser_extension_upload_from_url(self, extension_url: str) -> Steps[Dict]:
@@ -2512,7 +2668,7 @@ class ScrapflyApi(ScheduleClientMixin):
         )
 
         response.raise_for_status()
-        return response.json()
+        return self.body_handler.payload(response)
 
     @operation
     def cloud_browser_extension_delete(self, extension_id: str) -> Steps[Dict]:
@@ -2533,7 +2689,7 @@ class ScrapflyApi(ScheduleClientMixin):
         )
 
         response.raise_for_status()
-        return response.json()
+        return self.body_handler.payload(response)
 
     @operation
     def cloud_browser_sessions(self) -> Steps[Dict]:
@@ -2553,7 +2709,7 @@ class ScrapflyApi(ScheduleClientMixin):
         )
 
         response.raise_for_status()
-        return response.json()
+        return self.body_handler.payload(response)
 
     # --- Cloud Browser Credential Vault ---
     #
@@ -2596,7 +2752,7 @@ class ScrapflyApi(ScheduleClientMixin):
         )
 
         response.raise_for_status()
-        return response.json()
+        return self.body_handler.payload(response)
 
     @operation
     def cloud_browser_vault_list(self) -> Steps[Dict]:
@@ -2616,7 +2772,7 @@ class ScrapflyApi(ScheduleClientMixin):
         )
 
         response.raise_for_status()
-        return response.json()
+        return self.body_handler.payload(response)
 
     @operation
     def cloud_browser_vault_get(self, vault_id: str) -> Steps[Dict]:
@@ -2637,7 +2793,7 @@ class ScrapflyApi(ScheduleClientMixin):
         )
 
         response.raise_for_status()
-        return response.json()
+        return self.body_handler.payload(response)
 
     @operation
     def cloud_browser_vault_update(
@@ -2675,7 +2831,7 @@ class ScrapflyApi(ScheduleClientMixin):
         )
 
         response.raise_for_status()
-        return response.json()
+        return self.body_handler.payload(response)
 
     @operation
     def cloud_browser_vault_delete(self, vault_id: str) -> Steps[Dict]:
@@ -2696,7 +2852,7 @@ class ScrapflyApi(ScheduleClientMixin):
         )
 
         response.raise_for_status()
-        return response.json()
+        return self.body_handler.payload(response)
 
     @operation
     def cloud_browser_vault_rotate(self, vault_id: str, current_vault_key: str) -> Steps[Dict]:
@@ -2724,7 +2880,7 @@ class ScrapflyApi(ScheduleClientMixin):
         )
 
         response.raise_for_status()
-        return response.json()
+        return self.body_handler.payload(response)
 
     @operation
     def cloud_browser_vault_item_list(self, vault_id: str) -> Steps[Dict]:
@@ -2745,7 +2901,7 @@ class ScrapflyApi(ScheduleClientMixin):
         )
 
         response.raise_for_status()
-        return response.json()
+        return self.body_handler.payload(response)
 
     @operation
     def cloud_browser_vault_item_create(
@@ -2796,7 +2952,7 @@ class ScrapflyApi(ScheduleClientMixin):
         )
 
         response.raise_for_status()
-        return response.json()
+        return self.body_handler.payload(response)
 
     @operation
     def cloud_browser_vault_item_update(
@@ -2869,7 +3025,7 @@ class ScrapflyApi(ScheduleClientMixin):
         )
 
         response.raise_for_status()
-        return response.json()
+        return self.body_handler.payload(response)
 
     @operation
     def cloud_browser_vault_item_delete(self, vault_id: str, item_id: str) -> Steps[Dict]:
@@ -2891,7 +3047,7 @@ class ScrapflyApi(ScheduleClientMixin):
         )
 
         response.raise_for_status()
-        return response.json()
+        return self.body_handler.payload(response)
 
     # --- Cloud Browser Vault linked service (1Password) ---
     #
@@ -2964,7 +3120,7 @@ class ScrapflyApi(ScheduleClientMixin):
         )
 
         response.raise_for_status()
-        return response.json()
+        return self.body_handler.payload(response)
 
     @operation
     def cloud_browser_vault_service_update(
@@ -3030,7 +3186,7 @@ class ScrapflyApi(ScheduleClientMixin):
         )
 
         response.raise_for_status()
-        return response.json()
+        return self.body_handler.payload(response)
 
     @operation
     def cloud_browser_vault_service_unlink(self, vault_id: str, keep_items: bool = True) -> Steps[Dict]:
@@ -3060,7 +3216,7 @@ class ScrapflyApi(ScheduleClientMixin):
         )
 
         response.raise_for_status()
-        return response.json()
+        return self.body_handler.payload(response)
 
     @operation
     def cloud_browser_vault_service_sync(self, vault_id: str, vault_key: str) -> Steps[Dict]:
@@ -3093,7 +3249,7 @@ class ScrapflyApi(ScheduleClientMixin):
         )
 
         response.raise_for_status()
-        return response.json()
+        return self.body_handler.payload(response)
 
     @operation
     def cloud_browser_vault_service_test(
@@ -3152,4 +3308,4 @@ class ScrapflyApi(ScheduleClientMixin):
         )
 
         response.raise_for_status()
-        return response.json()
+        return self.body_handler.payload(response)

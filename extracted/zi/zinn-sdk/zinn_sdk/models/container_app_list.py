@@ -9,6 +9,7 @@ from attrs import field as _attrs_field
 if TYPE_CHECKING:
     from ..models.container_app import ContainerApp
     from ..models.container_app_list_plans_item import ContainerAppListPlansItem
+    from ..models.container_location import ContainerLocation
 
 
 T = TypeVar("T", bound="ContainerAppList")
@@ -25,6 +26,7 @@ class ContainerAppList:
         needs_plan (bool): True when creating an app needs a free paid plan of its size (every customer organisation);
             buy one at checkout with `line=product_line` and `plan=<code>`.
         product_line (str): The catalogue line the plans are sold on.
+        locations (list[ContainerLocation]): Where a new app can run. The first one is used when none is chosen.
         plans (list[ContainerAppListPlansItem]):
     """
 
@@ -33,6 +35,7 @@ class ContainerAppList:
     builds_open: bool
     needs_plan: bool
     product_line: str
+    locations: list[ContainerLocation]
     plans: list[ContainerAppListPlansItem]
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
@@ -50,6 +53,11 @@ class ContainerAppList:
 
         product_line = self.product_line
 
+        locations = []
+        for locations_item_data in self.locations:
+            locations_item = locations_item_data.to_dict()
+            locations.append(locations_item)
+
         plans = []
         for plans_item_data in self.plans:
             plans_item = plans_item_data.to_dict()
@@ -64,6 +72,7 @@ class ContainerAppList:
                 "builds_open": builds_open,
                 "needs_plan": needs_plan,
                 "product_line": product_line,
+                "locations": locations,
                 "plans": plans,
             }
         )
@@ -74,6 +83,7 @@ class ContainerAppList:
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
         from ..models.container_app import ContainerApp  # noqa: PLC0415
         from ..models.container_app_list_plans_item import ContainerAppListPlansItem  # noqa: PLC0415
+        from ..models.container_location import ContainerLocation  # noqa: PLC0415
 
         d = dict(src_dict)
         results = []
@@ -91,6 +101,13 @@ class ContainerAppList:
 
         product_line = d.pop("product_line")
 
+        locations = []
+        _locations = d.pop("locations")
+        for locations_item_data in _locations:
+            locations_item = ContainerLocation.from_dict(locations_item_data)
+
+            locations.append(locations_item)
+
         plans = []
         _plans = d.pop("plans")
         for plans_item_data in _plans:
@@ -104,6 +121,7 @@ class ContainerAppList:
             builds_open=builds_open,
             needs_plan=needs_plan,
             product_line=product_line,
+            locations=locations,
             plans=plans,
         )
 

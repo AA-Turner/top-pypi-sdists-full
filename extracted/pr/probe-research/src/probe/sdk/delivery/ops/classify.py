@@ -66,9 +66,9 @@ def _failing_for_seconds(op: dict, now: float) -> float:
 _FORBIDDEN = "write_forbidden"
 
 
-#: The 403 refusal codes of a team setting only an admin changes (`app/projects/decisions/errors.py`): a queued
+#: The 403 refusal codes of a team setting only an admin changes (the app's `errors.py` of each feature): a queued
 #: write refused with one waits for a person (`SETTING_REFUSAL_KEY`), never re-sent by itself.
-SETTING_REFUSALS = frozenset({errors.DECISIONS_OFF})
+SETTING_REFUSALS = frozenset({errors.DECISIONS_OFF, errors.THREADS_OFF})
 
 
 def get_access_refusal(exc: errors.ScopeError, what: str) -> errors.ValidationError:

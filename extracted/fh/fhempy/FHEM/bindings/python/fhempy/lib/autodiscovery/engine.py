@@ -28,6 +28,7 @@ from zeroconf import IPVersion
 from zeroconf.asyncio import AsyncServiceBrowser, AsyncServiceInfo
 
 from .. import fhem, utils
+from ..core.replace_device import replace_cmd
 from ..core.ssdp import ssdp
 from ..core.zeroconf import zeroconf
 from . import catalog
@@ -101,28 +102,6 @@ def legacy_cmd(legacy):
         "foreach my $d (sort keys %main::defs) { "
         "next if (($main::defs{$d}{TYPE} // '') ne $t);; "
         "return $d if ((($main::defs{$d}{$i} // '') =~ tr/A-Z/a-z/r) eq $v);; "
-        "} return '';;"
-    )
-
-
-def replace_cmd(old, legacy_type, definition):
-    """Perl code which deletes the device old of the old module and defines
-    it again with the same name: definition is everything after the name.
-    The attributes are taken over directly: an attr command per attribute
-    would ask fhempy each time while FHEM waits, and the new module isn't
-    loaded yet (FHEM froze for seconds per attribute). The module reads its
-    attributes when it starts. Returns an error or ''."""
-    return (
-        f"my $o = {fhem.perlString(old)};; "
-        f"my $t = {fhem.perlString(legacy_type)};; "
-        f"my $def = {fhem.perlString(definition)};; "
-        'return "$o is no $t device (anymore)" '
-        "if (($main::defs{$o}{TYPE} // '') ne $t);; "
-        "my %a = %{$main::attr{$o} // {}};; "
-        "my $r = CommandDelete(undef, $o);; return $r if ($r);; "
-        '$r = CommandDefine(undef, "$o $def");; return $r if ($r);; '
-        "foreach my $k (grep { $_ ne 'IODev' } keys %a) { "
-        "$main::attr{$o}{$k} = $a{$k};; "
         "} return '';;"
     )
 
@@ -211,6 +190,8 @@ class Engine:
         self._popup_task = None
         self._mdns_pending = set()
         self._background = set()
+        # candidate id: running create()
+        self._creating = {}
         self.ble_state = "off"
         self.running = False
         self.mqtt = MqttDiscovery(self)
@@ -834,7 +815,18 @@ class Engine:
         await self._notify_frontends()
 
     async def create(self, hash, candidate_id, name, params):
-        """Creates the device, returns an error text or ''."""
+        """Creates the device, returns an error text or ''. A second click
+        meanwhile (e.g. in another browser) gets the result of the first."""
+        running = self._creating.get(candidate_id)
+        if running is None:
+            running = asyncio.ensure_future(
+                self._create(hash, candidate_id, name, params)
+            )
+            self._creating[candidate_id] = running
+            running.add_done_callback(lambda _: self._creating.pop(candidate_id, None))
+        return await asyncio.shield(running)
+
+    async def _create(self, hash, candidate_id, name, params):
         candidate = self.candidates.get(candidate_id)
         if candidate is None:
             return f"Device {candidate_id} isn't found (anymore)"
@@ -849,6 +841,9 @@ class Engine:
         for i in range(len(candidate["params"])):
             if params.get(i):
                 args.append(params[i])
+        # the old device may have been renamed or defined again since the last
+        # check, a second device with another name would be created then
+        await self.find_legacy(candidate)
         if candidate["action"] == "callback":
             ret = await candidate["create"]()
         elif candidate["action"] == "set":
@@ -870,14 +865,24 @@ class Engine:
         return ""
 
     async def _replace(self, hash, candidate, args):
-        """Switch over from the old FHEM module: the old device is deleted and
-        defined again with the same name and attributes."""
+        """Switch over from the old FHEM module: the device is defined again
+        with the same name, attributes and readings."""
         old = candidate["replaces"]
         definition = f"fhempy {candidate['module']}"
         if args:
             definition += " " + " ".join(define_arg(arg) for arg in args)
+        # imported before: nothing of the old module may run between the
+        # switch over and its cleanup
+        discovery = await self._module_discovery(candidate["module"])
+        release = getattr(discovery, "release_cmd", None)
         ret = await fhem.sendCommandHash(
-            hash, replace_cmd(old, candidate["legacy"]["type"], definition)
+            hash,
+            replace_cmd(
+                old,
+                candidate["legacy"]["type"],
+                definition,
+                release() if release is not None else "",
+            ),
         )
         if ret:
             return ret
@@ -888,15 +893,6 @@ class Engine:
             f"to {candidate['module']}"
         )
         # the module cleans up what is left of the old module
-        try:
-            discovery = await utils.run_blocking(
-                functools.partial(
-                    importlib.import_module,
-                    f"fhempy.lib.{candidate['module']}.discovery",
-                )
-            )
-        except ImportError:
-            return ""
         cleanup = getattr(discovery, "replaced_cmd", None)
         if cleanup is not None:
             ret = await fhem.sendCommandHash(
@@ -905,6 +901,18 @@ class Engine:
             if ret:
                 self.logger.warning(f"Cleanup after switching over {old}: {ret}")
         return ""
+
+    @staticmethod
+    async def _module_discovery(module):
+        """discovery.py of the module, None if it has none"""
+        try:
+            return await utils.run_blocking(
+                functools.partial(
+                    importlib.import_module, f"fhempy.lib.{module}.discovery"
+                )
+            )
+        except ImportError:
+            return None
 
     async def recreate(self, candidate_id):
         """Sets up the existing device of the candidate again like a new

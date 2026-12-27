@@ -8,7 +8,7 @@ from setuptools import setup
 basepath = os.path.dirname(os.path.realpath(__file__))
 sys.path.insert(0, os.path.dirname(basepath))
 
-HIYAPYCOVERSION='0.7.0'
+HIYAPYCOVERSION='0.7.1'
 
 long_description = open('README.rst').read()
 
@@ -26,19 +26,20 @@ setup(name='HiYaPyCo',
     author='Klaus Zerwes zero-sys.net',
     author_email='zerwes@users.noreply.github.com',
     url='https://github.com/zerwes/hiyapyco',
-    license='GPLv3',
+    license='GPL-3.0-or-later',
     classifiers=[
         'Development Status :: 5 - Production/Stable',
         'Intended Audience :: Developers',
         'Intended Audience :: System Administrators',
-        'License :: OSI Approved :: GNU General Public License v3 or later (GPLv3+)',
+        'Topic :: File Formats',
+        'Topic :: Utilities',
         'Programming Language :: Python :: 3',
         'Programming Language :: Python :: 3 :: Only',
         'Programming Language :: Python :: 3.9',
         'Programming Language :: Python :: 3.11',
     ],
     packages=['hiyapyco'],
-    keywords='configuration parser yaml',
+    keywords=['configuration', 'parser', 'yaml'],
     install_requires = installrequires,
     platforms = 'any',
     )

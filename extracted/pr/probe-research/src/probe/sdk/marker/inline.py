@@ -6,9 +6,9 @@
 # the daemon off and lets the agent read and write Probe itself, recording by
 # track-work as written. Reachable from any state; any other switch move ends
 # it. The researcher moves it: a typed prompt, pi's `/probe` command or
-# `probe session state inline` from a terminal -- never a tool call the agent
-# can make (the guard ignores `inline` in a Skill call and refuses every switch
-# command the agent types). The one automatic exception is a trusted daemon
+# `probe session state inline` from a terminal. The agent moves it with that same
+# command, in an auto chat or with `--directed`; the guard refuses it otherwise and
+# ignores `inline` in a Skill call. The one automatic exception is a trusted daemon
 # model response with HTTP 429/code budget_exhausted (`inline_on_budget`): full
 # daemon becomes full inline, while read-only daemon stays read-only inline.
 # Replaces the agent-initiated takeover of 10-05.

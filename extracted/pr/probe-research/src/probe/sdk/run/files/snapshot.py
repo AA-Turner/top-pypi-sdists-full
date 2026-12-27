@@ -176,6 +176,7 @@ class SnapshotMixin:
                 code.drop_diffs()
             self._warn_new_holds(code)
             warn_code_state(code, self._get_ref())
+            print_data_note(code)
             n_dropped = get_thread_drop_count()
             record, is_old_way = self._send_execution_record(
                 captured.build_record(is_code_only=is_code_only, has_sections=self._is_taking_sections()), is_strict=strict)
@@ -631,7 +632,8 @@ class SnapshotMixin:
             self._warn_new_holds(code)
             warn_code_state(code, self._get_ref())
 
-        self._pending_snapshot = PendingSnapshot(code, queue_again, say=say_what_is_missing, deliver=self._build_deliver())
+        self._pending_snapshot = PendingSnapshot(code, queue_again, say=say_what_is_missing,
+                                                 note=lambda: print_data_note(code), deliver=self._build_deliver())
         self._pending_snapshot.start()
 
     def _queue_record(
@@ -706,7 +708,7 @@ def is_caller_fenced() -> bool:
 from probe.sdk.run.launch.fields import get_launch_fields  # noqa: E402 -- pieces need each other; the front door loads this one first
 from probe.sdk.run.launch.program import get_absolute_folder  # noqa: E402 -- pieces need each other; the front door loads this one first
 from probe.sdk.run.context.context import detached  # noqa: E402 -- pieces need each other; the front door loads this one first
-from probe.sdk.run.files.snapshot_notices import warn_code_state, warn_credential_skips  # noqa: E402 -- pieces need each other; the front door loads this one first
+from probe.sdk.run.files.snapshot_notices import print_data_note, warn_code_state, warn_credential_skips  # noqa: E402 -- pieces need each other; the front door loads this one first
 from probe.sdk.run.files.saved_code import RecordedCode, check_same_files, has_own_commit, load_kept_code, load_recorded_code, load_saved_code, read_launch_command  # noqa: E402 -- pieces need each other; the front door loads this one first
 from probe.sdk.run.files.snapshot_queue import SNAPSHOT_TIMEOUT_SECONDS, PendingCommit, PendingSnapshot  # noqa: E402 -- pieces need each other; the front door loads this one first
 from probe.sdk.delivery.transport.deadlines import deadline_scope  # noqa: E402 -- pieces need each other; the front door loads this one first

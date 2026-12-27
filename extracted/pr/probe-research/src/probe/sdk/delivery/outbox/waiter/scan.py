@@ -69,7 +69,7 @@ def worker_queues(journal: Any) -> list:
     credential queue (a receipt namespace rides its parent's worker)."""
     from probe.sdk.delivery.journal.journal import Journal
 
-    root = Journal(journal.outbox_root, context=journal.context, attribution=journal.attribution)
+    root = Journal(journal.outbox_root, context=journal.context, attribution=journal.attribution, surface=journal.surface)
     return [queue for queue in root.namespaces() if not queue.receipt_enabled]
 
 

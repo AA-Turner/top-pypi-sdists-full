@@ -262,7 +262,8 @@ def download(client: Any, checkpoint: dict, dest: str | os.PathLike, *, rows: li
 
     Raises :class:`CheckpointNotStored` (naming what is missing, or where a
     location-only checkpoint is) before writing anything. ``dest`` must not
-    exist or be an empty folder (``FileExistsError`` otherwise). The files land
+    exist, be an empty folder, or already hold exactly these files, which are
+    checked and kept (``FileExistsError`` otherwise). The files land
     in a private folder INSIDE ``dest`` (so a mount point or a read-only parent
     works) and move into place once every one is verified; on any failure
     ``dest`` is left as it was found. ``rows`` are the checkpoint's files'
@@ -303,6 +304,8 @@ def download(client: Any, checkpoint: dict, dest: str | os.PathLike, *, rows: li
         )
     root = Path(os.path.abspath(dest))
     if os.path.lexists(root) and (not root.is_dir() or root.is_symlink() or any(root.iterdir())):
+        if (held := _read_restored(root, plan)) is not None:
+            return _describe_restored(checkpoint, root, held, plan)
         raise FileExistsError(
             f"{root} exists and is not an empty folder: a checkpoint is restored into a new or "
             "empty folder, so no file of another checkpoint mixes into it"
@@ -330,9 +333,42 @@ def download(client: Any, checkpoint: dict, dest: str | os.PathLike, *, rows: li
         if made_root:
             shutil.rmtree(root, ignore_errors=True)
         raise
+    return _describe_restored(checkpoint, root, files, plan)
+
+
+def _read_restored(root: Path, plan: list[tuple[str, dict]]) -> list[dict] | None:
+    """The files of ``plan`` when ``root`` holds them, unchanged, and nothing else (an earlier restore of the same
+    checkpoint), else None: also when a part of it can't be read."""
+    from probe.sdk.capture.code.verified_file import hash_file
+
+    def fail(error: OSError) -> None:
+        raise error
+
+    try:
+        if root.is_symlink() or not root.is_dir():
+            return None
+        held = [Path(folder, name) for folder, folders, names in os.walk(root, onerror=fail)
+                for name in (*names, *(sub for sub in folders if Path(folder, sub).is_symlink()))]
+        if len(held) != len(plan) or not all(path.is_file() and not path.is_symlink() for path in held):
+            return None
+    except OSError:
+        return None
+    files = []
+    for rel, row in plan:
+        try:
+            sha256, size = hash_file(str(_safe_target(root, rel)))
+        except OSError:
+            return None
+        if sha256 != row.get("content_hash"):
+            return None
+        files.append({"path": rel, "size_bytes": size, "sha256": sha256})
+    return files
+
+
+def _describe_restored(checkpoint: dict, root: Path, files: list[dict], plan: list[tuple[str, dict]]) -> dict:
     excluded = _meta(checkpoint).get(EXCLUDED_KEY)
     return {
-        "checkpoint": name,
+        "checkpoint": str(checkpoint.get("name") or ""),
         "id": checkpoint.get("id"),
         "dest": str(root),
         "files": files,

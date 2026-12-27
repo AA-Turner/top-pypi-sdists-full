@@ -2,6 +2,7 @@ import copy
 
 import numpy as np
 from scipy import signal
+from scipy.ndimage import minimum_filter1d
 
 from wfdb.io.record import Record
 from wfdb.processing._api_aliases import keyword_alias
@@ -213,13 +214,47 @@ class XQRS:
             [float(fc_low) * 2 / self.fs, float(fc_high) * 2 / self.fs],
             "pass",
         )
-        self.sig_f = signal.filtfilt(
-            b, a, self.sig[self.sampfrom : self.sampto], axis=0
-        )
+        sig = self.sig[self.sampfrom : self.sampto]
+
+        # A single NaN would spread to the whole filtered signal, so draw a line
+        # across missing samples first.
+        missing = np.isnan(sig)
+        self._in_gap = None
+        if missing.any():
+            # Samples with nothing but missing samples within `qrs_radius`
+            self._in_gap = minimum_filter1d(missing, 2 * self.qrs_radius + 1)
+            sig = sig.copy()
+            sig[missing] = np.interp(
+                np.flatnonzero(missing), np.flatnonzero(~missing), sig[~missing]
+            )
+
+        self.sig_f = signal.filtfilt(b, a, sig, axis=0)
         # Save the passband gain (x2 due to double filtering)
         self.filter_gain = (
             get_filter_gain(b, a, np.mean([fc_low, fc_high]), self.fs) * 2
         )
+
+    def _find_peaks(self, sig):
+        """Find the local peaks of a filtered signal, except those in a gap.
+
+        The filtered signal is not exactly zero in a gap. The detection threshold
+        falls while no beats are found, so what is left would become beats.
+
+        Parameters
+        ----------
+        sig : ndarray
+            The filtered or integrated signal.
+
+        Returns
+        -------
+        ndarray
+            The indices of the local peaks.
+
+        """
+        peak_inds = find_local_peaks(sig, radius=self.qrs_radius)
+        if self._in_gap is not None:
+            peak_inds = peak_inds[~self._in_gap[peak_inds]]
+        return peak_inds
 
     def _mwi(self):
         """Apply moving wave integration (MWI) with a Ricker (Mexican hat) wavelet.
@@ -253,7 +288,7 @@ class XQRS:
             * 2
         )
         self.transform_gain = self.filter_gain * self.mwi_gain
-        self.peak_inds_i = find_local_peaks(self.sig_i, radius=self.qrs_radius)
+        self.peak_inds_i = self._find_peaks(self.sig_i)
         self.n_peaks_i = len(self.peak_inds_i)
 
     def _learn_init_params(self, n_calib_beats=8):
@@ -294,7 +329,7 @@ class XQRS:
             print("Learning initial signal parameters...")
 
         # Find the local peaks of the signal.
-        peak_inds_f = find_local_peaks(self.sig_f, self.qrs_radius)
+        peak_inds_f = self._find_peaks(self.sig_f)
 
         # Peak numbers at least qrs_width away from signal boundaries
         peak_nums_r = np.where(peak_inds_f > self.qrs_width)[0]
@@ -724,8 +759,16 @@ class XQRS:
         self.sampto = sampto
         self.verbose = verbose
 
+        # Don't attempt to run without any samples to detect beats in
+        missing = np.isnan(self.sig[sampfrom:sampto])
+        if missing.size and missing.all():
+            self.qrs_inds = np.empty(0)
+            if self.verbose:
+                print("All samples are missing. Detection skipped.")
+            return
+
         # Don't attempt to run on a flat signal
-        if np.max(self.sig) == np.min(self.sig):
+        if np.nanmax(self.sig) == np.nanmin(self.sig):
             self.qrs_inds = np.empty(0)
             if self.verbose:
                 print("Flat signal. Detection skipped.")
@@ -757,8 +800,8 @@ def xqrs_detect(sig, fs, sampfrom=0, sampto="end", conf=None, learn=True, verbos
     Parameters
     ----------
     signal : ndarray
-        The input ECG signal to apply the QRS detection on. ``sig`` remains
-        an alias.
+        The input ECG signal to apply the QRS detection on. Missing samples
+        (NaN) are skipped. ``sig`` remains an alias.
     fs : int, float
         The sampling frequency of the input signal.
     sampfrom : int, optional
@@ -1767,14 +1810,20 @@ def gqrs_detect(
         the `d_sig`, `adc_gain`, and `adc_zero` parameters. There may be minor
         differences in detection results (ie. an occasional 1 sample
         difference) between using `signal` and `d_sig`. To replicate the exact
-        output of the original GQRS algorithm, use the `d_sig` argument
-        instead. ``sig`` remains an alias for ``signal``.
+        output of the original GQRS algorithm, use the `digital_signal` argument
+        instead, with the parameters described in the notes below. Missing
+        samples (NaN) are replaced with the last valid sample before them, as
+        in the original, or with the first valid sample at the start of the
+        signal. ``sig`` remains an alias for ``signal``.
     fs : int, float, optional
         The sampling frequency of the signal.
     digital_signal : 1d numpy array, optional
         The input digital signal. If this is the specified input signal rather
         than `signal`, the `adc_gain` and `adc_zero` parameters must be specified.
-        ``d_sig`` remains an alias.
+        Masked samples, which ``read_record(..., kind="digital")`` gives for
+        missing samples, are replaced in the same way as NaN in `signal`. Other
+        values that mark a missing sample are not recognised, because they
+        depend on the signal format. ``d_sig`` remains an alias.
     adc_gain : int, float, optional
         The analogue to digital gain of the signal (the number of adus per
         physical unit).
@@ -1813,6 +1862,12 @@ def gqrs_detect(
     Notes
     -----
     This function should not be used for signals with fs <= 50Hz.
+
+    The default parameters are those of the ``gqrs.conf`` file distributed
+    with WFDB, so the results match ``gqrs -c gqrs.conf``. Without a
+    configuration file, WFDB's ``gqrs`` uses ``RRmin=0.2``, ``RTmin=0.21``,
+    ``RTmax=0.35`` and ``QRSamin=150`` instead, and can find different beats.
+    To match ``gqrs`` run without ``-c``, pass these four values.
 
     The algorithm theoretically works as follows:
 
@@ -1896,6 +1951,20 @@ def gqrs_detect(
         d_sig = record.d_signal[:, 0]
         adc_zero = 0
         adc_gain = record.adc_gain[0]
+        missing = np.isnan(sig).ravel()
+    else:
+        missing = np.ma.getmaskarray(d_sig).ravel()
+        d_sig = np.ma.getdata(d_sig)
+
+    # Hold the last valid sample in a gap, like WFDB's gqrs. A gap at the
+    # start gets the first valid sample, and a signal without any valid
+    # samples is flat.
+    if missing.all():
+        d_sig = np.zeros(len(d_sig), dtype=np.int64)
+    elif missing.any():
+        source = np.arange(len(d_sig))
+        source[missing] = np.argmin(missing)
+        d_sig = d_sig[np.maximum.accumulate(source)]
 
     conf = GQRS.Conf(
         fs=fs,

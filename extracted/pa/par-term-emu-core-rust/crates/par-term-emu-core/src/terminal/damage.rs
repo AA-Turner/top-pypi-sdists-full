@@ -4,12 +4,28 @@
 use super::graphics::{adjust_graphics_for_scroll_down, adjust_graphics_for_scroll_up};
 use super::trigger::TriggerScanCtx;
 use super::{Terminal, TriggerEngine};
+use crate::color::Color;
 use crate::graphics::GraphicsStore;
+use crate::grid::erase::DEFAULT_BG;
 use crate::grid::Grid;
+
+/// The background of the cells a scroll or an edit blanks while the pen has
+/// `current`. The host's default background, like the built-in one, leaves
+/// default cells.
+pub(super) fn blank_bg(current: Color, default_bg: Color) -> Color {
+    if current == default_bg {
+        DEFAULT_BG
+    } else {
+        current
+    }
+}
 
 pub(super) struct TrackedRows<'a> {
     pub(super) grid: &'a mut Grid,
     scan: TriggerScanCtx<'a>,
+    graphics: &'a mut GraphicsStore,
+    /// The background and border pen of the cells a row operation blanks.
+    bg: Color,
     border_id: u32,
     /// Set when left/right margins confine row operations to some columns
     columns: Option<(usize, usize)>,
@@ -17,7 +33,6 @@ pub(super) struct TrackedRows<'a> {
 
 pub(super) struct ScrollCtx<'a> {
     pub(super) rows: TrackedRows<'a>,
-    graphics: &'a mut GraphicsStore,
 }
 
 pub(super) struct RowOperationCtx<'a> {
@@ -42,6 +57,7 @@ pub(super) fn row_operation_ctx(term: &mut Terminal) -> RowOperationCtx<'_> {
         cursor,
         pending_wrap,
         margins,
+        theme,
         ..
     } = term;
     let active = if *alt_screen_active {
@@ -60,10 +76,11 @@ pub(super) fn row_operation_ctx(term: &mut Terminal) -> RowOperationCtx<'_> {
                 bookmarks: bookmarks_state,
                 badge: badge_state,
             },
+            graphics: &mut graphics.graphics_store,
+            bg: blank_bg(attrs.bg, theme.default_bg),
             border_id: attrs.border_id,
             columns,
         },
-        graphics: &mut graphics.graphics_store,
     };
     RowOperationCtx {
         scroll: ctx,
@@ -83,9 +100,21 @@ impl ScrollCtx<'_> {
         self.rows.scan_departing_trigger_rows(false, n, top, bottom);
         self.rows
             .grid
-            .scroll_region_up_with_pen(n, top, bottom, self.rows.border_id);
-        adjust_graphics_for_scroll_up(self.rows.grid, self.graphics, n, top, bottom);
+            .scroll_region_up_with_pen(n, top, bottom, self.rows.bg, self.rows.border_id);
+        adjust_graphics_for_scroll_up(self.rows.grid, self.rows.graphics, n, top, bottom);
         self.rows.scan.triggers.shift_pending(false, n, top, bottom);
+    }
+
+    /// [`ScrollCtx::scroll_region_up_tracked`] for a line feed or SU. The
+    /// region's last row moves away from a continuation below the region, so
+    /// its wrap ends. An autowrap scrolls without this: it has just marked
+    /// that row, and the continuation follows it. A scroll of margin columns
+    /// moves no whole row.
+    pub(super) fn feed_region_up_tracked(&mut self, n: usize, top: usize, bottom: usize) {
+        if self.rows.columns.is_none() && n > 0 && self.rows.grid.is_line_wrapped(bottom) {
+            self.rows.grid.set_line_wrapped(bottom, false);
+        }
+        self.scroll_region_up_tracked(n, top, bottom);
     }
 
     /// Scroll the active region down, preserving graphics and pending trigger rows.
@@ -94,10 +123,14 @@ impl ScrollCtx<'_> {
             return;
         }
         self.rows.scan_departing_trigger_rows(true, n, top, bottom);
-        self.rows
-            .grid
-            .scroll_region_down_with_pen(n, top, bottom, self.rows.border_id);
-        adjust_graphics_for_scroll_down(self.graphics, n, top, bottom);
+        self.rows.grid.scroll_region_down_with_pen(
+            n,
+            top,
+            bottom,
+            self.rows.bg,
+            self.rows.border_id,
+        );
+        adjust_graphics_for_scroll_down(self.rows.graphics, n, top, bottom);
         self.rows.scan.triggers.shift_pending(true, n, top, bottom);
     }
 }
@@ -116,7 +149,7 @@ impl TrackedRows<'_> {
             self.scan_departing_trigger_rows(false, bottom - top + 1, top, bottom);
         }
         self.grid
-            .scroll_columns(n, (top, bottom), columns, up, self.border_id);
+            .scroll_columns(n, (top, bottom), columns, up, self.bg, self.border_id);
         true
     }
 
@@ -140,7 +173,8 @@ impl TrackedRows<'_> {
         }
         self.scan_departing_trigger_rows(true, n, row, bottom);
         self.grid
-            .insert_lines_with_pen(n, row, bottom, self.border_id);
+            .insert_lines_with_pen(n, row, bottom, self.bg, self.border_id);
+        adjust_graphics_for_scroll_down(self.graphics, n, row, bottom);
         self.scan.triggers.shift_pending(true, n, row, bottom);
     }
 
@@ -150,12 +184,14 @@ impl TrackedRows<'_> {
         }
         self.scan_departing_trigger_rows(false, n, row, bottom);
         self.grid
-            .delete_lines_with_pen(n, row, bottom, self.border_id);
+            .delete_lines_with_pen(n, row, bottom, self.bg, self.border_id);
+        // Deleted lines go nowhere, so their images enter no history.
+        self.graphics.scroll_up(n, row, bottom, None);
         self.scan.triggers.shift_pending(false, n, row, bottom);
     }
 
-    pub(super) fn border_id(&self) -> u32 {
-        self.border_id
+    pub(super) fn blank_pen(&self) -> (Color, u32) {
+        (self.bg, self.border_id)
     }
 }
 
@@ -173,12 +209,6 @@ impl Terminal {
         if self.triggers.has_pending() {
             crate::terminal::TriggerEngine::process_trigger_scans(self);
         }
-    }
-
-    /// Mark an inclusive range of rows dirty — scrolling changes every row
-    /// in the scrolled region, not just the ones that received cells.
-    pub(crate) fn mark_rows_dirty(&mut self, top: usize, bottom: usize) {
-        self.active_grid_mut().mark_rows_damage(top, bottom);
     }
 
     /// Carry the maximum damage generation across both grids. Generations

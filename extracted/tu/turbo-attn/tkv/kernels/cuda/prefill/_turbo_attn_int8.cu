@@ -498,7 +498,7 @@ constexpr int RING_STAGE = K_STAGE + V_STAGE + KS_STAGE + VF_STAGE + TMX_STAGE +
 // so a copy has STAGES - 2 tiles of compute to land in. Three at D 256 (98 KB);
 // four at D 128, whose half-length tile would otherwise leave a copy too
 // little time (records/mbarrier-ring-on-predec.md).
-constexpr int STAGES = (NI8_PREDEC && NI8_STAGES == 3 && 4 * RING_STAGE <= 96 * 1024) ? 4 : NI8_STAGES;
+constexpr int STAGES = (NI8_PREDEC && NI8_STAGES == 3 && !(NI8_SPARSE && TM <= 64) && 4 * RING_STAGE <= 96 * 1024) ? 4 : NI8_STAGES;
 // At the full 32 copies, one per lane, u16 entry (i, lane) sits at word
 // (i*16 + lane/2), whose bank is lane/2 + 16*(i&1). The 16 lane pairs never
 // meet each other, but the two lanes OF a pair share both of their banks:
@@ -544,7 +544,9 @@ constexpr int SMEM_Q = Q_SMEM ? TM * D : 0;
 // tiles ahead, so the consumer's mask reads shared memory, not global: four slots, tile j in
 // slot j % 4.
 constexpr int SPK_WORDS = TN + 4;
-constexpr int SMEM_SPK = (NI8_SPARSE && !NI8_PREDEC) ? 4 * SPK_WORDS * 4 : 0;
+constexpr bool SPK_PREDEC = NI8_SPARSE && NI8_PREDEC && (TM > 64 || STAGES == 2);
+constexpr int SPK_SLOTS = SPK_PREDEC ? STAGES : 4;
+constexpr int SMEM_SPK = (NI8_SPARSE && (!NI8_PREDEC || SPK_PREDEC)) ? SPK_SLOTS * SPK_WORDS * 4 : 0;
 // NI8_RELBIAS 3: the relative bias of a near tile (one some row reads inside the table's extent) is a product on
 // the fp16 tensor cores instead of a 16-term scalar chain per score: the m-tile's factors r (16 rows x rank 16)
 // times the BAND of the table the tile's distances span. A 16-row m-tile holds rows of up to RB_OFFS consecutive
@@ -565,11 +567,12 @@ constexpr int RB_ROW_BASE = NI8_RB_RANK * 2;
 #ifndef TKV_SMEM_OPTIN
 #define TKV_SMEM_OPTIN 101376
 #endif
-constexpr int RB_ROW = (SMEM_MAIN + SMEM_QPAIR + SMEM_XMAX + SMEM_XP + SMEM_XL + PRING * PRING_STAGE + SMEM_Q + SMEM_SPK + NWARPS * RB_BAND * 48 <= TKV_SMEM_OPTIN) ? 48 : RB_ROW_BASE;
+constexpr int SMEM_BAR = (NI8_PREDEC && NI8_STAGES == 3) ? 2 * STAGES * 8 : 0;
+constexpr int RB_ROW = (SMEM_MAIN + SMEM_QPAIR + SMEM_XMAX + SMEM_XP + SMEM_XL + PRING * PRING_STAGE + SMEM_Q + SMEM_SPK + SMEM_BAR + NWARPS * RB_BAND * 48 <= TKV_SMEM_OPTIN) ? 48 : RB_ROW_BASE;
 constexpr int SMEM_RB = RB_MMA ? NWARPS * RB_BAND * RB_ROW : 0;
 static_assert(!RB_MMA || NI8_PREDEC, "the tensor-core relative bias is the pre-decoded mainloop's");
 static_assert(NI8_RB_RANK == 16, "one m16n8k16 step spans the bias rank");
-constexpr int SMEM_BYTES = SMEM_MAIN + SMEM_QPAIR + SMEM_XMAX + SMEM_XP + SMEM_XL + PRING * PRING_STAGE + SMEM_Q + SMEM_SPK + SMEM_RB;
+constexpr int SMEM_BYTES = SMEM_MAIN + SMEM_QPAIR + SMEM_XMAX + SMEM_XP + SMEM_XL + PRING * PRING_STAGE + SMEM_Q + SMEM_SPK + SMEM_RB + SMEM_BAR;
 static_assert(SMEM_BYTES <= TKV_SMEM_OPTIN, "past the build arch's opt-in dynamic SMEM per block");
 constexpr int KSTEPS_S8 = D / 32;               // s8 k32 steps over head_dim
 constexpr int KSTEPS_BF = D / 16;               // bf16 k16 steps over head_dim
@@ -999,8 +1002,18 @@ __device__ __forceinline__ void cp_async_16(uint32_t dst, const void* src) {
   asm volatile("cp.async.cg.shared.global [%0], [%1], 16;\n" ::"r"(dst), "l"(src));
 }
 
+__device__ __forceinline__ void cp_async_16_pred(uint32_t dst, const void* src, bool pred) {
+  const int src_bytes = pred ? 16 : 0;
+  asm volatile("cp.async.cg.shared.global [%0], [%1], 16, %2;\n" ::"r"(dst), "l"(src), "r"(src_bytes));
+}
+
 __device__ __forceinline__ void cp_async_4(uint32_t dst, const void* src) {
   asm volatile("cp.async.ca.shared.global [%0], [%1], 4;\n" ::"r"(dst), "l"(src));
+}
+
+__device__ __forceinline__ void cp_async_4_pred(uint32_t dst, const void* src, bool pred) {
+  const int src_bytes = pred ? 4 : 0;
+  asm volatile("cp.async.ca.shared.global [%0], [%1], 4, %2;\n" ::"r"(dst), "l"(src), "r"(src_bytes));
 }
 
 __device__ __forceinline__ void cp_async_commit() { asm volatile("cp.async.commit_group;\n" ::); }
@@ -2031,6 +2044,7 @@ __global__ void __launch_bounds__(256) ni8_predecode_kernel(const Ni8Params p) {
   for (int t0 = pd_lo + blockIdx.z * KPB; t0 < n_loop; t0 += gridDim.z * KPB) {
     const int t = t0 + threadIdx.x / GROUPS;
     const long long pd_row = NI8_VT ? ((long long)b * p.num_kv_heads + kvh) * p.pd_vpad + (t - kv_lo)
+                           : SPARSE ? ((long long)b * p.num_kv_heads + kvh) * p.pd_keys + (t - kv_lo)
                                     : ((long long)b * p.pd_keys + (t - kv_lo)) * p.num_kv_heads + kvh;
     const int k_sw = NI8_VT ? ((t - kv_lo) & 7) : 0;
     const bool k_swap = NI8_VT ? ((k_sw & 1) != 0) : false;
@@ -2557,8 +2571,8 @@ __global__ void __launch_bounds__(NTHREADS, NI8_MINB) ni8_prefill_kernel(const N
   uint8_t* const v_sm = smem + STAGES * K_STAGE;
   float* const ks_sm = reinterpret_cast<float*>(smem + STAGES * (K_STAGE + V_STAGE));
   float* const vf_sm = ks_sm + STAGES * TN;
-  uint32_t* const spk_sm = reinterpret_cast<uint32_t*>(smem + SMEM_BYTES - SMEM_SPK);
-  uint8_t* const rb_sm = smem + SMEM_BYTES - SMEM_SPK - SMEM_RB;  // RB_MMA: the warps' bias bands
+  uint32_t* const spk_sm = reinterpret_cast<uint32_t*>(smem + SMEM_BYTES - SMEM_BAR - SMEM_SPK);
+  uint8_t* const rb_sm = smem + SMEM_BYTES - SMEM_BAR - SMEM_SPK - SMEM_RB;  // RB_MMA: the warps' bias bands
   uint8_t* const klut_sm = smem + STAGES * (K_STAGE + V_STAGE + KS_STAGE + VF_STAGE + TMX_STAGE);
   uint8_t* const vlut_sm = klut_sm + SMEM_LUT_K;
   float* const iv_sm = reinterpret_cast<float*>(vlut_sm + SMEM_LUT_V);  // NI8_FRESH only (IV_STAGE)
@@ -2632,9 +2646,11 @@ __global__ void __launch_bounds__(NTHREADS, NI8_MINB) ni8_prefill_kernel(const N
   const int items_per_mb = SEQGRID ? p.num_kv_heads * p.num_seqs * p.splits_launch
                                    : p.num_kv_heads * p.splits_launch;
   constexpr bool DYN = NI8_PERSIST && NI8_SCHED == 1;
+#if NI8_PERSIST && NI8_SCHED == 1
   __shared__ int s_item;
+#endif
 #if NI8_PREDEC && NI8_STAGES == 3
-  __shared__ __align__(8) unsigned long long s_ring_bar[2 * STAGES];
+  unsigned long long* const s_ring_bar = reinterpret_cast<unsigned long long*>(smem + SMEM_BYTES - SMEM_BAR);
   const uint32_t full_bar = smem_u32(s_ring_bar);
   const uint32_t empty_bar = full_bar + STAGES * 8;
   const bool use_tma = NI8_TMA && (NI8_CODEC_ONLY || p.has_fresh == 0);
@@ -2654,17 +2670,21 @@ __global__ void __launch_bounds__(NTHREADS, NI8_MINB) ni8_prefill_kernel(const N
   tkv_pdl_wait();
   for (int item = blockIdx.x + (blockIdx.y + blockIdx.z * gridDim.y) * gridDim.x; DYN || item < p.n_items;
        item += (DYN || !NI8_PERSIST) ? p.n_items : gridDim.x * gridDim.y * gridDim.z) {
+#if NI8_PERSIST && NI8_SCHED == 1
   if constexpr (DYN) {
     // Dynamic hand-out: thread 0 takes the next item, the CTA reads it
     // after the barrier below (which also fences the previous item's
     // reads of s_item and of the ring).
     if (threadIdx.x == 0) s_item = atomicAdd(p.tile_counter, 1);
   }
+#endif
   __syncthreads();  // the previous item's ring reads of the ring and of s_item are done
+#if NI8_PERSIST && NI8_SCHED == 1
   if constexpr (DYN) {
     item = s_item;
     if (item >= p.n_items) break;
   }
+#endif
   int mb = SEQGRID ? p.num_m_blocks - 1 - item / items_per_mb : 0;
   const int rem = item % items_per_mb;
   int split = rem % p.splits_launch;
@@ -3307,6 +3327,7 @@ __global__ void __launch_bounds__(NTHREADS, NI8_MINB) ni8_prefill_kernel(const N
   // Like a fresh tile, the wait sits at the top of the consuming iteration.
   // NI8_FRESH scratch rows are packed like K (by cu_k), the others padded per sequence.
   const long long pd_row0 = NI8_FRESH    ? (long long)p.cu_k[b] * p.num_kv_heads + kvh
+                            : (NI8_PREDEC && SPARSE) ? ((long long)b * p.num_kv_heads + kvh) * p.pd_keys
                             : NI8_PREDEC ? (long long)b * p.pd_keys * p.num_kv_heads + kvh
                                          : 0;
   auto predec_issue = [&](int j, int stage) {
@@ -3332,6 +3353,55 @@ __global__ void __launch_bounds__(NTHREADS, NI8_MINB) ni8_prefill_kernel(const N
     }
     cp_async_commit();
 #else
+    if constexpr (SPARSE && (TN % 4 == 0) && (D % 16 == 0) &&
+                  (NTHREADS == (TN / 4) * (D / 16) || NTHREADS == 2 * (TN / 4) * (D / 16))) {
+      if (p.sp_bs == 4) {
+        // Fast coalesced path for bs=4 across D=128/256 and 1-CTA (TN=64) / 2-CTA (TN=32):
+        // Each CHUNKS_PER_ROW-thread group copies a full D-byte row contiguously per cp_async_16
+        // (100% coalesced), sharing a single sp_cidx lookup across the block's keys, and copies
+        // 4 norms + 4 sp_kmask words with a single 16-byte cp_async_16.
+        constexpr int CHUNKS_PER_ROW = D / 16;
+        constexpr int BLKS_PER_TILE = TN / 4;
+        constexpr int HALF_SPLIT = NTHREADS / (BLKS_PER_TILE * CHUNKS_PER_ROW);  // 1 (D=256) or 2 (D=128)
+        constexpr int SO_PER_THR = 4 / HALF_SPLIT;
+        const int half_id = HALF_SPLIT == 2 ? (tid_ / (BLKS_PER_TILE * CHUNKS_PER_ROW)) : 0;
+        const int local_tid = HALF_SPLIT == 2 ? (tid_ % (BLKS_PER_TILE * CHUNKS_PER_ROW)) : tid_;
+        const int blk_in_tile = local_tid / CHUNKS_PER_ROW;
+        const int ch = local_tid % CHUNKS_PER_ROW;
+        const int sb_raw = j * BLKS_PER_TILE + blk_in_tile;
+        const int max_sb = (n_codec_keys - 1) >> 2;
+        const int sb = min(sb_raw, max_sb);
+        const long long blk_row0 = pd_row0 + ((long long)__ldg(p.sp_cidx + sp_e0 + sb) << 2);
+        const int8_t* const srck0 = p.pd_k + blk_row0 * D + ch * 16;
+        const int8_t* const srcv0 = p.pd_v + blk_row0 * D + ch * 16;
+        const int key0_blk = blk_in_tile << 2;
+        const int so0 = half_id * SO_PER_THR;
+#pragma unroll
+        for (int s = 0; s < SO_PER_THR; ++s) {
+          const int so = so0 + s;
+          const int key = key0_blk + so;
+          const int sw = key & 7;
+          const int dst_off = key * K8_ROW + (ch ^ sw) * 16;
+          cp_async_16(kst + dst_off, srck0 + so * D);
+          cp_async_16(vst + dst_off, srcv0 + so * D);
+        }
+        if (half_id == 0 && ch == 0) {
+          cp_async_16(smem_u32(ks_sm + stage * TN + key0_blk), p.pd_kn + blk_row0);
+          cp_async_16(smem_u32(vf_sm + stage * TN + key0_blk), p.pd_vn + blk_row0);
+          if constexpr (SPK_PREDEC) {
+            if (p.sp_mw == 1) {
+              uint32_t* const slot = spk_sm + stage * SPK_WORDS;
+              cp_async_16_pred(smem_u32(slot + key0_blk), p.sp_kmask + (sp_e0 + sb) * 4, sb_raw <= max_sb);
+              if (blk_in_tile == 0) {
+                cp_async_4(smem_u32(slot + TN), p.sp_tfull + (sp_e0 / p.sp_cap) * p.sp_tfw + (j >> 5));
+              }
+            }
+          }
+        }
+        cp_async_commit();
+        return;
+      }
+    }
     // Every tile but the walk's last lies wholly inside the codec keys and the
     // scratch: its rows sit one stride apart from a per-tile (warp-uniform)
     // base, and only the last one needs the per-key clamp.
@@ -3341,7 +3411,10 @@ __global__ void __launch_bounds__(NTHREADS, NI8_MINB) ni8_prefill_kernel(const N
       if (whole) return row_t + (long long)key * p.num_kv_heads;
       if (SPARSE) {  // the listed block's packed rows (sp_cidx)
         const int kg = min(j * TN + key, n_codec_keys - 1);
-        return pd_row0 + (long long)(__ldg(p.sp_cidx + sp_e0 + kg / p.sp_bs) * p.sp_bs + kg % p.sp_bs) * p.num_kv_heads;
+        const int sb = sp_pow2 ? (kg >> sp_shift) : (kg / p.sp_bs);
+        const int so = sp_pow2 ? (kg & sp_mask) : (kg % p.sp_bs);
+        const int cidx = __ldg(p.sp_cidx + sp_e0 + sb);
+        return pd_row0 + (long long)(sp_pow2 ? ((cidx << sp_shift) + so) : (cidx * p.sp_bs + so));
       }
       const int kg = min(min(j * TN + key, n_codec_keys - 1) - p.kv_lo, p.pd_keys - 1);  // a valid row, never garbage
       return pd_row0 + (long long)kg * p.num_kv_heads;
@@ -3369,6 +3442,17 @@ __global__ void __launch_bounds__(NTHREADS, NI8_MINB) ni8_prefill_kernel(const N
       cp_async_4(smem_u32(ks_sm + stage * TN + key), p.pd_kn + row);
       cp_async_4(smem_u32(vf_sm + stage * TN + key), p.pd_vn + row);
       if (NI8_FRESH) cp_async_4(smem_u32(iv_sm + stage * TN + key), p.pd_iv + row);
+    }
+    if constexpr (SPK_PREDEC) {
+      if (p.sp_mw == 1) {
+        uint32_t* const slot = spk_sm + stage * SPK_WORDS;
+        if (tid_ < TN) {
+          const int kk = j * TN + tid_;
+          cp_async_4_pred(smem_u32(slot + tid_), p.sp_kmask + sp_e0 * p.sp_bs + min(kk, n_codec_keys - 1), kk < n_codec_keys);
+        } else if (tid_ == TN) {
+          cp_async_4(smem_u32(slot + TN), p.sp_tfull + (sp_e0 / p.sp_cap) * p.sp_tfw + (j >> 5));
+        }
+      }
     }
     cp_async_commit();
 #endif
@@ -3701,16 +3785,23 @@ __global__ void __launch_bounds__(NTHREADS, NI8_MINB) ni8_prefill_kernel(const N
     const int key_end = fresh ? n_keys : n_codec_keys;  // exclusive, keys past it are masked
     const int tn_cur = fresh ? TNF : TN;
     const bool anc_tile = has_anc && (key0 + tn_cur) > block_lo;
-    const bool need_mask = SPARSE ? !(NI8_ABLATE & 8192) && !((__ldg(p.sp_tfull + (sp_e0 / p.sp_cap) * p.sp_tfw + (key0 / TN >> 5)) >> ((key0 / TN) & 31)) & 1u)
+    const uint32_t* const spk = SPK_PREDEC ? (spk_sm + (RINGN ? (j % STAGES) : (j & 1)) * SPK_WORDS) : nullptr;
+    const bool spk_on = SPK_PREDEC && p.sp_mw == 1;
+    const bool need_mask = SPARSE ? !(NI8_ABLATE & 8192) && !(((spk_on ? spk[TN] : __ldg(p.sp_tfull + (sp_e0 / p.sp_cap) * p.sp_tfw + (j >> 5))) >> (j & 31)) & 1u)
                                   : ((key0 + tn_cur - 1) > lim_warp_min || key0 < lo_warp_max || (key0 + tn_cur) > key_end || anc_tile);
     if (SPARSE && need_mask && p.sp_mw == 1) {
       // One visibility word per key, shared by every row this thread holds.
 #pragma unroll
       for (int nt = 0; nt < NT_S; ++nt) {
-        const int key = key0 + nt * 8 + 2 * c;
-        const uint32_t* wk = p.sp_kmask + sp_e0 * p.sp_bs + key;
-        const uint2 w = key + 1 < key_end ? __ldg(reinterpret_cast<const uint2*>(wk))
-                                          : make_uint2(key < key_end ? __ldg(wk) : 0u, 0u);
+        uint2 w;
+        if (spk_on) {
+          w = *reinterpret_cast<const uint2*>(spk + nt * 8 + 2 * c);
+        } else {
+          const int key = key0 + nt * 8 + 2 * c;
+          const uint32_t* wk = p.sp_kmask + sp_e0 * p.sp_bs + key;
+          w = key + 1 < key_end ? __ldg(reinterpret_cast<const uint2*>(wk))
+                                : make_uint2(key < key_end ? __ldg(wk) : 0u, 0u);
+        }
 #pragma unroll
         for (int mt = 0; mt < MT; ++mt) {
           float (&sc)[NT_S][4] = sc_m[mt];

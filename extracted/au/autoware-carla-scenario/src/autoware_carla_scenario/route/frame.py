@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import bisect
 import math
+from dataclasses import replace
 from typing import TYPE_CHECKING, Optional
 
 from ..trajectory.relative_lane import (
@@ -24,6 +25,7 @@ from ..trajectory.relative_lane import (
     advance_along_lane,
 )
 from .geometry import (
+    Crosswalk,
     MapFeatures,
     _project_on_segment,
     _segment_intersection,
@@ -388,6 +390,28 @@ class RouteFrame:
             end = self._offsets[last + 2]
         return start, end
 
+    def lane_crosswalks(self, index: int) -> list[Crosswalk]:
+        """The crosswalks across lane segment *index* (counting every
+        segment, as ``segment:K:...`` does) away from the junctions it meets
+        (:meth:`~.geometry.MapFeatures.lane_crosswalks`), each ``u`` the
+        route s where the route crosses it; ordered by it.
+
+        Raises:
+            ValueError: If the route has no such segment, or it is a junction.
+        """
+        segments = self.match.segments
+        if not 0 <= index < len(segments) or segments[index].kind != "lane":
+            raise ValueError(f"the route has no lane segment {index}")
+        segment = segments[index]
+        first = sum(len(s.lanelet_ids) for s in segments[:index])
+        last = first + len(segment.lanelet_ids) - 1
+        found = self.features.lane_crosswalks(
+            self.lanelets[first : last + 1],
+            segment.start - self._offsets[first],
+            segment.end - self._offsets[last],
+        )
+        return [replace(c, u=segment.start + c.u) for c in found]
+
     def _junction_lanelets(self, index: int) -> tuple[int, int]:
         """Indices (in :attr:`lanelets`) of junction *index*'s first and last lanelets."""
         segment = self.match.junction(index)
@@ -469,7 +493,93 @@ def ego_placement(
                 f"only by going round, through lanelet {astray}: the map allows "
                 "no lane change onto the route there (lane_change=no)"
             )
+        if _merges_into_the_route(frame, spawn, goal_at):
+            # The ego's own lane runs into the route (a lane that merges):
+            # it reaches the goal without changing lanes, so a spawn across
+            # the lanes asks for a lane change there is none of. Held to its lane while it signalled, it drifted out of it
+            # as the lane bent into the route's (NIFLCL-0-1 #2/#4, #4272).
+            raise ValueError(
+                f"the ego's spawn {d_lane:+d} lane(s) towards the {side} "
+                f"(lanelet {spawn[0]}) runs into the route: it reaches the "
+                f"goal (lanelet {goal_at[0]}) without changing lanes"
+            )
     return spawn, goal_at
+
+
+def _lane_route(
+    frame: RouteFrame,
+    spawn: tuple[int, float],
+    abreast: int,
+    goal: tuple[int, float],
+) -> list[ConstLanelet]:
+    """The ego's lane route, the one a run plans
+    (:func:`~autoware_carla_scenario.odd.route_plan.route_lanelets`): from
+    *spawn* through the route's lanelets after *abreast* (the one beside the
+    spawn), as waypoints, to *goal* (:func:`_off_the_route`).
+
+    Raises:
+        ValueError: If there is none.
+    """
+    from ..coordinate import Lanelet2Pose  # noqa: PLC0415
+    from ..odd.route_plan import PlannedRoute, RouteError, route_lanelets  # noqa: PLC0415
+
+    ids = [int(i) for i in frame.match.lanelet_ids]
+    first = ids.index(abreast) + 1 if abreast in ids else 0
+    last = ids.index(goal[0]) if goal[0] in ids else len(ids)
+    planned = PlannedRoute(
+        start=Lanelet2Pose(lanelet_id=spawn[0], s=spawn[1]),
+        goal=Lanelet2Pose(lanelet_id=goal[0], s=goal[1]),
+        via=[Lanelet2Pose(lanelet_id=i, s=0.0) for i in ids[first:last]],
+    )
+    try:
+        return list(route_lanelets(planned, frame.map, frame.graph))
+    except RouteError as error:
+        raise ValueError(
+            f"the ego's spawn (lanelet {spawn[0]}) has no lane route to the goal "
+            f"through the route's lanelets: {error}"
+        ) from error
+
+
+def _merges_into_the_route(
+    frame: RouteFrame, spawn: tuple[int, float], goal: tuple[int, float]
+) -> bool:
+    """Whether the ego's own lane, from *spawn*, runs into the route and on to
+    *goal* without a lane change or a junction on the way: a lane that merges
+    into the route's. A way round the block turns through a junction, and
+    does not count."""
+    layer = frame.map.laneletLayer
+    path = frame.graph.shortestPath(
+        layer[spawn[0]], layer[goal[0]], withLaneChanges=False
+    )
+    if path is None:
+        return False
+    on_route = {int(i) for i in frame.match.lanelet_ids}
+    for lanelet in path:
+        if int(lanelet.id) in on_route:
+            # Joined; the rest is the route's own way to the goal.
+            return True
+        if frame.features.is_junction(lanelet):
+            return False
+    return False
+
+
+def _beside_the_route(frame: RouteFrame, d_lane: int) -> set[int]:
+    """The route's lanelets and those within *d_lane* lanes beside one of
+    them."""
+    near = {int(i) for i in frame.match.lanelet_ids}
+    edge = set(near)
+    graph = frame.graph
+    for _ in range(d_lane):
+        step: set[int] = set()
+        for lanelet_id in edge:
+            lanelet = frame.map.laneletLayer[lanelet_id]
+            for way in ("left", "right", "adjacentLeft", "adjacentRight"):
+                beside = getattr(graph, way)(lanelet)
+                if beside is not None and int(beside.id) not in near:
+                    step.add(int(beside.id))
+        near |= step
+        edge = step
+    return near
 
 
 def _off_the_route(
@@ -495,37 +605,8 @@ def _off_the_route(
     route goes on along its own lane and round the block back onto the
     route's: there is no lane change in it to make or signal (#4166).
     """
-    from ..coordinate import Lanelet2Pose  # noqa: PLC0415
-    from ..odd.route_plan import PlannedRoute, RouteError, route_lanelets  # noqa: PLC0415
-
-    ids = [int(i) for i in frame.match.lanelet_ids]
-    first = ids.index(abreast) + 1 if abreast in ids else 0
-    last = ids.index(goal[0]) if goal[0] in ids else len(ids)
-    planned = PlannedRoute(
-        start=Lanelet2Pose(lanelet_id=spawn[0], s=spawn[1]),
-        goal=Lanelet2Pose(lanelet_id=goal[0], s=goal[1]),
-        via=[Lanelet2Pose(lanelet_id=i, s=0.0) for i in ids[first:last]],
-    )
-    try:
-        lanelets = route_lanelets(planned, frame.map, frame.graph)
-    except RouteError as error:
-        raise ValueError(
-            f"the ego's spawn (lanelet {spawn[0]}) has no lane route to the goal "
-            f"through the route's lanelets: {error}"
-        ) from error
-    near = set(ids)
-    edge = set(near)
-    graph = frame.graph
-    for _ in range(d_lane):
-        step: set[int] = set()
-        for lanelet_id in edge:
-            lanelet = frame.map.laneletLayer[lanelet_id]
-            for way in ("left", "right", "adjacentLeft", "adjacentRight"):
-                beside = getattr(graph, way)(lanelet)
-                if beside is not None and int(beside.id) not in near:
-                    step.add(int(beside.id))
-        near |= step
-        edge = step
+    lanelets = _lane_route(frame, spawn, abreast, goal)
+    near = _beside_the_route(frame, d_lane)
     for lanelet in lanelets:
         if int(lanelet.id) not in near:
             return int(lanelet.id)
@@ -533,24 +614,18 @@ def _off_the_route(
 
 
 def goal_clear_of_stop_lines(frame: RouteFrame, goal_s: float) -> float:
-    """*goal_s* (route s), or as far back from it as keeps a traffic
-    light's stop line at least :data:`~.stop_index.STOP_LINE_WINDOW_M`
-    ahead of the goal: a vehicle stops short of a red light by its stop
-    margin, so with the line nearer it would never reach its goal (#3776).
+    """*goal_s* (route s), or as far back from it as keeps where a vehicle
+    stops for a traffic light at least :data:`~.stop_index.STOP_LINE_WINDOW_M`
+    ahead of the goal: a vehicle comes to rest as far as that short of a red
+    light, so with the light nearer it would never reach its goal (#3776).
 
-    The line is looked for along the route and, past its end, along any way
-    on (:meth:`~.stop_index.StopLineIndex.next_stop_line`).  A stop sign's
-    line is not: the vehicle stands there for a moment and goes on.
+    The light is looked for along the route and, past its end, along any way
+    on (:meth:`~.stop_index.StopLineIndex.clear_of_lights`): its stop line
+    where it governs, or where a light with none is stopped for.  A stop
+    sign's line is not: the vehicle stands there for a moment and goes on.
     """
-    from .stop_index import STOP_LINE_WINDOW_M, TRAFFIC_LIGHT  # noqa: PLC0415
-
-    found = frame.features.stop_lines.next_stop_line(
-        frame.lanelets,
-        frame.match.start_s + goal_s,
-        kinds=(TRAFFIC_LIGHT,),
-        horizon=STOP_LINE_WINDOW_M,
-        then_any=True,
+    start = frame.match.start_s
+    return (
+        frame.features.stop_lines.clear_of_lights(frame.lanelets, start + goal_s)
+        - start
     )
-    if found is None:
-        return goal_s
-    return goal_s - (STOP_LINE_WINDOW_M - found.distance)

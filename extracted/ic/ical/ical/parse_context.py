@@ -29,10 +29,25 @@ class CompatOptions:
 
     allow_invalid_dates: bool | None = None
     allow_missing_alarm_description: bool | None = None
+    allow_nonstandard_attendees: bool | None = None
     allow_missing_uid: bool | None = None
     """Synthesize a random UUID when `UID` is omitted on `VEVENT`, `VTODO`, `VJOURNAL`, or `VFREEBUSY`.
 
     Defaults to `True`. Set to `False` to reject missing, `None`, or blank `UID` values.
+    """
+    allow_lenient_stream: bool | None = None
+    """Allow empty streams, non-`VCALENDAR` roots, missing/non-`2.0` `VERSION`, and arbitrary unknown sub-components.
+
+    Defaults to `True`. Set to `False` (or use `CompatOptions.strict()`) to enforce
+    strict RFC 5545 stream and component structure.
+    """
+    allow_missing_vtimezone: bool | None = None
+    """Allow missing, duplicate, or invalid `VTIMEZONE`/`TZID` definitions.
+
+    Defaults to `True`. Set to `False` (or use `CompatOptions.strict()`) to enforce
+    RFC 5545 §3.2.19 by requiring each `TZID` parameter to appear once with a
+    single non-empty value backed by a unique non-empty `VTIMEZONE` component
+    (checked before `X-WR-TIMEZONE` synthesis).
     """
     dtstart_dtend: bool | None = None
     dtstart_until: bool | None = None
@@ -49,6 +64,11 @@ class CompatOptions:
     def defaults(cls) -> CompatOptions:
         """Return the resolved default compatibility options."""
         return _DEFAULT_COMPAT
+
+    @classmethod
+    def strict(cls) -> CompatOptions:
+        """Return compatibility options with every relaxation disabled."""
+        return _STRICT_COMPAT
 
     def merge(self, other: CompatOptions) -> CompatOptions:
         """Return a new CompatOptions applying non-`None` overrides from `other`."""
@@ -67,7 +87,10 @@ class CompatOptions:
 _DEFAULT_COMPAT = CompatOptions(
     allow_invalid_dates=False,
     allow_missing_alarm_description=False,
+    allow_nonstandard_attendees=False,
     allow_missing_uid=True,
+    allow_lenient_stream=True,
+    allow_missing_vtimezone=True,
     dtstart_dtend=False,
     dtstart_until=False,
     floating_dtstart_until=False,
@@ -79,6 +102,8 @@ _DEFAULT_COMPAT = CompatOptions(
     extended_timezones=False,
     exchange_midnight_recurrence_id=False,
 )
+
+_STRICT_COMPAT = CompatOptions(**{f.name: False for f in fields(CompatOptions)})
 
 _EMPTY_TZINFOS: Mapping[str, datetime.tzinfo] = MappingProxyType({})
 

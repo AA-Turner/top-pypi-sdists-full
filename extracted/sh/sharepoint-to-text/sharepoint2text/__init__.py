@@ -2,14 +2,15 @@
 
 from sharepoint2text._api import (
     BatchFileResult,
-    InvalidConfigurationError,
     __version__,
     is_supported_file,
     read_bytes,
     read_file,
-    read_many,
+    read_folder,
 )
 from sharepoint2text.parsing.exceptions import (
+    ArchiveExtractionError,
+    ArchiveMemberFailure,
     ExtractionError,
     ExtractionFailedError,
     ExtractionFileEncryptedError,
@@ -18,10 +19,12 @@ from sharepoint2text.parsing.exceptions import (
     ExtractionLegacyMicrosoftParsingError,
     ExtractionPathTraversalError,
     ExtractionZipBombError,
+    InvalidConfigurationError,
 )
 from sharepoint2text.parsing.extractors.util.zip_bomb import (
     ZipBombLimits,
 )
+from sharepoint2text.parsing.mime_types import supported_mime_types
 from sharepoint2text.parsing.models import (
     Annotation,
     Attachment,
@@ -31,15 +34,21 @@ from sharepoint2text.parsing.models import (
     ImageAsset,
     SourceMetadata,
     Table,
+    TableOfContents,
+    TocEntry,
     document_from_dict,
     document_from_json,
     document_to_dict,
     document_to_json,
     render_markdown,
 )
+from sharepoint2text.parsing.options import ExtractionOptions
+from sharepoint2text.parsing.router import supported_extensions
 
 __all__ = [
     "Annotation",
+    "ArchiveExtractionError",
+    "ArchiveMemberFailure",
     "Attachment",
     "BatchFileResult",
     "ContentUnit",
@@ -51,12 +60,15 @@ __all__ = [
     "ExtractionFileFormatNotSupportedError",
     "ExtractionFileTooLargeError",
     "ExtractionLegacyMicrosoftParsingError",
+    "ExtractionOptions",
     "ExtractionPathTraversalError",
     "ExtractionZipBombError",
     "ImageAsset",
     "InvalidConfigurationError",
     "SourceMetadata",
     "Table",
+    "TableOfContents",
+    "TocEntry",
     "ZipBombLimits",
     "__version__",
     "document_from_dict",
@@ -66,6 +78,8 @@ __all__ = [
     "is_supported_file",
     "read_bytes",
     "read_file",
-    "read_many",
+    "read_folder",
     "render_markdown",
+    "supported_extensions",
+    "supported_mime_types",
 ]

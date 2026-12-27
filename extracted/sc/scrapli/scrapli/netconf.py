@@ -4,7 +4,6 @@ from collections.abc import Callable
 from ctypes import (
     POINTER,
     c_bool,
-    c_char_p,
     c_int,
     c_size_t,
     c_uint8,
@@ -25,12 +24,14 @@ from scrapli.exceptions import (
     FFIException,
     NoMessagesException,
     NotOpenedException,
-    OperationException,
+    operation_exception,
 )
 from scrapli.ffi_mapping import LibScrapliMapping
 from scrapli.ffi_options import DriverOptions, DriverOptionsPointer
 from scrapli.ffi_types import (
     Cancel,
+    CapabilitiesCallbackWrapper,
+    CStringWithLen,
     DriverPointer,
     IntPointer,
     NetconfCapabilitesCallback,
@@ -39,10 +40,10 @@ from scrapli.ffi_types import (
     U64Pointer,
     ZigSlice,
     ZigU64Slice,
-    capabilities_callback_wrapper,
     ffi_logger_callback_wrapper,
     ffi_logger_level,
     to_c_string,
+    to_c_string_with_len,
 )
 from scrapli.helper import (
     wait_for_available_operation_result,
@@ -50,6 +51,7 @@ from scrapli.helper import (
 )
 from scrapli.netconf_decorators import handle_operation_timeout, handle_operation_timeout_async
 from scrapli.netconf_result import Result
+from scrapli.session import DEFAULT_OPERATION_TIMEOUT_NS
 from scrapli.session import Options as SessionOptions
 from scrapli.transport import BinOptions as TransportBinOptions
 from scrapli.transport import Options as TransportOptions
@@ -367,8 +369,8 @@ class Options:
     capabilities_callback: Callable[[list[str]], list[str]] | None = None
     close_force: bool = False
 
-    _error_tag: c_char_p | None = field(init=False, default=None, repr=False)
-    _preferred_version: c_char_p | None = field(init=False, default=None, repr=False)
+    _error_tag: CStringWithLen | None = field(init=False, default=None, repr=False)
+    _preferred_version: CStringWithLen | None = field(init=False, default=None, repr=False)
     _capabilities_callback: NetconfCapabilitesCallback | None = field(
         init=False, default=None, repr=False
     )
@@ -390,16 +392,16 @@ class Options:
 
         """
         if self.error_tag is not None:
-            self._error_tag = to_c_string(self.error_tag)
+            self._error_tag = to_c_string_with_len(self.error_tag)
 
-            options.contents.netconf.error_tag = self._error_tag
-            options.contents.netconf.error_tag_len = c_size_t(len(self.error_tag))
+            options.contents.netconf.error_tag = self._error_tag.ptr
+            options.contents.netconf.error_tag_len = c_size_t(self._error_tag.len)
 
         if self.preferred_version is not None:
-            self._preferred_version = to_c_string(self.preferred_version)
+            self._preferred_version = to_c_string_with_len(self.preferred_version)
 
-            options.contents.netconf.preferred_version = self._preferred_version
-            options.contents.netconf.preferred_version_len = c_size_t(len(self.preferred_version))
+            options.contents.netconf.preferred_version = self._preferred_version.ptr
+            options.contents.netconf.preferred_version_len = c_size_t(self._preferred_version.len)
 
         if self.message_poll_interval_ns is not None:
             options.contents.netconf.message_poll_interval = pointer(
@@ -407,7 +409,9 @@ class Options:
             )
 
         if self.capabilities_callback is not None:
-            self._capabilities_callback = capabilities_callback_wrapper(self.capabilities_callback)
+            self._capabilities_callback = CapabilitiesCallbackWrapper.wrap(
+                self.capabilities_callback
+            )
 
             options.contents.netconf.capabilities_callback = self._capabilities_callback
 
@@ -665,6 +669,23 @@ class Netconf:
         self.poll_fd = 0
         self.ffi_mapping.shared_mapping.free(ptr=ptr)
 
+    def _reset_operation_timeout(self) -> None:
+        # resets the operation timeout to the session options value (or the default); no-op if
+        # the driver is not allocated -- i.e. after a close, or after a failed open freed it
+        if self.ptr is None:
+            return
+
+        operation_timeout_ns = (
+            self.session_options.operation_timeout_ns
+            if self.session_options.operation_timeout_ns is not None
+            else DEFAULT_OPERATION_TIMEOUT_NS
+        )
+
+        self.ffi_mapping.session_mapping.set_operation_timeout_ns(
+            self.ptr,
+            c_uint64(operation_timeout_ns),
+        )
+
     def _get_options(self) -> str:
         """
         Returns the options provided as a json string.
@@ -711,12 +732,7 @@ class Netconf:
 
         return options_slice.contents.get_decoded_contents()
 
-    def _open(
-        self,
-        *,
-        operation_id_ptr: OperationIdPointer,
-        cancel: Cancel,
-    ) -> None:
+    def _open_alloc(self) -> None:
         options_ptr = self.ffi_mapping.shared_mapping.alloc_driver_options()
         options = cast(options_ptr, POINTER(DriverOptions))
 
@@ -737,6 +753,12 @@ class Netconf:
         finally:
             self.ffi_mapping.shared_mapping.free_driver_options(options_ptr=options_ptr)
 
+    def _open(
+        self,
+        *,
+        operation_id_ptr: OperationIdPointer,
+        cancel: Cancel,
+    ) -> None:
         try:
             self.ffi_mapping.netconf_mapping.open(
                 ptr=self._ptr_or_exception(),
@@ -749,6 +771,37 @@ class Netconf:
             raise
 
     @handle_operation_timeout
+    def _open_post_alloc(
+        self,
+        *,
+        operation_timeout_ns: int | None = None,
+        cancel: Cancel,
+    ) -> Result:
+        # only used in the decorator
+        _ = operation_timeout_ns
+
+        operation_id_ptr = OperationIdPointer(c_uint32(0))
+
+        self._open(operation_id_ptr=operation_id_ptr, cancel=cancel)
+
+        return self._get_result(operation_id_ptr=operation_id_ptr, cancel=cancel)
+
+    @handle_operation_timeout_async
+    async def _open_post_alloc_async(
+        self,
+        *,
+        operation_timeout_ns: int | None = None,
+        cancel: Cancel,
+    ) -> Result:
+        # only used in the decorator
+        _ = operation_timeout_ns
+
+        operation_id_ptr = OperationIdPointer(c_uint32(0))
+
+        self._open(operation_id_ptr=operation_id_ptr, cancel=cancel)
+
+        return await self._get_result_async(operation_id_ptr=operation_id_ptr, cancel=cancel)
+
     def open(
         self,
         *,
@@ -772,16 +825,12 @@ class Netconf:
         if cancel is None:
             cancel = Cancel()
 
-        # only used in the decorator
-        _ = operation_timeout_ns
+        # the driver must be allocated before the operation timeout decorator runs, as the
+        # decorator sets the timeout on the (allocated) driver
+        self._open_alloc()
 
-        operation_id_ptr = OperationIdPointer(c_uint32(0))
+        return self._open_post_alloc(operation_timeout_ns=operation_timeout_ns, cancel=cancel)
 
-        self._open(operation_id_ptr=operation_id_ptr, cancel=cancel)
-
-        return self._get_result(operation_id_ptr=operation_id_ptr, cancel=cancel)
-
-    @handle_operation_timeout_async
     async def open_async(
         self,
         *,
@@ -805,14 +854,13 @@ class Netconf:
         if cancel is None:
             cancel = Cancel()
 
-        # only used in the decorator
-        _ = operation_timeout_ns
+        # the driver must be allocated before the operation timeout decorator runs, as the
+        # decorator sets the timeout on the (allocated) driver
+        self._open_alloc()
 
-        operation_id_ptr = OperationIdPointer(c_uint32(0))
-
-        self._open(operation_id_ptr=operation_id_ptr, cancel=cancel)
-
-        return await self._get_result_async(operation_id_ptr=operation_id_ptr, cancel=cancel)
+        return await self._open_post_alloc_async(
+            operation_timeout_ns=operation_timeout_ns, cancel=cancel
+        )
 
     def _close(
         self,
@@ -969,12 +1017,12 @@ class Netconf:
             last_err_string=last_err_string,
         )
 
-        err_contents = err_slice.contents.get_decoded_contents()
-        if err_contents:
-            if last_err_string:
-                err_contents += f": {last_err_string.contents.get_decoded_contents()}"
-
-            raise OperationException(err_contents)
+        err_name = err_slice.contents.get_decoded_contents()
+        if err_name:
+            raise operation_exception(
+                error_name=err_name,
+                last_error=last_err_string.contents.get_decoded_contents(),
+            )
 
         return Result(
             input_=input_slice.contents.get_decoded_contents(),
@@ -1047,12 +1095,12 @@ class Netconf:
             last_err_string=last_err_string,
         )
 
-        err_contents = err_slice.contents.get_decoded_contents()
-        if err_contents:
-            if last_err_string:
-                err_contents += f": {last_err_string.contents.get_decoded_contents()}"
-
-            raise OperationException(err_contents)
+        err_name = err_slice.contents.get_decoded_contents()
+        if err_name:
+            raise operation_exception(
+                error_name=err_name,
+                last_error=last_err_string.contents.get_decoded_contents(),
+            )
 
         return Result(
             input_=input_slice.contents.get_decoded_contents(),

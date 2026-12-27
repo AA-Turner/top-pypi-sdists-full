@@ -5,14 +5,18 @@ __all__ = (
     "tox_before_run_commands",
 )
 
+from io import BytesIO
 from logging import getLogger
-from typing import Dict, Iterable, List, Mapping, Optional, Tuple, Union
+from typing import Dict, List, Mapping, Union
 import os
+import posixpath
+import shlex
 import socket
 import sys
+import tarfile
 import time
 
-from docker.errors import ImageNotFound, NotFound
+from docker.errors import APIError, ImageNotFound
 from docker.models.containers import Container
 from tox.config.cli.parser import ToxParser
 from tox.config.loader.section import Section
@@ -28,6 +32,7 @@ from tox_docker.config import (
     ContainerConfig,
     DockerConfigSet,
     parse_container_config,
+    runas_name,
     RunningContainers,
 )
 
@@ -43,15 +48,23 @@ class HealthCheckFailed(Exception):
 def get_gateway_ip(container: Container) -> str:
     gateway = os.getenv("TOX_DOCKER_GATEWAY")
     if gateway:
-        ip = socket.gethostbyname(gateway)
-    elif sys.platform == "darwin":
+        return socket.gethostbyname(gateway)
+    if sys.platform == "darwin":
         # https://docs.docker.com/docker-for-mac/networking/#use-cases-and-workarounds:
         # there is no bridge network available in Docker for Mac, and exposed ports are
         # made available on localhost (but 0.0.0.0 works just as well)
-        ip = "0.0.0.0"
-    else:
-        ip = container.attrs["NetworkSettings"]["Gateway"] or "0.0.0.0"
-    return ip
+        return "0.0.0.0"
+    network_settings = container.attrs["NetworkSettings"]
+    for network in network_settings.get("Networks", {}).values():
+        # preferred interface as of v1.21 API (docker 1.9.0, 2015-11-03)
+        # note behavior may not be correct if there are multiple networks.
+        # a more robust approach may be to prefer specific networks, i.e. "bridge"
+        if ip := network.get("Gateway"):
+            return ip
+    if ip := network_settings.get("Gateway"):
+        # deprecated interface, removed in v1.52 API (docker 29.0.0, 2025-11-10)
+        return ip
+    return "0.0.0.0"
 
 
 def escape_env_var(varname: str) -> str:
@@ -125,14 +138,15 @@ def docker_pull(container_config: ContainerConfig) -> None:
     assert container_config.image
 
     docker = docker_module.from_env(version="auto")
+    image = container_config.image
+    image_ref = f"{image.name}@{image.digest}" if image.digest else str(image)
 
     try:
-        docker.images.get(str(container_config.image))
+        container_config.runnable_image = docker.images.get(image_ref)
     except ImageNotFound:
-        log(f"pull {container_config.image!r} (from {container_config.name!r})")
-        docker.images.pull(container_config.image.name, tag=container_config.image.tag)
-
-    container_config.runnable_image = docker.images.get(str(container_config.image))
+        log(f"pull {image!r} (from {container_config.name!r})")
+        docker.images.pull(image.name, tag=image.digest or image.tag)
+        container_config.runnable_image = docker.images.get(image_ref)
 
 
 def docker_build(container_config: ContainerConfig) -> None:
@@ -162,6 +176,7 @@ def docker_build(container_config: ContainerConfig) -> None:
 def docker_run(
     container_config: ContainerConfig,
     running_containers: RunningContainers,
+    env_name: str,
 ) -> Container:
     docker = docker_module.from_env(version="auto")
 
@@ -181,27 +196,35 @@ def docker_run(
 
     links = {}
     for link in container_config.links:
-        if link.target not in running_containers:
+        target = runas_name(link.target)
+        if target not in running_containers:
             raise ValueError(
                 f"Container {link.target!r} not running; it must come before {container_config.name!r} in the docker= list"
             )
-        other_container = running_containers[link.target]
+        other_container = running_containers[target]
         links[other_container.id] = link.alias
 
     for mount in container_config.mounts:
         source = mount["Source"]
-        if not os.path.exists(source):
+        if mount["Type"] != "tmpfs" and not os.path.exists(source):
             raise ValueError(f"Volume source {source!r} does not exist")
 
     assert container_config.runnable_image
     image_name = container_config.image or container_config.runnable_image.short_id
     log(f"run {image_name!r} (from {container_config.name!r})")
 
+    labels = {
+        "tox-docker.container-name": container_config.name,
+        "tox-docker.env-name": env_name,
+        "tox-docker.pid": str(os.getpid()),
+    }
+
     container = docker.containers.run(
         container_config.runnable_image.id,
         name=container_config.runas_name,
         detach=True,
         environment=container_config.environment,
+        labels=labels,
         healthcheck=healthcheck or None,
         links=links,
         ports=ports,
@@ -210,6 +233,61 @@ def docker_run(
     )
     container.reload()  # TODO: why do we need this?
     return container
+
+
+def format_env_file(env: Mapping[str, str]) -> str:
+    lines = [f"export {key}={shlex.quote(value)}" for key, value in sorted(env.items())]
+    return "\n".join(lines) + "\n"
+
+
+def docker_write_env_file(
+    container_config: ContainerConfig, container: Container
+) -> None:
+    path = container_config.write_env_file
+    assert path
+
+    try:
+        container.reload()
+        env = get_env_vars(container_config, container)
+        content = format_env_file(env).encode()
+        log(f"write {path!r} (from {container_config.name!r})")
+
+        # The parent directory must already exist; Docker extracts the archive
+        # into it and does not create missing parents. put_archive can make the
+        # destination visible before the contents are written, so write a
+        # temporary name in the same directory and rename it into place.
+        directory, filename = posixpath.split(path)
+        tmp_name = f".{filename}.tox-docker.tmp"
+        tmp_path = posixpath.join(directory, tmp_name)
+        archive_bytes = BytesIO()
+
+        with tarfile.open(fileobj=archive_bytes, mode="w") as tar:
+            info = tarfile.TarInfo(name=tmp_name)
+            info.size = len(content)
+            info.mode = 0o644
+            info.mtime = int(time.time())
+            tar.addfile(info, BytesIO(content))
+
+        archive_bytes.seek(0)
+
+        if not container.put_archive(directory, archive_bytes.getvalue()):
+            raise RuntimeError(
+                f"failed to write {path!r} into {container_config.name!r}"
+            )
+
+        # put_archive stores the file as uid 0, so rename it as uid 0 too.
+        # "0" works even when the image has no user named root.
+        exit_code, output = container.exec_run(["mv", "-f", tmp_path, path], user="0")
+        if exit_code != 0:
+            detail = output.decode().strip() if output else ""
+            message = f"failed to write {path!r} into {container_config.name!r}"
+            if detail:
+                message = f"{message}: {detail}"
+            raise RuntimeError(message)
+    except APIError as error:
+        raise RuntimeError(
+            f"failed to write {path!r} into {container_config.name!r}: {error}"
+        ) from error
 
 
 def docker_health_check(
@@ -221,14 +299,22 @@ def docker_health_check(
         log(f"health check {container_config.name!r}")
         while True:
             container.reload()
-            health = container.attrs["State"]["Health"]["Status"]
-            if health == "healthy":
+            health = container.attrs["State"]["Health"]
+            status = health["Status"]
+            if status == "healthy":
                 break
-            elif health == "starting":
+            elif status == "starting":
                 time.sleep(0.1)
-            elif health == "unhealthy":
+            elif status == "unhealthy":
                 # the health check failed after its own timeout
                 msg = f"{container_config.image!r} (from {container_config.name!r}) failed health check"
+                for attempt in reversed(health.get("Log") or []):
+                    if attempt.get("ExitCode") == 0:
+                        break
+                    output = (attempt.get("Output") or "").strip()
+                    if output:
+                        msg += f": {output}"
+                        break
                 raise HealthCheckFailed(msg)
 
 
@@ -238,19 +324,6 @@ def docker_stop(container_config: ContainerConfig, container: Container) -> None
         container.remove(v=True, force=True)
     else:
         log(f"leave '{container.short_id}' (from {container_config.name!r}) running")
-
-
-def docker_get(container_config: ContainerConfig) -> Optional[Container]:
-    docker = docker_module.from_env(version="auto")
-    try:
-        return docker.containers.get(container_config.runas_name)
-    except NotFound:
-        return None
-
-
-def stop_containers(containers: Iterable[Tuple[ContainerConfig, Container]]) -> None:
-    for container_config, container in containers:
-        docker_stop(container_config, container)
 
 
 @impl
@@ -297,22 +370,31 @@ def tox_before_run_commands(tox_env: ToxEnv) -> None:
 
     config_and_container = []
     running_containers: RunningContainers = {}
-    for container_config in container_configs:
-        container = docker_run(container_config, running_containers)
-        config_and_container.append((container_config, container))
-        running_containers[container_config.runas_name] = container
+    try:
+        for container_config in container_configs:
+            container = docker_run(container_config, running_containers, tox_env.name)
+            config_and_container.append((container_config, container))
+            running_containers[container_config.runas_name] = container
+            if container_config.write_env_file:
+                docker_write_env_file(container_config, container)
 
-    for container_config, container in config_and_container:
+        for container_config, container in config_and_container:
+            try:
+                docker_health_check(container_config, container)
+            except HealthCheckFailed as error:
+                tox_env.interrupt()
+                raise Fail(str(error)) from error
+
+            tox_env.conf["set_env"].update(get_env_vars(container_config, container))
+    except BaseException:
+        # tox does not call tox_after_run_commands when this hook raises, so
+        # remove the containers started so far before letting the error out;
+        # if that fails too, log it and raise the original error
         try:
-            docker_health_check(container_config, container)
-        except HealthCheckFailed:
-            tox_env.interrupt()
             clean_up_containers(tox_env)
-            raise Fail(
-                f"{container_config.image!r} (from {container_config.name!r}) failed health check"
-            )
-
-        tox_env.conf["set_env"].update(get_env_vars(container_config, container))
+        except Exception as cleanup_error:
+            log(f"failed to clean up containers: {cleanup_error}")
+        raise
 
 
 @impl
@@ -323,19 +405,39 @@ def tox_after_run_commands(
 
 
 def clean_up_containers(tox_env: ToxEnv) -> None:
+    """
+    Remove the containers this tox process started for the env
+
+    Called after the env's commands run, and also when starting containers
+    fails partway through, since tox doesn't call tox_after_run_commands
+    then.
+
+    All containers created for the ``tox_env`` are looked up by labels set
+    in :func:`docker_run`, and stopped. This is safe to call even if
+    containers were created but not yet started.
+
+    Containers named in --docker-dont-stop are left running. An error
+    removing a container is raised to the caller.
+
+    """
+    docker = docker_module.from_env(version="auto")
+    containers = docker.containers.list(
+        all=True,
+        filters={
+            "label": [
+                f"tox-docker.env-name={tox_env.name}",
+                f"tox-docker.pid={os.getpid()}",
+            ]
+        },
+    )
+    by_name = {c.labels.get("tox-docker.container-name"): c for c in containers}
+
     docker_confs = tox_env.conf.load("docker")
-
-    container_configs = [
-        parse_container_config(docker_conf) for docker_conf in docker_confs
-    ]
-
-    configs_and_containers = []
-    for config in container_configs:
-        container = docker_get(config)
+    for docker_conf in docker_confs:
+        container_config = parse_container_config(docker_conf)
+        container = by_name.get(container_config.name)
         if container:
-            configs_and_containers.append((config, container))
-
-    stop_containers(configs_and_containers)
+            docker_stop(container_config, container)
 
 
 @impl

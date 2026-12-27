@@ -44,6 +44,10 @@ class Context:
         """Add a function to the context."""
         ...
 
+    def _add_stdlib_function(self, name: str, function: Callable[..., Any]) -> None:
+        """Add a function of cel.stdlib, which calls the native version where there is one."""
+        ...
+
     def set_variable_resolver(self, resolver: Callable[[str], Any]) -> None:
         """Register a callback for lazy variable resolution.
 
@@ -64,16 +68,26 @@ class Program:
         """The original CEL source this program was compiled from."""
         ...
 
-    def execute(self, context: Optional[Union[Dict[str, Any], Context]] = None) -> Any:
-        """Execute the compiled program with an optional context."""
+    def execute(
+        self,
+        context: Optional[Union[Dict[str, Any], Context]] = None,
+        *,
+        timeout: Optional[float] = None,
+        max_iterations: Optional[int] = None,
+    ) -> Any:
+        """Execute the compiled program with an optional context.
+
+        ``timeout`` is in seconds and raises TimeoutError. ``max_iterations`` bounds
+        the macro iterations of the whole expression and raises RuntimeError.
+        """
         ...
 
     def variables(self) -> list[str]:
         """Return the sorted variable names this expression references.
 
         Performs static analysis without evaluating the expression. Names bound
-        by comprehension macros (e.g. the ``x`` in ``[1, 2].map(x, x * 2)``) are
-        included, since they appear as identifiers.
+        by comprehension macros (e.g. the ``x`` in ``[1, 2].map(x, x * 2)``) or by
+        ``cel.bind`` are left out, since the context does not supply them.
         """
         ...
 
@@ -108,6 +122,9 @@ class OptionalValue:
 def evaluate(
     src: str,
     evaluation_context: Optional[Union[Dict[str, Any], Context]] = None,
+    *,
+    timeout: Optional[float] = None,
+    max_iterations: Optional[int] = None,
 ) -> Any:
     """
     Evaluate a CEL expression.
@@ -115,6 +132,9 @@ def evaluate(
     Args:
         src: The CEL expression to evaluate
         evaluation_context: Optional context with variables and functions
+        timeout: Longest time to evaluate for, in seconds. Raises TimeoutError
+        max_iterations: Most macro iterations to run, over the whole expression.
+            Raises RuntimeError
 
     Returns:
         The result of evaluating the expression

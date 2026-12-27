@@ -837,6 +837,59 @@ def _entity_field(name: str, label: str, *, required: bool = True) -> FieldSpec:
     )
 
 
+def _place_fields(
+    replaces: str, lanelet_help: str, *, lateral: bool = True
+) -> tuple[FieldSpec, ...]:
+    """Where a card's place is: a route pose, which takes the place of
+    *replaces*, or a lanelet, s and (*lateral*) t."""
+    along = (
+        FieldSpec(
+            name="route_pose",
+            label="Route pose",
+            kind="route_trajectory",
+            default=None,
+            required=False,
+            help=(
+                "The place as one route vertex ('kind key=value ...', as Route "
+                "vertices take them), placed on the scenario's route (one "
+                "without an anchor follows the ego, placed afresh every "
+                f"tick); it takes the place of {replaces}."
+            ),
+        ),
+        FieldSpec(
+            name="lanelet_id",
+            label="Lanelet",
+            kind="lanelet",
+            default=0,
+            required=False,
+            help=lanelet_help,
+        ),
+        FieldSpec(
+            name="s",
+            label="s",
+            kind="number",
+            default=0.0,
+            required=False,
+            unit="m",
+            help="Along the lanelet from its start.",
+        ),
+    )
+    if not lateral:
+        return along
+    return (
+        *along,
+        FieldSpec(
+            name="t",
+            label="t",
+            kind="number",
+            default=0.0,
+            required=False,
+            unit="m",
+            help="Off the centreline, positive to the left.",
+        ),
+    )
+
+
 def _temporary_stop_fields(place: str) -> tuple[FieldSpec, ...]:
     """Return what makes a temporary stop: how near *place*, how still, how long."""
     return (
@@ -2675,6 +2728,19 @@ register_action_spec(
                 kind="bool",
                 default=True,
             ),
+            FieldSpec(
+                name="close_road",
+                label="Close the whole road",
+                kind="bool",
+                default=False,
+                required=False,
+                help=(
+                    "Where the work starts and where it ends, a barricade of "
+                    "barriers across every lane of the road, both ways, read "
+                    "off the map; the backend's closure and clearing take in "
+                    "every one of those lanes."
+                ),
+            ),
         ),
         description=(
             "TeraSim's construction zone: warning signs, an entry taper of "
@@ -3337,6 +3403,21 @@ register_action_spec(
                 help="Set a pedestrian's to what it can walk or run.",
             ),
             FieldSpec(
+                name="min_speed_ms",
+                label="Min speed",
+                kind="number",
+                minimum=0.0,
+                default=None,
+                required=False,
+                unit="m/s",
+                help=(
+                    "The least pace it is planned at: early, it holds this and "
+                    "arrives early rather than slow down to wait for the "
+                    "partner (late, it still speeds up). At most the final "
+                    "speed. Empty: down to a standstill."
+                ),
+            ),
+            FieldSpec(
                 name="start",
                 label="Start",
                 kind="select",
@@ -3912,11 +3993,11 @@ register_action_spec(
                     "approach=same|left|right|opposite|kerb|offside distance= "
                     "turn= offset= yaw= d_lane= side= path= "
                     "origin=entry|cross|centre | "
-                    "crosswalk junction= leg=entry|exit side=left|right|kerb|opposite "
+                    "crosswalk junction= leg=entry|exit segment= side=left|right|kerb|opposite "
                     "along= yaw= | roadside ds= side=left|right|kerb|opposite "
-                    "kerb_distance= yaw= anchor=.  "
-                    "ds counts from the anchor (start, end, segment:K:start|end, "
-                    "junction:K:entry|exit|centre, cross:K:<approach>:<turn>) or, "
+                    "kerb_distance= kerb_to=centre|near_side yaw= anchor=.  "
+                    "ds counts from the anchor (start, end, segment:K:start|end|crosswalk, "
+                    "junction:K:entry|exit|centre|stop, cross:K:<approach>:<turn>) or, "
                     "without one, from the ego.  A crossing's distance counts "
                     "from its junction entry, or with origin=cross from where it "
                     "crosses the route, origin=centre from its point nearest the "
@@ -4241,9 +4322,9 @@ register_action_spec(
         ),
         description=(
             "Jump a junction's controller to one of the phases this scenario "
-            "declares.  A phase names every signal the controller drives, so "
-            "the junction goes to a consistent state rather than one light at "
-            "a time."
+            "declares.  The jump sets every signal that phase states at once, "
+            "rather than one light at a time; a signal it leaves out keeps its "
+            "colour, so a phase meant as a jump target is best written whole."
         ),
     )
 )
@@ -4666,42 +4747,16 @@ register_condition_spec(
         ),
         fields=(
             _entity_field("entity", "Subject"),
-            FieldSpec(
-                name="route_pose",
-                label="Route pose",
-                kind="route_trajectory",
-                default=None,
-                required=False,
-                help=(
-                    "The place as one route vertex ('kind key=value ...', as Route "
-                    "vertices take them), placed on the scenario's route (one "
-                    "without an anchor follows the ego, placed afresh every "
-                    "tick); it "
-                    "takes the place of lanelet and s."
-                ),
-            ),
-            FieldSpec(
-                name="lanelet_id",
-                label="Lanelet",
-                kind="lanelet",
-                default=0,
-                required=False,
-                help=(
+            *_place_fields(
+                "lanelet and s",
+                (
                     "The lanelet holding the place to measure to (with no route "
                     "pose).  Unlike "
                     "Position (Lanelet2), which asks whether the entity is on "
                     "a lane, this measures to a point: say where along the "
                     "lanelet with s."
                 ),
-            ),
-            FieldSpec(
-                name="s",
-                label="s",
-                kind="number",
-                default=0.0,
-                required=False,
-                unit="m",
-                help="Along the lanelet from its start.",
+                lateral=False,
             ),
             _rule_field(),
             FieldSpec(
@@ -4711,11 +4766,186 @@ register_condition_spec(
                 default=20.0,
                 unit="m",
             ),
+            FieldSpec(
+                name="distance_type",
+                label="Component",
+                kind="select",
+                default="EUCLIDEAN",
+                options=(
+                    SelectOption("EUCLIDEAN", "Straight line"),
+                    SelectOption("LONGITUDINAL", "Along the place's lane"),
+                    SelectOption("LATERAL", "Across the place's lane"),
+                ),
+                required=False,
+                help=(
+                    "Which part of the separation is meant.  Across the "
+                    "place's lane is how far the subject is from that lane's "
+                    "centreline at the place: whether it has left a lane, "
+                    "measured to a route pose on it, whatever how far ahead "
+                    "or behind the pose falls where the lane and the route "
+                    "do not run alike."
+                ),
+            ),
             _tolerance_field("m", "0.5 m"),
         ),
         description=(
             "Distance from an entity to a place on the map -- a stop line, a "
             "conflict point.  Use Distance for the gap between two vehicles."
+        ),
+    )
+)
+
+
+def _sight_state_field() -> FieldSpec:
+    return FieldSpec(
+        name="state",
+        label="Is",
+        kind="select",
+        default="HIDDEN",
+        options=(
+            SelectOption("HIDDEN", "Hidden (in a blind spot)"),
+            SelectOption("VISIBLE", "Visible"),
+        ),
+        help=(
+            "Hidden: every line of sight to it is cut by another road user's "
+            "or prop's bounding box, or by the static background.  Visible: "
+            "some of it is seen."
+        ),
+    )
+
+
+def _sight_eye_fields() -> tuple[FieldSpec, ...]:
+    """Where a sight card's observer looks from, and what else hides."""
+    return (
+        FieldSpec(
+            name="eye_height",
+            label="Eye height",
+            kind="number",
+            minimum=0.0,
+            default=1.2,
+            required=False,
+            unit="m",
+            help="Above the bottom of the observer's bounding box, at its middle.",
+        ),
+        FieldSpec(
+            name="layer",
+            label="Hidden by",
+            kind="select",
+            default="ALL",
+            options=(
+                SelectOption("ALL", "Road users, props and static background"),
+                SelectOption("DYNAMIC", "Road users and props only"),
+                SelectOption("STATIC", "Static background only"),
+            ),
+            required=False,
+            help=(
+                "Which layer hides.  Road users and props: their bounding "
+                "boxes, moving or not.  Static background: the buildings, walls "
+                "and hedges of the point cloud map of a content pack's Autoware "
+                "map; alone, it is refused at run time on a map without one."
+            ),
+        ),
+    )
+
+
+register_condition_spec(
+    ConditionSpec(
+        type_id="entity_sight",
+        title="Entity in sight",
+        category="Relative",
+        builder="build_entity_sight_condition",
+        target="..conditions:EntitySightCondition",
+        visual=ConditionVisual(
+            metric="Sight",
+            subject="observer",
+            target="target",
+            details=("state", "layer", "eye_height"),
+        ),
+        fields=(
+            _entity_field("observer", "Observer"),
+            _entity_field("target", "Target"),
+            _sight_state_field(),
+            *_sight_eye_fields(),
+        ),
+        description=(
+            "Whether one entity sees another, or has it in a blind spot: "
+            "behind the bounding box of another road user or prop, moving or "
+            "not, or behind the map's static background."
+        ),
+    )
+)
+
+register_condition_spec(
+    ConditionSpec(
+        type_id="place_sight",
+        title="Place in sight",
+        category="Relative",
+        builder="build_place_sight_condition",
+        target="..conditions:PlaceSightCondition",
+        builds=(
+            BuiltArgument(
+                kwarg="position",
+                target="..trajectory.authoring:authored_place",
+                parts=(
+                    BuiltPart(
+                        args=(
+                            ("lanelet_id", "lanelet_id"),
+                            ("s", "s"),
+                            ("t", "t"),
+                            ("route_vertex", "route_pose"),
+                        )
+                    ),
+                ),
+            ),
+        ),
+        visual=ConditionVisual(
+            metric="Sight",
+            subject="observer",
+            target="lanelet_id",
+            target_prefix="Lanelet",
+            details=("s", "state", "layer", "eye_height"),
+        ),
+        fields=(
+            _entity_field("observer", "Observer"),
+            *_place_fields(
+                "lanelet, s and t",
+                "The lanelet holding the place (with no route pose).",
+            ),
+            _sight_state_field(),
+            FieldSpec(
+                name="length",
+                label="Length",
+                kind="number",
+                exclusive_minimum=0.0,
+                default=0.6,
+                required=False,
+                unit="m",
+                help="Of what is to stand there, along its heading: a walker's.",
+            ),
+            FieldSpec(
+                name="width",
+                label="Width",
+                kind="number",
+                exclusive_minimum=0.0,
+                default=0.6,
+                required=False,
+                unit="m",
+            ),
+            FieldSpec(
+                name="height",
+                label="Height",
+                kind="number",
+                exclusive_minimum=0.0,
+                default=1.7,
+                required=False,
+                unit="m",
+            ),
+            *_sight_eye_fields(),
+        ),
+        description=(
+            "Whether an entity would see something standing at a place, or has "
+            "the place in a blind spot -- where an entity is to appear, so it "
+            "is brought in unseen, behind a truck passing by, say."
         ),
     )
 )
@@ -5125,6 +5355,89 @@ register_condition_spec(
             "scenario's route, measured on the route whichever lane it is in. "
             "Needs the scenario's route search.  Usable as a trigger and as a "
             "waypoint condition."
+        ),
+    )
+)
+
+register_condition_spec(
+    ConditionSpec(
+        type_id="route_arrival_time",
+        title="Route arrival time",
+        category="Entity",
+        builder="build_route_arrival_time_condition",
+        target="..conditions:RouteArrivalTimeCondition",
+        argmap=(("entity", "entity_name"),),
+        visual=ConditionVisual(
+            metric="Time to route point",
+            subject="entity",
+            rule="rule",
+            value="seconds",
+            unit="s",
+            details=("anchor", "value"),
+        ),
+        fields=(
+            _entity_field("entity", "Subject", required=False),
+            _rule_field("less_than_or_equal"),
+            FieldSpec(
+                name="seconds",
+                label="Time",
+                kind="number",
+                default=5.0,
+                unit="s",
+                minimum=0.0,
+                help=(
+                    "The distance still to go to the point over the entity's "
+                    "present speed: 0 at or past it, infinite while it stands "
+                    "short of it (so a 'less than' rule waits for it to move)."
+                ),
+            ),
+            FieldSpec(
+                name="anchor",
+                label="From",
+                kind="text",
+                default=None,
+                required=False,
+                help=(
+                    "The route point counted from, as Route progress names it: "
+                    "start (when none is given), end, segment:K:start, "
+                    "segment:K:end, junction:K:entry, junction:K:exit, "
+                    "junction:K:centre or cross:K:<approach>[:<turn>[:<path>]]. "
+                    "None with a partner: the partner's place gives the point."
+                ),
+            ),
+            FieldSpec(
+                name="value",
+                label="Distance",
+                kind="number",
+                default=0.0,
+                unit="m",
+                required=False,
+                help="The point this far past the anchor; negative is before it.",
+            ),
+            _tolerance_field("s", "0.1 s"),
+            _entity_field("partner", "Crossing road user", required=False),
+            FieldSpec(
+                name="partner_speed_ms",
+                label="Its speed",
+                kind="number",
+                default=None,
+                unit="m/s",
+                required=False,
+                exclusive_minimum=0.0,
+                help=(
+                    "With a partner: its speed to the route.  The point is "
+                    "where the partner is abreast of on the route, and the "
+                    "time compared is the entity's time to it less the "
+                    "partner's distance from the route over this speed."
+                ),
+            ),
+        ),
+        description=(
+            "How soon an entity (the ego when none is named) reaches a point of "
+            "the scenario's route at its present speed: the distance still to "
+            "go along the route over its speed.  Times an event by when the "
+            "entity will get somewhere rather than by where it is.  Needs the "
+            "scenario's route search."
         ),
     )
 )
@@ -5774,45 +6087,9 @@ register_condition_spec(
             details=("s",),
         ),
         fields=(
-            FieldSpec(
-                name="route_pose",
-                label="Route pose",
-                kind="route_trajectory",
-                default=None,
-                required=False,
-                help=(
-                    "The place as one route vertex ('kind key=value ...', as Route "
-                    "vertices take them), placed on the scenario's route (one "
-                    "without an anchor follows the ego, placed afresh every "
-                    "tick); it "
-                    "takes the place of lanelet, s, t and heading."
-                ),
-            ),
-            FieldSpec(
-                name="lanelet_id",
-                label="Lanelet",
-                kind="lanelet",
-                default=0,
-                required=False,
-                help="The lanelet holding the place's centre (with no route pose).",
-            ),
-            FieldSpec(
-                name="s",
-                label="s",
-                kind="number",
-                default=0.0,
-                required=False,
-                unit="m",
-                help="Along the lanelet from its start.",
-            ),
-            FieldSpec(
-                name="t",
-                label="t",
-                kind="number",
-                default=0.0,
-                required=False,
-                unit="m",
-                help="Off the centreline, positive to the left.",
+            *_place_fields(
+                "lanelet, s, t and heading",
+                "The lanelet holding the place's centre (with no route pose).",
             ),
             FieldSpec(
                 name="heading",

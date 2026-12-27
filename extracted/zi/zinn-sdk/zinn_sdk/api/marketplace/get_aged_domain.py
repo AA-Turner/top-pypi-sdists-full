@@ -80,14 +80,15 @@ def sync_detailed(
 
      Everything V1's `/domains/domain/<pk>` shows — DR/DA/TF/CF/RD, monthly traffic, indexed / Wikipedia
     / Google News, language, categories, description, possible use, history from (`date_added_on`) —
-    plus the last LIVE availability answer (`live`), the price in the visitor's currency as an
-    approximation (`price_local`, plain conversion — the charge is USD), a Wayback Machine link and up
-    to six similar domains on sale (same first category, nearest DR). A sold domain still answers, with
-    `available: false`, so an old link says so and offers others. `enquire_only` is true when the source
-    marks it or its price is above the shop settings' self-serve ceiling. FIXQUEUE r98: `description`
-    (the supplier's English) is served in the reader's language — `locale` when supported, else the
-    account's — translated on the first view of a domain on sale and cached by content hash; a slow or
-    failed translation answers the English.
+    plus the last LIVE availability answer (`live`), the price in the organisation's billing currency as
+    an approximation (`price_local`, plain conversion; a euro or pound basket is charged this same
+    conversion, any other US dollars), a Wayback Machine link and up to six similar domains on sale
+    (same first category, nearest DR). A sold domain still answers, with `available: false`, so an old
+    link says so and offers others. `enquire_only` is true when the source marks it or its price is
+    above the shop settings' self-serve ceiling. FIXQUEUE r98: `description` (the supplier's English) is
+    served in the reader's language — `locale` when supported, else the account's — translated on the
+    first view of a domain on sale and cached by content hash; a slow or failed translation answers the
+    English.
 
     Args:
         domain_id (UUID):
@@ -123,14 +124,15 @@ def sync(
 
      Everything V1's `/domains/domain/<pk>` shows — DR/DA/TF/CF/RD, monthly traffic, indexed / Wikipedia
     / Google News, language, categories, description, possible use, history from (`date_added_on`) —
-    plus the last LIVE availability answer (`live`), the price in the visitor's currency as an
-    approximation (`price_local`, plain conversion — the charge is USD), a Wayback Machine link and up
-    to six similar domains on sale (same first category, nearest DR). A sold domain still answers, with
-    `available: false`, so an old link says so and offers others. `enquire_only` is true when the source
-    marks it or its price is above the shop settings' self-serve ceiling. FIXQUEUE r98: `description`
-    (the supplier's English) is served in the reader's language — `locale` when supported, else the
-    account's — translated on the first view of a domain on sale and cached by content hash; a slow or
-    failed translation answers the English.
+    plus the last LIVE availability answer (`live`), the price in the organisation's billing currency as
+    an approximation (`price_local`, plain conversion; a euro or pound basket is charged this same
+    conversion, any other US dollars), a Wayback Machine link and up to six similar domains on sale
+    (same first category, nearest DR). A sold domain still answers, with `available: false`, so an old
+    link says so and offers others. `enquire_only` is true when the source marks it or its price is
+    above the shop settings' self-serve ceiling. FIXQUEUE r98: `description` (the supplier's English) is
+    served in the reader's language — `locale` when supported, else the account's — translated on the
+    first view of a domain on sale and cached by content hash; a slow or failed translation answers the
+    English.
 
     Args:
         domain_id (UUID):
@@ -161,14 +163,15 @@ async def asyncio_detailed(
 
      Everything V1's `/domains/domain/<pk>` shows — DR/DA/TF/CF/RD, monthly traffic, indexed / Wikipedia
     / Google News, language, categories, description, possible use, history from (`date_added_on`) —
-    plus the last LIVE availability answer (`live`), the price in the visitor's currency as an
-    approximation (`price_local`, plain conversion — the charge is USD), a Wayback Machine link and up
-    to six similar domains on sale (same first category, nearest DR). A sold domain still answers, with
-    `available: false`, so an old link says so and offers others. `enquire_only` is true when the source
-    marks it or its price is above the shop settings' self-serve ceiling. FIXQUEUE r98: `description`
-    (the supplier's English) is served in the reader's language — `locale` when supported, else the
-    account's — translated on the first view of a domain on sale and cached by content hash; a slow or
-    failed translation answers the English.
+    plus the last LIVE availability answer (`live`), the price in the organisation's billing currency as
+    an approximation (`price_local`, plain conversion; a euro or pound basket is charged this same
+    conversion, any other US dollars), a Wayback Machine link and up to six similar domains on sale
+    (same first category, nearest DR). A sold domain still answers, with `available: false`, so an old
+    link says so and offers others. `enquire_only` is true when the source marks it or its price is
+    above the shop settings' self-serve ceiling. FIXQUEUE r98: `description` (the supplier's English) is
+    served in the reader's language — `locale` when supported, else the account's — translated on the
+    first view of a domain on sale and cached by content hash; a slow or failed translation answers the
+    English.
 
     Args:
         domain_id (UUID):
@@ -202,14 +205,15 @@ async def asyncio(
 
      Everything V1's `/domains/domain/<pk>` shows — DR/DA/TF/CF/RD, monthly traffic, indexed / Wikipedia
     / Google News, language, categories, description, possible use, history from (`date_added_on`) —
-    plus the last LIVE availability answer (`live`), the price in the visitor's currency as an
-    approximation (`price_local`, plain conversion — the charge is USD), a Wayback Machine link and up
-    to six similar domains on sale (same first category, nearest DR). A sold domain still answers, with
-    `available: false`, so an old link says so and offers others. `enquire_only` is true when the source
-    marks it or its price is above the shop settings' self-serve ceiling. FIXQUEUE r98: `description`
-    (the supplier's English) is served in the reader's language — `locale` when supported, else the
-    account's — translated on the first view of a domain on sale and cached by content hash; a slow or
-    failed translation answers the English.
+    plus the last LIVE availability answer (`live`), the price in the organisation's billing currency as
+    an approximation (`price_local`, plain conversion; a euro or pound basket is charged this same
+    conversion, any other US dollars), a Wayback Machine link and up to six similar domains on sale
+    (same first category, nearest DR). A sold domain still answers, with `available: false`, so an old
+    link says so and offers others. `enquire_only` is true when the source marks it or its price is
+    above the shop settings' self-serve ceiling. FIXQUEUE r98: `description` (the supplier's English) is
+    served in the reader's language — `locale` when supported, else the account's — translated on the
+    first view of a domain on sale and cached by content hash; a slow or failed translation answers the
+    English.
 
     Args:
         domain_id (UUID):

@@ -117,6 +117,7 @@ class ProjectAdminMixin:
         project_id: str,
         *,
         name: str | None = None,
+        group: str | None = None,
         description: str | None = None,
         document: str | None = None,
         tags: list[str] | None = None,
@@ -124,12 +125,14 @@ class ProjectAdminMixin:
         kind: str | None = None,
         authored_by: str | None = None,
         expected_description: str | None = None,
+        expected_group: str | None = None,
         can_queue: bool = False,
     ) -> dict | None:
         """PATCH /v1/projects/{id} for display fields and visible Markdown.
 
         ``expected_description`` (with ``description``): the one read before it, ``""`` for none. Another one there
-        now refuses the write (409). An older server ignores it.
+        now refuses the write (409). An older server ignores it. ``expected_group`` (with ``group``): the same, for
+        the group's name.
 
         ``document`` is authored Markdown that lives INSIDE the
         project's Overview page, as a block the page's AI writer may not
@@ -146,6 +149,9 @@ class ProjectAdminMixin:
 
         ``tags`` REPLACES the whole list ([] clears); the server normalizes to
         lowercase-kebab (CONTRACT.md "tags").
+
+        ``group`` moves it to that topic group, made if the team has none by that name; ``""`` is no group. A group
+        a person chose refuses an agent (409).
 
         ``kind`` re-declares what the project is for (0149); ``None`` leaves it
         untouched (kind cannot be cleared).
@@ -165,6 +171,7 @@ class ProjectAdminMixin:
             key: value
             for key, value in {
                 "name": name,
+                "group": group,
                 "description": description,
                 "document": document,
                 "tags": tags,
@@ -181,6 +188,8 @@ class ProjectAdminMixin:
         # no-op call into a PATCH.
         if expected_description is not None and description is not None:
             body["expected_description"] = expected_description
+        if expected_group is not None and group is not None:
+            body["expected_group"] = expected_group
         _put_authorship(body, authored_by)
         if can_queue:
             row = self.write("PATCH", f"/v1/projects/{project_id}", body)

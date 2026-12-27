@@ -93,7 +93,10 @@ class EventCodeEnum(str, Enum):
     LPR_CHANGE_STATE = "lpr_change_state"
     LPR_CHANGE_POSITION = "lpr_change_position"
 
+    LPR_REPAIR_OVERDUE = "lpr_repair_overdue"
+    CHECK_OUT_TIME_REPAIR_OVERDUE = "check_out_time_repair_overdue"
     REPAIR_OVERDUE = "repair_overdue"
+    REPAIR_ON_TIME = "repair_on_time"
     DETAILING_OVERDUE = "detailing_overdue"
     DELIVERY_OVERDUE = "delivery_overdue"
     DELIVERY_ON_TIME = "delivery_on_time"

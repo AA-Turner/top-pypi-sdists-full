@@ -16,6 +16,7 @@ import threading
 import urllib.error
 from collections.abc import Iterator
 from email.message import Message
+from pathlib import Path
 
 import pytest
 
@@ -23,6 +24,7 @@ from hyperi_ci.config import load_org_config
 from hyperi_ci.mirror import (
     MirrorError,
     Pin,
+    build_contexts,
     dockerhub_name,
     extract,
     is_mirrored,
@@ -172,6 +174,34 @@ def test_parse_ref(ref: str, expected: Pin | None) -> None:
             "    image: alpine:3.24.2\n",
             {Pin("library/alpine", "3.24.2", "")},
             id="compose-built-image-is-not-a-pull",
+        ),
+        pytest.param(
+            "examples/greeter/k8s.yaml",
+            "kind: Service\n"
+            "---\n"
+            "kind: Deployment\n"
+            "spec:\n"
+            "  containers:\n"
+            "    - name: greeter\n"
+            "      image: greeter:local\n"
+            "      imagePullPolicy: Never\n"
+            "    - name: cache\n"
+            "      image: redis:8.2\n"
+            "      imagePullPolicy: IfNotPresent\n",
+            {Pin("library/redis", "8.2", "")},
+            id="kubernetes-never-pulled",
+        ),
+        pytest.param(
+            "compose.yaml",
+            "services:\n"
+            "  app:\n"
+            "    image: app:local\n"
+            "    pull_policy: never\n"
+            "  cache:\n"
+            "    image: redis:8.2\n"
+            "    pull_policy: always\n",
+            {Pin("library/redis", "8.2", "")},
+            id="compose-never-pulled",
         ),
         pytest.param(
             ".github/workflows/docker-build.yml",
@@ -349,6 +379,56 @@ def test_is_mirrored_retries_only_what_can_change(
         assert is_mirrored(pin, prefix) is expected
     assert len(sleeps) == retries
     assert replies == []
+
+
+@pytest.mark.parametrize(
+    ("dockerfile", "script", "name"),
+    [
+        pytest.param(
+            f"FROM --platform=$BUILDPLATFORM alpine:3.24.2@{ALPINE} AS a\n",
+            [200, 200],
+            f"alpine:3.24.2@{ALPINE}",
+            id="from",
+        ),
+        pytest.param(
+            f"ARG BASE=docker.io/library/alpine:3.24.2@{ALPINE}\nFROM ${{BASE}}\n",
+            [200, 200],
+            f"alpine:3.24.2@{ALPINE}",
+            id="arg-default",
+        ),
+        pytest.param(f"FROM alpine:3.24.2@{ALPINE}\n", [200, 404], "", id="absent"),
+        pytest.param(f"FROM alpine:3.24.2@{ALPINE}\n", [200, 400], "", id="no-answer"),
+        pytest.param("FROM alpine:3.24.2\n", None, "", id="tag-only"),
+        pytest.param(f"FROM gcr.io/a/b:1@{ALPINE}\n", None, "", id="other-registry"),
+        pytest.param(
+            f"# syntax=docker/dockerfile:1@{ALPINE}\n  # FROM a:1@{ALPINE}\nFROM scratch\n",
+            None,
+            "",
+            id="comments",
+        ),
+        pytest.param(
+            f"FROM alpine:3.24.2@{ALPINE} AS a\nFROM debian:13@{DEBIAN}\n",
+            [200, 400],
+            "",
+            id="no-answer-ends-the-asking",
+        ),
+    ],
+)
+def test_build_contexts_serve_only_digest_pins_the_mirror_holds(
+    registry: tuple[str, list[int]],
+    tmp_path: Path,
+    dockerfile: str,
+    script: list[int] | None,
+    name: str,
+) -> None:
+    """``script`` is None where the registry must not be asked at all."""
+    prefix, replies = registry
+    replies.extend([200, 200] if script is None else script)
+    path = tmp_path / "tmpabc.Dockerfile"
+    path.write_text(dockerfile, encoding="utf-8")
+    source = f"docker-image://{prefix}/library/alpine:3.24.2@{ALPINE}"
+    assert build_contexts(path, prefix) == ({name: source} if name else {})
+    assert replies == ([200, 200] if script is None else [])
 
 
 @pytest.mark.parametrize(

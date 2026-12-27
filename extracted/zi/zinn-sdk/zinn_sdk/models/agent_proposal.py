@@ -44,6 +44,12 @@ class AgentProposal:
         approval_means (str | Unset):
         approval_means_part (AgentSentence | None | Unset): `approval_means` as its coded sentence (`RUNS_ON_APPROVE`),
             so the assistant says it in the customer's language; null when the proposal is no longer awaiting a decision.
+        needs_confirmation (bool | Unset): Approving this one needs a second yes, because it restores over a site, moves
+            its address or takes more than one site offline at once. Ask the person again with `confirmation_part`, then
+            send `confirmed: true`. Without it the decision is a `422` and nothing changes. Always false once decided.
+        confirmation_part (AgentSentence | None | Unset): What that second question says: the site, the backup's date or
+            the new address, and what is overwritten. Null when `needs_confirmation` is false, or when the row can no longer
+            be described; then name `target_label`.
         outcome (str | Unset):
         outcome_parts (list[AgentSentence] | Unset): `outcome` as its sentences (they join with a space to `outcome`),
             so `/ai` renders it in the customer's language. A row written before 2026-11-27 is parsed back from its English
@@ -67,6 +73,8 @@ class AgentProposal:
     reversibility: AgentProposalReversibility | Unset = UNSET
     approval_means: str | Unset = UNSET
     approval_means_part: AgentSentence | None | Unset = UNSET
+    needs_confirmation: bool | Unset = UNSET
+    confirmation_part: AgentSentence | None | Unset = UNSET
     outcome: str | Unset = UNSET
     outcome_parts: list[AgentSentence] | Unset = UNSET
     proposed_by: str | Unset = UNSET
@@ -115,6 +123,16 @@ class AgentProposal:
             approval_means_part = self.approval_means_part.to_dict()
         else:
             approval_means_part = self.approval_means_part
+
+        needs_confirmation = self.needs_confirmation
+
+        confirmation_part: dict[str, Any] | None | Unset
+        if isinstance(self.confirmation_part, Unset):
+            confirmation_part = UNSET
+        elif isinstance(self.confirmation_part, AgentSentence):
+            confirmation_part = self.confirmation_part.to_dict()
+        else:
+            confirmation_part = self.confirmation_part
 
         outcome = self.outcome
 
@@ -169,6 +187,10 @@ class AgentProposal:
             field_dict["approval_means"] = approval_means
         if approval_means_part is not UNSET:
             field_dict["approval_means_part"] = approval_means_part
+        if needs_confirmation is not UNSET:
+            field_dict["needs_confirmation"] = needs_confirmation
+        if confirmation_part is not UNSET:
+            field_dict["confirmation_part"] = confirmation_part
         if outcome is not UNSET:
             field_dict["outcome"] = outcome
         if outcome_parts is not UNSET:
@@ -248,6 +270,25 @@ class AgentProposal:
 
         approval_means_part = _parse_approval_means_part(d.pop("approval_means_part", UNSET))
 
+        needs_confirmation = d.pop("needs_confirmation", UNSET)
+
+        def _parse_confirmation_part(data: object) -> AgentSentence | None | Unset:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            try:
+                if not isinstance(data, dict):
+                    raise TypeError()
+                confirmation_part_type_0 = AgentSentence.from_dict(data)
+
+                return confirmation_part_type_0
+            except (TypeError, ValueError, AttributeError, KeyError):
+                pass
+            return cast(AgentSentence | None | Unset, data)
+
+        confirmation_part = _parse_confirmation_part(d.pop("confirmation_part", UNSET))
+
         outcome = d.pop("outcome", UNSET)
 
         _outcome_parts = d.pop("outcome_parts", UNSET)
@@ -310,6 +351,8 @@ class AgentProposal:
             reversibility=reversibility,
             approval_means=approval_means,
             approval_means_part=approval_means_part,
+            needs_confirmation=needs_confirmation,
+            confirmation_part=confirmation_part,
             outcome=outcome,
             outcome_parts=outcome_parts,
             proposed_by=proposed_by,

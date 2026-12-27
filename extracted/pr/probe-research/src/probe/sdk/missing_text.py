@@ -1,4 +1,4 @@
-"""the one stderr line that says a new run, project or experiment has no name or description, and how to set it.
+"""the one stderr line that says a new run, project or experiment has no name, description or group, and how to set it.
 Probe writes neither.
 Beside `client/`, not in it: the CLI's start imports this, and must not load the client and its wire models."""
 
@@ -13,7 +13,8 @@ from probe.foundation.compat.compat import StrEnum
 
 
 class NamedKind(StrEnum):
-    """What a hint can be about. An experiment has no description: its question is asked for at create."""
+    """What a hint can be about. An experiment has no description: its question is asked for at create. Only a project
+    has a group."""
 
     RUN = "run"
     PROJECT = "project"
@@ -23,9 +24,11 @@ class NamedKind(StrEnum):
 class TextField(StrEnum):
     NAME = "name"
     DESCRIPTION = "description"
+    GROUP = "group"
 
 
-_PLACEHOLDERS = {TextField.NAME: '--name "<title>"', TextField.DESCRIPTION: '--description "<what it tests>"'}
+_PLACEHOLDERS = {TextField.NAME: '--name "<title>"', TextField.DESCRIPTION: '--description "<what it tests>"',
+                 TextField.GROUP: '--group "<topic>"'}
 
 
 def has_no_name(row: Mapping[str, Any]) -> bool:
@@ -39,6 +42,8 @@ def find_missing_text(kind: NamedKind, row: Mapping[str, Any]) -> list[TextField
     missing = [TextField.NAME] if "name" in row and has_no_name(row) else []
     if kind is not NamedKind.EXPERIMENT and "description" in row and not str(row["description"] or "").strip():
         missing.append(TextField.DESCRIPTION)
+    if kind is NamedKind.PROJECT and "group" in row and not str(row["group"] or "").strip():
+        missing.append(TextField.GROUP)
     return missing
 
 
@@ -46,7 +51,8 @@ def describe_missing_text(kind: NamedKind, ref: str, missing: list[TextField]) -
     """The line for `missing` (never empty): what is not there, and the command that sets it."""
     them = "them" if len(missing) > 1 else "it"
     options = " ".join(_PLACEHOLDERS[field] for field in missing)
-    return f"probe: this {kind} has no {' or '.join(missing)}. Set {them}: probe {kind} set {ref} {options}"
+    lacks = " or ".join(filter(None, [", ".join(missing[:-1]), missing[-1]]))
+    return f"probe: this {kind} has no {lacks}. Set {them}: probe {kind} set {ref} {options}"
 
 
 def say_missing_text(kind: NamedKind, row: Mapping[str, Any] | None, *, only: TextField | None = None) -> None:

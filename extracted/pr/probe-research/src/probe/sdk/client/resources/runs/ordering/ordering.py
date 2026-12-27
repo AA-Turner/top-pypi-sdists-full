@@ -1,6 +1,6 @@
-"""Local sort for `iter_runs(order=...)`. The server answers a non-default `order=` as one top-N page with no cursor
-(a cursor over a moving value would skip or repeat runs), so a sorted walk of EVERY run reads newest first and sorts
-here, by the server's rules: runs without a value last either way, `id` breaks ties (twin: app/runs/listing/ordering.py)."""
+"""Local sort for `iter_runs(order=...)`. Not every order has a cursor on every server (name and config have none), so a
+sorted walk of EVERY run reads newest first and sorts here, by the server's rules: runs without a value last either way,
+`id` breaks ties (twin: app/runs/listing/ordering.py)."""
 
 from __future__ import annotations
 
@@ -10,7 +10,7 @@ from datetime import datetime
 from enum import Enum
 from typing import Any
 
-#: Newest first: the only order the server pages, and the walk every other order sorts.
+#: Newest first: the order every server pages, and the walk every other order sorts.
 DEFAULT_ORDER = "-created_at"
 
 

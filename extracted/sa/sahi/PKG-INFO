@@ -1,6 +1,6 @@
 Metadata-Version: 2.5
 Name: sahi
-Version: 0.18.0
+Version: 0.19.0
 Summary: A vision library for performing sliced inference on large images/small objects
 Project-URL: Homepage, https://github.com/obss/sahi
 Project-URL: Source, https://github.com/obss/sahi
@@ -29,7 +29,6 @@ Requires-Python: >=3.10
 Requires-Dist: numpy
 Requires-Dist: opencv-python>=4.12.0.88
 Requires-Dist: pillow>=10.0.0
-Requires-Dist: shapely>=2.0.0
 Provides-Extra: all
 Requires-Dist: inference>=0.51.5; (python_version >= '3.12' and python_version < '3.14') and extra == 'all'
 Requires-Dist: matplotlib; extra == 'all'

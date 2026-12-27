@@ -66,10 +66,11 @@ def sync_detailed(
 ) -> Response[Error | MarketplaceVerificationEnvelope]:
     """Send the seller file; the checks then run automatically, with no manual review.
 
-     Completeness is checked **here**, so a seller finds out at once, and a refusal names every missing
-    requirement together. There is no manual review and nothing to upload: the file is decided
-    automatically, by `engine.marketplace.auto_kyc`, once each person's Stripe Identity check at the
-    first payout and the sanctions-list check have passed.
+     Requires `marketplace.sell` in the seller's organisation. Completeness is checked **here**, so a
+    seller finds out at once, and a refusal names every missing requirement together. There is no manual
+    review and nothing to upload: the file is decided automatically, by `engine.marketplace.auto_kyc`,
+    once each person's Stripe Identity check at the first payout and the sanctions-list check have
+    passed.
 
     Submitting also requires the self-billing agreement: we buy from the seller net and self-bill, so
     the payout statement doubles as their invoice to us.
@@ -97,10 +98,11 @@ def sync(
 ) -> Error | MarketplaceVerificationEnvelope | None:
     """Send the seller file; the checks then run automatically, with no manual review.
 
-     Completeness is checked **here**, so a seller finds out at once, and a refusal names every missing
-    requirement together. There is no manual review and nothing to upload: the file is decided
-    automatically, by `engine.marketplace.auto_kyc`, once each person's Stripe Identity check at the
-    first payout and the sanctions-list check have passed.
+     Requires `marketplace.sell` in the seller's organisation. Completeness is checked **here**, so a
+    seller finds out at once, and a refusal names every missing requirement together. There is no manual
+    review and nothing to upload: the file is decided automatically, by `engine.marketplace.auto_kyc`,
+    once each person's Stripe Identity check at the first payout and the sanctions-list check have
+    passed.
 
     Submitting also requires the self-billing agreement: we buy from the seller net and self-bill, so
     the payout statement doubles as their invoice to us.
@@ -124,10 +126,11 @@ async def asyncio_detailed(
 ) -> Response[Error | MarketplaceVerificationEnvelope]:
     """Send the seller file; the checks then run automatically, with no manual review.
 
-     Completeness is checked **here**, so a seller finds out at once, and a refusal names every missing
-    requirement together. There is no manual review and nothing to upload: the file is decided
-    automatically, by `engine.marketplace.auto_kyc`, once each person's Stripe Identity check at the
-    first payout and the sanctions-list check have passed.
+     Requires `marketplace.sell` in the seller's organisation. Completeness is checked **here**, so a
+    seller finds out at once, and a refusal names every missing requirement together. There is no manual
+    review and nothing to upload: the file is decided automatically, by `engine.marketplace.auto_kyc`,
+    once each person's Stripe Identity check at the first payout and the sanctions-list check have
+    passed.
 
     Submitting also requires the self-billing agreement: we buy from the seller net and self-bill, so
     the payout statement doubles as their invoice to us.
@@ -153,10 +156,11 @@ async def asyncio(
 ) -> Error | MarketplaceVerificationEnvelope | None:
     """Send the seller file; the checks then run automatically, with no manual review.
 
-     Completeness is checked **here**, so a seller finds out at once, and a refusal names every missing
-    requirement together. There is no manual review and nothing to upload: the file is decided
-    automatically, by `engine.marketplace.auto_kyc`, once each person's Stripe Identity check at the
-    first payout and the sanctions-list check have passed.
+     Requires `marketplace.sell` in the seller's organisation. Completeness is checked **here**, so a
+    seller finds out at once, and a refusal names every missing requirement together. There is no manual
+    review and nothing to upload: the file is decided automatically, by `engine.marketplace.auto_kyc`,
+    once each person's Stripe Identity check at the first payout and the sanctions-list check have
+    passed.
 
     Submitting also requires the self-billing agreement: we buy from the seller net and self-bill, so
     the payout statement doubles as their invoice to us.

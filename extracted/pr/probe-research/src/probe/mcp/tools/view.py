@@ -157,6 +157,13 @@ _VIEWS: dict[tuple[str, str], str] = {
     (EntityType.RUN, View.DECISIONS): "_build_run_decisions_view",
     # A project's plan stages (plan stages R21). Read-only; `probe plan save|update` write.
     (EntityType.PROJECT, View.PLAN): "_build_project_plan_view",
+    # Research threads, read-only (`probe thread` writes): a project's board; on an experiment or run, every thread
+    # linking to it. A thread's card is the whole thread, `events` the history before it.
+    (EntityType.PROJECT, View.THREADS): "_build_project_threads_view",
+    (EntityType.EXPERIMENT, View.THREADS): "_build_experiment_threads_view",
+    (EntityType.RUN, View.THREADS): "_build_run_threads_view",
+    (EntityType.THREAD, View.CARD): "_build_thread_card_view",
+    (EntityType.THREAD, View.EVENTS): "_build_thread_events_view",
     (EntityType.GROUP, View.CARD): "_view_card",
     # Artifacts: the reuse-before-create seam, reached by NAME; where the retired `asset:<name>`
     # check went. #143 folded assets into artifacts and for one release the instructions named a
@@ -200,13 +207,13 @@ _VIEWS: dict[tuple[str, str], str] = {
     (EntityType.SOURCE, View.CARD): "_view_card",
     (EntityType.SOURCE, View.LINEAGE): "_view_catalog_lineage",
 }
-# Every kind with a card gets the raw record, except a sub-note and a paper (each card IS the
+# Every kind with a card gets the raw record, except a sub-note, a paper and a thread (each card IS the
 # record, and `VIEW_MATRIX` declares both card-only). Serving a pair the matrix lacks would invent a word.
 _VIEWS.update(
     {
         (kind, View.RECORD): "_view_record"
         for kind, view in _VIEWS
-        if view == View.CARD and kind not in (EntityType.SUB_NOTE, EntityType.PAPER)
+        if view == View.CARD and kind not in (EntityType.SUB_NOTE, EntityType.PAPER, EntityType.THREAD)
     }
 )
 
@@ -277,6 +284,11 @@ _VIEW_OPTIONS: dict[tuple[str, str], set[str]] = {
     # The decisions routes' own filters, sent as given: the server reads the dates and matches ANY word.
     **{
         (kind, View.DECISIONS): {"since", "until", "words"}
+        for kind in (EntityType.PROJECT, EntityType.EXPERIMENT, EntityType.RUN)
+    },
+    # One column of the board; every other filter is `browse(mode="threads")`'s.
+    **{
+        (kind, View.THREADS): {"status"}
         for kind in (EntityType.PROJECT, EntityType.EXPERIMENT, EntityType.RUN)
     },
     # GET /v1/provenance's own parameters: `direction`/`depth` shape the graph, `steps` asks for the methods view (`format=steps`).

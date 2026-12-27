@@ -132,6 +132,7 @@ _NO_UPSTREAM_RULES = UpstreamRules()
 
 
 _TIMEOUT = timedelta(minutes=15)
+_KILLED_EXIT_CODES: Final = frozenset({-9, 137, 247})
 _SUPPRESSIONS_LOCK = threading.Lock()
 _DETEKT_FINDINGS = 2
 _MAX_STDOUT_BYTES = 16 * 1024 * 1024
@@ -496,10 +497,20 @@ def analyze_external(
     react_execute = execute
     if runner is None and index_environment is not None:
         react_execute = _staged_react_runner(index_environment)
+    check_types = partial(
+        _invoke_python_projects,
+        "basedpyright",
+        root=root,
+        runner=execute,
+        parser=parse_basedpyright,
+        project_mode=any(Path(path).is_dir() for path in contained),
+        trust=normalized_trust,
+    )
     source_reports = partial(
         _source_reports,
         contained,
         routed,
+        check_types=check_types,
         root=root,
         execute=execute,
         local_tools=local_tools,
@@ -530,7 +541,7 @@ def analyze_external(
     )
     if parallel:
         with ThreadPoolExecutor(
-            max_workers=2,
+            max_workers=4,
             thread_name_prefix="external",
             initializer=initialize_process_cancellation,
             initargs=(current_cancellation(),),
@@ -539,6 +550,7 @@ def analyze_external(
             reports = [*source_reports(worker=worker), *react_doctor.result()]
     else:
         reports = [*source_reports(), *react_doctor_reports()]
+    reports = _with_killed_type_checks_repeated(reports, routed.python, root=root, check_types=check_types)
     if policy is None:
         return tuple(reports)
     return tuple(
@@ -559,10 +571,51 @@ def analyze_external(
     )
 
 
+def _with_killed_type_checks_repeated(
+    reports: Sequence[ToolReport], files: Sequence[str], *, root: Path, check_types: _TypeCheck
+) -> list[ToolReport]:
+    killed = {
+        report.invocation_id: report
+        for report in reports
+        if report.name == "basedpyright" and any(issue.kind == oxlint.KILLED for issue in report.issues)
+    }
+    if not killed:
+        return list(reports)
+    repeated = {
+        second.invocation_id: _after_second_run(killed[second.invocation_id], second)
+        for project, scoped_files in group_python_projects(files, root)
+        if _type_check_invocation(project, root) in killed
+        for second in check_types(scoped_files)
+    }
+    return [repeated.get(report.invocation_id, report) for report in reports]
+
+
+def _type_check_invocation(project: Path, root: Path) -> InvocationId:
+    return InvocationId(f"basedpyright:{project.relative_to(root).as_posix()}")
+
+
+def _with_kill_named(report: ToolReport) -> ToolReport:
+    return replace(
+        report,
+        issues=tuple(
+            replace(
+                issue,
+                kind=oxlint.KILLED,
+                message=f"{report.name} was killed by SIGKILL before it finished, so these files were not judged; "
+                f"often the machine ran out of memory ({issue.message})",
+            )
+            if issue.exit_code in _KILLED_EXIT_CODES
+            else issue
+            for issue in report.issues
+        ),
+    )
+
+
 def _source_reports(
     contained: tuple[str, ...],
     routed: GroupedPaths,
     *,
+    check_types: _TypeCheck,
     root: Path,
     execute: ProcessExecutor,
     local_tools: bool,
@@ -589,11 +642,20 @@ def _source_reports(
         enabled=typescript_enabled,
         request=_oxlint_request(rule_ids, upstream_rules),
         pass_on_unpruned_suppressions=pass_on_unpruned_suppressions,
+        parallel=worker is not None,
     )
     collect_typescript = (
         partial(tuple[ToolReport, ...], typescript_reports())
         if worker is None
         else worker.submit(typescript_reports).result
+    )
+    basedpyright_enabled = (
+        bool(routed.python) and python_type_check and (capabilities is None or "pyright" in capabilities)
+    )
+    basedpyright_future = (
+        worker.submit(partial(check_types, wait_before_bound=True), routed.python)
+        if worker is not None and basedpyright_enabled
+        else None
     )
     reports: list[ToolReport] = []
     reports.extend(
@@ -645,18 +707,10 @@ def _source_reports(
                         trust=normalized_trust,
                     )
                 )
-            if python_type_check and (capabilities is None or "pyright" in capabilities):
-                reports.extend(
-                    _invoke_python_projects(
-                        "basedpyright",
-                        routed.python,
-                        root=root,
-                        runner=execute,
-                        parser=parse_basedpyright,
-                        project_mode=any(Path(path).is_dir() for path in contained),
-                        trust=normalized_trust,
-                    )
-                )
+            if basedpyright_future is not None:
+                reports.extend(basedpyright_future.result())
+            elif basedpyright_enabled:
+                reports.extend(check_types(routed.python))
 
     collect_python_reports()
     from .devops_source import SUPPORTED, analyze_sources  # ruff: ignore[import-outside-top-level] -- native catalog uses the bounded runner defined in this module.
@@ -819,6 +873,7 @@ def _typescript_reports(
     enabled: bool,
     request: oxlint.OxlintRequest,
     pass_on_unpruned_suppressions: bool,
+    parallel: bool = False,
 ) -> list[ToolReport]:
     if not enabled:
         return []
@@ -854,6 +909,22 @@ def _typescript_reports(
         request=request,
         environment={**_analysis_environment(), "NODE_OPTIONS": _node_options()},
     )
+    if request.rules is None and parallel and commands:
+        from . import oxfmt  # ruff: ignore[import-outside-top-level] -- oxfmt imports this module's process helpers.
+
+        projects = tuple(oxlint.config_directory(command) for command in commands)
+        with ThreadPoolExecutor(
+            max_workers=1,
+            thread_name_prefix="oxfmt",
+            initializer=initialize_process_cancellation,
+            initargs=(current_cancellation(),),
+        ) as oxfmt_pool:
+            oxfmt_future = oxfmt_pool.submit(oxfmt.reports, inputs, projects, root=root, runner=runner, trust=trust)
+            finished = _run_lost_projects_again(commands, invoke)
+            oxfmt_reports = oxfmt_future.result()
+        reports.extend(map(_without_unpruned_suppressions, finished) if pass_on_unpruned_suppressions else finished)
+        reports.extend(oxfmt_reports)
+        return reports
     finished = _run_lost_projects_again(commands, invoke)
     reports.extend(map(_without_unpruned_suppressions, finished) if pass_on_unpruned_suppressions else finished)
     if request.rules is None:
@@ -1091,6 +1162,8 @@ def _checkov_reports(
         checks = security_tools.CHECKOV_CHECKS if checkov_checks is None else checkov_checks
         if framework == "kubernetes":
             checks = checks.intersection(security_tools.KUBERNETES_CHECKS)
+        else:
+            checks = checks.difference(security_tools.YAML_ONLY_CHECKS)
         if not checks:
             continue
         for batch_number, batch in enumerate(batched(paths, _SECURITY_BATCH_SIZE, strict=False), start=1):
@@ -1876,8 +1949,9 @@ def _invoke_python_projects(
     parser: ProtocolParser,
     project_mode: bool,
     trust: TrustMode,
+    wait_before_bound: bool = False,
 ) -> tuple[ToolReport, ...]:
-    projects = _group_python_projects(files, root)
+    projects = group_python_projects(files, root)
     if len(projects) > _MAX_PYTHON_PROJECTS:
         issue = ExecutionIssue(
             name,
@@ -1887,7 +1961,7 @@ def _invoke_python_projects(
         return (ToolReport(name, Completion.FAILED, issues=(issue,), analyzer_id=AnalyzerId(name)),)
     reports: list[ToolReport] = []
     for project, scoped_files in projects:
-        argv = _basedpyright_argv(project, scoped_files, project_mode=project_mode)
+        argv = basedpyright_argv(project, scoped_files, project_mode=project_mode)
         project_id = InvocationId(project.relative_to(root).as_posix()) or None
         if (issue := _project_executable_trust_issue(name, argv, trust=trust, runner=runner)) is not None:
             reports.append(
@@ -1911,7 +1985,9 @@ def _invoke_python_projects(
             invocation_id=project_id,
             file_count=len(scoped_files),
         )
-        reports.append(_bound_python_project_report(report, scoped_files, root=root))
+        if wait_before_bound:
+            wait_for_fixes()
+        reports.append(_bound_python_project_report(_with_kill_named(report), scoped_files, root=root))
     return tuple(reports)
 
 
@@ -1943,7 +2019,7 @@ def _bound_python_project_report(report: ToolReport, files: Sequence[str], *, ro
     )
 
 
-def _basedpyright_argv(project: Path, files: Sequence[str], *, project_mode: bool) -> tuple[str, ...]:
+def basedpyright_argv(project: Path, files: Sequence[str], *, project_mode: bool) -> tuple[str, ...]:
     arguments = (_project_analyzer(project, "basedpyright"), "--outputjson")
     if project_mode:
         return arguments
@@ -2398,7 +2474,7 @@ def _project_executable_trust_issue(
     return None
 
 
-def _group_python_projects(files: Sequence[str], root: Path) -> tuple[tuple[Path, tuple[str, ...]], ...]:
+def group_python_projects(files: Sequence[str], root: Path) -> tuple[tuple[Path, tuple[str, ...]], ...]:
     fallback = _adopted_python_project(root)
     nearest = cache(
         partial(_nearest_analyzer_project, root=root, fallback=fallback, has_tool=cache(_pyproject_has_tool))
@@ -2989,7 +3065,11 @@ def _invoke_unchecked(
         message = stderr or f"{name} returned invalid structured JSON at line {exc.lineno}, column {exc.colno}"
         issue = ExecutionIssue(name, "protocol-mismatch", redact_message(message, root), output.returncode)
         return ToolReport(name, Completion.FAILED, issues=(issue,))
-    if output.returncode == 1 and not diagnostics:
+    if (
+        output.returncode == 1
+        and not diagnostics
+        and not (name == "checkov" and security_tools.only_yaml_policy_failures(output.stdout))
+    ):
         message = redact_message(output.stderr.strip() or f"{name} exited 1 but reported no diagnostics", root)
         issue = ExecutionIssue(name, "protocol-mismatch", message, output.returncode)
         return ToolReport(name, Completion.FAILED, issues=(issue,))
@@ -3005,6 +3085,10 @@ def _invoke_unchecked(
         issue = ExecutionIssue(name, "incomplete-rule-execution", "one or more requested rule executions failed")
         return ToolReport(name, Completion.FAILED, diagnostics=diagnostics, issues=(issue,), rule_executions=executions)
     return ToolReport(name, Completion.COMPLETE, diagnostics=diagnostics, rule_executions=executions)
+
+
+class _TypeCheck(Protocol):
+    def __call__(self, files: Sequence[str], /, *, wait_before_bound: bool = ...) -> tuple[ToolReport, ...]: ...
 
 
 class ProtocolParser(Protocol):

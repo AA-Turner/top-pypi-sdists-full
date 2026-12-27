@@ -83,8 +83,9 @@ def sync_detailed(
 ) -> Response[Error | MarketplaceOrderWorkspace]:
     """The buyer's brief — and the thing that starts the delivery clock.
 
-     A paid order used to arrive carrying a package name and nothing else: the seller could not start,
-    the clock was running, and there was no channel to ask.
+     Requires `billing.payment.manage` in the buyer's organisation. A paid order used to arrive carrying
+    a package name and nothing else: the seller could not start, the clock was running, and there was no
+    channel to ask.
 
     **Submitting is what starts the delivery clock.** Until this call the seller's deadline does not
     exist, so the days a buyer spends writing their brief are never billed against the seller's deadline
@@ -127,8 +128,9 @@ def sync(
 ) -> Error | MarketplaceOrderWorkspace | None:
     """The buyer's brief — and the thing that starts the delivery clock.
 
-     A paid order used to arrive carrying a package name and nothing else: the seller could not start,
-    the clock was running, and there was no channel to ask.
+     Requires `billing.payment.manage` in the buyer's organisation. A paid order used to arrive carrying
+    a package name and nothing else: the seller could not start, the clock was running, and there was no
+    channel to ask.
 
     **Submitting is what starts the delivery clock.** Until this call the seller's deadline does not
     exist, so the days a buyer spends writing their brief are never billed against the seller's deadline
@@ -166,8 +168,9 @@ async def asyncio_detailed(
 ) -> Response[Error | MarketplaceOrderWorkspace]:
     """The buyer's brief — and the thing that starts the delivery clock.
 
-     A paid order used to arrive carrying a package name and nothing else: the seller could not start,
-    the clock was running, and there was no channel to ask.
+     Requires `billing.payment.manage` in the buyer's organisation. A paid order used to arrive carrying
+    a package name and nothing else: the seller could not start, the clock was running, and there was no
+    channel to ask.
 
     **Submitting is what starts the delivery clock.** Until this call the seller's deadline does not
     exist, so the days a buyer spends writing their brief are never billed against the seller's deadline
@@ -208,8 +211,9 @@ async def asyncio(
 ) -> Error | MarketplaceOrderWorkspace | None:
     """The buyer's brief — and the thing that starts the delivery clock.
 
-     A paid order used to arrive carrying a package name and nothing else: the seller could not start,
-    the clock was running, and there was no channel to ask.
+     Requires `billing.payment.manage` in the buyer's organisation. A paid order used to arrive carrying
+    a package name and nothing else: the seller could not start, the clock was running, and there was no
+    channel to ask.
 
     **Submitting is what starts the delivery clock.** Until this call the seller's deadline does not
     exist, so the days a buyer spends writing their brief are never billed against the seller's deadline

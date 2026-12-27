@@ -37,7 +37,7 @@ from .address import (
     parse_ow_link,
     read_ow_link_at,
 )
-from .carry import CarryLint, CarryOf, CarryPoint, CarryStop, carry_of
+from .carry import CarryLint, CarryOf, CarryPoint, CarryStop, carry_of, down_of
 from .charter import (
     SKILL_MAX,
     CharterHub,
@@ -183,7 +183,7 @@ from .reveal import Reveal, Revealed, RevealLeftOut, reveal
 from .review import PROPOSED_MARK, ProposedMark, hands_on_as_proposed, proposed_mark_of
 from .room import Talk, is_charter_element, is_room_element, reading_aid_of, talks_of
 from .spine import SPINE_KINDS, SpineRead, read_spine_element
-from .strand import STRAND_FIELD, Strand, StrandSlot, strand_of
+from .strand import STRAND_FIELD, Strand, StrandSlot, StrandTie, strand_of
 from .worldfile import (
     WORLD_FILE_MEDIA_TYPE,
     WorldFile,
@@ -318,6 +318,7 @@ __all__ = [
     "StaleProposal",
     "Strand",
     "StrandSlot",
+    "StrandTie",
     "Talk",
     "Tool",
     "ToolOpen",
@@ -346,6 +347,7 @@ __all__ = [
     "domains_of",
     "door_where",
     "doors_of",
+    "down_of",
     "draught_text",
     "edited_by",
     "element_address",

@@ -93,10 +93,11 @@ def sync_detailed(
 ) -> Response[Error | MakeMarketplaceListingOfferResponse201]:
     """Make an offer on a business listing (buyer).
 
-     Needs the listing's NDA signed by your organisation (403 `ndaRequired`). One open offer per
-    organisation per listing (409 `offerAlreadyOpen`). `amount_minor` is a positive integer in the
-    listing's currency — a float is refused. `valid_days` 1-30, default 7; an expiry timer marks the
-    offer expired when it lapses. Audited as `marketplace.offer.made`. No money moves.
+     Requires `billing.payment.manage` in your organisation. Needs the listing's NDA signed by your
+    organisation (403 `ndaRequired`). One open offer per organisation per listing (409
+    `offerAlreadyOpen`). `amount_minor` is a positive integer in the listing's currency — a float is
+    refused. `valid_days` 1-30, default 7; an expiry timer marks the offer expired when it lapses.
+    Audited as `marketplace.offer.made`. No money moves.
 
     Args:
         listing_id (UUID):
@@ -130,10 +131,11 @@ def sync(
 ) -> Error | MakeMarketplaceListingOfferResponse201 | None:
     """Make an offer on a business listing (buyer).
 
-     Needs the listing's NDA signed by your organisation (403 `ndaRequired`). One open offer per
-    organisation per listing (409 `offerAlreadyOpen`). `amount_minor` is a positive integer in the
-    listing's currency — a float is refused. `valid_days` 1-30, default 7; an expiry timer marks the
-    offer expired when it lapses. Audited as `marketplace.offer.made`. No money moves.
+     Requires `billing.payment.manage` in your organisation. Needs the listing's NDA signed by your
+    organisation (403 `ndaRequired`). One open offer per organisation per listing (409
+    `offerAlreadyOpen`). `amount_minor` is a positive integer in the listing's currency — a float is
+    refused. `valid_days` 1-30, default 7; an expiry timer marks the offer expired when it lapses.
+    Audited as `marketplace.offer.made`. No money moves.
 
     Args:
         listing_id (UUID):
@@ -162,10 +164,11 @@ async def asyncio_detailed(
 ) -> Response[Error | MakeMarketplaceListingOfferResponse201]:
     """Make an offer on a business listing (buyer).
 
-     Needs the listing's NDA signed by your organisation (403 `ndaRequired`). One open offer per
-    organisation per listing (409 `offerAlreadyOpen`). `amount_minor` is a positive integer in the
-    listing's currency — a float is refused. `valid_days` 1-30, default 7; an expiry timer marks the
-    offer expired when it lapses. Audited as `marketplace.offer.made`. No money moves.
+     Requires `billing.payment.manage` in your organisation. Needs the listing's NDA signed by your
+    organisation (403 `ndaRequired`). One open offer per organisation per listing (409
+    `offerAlreadyOpen`). `amount_minor` is a positive integer in the listing's currency — a float is
+    refused. `valid_days` 1-30, default 7; an expiry timer marks the offer expired when it lapses.
+    Audited as `marketplace.offer.made`. No money moves.
 
     Args:
         listing_id (UUID):
@@ -197,10 +200,11 @@ async def asyncio(
 ) -> Error | MakeMarketplaceListingOfferResponse201 | None:
     """Make an offer on a business listing (buyer).
 
-     Needs the listing's NDA signed by your organisation (403 `ndaRequired`). One open offer per
-    organisation per listing (409 `offerAlreadyOpen`). `amount_minor` is a positive integer in the
-    listing's currency — a float is refused. `valid_days` 1-30, default 7; an expiry timer marks the
-    offer expired when it lapses. Audited as `marketplace.offer.made`. No money moves.
+     Requires `billing.payment.manage` in your organisation. Needs the listing's NDA signed by your
+    organisation (403 `ndaRequired`). One open offer per organisation per listing (409
+    `offerAlreadyOpen`). `amount_minor` is a positive integer in the listing's currency — a float is
+    refused. `valid_days` 1-30, default 7; an expiry timer marks the offer expired when it lapses.
+    Audited as `marketplace.offer.made`. No money moves.
 
     Args:
         listing_id (UUID):

@@ -377,7 +377,7 @@ def test_related_is_serialised_for_an_alarm_built_in_python() -> None:
 
 
 def test_trigger_times_for_an_alarm_on_a_todo() -> None:
-    """VTODO has no convenience method, but the primitive and ics both work."""
+    """Alarm.trigger_times resolves VTODO alarms directly against due."""
     calendar = IcsCalendarStream.calendar_from_ics(_TODO_ICS)
     todo = calendar.todos[0]
     due = todo.due
@@ -418,6 +418,66 @@ def test_trigger_times_sorted_by_utc_across_dst_fallback() -> None:
         "2026-11-01T01:45:00-04:00",
         "2026-11-01T01:15:00-05:00",
     ]
+
+
+def test_trigger_times_nominal_p1d_vs_exact_pt24h_across_spring_forward() -> None:
+    """Nominal -P1D preserves 09:00 wall time across spring-forward; -PT24H shifts to 08:00."""
+    ics_template = (
+        "BEGIN:VCALENDAR\r\n"
+        "VERSION:2.0\r\n"
+        "PRODID:-//Test//Test//EN\r\n"
+        "BEGIN:VEVENT\r\n"
+        "UID:alarm-dst-diff\r\n"
+        "DTSTAMP:20260101T000000Z\r\n"
+        "SUMMARY:DST Alarm\r\n"
+        "DTSTART;TZID=America/New_York:20260308T090000\r\n"
+        "DURATION:PT1H\r\n"
+        "BEGIN:VALARM\r\n"
+        "ACTION:DISPLAY\r\n"
+        "DESCRIPTION:Reminder\r\n"
+        "TRIGGER:{trigger}\r\n"
+        "DURATION:{duration}\r\n"
+        "REPEAT:1\r\n"
+        "END:VALARM\r\n"
+        "END:VEVENT\r\n"
+        "END:VCALENDAR\r\n"
+    )
+    cal_nom = IcsCalendarStream.calendar_from_ics(
+        ics_template.format(trigger="-P1D", duration="P1D")
+    )
+    cal_exact = IcsCalendarStream.calendar_from_ics(
+        ics_template.format(trigger="-PT24H", duration="PT24H")
+    )
+    assert [t.time.isoformat() for t in cal_nom.events[0].alarm_trigger_times()] == [
+        "2026-03-07T09:00:00-05:00",
+        "2026-03-08T09:00:00-04:00",
+    ]
+    assert [t.time.isoformat() for t in cal_exact.events[0].alarm_trigger_times()] == [
+        "2026-03-07T08:00:00-05:00",
+        "2026-03-08T09:00:00-04:00",
+    ]
+
+
+def test_trigger_times_anchors_floating_and_date_in_explicit_tzinfo() -> None:
+    """Explicit tzinfo anchors floating and all-day alarms without consulting host TZ."""
+    ny = zoneinfo.ZoneInfo("America/New_York")
+    alarm = Alarm(action="AUDIO", trigger=datetime.timedelta(minutes=-15))
+    floating_times = alarm.trigger_times(datetime.datetime(2026, 3, 8, 3, 0), tzinfo=ny)
+    assert [t.isoformat() for t in floating_times] == ["2026-03-08T01:45:00-05:00"]
+
+    date_times = alarm.trigger_times(datetime.date(2026, 3, 8), tzinfo=ny)
+    assert [t.isoformat() for t in date_times] == ["2026-03-07T23:45:00-05:00"]
+
+    gap_alarm = Alarm(action="AUDIO", trigger=datetime.timedelta(0))
+    gap_times = gap_alarm.trigger_times(datetime.datetime(2026, 3, 8, 2, 30), tzinfo=ny)
+    assert [t.isoformat() for t in gap_times] == ["2026-03-08T03:30:00-04:00"]
+
+
+def test_trigger_times_relative_to_start_without_start_raises() -> None:
+    """A START-relative trigger raises ValueError when dtstart is None."""
+    alarm = Alarm(action="AUDIO", trigger=datetime.timedelta(minutes=-15))
+    with pytest.raises(ValueError, match="no start was given"):
+        alarm.trigger_times(None)
 
 
 def test_absolute_trigger_omits_related_param_on_serialization() -> None:
@@ -575,3 +635,114 @@ def test_bare_p_trigger_parses_as_zero_and_serializes_pt0s() -> None:
 
     reloaded = IcsCalendarStream.calendar_from_ics(saved)
     assert reloaded.events[0].alarm[0].trigger == datetime.timedelta(0)
+
+
+@pytest.mark.parametrize(
+    "param",
+    [
+        pytest.param('CN="Bob"', id="cn"),
+        pytest.param("PARTSTAT=ACCEPTED", id="partstat"),
+    ],
+)
+def test_alarm_attendee_rejects_group_scheduling_params(param: str) -> None:
+    """RFC 5545 §3.8.4.1 forbids group-scheduling parameters on VALARM ATTENDEE."""
+    ics = (
+        "BEGIN:VCALENDAR\r\n"
+        "VERSION:2.0\r\n"
+        "PRODID:-//Test//Test//EN\r\n"
+        "BEGIN:VEVENT\r\n"
+        "UID:evt-alarm-att\r\n"
+        "DTSTAMP:20250501T080000Z\r\n"
+        "DTSTART:20250501T090000Z\r\n"
+        "BEGIN:VALARM\r\n"
+        "ACTION:EMAIL\r\n"
+        "TRIGGER:-PT10M\r\n"
+        "SUMMARY:Alert\r\n"
+        "DESCRIPTION:Body\r\n"
+        f"ATTENDEE;{param}:mailto:bob@example.com\r\n"
+        "END:VALARM\r\n"
+        "END:VEVENT\r\n"
+        "END:VCALENDAR\r\n"
+    )
+    with pytest.raises(CalendarParseError, match="not permitted in VALARM"):
+        IcsCalendarStream.calendar_from_ics(ics)
+
+
+def test_alarm_attendee_allows_language_param() -> None:
+    """LANGUAGE remains allowed on VALARM ATTENDEE per RFC 5545 §3.8.4.1."""
+    ics = (
+        "BEGIN:VCALENDAR\r\n"
+        "VERSION:2.0\r\n"
+        "PRODID:-//Test//Test//EN\r\n"
+        "BEGIN:VEVENT\r\n"
+        "UID:evt-alarm-lang\r\n"
+        "DTSTAMP:20250501T080000Z\r\n"
+        "DTSTART:20250501T090000Z\r\n"
+        "BEGIN:VALARM\r\n"
+        "ACTION:EMAIL\r\n"
+        "TRIGGER:-PT10M\r\n"
+        "SUMMARY:Alert\r\n"
+        "DESCRIPTION:Body\r\n"
+        "ATTENDEE;LANGUAGE=en:mailto:bob@example.com\r\n"
+        "END:VALARM\r\n"
+        "END:VEVENT\r\n"
+        "END:VCALENDAR\r\n"
+    )
+    cal = IcsCalendarStream.calendar_from_ics(ics)
+    assert cal.events[0].alarm[0].attendees[0].language == "en"
+
+
+def test_alarm_attendee_compat_mode_allows_group_scheduling_params() -> None:
+    """Compat mode allows group-scheduling parameters on VALARM ATTENDEE."""
+    ics = (
+        "BEGIN:VCALENDAR\r\n"
+        "VERSION:2.0\r\n"
+        "PRODID:-//Test//Test//EN\r\n"
+        "BEGIN:VEVENT\r\n"
+        "UID:evt-alarm-compat\r\n"
+        "DTSTAMP:20250501T080000Z\r\n"
+        "DTSTART:20250501T090000Z\r\n"
+        "BEGIN:VALARM\r\n"
+        "ACTION:EMAIL\r\n"
+        "TRIGGER:-PT10M\r\n"
+        "SUMMARY:Alert\r\n"
+        "DESCRIPTION:Body\r\n"
+        'ATTENDEE;PARTSTAT=ACCEPTED;CN="Bob":mailto:bob@example.com\r\n'
+        "END:VALARM\r\n"
+        "END:VEVENT\r\n"
+        "END:VCALENDAR\r\n"
+    )
+    with enable_compat_mode(ics) as compat_ics:
+        cal = IcsCalendarStream.calendar_from_ics(compat_ics)
+    assert cal.events[0].alarm[0].attendees[0].common_name == "Bob"
+    assert cal.events[0].alarm[0].attendees[0].status == "ACCEPTED"
+
+
+def test_alarm_nominal_duration_repeat_across_spring_forward() -> None:
+    """Nominal P1D alarm trigger and repeat duration keep local wall-clock time across DST."""
+    ics = (
+        "BEGIN:VCALENDAR\r\n"
+        "VERSION:2.0\r\n"
+        "PRODID:-//Test//Test//EN\r\n"
+        "BEGIN:VEVENT\r\n"
+        "UID:alarm-dst-nominal\r\n"
+        "DTSTAMP:20260301T000000Z\r\n"
+        "DTSTART;TZID=America/New_York:20260308T090000\r\n"
+        "DURATION:PT1H\r\n"
+        "BEGIN:VALARM\r\n"
+        "ACTION:DISPLAY\r\n"
+        "DESCRIPTION:Daily reminder\r\n"
+        "TRIGGER:-P1D\r\n"
+        "REPEAT:2\r\n"
+        "DURATION:P1D\r\n"
+        "END:VALARM\r\n"
+        "END:VEVENT\r\n"
+        "END:VCALENDAR\r\n"
+    )
+    cal = IcsCalendarStream.calendar_from_ics(ics)
+    triggers = [t.time.isoformat() for t in cal.events[0].alarm_trigger_times()]
+    assert triggers == [
+        "2026-03-07T09:00:00-05:00",
+        "2026-03-08T09:00:00-04:00",
+        "2026-03-09T09:00:00-04:00",
+    ]

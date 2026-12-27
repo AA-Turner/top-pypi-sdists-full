@@ -262,7 +262,13 @@ def _session_runtime_base(
     except RuntimeNotRunning:
         raise
     except SessionsRefused:
-        base = _shared_address_of(token, str(found.get("deployment_uid") or ""))
+        # Its runtime is gone (the agent relaunched or redeployed onto another):
+        # a runtime of yours that runs the same agent holds it now, as the web's
+        # Resume finds it; else the address of an agent shared with you.
+        deployment_uid = str(found.get("deployment_uid") or "")
+        base = _running_runtime_of_agent(
+            token, address.partition(":")[0], deployment_uid
+        ) or _shared_address_of(token, deployment_uid)
         if not base:
             raise SessionsRefused(
                 f"Session {address} is {found.get('state') or 'kept'} on Datalayer, on a runtime "
@@ -322,6 +328,46 @@ def place_of_address(
             f"and act on it there, or on its page at {WEB_SESSIONS}."
         ) from None
     return runtime_place(base, parsed.agent_uid, token)
+
+
+def _running_runtime_of_agent(token: str, agent_uid: str, deployment_uid: str) -> str:
+    """Where a running runtime of yours that runs the agent ``agent_uid`` for
+    the deployment ``deployment_uid`` (``""``: a runtime of no deployment)
+    serves its routes, or ``""`` when none of yours does (or they cannot be
+    listed): ``GET /api/runtimes/v1/runtimes``, the first with an address.
+    """
+    import logging
+
+    from agent_runtimes.client.agent_client import (
+        AgentClient,
+        build_agent_runtimes_base_url,
+    )
+
+    wanted = agent_uid.strip().upper()
+    if not wanted:
+        return ""
+    said_by_client = logging.getLogger("agent_runtimes.runtimes.client")
+    level = said_by_client.level
+    said_by_client.setLevel(logging.CRITICAL)
+    try:
+        answer = AgentClient(api_key=token).runtimes.list()
+    except Exception:  # noqa: BLE001 - none found is what is said
+        return ""
+    finally:
+        said_by_client.setLevel(level)
+    if not isinstance(answer, dict) or not answer.get("success", True):
+        return ""
+    for record in answer.get("runtimes") or []:
+        if not isinstance(record, dict):
+            continue
+        ingress = str(record.get("ingress") or "").strip()
+        if (
+            ingress
+            and str(record.get("agent_uid") or "").upper() == wanted
+            and str(record.get("deployment_uid") or "") == deployment_uid
+        ):
+            return build_agent_runtimes_base_url(ingress).rstrip("/")
+    return ""
 
 
 def _shared_address_of(token: str, deployment_uid: str) -> str:
@@ -822,10 +868,18 @@ def reached_session(
             and row.get("state") in ("open", "paused")
             and runs_on.get("kind") == "runtime"
         ):
-            try:
-                base = _runtime_base_of(token, str(runs_on.get("uid") or ""))
-            except RuntimeNotRunning:
-                return None, None
+            slug = str(row.get("agent_slug") or "")
+            if row.get("shared") and slug:
+                # Somebody it is shared with does not read its owner's runtime:
+                # the agent's own address answers for the session.
+                from agent_runtimes.agents.hosted import addresses_of
+
+                base = addresses_of(slug)["agent"]
+            else:
+                try:
+                    base = _runtime_base_of(token, str(runs_on.get("uid") or ""))
+                except RuntimeNotRunning:
+                    return None, None
             return runtime_place(base, parsed.agent_uid, token), None
         return None, None
 
@@ -849,27 +903,62 @@ def said_text(content: Any) -> str:
     return ""
 
 
-def said_turns(messages: Sequence[Any]) -> List[Dict[str, Any]]:
+#: The parts of a kept message that are a tool's call, and those that are
+#: what it answered (a retry prompt is a call's error).
+_TOOL_CALL_PARTS = ("tool-call", "builtin-tool-call")
+_TOOL_RETURN_PARTS = ("tool-return", "builtin-tool-return", "retry-prompt")
+
+
+def said_turns(messages: Sequence[Any], *, tools: bool = False) -> List[Dict[str, Any]]:
     """A conversation's turns as ``{role, author, text}``: the person's
     messages with who wrote them (``author``, ``None`` when unsaid) and the
     agent's words. Read from AG-UI messages (a runtime's ``…/messages``,
     ``author`` on each) or from an export (``metadata.author`` on each request).
+
+    With ``tools``, each tool call is a turn of its own where it was made:
+    ``{role: "tool", name, args, result, failed}``, its ``result`` what the
+    tool answered (``None`` while it has not) and ``failed`` whether that
+    was an error. Only an export says them: AG-UI messages are the words.
     """
     turns: List[Dict[str, Any]] = []
+    calls: Dict[str, Dict[str, Any]] = {}
+
+    def called(part: Mapping[str, Any]) -> None:
+        call = {
+            "role": "tool",
+            "author": None,
+            "name": str(part.get("tool_name") or "tool"),
+            "args": part.get("args"),
+            "result": None,
+            "failed": False,
+        }
+        calls[str(part.get("tool_call_id") or "")] = call
+        turns.append(call)
+
+    def answered(part: Mapping[str, Any]) -> None:
+        call = calls.get(str(part.get("tool_call_id") or ""))
+        if call is None:
+            return
+        call["result"] = part.get("content")
+        call["failed"] = part.get("part_kind") == "retry-prompt" or str(
+            part.get("outcome") or "success"
+        ) not in ("success", "")
+
     for message in messages or []:
         if not isinstance(message, dict):
             continue
         role = message.get("role")
         kind = message.get("kind")
+        parts = [part for part in message.get("parts") or [] if isinstance(part, dict)]
         if role in ("user", "assistant"):
             text = said_text(message.get("content"))
             author = message.get("author") if role == "user" else None
         elif kind == "request":
-            prompts = [
-                part
-                for part in message.get("parts") or []
-                if part.get("part_kind") == "user-prompt"
-            ]
+            if tools:
+                for part in parts:
+                    if part.get("part_kind") in _TOOL_RETURN_PARTS:
+                        answered(part)
+            prompts = [part for part in parts if part.get("part_kind") == "user-prompt"]
             if not prompts:
                 continue
             role, author = "user", (message.get("metadata") or {}).get("author")
@@ -878,13 +967,19 @@ def said_turns(messages: Sequence[Any]) -> List[Dict[str, Any]]:
             role, author = "assistant", None
             text = "".join(
                 str(part.get("content") or "")
-                for part in message.get("parts") or []
+                for part in parts
                 if part.get("part_kind") == "text"
             )
         else:
             continue
         if text.strip():
             turns.append({"role": role, "author": author, "text": text})
+        if tools and kind == "response":
+            for part in parts:
+                if part.get("part_kind") in _TOOL_CALL_PARTS:
+                    called(part)
+                elif part.get("part_kind") in _TOOL_RETURN_PARTS:
+                    answered(part)
     return turns
 
 
@@ -905,7 +1000,12 @@ def author_said(author: Any) -> str:
     return f"{emoji} {who}" if emoji else who
 
 
-def follow_said(base: str, token: str, session_uid: str) -> threading.Thread:
+def follow_said(
+    base: str,
+    token: str,
+    session_uid: str,
+    seen: Optional[Dict[str, Any]] = None,
+) -> threading.Thread:
     """Print what the others in a session say, as they say it, until the
     command ends: a thread of its own reading the session's ui socket
     (`sessions.said.listen`), each line as `sessions.said.said_line` writes
@@ -919,12 +1019,17 @@ def follow_said(base: str, token: str, session_uid: str) -> threading.Thread:
         The bearer the session's routes take.
     session_uid : str
         The session's ULID.
+    seen : dict, optional
+        Where who is in the session now is kept, under ``people``
+        (`sessions.presence`), as the socket tells it: who came or left is
+        printed in a quiet line.
 
     Returns
     -------
     threading.Thread
         The thread, a daemon, started.
     """
+    from agent_runtimes.sessions.presence import PRESENCE_KEY, presence_changes
     from agent_runtimes.sessions.said import (
         SaidRefused,
         listen,
@@ -933,9 +1038,21 @@ def follow_said(base: str, token: str, session_uid: str) -> threading.Thread:
     )
 
     me = uid_of_token(token)
+    kept: Dict[str, Any] = seen if seen is not None else {}
 
     async def follow() -> None:
-        async for body in listen(base, token, session_uid):
+        async for body in listen(base, token, session_uid, channel="cli"):
+            if PRESENCE_KEY in body:
+                people = list(body[PRESENCE_KEY])
+                if not body.get("replayed"):
+                    for change in presence_changes(
+                        kept.get("people") or [], people, me
+                    ):
+                        console.print(
+                            change, style="dim", markup=False, highlight=False
+                        )
+                kept["people"] = people
+                continue
             line = said_line(body, me)
             if line:
                 console.print(line, markup=False, highlight=False)
@@ -1975,6 +2092,74 @@ def messages(
     print_thread(thread)
 
 
+@app.command(name="who")
+def who(
+    address: str = typer.Argument(
+        ..., help="The session's address, <agent>:<session>."
+    ),
+    cloud: bool = typer.Option(
+        False, "--cloud", help="A session on Datalayer, whatever this machine holds."
+    ),
+    agent: str = _agent_option(),
+    as_json: bool = typer.Option(
+        False, "--json", help="Print who is connected as JSON."
+    ),
+    server: Optional[str] = _server_option(),
+) -> None:
+    """Who is connected to a session now: role, channels and since when.
+
+    Each person once, their role (Owner or Collaborator), the channels they
+    are connected from (web, cli, slack…) and since when.
+
+    Read from the runtime that runs it, by whoever reads the session: its
+    person, the agent's owner, the people it is shared with. A session no
+    runtime runs (paused, ended) has nobody connected.
+    """
+    from agent_runtimes.sessions.places import RuntimePlace
+    from agent_runtimes.sessions.presence import connected_line
+
+    _quiet()
+    try:
+        place, kept = reached_session(
+            address,
+            server=server,
+            token=_token(),
+            cloud=cloud,
+            agent=agent,
+            live=True,
+        )
+        said: Dict[str, Any] = (
+            _run(place.presence(address.rpartition(":")[2]))
+            if kept is None and isinstance(place, RuntimePlace)
+            else {
+                "address": address.upper(),
+                "held": False,
+                "connected": 0,
+                "people": [],
+            }
+        )
+    except SessionsRefused as refused:
+        _exit(refused)
+        return
+    if as_json:
+        print(json.dumps(said, indent=1))
+        return
+    people = list(said.get("people") or [])
+    where = f"Session {str(said.get('address') or address).upper()}"
+    if not people:
+        console.print(
+            f"Nobody is connected to {where[0].lower()}{where[1:]}"
+            + ("." if said.get("held") else ": no runtime runs it."),
+            markup=False,
+        )
+        return
+    console.print(
+        f"Connected to {where[0].lower()}{where[1:]} ({len(people)})", markup=False
+    )
+    for person in people:
+        console.print(f"  {connected_line(person)}", markup=False, highlight=False)
+
+
 @app.command(name="join")
 def join(
     address: str = typer.Argument(
@@ -1998,9 +2183,11 @@ def join(
     what the others in the session say as they say it — each person's
     message led by their emoji (else their handle) — and the agent's answers
     to them. A paused or ended session is read only: `agent sessions
-    messages <address>`. At that prompt, `/collaborators`, `/channels` and
-    `/policy` show who the session is shared with, its channels and the
-    policy in force, and post nothing.
+    messages <address>`. At that prompt, `/collaborators`, `/who`,
+    `/channels` and `/policy` show the agent's owner and collaborators and
+    who the session is shared with, who is connected to it now and from
+    where, its channels and the policy in force, and post nothing. Who
+    comes and leaves is said in a quiet line.
     """
     from agent_runtimes.agent.launch import interactive
     from agent_runtimes.commands.policy_view import session_command
@@ -2058,16 +2245,20 @@ def join(
     try:
         for text in say:
             post(text)
+        # Who is in the session now, as its socket last told it (`/who`).
+        seen: Dict[str, Any] = {}
         if not say and interactive():
             # What the others say, printed as they say it.
-            follow_said(place.base, token, address.rpartition(":")[2])
+            follow_said(place.base, token, address.rpartition(":")[2], seen)
         while not say and interactive():
             text = typer.prompt("you", default="", show_default=False)
             if not text.strip():
                 break
             # A line of the session's own (/collaborators, /channels, /policy)
             # is answered here, never posted.
-            if session_command(console, text, address, token):
+            if session_command(
+                console, text, address, token, present=lambda: seen.get("people")
+            ):
                 continue
             post(text)
     except SessionsRefused as refused:

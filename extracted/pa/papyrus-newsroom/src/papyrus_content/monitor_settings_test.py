@@ -150,6 +150,58 @@ def test_the_first_change_to_a_record_with_no_type_writes_its_type_and_mends_the
     assert refused["error"] == "invalid" and any("nonsense is not a setting" in p for p in refused["problems"]) and not any("limit" in p for p in refused["problems"])
 
 
+def hn_with_routing(roster, monitor_id, publications):
+    roster.put(monitor_id, "CONFIG", {"sourceType": "hn", "enabled": True, "intervalSeconds": 3600})
+    roster.register(monitor_id, "hn", None)
+    roster.put(monitor_id, "CONFIG#router", {"enabled": True, "mode": "live", "decisions": "cyclotron", "publications": publications})
+    roster.table.put_item(Item={"pk": f"MONITOR#{monitor_id}", "sk": "STATE#autoAcceptSince#mine", "since": "2026-12-13T00:00:00Z"})
+
+
+def publication_entry(roster, monitor_id, publication_id="mine"):
+    router = roster.get(monitor_id, "CONFIG#router")
+    return next(p for p in router["publications"] if p["publicationId"] == publication_id)
+
+
+OVERRIDE = {"by": "Ryan", "reason": "Ryan chose it on 2026-12-26"}
+
+
+def test_an_admin_lifts_the_agreement_hold_for_the_whole_site_with_the_account_and_time_recorded_and_nothing_else_changed(roster):
+    other_site = {**ROUTE, "publicationId": "other", "appsyncEndpoint": OTHER}
+    mine = {**ROUTE, "appsyncEndpoint": ENDPOINT, "autoAccept": {"startBar": 0.97}}
+    hn_with_routing(roster, "hn", [other_site, mine])
+    hn_with_routing(roster, "papers", [dict(mine)])
+    before = roster.get("hn", "CONFIG#router")
+    answer = handle(roster, Caller(("admin",), ENDPOINT, "ada@example.test", now=lambda: "2026-12-26T14:00:00Z"), "update", {"id": "hn", "routing": {"autoAccept": {"agreementOverride": OVERRIDE}}, "reason": "Ryan's decision"})
+    assert "error" not in answer, answer
+    for monitor_id in ("hn", "papers"):
+        policy = publication_entry(roster, monitor_id)["autoAccept"]
+        assert policy["agreementOverride"] == {**OVERRIDE, "account": "ada@example.test", "at": "2026-12-26T14:00:00Z"}
+        assert policy["startBar"] == 0.97
+    assert publication_entry(roster, "hn", "other") == next(p for p in before["publications"] if p["publicationId"] == "other")
+    assert roster.get("hn", "CONFIG#router")["mode"] == "live"
+    assert roster.table.get_item(Key={"pk": "MONITOR#hn", "sk": "STATE#autoAcceptSince#mine"})["Item"]["since"] == "2026-12-13T00:00:00Z"
+    audited = [item for item in roster.table.scan()["Items"] if item["sk"].startswith("AUDIT#") and item["pk"] == "MONITOR#papers"]
+    assert len(audited) == 1 and audited[0]["actor"] == "ada@example.test"
+
+
+def test_only_an_admin_may_lift_the_agreement_hold(roster):
+    hn_with_routing(roster, "hn", [{**ROUTE, "appsyncEndpoint": ENDPOINT}])
+    refused = handle(roster, who(("editor",)), "update", {"id": "hn", "routing": {"autoAccept": {"agreementOverride": OVERRIDE}}})
+    assert refused["error"] == "forbidden" and "admin" in refused["message"]
+    assert not publication_entry(roster, "hn").get("autoAccept", {}).get("agreementOverride")
+
+
+def test_naming_no_reason_refuses_the_override_and_null_removes_it_from_every_monitor_of_the_site(roster):
+    mine = {**ROUTE, "appsyncEndpoint": ENDPOINT}
+    hn_with_routing(roster, "hn", [dict(mine)])
+    hn_with_routing(roster, "papers", [dict(mine)])
+    admin = who(("admin",))
+    refused = handle(roster, admin, "update", {"id": "hn", "routing": {"autoAccept": {"agreementOverride": {"by": "Ryan"}}}})
+    assert refused["error"] == "invalid"
+    handle(roster, admin, "update", {"id": "hn", "routing": {"autoAccept": {"agreementOverride": OVERRIDE}}})
+    handle(roster, admin, "update", {"id": "hn", "routing": {"autoAccept": {"agreementOverride": None}}})
+    assert [publication_entry(roster, monitor_id).get("autoAccept", {}).get("agreementOverride") for monitor_id in ("hn", "papers")] == [None, None]
+
 def test_a_site_admin_flips_rubric_priming_in_its_own_routing_entry_and_the_rest_of_the_entry_is_kept(roster):
     handle(roster, who(("admin",), scope="all"), "create", {"id": "hn", "sourceType": "hn-rss", "settings": {}})
     mine = {"publicationId": "mine", "site": "mine.example.test", "corpusId": "knowledge-corpus-mine", "criteriaSince": "3", "appsyncEndpoint": ENDPOINT}
@@ -267,3 +319,54 @@ def test_a_publication_with_no_stored_entry_gets_only_what_the_whole_pipeline_re
     added = next(p for p in stored_router(roster, "m1")["publications"] if p["publicationId"] == "old")
     assert all(added[key] == value for key, value in whole.items()) and "mode" not in added and "weight" not in added and "extra" not in added
     assert stored_router(roster, "m1")["publications"][0] == before["publications"][0]
+
+
+def prime_rubric_fake(calls, answer=None):
+    def invoke(event):
+        calls.append(event)
+        return answer if answer is not None else {"rubric": "Synthetic rubric for tests.", "characters": 27, "fingerprint": "abc", "wouldSend": True, "state": "ready"}
+    return invoke
+
+
+def monitor_routed_to_the_callers_site(roster):
+    roster.put("feed-mine", "CONFIG", {"sourceType": "feed", "sourceUrl": "https://example.test/feed.xml", "enabled": False})
+    roster.put("feed-mine", "CONFIG#router", {"enabled": False, "mode": "dry-run", "decisions": "cyclotron", "publications": [{**ROUTE, "appsyncEndpoint": ENDPOINT}]})
+
+
+def test_an_editor_previews_the_rubric_of_their_own_site_and_nothing_is_sent(roster):
+    monitor_routed_to_the_callers_site(roster)
+    calls = []
+    answer = handle(roster, who(("editor",)), "prime-rubric", {"id": "feed-mine"}, invoke_prime_rubric=prime_rubric_fake(calls))
+    assert answer["sent"] is False and answer["rubric"] == "Synthetic rubric for tests." and answer["characters"] == 27 and "nothing was sent" in answer["hint"]
+    assert calls == [{"monitorId": "feed-mine", "publicationId": "mine", "send": False}]
+    assert not [i for i in roster.table.scan()["Items"] if i["sk"].startswith("AUDIT#") and i["op"] == "prime-rubric"]
+
+
+def test_sending_a_rubric_is_an_admins_needs_a_reason_and_is_audited(roster):
+    monitor_routed_to_the_callers_site(roster)
+    calls = []
+    refused = handle(roster, who(("editor",)), "prime-rubric", {"id": "feed-mine", "send": True, "reason": "go"}, invoke_prime_rubric=prime_rubric_fake(calls))
+    assert refused["error"] == "forbidden" and calls == []
+    no_reason = handle(roster, who(("admin",)), "prime-rubric", {"id": "feed-mine", "send": True}, invoke_prime_rubric=prime_rubric_fake(calls))
+    assert no_reason["error"] == "invalid" and calls == []
+    sent = handle(roster, who(("admin",)), "prime-rubric", {"id": "feed-mine", "send": True, "reason": "first priming"},
+                  invoke_prime_rubric=prime_rubric_fake(calls, {"rubric": "r", "state": "sent", "outcome": "filled", "revision": 4}))
+    assert sent["sent"] is True and sent["outcome"] == "filled" and sent["revision"] == 4 and calls[-1]["send"] is True
+    audit = [i for i in roster.table.scan()["Items"] if i["sk"].startswith("AUDIT#") and i["op"] == "prime-rubric"]
+    assert len(audit) == 1 and audit[0]["reason"] == "first priming" and audit[0]["after"]["outcome"] == "filled"
+
+
+def test_a_monitor_that_does_not_route_to_the_callers_site_is_refused_even_for_an_admin(roster):
+    monitor_routed_to_the_callers_site(roster)
+    calls = []
+    other_site = who(("admin",), endpoint=OTHER)
+    refused = handle(roster, other_site, "prime-rubric", {"id": "feed-mine"}, invoke_prime_rubric=prime_rubric_fake(calls))
+    assert refused["error"] == "forbidden" and calls == []
+    assert handle(roster, who(("admin",)), "prime-rubric", {"id": "missing"}, invoke_prime_rubric=prime_rubric_fake(calls))["error"] == "not_found"
+
+
+def test_a_publication_named_by_the_caller_is_ignored_because_the_site_comes_from_the_routing_entry(roster):
+    monitor_routed_to_the_callers_site(roster)
+    calls = []
+    handle(roster, who(("editor",)), "prime-rubric", {"id": "feed-mine", "publicationId": "another-site", "publication": "another-site"}, invoke_prime_rubric=prime_rubric_fake(calls))
+    assert calls[0]["publicationId"] == "mine"

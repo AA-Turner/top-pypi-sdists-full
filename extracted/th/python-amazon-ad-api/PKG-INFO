@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: python-amazon-ad-api
-Version: 2.6.18
+Version: 2.8.0
 Summary: Python wrapper for the Amazon Advertising API
 Home-page: https://github.com/denisneuf/python-amazon-ad-api
 Author: Daniel Alvaro
@@ -8,15 +8,14 @@ Author-email: denisneuf@hotmail.com
 License: MIT
 Project-URL: Bug Tracker, https://github.com/denisneuf/python-amazon-ad-api/issues
 Classifier: Programming Language :: Python :: 3
+Classifier: Programming Language :: Python :: 3.9
 Classifier: License :: OSI Approved :: MIT License
 Classifier: Operating System :: OS Independent
+Requires-Python: >=3.9
 Description-Content-Type: text/markdown
 License-File: LICENSE
 Requires-Dist: requests<2.35.0,>=2.27.1
-Requires-Dist: six<1.18,>=1.16
 Requires-Dist: cachetools<8.1,>=5.0
-Requires-Dist: pycryptodome<4.9,>=3.13
-Requires-Dist: pytz<2027.0,>=2021.3
 Requires-Dist: confuse<2.4,>=1.7
 Dynamic: author
 Dynamic: author-email
@@ -24,6 +23,7 @@ Dynamic: home-page
 Dynamic: license
 Dynamic: license-file
 Dynamic: requires-dist
+Dynamic: requires-python
 Dynamic: summary
 
 # PYTHON-AMAZON-AD-API
@@ -63,9 +63,9 @@ You need obtain your own credentials with Amazon that may include an amazon deve
 
 
 ### Code Credentials
-You can use your credentials as follows passing it to the client as a dict. Please review the full [documentation](https://github.com/sponsors/denisneuf) to see all posibilities to include your credentials.
+You can use your credentials as follows passing it to the client as a dict. Please review the full [documentation](https://python-amazon-ad-api.readthedocs.io/en/latest/credentials.html) to see all posibilities to include your credentials.
 
-```javascript
+```python
 from ad_api.api import ads_api_v1
 
 
@@ -102,7 +102,7 @@ Use a credentials.yml file with your credentials for more convenience and manage
 
 Create a file credentials.yml
 
-```javascript
+```yaml
 version: '1.0'
 
 default:
@@ -210,7 +210,7 @@ except AdvertisingApiException as error:
 
 ### Debug
 
-Use debug=True if you want see some logs like the header you submit to the api endpoint, the method and path used among the params and the data submitted if any, to trace some possible errors. Note that the header includes the Authorization bearer token, so do not leave debug output in shared logs.
+Use debug=True if you want to see some logs like the headers you submit to the api endpoint, the method and path used among the params and the data submitted if any, to trace some possible errors. The Authorization bearer token is masked in the logs.
 
 ```python
 from ad_api.api import ads_api_v1
@@ -271,8 +271,9 @@ one, lives in the documentation:
 
 | Family | Modules | Docs |
 |---|---|---|
-| Amazon Ads API v0 | 30 | [v0](https://python-amazon-ad-api.readthedocs.io/en/latest/v0.html) |
-| Amazon Ads API v1 | 19 | [v1](https://python-amazon-ad-api.readthedocs.io/en/latest/v1.html) |
+| Amazon Ads API v0 | 159 | [v0](https://python-amazon-ad-api.readthedocs.io/en/latest/v0.html) |
+| Amazon Ads API v1 | 21 | [v1](https://python-amazon-ad-api.readthedocs.io/en/latest/v1.html) |
+| **Total** | **180** | |
 
 Coverage against the whole vendor tree, entries implemented and pending, is on
 [Coverage](https://python-amazon-ad-api.readthedocs.io/en/latest/v0/not_implemented.html)
@@ -369,5 +370,3 @@ We are not affiliated with Amazon but they used our api :)
 ![License](https://img.shields.io/badge/license-MIT-green)
 
 
----
-*Last release: v2.2.3*

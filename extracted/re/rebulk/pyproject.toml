@@ -1,6 +1,6 @@
 [project]
 name = "rebulk"
-version = "6.1.0"
+version = "6.1.1"
 description = "Rebulk - Define simple search patterns in bulk to perform advanced matching on any string."
 readme = "README.md"
 requires-python = ">=3.10"
@@ -59,9 +59,8 @@ dev = [
     "tox-uv",
 ]
 
-[build-system]
-requires = ["uv_build>=0.11,<0.12"]
-build-backend = "uv_build"
+[tool.uv.dependency-groups.dev]
+requires-python = ">=3.11"
 
 [tool.uv.build-backend]
 module-name = "rebulk"
@@ -115,3 +114,7 @@ ignore_missing_imports = true
 
 [tool.pytest.ini_options]
 addopts = "--ignore=build --ignore=scripts --doctest-modules --doctest-glob='README.md' --doctest-glob='docs/*.md'"
+
+[build-system]
+requires = ["uv_build>=0.11,<0.12"]
+build-backend = "uv_build"

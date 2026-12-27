@@ -15,7 +15,7 @@ from typing import Any, Callable, Mapping
 
 from .command_registry import verb_words
 
-SYSTEM_READ_COMMANDS = verb_words("system deployments show", "system costs show", "system corpora show", "system config show")
+SYSTEM_READ_COMMANDS = verb_words("system deployments show", "system costs show", "system costs impact", "system corpora show", "system config show")
 CMS_APP_ENV, CMS_BRANCH_ENV, STAGING_BRANCH_ENV = "PAPYRUS_CMS_AMPLIFY_APP_ID", "PAPYRUS_CMS_BRANCH", "PAPYRUS_STAGING_BRANCH"
 READER_APP_ENV = "PAPYRUS_READER_AMPLIFY_APP_ID"
 TENANT_ENV, MONITORING_PARAMETER_ENV, SITE_BUCKET_ENV, SITE_CONFIG_ENV = "PAPYRUS_TENANT_ID", "PAPYRUS_MONITORING_TABLE_PARAMETER", "PAPYRUS_SITE_BUCKET", "PAPYRUS_SITE_CONFIG"
@@ -29,6 +29,8 @@ def configured_system_commands(environment: Mapping[str, str]) -> frozenset[str]
     tools = {"system config show", "system corpora show"}
     if CMS_APP_ENV in present or READER_APP_ENV in present:
         tools.add("system deployments show")
+    if TENANT_ENV in present:
+        tools.add("system costs impact")
     if TENANT_ENV in present and MONITORING_PARAMETER_ENV in present:
         tools.add("system costs show")
     return frozenset(tools)
@@ -81,7 +83,20 @@ class StaffSystemReads:
         from .command_runner import ToolForbidden
 
         if not (getattr(principal, "is_operator", False) or self.site_admin):
-            raise ToolForbidden("papyrus system is for the site's admin group (admin). Ask an admin, or run it on the command line with operator credentials.")
+            self._require_a_sign_in_on_the_command_line()
+            raise ToolForbidden("papyrus system is for the site's admin group (admin). Ask an admin.")
+
+    def _require_a_sign_in_on_the_command_line(self) -> None:
+        """A command-line run with no sign-in is told to log in (the refusal every moved command gives), not that it is not an admin: nobody has said who it is yet."""
+        endpoint = getattr(getattr(self, "client", None), "endpoint", None)
+        if getattr(self, "through", None) == "cli" and endpoint:
+            from .cli_user_auth import AuthError, selected_headers
+            from .operator_errors import OperatorError
+
+            try:
+                selected_headers(endpoint)
+            except OperatorError as error:
+                raise AuthError(str(error)) from None
 
     def system_deployments_status(self, principal, *, limit: int = 5) -> dict:
         from .command_runner import InvalidArgument
@@ -131,7 +146,16 @@ class StaffSystemReads:
             start = spend_ledger.cycle_start(name, now)
             held = spend_ledger.spent_in(table, tenant_id=tenant, scope=scope, start=start)
             cycles.append({"period": name, "cycleStart": start.isoformat(), "usd": str(held.usd), "calls": held.calls, "unpricedCalls": held.unpricedCalls, "partial": held.partial})
-        return {"tenant": tenant, "scope": scope, "cycles": cycles, "halted": spend_ledger.halt_reason(table, tenant)}
+        return {"tenant": tenant, "scope": scope, "cycles": cycles, "halted": spend_ledger.halt_reason(table, tenant),
+                "note": "The ledger counts only the cycle of the site's budget period. The other cycles read zero because nothing is added to them, not because nothing was spent."}
+
+    def system_costs_impact(self, principal, *, now: datetime | None = None) -> dict:
+        from .agent_definitions.cli import _policy_store_for_site
+        from .agent_policy.usage_impact import usage_impact
+
+        self._require_site_admin(principal)
+        now = now or datetime.now(timezone.utc)
+        return usage_impact(self.client, lambda client: _policy_store_for_site(client).read(client.tenant_id), now=now)
 
     def system_corpora_status(self, principal, *, corpusKey: str | None = None) -> dict:
         from .catalog import catalog_items

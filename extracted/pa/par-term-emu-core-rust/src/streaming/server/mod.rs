@@ -69,6 +69,8 @@ const WS_HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(10);
 // listeners, per-message handlers, the WebSocket session loop, and the
 // `send_*` broadcast API. Construction and `start` stay here.
 mod busy_ids;
+#[cfg(feature = "streaming")]
+mod http2_idle;
 mod listen;
 mod messages;
 #[cfg(feature = "streaming")]
@@ -82,8 +84,8 @@ mod ws_session;
 use stall::{Bounded, Progress, ProgressIo};
 
 mod http;
-pub use http::validate_csp_connect_origin;
 use http::*;
+pub use http::{normalize_origin, validate_csp_connect_origin};
 
 /// Request/response types for the tungstenite WS handshake header callback,
 /// aliased for readability (the `Callback` trait fixes these exactly).
@@ -250,6 +252,13 @@ fn is_valid_session_id(id: &str) -> bool {
             .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
 }
 
+/// Refusal text for a pane or workspace id outside the id charset.
+const INVALID_SESSION_ID: &str = "invalid session id";
+
+fn names_mux_target(id: &str) -> bool {
+    id.starts_with("pane-") || id.starts_with("workspace-")
+}
+
 impl ConnectionParams {
     /// Parse connection parameters from a query string map
     pub fn from_query(params: &HashMap<String, String>) -> Self {
@@ -270,8 +279,9 @@ impl ConnectionParams {
         // restrict them to a bounded `[A-Za-z0-9_-]` charset so malformed
         // ids (path-ish strings, oversized values) never reach the session
         // registry or the spawn factory. Invalid ids fall back to the
-        // default session.
-        let session_id = if is_valid_session_id(&session_id) {
+        // default session, except one that names a pane or workspace: it is
+        // kept so that admission refuses it instead of showing another pane.
+        let session_id = if is_valid_session_id(&session_id) || names_mux_target(&session_id) {
             session_id
         } else {
             crate::debug_error!(
@@ -383,6 +393,16 @@ struct ConnCtx<'a> {
     read_only: bool,
 }
 
+/// What a connection has already been told about its own refused frames,
+/// so a client that keeps sending them is not answered every time.
+#[derive(Debug, Default)]
+struct ConnNotices {
+    /// The `read_only` error was sent.
+    read_only: bool,
+    /// When the last `input_dropped` error was sent.
+    input_dropped: Option<std::time::Instant>,
+}
+
 /// The fields of a decoded `ClientMessage::Mouse` that
 /// [`StreamingServer::handle_mouse`] turns into a mouse report.
 ///
@@ -422,8 +442,10 @@ trait WsTransport: Send {
     /// Whether any frame arrived since the last call. `recv` returns only
     /// client messages, so this is where the answer to a ping shows.
     fn take_heard(&mut self) -> bool;
-    /// Send a keepalive ping.
-    fn ping(&mut self) -> impl std::future::Future<Output = Result<()>> + Send;
+    /// The payload of the newest pong since the last call.
+    fn take_pong(&mut self) -> Option<Vec<u8>>;
+    /// Send a keepalive ping carrying `payload`.
+    fn ping(&mut self, payload: [u8; 8]) -> impl std::future::Future<Output = Result<()>> + Send;
     /// Complete the closing handshake (best effort). `code` names the
     /// RFC 6455 §7.4.1 status when the server initiates the close (ST-018:
     /// protocol failures carry 1002/1007/1009 instead of an empty close);
@@ -456,8 +478,12 @@ where
         Client::take_heard(self)
     }
 
-    fn ping(&mut self) -> impl std::future::Future<Output = Result<()>> + Send {
-        Client::ping(self)
+    fn take_pong(&mut self) -> Option<Vec<u8>> {
+        Client::take_pong(self)
+    }
+
+    fn ping(&mut self, payload: [u8; 8]) -> impl std::future::Future<Output = Result<()>> + Send {
+        Client::ping_with(self, payload.to_vec())
     }
 
     fn close(
@@ -474,6 +500,8 @@ struct AxumTransport {
     socket: axum::extract::ws::WebSocket,
     /// A frame of any kind arrived since `take_heard` last asked.
     heard: bool,
+    /// The newest pong's payload, until `take_pong` asks for it.
+    pong: Option<Vec<u8>>,
 }
 
 impl WsTransport for AxumTransport {
@@ -505,7 +533,8 @@ impl WsTransport for AxumTransport {
                         "Text messages not supported, use binary protocol"
                     );
                 }
-                Some(Ok(AxumMessage::Ping(_) | AxumMessage::Pong(_))) => {}
+                Some(Ok(AxumMessage::Ping(_))) => {}
+                Some(Ok(AxumMessage::Pong(data))) => self.pong = Some(data.to_vec()),
                 Some(Ok(AxumMessage::Close(_))) | None => return Ok(None),
                 Some(Err(e)) => return Err(StreamingError::WebSocketError(e.to_string())),
             }
@@ -527,9 +556,13 @@ impl WsTransport for AxumTransport {
         std::mem::take(&mut self.heard)
     }
 
-    async fn ping(&mut self) -> Result<()> {
+    fn take_pong(&mut self) -> Option<Vec<u8>> {
+        self.pong.take()
+    }
+
+    async fn ping(&mut self, payload: [u8; 8]) -> Result<()> {
         self.socket
-            .send(axum::extract::ws::Message::Ping(vec![].into()))
+            .send(axum::extract::ws::Message::Ping(payload.to_vec().into()))
             .await
             .map_err(|e| StreamingError::WebSocketError(e.to_string()))
     }
@@ -1047,7 +1080,7 @@ mod send_rule_tests {
         assert!(params.readonly);
         let params = ConnectionParams::from_uri_query(Some("session=pane-0"));
         assert_eq!(params.session_id, "pane-0", "plain spelling unchanged");
-        let params = ConnectionParams::from_uri_query(Some("session=pane-%2E%2E"));
+        let params = ConnectionParams::from_uri_query(Some("session=a%2E%2E"));
         assert_eq!(
             params.session_id, "default",
             "an id that decodes to an invalid charset falls back to default"

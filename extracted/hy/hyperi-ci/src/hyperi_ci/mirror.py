@@ -170,13 +170,18 @@ def _digest_after(text: str, start: int, *, lines: int = 6) -> str:
     return found[1] if found else ""
 
 
-def _built_images(text: str) -> set[str]:
-    """Images the file builds itself: a compose ``build:`` service, or a ``tags:`` input."""
+def _local_images(text: str) -> set[str]:
+    """Images no registry serves: built by the file, or set never to be pulled.
+
+    Built means a compose ``build:`` service or a ``tags:`` input. Never pulled
+    means ``imagePullPolicy: Never`` in Kubernetes or ``pull_policy: never`` in
+    compose.
+    """
     try:
         stack = list(yaml.safe_load_all(text))
     except yaml.YAMLError:
         return set()
-    built: set[str] = set()
+    local: set[str] = set()
     while stack:
         node = stack.pop()
         if isinstance(node, list):
@@ -184,15 +189,17 @@ def _built_images(text: str) -> set[str]:
             continue
         if not isinstance(node, dict):
             continue
-        if "build" in node and isinstance(image := node.get("image"), str):
-            built.add(image)
+        kube, compose = node.get("imagePullPolicy"), node.get("pull_policy")
+        never = kube == "Never" or compose == "never"
+        if ("build" in node or never) and isinstance(image := node.get("image"), str):
+            local.add(image)
         tags = node.get("tags")
         if isinstance(tags, str):
-            built.update(tag for tag in re.split(r"[\s,]+", tags) if tag)
+            local.update(tag for tag in re.split(r"[\s,]+", tags) if tag)
         elif isinstance(tags, list):
-            built.update(tag for tag in tags if isinstance(tag, str))
+            local.update(tag for tag in tags if isinstance(tag, str))
         stack.extend(node.values())
-    return built
+    return local
 
 
 def extract(path: str, text: str, patterns: Sequence[AnnotationPattern]) -> set[Pin]:
@@ -225,8 +232,8 @@ def extract(path: str, text: str, patterns: Sequence[AnnotationPattern]) -> set[
     if base.startswith(("Dockerfile", "Containerfile")) or base.endswith(".Dockerfile"):
         refs += [m["ref"] for m in _FROM.finditer(text)]
     if Path(path).suffix in {".yml", ".yaml"}:
-        built = _built_images(text)
-        refs += [m["ref"] for m in _IMAGE.finditer(text) if m["ref"] not in built]
+        local = _local_images(text)
+        refs += [m["ref"] for m in _IMAGE.finditer(text) if m["ref"] not in local]
     pins.update(pin for ref in refs if (pin := parse_ref(ref)))
     pinned = {(pin.name, pin.tag) for pin in pins if pin.digest}
     return {pin for pin in pins if pin.digest or (pin.name, pin.tag) not in pinned}
@@ -287,7 +294,8 @@ def _manifest_status(pin: Pin, prefix: str) -> int:
             return 404
         if resp.status != 200:
             return resp.status
-        token = json.loads(body).get("token")
+        reply = json.loads(body)
+        token = reply.get("token") if isinstance(reply, dict) else None
         if not token:
             raise ValueError(f"no token in the reply from {registry}")
         headers = {"Authorization": f"Bearer {token}", "Accept": _MANIFEST_TYPES}
@@ -328,6 +336,42 @@ def is_mirrored(pin: Pin, prefix: str) -> bool:
         delay = backoff(attempt)
         info(f"{pin.mirrored(prefix)}: {reason}, retrying in {delay:.1f}s")
         time.sleep(delay)
+
+
+def build_contexts(dockerfile: Path, prefix: str) -> dict[str, str]:
+    """Return the build contexts that pull a Dockerfile's bases from the mirror.
+
+    BuildKit reads a named context in place of the image of that name. Only a
+    digest pin gets one, because the mirror's copy of a bare tag can be older than
+    Docker Hub's. A pin the mirror lacks still comes from Docker Hub, and so does
+    each one left once the mirror gives no answer.
+
+    Args:
+        dockerfile: The Dockerfile to read.
+        prefix: From :attr:`OrgConfig.mirror_prefix`.
+
+    Returns:
+        Image reference as the Dockerfile resolves it, to its
+        ``docker-image://`` source.
+
+    """
+    text = dockerfile.read_text(encoding="utf-8", errors="replace")
+    # A comment holds no base, and BuildKit pulls a `# syntax=` image itself.
+    lines = (ln for ln in text.splitlines() if not ln.lstrip().startswith("#"))
+    text = "\n".join(lines)
+    contexts: dict[str, str] = {}
+    for pin in sorted(extract("Dockerfile", text, [])):
+        if not pin.digest:
+            continue
+        try:
+            mirrored = is_mirrored(pin, prefix)
+        except MirrorError as exc:
+            info(f"No answer from the image mirror, using Docker Hub: {exc}")
+            break
+        if mirrored:
+            name = f"{pin.name.removeprefix('library/')}:{pin.tag}@{pin.digest}"
+            contexts[name] = f"docker-image://{pin.mirrored(prefix)}@{pin.digest}"
+    return contexts
 
 
 def parse_pins(payload: str) -> list[Pin]:

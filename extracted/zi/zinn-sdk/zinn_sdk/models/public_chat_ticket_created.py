@@ -20,6 +20,8 @@ class PublicChatTicketCreated:
     """
     Attributes:
         state (PublicChatThreadState):
+        email_known (bool): True when the visitor's email address is already held for this conversation, so the widget
+            does not ask for it again. The address itself is never returned.
         cursor (int):
         poll_after_ms (int): How long the widget should wait before asking again. Decided by the SERVER on every
             response, because a cadence baked into the widget is cached on somebody else's site behind somebody else's CDN
@@ -29,6 +31,7 @@ class PublicChatTicketCreated:
     """
 
     state: PublicChatThreadState
+    email_known: bool
     cursor: int
     poll_after_ms: int
     messages: list[ChatMessage]
@@ -37,6 +40,8 @@ class PublicChatTicketCreated:
 
     def to_dict(self) -> dict[str, Any]:
         state = self.state.value
+
+        email_known = self.email_known
 
         cursor = self.cursor
 
@@ -54,6 +59,7 @@ class PublicChatTicketCreated:
         field_dict.update(
             {
                 "state": state,
+                "email_known": email_known,
                 "cursor": cursor,
                 "poll_after_ms": poll_after_ms,
                 "messages": messages,
@@ -70,6 +76,8 @@ class PublicChatTicketCreated:
         d = dict(src_dict)
         state = PublicChatThreadState(d.pop("state"))
 
+        email_known = d.pop("email_known")
+
         cursor = d.pop("cursor")
 
         poll_after_ms = d.pop("poll_after_ms")
@@ -85,6 +93,7 @@ class PublicChatTicketCreated:
 
         public_chat_ticket_created = cls(
             state=state,
+            email_known=email_known,
             cursor=cursor,
             poll_after_ms=poll_after_ms,
             messages=messages,

@@ -82,12 +82,19 @@ def block_sparse_unsupported_reason(
 # Two 4-warp CTAs per SM: 64 q rows, 32-key tiles and an 8-copy LUT fit two CTAs'
 # registers and smem on a 100 KB SM, so each SM runs two independent barrier domains.
 SPARSE_TWO_CTA_LAYOUT = {"tile_m": 64, "tile_n": 32, "lut_copies": 8}
-# A walk over at least this many keys takes the two-CTA layout when the caller names
-# no tile; shorter walks keep the default, whose fewer, larger tiles cost less to set up.
-# At 16K prefill (k_bound ~16263, T_q=8192), 1-CTA (tile_m=128, tile_n=64) already fills
-# 6 waves on 170-SM RTX 5090 and beats 2-CTA by ~4.4 ms (34.1 ms vs 38.5 ms); 2-CTA wins
-# on longer walks (>= 16384, e.g. 32K/128K).
-SPARSE_TWO_CTA_MIN_KEYS = 1 << 14
+# Pre-decoded 2-stage 2-CTA layout for longer walks (>= SPARSE_TWO_CTA_MIN_KEYS, e.g. 16k chunk 2,
+# 32k, 128k): combines the smaller 8-token union and 2 CTAs/SM occupancy with coalesced bs=4
+# cp.async and SMEM-staged visibility masks (33,568 B SMEM). Beats in-loop 2-CTA by -14.9% total
+# (-18.1% kernel) at 128k on RTX 5090 and -18.5% total (-24.3% kernel) on RTX 4090, and beats
+# 1-CTA predec at 16k chunk 2 by -6.5% on RTX 5090. Falls back to SPARSE_TWO_CTA_LAYOUT if
+# pre-decode scratch is unavailable.
+SPARSE_TWO_CTA_PREDEC_LAYOUT = {**SPARSE_TWO_CTA_LAYOUT, "stages": 2, "predec": 1}
+# Pre-decoded 3-stage mbarrier ring for shorter walks (< SPARSE_TWO_CTA_MIN_KEYS, e.g. <= 8k
+# chunk 1 prefill where 1-CTA's larger 64-key tiles beat 2-CTA).
+SPARSE_PREDEC_LAYOUT = {"tile_m": 128, "tile_n": 64, "stages": 3, "predec": 1}
+# A walk over at least this many keys takes SPARSE_TWO_CTA_PREDEC_LAYOUT when the caller names
+# no tile; shorter walks (<= 8k) take SPARSE_PREDEC_LAYOUT.
+SPARSE_TWO_CTA_MIN_KEYS = 12288
 
 
 def choose_sparse_splits(
@@ -157,11 +164,13 @@ def sparse_tile(tile: dict | None, walk_keys: int = 0) -> dict:
         base.pop(axis, None)
     asked = int(base.get("sparse", 0)) and int(base.get("predec", 0))
     base["predec"] = int(bool(asked))
-    if base.get("stages", 2) != 2:
+    if not base["predec"] and base.get("stages", 2) != 2:
         base["stages"] = 2
     base["sparse"] = 1
     if tile is None and int(walk_keys) >= SPARSE_TWO_CTA_MIN_KEYS:
-        base.update(SPARSE_TWO_CTA_LAYOUT)
+        base.update(SPARSE_TWO_CTA_PREDEC_LAYOUT)
+    elif tile is None and int(walk_keys) > 0:
+        base.update(SPARSE_PREDEC_LAYOUT)
     return base
 
 

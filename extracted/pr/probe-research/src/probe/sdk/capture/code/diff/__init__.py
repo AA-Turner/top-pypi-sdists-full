@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from .changed_file import OVER_1_MB, ChangedFile, describe_missing
+from .....generated.code_state import OVER_1_MB
+from .changed_file import ChangedFile, describe_missing
 from .code_state import NO_ANSWER, CodeState
 from .diff import CaptureOptions, CodeSnapshot, StoredDiff, capture_code, read_lockfiles
 from .held_file import HeldFilePatch, build_held_file_patch

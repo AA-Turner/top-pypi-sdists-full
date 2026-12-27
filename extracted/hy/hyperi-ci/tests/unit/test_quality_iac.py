@@ -261,7 +261,7 @@ class TestStageWiring:
         monkeypatch.chdir(tmp_path)
         monkeypatch.setattr(dispatch.deprecated_files, "scan", lambda: None)
         monkeypatch.setattr(dispatch.repo_advisor, "run", lambda *a, **k: 0)
-        for module in ("gitleaks", "charset", "semgrep", "hadolint", "droast"):
+        for module in ("gitleaks", "charset", "semgrep", "hadolint"):
             monkeypatch.setattr(getattr(dispatch, module), "run", lambda *a, **k: 0)
         monkeypatch.setattr(dispatch.lint_docs, "run", lambda *a, **k: 0)
         monkeypatch.setattr(dispatch, "_dispatch_to_handler", lambda *a, **k: 0)
@@ -285,6 +285,21 @@ class TestStageWiring:
     ) -> None:
         _lint(monkeypatch, rc=0, runners_rc=1)
         assert dispatch.stage_quality("python", _config("warn")) == 1
+
+    @pytest.mark.parametrize("rc", [0, 1])
+    def test_no_language_runs_every_dimension_at_its_own_mode(
+        self, monkeypatch: pytest.MonkeyPatch, rc: int
+    ) -> None:
+        def _no_handler(*_a: object, **_k: object) -> int:
+            raise AssertionError("no language, so no handler to call")
+
+        monkeypatch.setattr(dispatch, "_dispatch_to_handler", _no_handler)
+        recorder = _lint(monkeypatch, rc=rc)
+        assert dispatch.stage_quality("none", _config("warn")) == rc
+        assert recorder.kubeconform_modes == ["blocking"]
+        (_root, ran), *rest = recorder.calls
+        assert rest == []
+        assert set(lint_iac.DIMENSIONS) - set(ran) == {"dockerfile"}
 
     def test_a_disabled_quality_stage_never_runs_lint_iac(
         self, monkeypatch: pytest.MonkeyPatch

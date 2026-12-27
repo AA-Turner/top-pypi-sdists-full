@@ -80,6 +80,8 @@ class ColorSpaceSignature(str, Enum):
     def from_signature(cls, sig: str) -> ColorSpaceSignature | str: ...
 
 DEFAULT_COPYRIGHT: str
+NO_CACHE_ENV: str
+CACHE_DIR_ENV: str
 DEFAULT_ICC_VERSION: int
 DEFAULT_RENDERING_INTENT: int
 INK_PERCENT: float

@@ -1,8 +1,11 @@
+use std::path::PathBuf;
+
 use crate::lock::{ItemId, LockedItem};
 use crate::sync::diff::{DiffEntry, SyncDiff};
 use crate::sync::target::TargetItem;
 use crate::sync::types::SyncOptions;
 use crate::types::{ContentHash, DestPath, SourceName};
+use mars_schema::item::ItemKind;
 
 #[derive(Debug, Clone)]
 pub struct SyncPlan {
@@ -20,8 +23,10 @@ pub enum PlannedAction {
     /// Overwrite existing file with new source content. `edited` when it replaces the user's
     /// edit, which `apply_plan` saves first.
     Overwrite { target: TargetItem, edited: bool },
-    /// Skip — no changes needed.
+    /// The content is current: write none of it, only match the executable bits of `source`, the
+    /// item's directory in its package.
     Skip {
+        source: PathBuf,
         item_id: ItemId,
         dest_path: DestPath,
         source_name: SourceName,
@@ -38,6 +43,22 @@ pub enum PlannedAction {
 }
 
 impl PlannedAction {
+    /// The path in `.mars` it acts on, and the kind of the item there.
+    pub fn dest(&self) -> (&DestPath, ItemKind) {
+        match self {
+            Self::Install { target } | Self::Overwrite { target, .. } => {
+                (&target.dest_path, target.id.kind)
+            }
+            Self::Remove { locked, .. } => (&locked.dest_path, locked.kind),
+            Self::Skip {
+                item_id, dest_path, ..
+            }
+            | Self::KeepLocal {
+                item_id, dest_path, ..
+            } => (dest_path, item_id.kind),
+        }
+    }
+
     pub fn source_name(&self) -> &SourceName {
         match self {
             Self::Install { target } | Self::Overwrite { target, .. } => &target.source_name,
@@ -67,6 +88,7 @@ pub fn create(diff: &SyncDiff, options: &SyncOptions) -> SyncPlan {
 
             DiffEntry::Unchanged { target, locked } => {
                 actions.push(PlannedAction::Skip {
+                    source: target.source_path.clone(),
                     item_id: target.id.clone(),
                     dest_path: target.dest_path.clone(),
                     source_name: target.source_name.clone(),

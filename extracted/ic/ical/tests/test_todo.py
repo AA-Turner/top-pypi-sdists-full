@@ -11,6 +11,7 @@ from unittest.mock import patch
 from freezegun import freeze_time
 import pytest
 
+from ical.alarm import Alarm, Related
 from ical.calendar import Calendar
 from ical.exceptions import CalendarParseError
 from ical.store import TodoStore
@@ -499,10 +500,7 @@ def test_rfc7986_todo_properties() -> None:
     # Verify serialization
     output_ics = IcsCalendarStream.calendar_to_ics(calendar)
     assert "COLOR:red" in output_ics
-    assert (
-        "IMAGE;DISPLAY=FULLSIZE:http://example.com/todo.jpg" in output_ics
-        or "IMAGE;DISPLAY=FULLSIZE:http://example.com/todo.jpg" in output_ics
-    )
+    assert "IMAGE;DISPLAY=FULLSIZE;VALUE=URI:http://example.com/todo.jpg" in output_ics
     assert (
         "CONFERENCE;VALUE=URI;FEATURE=CHAT;LABEL=Slack Channel:https://slack.com/123"
         in output_ics
@@ -736,3 +734,126 @@ def test_todo_after_validator_repair_does_not_revalidate_recursively() -> None:
         )
     assert todo.dtstart == datetime.datetime(2025, 5, 1, 0, 0, tzinfo=datetime.UTC)
     assert mock_elapsed.call_count == 1
+
+
+@pytest.mark.parametrize("raw_dur", ["PT24H", "P1DT0H", "PT0S"])
+def test_todo_date_dtstart_rejects_time_unit_duration(raw_dur: str) -> None:
+    """DATE VTODO rejects DURATION values carrying a time part per RFC 5545 §3.8.2.5."""
+    ics = (
+        "BEGIN:VCALENDAR\r\n"
+        "VERSION:2.0\r\n"
+        "PRODID:-//Test//Test//EN\r\n"
+        "BEGIN:VTODO\r\n"
+        "UID:todo-date-time-dur\r\n"
+        "DTSTAMP:20260101T000000Z\r\n"
+        "DTSTART;VALUE=DATE:20260308\r\n"
+        f"DURATION:{raw_dur}\r\n"
+        "END:VTODO\r\n"
+        "END:VCALENDAR\r\n"
+    )
+    with pytest.raises(CalendarParseError, match="duration in days only"):
+        IcsCalendarStream.calendar_from_ics(ics)
+
+
+def test_todo_nominal_p1d_across_spring_forward() -> None:
+    """Todo.end and timespan_of honor nominal P1D across spring-forward."""
+    ny = zoneinfo.ZoneInfo("America/New_York")
+    ics_nominal = (
+        "BEGIN:VCALENDAR\r\n"
+        "VERSION:2.0\r\n"
+        "PRODID:-//Test//Test//EN\r\n"
+        "BEGIN:VTODO\r\n"
+        "UID:todo-nominal-dst\r\n"
+        "DTSTAMP:20260101T000000Z\r\n"
+        "DTSTART;TZID=America/New_York:20260308T000000\r\n"
+        "DURATION:P1D\r\n"
+        "END:VTODO\r\n"
+        "END:VCALENDAR\r\n"
+    )
+    todo_nom = IcsCalendarStream.calendar_from_ics(ics_nominal).todos[0]
+    assert isinstance(todo_nom.end, datetime.datetime)
+    assert todo_nom.end.isoformat() == "2026-03-09T00:00:00-04:00"
+    assert todo_nom.timespan_of(ny).duration == datetime.timedelta(hours=23)
+
+
+def test_todo_floating_pt24h_across_fall_back() -> None:
+    """Todo.timespan_of resolves floating PT24H as exact 24h across fall-back."""
+    ny = zoneinfo.ZoneInfo("America/New_York")
+    ics_floating = (
+        "BEGIN:VCALENDAR\r\n"
+        "VERSION:2.0\r\n"
+        "PRODID:-//Test//Test//EN\r\n"
+        "BEGIN:VTODO\r\n"
+        "UID:todo-floating-dst\r\n"
+        "DTSTAMP:20260101T000000Z\r\n"
+        "DTSTART:20261101T000000\r\n"
+        "DURATION:PT24H\r\n"
+        "END:VTODO\r\n"
+        "END:VCALENDAR\r\n"
+    )
+    todo_flt = IcsCalendarStream.calendar_from_ics(ics_floating).todos[0]
+    span = todo_flt.timespan_of(ny)
+    assert span.end.isoformat() == "2026-11-01T23:00:00-05:00"
+    assert span.duration == datetime.timedelta(hours=24)
+
+
+def test_todo_alarm_trigger_times_start_and_end_with_tzinfo() -> None:
+    """Todo.alarm_trigger_times resolves START and END triggers in explicit tzinfo."""
+    ny = zoneinfo.ZoneInfo("America/New_York")
+    todo = Todo(
+        summary="DST task",
+        dtstart=datetime.datetime(2026, 3, 8, 1, 0),
+        duration=datetime.timedelta(hours=2),
+        alarms=[
+            Alarm(
+                action="DISPLAY",
+                description="end",
+                trigger=datetime.timedelta(minutes=-15),
+                trigger_related=Related.END,
+            ),
+            Alarm(
+                action="DISPLAY",
+                description="start",
+                trigger=datetime.timedelta(minutes=-15),
+            ),
+        ],
+    )
+    triggers = todo.alarm_trigger_times(tzinfo=ny)
+    assert [t.time.isoformat() for t in triggers] == [
+        "2026-03-08T00:45:00-05:00",
+        "2026-03-08T03:45:00-04:00",
+    ]
+
+
+def test_todo_alarm_trigger_times_due_only_and_absolute() -> None:
+    """Todo.alarm_trigger_times supports DUE-only RELATED=END and absolute triggers."""
+    due = datetime.datetime(2026, 6, 15, 14, 0, tzinfo=datetime.UTC)
+    abs_time = datetime.datetime(2026, 6, 15, 12, 0, tzinfo=datetime.UTC)
+    todo = Todo(
+        summary="Due only",
+        due=due,
+        alarms=[
+            Alarm(
+                action="AUDIO",
+                trigger=datetime.timedelta(minutes=-30),
+                trigger_related=Related.END,
+            ),
+            Alarm(action="AUDIO", trigger=abs_time),
+        ],
+    )
+    triggers = todo.alarm_trigger_times()
+    assert [t.time for t in triggers] == [
+        abs_time,
+        datetime.datetime(2026, 6, 15, 13, 30, tzinfo=datetime.UTC),
+    ]
+
+
+def test_todo_alarm_trigger_times_missing_start_raises() -> None:
+    """A START-relative alarm on a todo without dtstart raises ValueError."""
+    todo = Todo(
+        summary="No start",
+        due=datetime.datetime(2026, 6, 15, 14, 0, tzinfo=datetime.UTC),
+        alarms=[Alarm(action="AUDIO", trigger=datetime.timedelta(minutes=-15))],
+    )
+    with pytest.raises(ValueError, match="no start was given"):
+        todo.alarm_trigger_times()

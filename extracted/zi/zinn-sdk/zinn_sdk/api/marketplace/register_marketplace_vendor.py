@@ -87,8 +87,9 @@ def sync_detailed(
 ) -> Response[Error | MarketplaceVendorProfile]:
     """Become a Zinner®.
 
-     Self-service registration — until M1 a vendor row could only be created by staff in admin, which is
-    a marketplace whose seller half is reachable only by asking us.
+     Requires `marketplace.sell` in the seller's organisation. Self-service registration — until M1 a
+    vendor row could only be created by staff in admin, which is a marketplace whose seller half is
+    reachable only by asking us.
 
     ⭐ **Idempotent.** An org that is already registered gets `200` and its existing row, never a `409`:
     two members of one org pressing the button is an ordinary event.
@@ -136,8 +137,9 @@ def sync(
 ) -> Error | MarketplaceVendorProfile | None:
     """Become a Zinner®.
 
-     Self-service registration — until M1 a vendor row could only be created by staff in admin, which is
-    a marketplace whose seller half is reachable only by asking us.
+     Requires `marketplace.sell` in the seller's organisation. Self-service registration — until M1 a
+    vendor row could only be created by staff in admin, which is a marketplace whose seller half is
+    reachable only by asking us.
 
     ⭐ **Idempotent.** An org that is already registered gets `200` and its existing row, never a `409`:
     two members of one org pressing the button is an ordinary event.
@@ -180,8 +182,9 @@ async def asyncio_detailed(
 ) -> Response[Error | MarketplaceVendorProfile]:
     """Become a Zinner®.
 
-     Self-service registration — until M1 a vendor row could only be created by staff in admin, which is
-    a marketplace whose seller half is reachable only by asking us.
+     Requires `marketplace.sell` in the seller's organisation. Self-service registration — until M1 a
+    vendor row could only be created by staff in admin, which is a marketplace whose seller half is
+    reachable only by asking us.
 
     ⭐ **Idempotent.** An org that is already registered gets `200` and its existing row, never a `409`:
     two members of one org pressing the button is an ordinary event.
@@ -227,8 +230,9 @@ async def asyncio(
 ) -> Error | MarketplaceVendorProfile | None:
     """Become a Zinner®.
 
-     Self-service registration — until M1 a vendor row could only be created by staff in admin, which is
-    a marketplace whose seller half is reachable only by asking us.
+     Requires `marketplace.sell` in the seller's organisation. Self-service registration — until M1 a
+    vendor row could only be created by staff in admin, which is a marketplace whose seller half is
+    reachable only by asking us.
 
     ⭐ **Idempotent.** An org that is already registered gets `200` and its existing row, never a `409`:
     two members of one org pressing the button is an ordinary event.

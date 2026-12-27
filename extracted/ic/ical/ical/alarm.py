@@ -1,5 +1,6 @@
 """Alarm information for calendar components."""
 
+import dataclasses
 import datetime
 import logging
 from typing import Any, Self
@@ -11,10 +12,12 @@ from .parse_context import get_parse_context
 from .parsing.component import ParsedComponent
 from .parsing.property import ParsedProperty, ParsedPropertyParameter
 from .types import Attachment, CalAddress, CaseInsensitiveEnum, ExtraProperty
-from .util import normalize_datetime, to_utc
+from .types.cal_address import validate_no_group_scheduling_params
+from .types.duration import add_duration
+from .util import normalize_datetime, resolve_dst_gap, to_utc
 
 
-__all__ = ["Alarm", "Action", "Related"]
+__all__ = ["Alarm", "AlarmTrigger", "Action", "Related"]
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -105,6 +108,14 @@ class Alarm(ComponentModel):
     """Associate a document object with the alarm."""
 
     extras: list[ExtraProperty] = Field(default_factory=list)
+
+    @field_validator("attendees", mode="after")
+    @classmethod
+    def _validate_attendees(cls, values: list[CalAddress]) -> list[CalAddress]:
+        """Reject forbidden group-scheduling parameters on VALARM ATTENDEE."""
+        if get_parse_context().compat.allow_nonstandard_attendees:
+            return values
+        return validate_no_group_scheduling_params(values, "VALARM")
 
     @field_validator("trigger", mode="after")
     @classmethod
@@ -210,20 +221,22 @@ class Alarm(ComponentModel):
 
     def trigger_times(
         self,
-        dtstart: datetime.datetime | datetime.date,
+        dtstart: datetime.datetime | datetime.date | None,
         dtend: datetime.datetime | datetime.date | None = None,
+        tzinfo: datetime.tzinfo | None = None,
     ) -> list[datetime.datetime]:
         """Resolve this alarm's trigger into absolute datetimes.
 
         A list is returned because `REPEAT` and `DURATION` together produce
         more than one time. It is sorted chronologically.
 
-        `dtstart` and `dtend` accept dates as well as datetimes, so an all day
-        event resolves against midnight in the local timezone.
+        `dtstart` and `dtend` accept dates as well as datetimes. Floating
+        datetimes and all-day dates anchor in `tzinfo` when provided, or the
+        host's local timezone otherwise.
 
         Raises:
-            ValueError: if the trigger is relative to the end and no end was
-                given.
+            ValueError: if the trigger is relative to start or end and that
+                anchor was not given.
         """
         if isinstance(self.trigger, datetime.datetime):
             # rfc5545 requires an absolute trigger to be UTC, but this library
@@ -231,7 +244,7 @@ class Alarm(ComponentModel):
             # here would be uncomparable against the aware times every other
             # branch produces, so callers sorting a mixed list would hit a
             # TypeError. Aware values pass through untouched.
-            first = normalize_datetime(self.trigger)
+            first = normalize_datetime(self.trigger, tzinfo)
         else:
             if self.trigger_related == Related.END:
                 if dtend is None:
@@ -240,19 +253,32 @@ class Alarm(ComponentModel):
                     )
                 anchor = dtend
             else:
+                if dtstart is None:
+                    raise ValueError(
+                        "Alarm trigger is relative to the start, but no start was given"
+                    )
                 anchor = dtstart
-            anchor_dt = normalize_datetime(anchor)
-            first = (to_utc(anchor_dt) + self.trigger).astimezone(anchor_dt.tzinfo)
+            anchor_dt = resolve_dst_gap(normalize_datetime(anchor, tzinfo))
+            first = add_duration(anchor_dt, self.trigger)
 
         times = [first]
         if self.repeat and self.duration:
-            first_utc = to_utc(first)
             times.extend(
-                (first_utc + self.duration * (i + 1)).astimezone(first.tzinfo)
-                for i in range(self.repeat)
+                add_duration(first, self.duration * (i + 1)) for i in range(self.repeat)
             )
         # A negative DURATION is malformed but readable, and would otherwise
         # contradict the ordering promised above. Sort by UTC instant so
         # PEP 495 fall-back fold=0/fold=1 times order chronologically.
         times.sort(key=to_utc)
         return times
+
+
+@dataclasses.dataclass
+class AlarmTrigger:
+    """A resolved alarm trigger with its absolute time and source alarm."""
+
+    time: datetime.datetime
+    """The absolute time the alarm fires."""
+
+    alarm: Alarm
+    """The alarm the time was resolved from."""

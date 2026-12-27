@@ -1,6 +1,6 @@
-Metadata-Version: 2.4
+Metadata-Version: 2.5
 Name: diagrams
-Version: 0.25.1
+Version: 0.26.0
 Summary: Diagram as Code
 Project-URL: Homepage, https://diagrams.mingrammer.com
 Project-URL: Repository, https://github.com/mingrammer/diagrams
@@ -8,9 +8,8 @@ Author-email: mingrammer <mingrammer@gmail.com>
 License-Expression: MIT
 License-File: LICENSE
 Requires-Python: ~=3.9
-Requires-Dist: graphviz<0.21.0,>=0.13.2
+Requires-Dist: graphviz<0.22.0,>=0.13.2
 Requires-Dist: jinja2<4.0,>=2.10
-Requires-Dist: pre-commit<5,>=4.0.1
 Requires-Dist: typed-ast<2,>=1.5.5; python_version < '3.8'
 Description-Content-Type: text/markdown
 
@@ -57,6 +56,8 @@ Diagrams lets you draw the cloud system architecture **in Python code**. It was 
 
 ## Getting Started
 
+> Want to try it first? The [**online playground**](https://diagrams.mingrammer.com/playground/) runs **diagrams** right in your browser — no installation required.
+
 It requires **Python 3.9** or higher, check your Python version first.
 
 It uses [Graphviz](https://www.graphviz.org/) to render the diagram, so you need to [install Graphviz](https://graphviz.gitlab.io/download/) to use **diagrams**. After installing graphviz (or already have it), install the **diagrams**.
@@ -75,6 +76,12 @@ $ poetry add diagrams
 ```
 
 You can start with [quick start](https://diagrams.mingrammer.com/docs/getting-started/installation#quick-start). Check out [guides](https://diagrams.mingrammer.com/docs/guides/diagram) for more details, and you can find all available nodes list in [here](https://diagrams.mingrammer.com/docs/nodes/aws).
+
+## Playground
+
+[**diagrams.mingrammer.com/playground**](https://diagrams.mingrammer.com/playground/)
+
+A free online editor for **diagrams**: write Diagram as Code in Python and see the rendered architecture diagram instantly, without installing Python or Graphviz. It runs the real **diagrams** package in your browser via [Pyodide](https://pyodide.org), and supports node search, autocompletion, PNG/SVG/JPEG export, and shareable links. See the [playground guide](https://diagrams.mingrammer.com/docs/getting-started/playground) for details.
 
 ## Examples
 
@@ -99,6 +106,8 @@ To contribute to diagram, check out [contribution guidelines](CONTRIBUTING.md).
 [Airflow Diagrams](https://github.com/feluelle/airflow-diagrams) is an Airflow plugin that aims to easily visualise your Airflow DAGs on service level from providers like AWS, GCP, Azure, etc. via diagrams.
 
 [KubeDiagrams](https://github.com/philippemerle/KubeDiagrams) is a tool to generate Kubernetes architecture diagrams from Kubernetes manifest files, kustomization files, Helm charts, and actual cluster state. [KubeDiagrams](https://github.com/philippemerle/KubeDiagrams) supports all Kubernetes built-in resources, any custom resources, and label-based resource clustering.
+
+[AWS CloudFormation Diagrams](https://github.com/philippemerle/AWS-CloudFormation-Diagrams) is a simple CLI script to generate AWS architecture diagrams from AWS CloudFormation templates.
 
 ## Other languages
 

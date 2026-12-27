@@ -28,7 +28,7 @@ from tensor_grep.core.result import MatchLine, SearchResult
 
 
 def _path_identity(path: str) -> str:
-    """Resolve parent directory while preserving the leaf name (matches _candidate_file_identity)."""
+    """Resolve the parent directory but keep the leaf name, as rg itself spells one file one way."""
     seps = os.sep + (os.altsep or "")
     trimmed = path.rstrip(seps)
     parent, name = os.path.split(trimmed or path)
@@ -412,6 +412,14 @@ class RipgrepBackend(ComputeBackend):
             count_matches=False,
             files_with_matches=False,
             files_without_match=False,
+            # The block is what rg searched AFTER decoding: no second decode, and no BOM sniffing.
+            encoding="none",
+            no_encoding=False,
+            pre=None,
+            pre_glob=None,
+            no_pre=True,
+            search_zip=False,
+            no_search_zip=True,
         )
 
         def probe(block: bytes) -> bool | None:

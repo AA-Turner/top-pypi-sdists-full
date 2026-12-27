@@ -83,8 +83,9 @@ def sync_detailed(
 ) -> Response[Error | MarketplacePackageList]:
     """Replace the whole package list.
 
-     Whole-list, like the field schema and for the same reason: per-package create/delete reopens the
-    read-then-write race defect recorded, and position ordering only means anything as a set.
+     Requires `marketplace.sell` in the seller's organisation. Whole-list, like the field schema and for
+    the same reason: per-package create/delete reopens the read-then-write race defect recorded, and
+    position ordering only means anything as a set.
 
     The cap is `Marketplace.max_packages` — a ROW an operator can change, not a database constraint that
     would need a migration.
@@ -121,8 +122,9 @@ def sync(
 ) -> Error | MarketplacePackageList | None:
     """Replace the whole package list.
 
-     Whole-list, like the field schema and for the same reason: per-package create/delete reopens the
-    read-then-write race defect recorded, and position ordering only means anything as a set.
+     Requires `marketplace.sell` in the seller's organisation. Whole-list, like the field schema and for
+    the same reason: per-package create/delete reopens the read-then-write race defect recorded, and
+    position ordering only means anything as a set.
 
     The cap is `Marketplace.max_packages` — a ROW an operator can change, not a database constraint that
     would need a migration.
@@ -154,8 +156,9 @@ async def asyncio_detailed(
 ) -> Response[Error | MarketplacePackageList]:
     """Replace the whole package list.
 
-     Whole-list, like the field schema and for the same reason: per-package create/delete reopens the
-    read-then-write race defect recorded, and position ordering only means anything as a set.
+     Requires `marketplace.sell` in the seller's organisation. Whole-list, like the field schema and for
+    the same reason: per-package create/delete reopens the read-then-write race defect recorded, and
+    position ordering only means anything as a set.
 
     The cap is `Marketplace.max_packages` — a ROW an operator can change, not a database constraint that
     would need a migration.
@@ -190,8 +193,9 @@ async def asyncio(
 ) -> Error | MarketplacePackageList | None:
     """Replace the whole package list.
 
-     Whole-list, like the field schema and for the same reason: per-package create/delete reopens the
-    read-then-write race defect recorded, and position ordering only means anything as a set.
+     Requires `marketplace.sell` in the seller's organisation. Whole-list, like the field schema and for
+    the same reason: per-package create/delete reopens the read-then-write race defect recorded, and
+    position ordering only means anything as a set.
 
     The cap is `Marketplace.max_packages` — a ROW an operator can change, not a database constraint that
     would need a migration.

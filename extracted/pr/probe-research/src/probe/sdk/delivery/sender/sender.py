@@ -170,6 +170,15 @@ def refuse_refused_slugs(client: Any, path: str, body: Any) -> None:
         refuse(journal, {"path": path, "body": body})
 
 
+def refuse_waiting_name(client: Any, path: str, body: Any = None, *, method: str = "POST") -> None:
+    """`WaitsInOutbox` for a write that may not be queued (`can_wait`) while what it names is still to be created from
+    here: whoever holds that name now is another."""
+    if (waits := get_wait_reason(client, path, body, method=method)) is not None:
+        raise errors.WaitsInOutbox("the project this names waits in the outbox to be created. Nothing was sent: by its "
+                                   "name this would reach whoever holds it now. Send it again once the create lands "
+                                   "(`probe outbox status`)") from waits
+
+
 def get_wait_reason(client: Any, path: str, body: Any, *, method: str = "POST") -> errors.RosError | None:
     """Why a write is queued with no send (outbox T9.13), or None: it names a slug whose create waits in this
     outbox (sent live, the route would find whoever holds the slug now), or its experiment or pin's scope is

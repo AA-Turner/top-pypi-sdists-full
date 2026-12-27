@@ -45,6 +45,8 @@ from shipmill.policy import Policy
 from . import selection, testmap
 from .shards import Shard
 
+type MadeItems = pytest.Item | pytest.Collector | list[pytest.Item | pytest.Collector] | None
+
 POLICY = """\
 name = "demo"
 mode = "release"

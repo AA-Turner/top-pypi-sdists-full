@@ -872,13 +872,15 @@ export function selectVersion(input: {
   locked?: string;
 }): { pin: string } | { locked: true } | { tag: string } | { untagged: true };
 
-/** An entry's filter, as `requests` take it. `rename` is not here: selection ignores it, so it is refused. */
+/** An entry's filter and `rename`, as `requests` take them. */
 export interface FilterConfig {
   agents?: string[];
   skills?: string[];
   exclude?: string[];
   only_skills?: boolean;
   only_agents?: boolean;
+  /** Installed names by the name or path in the package, as `mars.toml` writes them. */
+  rename?: { [from: string]: string };
 }
 
 /** `mars sync` also drops a hook or MCP server its package does not export, which `selectItems` does not judge. */
@@ -899,7 +901,7 @@ export interface ExtraItem {
 export interface SelectionFacts {
   definitions: { kind: "agent" | "skill"; slug: string; output_path: string; skills: string[] }[];
   /** The manifest's `[dependencies]` entries in declaration order, never `[local-dependencies]`. */
-  edges: { name: string; filter: SelectionFilter }[];
+  edges: { name: string; filter: SelectionFilter; rename?: { [from: string]: string } }[];
   uses_providers: string[];
   /**
    * The package could not be read (`prepared.classification` is `invalid` or `schema-newer`), so
@@ -934,7 +936,10 @@ export interface SelectedItem {
   /** The package it is from; `null` for an item of `root`. */
   package: string | null;
   kind: ItemKind;
+  /** The item's name inside its package. */
   slug: string;
+  /** The name to install it under, when a `rename` gives it one. Absent when it is `slug`. */
+  name?: string;
   /** An Agent's file, a skill's directory (`.` for a flat skill), a document's, hook's or MCP server's directory. */
   path: string;
   required_by: Requester[];
@@ -953,12 +958,24 @@ export interface MissingSkill {
   hint: string | null;
 }
 
+/** A name one entry's `rename` gives an item. */
+export interface ItemRename {
+  /** The package whose manifest has the entry; `null` for the consumer's own (`root`'s included). */
+  by: string | null;
+  /** The item's package. */
+  package: string;
+  kind: ItemKind;
+  /** The item's name inside its package. */
+  slug: string;
+  name: string;
+}
+
 export interface SelectionResult {
   /** In registry order (below), the root first, then each package's own item order. */
   items: SelectedItem[];
   missing_skills: MissingSkill[];
   /**
-   * `selection.duplicate-slug`: two packages (the root counts) install the same Agent or skill slug.
+   * `selection.duplicate-slug`: two packages (the root counts) install an Agent or skill under the same name.
    * `selection.item-missing` (a warning): a name in one of the consumer's own entries (`root`'s
    * `[dependencies]` or `requests`) that no item of its package has: an `agents` or `skills` name
    * the package does not ship, or an `exclude` name that matches no item by slug or path (an MCP server
@@ -967,6 +984,12 @@ export interface SelectionResult {
    * dependency's own entry is not checked, nor is a package `prepare` could not read.
    */
   diagnostics: Diagnostic[];
+  /**
+   * Every name a `rename` gives an item of the graph, selected or not. An item's first is the one it
+   * installs under. The others lead to it too: the Agents of `by` were written to use them. An entry
+   * whose value is no name is left out. Absent when empty.
+   */
+  renames?: ItemRename[];
 }
 
 /**
@@ -982,8 +1005,8 @@ export interface SelectionResult {
  * Pass each package's `prepare` result whole (selection reads `selection`). `packages` holds the
  * dependencies by name in any order; the registry order that skill refs resolve in is computed
  * here (depth first from `root`, then each request, descending manifest entries in declaration
- * order). A package nothing reaches is never selected from. Installed names (renames, collision
- * suffixes) are the caller's.
+ * order). A package nothing reaches is never selected from. Install each item under
+ * `name ?? slug`; choosing between two items with one name is the caller's.
  *
  * Unknown keys throw `input.invalid`, at the top level, in a package and in a request.
  */
@@ -1318,7 +1341,8 @@ export interface AppendInstructionPiece {
 /**
  * The texts a launch appends to the prompt, in order: `[settings]`, the aliases that resolve to
  * the model, the agent, then the agent on that model. Join them with a blank line. The code that
- * fills the launch bundle.
+ * fills the launch bundle. A `model` that is an ID takes the entries and rules of every alias that
+ * resolves to it.
  *
  * `rows` is every models.dev row, not narrowed: the layers' `catalog_providers` is applied here.
  * A model the layers' `disabled-models` covers gets `[]`; an entry reads an alias in

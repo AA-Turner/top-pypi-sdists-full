@@ -20,6 +20,10 @@ MIME_TYPE_MAPPING = {
     "application/vnd.oasis.opendocument.spreadsheet": "ods",
     "application/vnd.oasis.opendocument.graphics": "odg",
     "application/vnd.oasis.opendocument.formula": "odf",
+    # Apple iWork
+    "application/vnd.apple.keynote": "key",
+    "application/vnd.apple.pages": "pages",
+    "application/vnd.apple.numbers": "numbers",
     # Plain text variants
     "text/csv": "csv",
     "application/csv": "csv",
@@ -37,6 +41,7 @@ MIME_TYPE_MAPPING = {
     "text/html": "html",
     "application/xhtml+xml": "html",
     "application/pdf": "pdf",
+    "image/svg+xml": "svg",
     "application/epub+zip": "epub",
     # MHTML detection is extension-based (.mhtml, .mht) since MIME overlaps with EML
     # Archive formats
@@ -44,6 +49,17 @@ MIME_TYPE_MAPPING = {
     "application/x-zip-compressed": "zip",
     "application/x-tar": "tar",
 }
+
+
+# Keep the registered spelling for --list-formats while matching case-insensitively.
+_MIME_LOOKUP = {key.lower(): value for key, value in MIME_TYPE_MAPPING.items()}
+
+
+def _file_type_from_mime(mime_type: str | None) -> str | None:
+    """Resolve the media type independently of optional Content-Type parameters."""
+    if not mime_type:
+        return None
+    return _MIME_LOOKUP.get(mime_type.partition(";")[0].strip().lower())
 
 
 def is_supported_mime_type(mime_type: str | None) -> bool:
@@ -55,6 +71,17 @@ def is_supported_mime_type(mime_type: str | None) -> bool:
     Returns:
         True when the normalized media type is supported.
     """
-    if not mime_type:
-        return False
-    return mime_type in MIME_TYPE_MAPPING
+    return _file_type_from_mime(mime_type) is not None
+
+
+def supported_mime_types() -> tuple[str, ...]:
+    """List built-in media types using their registered spelling.
+
+    Returns:
+        Sorted MIME types accepted as routing hints.
+
+    Example:
+        >>> "application/pdf" in supported_mime_types()
+        True
+    """
+    return tuple(sorted(MIME_TYPE_MAPPING))

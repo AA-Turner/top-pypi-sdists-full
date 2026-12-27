@@ -2,9 +2,9 @@
 //! terminal under the write lock, answers device queries, and fans the raw
 //! bytes out to coprocesses, the output callback, and observers.
 
-#[cfg(unix)]
-use super::send_sigwinch;
 use super::PtySession;
+#[cfg(unix)]
+use super::{send_sigwinch, still_our_child};
 use crate::debug;
 use crate::terminal::MAX_SYNC_UPDATE_AGE;
 use parking_lot::{Condvar, Mutex};
@@ -72,14 +72,11 @@ fn filter_xtwinops_replies(responses: &[u8]) -> Vec<u8> {
 }
 
 fn end_of_output(
-    applied_output: &Mutex<Option<super::AppliedOutputCallback>>,
+    applied_output: &Mutex<super::AppliedHooks>,
     terminal: &parking_lot::RwLock<crate::terminal::Terminal>,
 ) {
-    let callback = applied_output.lock().clone();
-    if let Some(callback) = callback {
-        let size = terminal.read().size();
-        super::isolate("applied output callback", || callback(None, size));
-    }
+    let size = terminal.read().size();
+    super::notify_applied(applied_output, None, size);
 }
 
 /// Wake every [`UpdateWaiter`](super::UpdateWaiter). Under its mutex, or the
@@ -156,7 +153,7 @@ struct Applier {
     output_callback: Arc<Mutex<Option<super::OutputCallback>>>,
     output_damage_callback: Arc<Mutex<Option<super::OutputDamageCallback>>>,
     output_listeners: Arc<Mutex<super::OutputListeners>>,
-    applied_output: Arc<Mutex<Option<super::AppliedOutputCallback>>>,
+    applied_output: Arc<Mutex<super::AppliedHooks>>,
     input_queue: Option<Arc<super::io::InputWriterQueue>>,
     gate: Arc<super::ReaderGate>,
     #[cfg(unix)]
@@ -175,6 +172,30 @@ impl Applier {
         self.gate.sync_timer.arm(deadline, move || {
             applier.apply(Input::Overdue);
         });
+    }
+
+    /// Before the first read: the parser must not take this child's output
+    /// for the rest of the last child's sequence. On the reader thread,
+    /// because `spawn()` must not wait for the terminal lock.
+    fn end_inherited_input(&self) {
+        let current = self.gate.busy.lock();
+        let (shown, batch) = {
+            let mut term = self.terminal.write();
+            if self.gate.retired.load(Ordering::SeqCst) {
+                return;
+            }
+            // Held output is parsed here: as in `apply`, a panic must not
+            // end this thread.
+            let ended = super::isolate("terminal parser", || term.end_unfinished_input());
+            self.geometry.publish(&term);
+            ended.unwrap_or_default()
+        };
+        drop(current);
+        if shown {
+            self.update_generation.fetch_add(1, Ordering::SeqCst);
+            wake_waiters(&self.update_signal);
+        }
+        batch.deliver();
     }
 
     /// Apply `input`, then do everything that follows a change of the
@@ -272,7 +293,10 @@ impl Applier {
                     held_until.is_none() && whole && open.is_empty()
                 };
                 if fits {
-                    forward.to_mut().extend(term.update_release_bytes());
+                    let marker = term.update_release_bytes();
+                    // A replay sees no timer either.
+                    term.record_output(&marker);
+                    forward.to_mut().extend(marker);
                     delivery.marker_owed = false;
                 }
             }
@@ -320,7 +344,7 @@ impl Applier {
                 // lock order deadlock-free.
                 #[cfg(unix)]
                 if let (Some(pid), Some(record)) = (self.child_pid, self.reaped.try_lock()) {
-                    if record.is_none() {
+                    if record.is_none() && still_our_child(pid, std::process::id()) {
                         #[cfg(test)]
                         self.signals_sent.fetch_add(1, Ordering::SeqCst);
                         // Current dimensions, not stale captured values
@@ -358,11 +382,7 @@ impl Applier {
             // `cursor_position()` track processed output
             // without ever taking this lock (ENH-023).
             self.geometry.publish(&term);
-            let applied = self.applied_output.lock().clone();
-            if let Some(callback) = applied {
-                let size = term.size();
-                super::isolate("applied output callback", || callback(Some(&forward), size));
-            }
+            super::notify_applied(&self.applied_output, Some(&forward), term.size());
 
             // Damage for this chunk (card 01a19ca4),
             // computed while the write guard still covers
@@ -521,6 +541,7 @@ impl PtySession {
 
         let handle = super::spawn_worker("pty-reader", move || {
             let mut buffer = [0u8; 16384];
+            applier.end_inherited_input();
             // The damage chain anchor (card 01a19ca4): every chunk's ranges
             // are computed since the previous chunk's generation, so a
             // consumer sees exactly the rows each chunk changed. Reader

@@ -649,7 +649,7 @@ class MapsPlaceItem(BaseModel):
     permanently_closed: bool | None = Field(
         default=None,
         alias="permanentlyClosed",
-        description="Whether the place is permanently closed.",
+        description="Whether the place is permanently closed. Absent when the source that answered does not report it.",
     )
     phone: str | None = Field(default=None, description="Formatted phone number.")
     place_id: str | None = Field(
@@ -664,7 +664,7 @@ class MapsPlaceItem(BaseModel):
     price_level: str | None = Field(
         default=None,
         alias="priceLevel",
-        description="Price level indicator (e.g. a price range).",
+        description="Price level indicator (e.g. a price range). Absent when the source that answered does not report it.",
     )
     rating: float | None = Field(default=None, description="Average star rating.")
     reviews_count: int | None = Field(

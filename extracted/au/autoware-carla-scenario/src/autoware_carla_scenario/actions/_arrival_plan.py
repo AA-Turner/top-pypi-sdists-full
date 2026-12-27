@@ -54,7 +54,24 @@ acceleration -- whenever that arrives on time.
 covers the distance in the time, then that speed held: the least change of
 speed that arrives on time.
 
-A distance no cruise speed within ``[0, max_speed]`` covers -- too far for the
+**With a least speed** (``min_speed``) no cruise is below it: an entity that
+would be due late still speeds up as above, but one that would be early holds
+``min_speed`` and arrives early (the plan's :attr:`ArrivalPlan.error` is then
+negative, :attr:`ArrivalPlan.floored` ``True``).  With a final speed, from
+``min_speed`` or above, early is measured against the distance: the ramps of
+profile 3 -- to ``min_speed`` and from it to ``vf``, both at the full rate --
+placed so the last one ends at the point (:func:`_floored_plan`: the cruise
+held ``(D - ramps) / vc`` seconds, the ramp to ``vf`` then started exactly,
+between two ticks if need be, as in profile 2) are the latest any profile
+at or above ``min_speed`` arrives at ``vf``; when even they are early, they
+are the plan, so the entity still arrives at its final speed, and is not
+braked partway up its last ramp.  A final speed below
+``min_speed`` is raised to it, so profiles 1 and 2, which change
+speed only between ``v0`` and ``vf``, never go below it.  An entity slower
+than ``min_speed`` -- one standing at its spawn, say -- is never slowed: every
+ramp it is given rises (a held ``v0`` waits, as in profile 2, at that speed).
+
+A distance no cruise speed within ``[min_speed, max_speed]`` covers -- too far for the
 time, or too near (the entity would have to wait at a standstill longer than
 it has) -- or ramps that do not fit in the time are planned at the nearest
 limit instead (:attr:`ArrivalPlan.reachable` is then ``False``, by more than
@@ -100,6 +117,8 @@ class ArrivalPlan:
             (negative: past it).
         delay: How long (s) from now the ramp starts; the speed is held
             until then (0: at once).
+        floored: Whether the plan holds the least speed it was given, so
+            arrives early (by :attr:`error`, negative).
     """
 
     target: float
@@ -108,6 +127,7 @@ class ArrivalPlan:
     reachable: bool
     error: float
     delay: float
+    floored: bool
 
     def __init__(
         self,
@@ -116,6 +136,7 @@ class ArrivalPlan:
         cruise: float,
         error: float,
         delay: float = 0.0,
+        floored: bool = False,
     ) -> None:
         self.target = float(target)
         self.rate = float(rate)
@@ -123,6 +144,7 @@ class ArrivalPlan:
         self.error = float(error)
         self.delay = max(0.0, float(delay))
         self.reachable = abs(error) <= ARRIVAL_SLACK_M
+        self.floored = bool(floored) and error < -ARRIVAL_SLACK_M
 
     def __repr__(self) -> str:
         return (
@@ -191,6 +213,103 @@ class _Profile:
         return distance
 
 
+def _ramp_length(v_from: float, v_to: float, up: float, down: float) -> float:
+    """How far (m) a full-rate ramp from *v_from* to *v_to* goes."""
+    if abs(v_to - v_from) <= 1e-12:
+        return 0.0
+    rate = _rate(v_from, v_to, up, down)
+    return abs(v_to * v_to - v_from * v_from) / (2.0 * rate)
+
+
+def _ramps_length(v0: float, cruise: float, vf: float, up: float, down: float) -> float:
+    """How far (m) the full-rate ramps from *v0* to *cruise* and from it to
+    *vf* go together."""
+    return _ramp_length(v0, cruise, up, down) + _ramp_length(cruise, vf, up, down)
+
+
+def _phases_covered(
+    v0: float,
+    cruise: float,
+    held: float,
+    vf: float,
+    up: float,
+    down: float,
+    time: float,
+) -> float:
+    """How far (m) a full-rate ramp from *v0* to *cruise*, *cruise* held for
+    *held* seconds, then the full-rate ramp to *vf* and *vf* held, goes in
+    *time*."""
+    first = _rate(v0, cruise, up, down)
+    took = abs(cruise - v0) / first
+    if time <= took:
+        return _ramp_then_hold(v0, cruise, first, time)
+    covered = 0.5 * (v0 + cruise) * took
+    rest = time - took
+    if rest <= held:
+        return covered + cruise * rest
+    covered += cruise * held
+    rest -= held
+    return covered + _ramp_then_hold(cruise, vf, _rate(cruise, vf, up, down), rest)
+
+
+def _floored_plan(
+    v0: float,
+    distance: float,
+    time: float,
+    vf: float,
+    floor: float,
+    up: float,
+    down: float,
+    tick: float,
+) -> ArrivalPlan:
+    """Profile 3 at the least speed *floor* (> 0, at most *vf*) placed
+    against *distance* rather than *time*: a full-rate ramp to the least
+    cruise ``vc >= floor`` whose ramps fit in the distance, ``vc`` held,
+    then the full-rate ramp to *vf* ending at the point.  No profile that
+    stays at or above *floor* and arrives at *vf* gets there later, so it
+    arrives early exactly when no such profile is on time: its
+    :attr:`~ArrivalPlan.floored` is then ``True`` (its error, as every
+    plan's, *distance* less what it covers in *time*, *vf* held once
+    there).
+
+    The ramps go further the further ``vc`` is below both ``v0`` and ``vf``
+    (and as far for any ``vc`` between them), so ``vc`` is *floor* where its
+    ramps fit, else found by bisection up to ``min(v0, vf)``; a cruise whose
+    ramps leave less than a tick of it to hold is taken at that top, so an
+    entity on its last ramp is not slowed for a moment.  Too near even for
+    the ramp from ``v0`` to *vf*, it is made now, at the full rate.
+    """
+    top = max(floor, min(v0, vf))
+    if _ramps_length(v0, floor, vf, up, down) <= distance:
+        cruise = floor
+    elif _ramps_length(v0, top, vf, up, down) <= distance:
+        below, above = floor, top
+        for _ in range(_BISECTIONS):
+            middle = 0.5 * (below + above)
+            if _ramps_length(v0, middle, vf, up, down) <= distance:
+                above = middle
+            else:
+                below = middle
+        cruise = above
+        if distance - _ramps_length(v0, top, vf, up, down) <= top * tick:
+            cruise = top
+    else:
+        rate = _rate(v0, vf, up, down)
+        covered = _phases_covered(v0, v0, 0.0, vf, up, down, time)
+        return ArrivalPlan(vf, rate, vf, distance - covered, floored=True)
+    held = max((distance - _ramps_length(v0, cruise, vf, up, down)) / cruise, 0.0)
+    error = distance - _phases_covered(v0, cruise, held, vf, up, down, time)
+    if not math.isclose(cruise, v0, abs_tol=1e-6):
+        return ArrivalPlan(
+            cruise, _rate(v0, cruise, up, down), cruise, error, floored=True
+        )
+    if math.isclose(v0, vf, abs_tol=1e-9):
+        return ArrivalPlan(v0, up, v0, error, floored=True)
+    # The cruise held, then the ramp to the final speed at the full rate
+    # (possibly between two ticks), as in profile 2.
+    return ArrivalPlan(vf, _rate(v0, vf, up, down), vf, error, held, floored=True)
+
+
 def _edge(profile: _Profile, inside: float, outside: float) -> float:
     """The cruise speed between *inside* (whose ramps fit in the time) and
     *outside* (whose do not) where they just fit."""
@@ -246,6 +365,7 @@ def trimmed_steady_speed(
     max_deceleration: float,
     trim: float,
     settle: float = 0.0,
+    min_speed: float = 0.0,
 ) -> float:
     """The speed (m/s) to hold for a steady state: *final_speed* trimmed by
     at most the fraction *trim* so a change to it from *speed* -- over
@@ -258,14 +378,14 @@ def trimmed_steady_speed(
     distance rises with the held speed, so the speed is bisected; outside
     the trim it is clamped to the nearer edge (the error then only
     shrinks).  Without time left, or with a final speed of 0, the final
-    speed itself.
+    speed itself.  It is not trimmed below *min_speed*.
     """
     vf = max(0.0, final_speed)
     if time <= 1e-9 or vf <= 0.0 or trim <= 0.0:
         return vf
     up = max_acceleration
     down = max_deceleration
-    low = vf * (1.0 - trim)
+    low = max(vf * (1.0 - trim), min(max(min_speed, 0.0), vf))
     high = vf * (1.0 + trim)
     if _held_covered(speed, low, up, down, settle, time) >= distance:
         return low
@@ -328,6 +448,7 @@ def plan_arrival(
     tick: float = 0.0,
     hold: bool = False,
     overrun: float = 0.0,
+    min_speed: float = 0.0,
 ) -> ArrivalPlan:
     """The ramp to start now to cover *distance* in *time* (see the module).
 
@@ -352,6 +473,9 @@ def plan_arrival(
             end (:func:`latest_ramp_delay`): for a final speed held on to a
             point beyond (a steady state), so an entity a little ahead of
             its plan waits a moment longer instead of braking.
+        min_speed: The least speed (m/s) to cruise at (see the module):
+            clamped into ``[0, max_speed]``; a final speed below it is
+            raised to it.
 
     Returns:
         The plan; its :attr:`~ArrivalPlan.reachable` says whether it arrives
@@ -366,10 +490,20 @@ def plan_arrival(
     if final_speed is not None:
         wanted: float = final_speed
         vf = min(max(wanted, 0.0), cap)
+    floor = min(max(min_speed, 0.0), cap)
+    vf = max(vf, floor) if has_final else vf
     if time <= 1e-9:
         # No time left: as fast as allowed (or the final speed), late.
         late = vf if has_final else cap
         return ArrivalPlan(late, _rate(v0, late, up, down), late, distance)
+    if has_final and floor > 0.0 and v0 >= floor - 1e-6:
+        # Early even at the least speed, measured against the distance (on
+        # its last ramp too, where the time left is short): its ramps placed
+        # by the distance, so it still arrives at its final speed.  Not
+        # early, the plan is made as without this.
+        by_distance = _floored_plan(v0, distance, time, vf, floor, up, down, tick)
+        if by_distance.floored:
+            return by_distance
     latest: Optional[float] = None
     if has_final:
         latest = latest_ramp_delay(
@@ -409,6 +543,10 @@ def plan_arrival(
         return ArrivalPlan(target, rate, target, distance - covered)
     high = cap if profile.busy(cap) <= 0.0 else _edge(profile, best, cap)
     low = 0.0 if profile.busy(0.0) <= 0.0 else _edge(profile, best, 0.0)
+    if floor > low:
+        # No cruise below the least speed (the fitting cruises are the
+        # interval [low, high], so it fits unless it is above high).
+        low = min(floor, high)
     if distance >= profile.covered(high):
         cruise = high
     elif distance <= profile.covered(low):
@@ -423,6 +561,7 @@ def plan_arrival(
                 above = middle
         cruise = 0.5 * (below + above)
     error = distance - profile.covered(cruise)
+    floored = floor > 0.0 and cruise <= floor + 1e-9 and cruise == low
     if math.isclose(cruise, v0, abs_tol=1e-6):
         if (
             has_final
@@ -436,5 +575,7 @@ def plan_arrival(
             early = 0.5 * (v0 + vf) * time
             return ArrivalPlan(vf, abs(vf - v0) / time, vf, distance - early)
         # Cruising already: held.
-        return ArrivalPlan(v0, up, v0, error)
-    return ArrivalPlan(cruise, _rate(v0, cruise, up, down), cruise, error)
+        return ArrivalPlan(v0, up, v0, error, floored=floored)
+    return ArrivalPlan(
+        cruise, _rate(v0, cruise, up, down), cruise, error, floored=floored
+    )

@@ -123,7 +123,7 @@ class Parser:
             if decision is not Decision.DONE_WITHOUT_CONSUMING:
                 self.buffer = self.buffer[1:]
 
-        if decision is not Decision.CONTINUE or (self.eof and not self.state.is_end_of_record()):
+        if decision is not Decision.CONTINUE or self.is_in_dirty_eof():
             if self.dialect.strict and self.state.is_unexpected_at_eof():
                 raise csv.Error("unexpected end of data")
             self.add_field_at_eof()
@@ -275,11 +275,15 @@ class Parser:
         self.record_so_far.append(field)  # type: ignore
         self.field_so_far.clear()
 
+    def is_in_dirty_eof(self) -> bool:
+        return self.eof and self.state is not ParserState.START_RECORD
+
     def add_field_at_eof(self) -> None:
         # Decide if self.record_so_far needs to be added at an EOF
         if self.state in (ParserState.ESCAPE, ParserState.ESCAPE_IN_QUOTED):
             self.add_char("\n")
         if not self.state.is_end_of_record():
+            self.line_num += 1
             self.save_field()
 
     def extract_record(self) -> list[str]:

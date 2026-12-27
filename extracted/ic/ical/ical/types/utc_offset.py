@@ -11,7 +11,7 @@ from ical.parsing.property import ParsedProperty
 
 from .data_types import DATA_TYPE
 
-UTC_OFFSET_REGEX = re.compile(r"^([-+]?)([0-9]{2})([0-9]{2})([0-9]{2})?$")
+UTC_OFFSET_REGEX = re.compile(r"^([-+])([0-9]{2})([0-9]{2})([0-9]{2})?$")
 
 
 @DATA_TYPE.register("UTC-OFFSET")
@@ -37,6 +37,10 @@ class UtcOffset:
         seconds_int = int(seconds or 0)
         if hours_int >= 24 or minutes_int >= 60 or seconds_int >= 60:
             raise ValueError(f"UTC-OFFSET out of range: {value}")
+        if sign == "-" and hours_int == 0 and minutes_int == 0 and seconds_int == 0:
+            raise ValueError(
+                f"UTC-OFFSET '-0000' and '-000000' are not allowed: {value}"
+            )
         result = datetime.timedelta(
             hours=hours_int,
             minutes=minutes_int,
@@ -48,7 +52,7 @@ class UtcOffset:
 
     @classmethod
     def __encode_property_json__(cls, value: UtcOffset) -> str:
-        """Serialize a time delta as a UTC-OFFSET ICS value."""
+        """Serialize a UtcOffset as a UTC-OFFSET ICS value."""
         duration = value.offset
         parts = []
         if duration < datetime.timedelta(days=0):
@@ -57,10 +61,10 @@ class UtcOffset:
         else:
             parts.append("+")
         seconds = int(duration.total_seconds())
-        hours = int(seconds // 3600)
+        hours = seconds // 3600
         seconds %= 3600
         parts.append(f"{hours:02}")
-        minutes = int(seconds // 60)
+        minutes = seconds // 60
         seconds %= 60
         parts.append(f"{minutes:02}")
         if seconds:

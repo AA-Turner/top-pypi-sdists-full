@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: django-cfg
-Version: 2.4.261
+Version: 2.4.271
 Summary: Build SaaS apps with Django using typed settings and reusable modules.
 Project-URL: Homepage, https://djangocfg.cmdop.ai
 Project-URL: Documentation, https://djangocfg.cmdop.ai
@@ -73,6 +73,7 @@ Requires-Dist: nh3<0.4,>=0.3.6
 Requires-Dist: notion-client<4.0,>=3.1.0
 Requires-Dist: openai<4.0,>=3.50.0
 Requires-Dist: opencv-python-headless>=5.0.0.93
+Requires-Dist: packaging>=24.0
 Requires-Dist: pgvector<1.0,>=0.4.2
 Requires-Dist: pillow<14.0,>=13.0.0
 Requires-Dist: platformdirs<5.0,>=4.0
@@ -329,6 +330,7 @@ You do not manually copy their app paths into <code>project_apps</code>.
 | <code>simple_history</code> | <code>simple_history</code> | Model change history |
 | <code>django_rq</code> | <code>django_cfg.modules.django_rq</code> + <code>django_rq</code> | Background jobs and scheduled tasks |
 | <code>mcp</code> | <code>django_cfg.modules.django_mcp</code> | Permissioned application tools for MCP clients |
+| <code>lead_receiver</code> | <code>django_cfg.modules.django_leads</code> | Signed delivery of leads to a CRM elsewhere |
 | <code>notion</code> | <code>django_cfg.modules.django_notion</code> | Notion lead/data delivery |
 
 Each feature remains independently configurable. Optional integrations may

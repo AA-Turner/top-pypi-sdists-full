@@ -74,6 +74,7 @@ from probe.sdk.client.resources.runs.views import RunViewsMixin
 from probe.sdk.client.resources.runs.writers import RunWritersMixin
 from probe.sdk.client.resources.sessions import SessionsMixin, SessionsResource
 from probe.sdk.client.resources.history import VersionsMixin, VersionsResource
+from probe.sdk.client.resources.threads import ThreadsResource
 from probe.sdk.client.resources.workspaces import WorkspacesMixin, WorkspacesResource
 from probe.sdk.client.server_features import ServerFeaturesMixin
 from probe.sdk.delivery.notices import DeliveryNoticesMixin
@@ -245,6 +246,11 @@ class Client(
         return SessionsResource(self)
 
     @property
+    def threads(self) -> ThreadsResource:
+        """Research threads: what `probe thread` calls, one method per route."""
+        return ThreadsResource(self)
+
+    @property
     def workspaces(self) -> WorkspacesResource:
         """Typed workspace reads: `client.workspaces.get(workspace_id)` is a `WorkspaceOut`."""
         return WorkspacesResource(self)
@@ -388,7 +394,7 @@ class Client(
         diagnostic that would otherwise decide the run's recorded fate.
 
         ``durable=False``: attempt directly, RAISE on failure, never touch the
-        journal. Under async writes, only for a write that names no run -- the
+        journal. A thread write by name instead of id always goes so (`can_wait`). Under async writes, only for a write that names no run -- the
         hardware rail's content-addressed inventory record. A direct write TO a
         run races the drainer on the server's run-row lock (503
         ``MetricWriteBusy``), so under async writes the rail's points and its

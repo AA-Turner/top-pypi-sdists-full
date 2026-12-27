@@ -30,6 +30,23 @@ class WarcRecord:
     status_code: Optional[int]  # HTTP status code (for response records)
     warc_headers: Dict[str, str]  # WARC-specific headers
 
+    @property
+    def duration(self) -> Optional[float]:
+        """The duration of the scrape in seconds"""
+        duration = (self.warc_headers or {}).get('WARC-Scrape-Duration')
+
+        return float(duration) if duration else None
+
+    @property
+    def log_id(self) -> Optional[str]:
+        """The log ID of the scrape"""
+        return (self.warc_headers or {}).get('WARC-Scrape-Log-Id')
+
+    @property
+    def country(self) -> Optional[str]:
+        """The proxy country of the scrape"""
+        return (self.warc_headers or {}).get('WARC-Scrape-Country')
+
     def __repr__(self):
         return f"WarcRecord(type={self.record_type}, url={self.url}, status={self.status_code})"
 
@@ -78,6 +95,10 @@ class WarcParser:
                     pass  # Not gzipped or decompression failed
             self._data = BytesIO(warc_data)
         else:
+            magic = warc_data.read(2)
+            warc_data.seek(0)
+            if magic == b'\x1f\x8b':
+                warc_data = gzip.GzipFile(fileobj=warc_data)
             self._data = warc_data
 
     def iter_records(self) -> Iterator[WarcRecord]:
@@ -87,9 +108,12 @@ class WarcParser:
         Yields:
             WarcRecord: Each record in the WARC file
         """
-        self._data.seek(0)
+        position = 0
 
         while True:
+            # Each iteration has its own position
+            self._data.seek(position)
+
             # Read WARC version line
             version_line = self._read_line()
             if not version_line or not version_line.startswith(b'WARC/'):
@@ -109,6 +133,7 @@ class WarcParser:
             # Skip trailing newlines
             self._read_line()
             self._read_line()
+            position = self._data.tell()
 
             # Parse the record
             record = self._parse_record(warc_headers, content_block)
@@ -238,9 +263,9 @@ class WarcParser:
     def _extract_status_code(self, content_block: bytes) -> Optional[int]:
         """Extract HTTP status code from response"""
         try:
-            # Look for HTTP status line (e.g., "HTTP/1.1 200 OK")
+            # Look for HTTP status line (e.g., "HTTP/1.1 200 OK" or "HTTP/2 200")
             first_line = content_block.split(b'\r\n', 1)[0] if b'\r\n' in content_block else content_block.split(b'\n', 1)[0]
-            match = re.match(rb'HTTP/\d\.\d (\d+)', first_line)
+            match = re.match(rb'HTTP/\d(?:\.\d)? (\d+)', first_line)
             if match:
                 return int(match.group(1))
         except Exception:

@@ -68,6 +68,8 @@ def sync_detailed(
 ) -> Response[Error | MarketplaceProject]:
     """Stop taking quotes on your project.
 
+     Requires `billing.payment.manage` in your organisation.
+
     Args:
         project_id (UUID):
 
@@ -97,6 +99,8 @@ def sync(
 ) -> Error | MarketplaceProject | None:
     """Stop taking quotes on your project.
 
+     Requires `billing.payment.manage` in your organisation.
+
     Args:
         project_id (UUID):
 
@@ -120,6 +124,8 @@ async def asyncio_detailed(
     client: AuthenticatedClient | Client,
 ) -> Response[Error | MarketplaceProject]:
     """Stop taking quotes on your project.
+
+     Requires `billing.payment.manage` in your organisation.
 
     Args:
         project_id (UUID):
@@ -147,6 +153,8 @@ async def asyncio(
     client: AuthenticatedClient | Client,
 ) -> Error | MarketplaceProject | None:
     """Stop taking quotes on your project.
+
+     Requires `billing.payment.manage` in your organisation.
 
     Args:
         project_id (UUID):

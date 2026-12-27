@@ -85,7 +85,7 @@ def _get_token_and_limit() -> tuple[str | None, str | None]:
     if caller:
         return caller, None
     env_token = _env("MCP_TOKEN")
-    key = get_mcp_key(load_context(), {MCP_TOKEN_ENV: env_token} if env_token else {})
+    key = get_mcp_key(load_context(), {MCP_TOKEN_ENV: env_token} if env_token else {}, base_url=resolve().base_url)
     return (key.token, key.limit.value) if key is not None else (None, None)
 
 

@@ -14,6 +14,36 @@ from .exception import ZoneException
 ValidationReason
 
 
+def target_exists(zone, hostname, record):
+    '''
+    Whether the target of ``record`` has records in ``zone``, either its own or
+    those of the wildcard that covers it. The only wildcard that can cover a
+    name is the one immediately below its closest existing ancestor, and a name
+    with records below it exists, so no wildcard covers it. ``record`` doesn't
+    count when it is at that wildcard, otherwise it would cover its own missing
+    target.
+
+    Reference: https://datatracker.ietf.org/doc/html/rfc4592#section-3.3.1
+
+    :param zone: The Zone to search.
+    :param hostname: Target name relative to the zone (``''`` for the apex).
+    :param record: The record that points to the target.
+    :returns: bool
+    '''
+    if zone.get(hostname):
+        return True
+
+    names = {r.name for r in zone.records}
+    while hostname and not any(
+        n == hostname or n.endswith(f'.{hostname}') for n in names
+    ):
+        hostname = hostname.partition('.')[2]
+        wildcard = f'*.{hostname}' if hostname else '*'
+        if zone.get(wildcard) - {record}:
+            return True
+    return False
+
+
 class ZoneValidatorRegistry:
     log = getLogger('Zone')
 
@@ -67,7 +97,7 @@ class ZoneValidatorRegistry:
     def available_validators(self):
         return list(self.available.values())
 
-    def process_zone(self, zone):
+    def process_zone(self, zone, partial=False):
         if not self.configured:
             self.log.warning(
                 'process_zone: no zone validators configured, automatically enabling legacy set'
@@ -78,6 +108,13 @@ class ZoneValidatorRegistry:
         reasons = []
         for validator in self.active.values():
             if validator.id in disabled and not validator.id.startswith('_'):
+                continue
+            if partial and validator.requires_complete_zone:
+                self.log.debug(
+                    'process_zone: skipping "%s", zone %s is only partially populated',
+                    validator.id,
+                    zone.decoded_name,
+                )
                 continue
             reasons.extend(validator.validate(zone))
 
@@ -107,7 +144,15 @@ class ZoneValidator:
     that built-in in the registry — e.g. defining a ``validators:`` entry
     named after a built-in mail zone validator swaps it out for a custom
     instance with different parameters (such as enforcing mail/no-mail).
+
+    Validators that report records that are *absent* (e.g. a missing NS
+    delegation) may set the class attribute ``requires_complete_zone = True``.
+    They are skipped when a zone is only partially populated, as happens in
+    ``octodns-validate`` for zones with sources other than ``YamlProvider``,
+    since the missing record may simply not have been loaded yet.
     '''
+
+    requires_complete_zone = False
 
     def __init__(self, id, sets=None):
         '''

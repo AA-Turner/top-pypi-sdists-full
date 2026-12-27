@@ -43,14 +43,16 @@ from bitfab.browserbase_sandbox import (
     calling_browserbase,
     captured_step,
     on_install,
+    on_load_recording,
     on_tool_call,
     step_replay_context,
     through_integration,
 )
 from bitfab.browserbase_web_data import body_key, body_key_id
 from bitfab.client import _active_span_context, get_current_span, get_current_trace
-from bitfab.constants import _replay_context
+from bitfab.constants import _replay_context, _seed_context
 from bitfab.integration_fixture import extract_integration_fixtures
+from bitfab.recording_trace import RecordingTraceError, linked_recorded_spans
 from bitfab.redact_text import (
     RedactedError,
     never_raising_redact,
@@ -58,10 +60,12 @@ from bitfab.redact_text import (
     redacted_value,
 )
 from bitfab.sandbox import (
+    RECORDING_TRACE_KEY,
     SandboxSession,
     current_session,
     leaves_calls_to_the_service,
     sandbox_state,
+    serves_recording_in_seed,
 )
 from bitfab.service_calls import (
     ServiceCallHeldBackError,
@@ -690,7 +694,8 @@ async def _on_loop(
 
 
 def _replay_turn() -> _ReplayTurn | None:
-    context = _replay_context.get()
+    replay_context = _replay_context.get()
+    context = replay_context if replay_context is not None else _seed_context.get()
     session = current_session()
     if context is None or session is None:
         return None
@@ -699,10 +704,24 @@ def _replay_turn() -> _ReplayTurn | None:
         sandbox
     ):
         return None
+    if replay_context is None and not serves_recording_in_seed(sandbox):
+        return None
     turn = context.get(_REPLAY_KEY)
     if not isinstance(turn, _ReplayTurn):
         turn = context[_REPLAY_KEY] = _ReplayTurn(session, sandbox)
     return turn
+
+
+def _load_recording() -> bool:
+    turn = _replay_turn()
+    return turn is not None and turn.can_serve()
+
+
+on_load_recording(_load_recording)
+
+
+def _not_recorded(message: str) -> BrowserbaseNotRecordedError:
+    return refuse(BrowserbaseNotRecordedError(message))
 
 
 class _ReplayTurn:
@@ -717,6 +736,8 @@ class _ReplayTurn:
             )
         )
         self._recorded: list[_RecordedSession] | None = None
+        self._recorded_on = "the original trace"
+        self._linked: str | None = None
         self._started = 0
         self._sessions: list[_ReplaySession] = []
         self.via: Any = None
@@ -724,6 +745,9 @@ class _ReplayTurn:
 
     def has_recordings(self) -> bool:
         return bool(self._recordings())
+
+    def can_serve(self) -> bool:
+        return any(s.missing_web_data() is None for s in self._recordings())
 
     def _redact(self, context: BrowserbaseStepContext) -> Callable[[str], str]:
         return _redact_for(self.options, context)
@@ -749,11 +773,61 @@ class _ReplayTurn:
 
     def _recordings(self) -> list[_RecordedSession]:
         if self._recorded is None:
-            spans = self._session.make_start_ctx(self._sandbox).recorded_spans(
-                prefix=SPAN_PREFIX
-            )
-            self._recorded = recorded_sessions([span.output for span in spans])
+            linked = self._linked_trace_id()
+            if linked is None:
+                spans = self._session.make_start_ctx(self._sandbox).recorded_spans(
+                    prefix=SPAN_PREFIX
+                )
+                self._recorded = recorded_sessions([span.output for span in spans])
+            else:
+                self._recorded = self._linked_recordings(linked)
+                self._recorded_on = f"trace {linked}, the linked recording,"
+                self._linked = linked
         return self._recorded
+
+    def _linked_trace_id(self) -> str | None:
+        if self._sandbox.recording_trace_id is not None:
+            return self._sandbox.recording_trace_id
+        try:
+            saved = self._session.saved_state(BROWSERBASE_SANDBOX_NAME)
+        except Exception as error:
+            raise _not_recorded(
+                "Bitfab could not check whether this trace's browser recording is "
+                f"on another trace ({type(error).__name__}: {error}), so the "
+                "replay stopped before its browser reached any site."
+            ) from error
+        if not isinstance(saved, dict) or saved.get(RECORDING_TRACE_KEY) is None:
+            return None
+        linked = saved[RECORDING_TRACE_KEY]
+        if not isinstance(linked, str) or not linked.strip():
+            raise _not_recorded(
+                f"This trace's saved Browserbase state has {RECORDING_TRACE_KEY} "
+                f"{linked!r}, which is not a trace ID."
+            )
+        return linked
+
+    def _linked_recordings(self, trace_id: str) -> list[_RecordedSession]:
+        never_live = "The browser recording is linked to it, and the live site is never used instead."
+        try:
+            spans = linked_recorded_spans(self._session.client, trace_id, SPAN_PREFIX)
+        except RecordingTraceError as error:
+            raise _not_recorded(
+                f"Cannot serve browser pages: {error}. {never_live}"
+            ) from error
+        sessions = recorded_sessions([span.output for span in spans])
+        if not sessions:
+            raise _not_recorded(
+                f"Cannot serve browser pages: trace {trace_id} has no browser "
+                f"recording. {never_live} Name a trace recorded with "
+                'Bitfab(sandboxes={"browserbase": "recorded"}).'
+            )
+        reasons = [session.missing_web_data() for session in sessions]
+        if None not in reasons:
+            raise _not_recorded(
+                f"Cannot serve browser pages: trace {trace_id} was recorded "
+                f"without its responses: {reasons[0]}. {never_live}"
+            )
+        return sessions
 
     def _session_for(
         self, owner: Any, arguments: dict[str, Any]
@@ -801,6 +875,7 @@ class _ReplayTurn:
         redact = self._redact(_context(_START, arguments, None))
 
         async def start() -> Any:
+            self._recordings()
             result = await call()
             session_id = _started_session(result)
             if session_id is not None:
@@ -823,6 +898,8 @@ class _ReplayTurn:
         state = self._state()
         get_current_trace().set_metadata({DIVERGED: state["diverged"]})
         recordings = self._recordings()
+        if self._linked is not None:
+            state[RECORDING_TRACE_KEY] = self._linked
         recorded = recordings[index] if index < len(recordings) else None
         report: dict[str, Any] = {
             "sessionId": session_id,
@@ -855,8 +932,8 @@ class _ReplayTurn:
         if recorded is None:
             raise refuse(
                 BrowserbaseNotRecordedError(
-                    f"This replay started Browserbase session {index + 1}, and the "
-                    f"original trace recorded {len(recordings)}, so there is no "
+                    f"This run started Browserbase session {index + 1}, and "
+                    f"{self._recorded_on} recorded {len(recordings)}, so there is no "
                     "recording to serve its pages from and the live site is never "
                     "used. Record the turn with "
                     'Bitfab(sandboxes={"browserbase": "recorded"}), replay a '
@@ -868,7 +945,7 @@ class _ReplayTurn:
         if missing is not None:
             raise refuse(
                 BrowserbaseNotRecordedError(
-                    f"Browserbase session {index + 1} of the original trace was "
+                    f"Browserbase session {index + 1} of {self._recorded_on} was "
                     f"recorded without its responses, so it cannot be replayed: "
                     f"{missing}."
                 )
@@ -889,7 +966,7 @@ class _ReplayTurn:
         except Exception as error:
             raise refuse(
                 BrowserbaseNotRecordedError(
-                    f"Browserbase session {index + 1} of the original trace keeps "
+                    f"Browserbase session {index + 1} of {self._recorded_on} keeps "
                     "its responses on the traces of its steps, and one could not "
                     f"be read ({type(error).__name__}: {error}), so the session "
                     "cannot be replayed."

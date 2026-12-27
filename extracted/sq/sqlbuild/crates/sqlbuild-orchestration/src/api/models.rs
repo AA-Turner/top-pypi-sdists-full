@@ -23,30 +23,30 @@ use crate::api::_helpers::resources::{
         person_operations::cancel_member,
         person_operations::confirm_stopped,
         person_operations::recent_runs,
-        person_reads::run_nodes,
+        person_reads::_schema_run_nodes,
         person_reads::run_node_changes,
         person_reads::run_family,
-        person_reads::run_root_failures,
-        person_reads::run_edges,
-        person_reads::nodes,
-        person_reads::node_states,
-        person_reads::node_runs,
-        person_reads::run_events,
+        person_reads::_schema_run_root_failures,
+        person_reads::_schema_run_edges,
+        person_reads::_schema_nodes,
+        person_reads::_schema_node_states,
+        person_reads::_schema_node_runs,
+        person_reads::_schema_run_events,
         person_reads::lost_run_blocks,
         person_reads::run_statements,
         person_run_follow::follow_run,
         person_reads::run_ignored_audits,
         person_reads::run_warehouses,
         person_reads::run_statement_sql,
-        person_reads::run_check_evidence,
-        person_reads::run_output,
-        person_reads::run_node_error,
-        person_reads::run_node_errors,
+        person_reads::_schema_run_check_evidence,
+        person_reads::_schema_run_output,
+        person_reads::_schema_run_node_error,
+        person_reads::_schema_run_node_errors,
         person_reads::jobs,
         person_reads::job,
-        person_reads::providers,
+        person_reads::_schema_providers,
         person_reads::triggers,
-        person_reads::sensor_state,
+        person_reads::_schema_sensor_state,
         person_reads::sensor_events,
         person_reads::snapshots,
         person_reads::health,
@@ -56,10 +56,10 @@ use crate::api::_helpers::resources::{
         person_operations::fingerprint,
         person_operations::node_status,
         person_operations::column_lineage,
-        person_checks::list,
-        person_checks::history,
+        person_checks::_schema_list,
+        person_checks::_schema_history,
         person_checks::sql,
-        person_checks::evidence,
+        person_checks::_schema_evidence,
         person_maintenance::read,
         person_maintenance::lost_run_blocks,
         person_maintenance::coverage,
@@ -129,6 +129,7 @@ pub(crate) struct ControlApi;
     warehouse_metadata::report,
     warehouse_metadata::preview_copy,
     changed_builds::report,
+    warehouse_metadata::compatibility_views,
     warehouse_metadata::statistics_due,
     warehouse_metadata::sync_due,
     warehouse_metadata::watermark,
@@ -195,15 +196,6 @@ pub(crate) struct CostSeriesQuery {
     pub(crate) groups: String,
 }
 
-#[derive(Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(crate) struct RunEventsQuery {
-    pub(crate) after: Option<i64>,
-    pub(crate) limit: Option<u32>,
-    #[serde(default)]
-    pub(crate) types: String,
-}
-
 /// The version of a run's nodes a page holds, from the last answer it applied.
 #[derive(Debug, Default, Deserialize, utoipa::IntoParams)]
 #[into_params(parameter_in = Query)]
@@ -262,24 +254,7 @@ pub(crate) struct RunFollowRecord {
     pub(crate) events: Vec<crate::runs::models::RunEventRecord>,
     /// Statement metadata in start order, each with the cursor to read on from.
     pub(crate) statements: Vec<crate::warehouse_history::models::RunStatementRecord>,
-    pub(crate) output: FollowedOutput,
-}
-
-/// The run's output as the follow read found it.
-#[derive(Debug, Serialize, utoipa::ToSchema)]
-#[serde(tag = "state", rename_all = "snake_case")]
-pub(crate) enum FollowedOutput {
-    /// Output was not asked for.
-    NotAsked,
-    /// The server keeps no run output, so the run's Recall output stands in.
-    NotKept,
-    /// The person may not view the evidence of every node the run selected.
-    Refused,
-    /// The run's output index and the page of lines asked for.
-    Read {
-        index: dagnet_server::run_output::models::RunOutputIndex,
-        page: dagnet_server::run_output::models::OutputPage,
-    },
+    pub(crate) output: dagnet_server::run_output::models::FollowedOutput,
 }
 
 #[derive(Debug, Deserialize)]
@@ -319,30 +294,6 @@ pub(crate) struct RecallDeliveryPageQuery {
 pub(crate) struct RunRecallQuery {
     pub(crate) invocation: String,
     pub(crate) limit: Option<u32>,
-}
-
-#[derive(Debug, Deserialize)]
-pub(crate) struct CheckResultPath {
-    pub(crate) location_id: uuid::Uuid,
-    pub(crate) target: String,
-    pub(crate) binding_key: String,
-    pub(crate) event_id: uuid::Uuid,
-}
-
-#[derive(Debug, Deserialize)]
-pub(crate) struct RunNodePath {
-    pub(crate) location_id: uuid::Uuid,
-    pub(crate) target: String,
-    pub(crate) run_id: uuid::Uuid,
-    pub(crate) node_key: String,
-}
-
-#[derive(Debug, Deserialize)]
-pub(crate) struct RunCheckResultPath {
-    pub(crate) location_id: uuid::Uuid,
-    pub(crate) target: String,
-    pub(crate) run_id: uuid::Uuid,
-    pub(crate) result_id: String,
 }
 
 #[derive(Debug, Deserialize)]

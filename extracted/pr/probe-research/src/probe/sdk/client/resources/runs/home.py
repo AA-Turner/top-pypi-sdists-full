@@ -98,13 +98,13 @@ class MissingHome(StrEnum):
 
 #: Every way to name a project, for the agent cases.
 _NAME_ONE = ("Set PROBE_PROJECT=<slug>, or pass project= (CLI: --project), or run `probe project use <slug>`; "
-             "if none fits, `probe project create <slug> --kind <kind> --name \"...\"`.")
+             "if none fits, `probe project create <slug> --kind <kind> --group <topic> --name \"...\"`.")
 #: For a run started on this machine: by a person, or by an agent whose session its tmux lost.
 _HAND_RUN_FIX = (
     "Set PROBE_PROJECT=<slug>, or pass project= "
     '(probe.init(project="<slug or id>"); CLI: --project), or set one for this computer: '
-    "probe project use <slug>. Your projects: probe project list. "
-    "None fits: probe project create <slug> --kind <kind> --name \"...\". "
+    "probe project use <slug>. Your projects: probe project suggest. "
+    "None fits: probe project create <slug> --kind <kind> --group <topic> --name \"...\". "
     "Started by a coding agent outside `probe exec` (tmux, nohup, a remote controller)? Run "
     "`eval \"$(probe session env)\"` in the agent's shell first (tmux: start its own server, "
     "`tmux -L <new name> new-session ...`; one already up keeps the chat it was started from).")
@@ -148,6 +148,11 @@ class RunHome(NamedTuple):
     waited_s: float | None = None
     is_from_env: bool = False
     set_by: str | None = None
+
+    @property
+    def is_machine_wide(self) -> bool:
+        """Named by `probe project use`, which every chat on this machine shares."""
+        return self.source is HomeSource.CONTEXT
 
 
 def get_session_id(env: Mapping[str, str] | None = None) -> str | None:

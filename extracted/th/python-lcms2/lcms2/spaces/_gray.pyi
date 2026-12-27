@@ -7,7 +7,6 @@ __all__ = ["GraySpace", "gray"]
 
 class GraySpace(ColorSpace):
     name: str
-    n_channels: int
     gamma: Any
     white: Any
 

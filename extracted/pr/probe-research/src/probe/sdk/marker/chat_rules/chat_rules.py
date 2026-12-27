@@ -168,7 +168,7 @@ TEAM_FEATURES_FILENAME = "team-features.json"
 TEAM_FEATURES_KEEP_S = 30 * 24 * 3600.0
 #: Entries kept, newest first: run-scoped SDK tokens each add one, and every prompt hook parses the file.
 TEAM_FEATURES_MAX_ENTRIES = 16
-#: The team switch for decisions (the daemon's `bite.DECISIONS_FEATURE`, the server's `team_features.DECISIONS`).
+#: The team switch for decisions (the daemon's `switches.DECISIONS`, the server's `team_features.DECISIONS`).
 DECISIONS_FEATURE = "decisions"
 #: Added while the cache says the team has decisions off (D1), to the rules of a chat whose agent records Probe
 #: itself (DECISIONS_LINE_KINDS). Short: every team's note room pays for it (`get_team_note_room`).

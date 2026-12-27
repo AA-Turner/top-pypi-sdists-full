@@ -312,7 +312,7 @@ class _HtmlTextExtractor:
 
     def __init__(self, root: Dict):
         self.root = root
-        self.tables: List[List[List[str]]] = []
+        self.tables: list[Table] = []
         self.headings: List[Dict[str, str]] = []
         self.links: List[Dict[str, str]] = []
         self.title = ""
@@ -379,19 +379,54 @@ class _HtmlTextExtractor:
         self._single_node_cache[cache_key] = None
         return None
 
-    def _extract_table(self, table_node: Dict) -> List[List[str]]:
-        """Extract table as a list of rows, each row being a list of cell values."""
+    def _table_text(self, node: Dict) -> str:
+        """Read inline content and tails while leaving nested tables independent."""
+        parts = [node.get("text") or ""]
+        for child in node.get("children", []):
+            if child.get("tag") not in {"table", "br"}:
+                parts.append(self._table_text(child))
+            else:
+                parts.append(" ")
+            parts.append(child.get("tail") or "")
+        return "".join(parts)
+
+    def _table_rows(self, node: Dict) -> Generator[Dict, None, None]:
+        """Yield rows owned by this table, including those in row groups."""
+        for child in node.get("children", []):
+            if child.get("tag") == "tr":
+                yield child
+            elif child.get("tag") in ("thead", "tbody", "tfoot"):
+                yield from self._table_rows(child)
+
+    def _read_table(self, table_node: Dict) -> Table:
+        """Read a single HTML or EPUB table independently of its nested tables."""
+        caption = next(
+            (
+                self._table_text(child)
+                for child in table_node.get("children", [])
+                if child.get("tag") == "caption"
+            ),
+            "",
+        )
         rows = []
-        for tr in self._find_nodes(table_node, "tr"):
-            row = []
-            for child in tr.get("children", []):
-                if child.get("tag") in ("th", "td"):
-                    cell_text = self._get_node_text(child).strip()
-                    cell_text = _RE_WS.sub(" ", cell_text)
-                    row.append(cell_text)
+        for tr in self._table_rows(table_node):
+            row = [
+                _RE_WS.sub(" ", self._table_text(child).strip())
+                for child in tr.get("children", [])
+                if child.get("tag") in ("th", "td")
+            ]
             if row:
                 rows.append(row)
-        return rows
+        return Table(
+            rows=cast(list[list[CellValue]], rows),
+            caption=_RE_WS.sub(" ", caption.strip()) or None,
+        )
+
+    def _extract_table(self, table_node: Dict) -> str:
+        """Record one table and return its aligned plain text."""
+        table = self._read_table(table_node)
+        self.tables.append(table)
+        return self._format_table_as_text(cast(list[list[str]], table.rows))
 
     def _format_table_as_text(self, table_data: List[List[str]]) -> str:
         """Format a table as readable text with aligned columns."""
@@ -528,9 +563,9 @@ class _HtmlTextExtractor:
 
         # Handle tables specially
         if tag == "table":
-            table_data = self._extract_table(node)
-            self.tables.append(table_data)
-            table_text = self._format_table_as_text(table_data)
+            table_text = "\n\n".join(
+                self._extract_table(table) for table in self._find_nodes(node, "table")
+            )
             result = "\n" + table_text + "\n"
             # Add tail text
             if include_tail and node.get("tail"):
@@ -697,7 +732,11 @@ def read_html(
 
         try:
             html_text = content.decode(encoding, errors="replace")
-        except (UnicodeDecodeError, LookupError):
+        except (UnicodeDecodeError, LookupError) as exc:
+            logger.warning(
+                "Using UTF-8 for HTML",
+                extra={"error_type": type(exc).__name__, "fallback_encoding": "utf-8"},
+            )
             html_text = content.decode("utf-8", errors="replace")
 
         # Parse the HTML
@@ -707,7 +746,10 @@ def read_html(
             root = parser.get_tree()
         except (ValueError, RecursionError) as exc:
             # Last resort: return empty content
-            logger.warning("Failed to parse HTML; returning empty content: %s", exc)
+            logger.error(
+                "Returning empty content after HTML parsing failed",
+                extra={"error_type": type(exc).__name__},
+            )
             yield ExtractedDocument(
                 format="html",
                 source=source_metadata(path, encoding=encoding),
@@ -720,10 +762,12 @@ def read_html(
         text = extractor.extract(path)
 
         logger.debug(
-            "Extracted HTML: characters=%d, tables=%d, links=%d",
-            len(text),
-            len(extractor.tables),
-            len(extractor.links),
+            "Extracted HTML",
+            extra={
+                "character_count": len(text),
+                "table_count": len(extractor.tables),
+                "link_count": len(extractor.links),
+            },
         )
 
         metadata_properties = (
@@ -749,10 +793,7 @@ def read_html(
                     number=1,
                     kind="document",
                     text=text,
-                    tables=[
-                        Table(rows=cast(list[list[CellValue]], table))
-                        for table in extractor.tables
-                    ],
+                    tables=extractor.tables,
                     annotations=[
                         Annotation(
                             kind="hyperlink",

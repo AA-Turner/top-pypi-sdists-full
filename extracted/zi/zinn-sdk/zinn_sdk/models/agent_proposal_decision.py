@@ -17,15 +17,20 @@ class AgentProposalDecision:
     """
     Attributes:
         decision (AgentProposalDecisionDecision):
+        confirmed (bool | Unset): The person said yes a second time. Required to approve a proposal whose
+            `needs_confirmation` is true; ignored otherwise. Default: False.
         reason (str | Unset):
     """
 
     decision: AgentProposalDecisionDecision
+    confirmed: bool | Unset = False
     reason: str | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
         decision = self.decision.value
+
+        confirmed = self.confirmed
 
         reason = self.reason
 
@@ -36,6 +41,8 @@ class AgentProposalDecision:
                 "decision": decision,
             }
         )
+        if confirmed is not UNSET:
+            field_dict["confirmed"] = confirmed
         if reason is not UNSET:
             field_dict["reason"] = reason
 
@@ -46,10 +53,13 @@ class AgentProposalDecision:
         d = dict(src_dict)
         decision = AgentProposalDecisionDecision(d.pop("decision"))
 
+        confirmed = d.pop("confirmed", UNSET)
+
         reason = d.pop("reason", UNSET)
 
         agent_proposal_decision = cls(
             decision=decision,
+            confirmed=confirmed,
             reason=reason,
         )
 

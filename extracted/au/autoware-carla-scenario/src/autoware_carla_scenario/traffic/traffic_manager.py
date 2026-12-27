@@ -182,6 +182,32 @@ TM_DEFAULT_SPEED_DIFFERENCE_PCT: float = 0.0
 #: call runs (:meth:`TrafficManagerBackend.set_emergency`): every one.
 EMERGENCY_IGNORE_PCT: float = 100.0
 
+#: How far ahead the TrafficManager looks for a vehicle in its path to
+#: follow: ``2.5 + (0.36 * v)**2`` m at ``v`` m/s along its heading, its
+#: collision stage's boundary extension (LibCarla ``trafficmanager``:
+#: ``CollisionStage::GetBoundingBoxExtention``, ``Constants.h``'s
+#: ``BOUNDARY_EXTENSION_MINIMUM`` and ``VEL_EXT_FACTOR``), or the vehicle's
+#: distance to the leading vehicle where that is longer.  A slower vehicle
+#: that far ahead is a hazard, and the TrafficManager's target becomes that
+#: vehicle's speed at once (``MotionPlanStage::CollisionHandling``), braking
+#: for it as hard as it takes whatever speed it was given.
+TM_FOLLOW_EXTENSION_MIN_M: float = 2.5
+TM_FOLLOW_EXTENSION_FACTOR_S: float = 0.36
+#: LibCarla's default distance to the leading vehicle, m (``Parameters.h``:
+#: ``distance_margin``): what a vehicle with no ``min_gap_m`` drawn keeps.
+TM_DEFAULT_LEAD_DISTANCE_M: float = 2.0
+#: The spacing of the waypoints the TrafficManager's path is laid on, m
+#: (``Constants.h``: ``MAP_RESOLUTION``).  Its look-ahead is laid on them
+#: (``CollisionStage::GetGeodesicBoundary``): it starts on the first waypoint
+#: at least the vehicle's half length past the first one ahead of the vehicle
+#: (``GetTargetWaypoint``) -- under two spacings past its front -- and ends on
+#: the first past the extension from there, under one more.  As the vehicle
+#: passes its waypoints the reach sweeps up to three spacings beyond the
+#: extension.
+TM_MAP_RESOLUTION_M: float = 5.0
+#: How many waypoint spacings past the extension the look-ahead may reach.
+TM_LOOK_AHEAD_SPACINGS: int = 3
+
 #: The blueprint a background vehicle gets when none is asked for: one CARLA
 #: 0.9 and 0.10 both ship.
 _BACKGROUND_BLUEPRINT = "vehicle.lincoln.mkz*"
@@ -1602,6 +1628,29 @@ class TrafficManagerBackend(TrafficBackend):
                 leading: FinalApproach = approach
                 leading.set_speed(speed_kmh / 3.6)
 
+    def following_reach_m(
+        self, entity: DrivenEntity, speed_mps: float
+    ) -> Optional[float]:
+        """How far ahead of its front the TrafficManager follows a slower
+        vehicle in *entity*'s path rather than hold the speed it was given:
+        its look-ahead at *speed_mps* (:data:`TM_FOLLOW_EXTENSION_MIN_M`,
+        :data:`TM_FOLLOW_EXTENSION_FACTOR_S`), or the vehicle's distance to
+        the leading vehicle where that is longer, and the
+        :data:`TM_LOOK_AHEAD_SPACINGS` spacings of its waypoints
+        (:data:`TM_MAP_RESOLUTION_M`) beyond, as far as the look-ahead may
+        reach."""
+        actor = _actor_of(entity)
+        lead_m = TM_DEFAULT_LEAD_DISTANCE_M
+        if actor is not None:
+            record = self._records.get(int(actor.id))
+            if record is not None and record.min_gap is not None:
+                lead_m = record.min_gap
+        extension_m = (
+            TM_FOLLOW_EXTENSION_MIN_M
+            + (TM_FOLLOW_EXTENSION_FACTOR_S * max(0.0, speed_mps)) ** 2
+        )
+        return max(extension_m, lead_m) + TM_LOOK_AHEAD_SPACINGS * TM_MAP_RESOLUTION_M
+
     def _give_speed(
         self, tm: "carla.TrafficManager", actor: "carla.Actor", speed_kmh: float
     ) -> None:
@@ -2324,6 +2373,16 @@ class TrafficManagerBackend(TrafficBackend):
                 if kept.leading_out and driving.done:
                     self._hand_on(kept)
                 continue
+            if kept.held:
+                # Held braking before a dead end (`_keep_off_dead_ends`): the
+                # brake is applied every tick, not once.  Off autopilot, the
+                # vehicle keeps whatever control it was last given, and on the
+                # tick it is taken off that is the TrafficManager's own, sent
+                # after the brake: a lead stopped on its path and handed back
+                # was left in reverse, wheel turned full over, by a
+                # TrafficManager backing it away from the dead end, and drove
+                # backwards in circles into the ego.
+                _hold_braking(kept.actor)
             if not kept.held and len(kept.lane_changes) > 0:
                 self._change_lanes_on_path(kept)
             if actor_id in self._route_locked:
@@ -2544,8 +2603,6 @@ class TrafficManagerBackend(TrafficBackend):
         """Take a vehicle off autopilot, braking, before the TrafficManager's
         plan for it reaches a lane with no successor; on a path it was given,
         only once the path's end is near."""
-        import typesafe_carla.carla as carla  # noqa: PLC0415
-
         lookahead = (
             max(_TM_MIN_HORIZON_M, speed * _TM_HORIZON_S)
             + speed * _CHECK_PERIOD_S
@@ -2590,7 +2647,7 @@ class TrafficManagerBackend(TrafficBackend):
                 approach.length,
             )
             return
-        _vehicle(actor).apply_control(carla.VehicleControl(throttle=0.0, brake=1.0))
+        _hold_braking(actor)
         logger.info(
             "%s: its road ends within %.0f m, where the TrafficManager would "
             "destroy it; taken off autopilot and held braking until it is "
@@ -2759,6 +2816,17 @@ def _actor_of(entity: DrivenEntity) -> Optional["carla.Actor"]:
     The mixin itself declares no ``actor``; the entities it is mixed into do.
     """
     return cast("Optional[carla.Actor]", getattr(entity, "actor", None))
+
+
+def _hold_braking(actor: "carla.Actor") -> None:
+    """Brake *actor* where it is: full brake, no throttle, wheel straight, in
+    forward gear -- a whole control, so none of the last one is left."""
+    import typesafe_carla.carla as carla  # noqa: PLC0415
+
+    try:
+        _vehicle(actor).apply_control(carla.VehicleControl(throttle=0.0, brake=1.0))
+    except RuntimeError:
+        pass  # Destroyed under us: dropped at its next look.
 
 
 def _vehicle(actor: "carla.Actor") -> "carla.Vehicle":

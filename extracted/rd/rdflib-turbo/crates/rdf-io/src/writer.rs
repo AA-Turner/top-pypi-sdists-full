@@ -2,8 +2,7 @@
 
 use oxrdf::QuadRef;
 
-use crate::codec::LineOutput;
-use crate::oxigraph_io::OxigraphOutput;
+use crate::codec::{JsonLdOutput, LineOutput, TurtleOutput, XmlOutput};
 use crate::{RdfSyntax, WriteError};
 
 /// Writes one document, a statement at a time.
@@ -15,7 +14,9 @@ pub struct DocumentWriter {
 
 enum Output {
     Line(LineOutput),
-    Oxigraph(Box<OxigraphOutput>),
+    Turtle(Box<TurtleOutput>),
+    Xml(Box<XmlOutput>),
+    JsonLd(Box<JsonLdOutput>),
 }
 
 impl DocumentWriter {
@@ -25,11 +26,11 @@ impl DocumentWriter {
             syntax,
             output: match syntax {
                 RdfSyntax::NTriples | RdfSyntax::NQuads => Output::Line(LineOutput::new()),
-                RdfSyntax::Turtle
-                | RdfSyntax::TriG
-                | RdfSyntax::RdfXml
-                | RdfSyntax::N3
-                | RdfSyntax::JsonLd => Output::Oxigraph(Box::new(OxigraphOutput::new(syntax))),
+                RdfSyntax::Turtle | RdfSyntax::TriG | RdfSyntax::N3 => {
+                    Output::Turtle(Box::new(TurtleOutput::new()))
+                }
+                RdfSyntax::RdfXml => Output::Xml(Box::new(XmlOutput::new())),
+                RdfSyntax::JsonLd => Output::JsonLd(Box::new(JsonLdOutput::new())),
             },
         }
     }
@@ -46,7 +47,9 @@ impl DocumentWriter {
         }
         match &mut self.output {
             Output::Line(output) => output.write(quad),
-            Output::Oxigraph(output) => output.write(quad),
+            Output::Turtle(output) => output.write(self.syntax, quad),
+            Output::Xml(output) => output.write(quad),
+            Output::JsonLd(output) => output.write(quad),
         }
     }
 
@@ -58,7 +61,9 @@ impl DocumentWriter {
     pub fn finish(self) -> Result<String, WriteError> {
         let bytes = match self.output {
             Output::Line(output) => output.finish(),
-            Output::Oxigraph(output) => output.finish()?,
+            Output::Turtle(output) => output.finish()?,
+            Output::Xml(output) => output.finish()?,
+            Output::JsonLd(output) => output.finish()?,
         };
         String::from_utf8(bytes).map_err(|error| WriteError::Unwritable(error.to_string()))
     }

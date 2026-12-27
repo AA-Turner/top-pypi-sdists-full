@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import contextlib
+import contextvars
 from concurrent.futures import ThreadPoolExecutor
 import json
 import os
@@ -11,7 +12,7 @@ import threading
 import time
 import http.client
 import urllib.parse
-from typing import Any, Callable
+from typing import Any, Callable, Iterator
 
 from . import request_meter
 from .content_item_lifecycle import HEAD_STAGE_KEY_FIELD
@@ -63,6 +64,9 @@ PROPOSAL_FIELDS = (
     "targetCategoryKey graphEntityId relationshipType displayName shortTitle subtitle description "
     "evidenceItemIds suggestedSeedItemIds suggestedHoldoutItemIds sourceSnapshotId proposedAt "
     "reviewedAt reviewedBy updatedAt"
+)
+LEXICAL_STEERING_RULE_FIELDS = (
+    "id tenantId ruleKind term normalizedTerm scope status corpusId classifierId categorySetId categoryKey note source createdBy createdAt updatedAt metadata"
 )
 DECISION_FIELDS = "id proposalId categorySetId action actorSub actorLabel note selectedCategoryKey createdAt"
 SEMANTIC_RELATION_TYPE_FIELDS = (
@@ -243,6 +247,7 @@ LIST_DEFINITIONS: dict[str, dict[str, str]] = {
     "CategoryKeyword": {"field": "listCategoryKeywords", "fields": CATEGORY_KEYWORD_FIELDS},
     "SteeringProposal": {"field": "listSteeringProposals", "fields": PROPOSAL_FIELDS},
     "SteeringDecision": {"field": "listSteeringDecisions", "fields": DECISION_FIELDS},
+    "LexicalSteeringRule": {"field": "listLexicalSteeringRules", "fields": LEXICAL_STEERING_RULE_FIELDS},
     "SemanticRelationType": {"field": "listSemanticRelationTypes", "fields": SEMANTIC_RELATION_TYPE_FIELDS},
     "SemanticRelation": {"field": "listSemanticRelations", "fields": SEMANTIC_RELATION_FIELDS},
     "Message": {"field": "listMessages", "fields": MESSAGE_FIELDS},
@@ -588,6 +593,8 @@ INDEX_DEFINITIONS: dict[str, dict[str, str]] = {
     "procedureRunWakesByAutomation": {"field": "listProcedureRunsByAutomationAndRequestedAt", "partitionKey": "automationId", "sortKey": "requestedAt",
                                       "fields": "id tenantId automationId runStatus outcome outcomeReason requestedAt wakeKey wake"},
     "procedureRunsByProcedure": {"field": "listProcedureRunsByProcedureAndRequestedAt", "partitionKey": "procedureId", "sortKey": "requestedAt", "fields": PROCEDURE_RUN_FIELDS},
+    "jobRunsByKind": {"field": "listProcedureRunsByProcedureAndRequestedAt", "partitionKey": "procedureId", "partitionType": "ID", "sortKey": "requestedAt",
+                      "fields": f"{PROCEDURE_RUN_FIELDS} tenantId outcome outcomeReason wakeKey costUsd"},
     "procedureDefinitionsByKey": {"field": "listProcedureDefinitionsByKeyAndUpdatedAt", "partitionKey": "procedureKey", "sortKey": "updatedAt", "fields": PROCEDURE_DEFINITION_FIELDS},
     "itemsByLanguageGroup": {"field": "listItemsByLanguageGroupAndLanguage", "partitionKey": "languageGroupId", "sortKey": "language", "fields": ITEM_FIELDS},
     # The rows of one version-state partition with what `stories backfill-languages` needs (every Item row has a version state).
@@ -645,16 +652,6 @@ INDEX_DEFINITIONS: dict[str, dict[str, str]] = {
         "partitionKey": "itemLineageId",
         "partitionType": "ID",
         "fields": ASSIGNMENT_FIELDS,
-    },
-    "mediaAssetsByItemAndSortKey": {
-        "field": "listMediaAssetsByItemAndSortKey",
-        "partitionKey": "itemId",
-        "fields": MEDIA_ASSET_FIELDS,
-    },
-    "publishedMediaAssetsByItemAndSortKey": {
-        "field": "listPublishedMediaAssetsByItemAndSortKey",
-        "partitionKey": "publishedItemId",
-        "fields": PUBLISHED_MEDIA_ASSET_FIELDS,
     },
     "assignmentsByQueueStatusAndPriority": {
         "field": "listAssignmentsByQueueStatusAndPriority",
@@ -1305,13 +1302,12 @@ class PapyrusGraphQLAuthoringClient:
         print(f"papyrus: the data API at {host} has no {HEAD_STAGE_KEY_FIELD} yet (the deploy that adds the head stage index); stories are written "
               "without it. After that deploy, `papyrus stories backfill-head-index --apply` fills it in.", file=sys.stderr)
 
-    def list_records(self, model_name: str, *, page_size: int = 100, fields: str | None = None) -> list[dict[str, Any]]:
-        """EVERY row of the model (the columns in ``fields`` when given, else the model's whole selection): a whole-table read that costs one request per ``page_size`` rows (100). Outside a named sweep (`request_meter.sweep`)
-        it is logged and counted as an unbounded list; read through an index (`list_by_index`, `index_many`) instead."""
+    def iter_record_pages(self, model_name: str, *, page_size: int = 100, fields: str | None = None) -> Iterator[list[dict[str, Any]]]:
+        """The rows of the model one page at a time, read only as far as the caller asks: a reader that needs a few rows stops after the first pages and never pays for the whole
+        table. A page the store could not read in its time limit is read again in smaller pages from the same place."""
         request_meter.note_unbounded_list(model_name)
         definition = LIST_DEFINITIONS[model_name]
         query = _list_query(definition["field"], fields or definition["fields"])
-        items: list[dict[str, Any]] = []
         next_token = None
         while True:
             try:
@@ -1323,11 +1319,16 @@ class PapyrusGraphQLAuthoringClient:
                 page_size = max(SMALLEST_LIST_PAGE, page_size // 2)   # the store could not read that many rows in its time limit: read fewer from the same place
                 continue
             connection = result.get(definition["field"]) or {}
-            items.extend(entry for entry in connection.get("items") or [] if entry)
+            items = [entry for entry in connection.get("items") or [] if entry]
+            yield self._rows_with_bare_ids(model_name, rows_for_tenant(model_name, self.tenant_id, items))
             next_token = connection.get("nextToken")
             if not next_token:
-                break
-        return self._rows_with_bare_ids(model_name, rows_for_tenant(model_name, self.tenant_id, items))
+                return
+
+    def list_records(self, model_name: str, *, page_size: int = 100, fields: str | None = None) -> list[dict[str, Any]]:
+        """EVERY row of the model (the columns in ``fields`` when given, else the model's whole selection): a whole-table read that costs one request per ``page_size`` rows (100). Outside a named sweep (`request_meter.sweep`)
+        it is logged and counted as an unbounded list; read through an index (`list_by_index`, `index_many`) instead."""
+        return [row for page in self.iter_record_pages(model_name, page_size=page_size, fields=fields) for row in page]
 
     def list_tenant_rows(self, model_name: str, fields: str, *, page_size: int = 100) -> list[dict[str, Any]]:
         """Every row of ``model_name`` that belongs to this client's site. A tenanted client reads its tenant's rows through the model's ``tenantId``
@@ -1944,7 +1945,24 @@ def _download_slot(slot: dict[str, Any]) -> dict[str, Any]:
     return slot
 
 
+_CALLER_CLIENT: contextvars.ContextVar[Any] = contextvars.ContextVar("papyrus_caller_client", default=None)
+
+
+@contextlib.contextmanager
+def caller_client(client: Any):
+    """Within this context, ``create_authoring_client`` hands out ``client`` (the caller's own sign-in) and reads neither the environment nor any sign-in file.
+    The value lives in the context of the running thread or task, so two calls in one warm process never see each other's client."""
+    token = _CALLER_CLIENT.set(client)
+    try:
+        yield client
+    finally:
+        _CALLER_CLIENT.reset(token)
+
+
 def create_authoring_client(tenant_id: str | None = None, *, site_tenant: bool = True) -> tuple[PapyrusGraphQLAuthoringClient, dict[str, Any]]:
+    caller = _CALLER_CLIENT.get()
+    if caller is not None:
+        return caller, {}
     refuse_guest_auth("this command")
     from .agent_gate.door_client import for_environment
 

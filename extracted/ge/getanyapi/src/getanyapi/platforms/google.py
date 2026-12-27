@@ -401,6 +401,53 @@ class GoogleSearch100Input(TypedDict, total=False):
     """Restrict results to a recent time window: 1h, 1d, 7d, 1y, or all. Default all (no time restriction)."""
 
 
+class GoogleTrendingNowInput(TypedDict, total=False):
+    """Input for Google Trending Now."""
+
+    activeOnly: NotRequired[bool]
+    """Return only trends that are still active, leaving out those that have already ended. Default: false."""
+    allowFallbacks: NotRequired[bool]
+    """Optional, default true. We recommend leaving it out. Setting it to false is experimental (its behavior may change) and ties the request to the sources listed in `source`: only they may serve, the request is refused with no charge if none of them can, and no other source rescues it when they fail. To control cost, set `max_cost_usd` instead: the REST query parameter or MCP `run_api` argument, on requests paid from your AnyAPI wallet. When true, the listed sources are tried first and any other source may serve after them, at the normal price. Default: true."""
+    category: NotRequired[
+        Literal[
+            "Autos and Vehicles",
+            "Beauty and Fashion",
+            "Business and Finance",
+            "Entertainment",
+            "Food and Drink",
+            "Games",
+            "Health",
+            "Hobbies and Leisure",
+            "Jobs and Education",
+            "Law and Government",
+            "Other",
+            "Pets and Animals",
+            "Politics",
+            "Science",
+            "Shopping",
+            "Sports",
+            "Technology",
+            "Travel and Transportation",
+            "Climate",
+        ]
+    ]
+    """Return only trends Google files under this category. Omit it for all of them."""
+    geo: Required[str]
+    """Where to look: an uppercase country code (US, GB, JP) or a region code of a country (US-CA, GB-ENG). Google has no Trending Now list for some smaller countries; those are refused at no charge."""
+    ignoreSources: NotRequired[list[str]]
+    """Optional. Source ids to skip for this request, taken from this endpoint's `lanes[].source.id`. The cheapest remaining source serves. You are charged for the source that serves, plus any source tried before it that charged for its attempt, and never more than the most this endpoint can cost with the remaining sources. An id that does not serve this endpoint, or that is also in `source`, is rejected as invalid input with no charge; skipping every source is rejected the same way."""
+    preferLatencyUnderMs: NotRequired[int]
+    """Optional; omit it and routing is unchanged, with the cheapest source serving. Prefer sources whose typical response time (median over the trailing 30 days, as published on this endpoint's lane health) is under this many milliseconds; among those, the cheapest serves. This can raise your price: when the cheapest source misses the target, a faster and dearer one serves, and you are quoted and charged its price. If no source is that fast the request is still served, by whichever source offers the best speed for its price - it is never refused for being slow. Sources we have not timed are tried last. This is a preference, not a guarantee: the median describes past requests and is not a ceiling on this one, and it excludes any wait this request itself asks for. On a paginated walk it applies to the first page only: later pages stay with the source that page chose, at the price it was quoted. Minimum: 1."""
+    preferQuality: NotRequired[Literal["best_value", "best_quality"]]
+    """Optional; omit it and routing is unchanged, with the cheapest source serving. Choose `best_value` to prefer the source with the lowest price per quality-weighted benchmark score, or `best_quality` to prefer the source with the highest published benchmark score, which may choose a dearer source even for a small score difference. This can raise your price: when a dearer source scores better, you are quoted and charged its price. Sources without a current benchmark are tried last, and the request is never refused for lacking one. Cannot be combined with `preferLatencyUnderMs`. Has no effect on an API without a benchmark, and on a paginated walk applies to the first page only: later pages stay with the source that page chose, at the price it was quoted."""
+    requireFields: NotRequired[list[Literal["active", "categories", "endedUtc"] | str]]
+    """Optional; omit it and routing is unchanged, with the cheapest source serving. Name the output fields this request must be able to return, for example `categories`, and it is served only by a source that returns every one of them. Fields you do not name are still returned whenever the serving source has them. This can raise your price: when the cheapest source cannot return a named field, a dearer source serves, and you are quoted and charged its price. Naming a combination that no single source returns together is refused as invalid input, with no charge."""
+    source: NotRequired[list[str]]
+    """Optional and experimental: its behavior may change. We recommend leaving it out and letting automatic routing choose: routing serves the cheapest source, uses cheaper sources as they are added, and fails over to another source when one fails, so your requests are not tied to the uptime of one source. To control cost, set a price ceiling instead: on requests paid from your AnyAPI wallet, the `max_cost_usd` REST query parameter or MCP `run_api` argument skips any source that would charge more, and refuses the request with no charge if none is left. Avoid pinning a single source, especially with `allowFallbacks` false: when that source has an outage your requests fail while others are served. If you send it, list source ids from this endpoint's `lanes[].source.id` in /catalog or /apis; they are tried first in the order given, then the others, unless `allowFallbacks` is false. You are charged for the source that serves, plus any source tried before it that charged for its attempt, and never more than the most this endpoint can cost with the sources that may serve. An id that does not serve this endpoint is rejected as invalid input with no charge; a listed source that is not serving right now is skipped and another source serves, or, with `allowFallbacks` false, the request is refused with no charge. On a paginated walk, later pages must include the source that served page one, or omit `source`, unless no listed source is serving right now."""
+    timeframe: NotRequired[Literal["4h", "1d", "2d", "7d"]]
+    """How far back a trend may have started: 4h (hours), or 1d, 2d or 7d (days). A longer window returns more trends. Default: 1d."""
+
+
 class GoogleTrendsInput(TypedDict, total=False):
     """Input for Google Trends."""
 
@@ -445,6 +492,31 @@ class GoogleTrendsRegionsInput(TypedDict, total=False):
         Literal["1h", "4h", "1d", "7d", "1m", "3m", "12m", "5y", "all"]
     ]
     """The window to measure, ending now: 1h, 4h, 1d or 7d (hours and days), 1m or 3m (months), 12m, 5y, or all (back to January 2004). Default: 12m."""
+
+
+class GoogleTrendsRelatedInput(TypedDict, total=False):
+    """Input for Google Trends Related Queries."""
+
+    allowFallbacks: NotRequired[bool]
+    """Optional, default true. We recommend leaving it out. Setting it to false is experimental (its behavior may change) and ties the request to the sources listed in `source`: only they may serve, the request is refused with no charge if none of them can, and no other source rescues it when they fail. To control cost, set `max_cost_usd` instead: the REST query parameter or MCP `run_api` argument, on requests paid from your AnyAPI wallet. When true, the listed sources are tried first and any other source may serve after them, at the normal price. Default: true."""
+    geo: NotRequired[str]
+    """Where the searches came from: an uppercase ISO country code (US, GB, DE) or a country subdivision (US-CA, GB-ENG). Omit it, or send worldwide, for searches from everywhere. Default: worldwide."""
+    ignoreSources: NotRequired[list[str]]
+    """Optional. Source ids to skip for this request, taken from this endpoint's `lanes[].source.id`. The cheapest remaining source serves. You are charged for the source that serves, plus any source tried before it that charged for its attempt, and never more than the most this endpoint can cost with the remaining sources. An id that does not serve this endpoint, or that is also in `source`, is rejected as invalid input with no charge; skipping every source is rejected the same way."""
+    keyword: Required[str]
+    """The search term to look around, 2 to 100 characters and without commas (e.g. coffee, or running shoes)."""
+    preferLatencyUnderMs: NotRequired[int]
+    """Optional; omit it and routing is unchanged, with the cheapest source serving. Prefer sources whose typical response time (median over the trailing 30 days, as published on this endpoint's lane health) is under this many milliseconds; among those, the cheapest serves. This can raise your price: when the cheapest source misses the target, a faster and dearer one serves, and you are quoted and charged its price. If no source is that fast the request is still served, by whichever source offers the best speed for its price - it is never refused for being slow. Sources we have not timed are tried last. This is a preference, not a guarantee: the median describes past requests and is not a ceiling on this one, and it excludes any wait this request itself asks for. On a paginated walk it applies to the first page only: later pages stay with the source that page chose, at the price it was quoted. Minimum: 1."""
+    preferQuality: NotRequired[Literal["best_value", "best_quality"]]
+    """Optional; omit it and routing is unchanged, with the cheapest source serving. Choose `best_value` to prefer the source with the lowest price per quality-weighted benchmark score, or `best_quality` to prefer the source with the highest published benchmark score, which may choose a dearer source even for a small score difference. This can raise your price: when a dearer source scores better, you are quoted and charged its price. Sources without a current benchmark are tried last, and the request is never refused for lacking one. Cannot be combined with `preferLatencyUnderMs`. Has no effect on an API without a benchmark, and on a paginated walk applies to the first page only: later pages stay with the source that page chose, at the price it was quoted."""
+    searchType: NotRequired[Literal["web", "images", "news", "youtube", "shopping"]]
+    """Which Google searches to read: web, images, news, youtube or shopping. Default: web."""
+    source: NotRequired[list[str]]
+    """Optional and experimental: its behavior may change. We recommend leaving it out and letting automatic routing choose: routing serves the cheapest source, uses cheaper sources as they are added, and fails over to another source when one fails, so your requests are not tied to the uptime of one source. To control cost, set a price ceiling instead: on requests paid from your AnyAPI wallet, the `max_cost_usd` REST query parameter or MCP `run_api` argument skips any source that would charge more, and refuses the request with no charge if none is left. Avoid pinning a single source, especially with `allowFallbacks` false: when that source has an outage your requests fail while others are served. If you send it, list source ids from this endpoint's `lanes[].source.id` in /catalog or /apis; they are tried first in the order given, then the others, unless `allowFallbacks` is false. You are charged for the source that serves, plus any source tried before it that charged for its attempt, and never more than the most this endpoint can cost with the sources that may serve. An id that does not serve this endpoint is rejected as invalid input with no charge; a listed source that is not serving right now is skipped and another source serves, or, with `allowFallbacks` false, the request is refused with no charge. On a paginated walk, later pages must include the source that served page one, or omit `source`, unless no listed source is serving right now."""
+    timeframe: NotRequired[
+        Literal["1h", "4h", "1d", "7d", "1m", "3m", "12m", "5y", "all"]
+    ]
+    """The window to look at, ending now: 1h, 4h, 1d or 7d (hours and days), 1m or 3m (months), 12m, 5y, or all (back to January 2004). Rising queries compare this window with the one before it. Default: 12m."""
 
 
 class GoogleVideosInput(TypedDict, total=False):
@@ -1198,6 +1270,53 @@ class GoogleSearch100Result(BaseModel):
     )
 
 
+class GoogleTrendingNowData(BaseModel):
+    geo: str = Field(description="The place the list is for: the code you sent.")
+    timeframe: str = Field(
+        description="The window the list covers: the timeframe you sent, or 1d when you sent none."
+    )
+    trends: list[GoogleTrendingNowTrend] = Field(
+        description="Every trend Google lists for the place, window and filters, in Google's order. Populated whenever the provider has data for the entity."
+    )
+
+
+class GoogleTrendingNowTrend(BaseModel):
+    model_config = ConfigDict(extra="allow", populate_by_name=True)
+
+    active: bool | None = Field(
+        default=None,
+        description="Whether the trend is still active, or null when the source does not report it.",
+    )
+    categories: list[str] | None = Field(
+        default=None,
+        description="The categories Google files the trend under, in the words the category input takes, or null when the source does not report them.",
+    )
+    ended_utc: float | None = Field(
+        default=None,
+        alias="endedUtc",
+        description="When the trend ended, or null while it is still active or when the source does not report it. UTC epoch timestamp in seconds (Unix time). Multiply by 1000 for a JS Date in milliseconds.",
+    )
+    growth_percent: int = Field(
+        alias="growthPercent",
+        description="How much searches rose over the usual level, in percent. Google stops counting at 1000, which means 1,000% or more. Populated whenever the provider has data for the entity.",
+    )
+    query: str = Field(
+        description="The search that is trending. Populated whenever the provider has data for the entity."
+    )
+    related_queries: list[str] = Field(
+        alias="relatedQueries",
+        description="The searches Google groups into this trend, the trending search itself included. Populated whenever the provider has data for the entity.",
+    )
+    search_volume: int = Field(
+        alias="searchVolume",
+        description="About how many searches the trend has had, as the lower end of the range Google shows: 20000 means 20,000 or more. Populated whenever the provider has data for the entity. Minimum: 0.",
+    )
+    started_utc: float = Field(
+        alias="startedUtc",
+        description="When the trend started. UTC epoch timestamp in seconds (Unix time). Multiply by 1000 for a JS Date in milliseconds. Populated whenever the provider has data for the entity.",
+    )
+
+
 class GoogleTrendsData(BaseModel):
     geo: str = Field(
         description="The place the series cover: the country or subdivision code you sent, or worldwide."
@@ -1277,6 +1396,52 @@ class GoogleTrendsRegionsValue(BaseModel):
     )
     value: int = Field(
         description="The term's value in this place, read as valueType says: a 0-100 interest score for one term, or the term's percentage share for several. Populated whenever the provider has data for the entity. Range: 0 to 100."
+    )
+
+
+class GoogleTrendsRelatedData(BaseModel):
+    model_config = ConfigDict(populate_by_name=True)
+
+    geo: str = Field(
+        description="The place searched from: the geo you sent, or worldwide."
+    )
+    keyword: str = Field(description="The term you sent.")
+    rising: list[GoogleTrendsRelatedRising] = Field(
+        description="The related queries whose searches grew most against the window before, fastest first, up to 25. Can be empty when none grew enough. Populated whenever the provider has data for the entity."
+    )
+    search_type: str = Field(
+        alias="searchType",
+        description="The kind of Google search read: the searchType you sent, or web when you sent none.",
+    )
+    timeframe: str = Field(
+        description="The window measured: the timeframe you sent, or 12m when you sent none."
+    )
+    top: list[GoogleTrendsRelatedTop] = Field(
+        description="The queries most often searched together with the term, most searched first, up to 25. Google Trends works from a sample of searches, so two calls can list somewhat different queries. Populated whenever the provider has data for the entity."
+    )
+
+
+class GoogleTrendsRelatedRising(BaseModel):
+    model_config = ConfigDict(extra="allow", populate_by_name=True)
+
+    growth_percent: int | None = Field(
+        default=None,
+        alias="growthPercent",
+        description="How much searches for the query grew, in percent (150 means up 150%). Null when Google Trends only says Breakout, which means 5,000% or more. Populated whenever the provider has data for the entity. Present whenever the upstream returns this record.",
+    )
+    query: str = Field(
+        description="The related search query. Populated whenever the provider has data for the entity."
+    )
+
+
+class GoogleTrendsRelatedTop(BaseModel):
+    model_config = ConfigDict(extra="allow")
+
+    query: str = Field(
+        description="The related search query. Populated whenever the provider has data for the entity."
+    )
+    score: int = Field(
+        description="How often the query is searched compared with the most searched one in this list, which scores 100. Populated whenever the provider has data for the entity. Range: 0 to 100."
     )
 
 
@@ -1661,6 +1826,29 @@ class GoogleNamespace:
         )
         return parse_run_result(raw, GoogleSearch100Data)
 
+    def trending_now(
+        self,
+        *,
+        options: RequestOptions | None = None,
+        **input: Unpack[GoogleTrendingNowInput],
+    ) -> RunResult[GoogleTrendingNowData]:
+        """Google Trending Now
+
+        What people in a country or region are searching for on Google right now:
+        Google's own Trending Now list, with each trend's search volume, growth,
+        start time and related searches. Choose the place with geo and how far back
+        to look with timeframe (the past day when omitted), and narrow the list to
+        one category or to trends still active. For how one term's popularity
+        changes over time, use google.trends.
+
+        Example:
+            res = client.google.trending_now(geo="US", timeframe="1d")
+        """
+        raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
+            "google.trending_now", dict(input), options
+        )
+        return parse_run_result(raw, GoogleTrendingNowData)
+
     def trends(
         self,
         *,
@@ -1709,6 +1897,30 @@ class GoogleNamespace:
             "google.trends_regions", dict(input), options
         )
         return parse_run_result(raw, GoogleTrendsRegionsData)
+
+    def trends_related(
+        self,
+        *,
+        options: RequestOptions | None = None,
+        **input: Unpack[GoogleTrendsRelatedInput],
+    ) -> RunResult[GoogleTrendsRelatedData]:
+        """Google Trends Related Queries
+
+        What people also search for around one term on Google Trends: up to 25 top
+        related queries, scored 0-100 against the most searched one, and up to 25
+        rising queries with how much their searches grew in percent. Choose the
+        country or region with geo (worldwide when omitted), the window with
+        timeframe (the past 12 months when omitted), and Google web, image, news,
+        YouTube or shopping searches with searchType; all are echoed in the
+        response. Related queries only, not related topics or interest over time.
+
+        Example:
+            res = client.google.trends_related(geo="US", keyword="coffee", timeframe="12m")
+        """
+        raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
+            "google.trends_related", dict(input), options
+        )
+        return parse_run_result(raw, GoogleTrendsRelatedData)
 
     def videos(
         self,
@@ -2083,6 +2295,29 @@ class AsyncGoogleNamespace:
         )
         return parse_run_result(raw, GoogleSearch100Data)
 
+    async def trending_now(
+        self,
+        *,
+        options: RequestOptions | None = None,
+        **input: Unpack[GoogleTrendingNowInput],
+    ) -> RunResult[GoogleTrendingNowData]:
+        """Google Trending Now
+
+        What people in a country or region are searching for on Google right now:
+        Google's own Trending Now list, with each trend's search volume, growth,
+        start time and related searches. Choose the place with geo and how far back
+        to look with timeframe (the past day when omitted), and narrow the list to
+        one category or to trends still active. For how one term's popularity
+        changes over time, use google.trends.
+
+        Example:
+            res = client.google.trending_now(geo="US", timeframe="1d")
+        """
+        raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
+            "google.trending_now", dict(input), options
+        )
+        return parse_run_result(raw, GoogleTrendingNowData)
+
     async def trends(
         self,
         *,
@@ -2131,6 +2366,30 @@ class AsyncGoogleNamespace:
             "google.trends_regions", dict(input), options
         )
         return parse_run_result(raw, GoogleTrendsRegionsData)
+
+    async def trends_related(
+        self,
+        *,
+        options: RequestOptions | None = None,
+        **input: Unpack[GoogleTrendsRelatedInput],
+    ) -> RunResult[GoogleTrendsRelatedData]:
+        """Google Trends Related Queries
+
+        What people also search for around one term on Google Trends: up to 25 top
+        related queries, scored 0-100 against the most searched one, and up to 25
+        rising queries with how much their searches grew in percent. Choose the
+        country or region with geo (worldwide when omitted), the window with
+        timeframe (the past 12 months when omitted), and Google web, image, news,
+        YouTube or shopping searches with searchType; all are echoed in the
+        response. Related queries only, not related topics or interest over time.
+
+        Example:
+            res = client.google.trends_related(geo="US", keyword="coffee", timeframe="12m")
+        """
+        raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
+            "google.trends_related", dict(input), options
+        )
+        return parse_run_result(raw, GoogleTrendsRelatedData)
 
     async def videos(
         self,

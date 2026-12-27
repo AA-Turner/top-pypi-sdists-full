@@ -7,7 +7,13 @@ from typing import Any
 
 from bitfab.browserbase_web_data import KeepsBody, body_filter, domain_names
 from bitfab.mock_override import MockOverrideCtx, SpanNodeMeta
-from bitfab.sandbox import LiveSandbox, SandboxStartCtx
+from bitfab.sandbox import (
+    RECORDING_TRACE_KEY,
+    LiveSandbox,
+    SandboxStartCtx,
+    seeding_session,
+    serves_recording_in_seed,
+)
 
 BROWSERBASE_SANDBOX_NAME = "Browserbase"
 BROWSERBASE_SERVICE = "browserbase"
@@ -25,6 +31,7 @@ ThroughSandbox = Callable[
     [Any, Any, str, dict[str, Any], Callable[[], Awaitable[Any]]], Awaitable[Any]
 ]
 _through_sandbox: list[ThroughSandbox] = []
+_recording_loaders: list[Callable[[], bool]] = []
 
 
 @dataclass
@@ -111,12 +118,31 @@ def install() -> None:
         each()
 
 
+def on_load_recording(load: Callable[[], bool]) -> None:
+    _recording_loaders.append(load)
+
+
+def _load_recording() -> bool:
+    return any(load() for load in _recording_loaders)
+
+
+def seed_serves_recording() -> bool:
+    session = seeding_session()
+    found = session.find_named(BROWSERBASE_SANDBOX_NAME) if session else None
+    return found is not None and serves_recording_in_seed(found)
+
+
 def is_browserbase_call(_node: SpanNodeMeta) -> bool:
     return calling_browserbase.get()
 
 
-def _starts_empty(_ctx: SandboxStartCtx) -> dict[str, Any]:
-    return {"sessions": [], "diverged": False}
+def _starts_with(
+    recording_trace_id: str | None,
+) -> Callable[[SandboxStartCtx], dict[str, Any]]:
+    linked = (
+        {} if recording_trace_id is None else {RECORDING_TRACE_KEY: recording_trace_id}
+    )
+    return lambda _ctx: {**linked, "sessions": [], "diverged": False}
 
 
 def _counts_call(_state: Any, _call: MockOverrideCtx) -> None:
@@ -148,6 +174,7 @@ def browserbase_sandbox(
     request_body_key: str | bytes | None = None,
     capture_timeout: float | None = None,
     inside_trace_only: bool = False,
+    recording_trace_id: str | None = None,
 ) -> BrowserbaseSandbox:
     """The Browserbase sandbox: replays a whole traced turn of an agent that drives Browserbase through its hosted MCP server, against the web as it was recorded.
 
@@ -227,9 +254,22 @@ def browserbase_sandbox(
             one in a background task that runs after the response, goes to the
             real service, and what it writes there stays. ``False`` (default)
             answers every call during a replay.
+        recording_trace_id: The trace whose browser recording to serve, for a
+            trace that has none of its own. Pass it to ``seed_trace``: the
+            seeded run is served from that trace, and only its ID is saved on
+            the new trace, so replays of the new trace find the recording
+            without it. Keep the linked trace as long as you replay from it.
+            It must be in your organization. When it is missing, cannot be
+            read, or has no browser recording, the seed or replay item fails
+            with an error naming it. To link a trace you already seeded, call
+            ``sandbox_stores.seed("Browserbase", trace_id,
+            {"recordingTraceId": ...})``. Given to a replay, it serves every
+            trace in that replay, ahead of any saved link. ``None`` (default)
+            uses the saved link, else the replayed trace's own recording.
 
     Raises:
-        ValueError: For an unknown mode, an empty ``request_body_key``, a
+        ValueError: For an unknown mode, an empty ``request_body_key`` or
+            ``recording_trace_id``, a
             negative ``capture_timeout``, or a domain that is not one.
         TypeError: When ``request_body_key`` is not text or bytes, or a
             domain list is one string.
@@ -245,6 +285,8 @@ def browserbase_sandbox(
         raise ValueError("request_body_key cannot be empty.")
     if capture_timeout is not None and capture_timeout < 0:
         raise ValueError("capture_timeout must be zero or more seconds.")
+    if recording_trace_id is not None and not recording_trace_id.strip():
+        raise ValueError("recording_trace_id cannot be empty.")
     keeps_body = body_filter(
         None
         if capture_bodies_from is None
@@ -267,7 +309,9 @@ def browserbase_sandbox(
         name=BROWSERBASE_SANDBOX_NAME,
         match=is_browserbase_call,
         handle=_counts_call,
-        start=_starts_empty,
+        start=_starts_with(recording_trace_id),
+        recording_trace_id=recording_trace_id,
+        load_recording=_load_recording,
         mode=mode,
         inside_trace_only=inside_trace_only,
         is_write=_is_write,

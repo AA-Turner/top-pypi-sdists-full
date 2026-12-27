@@ -1,8 +1,8 @@
 Metadata-Version: 2.4
 Name: apm-cli
-Version: 1.0.1
-Summary: MCP configuration tool
-Author-email: Daniel Meppiel <user@example.com>
+Version: 1.0.2
+Summary: An open-source dependency manager for the agent supply chain
+Author: Daniel Meppiel
 License: 
                                          Apache License
                                    Version 2.0, January 2004
@@ -206,6 +206,11 @@ License:
            See the License for the specific language governing permissions and
            limitations under the License.
         
+Project-URL: Homepage, https://microsoft.github.io/apm/
+Project-URL: Documentation, https://microsoft.github.io/apm/
+Project-URL: Repository, https://github.com/microsoft/apm
+Project-URL: Issues, https://github.com/microsoft/apm/issues
+Project-URL: Changelog, https://github.com/microsoft/apm/blob/main/CHANGELOG.md
 Classifier: Programming Language :: Python :: 3
 Classifier: Programming Language :: Python :: 3.11
 Classifier: Programming Language :: Python :: 3.12
@@ -422,7 +427,7 @@ Then follow the **[Quickstart](https://microsoft.github.io/apm/quickstart/)**: a
 Teach your coding agent to use APM with the [official guide](https://github.com/microsoft/apm/tree/main/packages/apm-guide) (an expert agent plus the `apm-usage` skill):
 
 ```bash
-apm install microsoft/apm/packages/apm-guide#v1.0.1
+apm install microsoft/apm/packages/apm-guide#v1.0.2
 ```
 
 ## Community

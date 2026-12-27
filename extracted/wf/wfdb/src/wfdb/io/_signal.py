@@ -7,6 +7,7 @@ import numpy as np
 
 from wfdb.io import _coreio, download, util
 from wfdb.io._coreio import READ_URI_PROTOCOLS
+from wfdb.io._deprecation import deprecated_internal_method
 
 MAX_I32 = 2147483647
 MIN_I32 = -2147483648
@@ -64,17 +65,6 @@ BIT_RES = {
     "516": 16,
     "524": 24,
 }
-
-
-def _default_adc_res(fmt):
-    """Return the WFDB specification's default ADC resolution for a format."""
-    if fmt == "80":
-        return 8
-    if fmt == "160":
-        return 16
-    if fmt in ("310", "311"):
-        return 10
-    return 12
 
 
 # Numpy dtypes used to load dat files of each format.
@@ -140,10 +130,16 @@ def _checksum(values):
     Returns
     -------
     int
-        The sum of the samples modulo 65536.
+        The sum of the samples modulo 65536, as a signed 16-bit integer.
 
     """
-    return int(np.sum(values) % CHECKSUM_MODULUS)
+    return _signed_checksum(int(np.sum(values)))
+
+
+def _signed_checksum(total):
+    """Return a sum modulo 65536 as a signed 16-bit integer."""
+    half = CHECKSUM_MODULUS // 2
+    return (total + half) % CHECKSUM_MODULUS - half
 
 
 def _checksums(signal):
@@ -157,10 +153,10 @@ def _checksums(signal):
     Returns
     -------
     list of int
-        The sum of each column modulo 65536.
+        The sum of each column modulo 65536, as a signed 16-bit integer.
 
     """
-    return [int(c) for c in np.sum(signal, axis=0) % CHECKSUM_MODULUS]
+    return [_signed_checksum(int(c)) for c in np.sum(signal, axis=0)]
 
 
 def _digital_initial_values(values, *, expanded=False):
@@ -242,11 +238,11 @@ def _adc_values(values, formats, adc_gain, baseline, *, expanded=False, inplace=
 
 
 def _resolved_write_checksums(values, previous, *, expanded=False):
-    """Keep omitted or modulo-equivalent declarations when writing samples."""
+    """Keep omitted checksums omitted when writing samples."""
     checksums = _digital_checksums(values, expanded=expanded)
     for channel, declared in enumerate(previous):
-        if declared is None or (checksums[channel] - declared) % CHECKSUM_MODULUS == 0:
-            checksums[channel] = declared
+        if declared is None:
+            checksums[channel] = None
     return checksums
 
 
@@ -260,7 +256,7 @@ class SignalMixin:
 
     """
 
-    def wr_dats(self, expanded, write_dir, wfdb_archive=None, *, signal_snapshot=None):
+    def _wr_dats(self, expanded, write_dir, wfdb_archive=None, *, signal_snapshot=None):
         """Write all dat files of a record.
 
         Use expanded=True to use e_d_signal instead of d_signal.
@@ -285,7 +281,7 @@ class SignalMixin:
             return
 
         if signal_snapshot is None:
-            self.get_write_fields()
+            self._get_write_fields()
 
         if expanded:
             # Using list of arrays e_d_signal
@@ -298,17 +294,17 @@ class SignalMixin:
         # fields used to write the header.  (Note that for historical
         # reasons, this doesn't actually check any of the optional
         # header fields.)
-        self.check_sig_cohesion([], expanded, signal_snapshot=signal_snapshot)
+        self._check_sig_cohesion([], expanded, signal_snapshot=signal_snapshot)
 
         # Write each of the specified dat files
-        self.wr_dat_files(
+        self._wr_dat_files(
             expanded=expanded,
             write_dir=write_dir,
             wfdb_archive=wfdb_archive,
             signal_snapshot=signal_snapshot,
         )
 
-    def check_sig_cohesion(self, write_fields, expanded, *, signal_snapshot=None):
+    def _check_sig_cohesion(self, write_fields, expanded, *, signal_snapshot=None):
         """Check the cohesion of d_signal/e_d_signal with the other fields.
 
         Parameters
@@ -366,8 +362,8 @@ class SignalMixin:
             Whether to use the digital signal field to perform dac
             conversion to get the physical signal field beforehand.
         expanded : bool, optional
-            Whether to transform the `e_p_signal` attribute (True) or
-            the `p_signal` attribute (False). If True, the `samps_per_frame`
+            Whether to transform the ``e_p_signal`` attribute (True) or
+            the ``p_signal`` attribute (False). If True, ``samps_per_frame``
             attribute is also required.
 
         Returns
@@ -376,15 +372,9 @@ class SignalMixin:
 
         Notes
         -----
-        Regarding dac conversion:
-          - fmt, gain, and baseline must all be set in order to perform
-            dac.
-          - Unlike with adc, there is no way to infer these fields.
-          - Using the fmt, gain and baseline fields, dac is performed,
-            and (e_)p_signal is set.
-
-        *Developer note: Seems this function will be very infrequently used.
-         The set_d_features function seems far more useful.
+        To convert digital values first, ``fmt``, ``adc_gain``, and
+        ``baseline`` must be set. These fields cannot be inferred from
+        digital values.
 
         """
         if expanded:
@@ -425,15 +415,15 @@ class SignalMixin:
 
         Parameters
         ----------
-        do_adc : bools, optional
+        do_adc : bool, optional
             Whether to use the physical signal field to perform adc
             conversion to get the digital signal field beforehand.
         single_fmt : bool, optional
             Whether to use a single digital format during adc, if it is
             performed.
         expanded : bool, optional
-            Whether to transform the `e_p_signal` attribute (True) or
-            the `p_signal` attribute (False).
+            Whether to transform the ``e_p_signal`` attribute (True) or
+            the ``p_signal`` attribute (False).
 
         Returns
         -------
@@ -441,23 +431,11 @@ class SignalMixin:
 
         Notes
         -----
-        Regarding adc conversion:
-        - If fmt is unset:
-          - Neither adc_gain nor baseline may be set. If the digital values
-            used to store the signal are known, then the file format should
-            also be known.
-          - The most appropriate fmt for the signals will be calculated and the
-            `fmt` attribute will be set. Given that neither `adc_gain` nor
-            `baseline` is allowed to be set, optimal values for those fields will
-            then be calculated and set as well.
-        - If fmt is set:
-          - If both adc_gain and baseline are unset, optimal values for those
-            fields will be calculated the fields will be set.
-          - If both adc_gain and baseline are set, the function will continue.
-          - If only one of adc_gain and baseline are set, this function will
-            raise an error. It makes no sense to know only one of those fields.
-        - ADC will occur after valid values for fmt, adc_gain, and baseline are
-          present, using all three fields.
+        With ``do_adc=True``, an unset ``fmt`` is inferred from the physical
+        signal, provided neither ``adc_gain`` nor ``baseline`` is set. When
+        ``fmt`` is set, both calibration fields must be set or both unset. If
+        both are unset, they are calculated from the physical values. ADC then
+        uses ``fmt``, ``adc_gain``, and ``baseline`` to create digital values.
 
         """
         if expanded:
@@ -670,7 +648,7 @@ class SignalMixin:
             return None
         return physical
 
-    def calc_adc_gain_baseline(self, ch, minvals, maxvals):
+    def _calc_adc_gain_baseline(self, ch, minvals, maxvals):
         """Compute adc_gain and baseline parameters for a given channel.
 
         Parameters
@@ -754,6 +732,13 @@ class SignalMixin:
             # adc_gain is already correct. Avoid dividing by 0.
             if dmin != baseline:
                 adc_gain = (dmin - baseline) / pmin
+            elif pmin != 0:
+                # pmin is less than one digital step from 0, so rounding
+                # could put a sample outside [dmin, dmax]. Keep the whole
+                # range inside it by mapping pmax to dmax.
+                if pmin < 0:
+                    baseline = dmin + 1
+                adc_gain = (dmax - baseline) / pmax
 
         # Remap signal if baseline exceeds boundaries.
         # This may happen if pmax < 0
@@ -801,7 +786,7 @@ class SignalMixin:
             maxvals = np.fmax.reduce(self.p_signal, axis=0).astype("float64")
 
             for ch in range(np.shape(self.p_signal)[1]):
-                adc_gain, baseline = self.calc_adc_gain_baseline(ch, minvals, maxvals)
+                adc_gain, baseline = self._calc_adc_gain_baseline(ch, minvals, maxvals)
                 adc_gains.append(adc_gain)
                 baselines.append(baseline)
 
@@ -817,7 +802,7 @@ class SignalMixin:
                 raise ValueError("Signal contains inf. Cannot perform adc.")
 
             for ch, _ in enumerate(self.e_p_signal):
-                adc_gain, baseline = self.calc_adc_gain_baseline(ch, minvals, maxvals)
+                adc_gain, baseline = self._calc_adc_gain_baseline(ch, minvals, maxvals)
                 adc_gains.append(adc_gain)
                 baselines.append(baseline)
 
@@ -826,7 +811,7 @@ class SignalMixin:
 
         return (adc_gains, baselines)
 
-    def convert_dtype(self, physical, return_res, smooth_frames):
+    def _convert_dtype(self, physical, return_res, smooth_frames):
         """Convert the dtype of the signal.
 
         Parameters
@@ -973,7 +958,7 @@ class SignalMixin:
                     wfdb_archive=wfdb_archive,
                 )
 
-    def wr_dat_files(
+    def _wr_dat_files(
         self, expanded=False, write_dir="", wfdb_archive=None, *, signal_snapshot=None
     ):
         """Write each of the specified dat files.
@@ -1020,6 +1005,12 @@ class SignalMixin:
 
         values = self.e_p_signal if sigtype == "physical" else self.e_d_signal
         return _smooth_frame_values(values, self.samps_per_frame, self.fmt, sigtype)
+
+    wr_dats = deprecated_internal_method(_wr_dats)
+    check_sig_cohesion = deprecated_internal_method(_check_sig_cohesion)
+    calc_adc_gain_baseline = deprecated_internal_method(_calc_adc_gain_baseline)
+    convert_dtype = deprecated_internal_method(_convert_dtype)
+    wr_dat_files = deprecated_internal_method(_wr_dat_files)
 
 
 # ------------------- Reading Signals -------------------#
@@ -1399,6 +1390,31 @@ def _rd_dat_signals(
             start_byte,
             n_read_samples,
             wfdb_archive=wfdb_archive,
+        )
+
+    # A signal file that ends before the frames the header declares is a broken
+    # record. Name the file and both sizes rather than letting a NumPy error
+    # escape from the reshape below.
+    if (
+        not no_file
+        and fmt not in COMPRESSED_FMTS
+        and (
+            data_to_read.nbytes < _required_byte_num("read", fmt, n_read_samples)
+            # A skewed channel can need frames beyond sampto, which the file may
+            # lack without that showing up as a short read.
+            or available_frames < sampto
+        )
+    ):
+        file_size = _dat_file_size(file_name, dir_name, pn_dir, wfdb_archive)
+        needed_bytes = max(
+            (byte_offset or 0)
+            + _required_byte_num("read", fmt, sig_len * tsamps_per_frame),
+            start_byte + total_read_bytes,
+        )
+        raise ValueError(
+            f"Signal file '{file_name}' is {file_size} bytes, but the header "
+            f"needs {needed_bytes} bytes for its {sig_len} frames of format "
+            f"{fmt}. The file ends early."
         )
 
     if extra_flat_samples:
@@ -2052,9 +2068,9 @@ def _skew_sig(sig, skew, n_sig, read_len, fmt, nan_replace, samps_per_frame=None
             # Shift the channel samples
             for ch in range(n_sig):
                 if skew[ch] > 0:
-                    sig[ch][: read_len * samps_per_frame[ch]] = sig[ch][
-                        skew[ch] * samps_per_frame[ch] :
-                    ]
+                    start = skew[ch] * samps_per_frame[ch]
+                    length = read_len * samps_per_frame[ch]
+                    sig[ch][:length] = sig[ch][start : start + length]
 
             # Shave off the extra signal length at the end
             for ch in range(n_sig):
@@ -2073,7 +2089,7 @@ def _skew_sig(sig, skew, n_sig, read_len, fmt, nan_replace, samps_per_frame=None
             # Shift the channel samples
             for ch in range(n_sig):
                 if skew[ch] > 0:
-                    sig[:read_len, ch] = sig[skew[ch] :, ch]
+                    sig[:read_len, ch] = sig[skew[ch] : skew[ch] + read_len, ch]
             # Shave off the extra signal length at the end
             sig = sig[:read_len, :]
 
@@ -2498,33 +2514,30 @@ def wr_dat_file(
         # the remaining 8 bits of the second sample). The process is
         # repeated for each successive pair of samples.
 
-        # convert to 12 bit two's complement (as a copy, to keep the input)
-        d_signal = np.where(d_signal < 0, d_signal + 4096, d_signal)
-
-        # Concatenate into 1D
-        d_signal = d_signal.reshape(-1)
-
-        n_samp = len(d_signal)
-        # use this for byte processing
-        processn_samp = n_samp
+        # Little-endian 16 bit two's complement, whose low 12 bits are the
+        # 12 bit two's complement
+        samples = d_signal.astype("<i2", order="C").reshape(-1)
+        n_samp = len(samples)
 
         # Odd numbered number of samples. Fill in extra blank for
         # following byte calculation.
-        if processn_samp % 2:
-            d_signal = np.concatenate([d_signal, np.array([0])])
-            processn_samp += 1
+        if n_samp % 2:
+            samples = np.append(samples, np.zeros(1, dtype="<i2"))
+
+        # The low and high byte of sample 1, then of sample 2
+        sample_bytes = samples.view("u1").reshape(-1, 4)
 
         # The individual bytes to write
-        b_write = np.zeros([int(1.5 * processn_samp)], dtype="uint8")
+        b_write = np.empty(len(sample_bytes) * 3, dtype="uint8")
 
         # Fill in the byte triplets
 
         # Triplet 1 from lowest 8 bits of sample 1
-        b_write[0::3] = d_signal[0::2] & 255
+        b_write[0::3] = sample_bytes[:, 0]
         # Triplet 2 from highest 4 bits of samples 1 (lower) and 2 (upper)
-        b_write[1::3] = ((d_signal[0::2] & 3840) >> 8) + ((d_signal[1::2] & 3840) >> 4)
+        b_write[1::3] = (sample_bytes[:, 1] & 15) | (sample_bytes[:, 3] << 4)
         # Triplet 3 from lowest 8 bits of sample 2
-        b_write[2::3] = d_signal[1::2] & 255
+        b_write[2::3] = sample_bytes[:, 2]
 
         # If we added an extra sample for byte calculation, remove the last byte (don't
         # write)
@@ -2648,6 +2661,50 @@ def describe_list_indices(full_list):
     return unique_elements, element_indices
 
 
+def _dat_file_size(file_name, dir_name, pn_dir, wfdb_archive=None):
+    """Return the size in bytes of a dat file.
+
+    Parameters
+    ----------
+    file_name : str
+        Name of the dat file.
+    dir_name : str
+        The full directory where the dat file is located, if local or cloud.
+    pn_dir : str or None
+        The PhysioNet directory where the dat file is located, if remote.
+    wfdb_archive : WFDBArchive, optional
+        An open .wfdb archive to read the dat file from.
+
+    Returns
+    -------
+    file_size : int
+        The size of the dat file in bytes.
+    """
+    # If the dat file is in a .wfdb archive, get its uncompressed size
+    if wfdb_archive is not None:
+        return wfdb_archive.file_size(file_name)
+
+    # If this is a cloud path, use fsspec to open the file
+    if any(dir_name.startswith(proto) for proto in READ_URI_PROTOCOLS):
+        with _coreio._fsspec_open(
+            _coreio._join_path(dir_name, file_name), mode="rb"
+        ) as f:
+            return f.seek(0, os.SEEK_END)
+
+    # If the PhysioNet database path is provided, get the remote size
+    if pn_dir is not None:
+        # check to make sure a cloud path isn't being passed under pn_dir
+        if any(pn_dir.startswith(proto) for proto in READ_URI_PROTOCOLS):
+            raise ValueError(
+                "Cloud paths should be passed under record_name, not under pn_dir"
+            )
+
+        return download._remote_file_size(file_name=file_name, pn_dir=pn_dir)
+
+    # If it isn't a cloud path or a PhysioNet path, we treat as a local file
+    return os.path.getsize(os.path.join(dir_name, file_name))
+
+
 def _infer_sig_len(
     file_name,
     fmt,
@@ -2689,31 +2746,7 @@ def _infer_sig_len(
     sig_len * tsamps_per_frame * bytes_per_sample == file_size
 
     """
-    # If the dat file is in a .wfdb archive, get its uncompressed size
-    if wfdb_archive is not None:
-        file_size = wfdb_archive.file_size(file_name)
-
-    # If this is a cloud path, use fsspec to open the file
-    elif any(dir_name.startswith(proto) for proto in READ_URI_PROTOCOLS):
-        with _coreio._fsspec_open(
-            _coreio._join_path(dir_name, file_name), mode="rb"
-        ) as f:
-            file_size = f.seek(0, os.SEEK_END)
-
-    # If the PhysioNet database path is provided, construct the download path using the
-    # database version
-    elif pn_dir is not None:
-        # check to make sure a cloud path isn't being passed under pn_dir
-        if any(pn_dir.startswith(proto) for proto in READ_URI_PROTOCOLS):
-            raise ValueError(
-                "Cloud paths should be passed under record_name, not under pn_dir"
-            )
-
-        file_size = download._remote_file_size(file_name=file_name, pn_dir=pn_dir)
-
-    # If it isn't a cloud path or a PhysioNet path, we treat as a local file
-    else:
-        file_size = os.path.getsize(os.path.join(dir_name, file_name))
+    file_size = _dat_file_size(file_name, dir_name, pn_dir, wfdb_archive)
 
     if byte_offset is None:
         byte_offset = 0

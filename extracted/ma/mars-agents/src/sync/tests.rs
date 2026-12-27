@@ -175,7 +175,7 @@ fn build_target_prunes_unmanaged_collision_before_rewriting_refs() {
         "[package]\nschema = 1\nname = \"source-a\"\nversion = \"1.0.0\"\n\n[dependencies.source-b]\npath = \"../source-b\"\n",
     )
     .unwrap();
-    let (graph, mut effective) = make_graph_config(
+    let (mut graph, mut effective) = make_graph_config(
         &fixture,
         vec![
             ("source-a", source_a, FilterMode::All),
@@ -188,6 +188,7 @@ fn build_target_prunes_unmanaged_collision_before_rewriting_refs() {
         .unwrap()
         .rename
         .insert("planning".into(), "planning__source-b".into());
+    graph.selection = crate::resolve::select_for_test(&effective, &graph.nodes);
 
     let unmanaged_skill = fixture.project_root().join(".mars/skills/planning");
     fs::create_dir_all(&unmanaged_skill).unwrap();
@@ -240,7 +241,7 @@ fn build_target_prunes_unmanaged_collision_before_rewriting_refs() {
 fn build_target_warns_when_skill_overlay_references_explicitly_renamed_skill() {
     let mut fixture = TestFixture::new();
     let source_a = fixture.add_source(&[], &[("planning", "# Planning A")]);
-    let (graph, mut effective) =
+    let (mut graph, mut effective) =
         make_graph_config(&fixture, vec![("source-a", source_a, FilterMode::All)]);
     effective
         .dependencies
@@ -248,6 +249,7 @@ fn build_target_warns_when_skill_overlay_references_explicitly_renamed_skill() {
         .unwrap()
         .rename
         .insert("planning".into(), "strategy".into());
+    graph.selection = crate::resolve::select_for_test(&effective, &graph.nodes);
     effective.project.skills.insert(
         "planning".into(),
         crate::config::SkillOverlay {
@@ -412,7 +414,8 @@ fn planned_bump_entries_preserve_filters_and_renames() {
     let entries = planned_bump_entries(&config, &graph, &mode);
     let mut mutated = config.clone();
     let changes =
-        mutation::apply_mutation(&mut mutated, &ConfigMutation::BatchUpsert(entries)).unwrap();
+        mutation::apply_mutation(&mut mutated, &ConfigMutation::UpsertDependencies(entries))
+            .unwrap();
 
     assert_eq!(changes.len(), 1);
     assert_eq!(changes[0].old_version.as_deref(), Some("v1.0.0"));
@@ -446,10 +449,10 @@ fn execute_dry_run_with_mutation_does_not_write_config() {
 
     let request = SyncRequest {
         resolution: ResolutionMode::Normal,
-        mutation: Some(ConfigMutation::UpsertDependency {
-            name: "base".into(),
-            entry: Box::new(path_dependency_entry(source.path())),
-        }),
+        mutation: Some(ConfigMutation::UpsertDependencies(vec![(
+            "base".into(),
+            path_dependency_entry(source.path()),
+        )])),
         options: SyncOptions {
             dry_run: true,
             ..SyncOptions::default()

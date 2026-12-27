@@ -13,17 +13,17 @@ from ..tools.view import VIEW_PURPOSE, _VIEWS, View, _supported_views
 # which is the one regression that pass introduced. The tags caveat especially:
 # a filter that a backend can silently ignore has to say so, or a caller reads an
 # unfiltered tree as a filtered one.
-_BR_STATUS_DOC = """Filter runs by status: `created` (never started), `running` (owner heartbeating), `paused` (held by a pause, still heartbeating), `completed` / `failed` (owner closed it with that verdict), `crashed` (heartbeats stopped, reaper closed it), `canceled`, `untracked` (nothing ever owned it, e.g. a mirrored W&B import). mode=plans: `draft` or `approved`."""
+_BR_STATUS_DOC = """Filter runs by status: `created` (never started), `running` (owner heartbeating), `paused` (held by a pause, still heartbeating), `completed` / `failed` (owner closed it with that verdict), `crashed` (heartbeats stopped, reaper closed it), `canceled`, `untracked` (nothing ever owned it, e.g. a mirrored W&B import). mode=plans: `draft` or `approved`. mode=threads: `open`, `in_progress` or `resolved`."""
 
 _BR_TAGS_DOC = """Filter runs by tag; repeatable, and a run must carry ALL of them. An empty filtered result never proves absence - list without it to check what exists."""
 
-_BR_REF_DOC = """Prefer `project` / `experiment`. `project:<uuid>` or `experiment:<uuid>`, the scope as browse hands it back."""
+_BR_REF_DOC = """Prefer `project` / `experiment`. `project:<uuid>` or `experiment:<uuid>`, the scope as browse hands it back. mode=threads: any record a thread can link to, as Probe prints it (`session:<id>`, `thread:<id>`)."""
 
 _BR_DEPTH_DOC = """1 lists one level; 2 also expands children; higher is read as 2."""
 
 _BR_LIMIT_DOC = """projects: per level, not per response. Other modes: rows per page (max 50); `next_cursor` continues."""
 
-_BR_MODE_DOC = """What to list. `projects` (default): projects -> experiments -> runs. `runs`: every run filed under a project, flat and newest first. `workspaces`: the team's filing locations, by name. `notes`: the notes catalog. `files`: the Shared folder, or one workspace's. `datasets`: team datasets, plus run-logged dataset files not registered. `checkpoints`: every checkpoint team-wide. `sources`: external sources (Hub ids, buckets, URLs). `branches`: a workspace's lines of work, ranked per metric (needs `workspace_id`). `people`: the team's members with their user ids (pass one as `owner`). `sessions`: agent sessions team-wide, newest first, each with its title, whose it is, the agent, when it was last active and the projects and runs it touched. `decisions`: the team's decisions, oldest first: the choice, why, who, when and what it touched (`name (id:<uuid>)`). `plans`: each project's plan, last saved first: its file, state and stages by status; `entity(<ref>, view="plan")` reads the stages."""
+_BR_MODE_DOC = """What to list. `projects` (default): projects -> experiments -> runs. `runs`: every run filed under a project, flat and newest first. `workspaces`: the team's filing locations, by name. `notes`: the notes catalog. `files`: the Shared folder, or one workspace's. `datasets`: team datasets, plus run-logged dataset files not registered. `checkpoints`: every checkpoint team-wide. `sources`: external sources (Hub ids, buckets, URLs). `branches`: a workspace's lines of work, ranked per metric (needs `workspace_id`). `people`: the team's members with their user ids (pass one as `owner`). `sessions`: agent sessions team-wide, newest first, each with its title, whose it is, the agent, when it was last active and the projects and runs it touched. `decisions`: the team's decisions, oldest first: the choice, why, who, when and what it touched (`name (id:<uuid>)`). `plans`: each project's plan, last saved first: its file, state and stages by status; `entity(<ref>, view="plan")` reads the stages. `threads`: open questions, problems and ideas, with what people tried: open, in progress, then resolved; `entity(<ref>)` reads one."""
 
 _BR_BRANCH_DOC = """mode=branches: one branch in full, by its `ref` from a branches page."""
 
@@ -35,7 +35,7 @@ _BR_ORDER_DOC = """"recent": newest activity first, in every mode that lists wor
 
 # -- who made it and when (people and time filters): passed to the server as given, which matches the
 # person and reads the dates. Not on workspaces, sources, branches or people.
-_BR_OWNER_DOC = """Only work this person made or worked on: a user id from browse(mode="people"), an email, a name (loose: "maya" finds Maya Lee) or "me". The page starts with `owner_matched`, who it matched: check it. Rows with no known person are left out and counted in `unowned_count`. Not mode=workspaces, sources, branches or people."""
+_BR_OWNER_DOC = """Only work this person made or worked on: a user id from browse(mode="people"), an email, a name (loose: "maya" finds Maya Lee) or "me". The page starts with `owner_matched`, who it matched: check it. Rows with no known person are left out and counted in `unowned_count`. mode=threads: who it is assigned to, or "none". Not mode=workspaces, sources, branches or people."""
 
 _BR_SINCE_DOC = """Only rows with activity on or after this time: an ISO date ("2026-11-01") or a span back from now ("24h", "7d", "2w"). Activity is the last thing that happened: a session's last message, a run's last write, a note's or file's last edit; datasets and checkpoints, when made; a decision, when decided. A session is dated by its LAST message: for what happened on a day, set `since` to that day and leave `until` open; a session row's `first_seen_at` says when it began. A transcript shows a `── YYYY-MM-DD ──` line where each day starts (older sessions may not) and lists them in `days`: for what happened on a day, open the session with `start_line` at that day's line; what was decided that day is browse(mode="decisions", since=<day>, until=<next day>)."""
 
@@ -43,14 +43,14 @@ _BR_UNTIL_DOC = """Only rows with activity before this time; the same forms as `
 
 _BR_LATEST_METRICS_DOC = """mode=runs only: metric keys (at most 50), or true for the page's key metrics (`latest_metrics_note` names them); each run row gains `latest_metrics` {key: {last, min, max, last_step}}, the values `metric.<key>` filters and sorts on. `latest_metrics_partial`: a W&B run whose values are not known here; `latest_metrics_locked`: past the plan's retention window."""
 
-_BR_QUERY_DOC = """mode=projects / runs / sessions / files / datasets / checkpoints / sources: matches names loosely (typos ok), best first, one page; `query_note` says when none matched. mode=notes: literal text to find in note bodies, titles and project/experiment/run titles -- not a wildcard, not ranked. Omit (or "") to list every note. mode=people: teammates it names by name or email (loosely, as `owner`), best first. mode=decisions: words; a decision matches when ANY of them is in its title or reason (case-insensitive)."""
+_BR_QUERY_DOC = """mode=projects / runs / sessions / files / datasets / checkpoints / sources: matches names loosely (typos ok), best first, one page; `query_note` says when none matched. mode=notes: literal text to find in note bodies, titles and project/experiment/run titles -- not a wildcard, not ranked. Omit (or "") to list every note. mode=people: teammates it names by name or email (loosely, as `owner`), best first. mode=decisions: words; a decision matches when ANY of them is in its title or reason (case-insensitive). mode=threads: words that must ALL be in its title, texts or what was tried."""
 
 # -- the data catalog modes' filters (the routes' own query parameters) --------
-_BR_PROJECT_DOC = """One project, by slug or uuid. mode=projects: its experiments and direct runs. mode=runs / datasets / checkpoints / plans: only its."""
+_BR_PROJECT_DOC = """One project, by slug or uuid. mode=projects: its experiments and direct runs. mode=runs / datasets / checkpoints / plans / threads: only its."""
 
-_BR_EXPERIMENT_DOC = """One experiment, by slug or uuid. mode=projects: its runs. mode=runs / checkpoints: only its. Not with `project`."""
+_BR_EXPERIMENT_DOC = """One experiment, by slug or uuid. mode=projects: its runs. mode=runs / checkpoints: only its. mode=threads: the threads linking to it. Not with `project` (but mode=threads)."""
 
-_BR_RUN_DOC = """mode=checkpoints: one run's saves."""
+_BR_RUN_DOC = """mode=checkpoints: one run's saves. mode=threads: the threads linking to it."""
 
 _BR_REGISTERED_DOC = """mode=datasets: which rows (default `all`)."""
 
@@ -60,7 +60,7 @@ _BR_STORED_DOC = """mode=checkpoints: only saves in this storage state."""
 
 _BR_PROVIDER_DOC = """mode=sources: where the source lives."""
 
-_BR_KIND_DOC = """mode=sources: what the source is."""
+_BR_KIND_DOC = """mode=sources: what the source is. mode=threads: `question`, `problem` or `idea`."""
 
 def _none_as_empty(value: Any) -> Any:
     """An explicit `null` for a string filter whose absent value is ""."""
@@ -99,7 +99,7 @@ _BR_SIDE_CURSOR_DOC = """Page the direct runs list: `cursors.runs` from a prior 
 # They are not free: unlike a truncated tail, every byte here IS delivered, to
 # every session, including ones that never call Probe. Write them like schema,
 # not like prose.
-_REF_DOC = """One or more addresses, each `kind:slug` or `kind:uuid`, exactly as browse or search handed it back (`run:prophetic-manatee-987`). Keep the `kind:` prefix - it routes the lookup. A saved paper: `paper:<uuid>` (its Probe id; a `find_papers` id is not one). Data catalog: `dataset:<name>[@<N>|@v<N>|@latest]` or `dataset:<uuid>` (a name is lower-case letters, digits, `.`, `_`, `-`); `source:<uuid>` or `source:<canonical_key>[@<revision>]`; `checkpoint:<uuid>` or `checkpoint:<run ref>@best[:<callback>]|latest|step<N>`. Views: card, versions (a dataset's versions, a checkpoint's run's saves; not a source), lineage (`view_options`: `direction`, `depth` 1-8, `steps`). `artifact:<name>` stays the Shared reuse check."""
+_REF_DOC = """One or more addresses, each `kind:slug` or `kind:uuid`, exactly as browse or search handed it back (`run:prophetic-manatee-987`). Keep the `kind:` prefix - it routes the lookup. A saved paper: `paper:<uuid>` (its Probe id; a `find_papers` id is not one). Data catalog: `dataset:<name>[@<N>|@v<N>|@latest]` or `dataset:<uuid>` (a name is lower-case letters, digits, `.`, `_`, `-`); `source:<uuid>` or `source:<canonical_key>[@<revision>]`; `checkpoint:<uuid>` or `checkpoint:<run ref>@best[:<callback>]|latest|step<N>`. Views: card, versions (a dataset's versions, a checkpoint's run's saves; not a source), lineage (`view_options`: `direction`, `depth` 1-8, `steps`). `artifact:<name>` stays the Shared reuse check. A research thread: `thread:<uuid>` or `thread:PROJECT#12`."""
 
 #: Built from `_VIEWS` at import, never hand-written: a matrix typed out beside
 #: the one that runs is a matrix that drifts, and this one is read by agents who
@@ -143,7 +143,8 @@ _VIEW_OPTIONS_DOC = """View-specific keys.
   field          record: a dotted field ("metadata.summary"), or a path list.
   search         metrics on a run: keys containing it, any case; how to find a key when `all_keys_partial`.
   since, until   decisions: decided on or after / before (a date or "7d").
-  words          decisions: ANY of these words in the title or reason."""
+  words          decisions: ANY of these words in the title or reason.
+  status         threads: only `open`, `in_progress` or `resolved`."""
 
 _TOKEN_BUDGET_DOC = """Response size budget, 512-8000 o200k_base tokens (default 2000; a value outside is capped), for the WHOLE response. The default fits a card or notes; start at 5000+ for a `trajectory`, `transcript` or `record` walk."""
 

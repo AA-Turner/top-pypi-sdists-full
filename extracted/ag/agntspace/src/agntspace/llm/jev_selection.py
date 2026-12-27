@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import json
 import uuid
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
@@ -10,6 +9,7 @@ from decimal import Decimal
 from typing import Any, Protocol
 
 from agntspace.agent_execution.recovery import recovery_for_reason
+from agntspace.infra.cost_tracker import get_pricing
 from agntspace.llm.decision_router import DecisionRouter
 from agntspace.llm.selection_policy import (
     BudgetScope,
@@ -41,10 +41,66 @@ class JevTargetRecommender(Protocol):
     async def recommend(
         self,
         *,
-        candidate_ids: tuple[str, ...],
+        candidates: Sequence[Mapping[str, Any]],
         state: Mapping[str, Any],
         scope: str,
     ) -> JevRecommendation | None: ...
+
+
+def _price(target: Mapping[str, Any]) -> float | None:
+    """Input plus output price per 1M tokens; None when the price list has no
+    entry for this exact model (the list's default is not this model's price)."""
+    table = get_pricing()
+    model = str(target.get("model") or "")
+    entry = table.get(model) or table.get(model.split("/", 1)[-1])
+    if not isinstance(entry, Mapping):
+        return None
+    try:
+        return float(entry["input"]) + float(entry["output"])
+    except (KeyError, TypeError, ValueError):
+        return None
+
+
+def describe_candidates(candidates: Sequence[Mapping[str, Any]]) -> dict[str, str]:
+    """``{target id: facts}`` for the choice's options.
+
+    An option that is only an id gives a judge nothing to compare. Prices are
+    ordered here and offered as a rank, because comparing numbers is code's
+    job and the decision model is documented as weak at it.
+    """
+    places = {"this_machine": "this computer", "remote_node": "a paired computer", "cloud": "a cloud service"}
+    paid = sorted({p for t in candidates if t.get("billing") == "api" and (p := _price(t)) is not None})
+    out: dict[str, str] = {}
+    for target in candidates:
+        billing = str(target.get("billing") or "unknown")
+        price = _price(target) if billing == "api" else None
+        if billing == "free":
+            cost = "free to use"
+        elif billing == "subscription":
+            cost = "included in a subscription, no charge per task"
+        elif price is None:
+            cost = "price unknown"
+        elif len(paid) == 1:
+            cost = "paid per use"
+        else:
+            cost = f"paid per use, price rank {paid.index(price) + 1} of {len(paid)} (1 is cheapest)"
+        facts = [
+            f"Model {target.get('model') or target.get('id')}",
+            f"runs on {places.get(str(target.get('location') or ''), 'an unknown location')}",
+            cost,
+        ]
+        caps = target.get("capabilities")
+        caps = caps if isinstance(caps, Mapping) else {}
+        tools = str(caps.get("tool_calling") or "unknown")
+        if tools != "unknown":
+            facts.append(f"tool use: {tools}")
+        if caps.get("vision") is True:
+            facts.append("reads images")
+        window = caps.get("ctx_window")
+        if isinstance(window, int) and window > 0:
+            facts.append(f"reads up to {window:,} tokens at once")
+        out[str(target.get("id") or "")] = "; ".join(facts)
+    return out
 
 
 class DecisionRouterJevRecommender:
@@ -64,27 +120,24 @@ class DecisionRouterJevRecommender:
     async def recommend(
         self,
         *,
-        candidate_ids: tuple[str, ...],
+        candidates: Sequence[Mapping[str, Any]],
         state: Mapping[str, Any],
         scope: str,
     ) -> JevRecommendation | None:
-        if not candidate_ids:
+        if not candidates:
             return None
         site = self._router.site(self.SITE)
-        # Serialize before truncation so nested/raw task state cannot bypass
-        # the site's disclosure ceiling.  The provider receives no contract,
-        # memory, secrets or full conversation unless they are deliberately
-        # present inside this bounded caller-supplied state.
-        excerpt = site.excerpt(
-            json.dumps(dict(state), ensure_ascii=False, sort_keys=True, default=str)
-        )
+        # Only the task's own words leave, cut to the site's disclosure
+        # ceiling. Project ids, sharing switches and anything else a caller
+        # keeps in ``state`` say nothing about which model fits, so they stay.
+        excerpt = site.excerpt(str(state.get("task") or "").strip())
+        if not excerpt:
+            return None
         call_id = uuid.uuid4().hex
         outcome = await self._router.decide(
             self.SITE,
-            {"task_excerpt": excerpt, "scope": str(scope or "task")[:80]},
-            runtime_criteria={
-                self.QUESTION: {target_id: target_id for target_id in candidate_ids}
-            },
+            {"task_excerpt": excerpt},
+            runtime_criteria={self.QUESTION: describe_candidates(candidates)},
             context={"call_id": call_id, "scope": str(scope or "task")[:80]},
         )
         # Shadow and off sites may observe but never steer execution.
@@ -256,7 +309,7 @@ class JevSelectionCoordinator:
             return await approved_default("jev_skipped_single_candidate")
 
         recommendation = await recommender.recommend(
-            candidate_ids=candidate_ids,
+            candidates=candidates,
             state=dict(state or {}),
             scope=policy.scope,
         )

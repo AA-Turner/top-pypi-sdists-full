@@ -1,7 +1,7 @@
 """AsyncScrapflyClient: the Scrapfly API over httpx."""
 import asyncio
 from functools import wraps
-from typing import AsyncIterator, List, Optional, Union
+from typing import Any, AsyncIterator, List, Optional, Union
 
 import httpx
 import requests
@@ -11,7 +11,7 @@ from requests.utils import get_encoding_from_headers
 from .api import ScrapflyApi
 from .api_response import ScrapeApiResponse
 from .scrape_config import ScrapeConfig
-from .transport import Call, Sleep, Steps, Streamed, retry_delay, signed, without_key
+from .transport import Call, Sleep, Steps, Streamed, Work, authorized_options, retry_delay, signed, without_key
 
 
 class AsyncScrapflyClient(ScrapflyApi):
@@ -74,7 +74,7 @@ class AsyncScrapflyClient(ScrapflyApi):
             except StopIteration as done:
                 return done.value
             except requests.RequestException as error:
-                # raise_for_status() prints the request URL, key included.
+                # raise_for_status() prints the request URL, with the key when it is in the query.
                 masked = without_key(error)
                 if masked is error:
                     raise
@@ -87,11 +87,14 @@ class AsyncScrapflyClient(ScrapflyApi):
             except BaseException as error:
                 value, send = error, steps.throw
 
-    async def _perform(self, step: Call | Sleep) -> Optional[requests.Response]:
+    async def _perform(self, step: Call | Sleep | Work) -> Any:
         if isinstance(step, Sleep):
             await asyncio.sleep(step.seconds)
 
             return None
+
+        if isinstance(step, Work):
+            return await asyncio.to_thread(step.function, *step.args)
 
         for attempt in range(step.tries):
             try:
@@ -106,7 +109,7 @@ class AsyncScrapflyClient(ScrapflyApi):
                 await asyncio.sleep(retry_delay(attempt))
 
     async def _send(self, call: Call) -> requests.Response:
-        options = call.options
+        options = authorized_options(call.url, call.options)
         # requests encodes the query, the body and the multipart exactly as ScrapflyClient sends them.
         # Session.request drops a header set to None, prepare() alone rejects it.
         prepared = requests.Request(

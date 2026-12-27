@@ -1,1 +1,0 @@
-import"./rolldown-runtime-CWfV2p-C.js";var e=[`fixed`,`increment`,`decrement`,`randomize`];function isControlOption(t){return e.some(e=>e===t)}function isValueControlMode(e){return isControlOption(e)||e===`increment-wrap`}function normalizeControlOption(e){return isValueControlMode(e)?e:`randomize`}export{isValueControlMode as n,normalizeControlOption as r,e as t};

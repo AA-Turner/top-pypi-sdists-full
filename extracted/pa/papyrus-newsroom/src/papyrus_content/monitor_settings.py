@@ -38,6 +38,8 @@ HINTS = {
     "enable": "Enabling lets the monitor run when the shared schedule wakes it (the schedules are off until Always-on is ready) or when you run it by hand.",
     "run": "The run started in the background. Read `papyrus monitors status <id>` in a minute for its result; an X monitor's calls are counted against the site's X budget first.",
     "disable": "A disabled monitor is skipped, even by a manual run, until it is enabled again.",
+    "prime-rubric": "This is exactly the text that would be sent, and nothing was sent. A site admin sends it with `papyrus monitors prime-rubric <monitorId> --send --reason ...`.",
+    "prime-rubric-send": "Sent. Cyclotron decides what it does (`outcome`: filled, replaced, primed or hint); nothing is retrained and no live decision changes.",
     "pause-site": "The router leaves this site out of the monitor from its next run. Nothing already stored is deleted: deliveries still waiting stay as they are and carry on when the site is resumed with `papyrus monitors resume`.",
     "resume-site": "The router includes this site again from its next run, and carries on with the deliveries it was holding.",
 }
@@ -214,10 +216,13 @@ def change(roster: Roster, caller: Caller, request: Mapping, invoke=None) -> dic
                 if not named:
                     raise MonitorSettingsError("invalid", "With --scope all, --routing names the publication it changes (routing.publicationId), so no other site's entry is rewritten from yours.")
                 base = next((p for p in (router or {}).get("publications") or [] if p.get("publicationId") == named), None)
+            routing = _routing_with_auto_accept_merged(routing, base, caller, request)
             entry = _routing_entry({**(base or {}), **routing}, caller)
             publications = [p for p in (router or {}).get("publications") or [] if p.get("publicationId") != entry["publicationId"]] + [entry]
             roster.put(monitor_id, "CONFIG#router", {**{k: v for k, v in (router or {"enabled": False, "mode": "dry-run", "decisions": "cyclotron"}).items() if k not in ("pk", "sk")}, "publications": publications})
             changed.append("routing")
+            if "agreementOverride" in (routing.get("autoAccept") or {}):
+                changed += _follow_agreement_override_on_the_site(roster, caller, monitor_id, entry["autoAccept"]["agreementOverride"], reason)
         if not changed:
             return {"monitor": _show(roster, monitor_id, caller), "changed": [], "hint": "Nothing changed."}
     if "enabled" in changed or settings:
@@ -226,6 +231,70 @@ def change(roster: Roster, caller: Caller, request: Mapping, invoke=None) -> dic
         roster.register(monitor_id, updated["sourceType"], config.get("ownerPublication"))   # the roster row follows the record (one that was registered with no type is mended)
     _audit(roster, caller, monitor_id, op, before, updated, reason, changed)
     return {"monitor": _show(roster, monitor_id, caller), "changed": changed, "hint": HINTS[op]}
+
+
+def _routing_with_auto_accept_merged(routing: Mapping, own: Mapping | None, caller: Caller, request: Mapping) -> dict:
+    """A routing change that names ``autoAccept`` changes only the keys it names there: the rest of the block (and the rest of the routing entry) stays. Naming
+    ``agreementOverride`` is an admin's choice for the whole site, and the settings function writes who chose it: the signed-in account, the time and, if an agent
+    entered it, the agent."""
+    if not isinstance(routing.get("autoAccept"), dict):
+        return dict(routing)
+    merged = {**((own or {}).get("autoAccept") or {}), **routing["autoAccept"]}
+    override = routing["autoAccept"].get("agreementOverride")
+    if "agreementOverride" in routing["autoAccept"] and override is not None:
+        if not caller.admin:
+            raise MonitorSettingsError("forbidden", "Lifting the hold for low editor agreement is a site admin's choice: it lets a site accept automatically although editors have not agreed enough.")
+        if not isinstance(override, dict):
+            raise MonitorSettingsError("invalid", "autoAccept.agreementOverride is an object with by and reason.")
+        stamped = {key: value for key, value in override.items() if key in ("by", "reason", "agent")}
+        merged["agreementOverride"] = {**stamped, "account": caller.actor, "at": caller.now()}
+    return {**routing, "autoAccept": merged}
+
+
+def _follow_agreement_override_on_the_site(roster: Roster, caller: Caller, changed_monitor: str, override: Mapping | None, reason: str | None) -> list[str]:
+    """The override is the site's, not one monitor's: every other monitor that routes to this site gets the same choice (or the same removal), each with its own audit row."""
+    followed = []
+    for monitor_id in roster.ids():
+        router = roster.get(monitor_id, "CONFIG#router")
+        entry = own_entry(router, caller)
+        if monitor_id == changed_monitor or entry is None:
+            continue
+        auto_accept = {key: value for key, value in (entry.get("autoAccept") or {}).items() if key != "agreementOverride"}
+        if override is not None:
+            auto_accept["agreementOverride"] = dict(override)
+        if auto_accept == (entry.get("autoAccept") or {}):
+            continue
+        publications = [p for p in router.get("publications") or [] if p.get("publicationId") != entry["publicationId"]] + [{**entry, "autoAccept": auto_accept}]
+        roster.put(monitor_id, "CONFIG#router", {**{k: v for k, v in router.items() if k not in ("pk", "sk")}, "publications": publications})
+        _audit(roster, caller, monitor_id, "update", None, {"routing": {"autoAccept": {"agreementOverride": override}}}, reason, ["routing.autoAccept.agreementOverride"])
+        followed.append(f"routing.autoAccept.agreementOverride:{monitor_id}")
+    return followed
+
+
+def prime_rubric(roster: Roster, caller: Caller, request: Mapping, invoke_prime_rubric) -> dict:
+    """Preview, or with ``send`` send, the rubric that primes one publication's classifier. The site is the caller's own routing entry on the named monitor, never a name the caller gives;
+    a monitor that does not route to the caller's site is refused. A preview reads only and is for editors and admins; sending is an admin's, checked here on the server."""
+    monitor_id = str(request.get("id") or "")
+    send = request.get("send") is True
+    if send and not caller.admin:
+        raise MonitorSettingsError("forbidden", "Sending a rubric to the classifier is a site admin's. A preview (no --send) is for editors and admins.")
+    if send and not str(request.get("reason") or "").strip():
+        raise MonitorSettingsError("invalid", "Say why (--reason): it is recorded with who sent the rubric.")
+    router = roster.get(monitor_id, "CONFIG#router")
+    if router is None:
+        raise MonitorSettingsError("not_found", f"There is no monitor {monitor_id} routing to a site.")
+    own = own_entry(router, caller)
+    if own is None:
+        raise MonitorSettingsError("forbidden", "This monitor does not route to your site, so there is no classifier of yours to prime from it.")
+    if invoke_prime_rubric is None:
+        raise MonitorSettingsError("invalid", "Priming a classifier is not configured for this site.")
+    answer = invoke_prime_rubric({"monitorId": monitor_id, "publicationId": own["publicationId"], "send": send})
+    if not isinstance(answer, dict) or answer.get("error"):
+        raise MonitorSettingsError("invalid", str((answer or {}).get("error") or "The rubric could not be prepared."))
+    if send:
+        _audit(roster, caller, monitor_id, "prime-rubric", None, {"outcome": answer.get("outcome"), "revision": answer.get("revision")}, request.get("reason"), ["primeRubric"])
+    return {"monitor": monitor_id, "publication": own["publicationId"], "sent": send, **{key: answer.get(key) for key in ("rubric", "characters", "fingerprint", "wouldSend", "outcome", "revision", "labOutcome", "state", "reason") if key in answer},
+            "hint": HINTS["prime-rubric-send" if send else "prime-rubric"]}
 
 
 def _site_delivery_plan(roster: Roster, caller: Caller, publication_id: str, monitor_id: str | None) -> list[dict]:
@@ -337,7 +406,7 @@ def types() -> dict:
                       for name in sorted(SOURCE_TYPES)}}
 
 
-def handle(roster: Roster, caller: Caller, op: str, request: Mapping, invoke=None) -> dict:
+def handle(roster: Roster, caller: Caller, op: str, request: Mapping, invoke=None, invoke_prime_rubric=None) -> dict:
     """The resolver's one entry: ``list``, ``show`` or a change. A refusal comes back as ``{"error", "message", "problems"}``."""
     try:
         if op == "types":
@@ -346,6 +415,8 @@ def handle(roster: Roster, caller: Caller, op: str, request: Mapping, invoke=Non
             return list_monitors(roster, caller)
         if op == "show":
             return show(roster, caller, str(request.get("id") or ""))
+        if op == "prime-rubric":
+            return prime_rubric(roster, caller, request, invoke_prime_rubric)
         if op in SITE_DELIVERY_OPS:
             return set_site_deliveries(roster, caller, op, request)
         return change(roster, caller, {**request, "op": op}, invoke)

@@ -1,6 +1,6 @@
-Metadata-Version: 2.1
+Metadata-Version: 2.4
 Name: apeye-core
-Version: 1.1.5
+Version: 1.2.0
 Summary: Core (offline) functionality for the apeye library.
 Project-URL: Homepage, https://github.com/domdfcoding/apeye-core
 Project-URL: Issue Tracker, https://github.com/domdfcoding/apeye-core/issues
@@ -39,20 +39,20 @@ Classifier: License :: OSI Approved :: BSD License
 Classifier: Operating System :: OS Independent
 Classifier: Programming Language :: Python
 Classifier: Programming Language :: Python :: 3 :: Only
-Classifier: Programming Language :: Python :: 3.6
 Classifier: Programming Language :: Python :: 3.7
 Classifier: Programming Language :: Python :: 3.8
 Classifier: Programming Language :: Python :: 3.9
 Classifier: Programming Language :: Python :: 3.10
 Classifier: Programming Language :: Python :: 3.11
 Classifier: Programming Language :: Python :: 3.12
+Classifier: Programming Language :: Python :: 3.13
 Classifier: Programming Language :: Python :: Implementation :: CPython
 Classifier: Programming Language :: Python :: Implementation :: PyPy
 Classifier: Topic :: Software Development :: Libraries :: Python Modules
 Classifier: Typing :: Typed
-Requires-Python: >=3.6.1
+Requires-Python: >=3.7
 Requires-Dist: domdf-python-tools>=2.6.0
-Requires-Dist: idna>=2.5
+Requires-Dist: idna<3.12,>=2.5
 Description-Content-Type: text/x-rst
 
 ===========
@@ -148,7 +148,7 @@ apeye-core
 .. |language| image:: https://img.shields.io/github/languages/top/domdfcoding/apeye-core
 	:alt: GitHub top language
 
-.. |commits-since| image:: https://img.shields.io/github/commits-since/domdfcoding/apeye-core/v1.1.5
+.. |commits-since| image:: https://img.shields.io/github/commits-since/domdfcoding/apeye-core/v1.2.0
 	:target: https://github.com/domdfcoding/apeye-core/pulse
 	:alt: GitHub commits since tagged version
 
@@ -156,11 +156,11 @@ apeye-core
 	:target: https://github.com/domdfcoding/apeye-core/commit/master
 	:alt: GitHub last commit
 
-.. |maintained| image:: https://img.shields.io/maintenance/yes/2024
+.. |maintained| image:: https://img.shields.io/maintenance/yes/2026
 	:alt: Maintenance
 
 .. |pypi-downloads| image:: https://img.shields.io/pypi/dm/apeye-core
-	:target: https://pypi.org/project/apeye-core/
+	:target: https://pypistats.org/packages/apeye-core
 	:alt: PyPI - Downloads
 
 .. end shields

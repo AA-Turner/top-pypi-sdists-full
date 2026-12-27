@@ -172,9 +172,13 @@ pub(super) fn cmd_show_options(ctx: &Ctx<'_>) -> Outcome {
     let Some(config) = ctx.config else {
         return Outcome::err(ctx, "show-options: no applied config on this server");
     };
+    // Read before the config lock: the two are never held together.
+    let save_error =
+        crate::mux::tree::with_tree(ctx.tree, |t| std::sync::Arc::clone(&t.save_error));
+    let save_error = save_error.lock().clone();
     let guard = config.lock();
     let on = |b: bool| if b { "on" } else { "off" };
-    let body = [
+    let mut body = vec![
         format!("exit-empty={}", on(guard.exit_empty)),
         format!("remain-on-exit={}", on(guard.remain_on_exit)),
         format!("mode={}", guard.mode),
@@ -184,9 +188,15 @@ pub(super) fn cmd_show_options(ctx: &Ctx<'_>) -> Outcome {
         format!("state-dir={}", guard.state_dir),
         format!("pane-endpoints={}", on(guard.pane_endpoints)),
         format!("expose-control-socket={}", on(guard.expose_control_socket)),
-    ]
-    .join("\n");
-    Outcome::ok(ctx, &body)
+    ];
+    // Present only while saves fail.
+    if let Some(reason) = save_error {
+        body.push(format!(
+            "last-save-error={}",
+            reason.replace(['\r', '\n'], " ")
+        ));
+    }
+    Outcome::ok(ctx, &body.join("\n"))
 }
 
 /// `set-option <key> <value>`: the two live daemon booleans. Everything

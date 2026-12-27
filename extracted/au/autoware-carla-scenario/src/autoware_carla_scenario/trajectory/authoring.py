@@ -469,21 +469,24 @@ ROUTE_ROW_FIELDS: dict[str, tuple[type, tuple[str, ...]]] = {
             "private",
         ),
     ),
-    "crosswalk": (RouteCrosswalkPose, ("junction", "leg", "side", "along", "yaw")),
+    "crosswalk": (
+        RouteCrosswalkPose,
+        ("junction", "leg", "segment", "side", "along", "yaw"),
+    ),
     "roadside": (
         RouteRoadsidePose,
-        ("ds", "side", "kerb_distance", "yaw", "anchor"),
+        ("ds", "side", "kerb_distance", "yaw", "anchor", "kerb_to"),
     ),
 }
 
 #: Keys holding text, not numbers.
 _TEXT_KEYS = frozenset(
-    {"approach", "turn", "leg", "side", "anchor", "origin", "private"}
+    {"approach", "turn", "leg", "side", "anchor", "origin", "private", "kerb_to"}
 )
 #: Keys holding a whole number.
-_WHOLE_KEYS = frozenset({"d_lane", "lane", "junction", "path"})
+_WHOLE_KEYS = frozenset({"d_lane", "lane", "junction", "path", "segment"})
 #: Keys that may be left unstated (``None``).
-_OPTIONAL_KEYS = frozenset({"yaw", "turn", "anchor", "path"})
+_OPTIONAL_KEYS = frozenset({"yaw", "turn", "anchor", "path", "segment"})
 #: Keys the editor's text always writes out, default or not, by kind: they
 #: say *which* (a lane vertex's ``side`` only signs its offset).
 _ALWAYS_WRITTEN: dict[str, frozenset[str]] = {

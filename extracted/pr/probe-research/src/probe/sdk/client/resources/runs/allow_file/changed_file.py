@@ -79,12 +79,12 @@ def clear_warning(client: Any, run_id: str, row: dict, path: str) -> None:
         return
     allowed = load_allowed_paths(client, run_id, meta[SNAPSHOT_ID_KEY]) | {path}
     files = [ChangedFile.from_record(entry) for entry in meta.get("changed_files") or [] if isinstance(entry, dict)]
-    missing = [file for file in files if file.is_missing]
+    missing = [file for file in files if file.not_saved and not file.is_optional]  # an older client counted data too
     rebuilt = describe_missing([file for file in missing if file.path == path or file.path not in allowed])
     # 0.970.0 said `over 1 MB` of a new file too.
     if str(state.get("reason")).replace(NEW_FILE_OVER_1_MB, OVER_1_MB) != rebuilt.replace(NEW_FILE_OVER_1_MB, OVER_1_MB):
         return
-    left = [file for file in missing if file.path not in allowed]
+    left = [file for file in missing if file.is_missing and file.path not in allowed]
     new = {**state, "state": CHANGES_NOT_SAVED if left else TRACKED, "reason": describe_missing(left) if left else None}
     body = {"kind": "code_snapshot", "name": row.get("name") or "code-snapshot", "uri": row.get("uri"),
             "is_reference": True, "meta": {**meta, CODE_STATE_KEY: new}}  # fmt: skip

@@ -174,6 +174,7 @@ class CoreMixin:
             Path(spool_dir).expanduser() if spool_dir else None
         )
         self.journal.attribution = str(getattr(self.transport, "attribution", "ambient"))
+        self.journal.surface = getattr(self.transport, "surface", None)
         #: Fingerprints of every credential this client wrote with; an op stamped otherwise is not its to replay (#2035).
         self._credential_fingerprints: set[str] = set()
         mine = credential_fingerprint(self.settings.token, self.settings.ingest_token)
@@ -370,6 +371,7 @@ class CoreMixin:
                         self._credential_queue_name(stamp),
                         context=self.journal.context,
                         attribution=self.journal.attribution,
+                        surface=self.journal.surface,
                     )
                     # Its key stays on disk while a write of it waits, for a drainer nothing live hands it (D6.2).
                     from ..delivery.outbox.kept_key import keep_key_while_queued

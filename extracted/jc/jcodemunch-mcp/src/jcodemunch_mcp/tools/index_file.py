@@ -12,6 +12,7 @@ from ..parser import get_language_for_path
 from ..parser.context import discover_providers, collect_metadata
 from ..security import validate_path
 from ..storage import IndexStore
+from ..storage.generation import NEWER_FORMAT
 from ..storage.index_store import _file_hash, _get_git_head, _get_git_branch
 from ._indexing_pipeline import (
     parse_and_prepare_incremental,
@@ -30,7 +31,7 @@ from .index_folder import (
     trust_of,
 )
 from .resolve_repo import _independent_repo_between
-from ..exe_path import resolve_program
+from ..git_read import git_env, git_read
 
 logger = logging.getLogger(__name__)
 
@@ -106,7 +107,7 @@ def _paths_changed_between(source_root: Path, old_head: str, new_head: str) -> O
     """
     try:
         result = subprocess.run(
-            [resolve_program("git"), "diff", "--name-only", "--no-renames", "-z", "--relative", old_head, new_head],
+            git_read(str(source_root), "diff", "--name-only", "--no-renames", "-z", "--relative", old_head, new_head), env=git_env(),
             cwd=str(source_root),
             capture_output=True, text=True, encoding="utf-8", errors="replace",
             timeout=15, stdin=subprocess.DEVNULL,
@@ -589,6 +590,9 @@ def index_file(
     github_writes = store.github_writes(owner, name)  # before the index and the file are read
     base_index = store.load_index(owner, name)  # always load base
     if base_index is None:
+        newer = store.newer_format_error(owner, name)
+        if newer:
+            return {"success": False, "error": newer, "skipped": NEWER_FORMAT}
         return {"success": False, "error": f"Failed to load index for {owner}/{name}"}
     walk_root = _walk_root_for(base_index, source_root, rel_path)
     if walk_root != source_root:

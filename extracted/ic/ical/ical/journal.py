@@ -38,14 +38,14 @@ from .types import (
     Uri,
     RelatedTo,
 )
+from .types.duration import add_duration
 from .util import (
-    add_elapsed_duration,
     dtstamp_factory,
     normalize_datetime,
     uid_factory,
     local_timezone,
 )
-from ._iter_rrule import as_rrule
+from .recurrence import as_rrule
 from .timespan import Timespan
 
 
@@ -85,7 +85,7 @@ class Journal(ComponentModel):
     comment: list[str] = Field(default_factory=list)
     contacts: list[str] = Field(alias="contact", default_factory=list)
     created: datetime.datetime | None = None
-    description: str | None = None
+    description: list[str] = Field(default_factory=list)
     # Has an alias of 'start'
     dtstart: DateOrDateTime | None = Field(default=None)
     exdate: ExDateList = Field(default_factory=list)
@@ -171,7 +171,7 @@ class Journal(ComponentModel):
             else datetime.datetime.now(tz=tzinfo)
         )
         return Timespan.of(
-            dtstart, add_elapsed_duration(dtstart, self.computed_duration), tzinfo
+            dtstart, add_duration(dtstart, self.computed_duration, tzinfo), tzinfo
         )
 
     @property

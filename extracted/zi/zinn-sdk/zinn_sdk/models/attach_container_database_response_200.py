@@ -22,12 +22,14 @@ class AttachContainerDatabaseResponse200:
         database_id (UUID):
         env_name (str):
         allowed_addresses (list[str]): The app addresses now on the database's allow-list.
+        replaced (bool): The name was in use; its earlier value is kept for a detach.
     """
 
     app: ContainerApp
     database_id: UUID
     env_name: str
     allowed_addresses: list[str]
+    replaced: bool
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -39,6 +41,8 @@ class AttachContainerDatabaseResponse200:
 
         allowed_addresses = self.allowed_addresses
 
+        replaced = self.replaced
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
@@ -47,6 +51,7 @@ class AttachContainerDatabaseResponse200:
                 "database_id": database_id,
                 "env_name": env_name,
                 "allowed_addresses": allowed_addresses,
+                "replaced": replaced,
             }
         )
 
@@ -65,11 +70,14 @@ class AttachContainerDatabaseResponse200:
 
         allowed_addresses = cast(list[str], d.pop("allowed_addresses"))
 
+        replaced = d.pop("replaced")
+
         attach_container_database_response_200 = cls(
             app=app,
             database_id=database_id,
             env_name=env_name,
             allowed_addresses=allowed_addresses,
+            replaced=replaced,
         )
 
         attach_container_database_response_200.additional_properties = d

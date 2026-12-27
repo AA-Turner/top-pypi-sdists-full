@@ -57,7 +57,7 @@ AFTER_FINISH_TAG = "after_finish"
 #: How long such a copy waits for a key it can go out with (`outbox/after_finish`, D-B2.2).
 AFTER_FINISH_KEEP_SECONDS = 24 * 3600.0
 #: On a command write's dead letter: the 403 refusal code of a team setting only an admin changes
-#: (`classify.SETTING_REFUSALS`, `decisions_off`). Never sent again by itself (`auto_retries.get_next_retry_at`):
+#: (`classify.SETTING_REFUSALS`: `decisions_off`, `threads_off`). Never sent again by itself (`auto_retries.get_next_retry_at`):
 #: the same 403 would come back until the setting changes. `probe outbox retry` sends it again.
 SETTING_REFUSAL_KEY = "setting_refusal"
 #: On a queued page write's dead letter (a summary, visuals or pane PUT): the code Probe's page rules refused its text

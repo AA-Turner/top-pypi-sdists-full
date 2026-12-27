@@ -84,8 +84,9 @@ def sync_detailed(
 ) -> Response[Error | MarketplaceVendorSale]:
     """Mark the work delivered — starts the buyer's acceptance window.
 
-     Delivery is the **seller's claim**, never the end of the sale, and it moves no money: it starts the
-    buyer's acceptance window and nothing else.
+     Requires `marketplace.sell` in the seller's organisation. Delivery is the **seller's claim**, never
+    the end of the sale, and it moves no money: it starts the buyer's acceptance window and nothing
+    else.
 
     Redelivery after a revision **restarts** the clock, measured from the redelivery rather than from
     the original — the buyer's window is a window on the delivery in front of them. Without that, a
@@ -127,8 +128,9 @@ def sync(
 ) -> Error | MarketplaceVendorSale | None:
     """Mark the work delivered — starts the buyer's acceptance window.
 
-     Delivery is the **seller's claim**, never the end of the sale, and it moves no money: it starts the
-    buyer's acceptance window and nothing else.
+     Requires `marketplace.sell` in the seller's organisation. Delivery is the **seller's claim**, never
+    the end of the sale, and it moves no money: it starts the buyer's acceptance window and nothing
+    else.
 
     Redelivery after a revision **restarts** the clock, measured from the redelivery rather than from
     the original — the buyer's window is a window on the delivery in front of them. Without that, a
@@ -165,8 +167,9 @@ async def asyncio_detailed(
 ) -> Response[Error | MarketplaceVendorSale]:
     """Mark the work delivered — starts the buyer's acceptance window.
 
-     Delivery is the **seller's claim**, never the end of the sale, and it moves no money: it starts the
-    buyer's acceptance window and nothing else.
+     Requires `marketplace.sell` in the seller's organisation. Delivery is the **seller's claim**, never
+    the end of the sale, and it moves no money: it starts the buyer's acceptance window and nothing
+    else.
 
     Redelivery after a revision **restarts** the clock, measured from the redelivery rather than from
     the original — the buyer's window is a window on the delivery in front of them. Without that, a
@@ -206,8 +209,9 @@ async def asyncio(
 ) -> Error | MarketplaceVendorSale | None:
     """Mark the work delivered — starts the buyer's acceptance window.
 
-     Delivery is the **seller's claim**, never the end of the sale, and it moves no money: it starts the
-    buyer's acceptance window and nothing else.
+     Requires `marketplace.sell` in the seller's organisation. Delivery is the **seller's claim**, never
+    the end of the sale, and it moves no money: it starts the buyer's acceptance window and nothing
+    else.
 
     Redelivery after a revision **restarts** the clock, measured from the redelivery rather than from
     the original — the buyer's window is a window on the delivery in front of them. Without that, a

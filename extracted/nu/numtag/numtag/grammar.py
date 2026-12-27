@@ -41,6 +41,8 @@ LESS_A_QUARTER = Rational("1", "4", True)
 # The power of ten of "mil" and "thousand": the only scale whose cardinal
 # counts a larger scale noun ("mil milhões", "mil biliões", "a thousand million").
 THOUSAND = 3
+# Four digits with no group mark, from 1000 to 2099.
+YEAR = re.compile(r"1\d{3}|20\d\d")
 # The most words before the suffix word of a denominator that reads as a cardinal run.
 COMPOUND_DENOMINATOR_WORDS = 8
 
@@ -160,6 +162,8 @@ class Count:
     # same power when the cardinal is one scale word with its count.
     top: int = 0
     half_top: int = 0
+    # The word for one to nine that a joiner puts after the thousands: "2" in "mil e dois".
+    joined_unit: str = ""
     parts: Pieces = field(default=(), compare=False)
 
 
@@ -179,12 +183,18 @@ def _run_parts(run: tuple[Group, ...]) -> Pieces:
 
 
 class Grammar:
-    def __init__(self, lexicon: Lexicon, tokens: list[Token], unsigned: int | None = None):
+    def __init__(self, lexicon: Lexicon, tokens: list[Token], unsigned: int | None = None, after: str = "",
+                 priced: frozenset[int] = frozenset()):
         """``unsigned``: the index of a signed digit string that starts a
-        number, read without its sign. The tagger negates that number."""
+        number, read without its sign. The tagger negates that number.
+        ``after``: the marks between the last token and the next word, empty where the text ends.
+        ``priced``: the indexes of the digit strings with a currency sign or code before them, each right before a noun
+        that can follow a year."""
         self.lex = lexicon
         self.tokens = tokens
         self.unsigned = unsigned
+        self.after = after
+        self.priced = priced
         self._groups: dict[tuple[int, bool, bool], list[Group]] = {}
         self._cardinals: dict[tuple[int, bool, bool], list[tuple[Group, ...]]] = {}
         self._vague: dict[int, bool] = {}
@@ -294,6 +304,15 @@ class Grammar:
     def _ends_part(self, i: int) -> bool:
         """The words end before ``i``: no token follows, or punctuation does."""
         return i >= len(self.tokens) or self.tokens[i].gap.strip(" -") != ""
+
+    def _half_is_part(self, i: int) -> bool:
+        """The half at ``i``, which is also an adjective, names parts: the words end after it. Before a comma,
+        a bracket or a quote only the capital of a noun shows it ("drei Halbe, bitte", "drei halbe, trockene Brote")."""
+        if i + 1 < len(self.tokens):
+            return False
+        if not self.after:
+            return True
+        return "/" not in self.after and (self.after.strip()[:1] in tuple(".!?;:") or self.tokens[i].text.istitle())
 
     def _is_word(self, i: int, words: frozenset[str]) -> bool:
         return 0 <= i < len(self.tokens) and not self.tokens[i].is_digits and self.tokens[i].norm in words
@@ -431,6 +450,12 @@ class Grammar:
             return not (words and count in (ONE, HALF))
         return _whole(count) in ("0", "1")
 
+    def _follows_year(self, i: int) -> bool:
+        """True for a plural scale noun that needs no count at ``i``, right after digits that look like a year: "in 2020
+        millions of people". An amount of money is no year: "$2000 millions"."""
+        return (i > 0 and i - 1 not in self.priced and self.tokens[i - 1].is_digits and YEAR.fullmatch(self.tokens[i - 1].norm) is not None
+                and any(e.after_year for e in self._readings(i, "scale_noun")))
+
     def _takes_count(self, i: int, count: Rational, count_exponent: int = 0, whole_group: bool = False) -> bool:
         """True when a multiplier at ``i`` takes ``count``, whose own scale
         word has ``count_exponent``: a larger scale word that agrees with the
@@ -444,7 +469,7 @@ class Grammar:
         group and "hundrede" is the next one. A multiplier that starts a
         glued denominator takes no count: in "hét százezred" it is the
         "száz" of "százezred"."""
-        if self._glued_denominators(i):
+        if self._glued_denominators(i) or self._follows_year(i):
             return False
         scale_words = self.multipliers(i)
         if not scale_words:
@@ -1074,7 +1099,7 @@ class Grammar:
         count ("ألفان" is two thousand) and takes none. A ``weak_alone``
         scale word reads only before another number word: ru "тысячи
         двухсот" is 1200, and "тысячи людей" holds no number."""
-        if self.closes(i - 1) or self._own_count(i) or self._names(i):
+        if self.closes(i - 1) or self._own_count(i) or self._names(i) or self._follows_year(i):
             return []
         found = []
         for role in ("scale_numeral", "scale_noun"):
@@ -1106,9 +1131,14 @@ class Grammar:
                 continue
             if THOUSAND <= run[0].exponent <= self.lex.cardinal_count_top:
                 single = len(run) == 1
+                # vi has larger counts ("triệu tỷ"), and its joiner "lẻ" joins no two numbers
+                joined = not single and self.lex.cardinal_count_top == THOUSAND and run[-1].exponent == 0 \
+                    and self._is_word(run[-2].end, self.lex.joiners) and not self.tokens[run[-1].end - 1].is_digits
+                unit = _whole(run[-1].count) if joined and not run[-1].decimal else ""
                 found.append(Count(run[-1].end, _sum(run), needs_multiplier=True,
                                    decimal=any(g.decimal for g in run), top=run[0].exponent,
-                                   half_top=run[0].exponent if single else 0, parts=_run_parts(run)))
+                                   half_top=run[0].exponent if single else 0, parts=_run_parts(run),
+                                   joined_unit=unit if len(unit) == 1 else ""))
         return found
 
     def _own_count(self, i: int) -> bool:
@@ -1175,10 +1205,18 @@ class Grammar:
                             found.append(Group(end + 1, ONE, exponent, noun,
                                                parts=scale + _piece(Role.COUNT, end, end + 1, ONE)))
                         continue
-                    if dual and count.explicit:
+                    if count.explicit and dual:
                         continue
                     value = Rational(dual) if dual else count.value
                     if not self._agrees(noun, plural, value, words=not self.tokens[i].is_digits):
+                        continue
+                    # "five hundred thousand and two million" is two numbers, because English has "billion".
+                    # It is one where the noun takes no such unit alone: "um milhões", or a singular in ar, where the
+                    # noun alone is one, the dual is two and a unit from three takes the plural
+                    alone = plural or exponent not in self.lex.dual_scales
+                    if plural and self.lex.scale_noun_agrees and count.joined_unit == "1":
+                        alone = False
+                    if count.joined_unit and alone and exponent + THOUSAND in self.lex.written_scales:
                         continue
                     found.append(Group(end, value, exponent, noun, count.decimal,
                                        count.top, count.half_top, parts=before + scale))
@@ -1498,14 +1536,13 @@ class Grammar:
         if whole_noun:
             starts += self._after_joiner(last.end + 1, Joiner.REQUIRED)
         for j in starts:
+            if j >= len(self.tokens):  # "fem og": the text ends with the joiner
+                continue
             # digits take no part without the joiner ("tiga dua-pertiga" is 11/3)
             if j == last.end and self.tokens[j - 1].is_digits:
                 continue
             # "hundrede og en halv": an article at the end of the whole belongs to the part
             if j == last.end and self._is_word(j - 1, self.lex.articles):
-                continue
-            # a count in one word is one count: "en trijeentweintich fjirde" has no part "tweintich fjirde"
-            if self.lex.spaced_count_names_parts and j < len(self.tokens) and self.tokens[j].glued:
                 continue
             # "três e um quarto"; "три целых и шесть седьмых" has the marker before the joiner
             parts = _run_parts(run) + tuple(
@@ -1514,11 +1551,25 @@ class Grammar:
                 for k in range(last.end, j))
             # the whole part before the joiner makes the fraction clear: "três e um quarto"
             lone = self._lone_glued_denominator(j)
+            fractions = self.fractions(j)
+            start = run[0].start
+            if self.tokens[j].glued:
+                # "achthundertzwei|undvierzig Siebtel": the count goes on in the word and is over the parts,
+                # also after a whole part: fy "hûndert en trije|entweintich fjirde" is 100 and 23/4
+                word = j
+                while self.tokens[word].glued:
+                    word -= 1
+                whole = {f.end for k in {start, word} for f in self.fractions(k)}
+                fractions = [f for f in fractions if f.end not in whole or all(t.glued for t in self.tokens[j:f.end])]
+            elif self.lex.whole_count_before_part and j > last.end:
+                # "tusen og to halve" is 1002/2
+                whole = {f.end for f in self._zero_and_thousand_parts(start)}
+                fractions = [f for f in fractions if f.end not in whole]
             found += [replace(f, value=_sum(run) + f.value * part_of, ambiguous=f in lone and f.ambiguous, parts=parts + f.parts,
                               # "hamar unitate eta bi heren" is 10 and 2/3, no decimal
                               decimal=f.decimal or whole_noun and j > last.end + 1
                               and f.value.denominator.rstrip("0") == "1")
-                      for f in self.fractions(j)]
+                      for f in fractions]
             # sw "mbili na robo" is 2 1/4
             found += [Parse(j + 1, _sum(run) + part * part_of, parts=parts + _piece(Role.COUNT, j, j + 1, part))
                       for part in (Rational.from_value(e.value) for e in self._readings(j, "fraction")) if _less(part, ONE)]
@@ -1541,7 +1592,8 @@ class Grammar:
     def case_fraction_tail(self, run: tuple[Group, ...]) -> list[Parse]:
         """"üçte bir" is 1/3: a cardinal whose last word is a case form that
         names the parts, and after it a count of parts below that number, so
-        "ikide yüz" (at two, a hundred) is no fraction."""
+        "ikide yüz" (at two, a hundred) is no fraction. The count is the longest
+        one: "on ikide on iki" is 12 and 12, not 10/12 and 2."""
         last = run[-1]
         at = last.end - 1
         if last.decimal or not any(e.fraction_case for e in self._entries(at)):
@@ -1549,10 +1601,32 @@ class Grammar:
         shares = _sum(run)
         if _whole(shares) in ("0", "1"):
             return []
-        denominator = _piece(Role.DENOMINATOR, run[0].start, last.end, shares)
+        if (count := self._part_count(last.end, shares)) is None:
+            return []
+        end, numerator = count
         return [Parse(end, Rational(numerator, shares.canonical()), parts_at=at,
-                      parts=denominator + _piece(Role.COUNT, last.end, end, Rational(numerator)))
-                for end, numerator in self.small(last.end, nonzero=True) if _less(Rational(numerator), shares)]
+                      parts=_piece(Role.DENOMINATOR, run[0].start, last.end, shares)
+                      + _piece(Role.COUNT, last.end, end, Rational(numerator)))]
+
+    def _part_count(self, i: int, shares: Rational) -> tuple[int, str] | None:
+        """(end, value) of the count of parts in words from ``i``, below ``shares``. A case form ends it: "üçte ikisi
+        yüz liradan az" is 2/3 and 100. So does "bir" before a word that needs no one: "ikide bir bin lira"."""
+        limit, wholes = i, self.small(i, nonzero=True) + self._whole_numbers(i)
+        while limit < len(self.tokens) and not self.tokens[limit].is_digits and (entries := self._entries(limit)):
+            if limit == i + 1 and any(e.role == "hundred" or e.exponent == THOUSAND for e in entries) \
+                    and any(e.value == "1" for e in self._readings(i, "unit")):
+                break
+            if any(e.fraction_case for e in entries) and limit > i and self.starts_number(limit + 1):
+                # the parts of the next fraction: "üçte iki | binde bir", "üçte iki | yüz binde bir"
+                if any(e.role in ("unit", "ten") for e in entries) and any(end > limit for end, _ in wholes):
+                    return None
+                wholes = [(end, value) for end, value in wholes if _less(Rational(value), shares)]
+                break
+            limit += 1
+            if self.closes(limit - 1):
+                break
+        end, value = max((w for w in wholes if w[0] <= limit), default=(i, "0"))
+        return (end, value) if value != "0" and _less(Rational(value), shares) else None
 
     def particle_end(self, i: int) -> int | None:
         """The index after a particle of ``denominator_first_particles`` that starts at ``i``."""
@@ -1620,7 +1694,10 @@ class Grammar:
         if ((read := self._digit_value(i)) and not read[2] and not read[1].is_zero()
                 and self.tokens[i].gap.strip() != "/"
                 and not (self._is_word(i - 1, self.lex.decimal_markers) and self.starts_number(i - 2))
-                and not any(e.ambiguous or e.value == read[1].numerator
+                # "1 Halbe": the plural "Halbe" does not agree with the count, so it is no noun beside it
+                and not any(e.ambiguous and not (self.lex.fraction_agreement and e.plural
+                                                 and self._singular_count(read[1].numerator))
+                            or e.value == read[1].numerator
                             or e.plural and self.lex.ordinal_form_part_takes_no_digits
                             and (self._readings(read[0], "ordinal") or self._readings(read[0], "ordinal_scale"))
                             for e in self._readings(read[0], "denominator"))):
@@ -1683,7 +1760,11 @@ class Grammar:
                     continue
                 if ordinal_after_article:
                     continue
-                found.append(Parse(end + 1, Rational(numerator, entry.value), ambiguous=entry.ambiguous,
+                # "fünf Halbe" is 5/2; in "drei halbe Brote" the half is an adjective
+                adjective = entry.plural and entry.ambiguous and self._readings(end, "half")
+                if adjective and (self.tokens[i].glued or not self._half_is_part(end)):
+                    continue
+                found.append(Parse(end + 1, Rational(numerator, entry.value), ambiguous=entry.ambiguous and not adjective,
                                    parts=count + below(end, end + 1, entry.value)))
                 # "ein halbes Viertel": the half of a part is one eighth
                 if self._readings(end, "half"):
@@ -1741,13 +1822,21 @@ class Grammar:
         return found + (self._zero_and_thousand_parts(i) if self.lex.whole_count_before_part else [])
 
     def _zero_and_thousand_parts(self, i: int) -> list[Parse]:
-        """A count of zero, or from a thousand to below a million, written in
+        """A count of zero, or of a thousand or more, written in
         words before a part word: "nolla viidesosaa" is 0 and "ezer harmad"
-        1000/3. A count with a joiner stays a mixed number. A part word that
+        1000/3. A joiner before a count below the parts leaves a mixed number. A part word that
         is also an ordinal form is left to the ordinal ("tuhannesta
         neljännestä" is 1004th), and a part word after punctuation starts a new
         phrase. After a partitive cue in the clause, a count of a thousand or
-        more is the whole that the part is taken of."""
+        more is the whole that the part is taken of. Where the orthography joins a
+        small count to the thousand, a small count that stands apart counts the
+        parts alone."""
+        # "ein|undzwanzigtausend Drittel", "hundre og | tjue tusen tredeler": the count starts before ``i``.
+        # "öt és | ezer harmad" is 5 and 1000/3, and "ein und | zwanzig tausend Drittel" can be 21000/3
+        if i and (self.tokens[i].glued or self._is_word(i - 1, self.lex.joiners)
+                  and (any(run[-1].end > i for run in self.cardinals(i - 2))
+                       or self.lex.tens_order != TensOrder.TEN_UNIT and self._readings(i, "ten") and self._readings(i - 2, "unit"))):
+            return []
         start = i
         while start and self.tokens[start].links_to_previous():
             start -= 1
@@ -1755,13 +1844,29 @@ class Grammar:
         score = i and self.tokens[i].links_to_previous() and self.tens_units(i - 1)  # "tri nula" is a result
         counts = [(end, value) for end, value in self.tens_units(i) if value == "0" and not score]
         if not partitive:
-            counts += [(end, value) for end, value in self._thousands(i) if len(value) <= 6]
+            counts += self._thousands(i)
         found = []
         for end, numerator in counts:
             if end >= len(self.tokens) or self.tokens[end].glued or not self.tokens[end].links_to_previous() \
-                    or any(t.is_digits or t.norm in self.lex.joiners for t in self.tokens[i:end]):
+                    or any(t.is_digits for t in self.tokens[i:end]):
                 continue
-            denominators = [(end + 1, e.value, e.ambiguous) for e in self._readings(end, "denominator")
+            # "hiru milioi laurden": the reader of a fraction after a scale word takes it
+            if self.lex.fraction_after_scale and any(stop == end for stop, *_ in self.multipliers(end - 1)):
+                continue
+            rest = self._joined_rest(i, end)
+            # "två tusen tre hundradelar": the last word is a count of its own
+            word = end - 1
+            while self.tokens[word].glued:
+                word -= 1
+            if self.lex.small_count_apart_counts_parts and word > i and not self._is_word(word - 1, self.lex.joiners) \
+                    and any(stop == end and len(value) <= 2 for stop, value in self.small(word, nonzero=True)):
+                continue
+            # "tusen halva priser": before a noun the half is an adjective
+            half = bool(self._readings(end, "half"))
+            if half and not self._ends_part(end + 1):
+                continue
+            denominators = [(end + 1, e.value, e.ambiguous and not (half and e.plural and self._half_is_part(end)))
+                            for e in self._readings(end, "denominator")
                             if not self.lex.fraction_agreement or e.invariant
                             or e.plural != self._singular_count(numerator)]
             if numerator != "0":  # "nulla kétszázad" stays two readings
@@ -1773,8 +1878,18 @@ class Grammar:
                       for stop, value, ambiguous in denominators
                       # a common noun takes a thousand things, not a thousand parts
                       if (not ambiguous or numerator == "0" and not self.lex.fraction_agreement)
+                      # "tusen og to hundredeler" is 1000 and 2/100, "tusen og to halve" 1002/2
+                      and not (rest and _less(Rational(rest), Rational(value)))
                       and not any(e.ordinal or e.role in ("ordinal", "ordinal_scale") for e in self._entries(stop - 1))]
         return found
+
+    def _joined_rest(self, i: int, end: int) -> str | None:
+        """The count below a thousand from the last joiner between ``i`` and ``end`` to ``end``: "2" in "tusen og to".
+        A joiner inside a written word does not count."""
+        for k in range(end - 1, i, -1):
+            if not self.tokens[k].glued and self._is_word(k, self.lex.joiners):
+                return next((value for stop, value in self.small(k + 1, nonzero=True) if stop == end), None)
+        return None
 
     def _plural_ordinal_parts(self, i: int, end: int, numerator: str) -> list[Parse]:
         """The count from ``i`` to ``end`` over a plural ordinal of several words after it. A homograph
@@ -2051,10 +2166,18 @@ class Grammar:
             last_group_counts = by_place and len(run) > 1 and not run[-1].exponent
             # "soixante-dixième": a ten that takes a teen takes a teen ordinal
             teens = any(t.teens for t in self._readings(start - 1, "ten")) and bool(run)
+            # "20 first" is 20 and 1st, and "the 100 thousandth" is one ordinal; where a spaced count
+            # names parts, an article makes a part word the ordinal: fy "de 100 tredde" is 103rd, not 100/3
+            digits_before = prefix is not None and self.tokens[start - 1].is_digits and not (
+                self.lex.spaced_count_names_parts and self._after_article(i)
+                and (self._readings(start, "denominator") or any(t.glued for t in self.tokens[start + 1:start + 2])))
             for j in positions:
-                found += self._ordinal_words(j, run, run_parts + _joined(start, j),
-                                             scales=not by_place or (j == start and not last_group_counts),
-                                             teens=teens, one_is_fraction=one_is_fraction)
+                scales = not by_place or (j == start and not last_group_counts)
+                # a joiner between them joins: "100 and first" is 101st
+                if digits_before and j == start and not scales:
+                    continue
+                found += self._ordinal_words(j, run, run_parts + _joined(start, j), scales=scales, teens=teens,
+                                             one_is_fraction=one_is_fraction, only_scales=digits_before and j == start)
                 # nn "tusen og hundrede": the joiner that stands before a round hundred
                 if by_place and j != start and self.lex.joiner_before_round_hundred and run[-1].exponent >= THOUSAND \
                         and any(s.exponent == 2 for s in self._readings(j, "ordinal_scale")):

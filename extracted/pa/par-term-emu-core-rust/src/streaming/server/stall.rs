@@ -3,9 +3,11 @@
 //! resetting it.
 
 use super::*;
+use http2_idle::Http2Activity;
 use std::future::Future;
 use std::pin::Pin;
-use std::sync::atomic::AtomicU64;
+use std::sync::atomic::{AtomicBool, AtomicU64};
+use std::sync::OnceLock;
 use std::task::{Context, Poll};
 use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 use tokio::time::Instant;
@@ -24,16 +26,62 @@ const SHUTDOWN_DRAIN: Duration = Duration::from_secs(2);
 /// so one large frame would show no progress until the peer had drained it.
 const MAX_SOCKET_WRITE: usize = 64 * 1024;
 
-/// Bytes a connection's socket has accepted so far.
+/// Bytes a connection's socket has accepted so far, and whether it refused
+/// the last write.
 #[derive(Debug, Clone, Default)]
-pub(super) struct Progress(Arc<AtomicU64>);
+pub(super) struct Progress(
+    Arc<AtomicU64>,
+    Arc<AtomicBool>,
+    Arc<AtomicBool>,
+    Arc<OnceLock<RawHandle>>,
+);
 
 impl Progress {
-    fn get(&self) -> u64 {
+    pub(super) fn get(&self) -> u64 {
         self.0.load(Ordering::Relaxed)
     }
 
+    /// Note the connection's socket, for [`Self::linger`].
+    pub(super) fn set_socket(&self, stream: &TcpStream) {
+        #[cfg(unix)]
+        let raw = std::os::fd::AsRawFd::as_raw_fd(stream);
+        #[cfg(windows)]
+        let raw = std::os::windows::io::AsRawSocket::as_raw_socket(stream);
+        let _ = self.3.set(raw);
+    }
+
+    /// A second handle on the socket, to take before the server closes a
+    /// WebSocket. Call it only while the connection is held: the noted handle
+    /// is not valid after it.
+    ///
+    /// [`Linger::finish`] ends the whole TCP stream's output, so a WebSocket
+    /// must have its connection to itself: do not enable HTTP/2 extended
+    /// CONNECT (RFC 8441) on either listener.
+    pub(super) fn linger(&self) -> Linger {
+        Linger(self.3.get().and_then(|&raw| {
+            // SAFETY: by this method's contract the connection, which owns
+            // the socket, is alive for the duration of the call.
+            #[cfg(unix)]
+            let owned = unsafe { std::os::fd::BorrowedFd::borrow_raw(raw) }.try_clone_to_owned();
+            #[cfg(windows)]
+            let owned = unsafe { std::os::windows::io::BorrowedSocket::borrow_raw(raw) }
+                .try_clone_to_owned();
+            owned.ok().map(std::net::TcpStream::from)
+        }))
+    }
+
+    /// The connection became a WebSocket, whose sends [`Bounded`] bounds.
+    pub(super) fn upgraded(&self) {
+        self.2.store(true, Ordering::Relaxed);
+    }
+
+    /// Output is waiting for the peer to read what was sent before it.
+    pub(super) fn blocked(&self) -> bool {
+        self.1.load(Ordering::Relaxed)
+    }
+
     fn add(&self, written: &Poll<std::io::Result<usize>>) {
+        self.1.store(written.is_pending(), Ordering::Relaxed);
         if let Poll::Ready(Ok(n)) = written {
             self.0.fetch_add(*n as u64, Ordering::Relaxed);
         }
@@ -45,6 +93,10 @@ impl Progress {
 pub(super) struct ProgressIo<S> {
     inner: S,
     progress: Progress,
+    /// Set on an HTTP connection, which has no other bound on its responses.
+    limit: Option<Duration>,
+    /// Runs while the socket refuses output.
+    stalled: Option<Pin<Box<tokio::time::Sleep>>>,
 }
 
 impl<S> ProgressIo<S> {
@@ -52,11 +104,44 @@ impl<S> ProgressIo<S> {
         Self {
             inner,
             progress: Progress::default(),
+            limit: None,
+            stalled: None,
+        }
+    }
+
+    /// [`Self::new`] counting into `progress`.
+    pub(super) fn with_progress(inner: S, progress: Progress) -> Self {
+        Self {
+            progress,
+            ..Self::new(inner)
         }
     }
 
     pub(super) fn progress(&self) -> Progress {
         self.progress.clone()
+    }
+
+    /// Fail a write once the socket has accepted nothing for the limit.
+    fn bound(
+        &mut self,
+        cx: &mut Context<'_>,
+        written: Poll<std::io::Result<usize>>,
+    ) -> Poll<std::io::Result<usize>> {
+        self.progress.add(&written);
+        let limit = self
+            .limit
+            .filter(|_| !self.progress.2.load(Ordering::Relaxed));
+        let (Some(limit), true) = (limit, written.is_pending()) else {
+            self.stalled = None;
+            return written;
+        };
+        let timer = self
+            .stalled
+            .get_or_insert_with(|| Box::pin(tokio::time::sleep(limit)));
+        timer
+            .as_mut()
+            .poll(cx)
+            .map(|()| Err(std::io::ErrorKind::TimedOut.into()))
     }
 }
 
@@ -78,8 +163,7 @@ impl<S: AsyncWrite + Unpin> AsyncWrite for ProgressIo<S> {
     ) -> Poll<std::io::Result<usize>> {
         let buf = &buf[..buf.len().min(MAX_SOCKET_WRITE)];
         let written = Pin::new(&mut self.inner).poll_write(cx, buf);
-        self.progress.add(&written);
-        written
+        self.bound(cx, written)
     }
 
     fn poll_write_vectored(
@@ -102,8 +186,7 @@ impl<S: AsyncWrite + Unpin> AsyncWrite for ProgressIo<S> {
             return self.poll_write(cx, first);
         }
         let written = Pin::new(&mut self.inner).poll_write_vectored(cx, &bufs[..whole]);
-        self.progress.add(&written);
-        written
+        self.bound(cx, written)
     }
 
     fn is_write_vectored(&self) -> bool {
@@ -116,6 +199,45 @@ impl<S: AsyncWrite + Unpin> AsyncWrite for ProgressIo<S> {
 
     fn poll_shutdown(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<std::io::Result<()>> {
         Pin::new(&mut self.inner).poll_shutdown(cx)
+    }
+}
+
+#[cfg(unix)]
+type RawHandle = std::os::fd::RawFd;
+#[cfg(windows)]
+type RawHandle = std::os::windows::io::RawSocket;
+
+/// The longest a closed connection's input is read and discarded, in all. It
+/// is inside [`SHUTDOWN_DRAIN`].
+const CLOSE_DRAIN: Duration = Duration::from_secs(1);
+
+/// What keeps a socket open after its WebSocket is dropped (RFC 6455
+/// §7.1.1). A socket closed with input unread sends a reset, and the peer then
+/// discards what it had not read, the Close frame included.
+pub(super) struct Linger(Option<std::net::TcpStream>);
+
+impl Linger {
+    /// End the output, then discard input until the peer's end of stream or
+    /// [`CLOSE_DRAIN`]. Call it with the Close frame sent and the WebSocket
+    /// dropped.
+    pub(super) async fn finish(self) {
+        let Some(stream) = self.0 else { return };
+        let _ = stream.shutdown(std::net::Shutdown::Write);
+        let Ok(stream) = TcpStream::from_std(stream) else {
+            return;
+        };
+        let mut discard = [0u8; 4096];
+        let _ = tokio::time::timeout(CLOSE_DRAIN, async {
+            while stream.readable().await.is_ok() {
+                match stream.try_read(&mut discard) {
+                    Ok(0) => break,
+                    Ok(_) => tokio::task::yield_now().await,
+                    Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {}
+                    Err(_) => break,
+                }
+            }
+        })
+        .await;
     }
 }
 
@@ -210,12 +332,27 @@ impl<T: WsTransport> Bounded<T> {
         self.inner.take_heard()
     }
 
+    pub(super) fn take_pong(&mut self) -> Option<Vec<u8>> {
+        self.inner.take_pong()
+    }
+
+    /// The bytes the socket has accepted so far.
+    pub(super) fn accepted(&self) -> u64 {
+        self.progress.get()
+    }
+
+    /// The linger for this connection, or none after a stall, whose socket is
+    /// dropped on purpose.
+    pub(super) fn linger(&self) -> Option<Linger> {
+        (!self.stalled).then(|| self.progress.linger())
+    }
+
     pub(super) async fn send(&mut self, msg: ServerMessage) -> Result<()> {
         bounded!(self, self.inner.send(msg))
     }
 
-    pub(super) async fn ping(&mut self) -> Result<()> {
-        bounded!(self, self.inner.ping())
+    pub(super) async fn ping(&mut self, payload: [u8; 8]) -> Result<()> {
+        bounded!(self, self.inner.ping(payload))
     }
 
     pub(super) async fn close(self, code: Option<(u16, &'static str)>) -> Result<()> {
@@ -240,69 +377,26 @@ pub(super) fn set_nodelay(stream: &TcpStream) {
     }
 }
 
-/// The HTTP listener: each accepted socket counts its writes.
-pub(super) struct ProgressListener(pub(super) TcpListener);
-
-impl axum::serve::Listener for ProgressListener {
-    type Io = ProgressIo<TcpStream>;
-    type Addr = std::net::SocketAddr;
-
-    async fn accept(&mut self) -> (Self::Io, Self::Addr) {
-        let (stream, addr) = axum::serve::Listener::accept(&mut self.0).await;
-        set_nodelay(&stream);
-        (ProgressIo::new(stream), addr)
-    }
-
-    fn local_addr(&self) -> std::io::Result<Self::Addr> {
-        self.0.local_addr()
-    }
-}
-
-/// What the plain HTTP listener knows about a connection.
-#[derive(Debug, Clone)]
-pub(super) struct PeerInfo {
-    addr: std::net::SocketAddr,
-    progress: Progress,
-}
-
-impl axum::extract::connect_info::Connected<axum::serve::IncomingStream<'_, ProgressListener>>
-    for PeerInfo
-{
-    fn connect_info(stream: axum::serve::IncomingStream<'_, ProgressListener>) -> Self {
-        Self {
-            addr: *stream.remote_addr(),
-            progress: stream.io().progress(),
-        }
-    }
-}
-
-/// Split [`PeerInfo`] into the two request extensions the handlers read.
-pub(super) async fn peer_info_middleware(
-    mut req: axum::http::Request<axum::body::Body>,
-    next: axum::middleware::Next,
-) -> axum::response::Response {
-    use axum::extract::ConnectInfo;
-    if let Some(ConnectInfo(peer)) = req.extensions().get::<ConnectInfo<PeerInfo>>().cloned() {
-        req.extensions_mut().insert(ConnectInfo(peer.addr));
-        req.extensions_mut().insert(peer.progress);
-    }
-    next.run(req).await
-}
-
-/// The HTTPS counterpart of [`ProgressListener`], run before the TLS accept.
+/// The HTTP and HTTPS acceptor: each accepted socket counts its writes, and
+/// is closed once it has refused them for the given time, unless it was
+/// upgraded. On HTTPS it runs before the TLS accept.
 #[derive(Debug, Clone, Copy)]
-pub(super) struct ProgressAcceptor;
+pub(super) struct ProgressAcceptor(pub(super) Duration);
 
 impl<S> axum_server::accept::Accept<TcpStream, S> for ProgressAcceptor {
     type Stream = ProgressIo<TcpStream>;
-    type Service = axum::middleware::AddExtension<S, Progress>;
+    type Service =
+        axum::middleware::AddExtension<axum::middleware::AddExtension<S, Progress>, Http2Activity>;
     type Future = std::future::Ready<std::io::Result<(Self::Stream, Self::Service)>>;
 
     fn accept(&self, stream: TcpStream, service: S) -> Self::Future {
         use tower::Layer;
         set_nodelay(&stream);
-        let io = ProgressIo::new(stream);
+        let mut io = ProgressIo::new(stream);
+        io.limit = Some(self.0);
+        io.progress.set_socket(&io.inner);
         let service = axum::Extension(io.progress()).layer(service);
+        let service = axum::Extension(Http2Activity::default()).layer(service);
         std::future::ready(Ok((io, service)))
     }
 }
@@ -311,6 +405,23 @@ impl<S> axum_server::accept::Accept<TcpStream, S> for ProgressAcceptor {
 mod tests {
     use super::*;
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    /// A refused write fails at the limit, but not on an upgraded connection.
+    #[tokio::test(start_paused = true)]
+    async fn only_an_unupgraded_socket_is_bounded() {
+        let limit = Duration::from_secs(10);
+        for upgraded in [false, true] {
+            let (_peer, server) = tokio::io::duplex(8);
+            let mut server = ProgressIo::new(server);
+            server.limit = Some(limit);
+            if upgraded {
+                server.progress().upgraded();
+            }
+            let write = server.write_all(&[0; 64]);
+            let ended = tokio::time::timeout(limit * 3, write).await;
+            assert_eq!(ended.is_ok(), !upgraded);
+        }
+    }
 
     /// STREAMCONN-03: the bound is on lack of progress, not on send time.
     #[tokio::test(start_paused = true)]
@@ -372,19 +483,16 @@ mod tests {
     /// STREAMCONN-15: both HTTP accept paths turn Nagle off.
     #[tokio::test]
     async fn http_accept_paths_set_nodelay() {
-        use axum::serve::Listener;
         use axum_server::accept::Accept;
         let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
         let addr = listener.local_addr().expect("addr");
 
-        let mut plain = ProgressListener(listener);
         let _client = TcpStream::connect(addr).await.expect("connect");
-        let (io, _) = plain.accept().await;
-        assert!(io.inner.nodelay().expect("nodelay"), "plain HTTP");
-
-        let _client = TcpStream::connect(addr).await.expect("connect");
-        let (stream, _) = plain.0.accept().await.expect("accept");
-        let (io, _) = ProgressAcceptor.accept(stream, ()).await.expect("acceptor");
-        assert!(io.inner.nodelay().expect("nodelay"), "HTTPS");
+        let (stream, _) = listener.accept().await.expect("accept");
+        let (io, _) = ProgressAcceptor(Duration::from_secs(10))
+            .accept(stream, ())
+            .await
+            .expect("acceptor");
+        assert!(io.inner.nodelay().expect("nodelay"));
     }
 }

@@ -9,16 +9,13 @@ import stat
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 
-from ......generated.code_state import NOT_COMPARED
+from ......generated.code_state import LFS_FILE, MAX_FILE_BYTES, NOT_COMPARED, OVER_1_MB
 from ..changed_file import (
     ADDED,
-    LFS_FILE,
-    MAX_FILE_BYTES,
     MAX_NAMED_ALIKE,
     MODIFIED,
     NEVER_ADDED,
     NOT_READABLE,
-    OVER_1_MB,
     ChangedFile,
     LargeFileBudget,
     describe_file_on_disk,

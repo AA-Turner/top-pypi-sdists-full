@@ -2186,6 +2186,11 @@ class SumoTrafficBackend(TrafficBackend):
         tc = self._traci
         lane = tc.vehicle.getLaneIndex(sumo_id)
         step = _lane_step(direction, self._lefthand)
+        if not self._lane_exists(sumo_id, lane + step, direction, along_route=True):
+            # Not aimed anywhere, as the TrafficManager's is not: an earlier
+            # change's target would read as settled.
+            self._lane_targets.pop(sumo_id, None)
+            return
         if not self._lane_change_allowed(sumo_id, step):
             # SUMO obeys the line (a solid one, as roadgen reads the map),
             # where CARLA's TrafficManager would cross it.
@@ -2198,6 +2203,90 @@ class SumoTrafficBackend(TrafficBackend):
             )
         tc.vehicle.changeLane(sumo_id, lane + step, LANE_CHANGE_DURATION_S)
         self._lane_targets[sumo_id] = lane + step
+
+    def _lane_exists(
+        self,
+        sumo_id: str,
+        target_lane: int,
+        direction: LaneChangeDirection,
+        along_route: bool = False,
+    ) -> bool:
+        """Whether *sumo_id* has a lane *target_lane* to change into; warns,
+        as the TrafficManager does, when it has not (#4265).
+
+        SUMO takes a ``changeLane`` to a lane there is not and ignores it, and
+        its change permissions of a lane there is not are every class's.  A
+        stretched crossing is steered on the edge the vehicle is on, so the
+        lane has to be there.
+
+        A lane change asked of SUMO *along_route* (``changeLane``) is checked
+        along the road ahead: SUMO compares the vehicle's lane index with the
+        one asked for at each step of the lane change's duration, so a lane
+        index past the edge's last lane, or -1, moves the vehicle over on any
+        lane ahead with a lane beside it that way.  It is refused only when
+        none of the lanes it can reach (:meth:`_reachable_lanes`) has one; else
+        it is asked of SUMO as it always was, its target recorded as SUMO's
+        lane index (one off the edge never reads as finished).
+        """
+        tc = self._traci
+        here = str(tc.vehicle.getRoadID(sumo_id))
+        lanes = int(tc.edge.getLaneNumber(here))
+        if 0 <= target_lane < lanes:
+            return True
+        if along_route:
+            try:
+                reachable = self._reachable_lanes(sumo_id)
+                for lane in reachable:
+                    edge, index = lane_edge(lane), int(lane.rsplit("_", 1)[1])
+                    if target_lane < 0 and index > 0:
+                        return True
+                    if target_lane >= 0 and index < (
+                        int(tc.edge.getLaneNumber(edge)) - 1
+                    ):
+                        return True
+            except Exception:  # noqa: BLE001 - when in doubt, SUMO decides
+                return True
+        logger.warning("SUMO: %s: no lane %s to change into", sumo_id, direction.value)
+        return False
+
+    def _reachable_lanes(self, sumo_id: str) -> set[str]:
+        """The lanes *sumo_id* can drive onto from its own along what is left
+        of its route without changing lane: its own, and those its lane's
+        links lead to, edge after edge of the route, with the junctions'
+        internal lanes between them.
+
+        Only the lanes a link leads to, not every lane of the edges reached:
+        with every lane of the edge it is on, a vehicle on the kerb lane of a
+        two-lane road would always have a lane to the right (#4265).  A lane
+        beside these is reached only by a lane change: the one asked for
+        moves the vehicle there only from one of these that has a lane
+        beside it that way, which is asked of SUMO anyway.  Where a
+        lane change of SUMO's own would take it is not foreseen.
+        """
+        tc = self._traci
+        route = [str(edge) for edge in tc.vehicle.getRoute(sumo_id)]
+        here = int(tc.vehicle.getRouteIndex(sumo_id))
+        lane = str(tc.vehicle.getLaneID(sumo_id))
+        # An internal lane leads onto the route's next edge.
+        waiting = [(lane, here + 1 if lane.startswith(":") else here)]
+        seen: set[tuple[str, int]] = set()
+        while waiting:
+            lane, index = waiting.pop()
+            if (lane, index) in seen or not 0 <= index < len(route):
+                continue
+            seen.add((lane, index))
+            internal = lane.startswith(":")
+            if not internal and lane_edge(lane) != route[index]:
+                continue
+            following = index if internal else index + 1
+            if following >= len(route):
+                continue
+            for link in tc.lane.getLinks(lane):
+                to, via = str(link[0]), str(link[4])
+                if lane_edge(to) != route[following]:
+                    continue
+                waiting.append((via if via else to, following))
+        return {lane for lane, _ in seen}
 
     def _lane_change_allowed(self, sumo_id: str, step: int) -> bool:
         """Whether the marking lets *sumo_id* cross *step* lanes from its own."""
@@ -2287,6 +2376,12 @@ class SumoTrafficBackend(TrafficBackend):
         step = _lane_step(request.direction, self._lefthand)
         lane = tc.vehicle.getLaneIndex(sumo_id)
         edge = tc.vehicle.getRoadID(sumo_id)
+        if not edge.startswith(":") and not self._lane_exists(
+            sumo_id, lane + step, request.direction
+        ):
+            self._end_lane_change_request(request)
+            self._lane_change_requests.pop(sumo_id, None)
+            return
         if edge.startswith(":") or not self._lane_change_allowed(sumo_id, step):
             logger.warning(
                 "SUMO: a lane change %s is not allowed for %s on %s; it will not "
@@ -2801,7 +2896,8 @@ class SumoTrafficBackend(TrafficBackend):
 
         The vehicle stays in SUMO -- SUMO's own traffic still has to see it --
         but as one CARLA drives, like the ego: its pose is pushed in every tick
-        rather than pulled out.
+        rather than pulled out.  A lane change it waits to start or is
+        stretched over is dropped, as :meth:`cancel_lane_change` drops it.
         """
         if self._tm_drives_scenario:
             self._tm.release(entity, world)
@@ -2815,6 +2911,11 @@ class SumoTrafficBackend(TrafficBackend):
             # Not in SUMO yet: start() publishes it rather than driving it.
             return
         self._driven.pop(sumo_id, None)
+        # A lane change still waiting or being stretched is dropped, as
+        # cancel_lane_change drops it: carried on, it would act on a vehicle
+        # CARLA drives, and the lane-change mode saved below would be its
+        # external one, SUMO's lane changes off after resume() (#4203).
+        self._drop_released_lane_change(sumo_id)
         actor = getattr(entity, "actor", None)
         if actor is None:
             return
@@ -2827,6 +2928,30 @@ class SumoTrafficBackend(TrafficBackend):
             speed_mode = modes[0] if unstuck is None else unstuck
             self._handed[id(entity)] = (sumo_id, speed_mode, modes[1])
         logger.info("SUMO: %s released; it is published from CARLA now", sumo_id)
+
+    def _drop_released_lane_change(self, sumo_id: str) -> None:
+        """Drop the lane change *sumo_id* waits to start or is stretched over,
+        released mid-way, and give it its own lane changes, lateral limits and
+        speed back; its lane change never reads as finished.  One SUMO was
+        asked for at once (``changeLane``) is left as it is."""
+        pending = self._lane_change_requests.pop(sumo_id, None)
+        if pending is None:
+            return
+        self._lane_targets.pop(sumo_id, None)
+        try:
+            self._end_lane_change_request(pending)
+        except Exception as exc:  # noqa: BLE001 - one must not end the run
+            logger.warning(
+                "SUMO could not drop the lane change of released %s: %s",
+                sumo_id,
+                exc,
+            )
+            return
+        logger.info(
+            "SUMO: %s released; the %s lane change asked of it will not happen",
+            sumo_id,
+            pending.direction.value,
+        )
 
     def resume(self, entity: Any, world: Any) -> None:
         """Drive *entity* in SUMO again, from where CARLA has it now.

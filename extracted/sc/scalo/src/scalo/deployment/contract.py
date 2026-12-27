@@ -34,6 +34,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 from scalo.deployment.addon import AddonBinary
 from scalo.deployment.memory_profile import MemoryProfile
 
+from ._schema_version import DEFAULT_SCHEMA_VERSION, MAX_SUPPORTED_SCHEMA_VERSION
 from .capability import Capability
 from .contract_identity import DEFAULT_LABEL_NAMESPACE
 from .emit import DIAL_KEYWORD, DIAL_TIERS
@@ -43,10 +44,7 @@ from .registry import DEFAULT_BASE_IMAGE, DEFAULT_BUILDER_IMAGE, DEFAULT_PYTHON_
 
 
 class ImageProfile(StrEnum):
-    """Container image profile -- controls what goes into the generated Dockerfile.
-
-    Both profiles use the same linking strategy (dynamic). The difference is
-    optimisation level, debug tooling, and image metadata.
+    """Container image profile: which packages and labels the generated image has.
 
     Image tagging convention:
 
@@ -57,11 +55,10 @@ class ImageProfile(StrEnum):
     """
 
     PRODUCTION = "production"
-    """Minimal production image -- stripped binary, no debug tools."""
+    """Adds no diagnostic tools."""
 
     DEVELOPMENT = "development"
-    """Development image -- includes diagnostic tools (bash, strace, tcpdump,
-    procps, dnsutils, net-tools). Same binary, same linking."""
+    """Adds curl, netcat, ping, bash, strace, tcpdump, procps, dnsutils, net-tools, less and jq."""
 
 
 class ServiceAccount(StrEnum):
@@ -79,9 +76,6 @@ class ServiceAccount(StrEnum):
 
 # ---- Defaults (module-level so they appear in JSON Schema docs) -------------
 
-# Must equal scalo-rs's CONTRACT_SCHEMA_VERSION, the version data/contract.schema.json pins.
-DEFAULT_SCHEMA_VERSION = 4
-MAX_SUPPORTED_SCHEMA_VERSION = 4
 
 _U32_MAX = 2**32 - 1
 """The largest value scalo-rs reads into a ``u32`` field."""
@@ -743,8 +737,7 @@ class DeploymentContract(BaseModel):
     It is still on by default because Compose DOES use it, and Compose is a
     supported target. Set False for images that only ever run in K8s.
 
-    ``curl`` stays in the image either way: the standard keeps small debug
-    utilities, and it earns its place on those merits.
+    The check uses bash builtins, so it needs no ``curl``.
     """
 
     oci_labels: OciLabels = Field(default_factory=OciLabels)

@@ -10,9 +10,11 @@ from types import ModuleType
 import pytest
 
 from shipmill.autonomy import Hold
+from shipmill.commands.gate import CONFIG_COPY, Prechecker
 from shipmill.commands.state_intake import Intake
+from shipmill.domain.gate.gate_records import Action
 from shipmill.domain.gate.watch_row import WatchRow as Finding
-from shipmill.gate import CONFIG_COPY, Action, Prechecker, state_dir
+from shipmill.host.git import state_dir
 from shipmill.reconcile.state_read import StateRead, watch_words
 
 from . import watch_out

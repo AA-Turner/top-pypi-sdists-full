@@ -3,14 +3,15 @@ use indexmap::IndexMap;
 use crate::build::policy::walk::Candidate;
 use crate::build::policy::{Matcher, PolicyLayer, PolicySource, Role};
 use crate::error::{ConfigError, MarsError};
-use crate::models::{self, ModelAlias, ModelsCache};
+use crate::models::{ModelAlias, ModelsCache};
 use mars_schema::alias::{NamedModel, name_literal_model, name_model};
 
-pub(super) struct ResolvedModel<'a> {
+pub(super) struct ResolvedModel {
     pub(super) model_token: String,
     pub(super) model_source: PolicySource,
     pub(super) model: String,
-    pub(super) alias: Option<&'a ModelAlias>,
+    /// Named by an alias, which the token is, rather than by its ID.
+    pub(super) by_alias: bool,
     pub(super) provider_for_order: Option<String>,
     pub(super) provider_constraint: Option<String>,
     pub(super) warnings: Vec<String>,
@@ -18,47 +19,23 @@ pub(super) struct ResolvedModel<'a> {
     pub(super) unresolved_alias: bool,
 }
 
-impl<'a> ResolvedModel<'a> {
+impl ResolvedModel {
     fn of(
         model_token: String,
         model_source: PolicySource,
-        named: NamedModel<'a>,
+        named: NamedModel<'_>,
         warnings: Vec<String>,
     ) -> Self {
         Self {
             model_token,
             model_source,
             model: named.id,
-            alias: named.alias,
+            by_alias: named.alias.is_some(),
             provider_for_order: named.provider,
             provider_constraint: named.provider_constraint,
             warnings,
             unresolved_alias: named.unresolved,
         }
-    }
-}
-
-/// A model token as a launch resolves it: the token and its canonical model ID.
-#[derive(Debug, Clone)]
-pub(crate) struct RoutedModel {
-    pub token: String,
-    pub model_id: String,
-}
-
-impl RoutedModel {
-    /// What `token` names in `cache`; `None` for an alias the catalog resolves to no model.
-    pub(crate) fn resolve(
-        token: &str,
-        aliases: &IndexMap<String, ModelAlias>,
-        cache: &ModelsCache,
-    ) -> Option<Self> {
-        resolve_candidate(Candidate::Asked(token), false, aliases, cache)
-            .ok()
-            .filter(|model| !model.unresolved_alias && !model.model.trim().is_empty())
-            .map(|model| Self {
-                token: model.model_token,
-                model_id: model.model,
-            })
     }
 }
 
@@ -80,12 +57,12 @@ pub(super) fn candidate_source(candidate: Candidate<'_>) -> PolicySource {
 }
 
 /// The model a step of the walk names.
-pub(super) fn resolve_candidate<'a>(
+pub(super) fn resolve_candidate(
     candidate: Candidate<'_>,
     literal_model: bool,
-    aliases: &'a IndexMap<String, ModelAlias>,
+    aliases: &IndexMap<String, ModelAlias>,
     cache: &ModelsCache,
-) -> Result<ResolvedModel<'a>, MarsError> {
+) -> Result<ResolvedModel, MarsError> {
     let source = candidate_source(candidate);
     let token = candidate.token().unwrap_or_default().to_string();
     match candidate {
@@ -104,18 +81,16 @@ pub(crate) fn model_id_of_token(
     aliases: &IndexMap<String, ModelAlias>,
     cache: &ModelsCache,
 ) -> Option<String> {
-    match aliases.get(token) {
-        Some(alias) => alias.resolve(&cache.models),
-        None => Some(models::split_provider_constrained_model_token(token).0),
-    }
+    let named = name_model(token, aliases, &cache.models).ok()?;
+    (!named.unresolved).then_some(named.id)
 }
 
-pub(super) fn resolve_model_token<'a>(
+pub(super) fn resolve_model_token(
     model_token: String,
     model_source: PolicySource,
-    aliases: &'a IndexMap<String, ModelAlias>,
+    aliases: &IndexMap<String, ModelAlias>,
     cache: &ModelsCache,
-) -> Result<ResolvedModel<'a>, MarsError> {
+) -> Result<ResolvedModel, MarsError> {
     let named = name_model(&model_token, aliases, &cache.models)
         .map_err(|message| MarsError::Config(ConfigError::Invalid { message }))?;
     let warnings = named.unresolved.then(|| {
@@ -132,7 +107,7 @@ pub(super) fn resolve_model_token<'a>(
 pub(super) fn resolve_literal_model(
     model_token: String,
     model_source: PolicySource,
-) -> ResolvedModel<'static> {
+) -> ResolvedModel {
     let named = name_literal_model(&model_token);
     ResolvedModel::of(model_token, model_source, named, Vec::new())
 }

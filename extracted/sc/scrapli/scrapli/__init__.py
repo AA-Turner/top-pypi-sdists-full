@@ -12,11 +12,11 @@ from scrapli.transport import TelnetOptions as TransportTelnetOptions
 from scrapli.transport import TestOptions as TransportTestOptions
 
 # set in ci on release
-__version__ = "2026.11.12"
-__semver_version__ = "2.0.4"
-__calendar_version__ = "2026.11.12"
+__version__ = "2026.12.26"
+__semver_version__ = "2.0.5"
+__calendar_version__ = "2026.12.26"
 
-__definitions_version__ = "0.0.6"
+__definitions_version__ = "0.0.8"
 
 __all__ = (
     "AuthOptions",

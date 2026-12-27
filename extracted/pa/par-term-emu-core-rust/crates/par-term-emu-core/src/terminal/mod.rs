@@ -6,6 +6,8 @@
 // Submodules
 pub mod action;
 mod apc_filter;
+#[cfg(feature = "pty_session")]
+mod respawn;
 mod unfinished;
 // Fuzz-only re-export (ENH-020): the module is pub(crate), the fuzz crate is
 // an external path dependency, and cargo-fuzz is the only builder that sets
@@ -216,6 +218,13 @@ pub fn get_timestamp_us() -> u64 {
         .unwrap_or_default()
         .as_micros() as u64
 }
+
+/// The start of an OSC 133 command-executed mark that carries its command.
+const OSC133_C: &[u8] = b"133;C;";
+
+/// Stands for a `;` inside the last OSC parameter vte keeps: a byte UTF-8
+/// text never holds.
+pub(crate) const FOLDED_SEMICOLON: u8 = 0xFF;
 
 /// A terminal emulator covering VT100/VT220/VT320/VT420/VT520 sequences with
 /// iTerm2 feature parity: scrollback, true color, Sixel/iTerm2/Kitty graphics,
@@ -634,14 +643,23 @@ impl Terminal {
             let history = self.grid.scrollback_len();
             let same_width = cols == self.grid.cols();
             let mut saved_wrap = self.saved_state[0].saved_dec.pending_wrap;
-            self.grid
-                .resize_with_saved_wrap(cols, rows, &mut positions, &mut saved_wrap);
+            let covered = self.graphics.graphics_store.primary_rows(old_rows);
+            let moved_rows = self.grid.resize_with_saved_wrap(
+                cols,
+                rows,
+                &mut positions,
+                &mut saved_wrap,
+                &covered,
+            );
             self.scroll_images_off(PlacementBuffer::Primary, pushed, old_rows, history);
+            if let Some(moved_rows) = moved_rows {
+                self.reflow_images(&moved_rows);
+            }
             let (col, row, pending_wrap) = positions.cursor;
             if primary_active {
                 self.cursor.col = col;
                 self.cursor.row = row;
-                self.pending_wrap = pending_wrap;
+                self.pending_wrap = pending_wrap && self.modes.auto_wrap;
             } else {
                 self.alt_cursor.col = col;
                 self.alt_cursor.row = row;
@@ -691,6 +709,12 @@ impl Terminal {
             }
             self.grid.scrollback_len()
         };
+        if cols > 0 && rows > 0 {
+            self.graphics.graphics_store.drop_placements_from_row(rows);
+        }
+        // The regrid can advance one grid's clock past the other's; later
+        // edits must stamp above both.
+        self.sync_damage_generations();
         // Both grids' damage bitsets were resized and fully marked by their
         // resize calls: a resize reflows/redraws the whole screen, and a
         // damage-driven renderer (FFI readback) must repaint all of it.
@@ -721,11 +745,13 @@ impl Terminal {
             self.pixels.height
         );
 
-        // Update tab stops (guard against zero-width terminal)
+        // Kept columns keep their tab stops; only new ones get the default.
+        // (guard against zero-width terminal)
         if cols > 0 {
+            let kept = self.tab_stops.len();
             self.tab_stops.resize(cols, false);
-            for i in (0..cols).step_by(8) {
-                self.tab_stops[i] = true;
+            for (col, stop) in self.tab_stops.iter_mut().enumerate().skip(kept) {
+                *stop = col % 8 == 0;
             }
         }
 
@@ -765,6 +791,19 @@ impl Terminal {
         viewport_top
     }
 
+    /// Move the primary images with the rows a default-mode reflow moved.
+    fn reflow_images(&mut self, moved_rows: &[isize]) {
+        let evicted = self.grid.take_scrollback_evictions();
+        let history = self.grid.scrollback_len();
+        let keeps = self.grid.max_scrollback() > 0;
+        let store = &mut self.graphics.graphics_store;
+        // Stored anchors first: the lines the reflow pushes are counted from
+        // the trimmed history.
+        store.rebase_scrollback_after_shrink(evicted);
+        store.follow_primary_rows(moved_rows);
+        store.exchange_with_history(history, keeps);
+    }
+
     /// Move `buffer`'s images up with the `lines` a height shrink scrolled off
     /// that screen. `history` is the scrollback length before they left.
     fn scroll_images_off(
@@ -780,7 +819,7 @@ impl Terminal {
         let keeps = self.grid.max_scrollback() > 0;
         let store = &mut self.graphics.graphics_store;
         for line in 0..lines {
-            let entered = if keeps { history + line } else { 0 };
+            let entered = keeps.then_some(history + line);
             store.scroll_buffer_up(buffer, old_rows - 1, entered);
         }
         let evicted = self.grid.take_scrollback_evictions();
@@ -847,6 +886,15 @@ impl Terminal {
         );
         let scrollback = self.grid.scrollback_len();
         let alt_scrollback = self.alt_grid.scrollback_len();
+        // A shorter screen first drops the lines below the cursor: the screen
+        // row where that cut starts, for each buffer.
+        let old_rows = self.grid.rows();
+        let cut_from = |cursor_row: usize| match rows < old_rows {
+            true => rows.max(cursor_row + 1) as isize,
+            false => isize::MAX,
+        };
+        let primary_cut = cut_from(primary.cursor_row);
+        let alternate_cut = cut_from(alternate.cursor_row);
         primary.viewport_top = viewport_top.unwrap_or(scrollback);
 
         self.grid.resize_xterm(cols, rows, true, &mut primary);
@@ -858,6 +906,11 @@ impl Terminal {
         // nothing else follows the alternate screen.
         let primary_reflow = self.grid.buffer_reflow();
         let alternate_reflow = self.alt_grid.take_buffer_reflow();
+        if let Some(reflow) = primary_reflow {
+            self.graphics
+                .graphics_store
+                .reflow_scrollback(|row| reflow.follow(row));
+        }
         if primary_reflow.is_some() || alternate_reflow.is_some() {
             let new_base = self.grid.scrollback_len() as isize;
             let alternate_base = self.alt_grid.scrollback_len() as isize;
@@ -869,13 +922,26 @@ impl Terminal {
             let follow = |reflow: Option<&crate::grid::BufferReflow>,
                           old_scrollback: isize,
                           new_base: isize,
+                          cut: isize,
                           top: isize|
              -> isize {
+                // A cut line's image goes past the screen to be dropped.
+                if top >= cut {
+                    return rows as isize;
+                }
                 let Some(reflow) = reflow else {
                     return top;
                 };
                 let old = old_scrollback + top;
                 let last = reflow.lines.len() as isize - 1;
+                // A narrower reflow cuts lines off the bottom too: nothing at
+                // or below the line survived, and no lines could join.
+                if cols <= old_cols
+                    && (reflow.trimmed as isize..=last).contains(&old)
+                    && reflow.lines[old as usize..].iter().all(Option::is_none)
+                {
+                    return rows as isize;
+                }
                 let line = if (0..=last).contains(&old) {
                     reflow.follow(old as usize).map(|line| line as isize)
                 } else {
@@ -884,16 +950,21 @@ impl Terminal {
                 line.unwrap_or(old - reflow.trimmed as isize) - new_base
             };
             self.graphics.graphics_store.move_placements(
-                |top| follow(primary_reflow, old_scrollback, new_base, top),
+                |top| follow(primary_reflow, old_scrollback, new_base, primary_cut, top),
                 |top| {
                     follow(
                         alternate_reflow.as_ref(),
                         old_alternate_scrollback,
                         alternate_base,
+                        alternate_cut,
                         top,
                     )
                 },
             );
+            // Lines cross between history and screen, their images with them.
+            self.graphics
+                .graphics_store
+                .exchange_with_history(new_base as usize, self.grid.max_scrollback() > 0);
         }
 
         let place = |cursor: &mut Cursor, positions: &BufferPositions| {
@@ -1166,6 +1237,9 @@ impl Terminal {
                             graphic.set_cell_dimensions(cell_width, cell_height);
                             let span_rows = graphic.cell_span(cell_width, cell_height).1;
                             let image_id = graphic.id;
+                            let row = graphic.position.1;
+                            // A relative placement never moves the cursor.
+                            let relative = graphic.parent_image_id.is_some();
                             self.add_placement(graphic);
                             // Graphic landed on screen: notify like the Sixel
                             // (DCS) and iTerm2 inline paths do, so observers
@@ -1175,9 +1249,9 @@ impl Terminal {
                             self.events
                                 .push(crate::terminal::TerminalEvent::GraphicsAdded {
                                     image_id,
-                                    row: position.1,
+                                    row,
                                 });
-                            if !self.kitty_parser.suppress_cursor_move {
+                            if !relative && !self.kitty_parser.suppress_cursor_move {
                                 // Kitty TGP: a placement at the cursor moves it
                                 // to the first line below the image unless C=1
                                 // suppresses the move. Written through the
@@ -1185,12 +1259,7 @@ impl Terminal {
                                 // scrollback promotion apply exactly as they
                                 // do for a multi-row text write. Virtual
                                 // placements (U=1) never move the cursor.
-                                let line_feeds =
-                                    span_rows.min(crate::graphics::MAX_PLACEMENT_LINE_FEEDS);
-                                for _ in 0..line_feeds {
-                                    self.write_char('\n');
-                                }
-                                self.write_char('\r');
+                                self.advance_past_image(span_rows);
                             }
                         }
                         Ok(
@@ -1344,6 +1413,12 @@ impl Terminal {
                 }
             }
             if self.osc_guard_step(bytes[i]) {
+                if bytes[i] == b';' && self.osc_folds_semicolon() {
+                    self.feed_guarded(&mut parser, &bytes[fed..i]);
+                    parser.advance(self, &[FOLDED_SEMICOLON]);
+                    self.parse_buffers.unfinished.follow_escaped(b";");
+                    fed = i + 1;
+                }
                 i += 1;
                 continue;
             }
@@ -1390,6 +1465,8 @@ impl Terminal {
                 if b == b']' {
                     s.osc_in_osc = true;
                     s.osc_in_flight = 0;
+                    s.osc_mark_prefix = 0;
+                    s.osc_semicolons = 0;
                 }
             }
             return true;
@@ -1408,6 +1485,12 @@ impl Terminal {
                 _ => {
                     if s.osc_in_flight >= s.max_osc_data_length {
                         return false;
+                    }
+                    if OSC133_C.get(s.osc_in_flight) == Some(&b) {
+                        s.osc_mark_prefix += 1;
+                    }
+                    if b == b';' {
+                        s.osc_semicolons += 1;
                     }
                     s.osc_in_flight += 1;
                     return true;
@@ -1483,12 +1566,22 @@ impl Terminal {
         batch
     }
 
+    /// Whether the `;` the guard just passed has to reach vte as
+    /// [`FOLDED_SEMICOLON`]. vte keeps 16 OSC parameters and drops the text
+    /// after the last one; the command of a `133;C` mark may hold any number
+    /// of `;`, so from the 16th on they stay inside that parameter.
+    fn osc_folds_semicolon(&self) -> bool {
+        let s = &self.security_state;
+        s.osc_in_osc && usize::from(s.osc_mark_prefix) == OSC133_C.len() && s.osc_semicolons >= 16
+    }
+
     /// Shared parsing/state-mutation body for [`Terminal::process`] and
     /// [`Terminal::process_deferred`]. Returns `false` if the caller should
     /// skip dispatch/cap-eviction for this call — mirrors `process()`'s
     /// original early return when data is being buffered for synchronized-
     /// update coalescing rather than parsed immediately.
     fn process_internal(&mut self, data: &[u8]) -> bool {
+        self.charset_state.rep_cells = 0;
         if self.recording_state.is_recording.load(Ordering::SeqCst) {
             self.record_event(RecordingEventType::Output, data.to_vec());
         }
@@ -1632,9 +1725,6 @@ impl Terminal {
         // Carried into the new grids below (ENH-025).
         let max_gen = self.grid.generation().max(self.alt_grid.generation());
 
-        // xterm keeps user-configured tab stops across RIS.
-        let tab_stops = self.tab_stops.clone();
-
         // The screens are blanked in place: building new ones for every RIS
         // costs time in proportion to the screen size.
         let grid = std::mem::replace(&mut self.grid, Grid::new(0, 0, 0));
@@ -1643,6 +1733,8 @@ impl Terminal {
 
         std::mem::swap(&mut fresh.host, &mut self.host);
         fresh.apply_host_config();
+        // RIS is output too: it must not refill the read's REP budget.
+        fresh.charset_state.rep_cells = self.charset_state.rep_cells;
 
         // Security policy survives; the in-flight OSC-guard fields reset
         // with the parser state they track.
@@ -1739,7 +1831,6 @@ impl Terminal {
         // The new grids' counters start at zero; raising them to the old
         // maximum keeps the reset screen dirty for every consumer (ENH-025).
         *self = fresh;
-        self.tab_stops = tab_stops;
         self.wire_output_budget();
 
         self.grid.raise_generation(max_gen);
@@ -1758,6 +1849,8 @@ impl Terminal {
             security.osc_seen_esc,
             security.osc_in_osc,
             security.osc_in_flight,
+            security.osc_mark_prefix,
+            security.osc_semicolons,
             security.osc_discard_dispatch,
         );
         self.reset();
@@ -1769,6 +1862,8 @@ impl Terminal {
             security.osc_seen_esc,
             security.osc_in_osc,
             security.osc_in_flight,
+            security.osc_mark_prefix,
+            security.osc_semicolons,
             security.osc_discard_dispatch,
         ) = osc;
     }
@@ -1858,17 +1953,15 @@ impl Terminal {
     /// Soft terminal reset (DECSTR, `CSI ! p`) per VT510.
     ///
     /// Resets the state a program can set through escapes — cursor
-    /// visibility (DECTCEM on) and position (home), IRM/DECOM/DECAWM/
+    /// visibility (DECTCEM on), IRM/DECOM/DECAWM/
     /// DECCKM/DECKPAM, selective erase (DECSCA), scroll margins (DECSTBM
     /// full screen), charsets (G0-G3 ASCII, GL=G0), SGR defaults, DECSDM,
     /// DECSACE, pushed colors, and the DECSC saved state (home, default
-    /// attributes) — while leaving screen content, scrollback, and all
-    /// embedder configuration untouched.
+    /// attributes) — while leaving screen content, scrollback, the cursor
+    /// position, and all embedder configuration untouched.
     pub fn soft_reset(&mut self) {
         let (cols, rows) = self.size();
 
-        self.cursor.col = 0;
-        self.cursor.row = 0;
         self.cursor.visible = true;
         self.modes.insert_mode = false;
         self.modes.origin_mode = false;

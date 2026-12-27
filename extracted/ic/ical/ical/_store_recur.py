@@ -1,24 +1,35 @@
-"""Internal recurrence, temporal, and schedule helpers for EventStore and TodoStore."""
+"""Internal recurrence, temporal, and schedule helpers for EventStore, TodoStore, and JournalStore."""
 
 from __future__ import annotations
 
 from collections.abc import Generator, Sequence
 import datetime
 from enum import Enum, auto
+from itertools import chain
 import logging
 from typing import Any, TypeVar
 
+from .calendar import Calendar
 from .component import adjust_recurrence_date
 from .event import Event
 from .exceptions import StoreError
-from ._iter_combinators import SeekableIterable
-from ._iter_rrule import as_rrule, has_occurrence
-from .timezone import IcsTimezoneInfo, Timezone
+from .recurrence import as_rrule, rule_is_expandable
+from .rrule.ruleset import between, first_at_or_after, has_occurrence
+from .journal import Journal
+from .timezone import Timezone, tzinfo_tz_id
 from .todo import Todo
-from .types import Period, Recur, RecurrenceId, RelatedTo, RelationshipType
+from .types import (
+    ExtraComponent,
+    ExtraProperty,
+    Period,
+    Recur,
+    RecurrenceId,
+    RelatedTo,
+    RelationshipType,
+)
+from .types.duration import add_duration
 from .tzif.timezoneinfo import TimezoneInfoError
 from .util import (
-    add_elapsed_duration,
     comparable_in_series,
     resolve_dst_gap,
     shift_wall_clock,
@@ -26,7 +37,7 @@ from .util import (
 
 _LOGGER = logging.getLogger(__name__)
 
-_T = TypeVar("_T", bound="Event | Todo")
+_T = TypeVar("_T", bound="Event | Todo | Journal")
 
 
 class TemporalClass(Enum):
@@ -58,8 +69,103 @@ def rdate_start(
     return val.start if isinstance(val, Period) else val
 
 
+def _item_tz_datetimes(
+    item: Event | Todo | Journal,
+) -> list[datetime.date | datetime.datetime | None]:
+    """Return all date/datetime fields on a component that may carry a TZID."""
+    candidates: list[datetime.date | datetime.datetime | None] = [item.dtstart]
+    if isinstance(item, Event):
+        candidates.append(item.dtend)
+    elif isinstance(item, Todo):
+        candidates.append(item.due)
+    if item.recurrence_id is not None:
+        candidates.append(RecurrenceId.to_value(item.recurrence_id))
+    for rd in item.rdate:
+        if isinstance(rd, Period):
+            candidates.append(rd.start)
+            candidates.append(rd.end)
+        else:
+            candidates.append(rd)
+    candidates.extend(item.exdate)
+    return candidates
+
+
+def _tzids_from_extras(
+    properties: Sequence[ExtraProperty],
+    components: Sequence[ExtraComponent] = (),
+) -> set[str]:
+    """Collect TZID parameter values from unrecognized properties and components."""
+    tzids: set[str] = set()
+    for prop in properties:
+        for param in prop.params or ():
+            if param.name.upper() == "TZID":
+                tzids.update(param.values)
+    for comp in components:
+        tzids.update(_tzids_from_extras(comp.properties, comp.components))
+    return tzids
+
+
+def item_tzids(item: Event | Todo | Journal) -> set[str]:
+    """Return all TZID strings referenced by an item's date/time fields and extras."""
+    tzids = _tzids_from_extras(item.extras)
+    for dtvalue in _item_tz_datetimes(item):
+        if (
+            not isinstance(dtvalue, datetime.datetime)
+            or dtvalue.tzinfo is None
+            or isinstance(dtvalue.tzinfo, datetime.timezone)
+        ):
+            continue
+        tzids.add(tzinfo_tz_id(dtvalue.tzinfo))
+    for loc in item.locations:
+        tzids.update(_tzids_from_extras(loc.extras))
+    if isinstance(item, Event):
+        for alarm in item.alarm:
+            tzids.update(_tzids_from_extras(alarm.extras))
+    elif isinstance(item, Todo):
+        for alarm in item.alarms:
+            tzids.update(_tzids_from_extras(alarm.extras))
+    return tzids
+
+
+def _iter_calendar_tzid_sets(calendar: Calendar) -> Generator[set[str], None, None]:
+    """Lazily yield TZID sets referenced across calendar for early-exit scans."""
+    if calendar.x_wr_timezone is not None:
+        yield {calendar.x_wr_timezone}
+    if cal_extra := _tzids_from_extras(calendar.extras, calendar.extra_components):
+        yield cal_extra
+    for item in chain(calendar.events, calendar.todos, calendar.journal):
+        if tzids := item_tzids(item):
+            yield tzids
+    for fb in calendar.freebusy:
+        if tzids := _tzids_from_extras(fb.extras):
+            yield tzids
+        for loc in fb.locations:
+            if tzids := _tzids_from_extras(loc.extras):
+                yield tzids
+
+
+def find_unused_timezones(
+    calendar: Calendar,
+    candidate_tzids: set[str],
+) -> set[str]:
+    """Return the subset of candidate_tzids no longer referenced on calendar.
+
+    Stops scanning as soon as every candidate TZID is confirmed in use.
+    """
+    if not candidate_tzids or not calendar.timezones:
+        return set()
+    remaining = candidate_tzids & {tz.tz_id for tz in calendar.timezones}
+    if not remaining:
+        return set()
+    for used in _iter_calendar_tzid_sets(calendar):
+        remaining -= used
+        if not remaining:
+            return set()
+    return remaining
+
+
 def collect_missing_timezones(
-    item: Event | Todo,
+    item: Event | Todo | Journal,
     timezones: list[Timezone],
     exc: type[StoreError],
 ) -> list[Timezone]:
@@ -71,20 +177,7 @@ def collect_missing_timezones(
     Custom IcsTimezoneInfo definitions are copied when absent; non-UTC
     fixed-offset datetime.timezone values raise exc.
     """
-    candidates: list[datetime.datetime | datetime.date | None] = [item.dtstart]
-    if isinstance(item, Event):
-        candidates.append(item.dtend)
-    else:
-        candidates.append(item.due)
-    if item.recurrence_id is not None:
-        candidates.append(RecurrenceId.to_value(item.recurrence_id))
-    for rd in item.rdate:
-        if isinstance(rd, Period):
-            candidates.append(rd.start)
-            candidates.append(rd.end)
-        else:
-            candidates.append(rd)
-    candidates.extend(item.exdate)
+    candidates = _item_tz_datetimes(item)
 
     seen_ids = {tz.tz_id for tz in timezones}
     added: list[Timezone] = []
@@ -99,11 +192,7 @@ def collect_missing_timezones(
         ):
             continue
         tzinfo = dtvalue.tzinfo
-        key = (
-            tzinfo.timezone.tz_id
-            if isinstance(tzinfo, IcsTimezoneInfo)
-            else str(tzinfo)
-        )
+        key = tzinfo_tz_id(tzinfo)
         # Skip already-registered TZIDs, except fixed-offset datetime.timezone
         # which must always fail even if its name collides with a registered TZID.
         if not isinstance(tzinfo, datetime.timezone) and key and key in seen_ids:
@@ -216,7 +305,7 @@ def _align_until_for_dtstart(
 
 
 def shift_end_or_due(
-    store_item: Event | Todo,
+    store_item: Event | Todo | Journal,
     dtstart: datetime.datetime | datetime.date,
     partial_update: dict[str, Any],
 ) -> dict[str, Any]:
@@ -226,6 +315,8 @@ def shift_end_or_due(
     duration is present in partial_update so inheriting from a different
     timing source never retains a stale end or duration value.
     """
+    if isinstance(store_item, Journal):
+        return {}
     if isinstance(store_item, Todo):
         end_field, end_value = "due", store_item.due
     else:
@@ -234,7 +325,7 @@ def shift_end_or_due(
         return {}
     if end_value is not None:
         return {
-            end_field: add_elapsed_duration(dtstart, store_item.computed_duration),
+            end_field: add_duration(dtstart, store_item.computed_duration),
             "duration": None,
         }
     return {
@@ -309,29 +400,27 @@ def prune_invalid_exdates(
     rdate: list[datetime.date | datetime.datetime | Period],
     dtstart: datetime.date | datetime.datetime | None,
 ) -> list[datetime.date | datetime.datetime]:
-    """Remove EXDATE values that are no longer valid recurrence occurrences."""
+    """Remove EXDATE values that are no longer valid recurrence occurrences.
+
+    A rule that cannot be expanded has no occurrences to judge EXDATEs
+    against, so they are all kept.
+    """
     if (
         not exdate
         or not dtstart
+        or (rrule is not None and not rule_is_expandable(rrule))
         or not (occurrences_iter := as_rrule(rrule, rdate, [], dtstart))
     ):
         return exdate
 
     tzinfo = tzinfo_of(dtstart)
     exdate_instants = [comparable_in_series(ex, tzinfo) for ex in exdate]
-    min_exdate_instant = min(exdate_instants)
-    max_exdate_instant = max(exdate_instants)
-    source = (
-        occurrences_iter.iter_after(min_exdate_instant)
-        if isinstance(occurrences_iter, SeekableIterable)
-        else occurrences_iter
-    )
-    allowed_occurrences = set()
-    for occ in source:
-        occ_instant = comparable_in_series(occ, tzinfo)
-        if occ_instant > max_exdate_instant:
-            break
-        allowed_occurrences.add(occ_instant)
+    min_ex = exdate[min(range(len(exdate)), key=exdate_instants.__getitem__)]
+    max_ex = exdate[max(range(len(exdate)), key=exdate_instants.__getitem__)]
+    allowed_occurrences = {
+        comparable_in_series(occ, tzinfo)
+        for occ in between(occurrences_iter, min_ex, max_ex)
+    }
 
     return [
         ex
@@ -341,12 +430,18 @@ def prune_invalid_exdates(
 
 
 def is_override_valid_for_master(
-    override: Event | Todo,
-    master: Event | Todo,
+    override: Event | Todo | Journal,
+    master: Event | Todo | Journal,
 ) -> bool:
-    """Return True if a standalone override still matches an occurrence of master."""
+    """Return True if a standalone override still matches an occurrence of master.
+
+    A master whose rule cannot be expanded has no occurrences to judge the
+    override against, so it is kept.
+    """
     if not override.recurrence_id or not master.dtstart or not master.recurring:
         return False
+    if master.rrule is not None and not rule_is_expandable(master.rrule):
+        return True
     raw_rid_val = RecurrenceId.to_value(override.recurrence_id)
     if temporal_class(raw_rid_val) != temporal_class(master.dtstart):
         return False
@@ -360,7 +455,7 @@ def is_override_valid_for_master(
 
 
 def is_first_instance(
-    item: Event | Todo,
+    item: Event | Todo | Journal,
     dtstart: datetime.date | datetime.datetime,
     recurrence_id: str,
 ) -> bool:
@@ -405,19 +500,12 @@ def _truncate_rrule_before(
     - If RRULE crosses split_dt, replace COUNT with UNTIL just before split_dt.
     - If RRULE already ends strictly before split_dt, return it unchanged.
     """
-    if rrule is None:
+    if rrule is None or (rrule_iter := as_rrule(rrule, [], [], dtstart)) is None:
         return None
-    has_prior = False
-    has_future = False
-    for dt in as_rrule(rrule, [], [], dtstart) or ():
-        if comparable_in_series(dt, tzinfo) < split_norm:
-            has_prior = True
-        else:
-            has_future = True
-            break
-    if not has_prior:
+    first = next(iter(rrule_iter), None)
+    if first is None or comparable_in_series(first, tzinfo) >= split_norm:
         return None
-    if has_future:
+    if first_at_or_after(rrule_iter, split_dt) is not None:
         return rrule.model_copy(
             update={
                 "count": None,
@@ -428,7 +516,7 @@ def _truncate_rrule_before(
 
 
 def _promote_earliest_rdate(
-    store_item: Event | Todo,
+    store_item: Event | Todo | Journal,
     surviving_rdates: list[datetime.date | datetime.datetime | Period],
     tzinfo: datetime.tzinfo | None,
 ) -> tuple[
@@ -458,7 +546,7 @@ def _promote_earliest_rdate(
 
 
 def truncate_item_before(
-    store_item: Event | Todo,
+    store_item: Event | Todo | Journal,
     dtstart: datetime.date | datetime.datetime,
     split_dt: datetime.date | datetime.datetime,
 ) -> dict[str, Any]:
@@ -511,7 +599,7 @@ def truncate_item_before(
 
 
 def link_split_segments(
-    original: Event | Todo,
+    original: Event | Todo | Journal,
     new_related_to: Sequence[RelatedTo],
     new_uid: str,
 ) -> tuple[list[RelatedTo], list[RelatedTo]]:
@@ -624,7 +712,7 @@ def reanchor_first_instance_dtstart(
 def realign_schedule_for_dtstart(
     old_slot: datetime.date | datetime.datetime,
     new_dtstart: datetime.date | datetime.datetime,
-    store_item: Event | Todo,
+    store_item: Event | Todo | Journal,
     partial_update: dict[str, Any],
     pending_update: dict[str, Any],
     *,

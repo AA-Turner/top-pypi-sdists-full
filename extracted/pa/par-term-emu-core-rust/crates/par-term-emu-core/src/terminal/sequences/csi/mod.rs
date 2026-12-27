@@ -108,7 +108,8 @@ impl Terminal {
         }
 
         match action {
-            'A' | 'B' | 'C' | 'D' | 'H' | 'f' | 'E' | 'F' | 'G' | '`' | 'd' | 'I' | 'Z' | 'g' => {
+            'A' | 'B' | 'C' | 'D' | 'a' | 'e' | 'H' | 'f' | 'E' | 'F' | 'G' | '`' | 'd' | 'I'
+            | 'Z' | 'g' => {
                 self.handle_csi_cursor(action, params, intermediates);
             }
             'J' | 'K' | 'X' => {
@@ -323,16 +324,33 @@ impl Terminal {
         let Some(c) = self.charset_state.rep_char else {
             return;
         };
-        if !c.is_ascii()
-            && crate::unicode_width_config::char_width(c, &self.unicode_state.width_config) == 0
-        {
+        let width = if c.is_ascii() {
+            1
+        } else {
+            crate::unicode_width_config::char_width(c, &self.unicode_state.width_config)
+        };
+        if width == 0 {
             return;
         }
-        // One screenful at most, as in VTE: repeats past it only add
-        // scrollback, and `CSI 65535 b` is 8 bytes of output.
+        // One screenful of cells at most, as in VTE: repeats past it only add
+        // scrollback, and `CSI 65535 b` is 8 bytes of output. All the REPs of
+        // one read share a budget, so many of them cost no more.
         let (cols, rows) = self.size();
-        for _ in 0..count.min(cols.saturating_mul(rows)) {
+        let screen = cols.saturating_mul(rows);
+        let budget = screen.saturating_mul(crate::terminal::state::REP_SCREENFULS_PER_READ);
+        let allowed = budget
+            .saturating_sub(self.charset_state.rep_cells)
+            .max(cols)
+            .min(screen);
+        let mut left = count.min(allowed / width);
+        self.charset_state.rep_cells = self.charset_state.rep_cells.saturating_add(left * width);
+        while left > 0 {
             vte::Perform::print(self, c);
+            left -= 1;
+            // Printable ASCII is already written a row at a time.
+            if !c.is_ascii() {
+                left -= self.copy_print_across_row(c, left);
+            }
         }
     }
 }

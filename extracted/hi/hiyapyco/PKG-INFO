@@ -1,23 +1,39 @@
-Metadata-Version: 2.1
+Metadata-Version: 2.4
 Name: HiYaPyCo
-Version: 0.7.0
+Version: 0.7.1
 Summary: Hierarchical Yaml Python Config
 Home-page: https://github.com/zerwes/hiyapyco
 Author: Klaus Zerwes zero-sys.net
 Author-email: zerwes@users.noreply.github.com
-License: GPLv3
-Keywords: configuration parser yaml
+License: GPL-3.0-or-later
+Keywords: configuration,parser,yaml
 Platform: any
 Classifier: Development Status :: 5 - Production/Stable
 Classifier: Intended Audience :: Developers
 Classifier: Intended Audience :: System Administrators
-Classifier: License :: OSI Approved :: GNU General Public License v3 or later (GPLv3+)
+Classifier: Topic :: File Formats
+Classifier: Topic :: Utilities
 Classifier: Programming Language :: Python :: 3
 Classifier: Programming Language :: Python :: 3 :: Only
 Classifier: Programming Language :: Python :: 3.9
 Classifier: Programming Language :: Python :: 3.11
 Description-Content-Type: text/x-rst
 License-File: LICENSE
+Requires-Dist: PyYAML<7
+Requires-Dist: Jinja2<4,>3
+Requires-Dist: MarkupSafe<4
+Dynamic: author
+Dynamic: author-email
+Dynamic: classifier
+Dynamic: description
+Dynamic: description-content-type
+Dynamic: home-page
+Dynamic: keywords
+Dynamic: license
+Dynamic: license-file
+Dynamic: platform
+Dynamic: requires-dist
+Dynamic: summary
 
 .. |pylint| image:: https://github.com/zerwes/hiyapyco/actions/workflows/pylint.yml/badge.svg?branch=main
     :target: https://github.com/zerwes/hiyapyco/actions/workflows/pylint.yml
@@ -62,8 +78,7 @@ Python Version
 HiYaPyCo was designed to run on current major python versions
 without changes. Tested versions:
 
--  3.9
--  3.11
+-  3.13
 
 Usage
 -----
@@ -158,12 +173,13 @@ kwargs
    -  ``hiyapyco.METHOD_MERGE``: perform a deep merge
    -  ``hiyapyco.METHOD_SUBSTITUTE``: perform a merge w/ lists substituted (unsupported)
 
-- ``mergelists``: boolean try to merge lists of dict (default: ``True``)
+-  ``mergelists``: boolean : try to merge lists of dict (default: ``True``)
 
-- ``none_behavior``: bit (one of the listed below):
+-  ``none_behavior``: bit (one of the listed below):
 
    -  ``hiyapyco.NONE_BEHAVIOR_DEFAULT``: attempt to merge the value with ``None`` and fail if this is not possible (default method)
    -  ``hiyapyco.NONE_BEHAVIOR_OVERRIDE``: ``None`` always overrides any other value.
+   -  ``hiyapyco.NONE_BEHAVIOR_IGNORE``: ``None`` will always be ignored and the original value preserved.
 
 -  ``interpolate``: boolean : perform interpolation after the merge
    (default: ``False``)
@@ -176,16 +192,16 @@ kwargs
    OrderedDict loader/dumper (see: Ordered Dict Yaml Loader / Dumper
    aka. ODYLDo) (default: ``False``)
 
-- ``dereferenceyamlanchors``: boolean : dereference yaml anchors and use a copy (default: ``True``)
+-  ``dereferenceyamlanchors``: boolean : dereference yaml anchors and use a copy (default: ``True``)
 
-- ``encoding``: string : encoding used to read yaml files (default: ``utf-8``)
+-  ``encoding``: string : encoding used to read yaml files (default: ``utf-8``)
 
 -  ``failonmissingfiles``: boolean : fail if a supplied YAML file can
    not be found (default: ``True``)
 
 -  ``loglevel``: int : loglevel for the hiyapyco logger; should be one
-   of the valid levels from ``logging``: 'WARN', 'ERROR', 'DEBUG', 'I
-   NFO', 'WARNING', 'CRITICAL', 'NOTSET' (default: default of
+   of the valid levels from ``logging``: 'WARN', 'ERROR', 'DEBUG', 'INFO',
+   'WARNING', 'CRITICAL', 'NOTSET' (default: default of
    ``logging``)
 
 -  ``loglevelmissingfiles``: int : one of the valid levels from
@@ -197,10 +213,10 @@ kwargs
    (see `PR #76 <https://github.com/zerwes/hiyapyco/pull/76>`_.)
 
 -  ``loader_callback``: optional custom callback function to load yaml files.
-    The callback function shall behave like ``yaml.load_all`` from PyYAML,
-    taking a IO stream as input and returning a list of objects.
-    Using this method, for example `ruamel <https://pypi.org/project/ruamel.yaml/>`_
-    can be used instead of PyYAML etc.
+   The callback function shall behave like ``yaml.load_all`` from PyYAML,
+   taking a IO stream as input and returning a list of objects.
+   Using this method, for example `ruamel <https://pypi.org/project/ruamel.yaml/>`_
+   can be used instead of PyYAML etc.
 
 interpolation
 ~~~~~~~~~~~~~
@@ -293,17 +309,8 @@ GitHub
     git clone https://github.com/zerwes/hiyapyco
     cd hiyapyco
     sudo python setup.py install
-
-PyPi
-^^^^
-
-Download the latest or desired version of the source package from
-`https://pypi.python.org/pypi/HiYaPyCo <https://pypi.python.org/pypi/HiYaPyCo>`_.
-Unpack the archive and install by executing:
-
-::
-
-    sudo python setup.py install
+    # or
+    sudo pip install .
 
 pip
 ~~~
@@ -317,18 +324,21 @@ Install the latest wheel package using:
 debian packages
 ~~~~~~~~~~~~~~~
 
+on trixie aka. debian 13 you can just run::
+
+    apt-get install python3-hiyapyco
+
 install the latest debian packages from http://repo.zero-sys.net/hiyapyco::
 
     # create the sources list file:
-    sudo echo "deb http://repo.zero-sys.net/hiyapyco/deb ./" > /etc/apt/sources.list.d/hiyapyco.list
+    sudo echo 'deb [signed-by=/usr/share/keyrings/hiyapyco.gpg] http://repo.zero-sys.net/hiyapyco/deb ./' > /etc/apt/sources.list.d/hiyapyco.list
 
     # import the key:
-    gpg --keyserver keys.gnupg.net --recv-key 77DE7FB4
-    # or use:
-    wget https://repo.zero-sys.net/77DE7FB4.asc -O - | gpg --import -
+    wget -O- wget https://repo.zero-sys.net/77DE7FB4.asc -O - | gpg --dearmor | sudo tee /usr/share/keyrings/hiyapyco.gpg  > /dev/null
 
     # apt tasks:
     gpg --armor --export 77DE7FB4 | sudo tee /etc/apt/trusted.gpg.d/hiyapyco.asc
+    # install:
     sudo apt-get update
     sudo apt-get install python3-hiyapyco
 
@@ -352,7 +362,7 @@ is available (provided by `Pete Crighton <https://github.com/PeteCrighton>`_ and
 License
 -------
 
-Copyright |copy| 2014 - 2024 Klaus Zerwes `zero-sys.net <https://zero-sys.net>`_
+Copyright |copy| 2014 - 2025 Klaus Zerwes `zero-sys.net <https://zero-sys.net>`_
 
 .. |copy| unicode:: 0xA9 .. copyright sign
 
@@ -365,6 +375,15 @@ See
 
 Changelog
 ---------
+
+0.7.1
+~~~~~~
+
+IMPROVED: build and release
+
+IMPLEMENTED: NONE_BEHAVIOR_EMPTY_DICT (PR #84)
+
+FIXED: Value-Type Overwriting Fails in hiyapyco Merge (PR #100)
 
 0.7.0
 ~~~~~~

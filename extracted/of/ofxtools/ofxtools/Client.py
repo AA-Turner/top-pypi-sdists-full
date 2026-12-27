@@ -24,8 +24,8 @@ For example:
 ...                    org="B1", fid="10898",
 ...                    version=220, prettyprint=True,
 ...                    bankid="111000614")
->>> dtstart = datetime.datetime(2015, 1, 1, tzinfo=ofxtools.utils.UTC)
->>> dtend = datetime.datetime(2015, 1, 31, tzinfo=ofxtools.utils.UTC)
+>>> dtstart = datetime.datetime(2015, 1, 1, tzinfo=ofxtools.UTC)
+>>> dtend = datetime.datetime(2015, 1, 31, tzinfo=ofxtools.UTC)
 >>> s0 = StmtRq(acctid="1", accttype="CHECKING", dtstart=dtstart, dtend=dtend)
 >>> s1 = StmtRq(acctid="2", accttype="SAVINGS", dtstart=dtstart, dtend=dtend)
 >>> c0 = CcStmtEndRq(acctid="3", dtstart=dtstart, dtend=dtend)
@@ -49,32 +49,37 @@ __all__ = [
 # stdlib imports
 import datetime
 import http.cookiejar
-import itertools
 import logging
 import urllib.request as urllib_request
 import uuid
 import xml.etree.ElementTree as ET
-from collections.abc import Iterable, Iterator
+from collections.abc import Iterable
 from io import BytesIO
-from operator import attrgetter, itemgetter
 from typing import (
+    TYPE_CHECKING,
     Any,
     BinaryIO,
     NamedTuple,
+    TypeVar,
     cast,
 )
 
 # 3rd party libs
-try:
+if TYPE_CHECKING:
     import requests
 
-    USE_REQUESTS = True
-except ImportError:
-    USE_REQUESTS = False
+    USE_REQUESTS: bool
+else:
+    try:
+        import requests
+
+        USE_REQUESTS = True
+    except ImportError:
+        USE_REQUESTS = False
 
 
 # local imports
-from ofxtools import config, utils
+from ofxtools.config import DATADIR
 from ofxtools.header import make_header
 from ofxtools.models import ACCTINFORQ, ACCTINFOTRNRQ
 from ofxtools.models.bank import (
@@ -89,15 +94,12 @@ from ofxtools.models.bank import (
     CREDITCARDMSGSET,
     CREDITCARDMSGSRQV1,
     INCTRAN,
-    INTERXFERMSGSET,
     STMTENDRQ,
     STMTENDTRNRQ,
     STMTRQ,
     STMTTRNRQ,
-    WIREXFERMSGSET,
 )
-from ofxtools.models.billpay.msgsets import BILLPAYMSGSET
-from ofxtools.models.email import EMAILMSGSET
+from ofxtools.models.bank.stmt import AcctType
 from ofxtools.models.invest import (
     INCPOS,
     INVACCTFROM,
@@ -105,20 +107,23 @@ from ofxtools.models.invest import (
     INVSTMTMSGSRQV1,
     INVSTMTRQ,
     INVSTMTTRNRQ,
-    SECLISTMSGSET,
 )
 from ofxtools.models.ofx import OFX
-from ofxtools.models.profile import PROFMSGSET, PROFMSGSRQV1, PROFRQ, PROFTRNRQ
-from ofxtools.models.signon import FI, SIGNONMSGSET, SIGNONMSGSRQV1, SONRQ
-from ofxtools.models.signup import SIGNUPMSGSET, SIGNUPMSGSRQV1
+from ofxtools.models.profile import (
+    PROFMSGSRQV1,
+    PROFRQ,
+    PROFTRNRQ,
+    PROFTRNRS,
+)
+from ofxtools.models.signon import FI, SIGNONMSGSRQV1, SONRQ
+from ofxtools.models.signup import SIGNUPMSGSRQV1
 from ofxtools.models.tax1099 import (
-    TAX1099MSGSET,
     TAX1099MSGSRQV1,
     TAX1099RQ,
     TAX1099TRNRQ,
 )
 from ofxtools.Parser import OFXTree
-from ofxtools.utils import UTC
+from ofxtools.utils import UTC, override, tostring_unclosed_elements
 
 AUTH_PLACEHOLDER = f"{'anonymous':0<32}"
 
@@ -133,11 +138,11 @@ class StmtRq(NamedTuple):
     Parameters of a bank statement request
     """
 
-    acctid: str | None = None
-    accttype: str | None = None
+    acctid: str
+    accttype: AcctType
     dtstart: datetime.datetime | None = None
     dtend: datetime.datetime | None = None
-    inctran: bool | None = True
+    inctran: bool = True
 
 
 class CcStmtRq(NamedTuple):
@@ -145,10 +150,10 @@ class CcStmtRq(NamedTuple):
     Parameters of a credit card statement request
     """
 
-    acctid: str | None = None
+    acctid: str
     dtstart: datetime.datetime | None = None
     dtend: datetime.datetime | None = None
-    inctran: bool | None = True
+    inctran: bool = True
 
 
 class InvStmtRq(NamedTuple):
@@ -156,14 +161,14 @@ class InvStmtRq(NamedTuple):
     Parameters of an investment account statement request
     """
 
-    acctid: str | None = None
+    acctid: str
     dtstart: datetime.datetime | None = None
     dtend: datetime.datetime | None = None
     dtasof: datetime.datetime | None = None
-    inctran: bool | None = True
-    incoo: bool | None = False
-    incpos: bool | None = True
-    incbal: bool | None = True
+    inctran: bool = True
+    incoo: bool = False
+    incpos: bool = True
+    incbal: bool = True
 
 
 class StmtEndRq(NamedTuple):
@@ -171,8 +176,8 @@ class StmtEndRq(NamedTuple):
     Parameters of a bank statement ending balance request
     """
 
-    acctid: str | None = None
-    accttype: str | None = None
+    acctid: str
+    accttype: AcctType
     dtstart: datetime.datetime | None = None
     dtend: datetime.datetime | None = None
 
@@ -182,7 +187,7 @@ class CcStmtEndRq(NamedTuple):
     Parameters of a credit card statement ending balance request
     """
 
-    acctid: str | None = None
+    acctid: str
     dtstart: datetime.datetime | None = None
     dtend: datetime.datetime | None = None
 
@@ -192,20 +197,6 @@ RequestParam = StmtRq | CcStmtRq | InvStmtRq | StmtEndRq | CcStmtEndRq
 Request = STMTRQ | CCSTMTRQ | INVSTMTRQ | STMTENDRQ | CCSTMTENDRQ
 TrnRequest = STMTTRNRQ | CCSTMTTRNRQ | INVSTMTTRNRQ | STMTENDTRNRQ | CCSTMTENDTRNRQ
 Message = BANKMSGSRQV1 | CREDITCARDMSGSRQV1 | INVSTMTMSGSRQV1
-MsgsetClass = (
-    type[SIGNONMSGSET]
-    | type[SIGNUPMSGSET]
-    | type[BANKMSGSET]
-    | type[CREDITCARDMSGSET]
-    | type[INVSTMTMSGSET]
-    | type[INTERXFERMSGSET]
-    | type[WIREXFERMSGSET]
-    | type[BILLPAYMSGSET]
-    | type[EMAILMSGSET]
-    | type[SECLISTMSGSET]
-    | type[PROFMSGSET]
-    | type[TAX1099MSGSET]
-)
 
 
 class OFXClient:
@@ -235,7 +226,7 @@ class OFXClient:
             bankid="111000614",
         )
         import datetime
-        dtstart = datetime.datetime(2024, 1, 1, tzinfo=ofxtools.utils.UTC)
+        dtstart = datetime.datetime(2024, 1, 1, tzinfo=ofxtools.UTC)
         rq = StmtRq(acctid="123456789", accttype="CHECKING", dtstart=dtstart)
         response = client.request_statements("s3cr3t", rq)
     """
@@ -260,6 +251,7 @@ class OFXClient:
     brokerid: str | None = None
     persist_cookies: bool = True
 
+    @override
     def __repr__(self) -> str:
         r = (
             "{cls}(url={url!r}, userid={userid!r}, clientuid={clientuid!r}, "
@@ -290,7 +282,7 @@ class OFXClient:
         useragent: str | None = None,
         persist_cookies: bool | None = None,
     ):
-        self.url = url
+        self.url: str = url
 
         for attr in [
             "userid",
@@ -317,7 +309,7 @@ class OFXClient:
 
         # Allow persistent cookies in case PROFRS sets cookies that are needed by
         # subsequent STMTRQ or what have you.
-        self.cookiejar = http.cookiejar.CookieJar()
+        self.cookiejar: http.cookiejar.CookieJar = http.cookiejar.CookieJar()
 
     @classmethod
     def uuid(cls) -> str:
@@ -383,46 +375,25 @@ class OFXClient:
             logger.info(f"Service url={url}")
 
         logger.info(f"Creating statement requests for {requests}")
-        # Group requests by type and pass to the appropriate *TRNRQ handler
-        # function (see singledispatch setup below).
-        #
-        # Classes don't have rich comparison methods, so we can't sort by class.
-        # As a proxy, we sort by class name, even though we actually group by class
-        # so we can use it when iterating over groupby().
-        sortKey = attrgetter("__class__.__name__")
-        groupKey = attrgetter("__class__")
-        trnrqs = [
-            wrap_stmtrq(cls(), rqs, self)
-            for cls, rqs in itertools.groupby(
-                sorted(requests, key=sortKey), key=groupKey
-            )
-        ]
+        # Group requests by type, and wrap each group in *TRNRQs, which
+        # wrap_stmtrq() pairs with the *MSGSRQV1 class that contains them.
+        # Groups go in order of class name, as do the messages.
+        by_type: dict[type[RequestParam], list[RequestParam]] = {}
+        for rq in sorted(requests, key=lambda rq: type(rq).__name__):
+            by_type.setdefault(type(rq), []).append(rq)
+        wrapped = [wrap_stmtrq(rqs[0], rqs, self) for rqs in by_type.values()]
+        wrapped.sort(key=lambda pair: pair[0].__name__)
 
-        # trnrqs is a pair of (models.*MSGSRQV1, [*TRNRQ])
-        # Can't sort *MSGSRQV1 by class, either, so we use the same trick
-        # of sorting by class name and grouping by class.
-        def trnSortKey(pair: Any) -> Any:
-            return pair[0].__name__
-
-        trnGroupKey = itemgetter(0)
-        trnrqs.sort(key=trnSortKey)
-
-        # N.B. we need to annotate first arg as typing.Type here to indicate that
-        # we're passing in a class not an instance.
-        def msg_args(
-            msgcls: type[BANKMSGSRQV1]
-            | type[CREDITCARDMSGSRQV1]
-            | type[INVSTMTMSGSRQV1],
-            trnrqs: Iterator[tuple[type[Message], list[TrnRequest]]],
-        ) -> tuple[str, Message]:
-            trnrqs_ = list(itertools.chain.from_iterable(t[1] for t in trnrqs))
-            attr_name = msgcls.__name__.lower()
-            return (attr_name, msgcls(*trnrqs_))
-
-        msgs = dict(
-            msg_args(msgcls, _trnrqs)
-            for msgcls, _trnrqs in itertools.groupby(trnrqs, key=trnGroupKey)
-        )
+        by_msg: dict[type[Message], list[TrnRequest]] = {}
+        for msgcls, trnrqs in wrapped:
+            by_msg.setdefault(msgcls, []).extend(trnrqs)
+        # Keyed by the name of the OFX element for each message class.
+        # wrap_stmtrq() pairs each message class with requests it can hold,
+        # which type checkers can't follow.
+        msgs: dict[str, Any] = {
+            msgcls.__name__.lower(): msgcls(*cast("list[Any]", trnrqs))
+            for msgcls, trnrqs in by_msg.items()
+        }
         logger.debug(f"Wrapped statement request messages: {msgs}")
 
         signon = self.signon(password)
@@ -442,7 +413,7 @@ class OFXClient:
         self,
         timeout: float | None = None,
         gen_newfileuid: bool = True,
-    ) -> dict[Any, Any]:
+    ) -> dict[type[RequestParam], str]:
         """Query OFX profile endpoint to construct mapping of statement request
         data container to URL providing that service.
         """
@@ -450,38 +421,24 @@ class OFXClient:
             gen_newfileuid=gen_newfileuid,
             timeout=timeout,
         )
-        parser = OFXTree()
-        parser.parse(profile)
-        ofx = parser.convert()
-        proftrnrs = ofx.profmsgsrsv1[0]
-        msgsetlist = proftrnrs.msgsetlist  # proxy access to SubAggregate attributes
-        classmap = {
-            BANKMSGSET: StmtRq,
-            CREDITCARDMSGSET: CcStmtRq,
-            INVSTMTMSGSET: InvStmtRq,
-        }
-        urls = {
-            RqCls: msgset.url  # proxy access to SubAggregate attributes
-            for msgset in msgsetlist
-            if (RqCls := classmap.get(type(msgset), None)) is not None
-        }
+        profrs = _parse_proftrnrs(profile).profrs
+        if profrs is None:
+            raise ValueError("Profile response missing PROFRS")
 
-        # Also map *STMTENDRQ
-        def map_stmtendrq_urls(
-            msgsetCls: MsgsetClass,
-            stmtendrqCls: type[StmtEndRq] | type[CcStmtEndRq],
-        ) -> None:
-            try:
-                index = [type(msgset) for msgset in msgsetlist].index(msgsetCls)
-            except ValueError:
-                pass
-            else:
-                msgset = msgsetlist[index]
-                if msgset.closingavail:  # proxy access to SubAggregate attributes
-                    urls[stmtendrqCls] = msgset.url  # proxy access to SubAgg attributes
-
-        map_stmtendrq_urls(BANKMSGSET, StmtEndRq)
-        map_stmtendrq_urls(CREDITCARDMSGSET, CcStmtEndRq)
+        urls: dict[type[RequestParam], str] = {}
+        for msgset in profrs.msgsetlist:
+            if isinstance(msgset, BANKMSGSET):
+                bank = msgset.bankmsgsetv1
+                urls[StmtRq] = bank.msgsetcore.url
+                if bank.closingavail:
+                    urls[StmtEndRq] = bank.msgsetcore.url
+            elif isinstance(msgset, CREDITCARDMSGSET):
+                cc = msgset.creditcardmsgsetv1
+                urls[CcStmtRq] = cc.msgsetcore.url
+                if cc.closingavail:
+                    urls[CcStmtEndRq] = cc.msgsetcore.url
+            elif isinstance(msgset, INVSTMTMSGSET):
+                urls[InvStmtRq] = msgset.invstmtmsgsetv1.msgsetcore.url
 
         return urls
 
@@ -499,20 +456,21 @@ class OFXClient:
         """Request/cache OFX profiles (PROFRS).
 
         ofxget.scan_profile() overrides version/prettyprint/close_elements.
+        Pass ``persist=False`` to leave the on-disk profile cache unchanged.
         """
         filename = f"{self.org}-{self.fid}.profrs"
-        persistdir = config.DATADIR / "fiprofiles"
+        persistdir = DATADIR / "fiprofiles"
         persistpath = persistdir / filename
 
+        profrs: BytesIO | None
         if persistpath.exists():
             with open(persistpath, "rb") as f:
-                profrs: BytesIO | None = BytesIO(f.read())
+                profrs = BytesIO(f.read())
 
-            parser = OFXTree()
-            parser.parse(profrs)
-            ofx = parser.convert()
-            proftrnrs = ofx.profmsgsrsv1[0]
-            dtprofup = proftrnrs.profrs.dtprofup
+            cached = _parse_proftrnrs(profrs).profrs
+            if cached is None:
+                raise ValueError(f"Cached profile {persistpath} missing PROFRS")
+            dtprofup = cached.dtprofup
         else:
             persistdir.mkdir(parents=True, exist_ok=True)
             profrs = None
@@ -532,9 +490,7 @@ class OFXClient:
         if dryrun:
             return response
 
-        parser = OFXTree()
-        parser.parse(response)
-        ofx = parser.convert()
+        proftrnrs = _parse_proftrnrs(response)
 
         #  If the client has the latest version of the FIs profile, the server returns
         #  status code 1 in the <STATUS> aggregate of the profile-transaction aggregate
@@ -543,7 +499,6 @@ class OFXClient:
         #  If the client does not have the latest version of the FI profile, the server
         #  responds with the profile-response aggregate <PROFRS> in the profile-transaction
         #  aggregate <PROFTRNRS>.
-        proftrnrs = ofx.profmsgsrsv1[0]
         if proftrnrs.status.code == 1:
             if profrs is None:
                 raise ValueError("Profile response required but not provided")
@@ -553,6 +508,8 @@ class OFXClient:
                 raise ValueError(
                     f"Profile response status code {proftrnrs.status.code}"
                 )
+            if proftrnrs.profrs is None:
+                raise ValueError("Profile response missing PROFRS")
             dtprofup_server = proftrnrs.profrs.dtprofup
             if dtprofup is not None and dtprofup > dtprofup_server:
                 raise ValueError(
@@ -560,9 +517,10 @@ class OFXClient:
                 )
 
             # Cache the updated PROFRS sent by the server
-            response.seek(0)
-            with open(persistpath, "wb") as f:
-                f.write(response.read())
+            if persist:
+                response.seek(0)
+                with open(persistpath, "wb") as f:
+                    f.write(response.read())
 
         # Rewind PROFRS so it can be returned cleanly after having been parsed.
         response.seek(0)
@@ -637,6 +595,7 @@ class OFXClient:
 
         return self.download(
             ofx,
+            version=version,
             newfileuid=newfileuid,
             dryrun=dryrun,
             timeout=timeout,
@@ -646,7 +605,7 @@ class OFXClient:
     def request_tax1099(
         self,
         password: str,
-        *taxyears: str,
+        *taxyears: int | str,
         acctnum: str | None = None,
         recid: str | None = None,
         gen_newfileuid: bool = True,
@@ -661,7 +620,11 @@ class OFXClient:
         logger.info("Creating tax 1099 request")
         signon = self.signon(password)
 
-        rq = TAX1099RQ(*taxyears, acctnum=acctnum or None, recid=recid or None)
+        rq = TAX1099RQ(
+            *(int(year) for year in taxyears),
+            acctnum=acctnum or None,
+            recid=recid or None,
+        )
         msgs = TAX1099MSGSRQV1(TAX1099TRNRQ(trnuid=self.uuid(), tax1099rq=rq))
 
         logger.debug(f"Wrapped tax 1099 request messages: {msgs}")
@@ -716,7 +679,7 @@ class OFXClient:
         self,
         bankid: str,
         acctid: str,
-        accttype: str,
+        accttype: AcctType,
         dtstart: datetime.datetime | None = None,
         dtend: datetime.datetime | None = None,
         inctran: bool = True,
@@ -732,7 +695,7 @@ class OFXClient:
         self,
         bankid: str,
         acctid: str,
-        accttype: str,
+        accttype: AcctType,
         dtstart: datetime.datetime | None = None,
         dtend: datetime.datetime | None = None,
     ) -> STMTENDTRNRQ:
@@ -860,14 +823,18 @@ class OFXClient:
             logger.info("Using requests lib to post request")
             with requests.Session() as sess:
                 if self.persist_cookies:
-                    sess.cookies = self.cookiejar  # type: ignore[assignment]
+                    # Share our jar, so cookies the server sets persist between
+                    # requests; requests accepts any CookieJar, though its stubs
+                    # declare its RequestsCookieJar subclass
+                    sess.cookies = self.cookiejar  # type: ignore[assignment]  # pyright: ignore[reportAttributeAccessIssue]
 
                 # Replace session default headers entirely rather than merging
                 # via the headers= kwarg. Some FIs (e.g. Amex) validate HTTP
                 # header ordering and reject requests where User-Agent is not
                 # the first header — which happens when requests prepends its
                 # own defaults before ours.
-                sess.headers = self.http_headers  # type: ignore[assignment]
+                sess.headers.clear()
+                sess.headers.update(self.http_headers)
 
                 response = sess.request(
                     method="POST",
@@ -875,11 +842,13 @@ class OFXClient:
                     data=serialized_request,
                     timeout=timeout,
                 )
+            # Raise for an HTTP error status, as urllib does
+            response.raise_for_status()
             return response.content
 
         else:
             logger.info("Using urllib to post request")
-            handlers = []
+            handlers: list[urllib_request.BaseHandler] = []
             if self.persist_cookies:
                 handlers.append(urllib_request.HTTPCookieProcessor(self.cookiejar))
             opener = urllib_request.build_opener(*handlers)
@@ -943,7 +912,7 @@ class OFXClient:
                 raise ValueError(
                     f"OFX version {version} requires ending tags for elements"
                 )
-            body = utils.tostring_unclosed_elements(tree)
+            body = tostring_unclosed_elements(tree)
         else:
             # ``method="html"`` skips the initial XML declaration
             body = ET.tostring(tree, encoding="utf_8", method="html")
@@ -951,45 +920,99 @@ class OFXClient:
         return header + body
 
 
+def _parse_proftrnrs(source: BinaryIO) -> PROFTRNRS:
+    """Parse a profile response and return its PROFTRNRS."""
+    parser = OFXTree()
+    parser.parse(source)
+    ofx: OFX = parser.convert()
+    msgs = ofx.profmsgsrsv1
+    if msgs is None or len(msgs) == 0:
+        raise ValueError("Profile response missing PROFMSGSRSV1")
+    return msgs[0]
+
+
+_R = TypeVar("_R", bound=RequestParam)
+
+
+def _all_of(cls: type[_R], rqs: Iterable[RequestParam]) -> list[_R]:
+    """The requests in ``rqs``, which must all be instances of ``cls``"""
+    rqs_ = list(rqs)
+    for rq in rqs_:
+        if not isinstance(rq, cls):
+            raise TypeError(f"Can't group {type(rq).__name__} with {cls.__name__}")
+    return cast(list[_R], rqs_)
+
+
 def wrap_stmtrq(
     nt: RequestParam, rqs: Iterable[RequestParam], client: OFXClient
 ) -> tuple[type[Message], list[TrnRequest]]:
+    """
+    Wrap ``rqs``, requests of the same type as ``nt``, in *TRNRQs, paired with
+    the *MSGSRQV1 class that contains them.
+    """
+    trnrqs: list[TrnRequest]
     match nt:
         case StmtRq():
-            return (
-                BANKMSGSRQV1,
-                [
-                    client.stmttrnrq(**rq._asdict(), bankid=cast(str, client.bankid))
-                    for rq in rqs
-                ],
-            )
+            trnrqs = [
+                client.stmttrnrq(
+                    bankid=cast(str, client.bankid),
+                    acctid=rq.acctid,
+                    accttype=rq.accttype,
+                    dtstart=rq.dtstart,
+                    dtend=rq.dtend,
+                    inctran=rq.inctran,
+                )
+                for rq in _all_of(StmtRq, rqs)
+            ]
+            return BANKMSGSRQV1, trnrqs
         case CcStmtRq():
-            return (
-                CREDITCARDMSGSRQV1,
-                [client.ccstmttrnrq(**rq._asdict()) for rq in rqs],
-            )
+            trnrqs = [
+                client.ccstmttrnrq(
+                    acctid=rq.acctid,
+                    dtstart=rq.dtstart,
+                    dtend=rq.dtend,
+                    inctran=rq.inctran,
+                )
+                for rq in _all_of(CcStmtRq, rqs)
+            ]
+            return CREDITCARDMSGSRQV1, trnrqs
         case InvStmtRq():
-            return (
-                INVSTMTMSGSRQV1,
-                [
-                    client.invstmttrnrq(
-                        **r._asdict(), brokerid=cast(str, client.brokerid)
-                    )
-                    for r in rqs
-                ],
-            )
+            trnrqs = [
+                client.invstmttrnrq(
+                    acctid=rq.acctid,
+                    brokerid=cast(str, client.brokerid),
+                    dtstart=rq.dtstart,
+                    dtend=rq.dtend,
+                    dtasof=rq.dtasof,
+                    inctran=rq.inctran,
+                    incoo=rq.incoo,
+                    incpos=rq.incpos,
+                    incbal=rq.incbal,
+                )
+                for rq in _all_of(InvStmtRq, rqs)
+            ]
+            return INVSTMTMSGSRQV1, trnrqs
         case StmtEndRq():
-            return (
-                BANKMSGSRQV1,
-                [
-                    client.stmtendtrnrq(**rq._asdict(), bankid=cast(str, client.bankid))
-                    for rq in rqs
-                ],
-            )
+            trnrqs = [
+                client.stmtendtrnrq(
+                    bankid=cast(str, client.bankid),
+                    acctid=rq.acctid,
+                    accttype=rq.accttype,
+                    dtstart=rq.dtstart,
+                    dtend=rq.dtend,
+                )
+                for rq in _all_of(StmtEndRq, rqs)
+            ]
+            return BANKMSGSRQV1, trnrqs
         case CcStmtEndRq():
-            return (
-                CREDITCARDMSGSRQV1,
-                [client.ccstmtendtrnrq(**rq._asdict()) for rq in rqs],
-            )
-        case _:
-            raise ValueError(f"Not a *StmtRq/*StmtEndRq: {nt.__class__.__name__}")
+            trnrqs = [
+                client.ccstmtendtrnrq(
+                    acctid=rq.acctid, dtstart=rq.dtstart, dtend=rq.dtend
+                )
+                for rq in _all_of(CcStmtEndRq, rqs)
+            ]
+            return CREDITCARDMSGSRQV1, trnrqs
+        case _:  # pyright: ignore[reportUnnecessaryComparison]
+            # Reachable only from untyped callers
+            msg = f"Not a *StmtRq/*StmtEndRq: {nt.__class__.__name__}"  # pyright: ignore[reportUnreachable]
+            raise ValueError(msg)

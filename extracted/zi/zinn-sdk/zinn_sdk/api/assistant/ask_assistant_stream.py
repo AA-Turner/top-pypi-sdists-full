@@ -92,8 +92,9 @@ def sync_detailed(
     whole answer.
 
     Events, in order: `step` `{"key": "reading_account"}` at once, before any model call (the dashboard
-    renders the key in the person's language); `delta` `{"text": "..."}` zero or more times, a PREVIEW
-    of the answer's prose; then exactly one of `done` (the persisted `AssistantMessage`, exactly what
+    renders the key in the person's language), then `looking_up` and `writing_answer` as the answer gets
+    there (ignore a key you do not know); `delta` `{"text": "..."}` zero or more times, a PREVIEW of the
+    answer's prose; then exactly one of `done` (the persisted `AssistantMessage`, exactly what
     `askAssistant` returns, which REPLACES the preview because the guards after the model may change the
     text) or `error` (`{"status": 503, "error": {...}}`, the `Error` envelope `askAssistant` would
     return, with the same `ASSISTANT_*` codes). A `: keep-alive` comment is sent every 5 s while nothing
@@ -141,8 +142,9 @@ def sync(
     whole answer.
 
     Events, in order: `step` `{"key": "reading_account"}` at once, before any model call (the dashboard
-    renders the key in the person's language); `delta` `{"text": "..."}` zero or more times, a PREVIEW
-    of the answer's prose; then exactly one of `done` (the persisted `AssistantMessage`, exactly what
+    renders the key in the person's language), then `looking_up` and `writing_answer` as the answer gets
+    there (ignore a key you do not know); `delta` `{"text": "..."}` zero or more times, a PREVIEW of the
+    answer's prose; then exactly one of `done` (the persisted `AssistantMessage`, exactly what
     `askAssistant` returns, which REPLACES the preview because the guards after the model may change the
     text) or `error` (`{"status": 503, "error": {...}}`, the `Error` envelope `askAssistant` would
     return, with the same `ASSISTANT_*` codes). A `: keep-alive` comment is sent every 5 s while nothing
@@ -185,8 +187,9 @@ async def asyncio_detailed(
     whole answer.
 
     Events, in order: `step` `{"key": "reading_account"}` at once, before any model call (the dashboard
-    renders the key in the person's language); `delta` `{"text": "..."}` zero or more times, a PREVIEW
-    of the answer's prose; then exactly one of `done` (the persisted `AssistantMessage`, exactly what
+    renders the key in the person's language), then `looking_up` and `writing_answer` as the answer gets
+    there (ignore a key you do not know); `delta` `{"text": "..."}` zero or more times, a PREVIEW of the
+    answer's prose; then exactly one of `done` (the persisted `AssistantMessage`, exactly what
     `askAssistant` returns, which REPLACES the preview because the guards after the model may change the
     text) or `error` (`{"status": 503, "error": {...}}`, the `Error` envelope `askAssistant` would
     return, with the same `ASSISTANT_*` codes). A `: keep-alive` comment is sent every 5 s while nothing
@@ -232,8 +235,9 @@ async def asyncio(
     whole answer.
 
     Events, in order: `step` `{"key": "reading_account"}` at once, before any model call (the dashboard
-    renders the key in the person's language); `delta` `{"text": "..."}` zero or more times, a PREVIEW
-    of the answer's prose; then exactly one of `done` (the persisted `AssistantMessage`, exactly what
+    renders the key in the person's language), then `looking_up` and `writing_answer` as the answer gets
+    there (ignore a key you do not know); `delta` `{"text": "..."}` zero or more times, a PREVIEW of the
+    answer's prose; then exactly one of `done` (the persisted `AssistantMessage`, exactly what
     `askAssistant` returns, which REPLACES the preview because the guards after the model may change the
     text) or `error` (`{"status": 503, "error": {...}}`, the `Error` envelope `askAssistant` would
     return, with the same `ASSISTANT_*` codes). A `: keep-alive` comment is sent every 5 s while nothing

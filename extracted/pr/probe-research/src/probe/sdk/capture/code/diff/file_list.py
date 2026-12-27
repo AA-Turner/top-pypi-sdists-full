@@ -7,8 +7,8 @@ import os
 from collections.abc import Callable, Iterator
 from typing import Any
 
+from .....generated.code_state import MAX_FILE_BYTES
 from ..code import SKIP_DIRS, SKIP_SECRET_DIRS, is_tagged_cache_dir
-from .changed_file import MAX_FILE_BYTES
 from .file_rules import GENERATED, SECRET, FileRules
 from .launch_tree import is_environment
 

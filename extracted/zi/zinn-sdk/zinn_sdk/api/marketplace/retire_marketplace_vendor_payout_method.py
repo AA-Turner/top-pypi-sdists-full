@@ -62,8 +62,9 @@ def sync_detailed(
 ) -> Response[Any | Error]:
     """Stop using a destination.
 
-     Retires the row; it is never deleted. A payout that went there is explained by it, and *"where did
-    we send March's money"* must stay answerable after the seller changes bank.
+     Requires `billing.payment.manage` in your organisation. Retires the row; it is never deleted. A
+    payout that went there is explained by it, and *"where did we send March's money"* must stay
+    answerable after the seller changes bank.
 
     Args:
         method_id (UUID):
@@ -94,8 +95,9 @@ def sync(
 ) -> Any | Error | None:
     """Stop using a destination.
 
-     Retires the row; it is never deleted. A payout that went there is explained by it, and *"where did
-    we send March's money"* must stay answerable after the seller changes bank.
+     Requires `billing.payment.manage` in your organisation. Retires the row; it is never deleted. A
+    payout that went there is explained by it, and *"where did we send March's money"* must stay
+    answerable after the seller changes bank.
 
     Args:
         method_id (UUID):
@@ -121,8 +123,9 @@ async def asyncio_detailed(
 ) -> Response[Any | Error]:
     """Stop using a destination.
 
-     Retires the row; it is never deleted. A payout that went there is explained by it, and *"where did
-    we send March's money"* must stay answerable after the seller changes bank.
+     Requires `billing.payment.manage` in your organisation. Retires the row; it is never deleted. A
+    payout that went there is explained by it, and *"where did we send March's money"* must stay
+    answerable after the seller changes bank.
 
     Args:
         method_id (UUID):
@@ -151,8 +154,9 @@ async def asyncio(
 ) -> Any | Error | None:
     """Stop using a destination.
 
-     Retires the row; it is never deleted. A payout that went there is explained by it, and *"where did
-    we send March's money"* must stay answerable after the seller changes bank.
+     Requires `billing.payment.manage` in your organisation. Retires the row; it is never deleted. A
+    payout that went there is explained by it, and *"where did we send March's money"* must stay
+    answerable after the seller changes bank.
 
     Args:
         method_id (UUID):

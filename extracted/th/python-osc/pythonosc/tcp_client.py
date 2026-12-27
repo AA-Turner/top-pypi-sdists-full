@@ -106,13 +106,18 @@ class TCPClient:
         effective_timeout = timeout if timeout is not None else self._timeout
         self.socket.settimeout(effective_timeout)
 
-        with suppress(TimeoutError):
-            while not messages and (chunk := self.socket.recv(16384)):
-                try:
-                    messages.extend(self._parser.feed(chunk))
-                except (slip.ProtocolError, ValueError):
-                    self._parser.reset()
-                    raise
+        try:
+            # BlockingIOError: a timeout of 0 makes the socket non-blocking.
+            with suppress(TimeoutError, BlockingIOError):
+                while not messages and (chunk := self.socket.recv(16384)):
+                    try:
+                        messages.extend(self._parser.feed(chunk))
+                    except (slip.ProtocolError, ValueError):
+                        self._parser.reset()
+                        raise
+        finally:
+            # The override applies to this call only, not to later send() calls.
+            self.socket.settimeout(self._timeout)
 
         return messages
 
@@ -218,10 +223,12 @@ class AsyncTCPClient:
         self.writer.write(self._framing.encode(content.dgram))
         return self.writer.drain()
 
-    def _read_with_timeout(self, timeout: float | None) -> Awaitable[bytes]:
+    async def _read_with_timeout(self, timeout: float | None) -> bytes:
         if self.reader is None:
             raise RuntimeError("Client is not connected")
-        return asyncio.wait_for(self.reader.read(16384), timeout)
+        # Unlike wait_for(), this returns buffered data when timeout is 0.
+        async with asyncio.timeout(timeout):
+            return await self.reader.read(16384)
 
     async def receive(self, timeout: float | None = None) -> list[bytes]:
         """Receive one or more complete OSC datagrams asynchronously from the TCP stream.

@@ -49,6 +49,8 @@ pub(super) enum Operation {
         format: RdfSyntax,
         base: Option<String>,
         graph: String,
+        /// The receiver is one graph, with no place for the statements of an N3 formula.
+        single_graph: bool,
     },
     Graphs,
     ForkGraph(Option<String>, super::fork::Placement),
@@ -93,6 +95,7 @@ pub(super) enum Reply {
     StagedValidation(Box<(crate::shacl::Report, super::shacl::ValidationDelta)>),
     PreparedValidation(Box<(crate::shacl::Report, u64)>),
     Done,
+    Warnings(Vec<String>),
     Store(oxigraph::store::Store),
     Bool(bool),
     Count(usize),
@@ -101,6 +104,16 @@ pub(super) enum Reply {
     Canonical(Box<crate::canonical::CanonicalForm>),
     Query(String, String),
     Inference(crate::inference::InferenceOutcome),
+}
+
+impl Reply {
+    /// What the document of a `Load` had that was ignored.
+    pub(super) fn into_warnings(self) -> Vec<String> {
+        match self {
+            Self::Warnings(warnings) => warnings,
+            _ => unreachable!("native load reply type"),
+        }
+    }
 }
 
 impl Operation {
@@ -218,6 +231,7 @@ impl Operation {
                 format,
                 base,
                 graph,
+                single_graph,
             } => {
                 // RDFLib parses a dataset document into a Graph's store: default-graph
                 // statements land in the Graph, named graphs in their own contexts.
@@ -229,8 +243,11 @@ impl Operation {
                 if format != RdfSyntax::JsonLd {
                     parser = parser.rename_blank_nodes();
                 }
-                let prefixes = parser.parse(&source, |quad| insert_parsed(transaction, quad))?;
-                serde_json::to_string(&prefixes)
+                if single_graph {
+                    parser = parser.without_formulas();
+                }
+                let found = parser.parse(&source, |quad| insert_parsed(transaction, quad))?;
+                serde_json::to_string(&(found.prefixes, found.warnings))
                     .map(Reply::Text)
                     .map_err(runtime)
             }
@@ -354,11 +371,11 @@ impl Operation {
                 format,
                 base,
             } => {
-                DocumentParser::new(format)
+                let found = DocumentParser::new(format)
                     .with_base_iri(base.as_deref())
                     .rename_blank_nodes()
                     .parse(&source, |quad| insert_parsed(transaction, quad))?;
-                Ok(Reply::Done)
+                Ok(Reply::Warnings(found.warnings))
             }
             Self::InferGraph {
                 mode,

@@ -5,9 +5,13 @@ import datetime
 import os
 import unittest
 import xml.etree.ElementTree as ET
+from datetime import UTC
 
 # local imports
 import ofxtools.utils
+from ofxtools.lib import NUMBERING_AGENCIES
+from ofxtools.models.base import Aggregate, UnknownTagWarning
+from ofxtools.Types import NagString, OFXTypeWarning
 from ofxtools.utils import (
     NYSEcalendar,
     collapseToSingle,
@@ -138,6 +142,30 @@ class CusipTestCase(unittest.TestCase):
         self.assertFalse(validate_cusip("08467020"))
         self.assertFalse(validate_cusip("0846702077"))
 
+    def test_private_placement_numbers(self):
+        # Private placement numbers use "*", "@" or "#" in positions 6 to 8
+        for cusip in (
+            "70432*AA9",  # Paychex of New York, Series A senior notes
+            "70432*AB7",  # Paychex of New York, Series B senior notes
+        ):
+            with self.subTest(cusip=cusip):
+                self.assertEqual(cusip_checksum(cusip[:8]), cusip[8])
+                self.assertTrue(validate_cusip(cusip))
+        self.assertFalse(validate_cusip("70432*AA8"))
+
+    def test_cusip_checksum_special_characters(self):
+        # "*" is 36, "@" is 37 and "#" is 38; doubled in even positions
+        for base, checksum in (
+            ("000000*0", "1"),
+            ("000000@0", "0"),
+            ("000000#0", "9"),
+            ("0000000*", "1"),
+            ("0000000@", "9"),
+            ("0000000#", "7"),
+        ):
+            with self.subTest(base=base):
+                self.assertEqual(cusip_checksum(base), checksum)
+
     def test_cusip2isin(self):
         self.assertEqual(cusip2isin("084670108"), "US0846701086")
 
@@ -167,6 +195,43 @@ class IsinTestCase(unittest.TestCase):
         self.assertFalse(validate_isin("US0846701087"))
         self.assertFalse(validate_isin("US084670108"))
         self.assertFalse(validate_isin("US08467010866"))
+
+    def test_validate_isin_country_codes(self):
+        for isin in (
+            "AU000000BHP4",  # BHP, Australia
+            "HU0000061726",  # OTP Bank, Hungary
+            "LU1778762911",  # Spotify, Luxembourg
+            "MA0000012445",  # Attijariwafa Bank, Morocco
+            "RU0007661625",  # Gazprom, Russia
+        ):
+            with self.subTest(isin=isin):
+                self.assertTrue(validate_isin(isin))
+
+    def test_validate_isin_more_country_codes(self):
+        for isin in (
+            "BMG9456A1009",  # Golar LNG, Bermuda
+            "IM00B5VQMV65",  # Entain, Isle of Man
+            "JE00B4T3BW64",  # Glencore, Jersey
+            "KE1000001402",  # Safaricom, Kenya
+            "KYG017191142",  # Alibaba, Cayman Islands
+            "LR0008862868",  # Royal Caribbean, Liberia
+            "NZFAPE0001S2",  # Fisher & Paykel Healthcare, New Zealand
+            "PR3186727065",  # First BanCorp, Puerto Rico
+            "QA0006929895",  # Qatar National Bank, Qatar
+            "SA14TG012N13",  # Saudi Aramco, Saudi Arabia
+            "VGG6564A1057",  # Nomad Foods, British Virgin Islands
+            "VN000000VNM8",  # Vinamilk, Viet Nam
+        ):
+            with self.subTest(isin=isin):
+                self.assertTrue(validate_isin(isin))
+
+    def test_numbering_agencies_macao(self):
+        self.assertIn("MO", NUMBERING_AGENCIES)
+
+    def test_numbering_agencies_are_two_letter_codes(self):
+        for code in NUMBERING_AGENCIES:
+            with self.subTest(code=code):
+                self.assertRegex(code, r"^[A-Z]{2}$")
 
     def test_validate_isin_bad_country(self):
         self.assertFalse(validate_isin("XX0846701086"))
@@ -387,12 +452,36 @@ class UtcTestCase(unittest.TestCase):
         return datetime.datetime.now()
 
     def testUTC(self):
+        self.assertIs(ofxtools.utils.UTC, UTC)
         self.assertEqual(ofxtools.utils.UTC.tzname(self.datetime), "UTC")
         self.assertEqual(
             ofxtools.utils.UTC.utcoffset(self.datetime), datetime.timedelta(0)
         )
-        self.assertEqual(ofxtools.utils.UTC.dst(self.datetime), datetime.timedelta(0))
-        self.assertEqual(repr(ofxtools.utils.UTC), "<UTC>")
+
+
+class WarnCallerTestCase(unittest.TestCase):
+    """Warnings are attributed to the caller's code, not to ofxtools'"""
+
+    def testFromEtree(self):
+        # Raised several calls deep, parsing a nested aggregate
+        root = ET.fromstring(
+            "<STMTENDRQ><BANKACCTFROM><BANKID>1</BANKID><ACCTID>2</ACCTID>"
+            "<ACCTTYPE>CHECKING</ACCTTYPE><FAKE>x</FAKE></BANKACCTFROM>"
+            "</STMTENDRQ>"
+        )
+        with self.assertWarns(UnknownTagWarning) as cm:
+            Aggregate.from_etree(root)
+        self.assertEqual(cm.filename, __file__)
+
+    def testElementLength(self):
+        with self.assertWarns(OFXTypeWarning) as cm:
+            NagString(2).convert("too long")
+        self.assertEqual(cm.filename, __file__)
+
+    def testCalledFromOutside(self):
+        with self.assertWarns(UserWarning) as cm:
+            ofxtools.utils.warn_caller("message", UserWarning)
+        self.assertEqual(cm.filename, __file__)
 
 
 if __name__ == "__main__":

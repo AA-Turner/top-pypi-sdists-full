@@ -70,6 +70,13 @@ class CSVMemoryMapIterator(object):
 
     def __next__(self):
         line = self.__mmap_obj.readline()
+        if self.__encoding == "utf-8":
+            # Only an empty byte string is EOF; preserve blank physical lines
+            # and the line endings of quoted multiline fields for csv.reader.
+            if not line:
+                raise StopIteration
+            return line.decode(self.__encoding)
+
         if self.__count == 0:
             utf_16_32 = (
                 self.__encoding == "utf-16" or self.__encoding == "utf-32"
@@ -131,7 +138,8 @@ class CSVSheetReader(ISheet):
 
     def column_iterator(self, row):
         for element in row:
-            if element is not None and element != "":
+            # QUOTE_NONNUMERIC already converts unquoted numbers to floats.
+            if isinstance(element, str) and element:
                 element = self.__convert_cell(element)
             yield element
 
@@ -171,7 +179,10 @@ class CSVFileReader(CSVSheetReader):
 
     def get_file_handle(self):
         unicode_reader = open(
-            self._native_sheet.payload, "r", encoding=self._encoding
+            self._native_sheet.payload,
+            "r",
+            encoding=self._encoding,
+            newline="",
         )
         return unicode_reader
 

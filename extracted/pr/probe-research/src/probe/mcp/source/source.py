@@ -16,6 +16,7 @@ from probe.mcp.source.projects import ProjectReadsMixin
 from probe.mcp.source.runs import RunReadsMixin
 from probe.mcp.source.search import SearchReadsMixin
 from probe.mcp.source.sessions import SessionReadsMixin
+from probe.mcp.source.threads import ThreadReadsMixin
 
 # How long a cached `GET /v1/me` answer is reused. EVERY envelope carries the
 # caller's identity (service._envelope), and every read tool returns an
@@ -43,6 +44,7 @@ class ResearchOSSource(
     DocumentReadsMixin,
     SessionReadsMixin,
     PeopleReadsMixin,
+    ThreadReadsMixin,
 ):
     """Read authoritative structured data through Probe APIs.
 

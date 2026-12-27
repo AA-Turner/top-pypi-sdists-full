@@ -10,9 +10,9 @@ from dataclasses import dataclass
 from typing import Protocol
 
 from ......foundation.safe_warn import safe_warn
-from ......generated.code_state import CHANGED_AFTER_START
+from ......generated.code_state import CHANGED_AFTER_START, MAX_FILE_BYTES
 from ...code import SKIP_GENERATED_DIRS, SnapshotError, is_inside_tree
-from ..changed_file import ADDED, IGNORED_BY_GIT, MAX_FILE_BYTES, OUTSIDE_FOLDER, ChangedFile, describe_file_on_disk
+from ..changed_file import ADDED, IGNORED_BY_GIT, OUTSIDE_FOLDER, ChangedFile, describe_file_on_disk
 from ..file_rules import NOT_SAVED_WORDS, FileRules
 from ..repository import GitUnreadable, RepositoryReader
 from .file_kinds import is_code_file, is_code_or_config

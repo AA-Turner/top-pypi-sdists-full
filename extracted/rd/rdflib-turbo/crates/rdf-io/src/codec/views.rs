@@ -137,3 +137,22 @@ pub(super) mod line {
         .with_datatype_origin(DatatypeOrigin::Written));
     codec_graph_view!(rdf_line_codec);
 }
+
+pub(super) mod turtle {
+    use rdf_turtle_codec::DatatypeOrigin;
+
+    codec_views!(rdf_turtle_codec, |view| view
+        .with_datatype_origin(DatatypeOrigin::Written));
+    codec_graph_view!(rdf_turtle_codec);
+}
+
+/// RDF/XML writes `xsd:string` without its datatype, as Oxigraph did.
+pub(super) mod xml {
+    codec_views!(rdf_xml_codec, |view| view);
+}
+
+/// Expanded JSON-LD writes `xsd:string` without its datatype, as Oxigraph did.
+pub(super) mod jsonld {
+    codec_views!(rdf_jsonld_codec, |view| view);
+    codec_graph_view!(rdf_jsonld_codec);
+}

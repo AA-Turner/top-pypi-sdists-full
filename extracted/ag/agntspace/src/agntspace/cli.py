@@ -18249,6 +18249,9 @@ def runs_ci(
         console.print_json(data=snap)
         return
     console.print(f"Auth: {snap.get('auth')}  ·  GitHub calls so far: {snap.get('api_calls')}  ·  left this hour: {(snap.get('rate') or {}).get('remaining', '?')}", markup=False)
+    slots = (snap.get("local") or {}).get("slots")
+    # None while this PC's runners are not read, or an older server does not name them.
+    here = {s["name"] for s in slots} if slots is not None and all(s.get("name") for s in slots) else None
     for st in snap.get("repos") or []:
         if repo and st.get("repo") != repo:
             continue
@@ -18272,6 +18275,9 @@ def runs_ci(
         for run in st.get("live") or []:
             for job in run.get("jobs") or []:
                 where = {"pc": "This PC", "cloud": "GitHub cloud"}.get(job.get("location"), "-")
+                # Every self-hosted job is filed under "pc"; one whose runner is not among this PC's is elsewhere.
+                if where == "This PC" and job.get("runner") and here is not None and job["runner"] not in here:
+                    where = "Another machine"
                 table.add_row(str(run.get("id")), f"{run.get('name')} #{','.join(str(p) for p in run.get('prs') or []) or '-'}",
                               str(job.get("name")), str(job.get("conclusion") or job.get("status")), where,
                               str(job.get("runner") or "-"))

@@ -42,6 +42,18 @@ impl Capability {
         }
     }
 
+    /// The capability [`Self::name`] wrote, for every name but `mcp`, whose reference the name
+    /// does not carry. Takes no aliases: those belong to authored names.
+    pub(crate) fn from_name(name: String) -> Self {
+        if name == "*" {
+            return Self::Any;
+        }
+        match canonical_tool_name(&name) {
+            Some(canonical) => Self::Builtin(canonical),
+            None => Self::Unknown(name),
+        }
+    }
+
     /// Whether the rule names an MCP tool in any spelling: `mcp(...)` or a wire token such as
     /// `mcp__server__tool`, which parses as `Unknown`.
     pub fn names_mcp(&self) -> bool {
@@ -260,8 +272,6 @@ const CANONICAL_TOOLS: &[CanonicalTool] = &[
         name: "tool_search",
         aliases: &["toolsearch"],
     },
-    // Viewing an image file. Only Codex has a tool for it (`view_image`); elsewhere the read
-    // tool opens images.
     // Listing one folder. OpenCode `list` and Pi `ls` are native; `glob` stays "find by name".
     CanonicalTool {
         name: "ls",
@@ -272,9 +282,24 @@ const CANONICAL_TOOLS: &[CanonicalTool] = &[
         name: "work",
         aliases: &[],
     },
+    // Viewing an image file. Only Codex has a tool for it (`view_image`); elsewhere the read
+    // tool opens images.
     CanonicalTool {
         name: "image",
         aliases: &["view_image"],
+    },
+    // Making media, not viewing it: Codex `image_generation`, agy `generate_image`.
+    CanonicalTool {
+        name: "generate_image",
+        aliases: &["image_generation"],
+    },
+    CanonicalTool {
+        name: "generate_speech",
+        aliases: &[],
+    },
+    CanonicalTool {
+        name: "generate_music",
+        aliases: &[],
     },
 ];
 

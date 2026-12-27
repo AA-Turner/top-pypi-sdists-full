@@ -15,10 +15,10 @@ from freezegun import freeze_time
 
 from ical.calendar import Calendar
 from ical.calendar_stream import IcsCalendarStream
+from ical.compat import enable_compat_mode
 from ical.event import Event
 from ical.exceptions import CalendarParseError
-from ical.parse_context import with_timezones
-from ical.parsing.component import parse_content
+from ical.parse_context import retain_raw_properties, with_timezones
 from ical.parsing.property import ParsedProperty
 from ical.timezone import IcsTimezoneInfo, Observance, Timezone
 from ical.types.date_time import DateTimeEncoder
@@ -504,13 +504,11 @@ def test_rfc7986_calendar_properties() -> None:
     assert "URL:http://example.com/calendar.ics" in output_ics
     assert "CATEGORIES:WORK" in output_ics
     assert "CATEGORIES:PROJECT" in output_ics
-    assert "REFRESH-INTERVAL:PT1H" in output_ics
+    assert "REFRESH-INTERVAL;VALUE=DURATION:PT1H" in output_ics
     assert "SOURCE:http://example.com/source.ics" in output_ics
     assert "COLOR:turquoise" in output_ics
     assert (
-        "IMAGE;FMTTYPE=image/png;DISPLAY=BADGE:http://example.com/badge.png"
-        in output_ics
-        or "IMAGE;DISPLAY=BADGE;FMTTYPE=image/png:http://example.com/badge.png"
+        "IMAGE;FMTTYPE=image/png;DISPLAY=BADGE;VALUE=URI:http://example.com/badge.pn\n g"
         in output_ics
     )
     assert (
@@ -769,7 +767,6 @@ def test_vtimezone_parsed_once_without_mutating_parsed_properties() -> None:
             "END:VCALENDAR",
         ]
     )
-    parsed = parse_content(ics)[0].as_dict()
     orig_parse = Observance.__init__
     observance_calls = 0
 
@@ -778,8 +775,8 @@ def test_vtimezone_parsed_once_without_mutating_parsed_properties() -> None:
         observance_calls += 1
         orig_parse(self, **data)
 
-    with patch.object(Observance, "__init__", counting_init):
-        cal = Calendar.model_validate(parsed)
+    with patch.object(Observance, "__init__", counting_init), retain_raw_properties():
+        cal = IcsCalendarStream.calendar_from_ics(ics)
 
     # VTIMEZONE observance was parsed once, not twice.
     assert observance_calls == 1
@@ -788,15 +785,7 @@ def test_vtimezone_parsed_once_without_mutating_parsed_properties() -> None:
         2026, 7, 9, 9, 0, tzinfo=datetime.timezone(datetime.timedelta(hours=2))
     )
     # ParsedPropertyParameter.values was not mutated into a tzinfo object.
-    vevents = parsed["vevent"]
-    assert isinstance(vevents, list)
-    vevent = vevents[0]
-    assert isinstance(vevent, dict)
-    dtstart_props = vevent["dtstart"]
-    assert isinstance(dtstart_props, list)
-    dtstart_prop = dtstart_props[0]
-    assert isinstance(dtstart_prop, ParsedProperty)
-    tzid_param = dtstart_prop.get_parameter("TZID")
+    tzid_param = cal.events[0].raw_properties["dtstart"][0].get_parameter("TZID")
     assert tzid_param is not None
     assert tzid_param.values == ["Custom/MyZone"]
 
@@ -860,3 +849,165 @@ def test_propagate_timezones_uses_custom_vtimezone_for_x_wr_timezone() -> None:
     assert isinstance(dtstart, datetime.datetime)
     assert isinstance(dtstart.tzinfo, IcsTimezoneInfo)
     assert dtstart.utcoffset() == datetime.timedelta(hours=2)
+
+
+@pytest.mark.parametrize(
+    "component_block",
+    [
+        pytest.param(
+            "BEGIN:VEVENT\r\nUID:p1\r\nDTSTAMP:20250501T080000Z\r\n"
+            "DTSTART:20250501T090000Z\r\nATTENDEE:mailto:bob@example.com\r\nEND:VEVENT\r\n",
+            id="vevent",
+        ),
+        pytest.param(
+            "BEGIN:VTODO\r\nUID:p2\r\nDTSTAMP:20250501T080000Z\r\n"
+            "ATTENDEE:mailto:bob@example.com\r\nEND:VTODO\r\n",
+            id="vtodo",
+        ),
+        pytest.param(
+            "BEGIN:VJOURNAL\r\nUID:p3\r\nDTSTAMP:20250501T080000Z\r\n"
+            "ATTENDEE:mailto:bob@example.com\r\nEND:VJOURNAL\r\n",
+            id="vjournal",
+        ),
+        pytest.param(
+            "BEGIN:VFREEBUSY\r\nUID:p4\r\nDTSTAMP:20250501T080000Z\r\n"
+            "ATTENDEE:mailto:bob@example.com\r\nEND:VFREEBUSY\r\n",
+            id="vfreebusy",
+        ),
+    ],
+)
+def test_method_publish_rejects_attendee_across_components(
+    component_block: str,
+) -> None:
+    """RFC 5545 §3.8.4.1 rejects ATTENDEE in top-level components when METHOD is PUBLISH."""
+    ics = (
+        "BEGIN:VCALENDAR\r\n"
+        "VERSION:2.0\r\n"
+        "PRODID:-//Test//Test//EN\r\n"
+        "METHOD: publish \r\n"
+        f"{component_block}"
+        "END:VCALENDAR\r\n"
+    )
+    with pytest.raises(CalendarParseError, match="METHOD is PUBLISH"):
+        IcsCalendarStream.calendar_from_ics(ics)
+
+
+@pytest.mark.parametrize(
+    ("method_line", "component_block"),
+    [
+        pytest.param(
+            "METHOD:REQUEST\r\n",
+            "BEGIN:VEVENT\r\nUID:ok1\r\nDTSTAMP:20250501T080000Z\r\n"
+            "DTSTART:20250501T090000Z\r\nATTENDEE:mailto:bob@example.com\r\nEND:VEVENT\r\n",
+            id="method-request-vevent",
+        ),
+        pytest.param(
+            "",
+            "BEGIN:VEVENT\r\nUID:ok2\r\nDTSTAMP:20250501T080000Z\r\n"
+            "DTSTART:20250501T090000Z\r\nATTENDEE:mailto:bob@example.com\r\nEND:VEVENT\r\n",
+            id="no-method-vevent",
+        ),
+        pytest.param(
+            "METHOD:PUBLISH\r\n",
+            "BEGIN:VEVENT\r\nUID:ok3\r\nDTSTAMP:20250501T080000Z\r\n"
+            "DTSTART:20250501T090000Z\r\nBEGIN:VALARM\r\nACTION:EMAIL\r\n"
+            "TRIGGER:-PT5M\r\nSUMMARY:S\r\nDESCRIPTION:D\r\n"
+            "ATTENDEE:mailto:bob@example.com\r\nEND:VALARM\r\nEND:VEVENT\r\n",
+            id="publish-vevent-email-valarm",
+        ),
+        pytest.param(
+            "METHOD:PUBLISH\r\n",
+            "BEGIN:VTODO\r\nUID:ok4\r\nDTSTAMP:20250501T080000Z\r\n"
+            "BEGIN:VALARM\r\nACTION:EMAIL\r\nTRIGGER:-PT5M\r\nSUMMARY:S\r\n"
+            "DESCRIPTION:D\r\nATTENDEE:mailto:bob@example.com\r\n"
+            "END:VALARM\r\nEND:VTODO\r\n",
+            id="publish-vtodo-email-valarm",
+        ),
+    ],
+)
+def test_method_and_valarm_attendee_allowed(
+    method_line: str, component_block: str
+) -> None:
+    """ATTENDEE is permitted under non-PUBLISH methods and inside EMAIL VALARM under PUBLISH."""
+    ics = (
+        "BEGIN:VCALENDAR\r\n"
+        "VERSION:2.0\r\n"
+        "PRODID:-//Test//Test//EN\r\n"
+        f"{method_line}"
+        f"{component_block}"
+        "END:VCALENDAR\r\n"
+    )
+    cal = IcsCalendarStream.calendar_from_ics(ics)
+    assert cal.events or cal.todos
+
+
+def test_method_publish_compat_mode_allows_attendee() -> None:
+    """Compat mode allows ATTENDEE on METHOD:PUBLISH feeds (e.g. Google/Outlook)."""
+    ics = (
+        "BEGIN:VCALENDAR\r\n"
+        "VERSION:2.0\r\n"
+        "PRODID:-//Test//Test//EN\r\n"
+        "METHOD:PUBLISH\r\n"
+        "BEGIN:VEVENT\r\n"
+        "UID:pub-compat-1\r\n"
+        "DTSTAMP:20250501T080000Z\r\n"
+        "DTSTART:20250501T090000Z\r\n"
+        "ATTENDEE:mailto:bob@example.com\r\n"
+        "END:VEVENT\r\n"
+        "END:VCALENDAR\r\n"
+    )
+    with enable_compat_mode(ics) as compat_ics:
+        cal = IcsCalendarStream.calendar_from_ics(compat_ics)
+    assert len(cal.events[0].attendees) == 1
+
+
+@pytest.mark.parametrize(
+    "lines",
+    [
+        pytest.param(
+            ["NAME;LANGUAGE=en:First", "NAME;LANGUAGE=EN:Second"],
+            id="name-case-insensitive-duplicate",
+        ),
+        pytest.param(
+            ["DESCRIPTION:First", "DESCRIPTION:Second"],
+            id="description-duplicate-omitted",
+        ),
+    ],
+)
+def test_calendar_rejects_duplicate_localized_text_languages(
+    lines: list[str],
+) -> None:
+    """Multiple VCALENDAR NAME/DESCRIPTION properties require distinct LANGUAGE values."""
+    ics = "\r\n".join(
+        [
+            "BEGIN:VCALENDAR",
+            "VERSION:2.0",
+            "PRODID:-//Test//EN",
+            *lines,
+            "END:VCALENDAR",
+        ]
+    )
+    with pytest.raises(CalendarParseError, match="LANGUAGE"):
+        IcsCalendarStream.calendar_from_ics(ics)
+
+
+def test_calendar_allows_omitted_plus_tagged_language() -> None:
+    """One unlocalized NAME plus one LANGUAGE-tagged NAME is accepted."""
+    ics = "\r\n".join(
+        [
+            "BEGIN:VCALENDAR",
+            "VERSION:2.0",
+            "PRODID:-//Test//EN",
+            "NAME:Default",
+            "NAME;LANGUAGE=fr:Nom",
+            "END:VCALENDAR",
+        ]
+    )
+    assert IcsCalendarStream.calendar_from_ics(ics).name == ["Default", "Nom"]
+
+
+def test_calendar_allows_programmatic_name_and_description_lists() -> None:
+    """Programmatic list[str] values without wire parameters are not rejected."""
+    cal = Calendar(name=["First", "Second"], description=["A", "B"])
+    assert cal.name == ["First", "Second"]
+    assert cal.description == ["A", "B"]

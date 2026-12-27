@@ -12,11 +12,11 @@ from pathlib import Path
 import pytest
 
 from shipmill.cli import _parser, main
+from shipmill.commands.gate import STATE_FILES
 from shipmill.deprecations import STATE_LABELS_ROW
 from shipmill.doctor import Check, doctor
 from shipmill.errors import ReleaseError
-from shipmill.gate import STATE_FILES, state_dir
-from shipmill.host.git import Git
+from shipmill.host.git import Git, state_dir
 from shipmill.policy import Policy
 
 from . import source_tree

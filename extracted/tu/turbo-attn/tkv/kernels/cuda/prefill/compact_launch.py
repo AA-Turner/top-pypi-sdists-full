@@ -87,3 +87,16 @@ def launch_compact(
         fields["ring_w"] if fields else 0,
         fields["ring_entries"] if fields else 0,
     )
+
+
+def launch_compact_merge(
+    parts: torch.Tensor,
+    lse: torch.Tensor,
+    out: torch.Tensor,
+    *,
+    splits: int,
+    page_size: int,
+) -> None:
+    """Merge compact verify split partials into ``out`` with Blackwell PDL."""
+    module = prepare_compact(out.shape[-1], page_size)
+    module.compact_verify_merge(parts, lse, out, splits)

@@ -222,6 +222,7 @@ impl KittyParser {
                 });
             }
         }
+        store.settle_relatives();
         if free_data {
             affected.sort_unstable();
             affected.dedup();
@@ -254,6 +255,7 @@ impl KittyParser {
             let cols = self.columns.unwrap_or(1) as usize;
             let rows = self.rows.unwrap_or(1) as usize;
             let placement_id = self.placement_id.unwrap_or(0);
+            self.reject_relative_virtual()?;
 
             // Create virtual placement without image data
             let mut graphic = TerminalGraphic::new(
@@ -300,12 +302,24 @@ impl KittyParser {
                 graphic.relative_x_offset = self.relative_x_offset.unwrap_or(0);
                 graphic.relative_y_offset = self.relative_y_offset.unwrap_or(0);
             }
+            store.attach_to_parent(&mut graphic)?;
 
             return Ok(KittyGraphicResult::Graphic(graphic));
         }
         // The spec's response example for an unknown id: `_Gi=<id>;ENOENT:<some
         // detailed error msg>` — carries ENOENT in the reply.
         Err(GraphicsError::KittyNotFound("Image not found".to_string()))
+    }
+
+    /// The protocol refuses a virtual placement that is also relative.
+    fn reject_relative_virtual(&self) -> Result<(), GraphicsError> {
+        match self.parent_image_id {
+            Some(_) => Err(GraphicsError::KittyParent(
+                "EINVAL",
+                "a virtual placement cannot be relative".into(),
+            )),
+            None => Ok(()),
+        }
     }
 
     /// Handle `a=t`/`a=T` (transmit / transmit+display): decode the
@@ -339,6 +353,7 @@ impl KittyParser {
                 let rows = self.rows.unwrap_or(1) as usize;
                 let image_id = self.image_id.unwrap_or(0);
                 let placement_id = self.placement_id.unwrap_or(0);
+                self.reject_relative_virtual()?;
 
                 // Create virtual placement
                 let mut graphic = TerminalGraphic::new(
@@ -384,6 +399,7 @@ impl KittyParser {
                     graphic.relative_x_offset = self.relative_x_offset.unwrap_or(0);
                     graphic.relative_y_offset = self.relative_y_offset.unwrap_or(0);
                 }
+                store.attach_to_parent(&mut graphic)?;
 
                 Ok(KittyGraphicResult::Graphic(graphic))
             }

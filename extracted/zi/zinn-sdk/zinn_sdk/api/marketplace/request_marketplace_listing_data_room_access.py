@@ -91,9 +91,10 @@ def sync_detailed(
 ) -> Response[Error | RequestMarketplaceListingDataRoomAccessResponse201]:
     """Ask the seller to open the data room to your organisation (buyer).
 
-     Needs the NDA signed first (403 `ndaRequired`). Asking again after a decline or a revocation puts
-    the request back to the seller. Audited as `marketplace.data_room.access_requested`. Nothing is
-    sent: the seller sees the request in Marketplace → Sell.
+     Requires `billing.payment.manage` in your organisation. Needs the NDA signed first (403
+    `ndaRequired`). Asking again after a decline or a revocation puts the request back to the seller.
+    Audited as `marketplace.data_room.access_requested`. Nothing is sent: the seller sees the request in
+    Marketplace → Sell.
 
     Args:
         listing_id (UUID):
@@ -127,9 +128,10 @@ def sync(
 ) -> Error | RequestMarketplaceListingDataRoomAccessResponse201 | None:
     """Ask the seller to open the data room to your organisation (buyer).
 
-     Needs the NDA signed first (403 `ndaRequired`). Asking again after a decline or a revocation puts
-    the request back to the seller. Audited as `marketplace.data_room.access_requested`. Nothing is
-    sent: the seller sees the request in Marketplace → Sell.
+     Requires `billing.payment.manage` in your organisation. Needs the NDA signed first (403
+    `ndaRequired`). Asking again after a decline or a revocation puts the request back to the seller.
+    Audited as `marketplace.data_room.access_requested`. Nothing is sent: the seller sees the request in
+    Marketplace → Sell.
 
     Args:
         listing_id (UUID):
@@ -158,9 +160,10 @@ async def asyncio_detailed(
 ) -> Response[Error | RequestMarketplaceListingDataRoomAccessResponse201]:
     """Ask the seller to open the data room to your organisation (buyer).
 
-     Needs the NDA signed first (403 `ndaRequired`). Asking again after a decline or a revocation puts
-    the request back to the seller. Audited as `marketplace.data_room.access_requested`. Nothing is
-    sent: the seller sees the request in Marketplace → Sell.
+     Requires `billing.payment.manage` in your organisation. Needs the NDA signed first (403
+    `ndaRequired`). Asking again after a decline or a revocation puts the request back to the seller.
+    Audited as `marketplace.data_room.access_requested`. Nothing is sent: the seller sees the request in
+    Marketplace → Sell.
 
     Args:
         listing_id (UUID):
@@ -192,9 +195,10 @@ async def asyncio(
 ) -> Error | RequestMarketplaceListingDataRoomAccessResponse201 | None:
     """Ask the seller to open the data room to your organisation (buyer).
 
-     Needs the NDA signed first (403 `ndaRequired`). Asking again after a decline or a revocation puts
-    the request back to the seller. Audited as `marketplace.data_room.access_requested`. Nothing is
-    sent: the seller sees the request in Marketplace → Sell.
+     Requires `billing.payment.manage` in your organisation. Needs the NDA signed first (403
+    `ndaRequired`). Asking again after a decline or a revocation puts the request back to the seller.
+    Audited as `marketplace.data_room.access_requested`. Nothing is sent: the seller sees the request in
+    Marketplace → Sell.
 
     Args:
         listing_id (UUID):

@@ -10,7 +10,10 @@ Uses xlrd for cell/sheet parsing and olefile for OLE metadata extraction.
 import hashlib
 import io
 import logging
+import re
 import struct
+import zipfile
+from collections.abc import Iterator
 from typing import Any, Generator, cast
 
 import olefile  # type: ignore[import-untyped]
@@ -22,6 +25,10 @@ from sharepoint2text.parsing.exceptions import (
     ExtractionLegacyMicrosoftParsingError,
 )
 from sharepoint2text.parsing.extractors._model import source_metadata
+from sharepoint2text.parsing.extractors._spreadsheet import (
+    _append_cell_comments,
+    _cell_address,
+)
 from sharepoint2text.parsing.extractors.util.encryption import is_xls_encrypted
 from sharepoint2text.parsing.extractors.util.image_utils import (
     BLIP_INSTANCE_JPEG_2,
@@ -35,6 +42,7 @@ from sharepoint2text.parsing.extractors.util.image_utils import (
     wrap_dib_as_bmp,
 )
 from sharepoint2text.parsing.models import (
+    Annotation,
     CellValue,
     ContentUnit,
     DocumentMetadata,
@@ -50,7 +58,14 @@ logger = logging.getLogger(__name__)
 # =============================================================================
 
 _RECORD_HEADER = struct.Struct("<HHI")  # ver_instance, type, length
-_RECORD_HEADER_SIZE = 8
+_RECORD_HEADER_SIZE = _RECORD_HEADER.size
+_RECORD_TYPE_OFFSET = 2  # The first word contains the version and instance.
+_BLIP_SIGNATURE = re.compile(
+    b"|".join(re.escape(struct.pack("<H", record_type)) for record_type in BLIP_TYPES)
+)
+_BLIP_HEADER_SIZE = 17  # One 16-byte UID and a tag byte.
+_BLIP_DOUBLE_UID_SIZE = 33  # Two UIDs and a tag byte.
+_VERSION_BITS = 4  # Low bits of the first word, below the 12-bit instance.
 
 # =============================================================================
 # Cell value handling
@@ -106,7 +121,10 @@ def _get_cell_value(
         try:
             dt = xlrd.xldate_as_tuple(value, workbook.datemode)
             return _format_date_tuple(dt)
-        except (xlrd.XLDateError, ValueError, OverflowError):
+        except (xlrd.XLDateError, ValueError, OverflowError) as exc:
+            logger.warning(
+                "Keeping unconverted XLS date", extra={"error_type": type(exc).__name__}
+            )
             return str(value) if as_string else value
 
     if ctype == _CELL_BOOLEAN:
@@ -143,7 +161,10 @@ def _get_cell_values(cell: xlrd.sheet.Cell, workbook: xlrd.Book) -> tuple[Any, s
             dt = xlrd.xldate_as_tuple(value, workbook.datemode)
             text = _format_date_tuple(dt)
             return text, text
-        except (xlrd.XLDateError, ValueError, OverflowError):
+        except (xlrd.XLDateError, ValueError, OverflowError) as exc:
+            logger.warning(
+                "Keeping unconverted XLS date", extra={"error_type": type(exc).__name__}
+            )
             text = str(value)
             return value, text
 
@@ -212,12 +233,23 @@ def _read_content(file_like: io.BytesIO) -> list[ContentUnit]:
     sheets = []
     for sheet_number, sheet in enumerate(workbook.sheets(), start=1):
 
+        comments = [
+            Annotation(
+                kind="comment",
+                text=note.text,
+                author=note.author or None,
+                target=_cell_address(row, column),
+            )
+            for (row, column), note in sorted(sheet.cell_note_map.items())
+        ]
         if sheet.nrows == 0:
             sheets.append(
                 ContentUnit(
                     number=sheet_number,
                     kind="sheet",
                     title=sheet.name,
+                    annotations=comments,
+                    properties={"xls.hidden": bool(sheet.visibility)},
                 )
             )
             continue
@@ -253,8 +285,15 @@ def _read_content(file_like: io.BytesIO) -> list[ContentUnit]:
                 number=sheet_number,
                 kind="sheet",
                 title=sheet.name,
+                annotations=comments,
+                properties={"xls.hidden": bool(sheet.visibility)},
                 text=_format_sheet_as_text(headers, text_rows).strip(),
-                tables=[Table(rows=[cast(list[CellValue], headers), *data_rows])],
+                tables=[
+                    Table(
+                        rows=[cast(list[CellValue], headers), *data_rows],
+                        name=sheet.name,
+                    )
+                ],
             )
         )
 
@@ -268,6 +307,9 @@ def _read_content(file_like: io.BytesIO) -> list[ContentUnit]:
 
 def _read_metadata(file_like: io.BytesIO) -> DocumentMetadata:
     """Extract document metadata from OLE container."""
+    file_like.seek(0)
+    if not olefile.isOleFile(file_like):
+        return DocumentMetadata()
     file_like.seek(0)
     with olefile.OleFileIO(file_like) as ole:
         meta = ole.get_metadata()
@@ -300,7 +342,11 @@ def _read_metadata(file_like: io.BytesIO) -> DocumentMetadata:
 
 
 def read_xls(
-    file_like: io.BytesIO, path: str | None = None, *, ignore_images: bool = False
+    file_like: io.BytesIO,
+    path: str | None = None,
+    *,
+    ignore_images: bool = False,
+    extract_annotations: bool = False,
 ) -> Generator[ExtractedDocument, Any, None]:
     """
     Extract content from a legacy Excel .xls file.
@@ -309,7 +355,10 @@ def read_xls(
     canonical document containing sheets, metadata, and images.
 
     Args:
+        file_like: Binary workbook stream.
+        path: Source name for metadata.
         ignore_images: If True, skip image extraction.
+        extract_annotations: Include cell comments in sheet text.
     """
     try:
         file_like.seek(0)
@@ -318,17 +367,24 @@ def read_xls(
 
         file_like.seek(0)
         sheets = _read_content(file_like)
+        if extract_annotations:
+            _append_cell_comments(sheets)
         metadata = _read_metadata(file_like)
         images = [] if ignore_images else _extract_images_from_workbook(file_like)
         if sheets:
             sheets[0].images = images
 
-        logger.debug(
-            "Extracted XLS: sheets=%d, rows=%d, images=%d",
-            len(sheets),
-            sum(len(unit.tables[0].rows) for unit in sheets if unit.tables),
-            len(images),
-        )
+        if logger.isEnabledFor(logging.DEBUG):
+            logger.debug(
+                "Extracted XLS",
+                extra={
+                    "sheet_count": len(sheets),
+                    "row_count": sum(
+                        len(unit.tables[0].rows) for unit in sheets if unit.tables
+                    ),
+                    "image_count": len(images),
+                },
+            )
 
         yield ExtractedDocument(
             format="xls",
@@ -338,7 +394,13 @@ def read_xls(
         )
     except ExtractionError:
         raise
-    except (xlrd.XLRDError, OSError, struct.error, ValueError) as exc:
+    except (
+        xlrd.XLRDError,
+        zipfile.BadZipFile,
+        OSError,
+        struct.error,
+        ValueError,
+    ) as exc:
         raise ExtractionLegacyMicrosoftParsingError(
             "Failed to extract XLS file", cause=exc
         ) from exc
@@ -363,89 +425,75 @@ def _extract_images_from_workbook(file_like: io.BytesIO) -> list[ImageAsset]:
                 return []
             data = ole.openstream("Workbook").read()
     except (OSError, IOError) as e:
-        logger.debug("Failed to read XLS Workbook stream: %s", e)
+        logger.warning(
+            "Failed to read XLS Workbook stream", extra={"error_type": type(e).__name__}
+        )
         return []
 
-    if len(data) < 25:
-        return []
+    return _workbook_images(data)
 
-    images: list[ImageAsset] = []
-    seen_hashes: set[str] = set()
-    image_index = 0
+
+def _iter_blips(data: bytes) -> Iterator[tuple[int, bytes]]:
+    """Find OfficeArt record types and validate complete headers before slicing."""
     offset = 0
-    data_len = len(data)
-
-    while offset <= data_len - _RECORD_HEADER_SIZE:
-        try:
-            ver_instance, rec_type, rec_len = _RECORD_HEADER.unpack_from(data, offset)
-        except struct.error:
-            offset += 1
+    while match := _BLIP_SIGNATURE.search(data, offset + _RECORD_TYPE_OFFSET):
+        start = match.start() - _RECORD_TYPE_OFFSET
+        payload = start + _RECORD_HEADER_SIZE
+        if payload > len(data):
+            return
+        version_instance, record_type, length = _RECORD_HEADER.unpack_from(data, start)
+        if not length or length > len(data) - payload:
+            # A false match may overlap the next valid header.
+            offset = start + 1
             continue
 
-        # Validate record length
-        if rec_len <= 0 or rec_len > data_len - offset - _RECORD_HEADER_SIZE:
-            offset += 1
+        offset = payload + length
+        instance = version_instance >> _VERSION_BITS
+        header_size = (
+            _BLIP_DOUBLE_UID_SIZE
+            if instance in (BLIP_INSTANCE_PNG_2, BLIP_INSTANCE_JPEG_2)
+            else _BLIP_HEADER_SIZE
+        )
+        if length > header_size:
+            yield record_type, data[payload + header_size : offset]
+
+
+def _image_payload(record_type: int, data: bytes) -> tuple[str, str, bytes] | None:
+    """Identify bitmap signatures and handle metafiles or headerless DIBs."""
+    detected = detect_image_type(data)
+    if detected:
+        return detected[0], detected[1], data
+    if record_type == BLIP_TYPE_EMF:
+        return "emf", "image/x-emf", data
+    if record_type == BLIP_TYPE_WMF:
+        return "wmf", "image/x-wmf", data
+    if record_type == BLIP_TYPE_DIB and (bitmap := wrap_dib_as_bmp(data)):
+        return "bmp", "image/bmp", bitmap
+    return None
+
+
+def _workbook_images(data: bytes) -> list[ImageAsset]:
+    """Build unique image assets in workbook stream order."""
+    images: list[ImageAsset] = []
+    seen_hashes: set[bytes] = set()
+    for record_type, payload in _iter_blips(data):
+        image = _image_payload(record_type, payload)
+        if image is None:
             continue
-
-        # Check if this is a BLIP record
-        if rec_type not in BLIP_TYPES:
-            offset += 1
+        extension, media_type, image_data = image
+        digest = hashlib.sha256(image_data).digest()
+        if digest in seen_hashes:
             continue
-
-        record_data = data[
-            offset + _RECORD_HEADER_SIZE : offset + _RECORD_HEADER_SIZE + rec_len
-        ]
-
-        if len(record_data) <= 17:
-            offset += _RECORD_HEADER_SIZE + rec_len
-            continue
-
-        # BLIP header size: 17 bytes normally, 33 with secondary UID
-        header_size = 17
-        rec_instance = (ver_instance >> 4) & 0x0FFF
-        if rec_instance in (BLIP_INSTANCE_PNG_2, BLIP_INSTANCE_JPEG_2):
-            header_size = 33
-
-        if header_size >= len(record_data):
-            offset += _RECORD_HEADER_SIZE + rec_len
-            continue
-
-        image_data = record_data[header_size:]
-        detected = detect_image_type(image_data)
-
-        # Handle metafiles and DIB
-        if detected is None:
-            if rec_type == BLIP_TYPE_EMF:
-                detected = ("emf", "image/x-emf")
-            elif rec_type == BLIP_TYPE_WMF:
-                detected = ("wmf", "image/x-wmf")
-            elif rec_type == BLIP_TYPE_DIB:
-                image_data = wrap_dib_as_bmp(image_data)
-                if image_data:
-                    detected = ("bmp", "image/bmp")
-
-        if not detected or not image_data:
-            offset += _RECORD_HEADER_SIZE + rec_len
-            continue
-
-        # Deduplicate
-        digest = hashlib.sha256(image_data).hexdigest()
-        if digest not in seen_hashes:
-            seen_hashes.add(digest)
-            image_index += 1
-            width, height = get_image_dimensions(image_data, detected[0])
-
-            images.append(
-                ImageAsset(
-                    number=image_index,
-                    media_type=detected[1],
-                    data=image_data or None,
-                    width=width,
-                    height=height,
-                    properties={"xls.size_bytes": len(image_data)},
-                )
+        seen_hashes.add(digest)
+        width, height = get_image_dimensions(image_data, extension)
+        images.append(
+            ImageAsset(
+                number=len(images) + 1,
+                media_type=media_type,
+                data=image_data,
+                width=width,
+                height=height,
+                properties={"xls.size_bytes": len(image_data)},
             )
-
-        offset += _RECORD_HEADER_SIZE + rec_len
-
+        )
     return images

@@ -1,9 +1,9 @@
 Metadata-Version: 2.4
 Name: pyexcel-io
-Version: 0.6.8
+Version: 0.6.11
 Summary: A python library to read and write structured data in csv, zipped csvformat and to/from databases
 Home-page: https://github.com/pyexcel/pyexcel-io
-Download-URL: https://github.com/pyexcel/pyexcel-io/archive/0.6.8.tar.gz
+Download-URL: https://github.com/pyexcel/pyexcel-io/archive/0.6.11.tar.gz
 Author: C.W.
 Author-email: info@pyexcel.org
 License: New BSD
@@ -282,13 +282,72 @@ New BSD License
 
 
 
-No contributors yet
-=======================
+17 contributors
+================================================================================
 
-* Your github link will be listed here after your PR is merged
+In alphabetical order:
+
+* `Chorispora <https://github.com/Chorispora>`_
+* `Craig Anderson <https://github.com/craiga>`_
+* `grumpyboomer <https://github.com/grumpyboomer>`_
+* `Jialin <https://github.com/labudoge>`_
+* `John Vandenberg <https://github.com/jayvdb>`_
+* `Kaushik <https://github.com/cosmoh8sgrass>`_
+* `leofratu <https://github.com/leofratu>`_
+* `Mrunmayee Daware <https://github.com/Mrun25>`_
+* `Nash Aschenbath <https://github.com/Aschenbath>`_
+* `Orxan Mammadov <https://github.com/orxanmammadov>`_
+* `ShaheedHaque <https://github.com/ShaheedHaque>`_
+* `SleepyBeethoven <https://github.com/SleepyBeethoven>`_
+* `Stephen J. Fuhry <https://github.com/fuhrysteve>`_
+* `Stephen Rauch <https://github.com/stephenrauch>`_
+* `Vincent Raspal <https://github.com/vinraspa>`_
+* `Víctor Antonio Hernández Monroy <https://github.com/antherkiv>`_
+* `Yoshihito Shinnaka <https://github.com/lkjsxc>`_
 
 Change log
 ================================================================================
+
+0.6.11 - 27.12.2026
+--------------------------------------------------------------------------------
+
+**fixed**
+
+#. Read multiple sheets from a CSV or TSV stream when a sheet name contains a
+   delimiter, a quote or a line break, and keep CRLF inside their cells.
+
+**updated**
+
+#. Treat non-finite floats as non-integral so ODS readers preserve them without
+   conversion errors.
+#. Preserve unquoted numbers as floats when reading CSV and TSV with
+   QUOTE_NONNUMERIC.
+#. Skip directory entries when reading CSVZ and TSVZ sheets.
+#. Read and write negative ODS durations with a leading minus sign.
+
+0.6.9 - 26.12.2026
+--------------------------------------------------------------------------------
+
+**updated**
+
+#. Preserve embedded carriage returns and CRLF in quoted CSV and TSV cells.
+#. Sort multi-sheet CSV and TSV files numerically by sheet index and escape glob
+   metacharacters in file paths.
+#. Buffer only empty cells while reading rows and release trailing cells before
+   yielding.
+#. Preserve blank records, quoted newlines, and trailing whitespace in UTF-8
+   memory-mapped CSV and TSV input.
+
+**fixed**
+
+#. Honor an explicit encoding when reading CSVZ and TSVZ sheets.
+#. Honor pep_0515_off for signed numbers and underscores in fractional and
+   exponent parts.
+#. Apply the ODS integer precision limit to negative values as well as positive
+   values.
+#. Read empty sheets in CSVZ and TSVZ archives even when chardet returns no
+   encoding.
+#. Preserve fractional seconds when reading and writing ODS time values.
 
 0.6.8 - 28.06.2026
 --------------------------------------------------------------------------------

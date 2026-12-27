@@ -22,7 +22,7 @@ from .sqlite_store import (
     _default_base_path,
     _meta_names_other_repo,
 )
-from ..exe_path import resolve_program
+from ..git_read import git_env, git_read
 
 logger = logging.getLogger(__name__)
 
@@ -853,7 +853,7 @@ def _get_git_head(repo_path: Path) -> Optional[str]:
     """Get current HEAD commit hash for a git repo, or None."""
     try:
         result = subprocess.run(
-            [resolve_program("git"), "rev-parse", "HEAD"],
+            git_read(str(repo_path), "rev-parse", "HEAD"), env=git_env(),
             cwd=str(repo_path),
             capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=5,
             stdin=subprocess.DEVNULL,
@@ -874,7 +874,7 @@ def _get_git_branch(repo_path: Path) -> Optional[str]:
     """
     try:
         result = subprocess.run(
-            [resolve_program("git"), "rev-parse", "--abbrev-ref", "HEAD"],
+            git_read(str(repo_path), "rev-parse", "--abbrev-ref", "HEAD"), env=git_env(),
             cwd=str(repo_path),
             capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=5,
             stdin=subprocess.DEVNULL,
@@ -1431,6 +1431,7 @@ class IndexStore:
         keep_folder: bool = False,
         github_writes: Optional[str] = None,
         coverage: Optional[dict] = None,
+        replace_newer: bool = False,
     ) -> "CodeIndex":
         """Save index via SQLite backend."""
         # Validate owner/name for path separators (before any slug computation)
@@ -1468,6 +1469,7 @@ class IndexStore:
             keep_folder=keep_folder,
             github_writes=github_writes,
             coverage=coverage,
+            replace_newer=replace_newer,
         )
 
         # Clean up any legacy JSON now that data is safely in SQLite.
@@ -1609,6 +1611,27 @@ class IndexStore:
         """A file's text from the content cache (path-contained); None if absent."""
         return self._sqlite.read_cached_source(owner, name, file_path)
 
+    def content_mark(self, owner: str, name: str) -> Optional[str]:
+        """A value that every save of this index's files or symbols changes."""
+        return self._sqlite.content_mark(owner, name)
+
+    def text_as_indexed(
+        self, owner: str, name: str, file_path: str, digest: Optional[str], root: Optional[str]
+    ) -> Optional[str]:
+        """A file's text, from the content cache or else from ``root``, but only
+        the text its index row was made from (``digest``, the row's hash). None:
+        no copy holds it any more. A stored copy can be old or missing, and the
+        file on disk can have changed since."""
+        from ..key_files import read_own_file
+
+        if not digest:
+            return None
+        for read in (lambda: self.read_cached_source(owner, name, file_path), lambda: read_own_file(root, file_path)):
+            text = read()
+            if text is not None and _file_hash(text) == digest:
+                return text
+        return None
+
     def missing_cached_copies(self, owner: str, name: str, file_paths) -> list[str]:
         """The listed files whose cached text is absent."""
         return self._sqlite.missing_cached_copies(owner, name, file_paths)
@@ -1661,6 +1684,14 @@ class IndexStore:
                       hashes_for_changed_and_new, updated_mtimes).
         """
         return self._sqlite.detect_changes_with_mtimes(owner, name, current_mtimes, hash_fn)
+
+    def newer_format_error(self, owner: str, name: str) -> Optional[str]:
+        """What to say when this version may not write the index; see the SQLite method."""
+        return self._sqlite.newer_format_error(owner, name)
+
+    def db_stamp(self, owner: str, name: str) -> Optional[int]:
+        """Moves with every write to the index; see the SQLite method."""
+        return self._sqlite.db_stamp(owner, name)
 
     def github_writes(self, owner: str, name: str) -> Optional[str]:
         """Changes at every `index_repo` save; see the SQLite method."""

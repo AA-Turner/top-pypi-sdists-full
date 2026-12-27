@@ -16,12 +16,13 @@ from pathlib import Path
 
 import pytest
 
-from shipmill import agent_marker, forge, gate
+from shipmill import agent_marker, forge
 from shipmill.domain.marks import codec
 from shipmill.forge import gate_gh, marked, precheck
 from shipmill.forge.budget import Priority, Ran, call_ran
 from shipmill.forge.call_ledger import CallLedger, CallLine, Result
 from shipmill.forge.call_path import BUCKET_ENV
+from shipmill.forge.command import run_command
 from shipmill.forge.gh_run import Runs, capture_gh, feed_gh, probe_gh, run_routed, tee_gh
 from shipmill.forge.tick_read import AS_APP, WITHOUT_APP, TickReads
 from shipmill.forge.writer import as_app, as_person
@@ -107,7 +108,7 @@ def test_s166_28_the_gates_login_read_and_the_component_read_go_through_forge_ca
 ) -> None:
     gh = fake_gh(tmp_path / "bin")
     env = calls_env(tmp_path, gh)
-    assert gate.run_command(["gh", "api", "user", "-q", ".login"], tmp_path, env) == "[]\n"
+    assert run_command(["gh", "api", "user", "-q", ".login"], tmp_path, env) == "[]\n"
     read = as_app(env, "ghs_read-token", APP.name)
     assert run_routed([str(gh), "issue", "view", "4"], read, terminal=no_terminal) == 0
     assert capsys.readouterr().out == "[]\n"

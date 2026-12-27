@@ -4,14 +4,8 @@ from __future__ import annotations
 
 from probe.foundation.key_files import KeyFileKind, get_key_file_kind
 
+from ......generated.code_state import CODE_SUFFIXES, CONFIG_SUFFIXES
 from ...code import SKIP_SECRET_DIRS
-
-CODE_SUFFIXES = (
-    ".py", ".pyi", ".pyx", ".pxd", ".ipynb", ".sh", ".bash", ".zsh", ".slurm", ".sbatch", ".js", ".jsx", ".mjs", ".cjs",
-    ".ts", ".tsx", ".c", ".cc", ".cpp", ".cxx", ".h", ".hh", ".hpp", ".cu", ".cuh", ".metal", ".rs", ".go", ".java", ".kt",
-    ".scala", ".swift", ".rb", ".pl", ".lua", ".jl", ".r", ".cs", ".f90", ".proto", ".sql",
-)  # fmt: skip
-CONFIG_SUFFIXES = (".yaml", ".yml", ".toml", ".json", ".jsonc", ".json5", ".jsonnet", ".libsonnet", ".ini", ".cfg", ".conf", ".gin")
 
 
 def is_code_file(path: str) -> bool:
@@ -32,4 +26,4 @@ def is_code_or_config(path: str) -> bool:
     is_key_file = get_key_file_kind(name) is KeyFileKind.KEY_FILE or any(
         folder in SKIP_SECRET_DIRS and folder.startswith(".") for folder in folders
     )
-    return name.lower().endswith(CONFIG_SUFFIXES) and not is_key_file
+    return name.lower().endswith((*CONFIG_SUFFIXES, ".json")) and not is_key_file

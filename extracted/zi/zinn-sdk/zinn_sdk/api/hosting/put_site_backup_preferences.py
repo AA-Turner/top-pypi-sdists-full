@@ -93,9 +93,9 @@ def sync_detailed(
 ) -> Response[Error | SiteBackupPreferences]:
     """Set when a site's nightly backup starts and which extra folders it leaves out.
 
-     Replaces both settings. `backup_hour_utc` 0-23 holds the nightly backup until that UTC hour; null
-    returns to the platform schedule. `extra_excludes` are home-relative folders; the website folder
-    itself is refused with 422. Audited as `site.backup_preferences.update`. Requires
+     Replaces both settings. With `backup_hour_utc` 0-23 the daily backup starts within that UTC hour
+    every day; null returns to the platform schedule. `extra_excludes` are home-relative folders; the
+    website folder itself is refused with 422. Audited as `site.backup_preferences.update`. Requires
     `hosting.backup.manage`.
 
     Args:
@@ -131,9 +131,9 @@ def sync(
 ) -> Error | SiteBackupPreferences | None:
     """Set when a site's nightly backup starts and which extra folders it leaves out.
 
-     Replaces both settings. `backup_hour_utc` 0-23 holds the nightly backup until that UTC hour; null
-    returns to the platform schedule. `extra_excludes` are home-relative folders; the website folder
-    itself is refused with 422. Audited as `site.backup_preferences.update`. Requires
+     Replaces both settings. With `backup_hour_utc` 0-23 the daily backup starts within that UTC hour
+    every day; null returns to the platform schedule. `extra_excludes` are home-relative folders; the
+    website folder itself is refused with 422. Audited as `site.backup_preferences.update`. Requires
     `hosting.backup.manage`.
 
     Args:
@@ -164,9 +164,9 @@ async def asyncio_detailed(
 ) -> Response[Error | SiteBackupPreferences]:
     """Set when a site's nightly backup starts and which extra folders it leaves out.
 
-     Replaces both settings. `backup_hour_utc` 0-23 holds the nightly backup until that UTC hour; null
-    returns to the platform schedule. `extra_excludes` are home-relative folders; the website folder
-    itself is refused with 422. Audited as `site.backup_preferences.update`. Requires
+     Replaces both settings. With `backup_hour_utc` 0-23 the daily backup starts within that UTC hour
+    every day; null returns to the platform schedule. `extra_excludes` are home-relative folders; the
+    website folder itself is refused with 422. Audited as `site.backup_preferences.update`. Requires
     `hosting.backup.manage`.
 
     Args:
@@ -200,9 +200,9 @@ async def asyncio(
 ) -> Error | SiteBackupPreferences | None:
     """Set when a site's nightly backup starts and which extra folders it leaves out.
 
-     Replaces both settings. `backup_hour_utc` 0-23 holds the nightly backup until that UTC hour; null
-    returns to the platform schedule. `extra_excludes` are home-relative folders; the website folder
-    itself is refused with 422. Audited as `site.backup_preferences.update`. Requires
+     Replaces both settings. With `backup_hour_utc` 0-23 the daily backup starts within that UTC hour
+    every day; null returns to the platform schedule. `extra_excludes` are home-relative folders; the
+    website folder itself is refused with 422. Audited as `site.backup_preferences.update`. Requires
     `hosting.backup.manage`.
 
     Args:

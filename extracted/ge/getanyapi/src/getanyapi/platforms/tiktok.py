@@ -82,7 +82,7 @@ class TiktokAdTransparencySearchInput(TypedDict, total=False):
     ignoreSources: NotRequired[list[str]]
     """Optional. Source ids to skip for this request, taken from this endpoint's `lanes[].source.id`. The cheapest remaining source serves. You are charged for the source that serves, plus any source tried before it that charged for its attempt, and never more than the most this endpoint can cost with the remaining sources. An id that does not serve this endpoint, or that is also in `source`, is rejected as invalid input with no charge; skipping every source is rejected the same way."""
     limit: NotRequired[int]
-    """Maximum number of ads to return, from 1 to 50. Defaults to 50. Billing is flat per request. Range: 1 to 50. Default: 50."""
+    """Maximum number of ads to return, from 1 to 50. Defaults to 50. TikTok's library gives at most 12 ads per page, so one call returns up to 12 whatever higher limit you send; pass nextCursor as cursor for the next ones. Billing is flat per request. Range: 1 to 50. Default: 50."""
     offset: NotRequired[int]
     """Zero-based result offset. Defaults to 0. Minimum: 0. Default: 0."""
     pages: NotRequired[int]
@@ -3540,7 +3540,7 @@ class TiktokVideoTranscriptData(BaseModel):
         description="Language of the caption track, or null when the serving source does not report it.",
     )
     transcript: str = Field(
-        description="Populated whenever the provider has data for the entity."
+        description="The text of TikTok's own caption file for the video, as WebVTT. TikTok sometimes gives its app and its website different files for the same video; either one may be returned. Populated whenever the provider has data for the entity."
     )
     url: str | None = Field(
         default=None, description="Canonical TikTok URL of the video."

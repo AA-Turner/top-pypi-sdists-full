@@ -83,10 +83,10 @@ def sync_detailed(
 ) -> Response[Error | MarketplaceLinkGuarantee]:
     """Replace a guaranteed link that has stopped reading, with a new page.
 
-     Owner [A282]/[A283]. A guaranteed link that is `failing` or `replacement_due` is replaced by the
-    seller with the address of a page that carries it. The page is read in this request and saved only
-    if the link to the buyer's page is on it; the row is then `live` again and the buyer is told. Scoped
-    to the SELLER's org.
+     Requires `marketplace.sell` in the seller's organisation. Owner [A282]/[A283]. A guaranteed link
+    that is `failing` or `replacement_due` is replaced by the seller with the address of a page that
+    carries it. The page is read in this request and saved only if the link to the buyer's page is on
+    it; the row is then `live` again and the buyer is told. Scoped to the SELLER's org.
 
     Args:
         sale_id (UUID):
@@ -120,10 +120,10 @@ def sync(
 ) -> Error | MarketplaceLinkGuarantee | None:
     """Replace a guaranteed link that has stopped reading, with a new page.
 
-     Owner [A282]/[A283]. A guaranteed link that is `failing` or `replacement_due` is replaced by the
-    seller with the address of a page that carries it. The page is read in this request and saved only
-    if the link to the buyer's page is on it; the row is then `live` again and the buyer is told. Scoped
-    to the SELLER's org.
+     Requires `marketplace.sell` in the seller's organisation. Owner [A282]/[A283]. A guaranteed link
+    that is `failing` or `replacement_due` is replaced by the seller with the address of a page that
+    carries it. The page is read in this request and saved only if the link to the buyer's page is on
+    it; the row is then `live` again and the buyer is told. Scoped to the SELLER's org.
 
     Args:
         sale_id (UUID):
@@ -152,10 +152,10 @@ async def asyncio_detailed(
 ) -> Response[Error | MarketplaceLinkGuarantee]:
     """Replace a guaranteed link that has stopped reading, with a new page.
 
-     Owner [A282]/[A283]. A guaranteed link that is `failing` or `replacement_due` is replaced by the
-    seller with the address of a page that carries it. The page is read in this request and saved only
-    if the link to the buyer's page is on it; the row is then `live` again and the buyer is told. Scoped
-    to the SELLER's org.
+     Requires `marketplace.sell` in the seller's organisation. Owner [A282]/[A283]. A guaranteed link
+    that is `failing` or `replacement_due` is replaced by the seller with the address of a page that
+    carries it. The page is read in this request and saved only if the link to the buyer's page is on
+    it; the row is then `live` again and the buyer is told. Scoped to the SELLER's org.
 
     Args:
         sale_id (UUID):
@@ -187,10 +187,10 @@ async def asyncio(
 ) -> Error | MarketplaceLinkGuarantee | None:
     """Replace a guaranteed link that has stopped reading, with a new page.
 
-     Owner [A282]/[A283]. A guaranteed link that is `failing` or `replacement_due` is replaced by the
-    seller with the address of a page that carries it. The page is read in this request and saved only
-    if the link to the buyer's page is on it; the row is then `live` again and the buyer is told. Scoped
-    to the SELLER's org.
+     Requires `marketplace.sell` in the seller's organisation. Owner [A282]/[A283]. A guaranteed link
+    that is `failing` or `replacement_due` is replaced by the seller with the address of a page that
+    carries it. The page is read in this request and saved only if the link to the buyer's page is on
+    it; the row is then `live` again and the buyer is told. Scoped to the SELLER's org.
 
     Args:
         sale_id (UUID):

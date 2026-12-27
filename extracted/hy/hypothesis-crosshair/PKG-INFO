@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: hypothesis-crosshair
-Version: 0.0.33
+Version: 0.0.34
 Summary: Level-up your Hypothesis tests with CrossHair.
 Author-email: Phillip Schanely <pschanely+B9vk@gmail.com>
 License: MIT License
@@ -106,6 +106,13 @@ pytest . --hypothesis-profile=crosshair
 
 ### Next Version
 * Nothing yet!
+
+### 0.0.34
+* Fix spurious test failures caused by values that your strategy cannot produce.
+  For example, `st.floats().filter(partial(operator.le, 0))` could produce
+  `nan`, and passing an `st.datetimes()` value to C code (such as pydantic's
+  validators) could raise an `IndexError` inside Hypothesis. These sometimes
+  surfaced as a `FlakyBackendFailure`.
 
 ### 0.0.33
 * Support CrossHair 0.0.114 and later, and require it (`crosshair-tool>=0.0.114`).

@@ -40,9 +40,8 @@ class OwnershipProcessor(BaseProcessor):
     def process_source_zone(self, desired, sources, lenient=False):
         for record in desired.records:
             if self._is_ownership(record):
-                # don't apply ownership to existing ownership recorcs, most
-                # likely to see this in an alias zone that will be proccessed
-                # once as the original and a 2nd time as the alias
+                # don't apply ownership to existing ownership records, which
+                # can be present in the source data
                 continue
             # Then create and add an ownership TXT for each of them
             record_name = record.name.replace('*', '_wildcard')
@@ -50,14 +49,22 @@ class OwnershipProcessor(BaseProcessor):
                 name = f'{self.txt_name}.{record._type}.{record_name}'
             else:
                 name = f'{self.txt_name}.{record._type}'
+            # ownership records are marked lenient: the one for a record at or
+            # below an NS delegation is itself below the delegation, so it
+            # would fail the configured sub-zone add check and zone validators
+            # such as ns-delegation-occlusion. With this flag those are
+            # reported as warnings.
             txt = Record.new(
                 desired,
                 name,
-                {'type': 'TXT', 'ttl': self.txt_ttl, 'value': self.txt_value},
+                {
+                    'type': 'TXT',
+                    'ttl': self.txt_ttl,
+                    'value': self.txt_value,
+                    'octodns': {'lenient': True},
+                },
             )
-            # add these w/lenient to cover the case when the ownership record
-            # for a NS delegation record should technically live in the subzone
-            desired.add_record(txt, lenient=True, replace=self.should_replace)
+            desired.add_record(txt, replace=self.should_replace)
 
         return desired
 

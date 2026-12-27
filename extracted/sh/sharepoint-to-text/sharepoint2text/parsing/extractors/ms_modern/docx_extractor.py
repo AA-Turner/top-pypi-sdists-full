@@ -11,8 +11,9 @@ extraction, without requiring the python-docx library.
 import io
 import logging
 import re
+from collections import defaultdict, deque
 from dataclasses import dataclass
-from typing import Any, Generator, cast
+from typing import Any, Generator, Iterator, cast
 
 from sharepoint2text.parsing import _defused_xml as ET
 from sharepoint2text.parsing.exceptions import (
@@ -21,6 +22,9 @@ from sharepoint2text.parsing.exceptions import (
     ExtractionFileEncryptedError,
 )
 from sharepoint2text.parsing.extractors._model import source_metadata
+from sharepoint2text.parsing.extractors.ms_modern.docx_toc import (
+    extract_tables_of_contents,
+)
 from sharepoint2text.parsing.extractors.ms_modern.omml_to_latex import omml_to_latex
 from sharepoint2text.parsing.extractors.ms_modern.ooxml_namespaces import (
     _CP_CATEGORY,
@@ -64,6 +68,7 @@ from sharepoint2text.parsing.extractors.ms_modern.ooxml_namespaces import (
     W_LAST_RENDERED_PAGE_BREAK,
     W_LEFT,
     W_NAME,
+    W_NS_B,
     W_ORIENT,
     W_P,
     W_PGMAR,
@@ -103,6 +108,7 @@ from sharepoint2text.parsing.extractors.ms_modern.ooxml_text_processing import (
     twips_to_inches,
 )
 from sharepoint2text.parsing.extractors.util.encryption import is_ooxml_encrypted
+from sharepoint2text.parsing.extractors.util.zip_utils import PACKAGE_ERRORS
 from sharepoint2text.parsing.models import (
     Annotation,
     ContentUnit,
@@ -111,12 +117,37 @@ from sharepoint2text.parsing.models import (
     ImageAsset,
     JsonValue,
     Table,
+    TableOfContents,
+    TocEntry,
 )
 
 logger = logging.getLogger(__name__)
 
 # Re-export NAMESPACES for any code that might import it from here
 NAMESPACES = DOCX_NAMESPACES
+
+# Keep paragraph styles, section layout, fields and drawings. These Word
+# properties only control typography, table appearance and paragraph spacing.
+_WORD_FORMATTING = frozenset(
+    W_NS_B + name
+    for name in (
+        "rPr",
+        "tcPr",
+        "tblPr",
+        "trPr",
+        "tblGrid",
+        "latentStyles",
+        "widowControl",
+        "overflowPunct",
+        "autoSpaceDE",
+        "autoSpaceDN",
+        "adjustRightInd",
+        "textAlignment",
+        "spacing",
+        "ind",
+        "jc",
+    )
+)
 
 
 # =============================================================================
@@ -205,7 +236,8 @@ def _extract_full_text_from_body(
 class _DocxContext(OOXMLZipContext):
     """Cached context for DOCX extraction - opens ZIP once and caches XML."""
 
-    def __init__(self, file_like: io.BytesIO):
+    def __init__(self, file_like: io.BytesIO) -> None:
+        """Open the package and load the XML parts used by Word extraction."""
         super().__init__(file_like)
 
         # XML roots cache
@@ -225,17 +257,16 @@ class _DocxContext(OOXMLZipContext):
 
     def _load_xml_files(self) -> None:
         """Load and parse all XML files from the ZIP at once."""
-        xml_files = [
-            ("word/document.xml", "_document_root"),
-            ("docProps/core.xml", "_core_root"),
-            ("word/styles.xml", "_styles_root"),
-            ("word/footnotes.xml", "_footnotes_root"),
-            ("word/endnotes.xml", "_endnotes_root"),
-            ("word/comments.xml", "_comments_root"),
-        ]
-
-        for path, attr in xml_files:
-            setattr(self, attr, self.read_xml_root_if_exists(path))
+        self._document_root = self.read_xml_root_if_exists(
+            "word/document.xml", excluded=_WORD_FORMATTING
+        )
+        self._core_root = self.read_xml_root_if_exists("docProps/core.xml")
+        self._styles_root = self.read_xml_root_if_exists(
+            "word/styles.xml", excluded=_WORD_FORMATTING
+        )
+        self._footnotes_root = self.read_xml_root_if_exists("word/footnotes.xml")
+        self._endnotes_root = self.read_xml_root_if_exists("word/endnotes.xml")
+        self._comments_root = self.read_xml_root_if_exists("word/comments.xml")
 
         # Pre-load header and footer files
         self._relationships = self._parse_relationships()
@@ -323,6 +354,7 @@ class _DocxBodyAnalysis:
     paragraph_elements: list[ET.Element]
     paragraphs: list[_ParagraphData]
     tables: list[Table]
+    table_text: dict[ET.Element, list[str]]
     table_anchor_paragraph_indices: list[int]
     hyperlinks: list[Annotation]
     formulas: list[Annotation]
@@ -455,6 +487,7 @@ def _analyze_document_body(ctx: _DocxContext) -> _DocxBodyAnalysis:
             paragraph_elements=[],
             paragraphs=[],
             tables=[],
+            table_text={},
             table_anchor_paragraph_indices=[],
             hyperlinks=[],
             formulas=[],
@@ -468,6 +501,7 @@ def _analyze_document_body(ctx: _DocxContext) -> _DocxBodyAnalysis:
     paragraph_elements: list[ET.Element] = []
     paragraphs: list[_ParagraphData] = []
     tables: list[Table] = []
+    table_text: dict[ET.Element, list[str]] = {}
     table_anchor_paragraph_indices: list[int] = []
     hyperlinks: list[Annotation] = []
     formulas: list[Annotation] = []
@@ -499,7 +533,8 @@ def _analyze_document_body(ctx: _DocxContext) -> _DocxBodyAnalysis:
             tables.append(Table(rows=cast(Any, _extract_table_data(table))))
             table_anchor_paragraph_indices.append(anchor)
 
-        full_text_parts.extend(_extract_table_text(child, include_formulas=True))
+        table_text[child] = _extract_table_text(child, include_formulas=True)
+        full_text_parts.extend(table_text[child])
         hyperlinks.extend(_extract_hyperlinks_from_element(child, rels))
         formulas.extend(_extract_formulas_from_element(child))
         _collect_section_properties(child, section_properties)
@@ -512,6 +547,7 @@ def _analyze_document_body(ctx: _DocxContext) -> _DocxBodyAnalysis:
         paragraph_elements=paragraph_elements,
         paragraphs=paragraphs,
         tables=tables,
+        table_text=table_text,
         table_anchor_paragraph_indices=table_anchor_paragraph_indices,
         hyperlinks=hyperlinks,
         formulas=formulas,
@@ -562,8 +598,11 @@ def _extract_metadata_from_context(ctx: _DocxContext) -> DocumentMetadata:
     if revision_elem is not None and revision_elem.text:
         try:
             metadata.properties["docx.revision"] = int(revision_elem.text)
-        except ValueError:
-            pass
+        except ValueError as exc:
+            logger.warning(
+                "Ignoring invalid DOCX revision",
+                extra={"error_type": type(exc).__name__},
+            )
 
     return metadata
 
@@ -816,7 +855,9 @@ def _extract_images_from_context(
                 )
             )
         except (KeyError, ValueError, OSError, UnicodeDecodeError) as e:
-            logger.debug("Failed to extract DOCX image %s: %s", rel_id, e)
+            logger.warning(
+                "Failed to extract DOCX image", extra={"error_type": type(e).__name__}
+            )
             image_counter += 1
             images.append(
                 (
@@ -846,6 +887,75 @@ def _heading_level(style: str | None) -> int | None:
     if not match:
         return None
     return int(match.group(2) or "1")
+
+
+def _toc_entries(
+    entries: list[TocEntry], depth: int = 1
+) -> Iterator[tuple[int, TocEntry]]:
+    """Visit entries in reading order so repeated titles match successive headings."""
+    for entry in entries:
+        yield depth, entry
+        yield from _toc_entries(entry.sections, depth + 1)
+
+
+def _has_toc_bookmark(paragraph: ET.Element) -> bool:
+    """Recognize Word's generated table-of-contents anchors on custom headings."""
+    return any(
+        mark.get(W_NAME, "").startswith("_Toc")
+        for mark in paragraph.iter(W_NS_B + "bookmarkStart")
+    )
+
+
+def _section_lines(
+    body: ET.Element, analysis: _DocxBodyAnalysis, roots: list[TocEntry]
+) -> Iterator[tuple[int | None, TocEntry | None, str]]:
+    """Match styled or bookmarked headings and retain intervening paragraphs and cells."""
+    titles: dict[str, deque[tuple[int, TocEntry]]] = defaultdict(deque)
+    for rank, entry in _toc_entries(roots):
+        titles[" ".join(entry.name.split())].append((rank, entry))
+
+    ordered = iter(analysis.paragraphs)
+    for child in body:
+        if child.tag == W_TBL:
+            for cell in analysis.table_text[child]:
+                yield None, None, cell.strip()
+        if child.tag != W_P:
+            continue
+        paragraph = next(ordered)
+        depth = _heading_level(paragraph.style)
+        line = paragraph.text.strip()
+        matches = titles.get(" ".join(line.split()))
+        if matches and (depth is not None or _has_toc_bookmark(child)):
+            rank, entry = matches.popleft()
+            if entry.level:
+                line = f"{entry.level.rstrip('.')}. {line}"
+            yield depth if depth is not None else rank, entry, line
+        else:
+            yield depth, None, line
+
+
+def _tables_of_contents_with_text(
+    ctx: _DocxContext, analysis: _DocxBodyAnalysis
+) -> list[TableOfContents]:
+    """Close each matched section at the next heading of equal or higher rank."""
+    body = ctx.document_body
+    tables = extract_tables_of_contents(body, ctx.styles)
+    if body is None or not tables:
+        return tables
+    roots = [entry for table in tables for entry in table.entries]
+    active: list[tuple[int, TocEntry, int]] = []
+    lines: list[str] = []
+    for depth, entry, line in _section_lines(body, analysis, roots):
+        if depth is not None:
+            while active and active[-1][0] >= depth:
+                _, section, start = active.pop()
+                section.text = "\n".join(lines[start:]).rstrip()
+            if entry is not None:
+                active.append((depth, entry, len(lines)))
+        lines.append(line)
+    for _, section, start in active:
+        section.text = "\n".join(lines[start:]).rstrip()
+    return tables
 
 
 def _build_content_units(
@@ -984,6 +1094,11 @@ def _build_content_units(
     return units
 
 
+def _append_comments(text: str, comment_text: str) -> str:
+    """Append rendered comments without a leading newline on empty content."""
+    return f"{text}\n{comment_text}" if text else comment_text
+
+
 # =============================================================================
 # Main entry point
 # =============================================================================
@@ -1035,10 +1150,12 @@ def read_docx(
             formulas = body_analysis.formulas
             comments = _extract_comments_from_context(ctx)
             logger.debug(
-                "Extracted DOCX: paragraphs=%d, tables=%d, images=%d",
-                len(paragraphs),
-                len(tables),
-                len(images),
+                "Extracted DOCX",
+                extra={
+                    "paragraph_count": len(paragraphs),
+                    "table_count": len(tables),
+                    "image_count": len(images),
+                },
             )
 
             annotations = [
@@ -1052,39 +1169,15 @@ def read_docx(
             ]
             units = _build_content_units(body_analysis, images, metadata.title)
 
-            # When extract_annotations=True, append comments to the last unit's text
-            # and let full_text be computed from unit texts for consistency
+            full_text = body_analysis.full_text
             if extract_annotations and comments:
-                comment_lines = [
-                    f"[Comment: {c.author}@{c.properties.get('docx.date', '')}: {c.text}]"
-                    for c in comments
-                ]
+                comment_text = "\n".join(
+                    f"[Comment: {comment.author}@{comment.properties.get('docx.date', '')}: {comment.text}]"
+                    for comment in comments
+                )
+                full_text = _append_comments(full_text, comment_text)
                 if units:
-                    last_unit = units[-1]
-                    if last_unit.text:
-                        units[-1] = ContentUnit(
-                            number=last_unit.number,
-                            kind=last_unit.kind,
-                            text=last_unit.text + "\n" + "\n".join(comment_lines),
-                            title=last_unit.title,
-                            heading_path=list(last_unit.heading_path),
-                            images=list(last_unit.images),
-                            tables=list(last_unit.tables),
-                            annotations=list(last_unit.annotations),
-                            properties=dict(last_unit.properties),
-                        )
-                    else:
-                        units[-1] = ContentUnit(
-                            number=last_unit.number,
-                            kind=last_unit.kind,
-                            text="\n".join(comment_lines),
-                            title=last_unit.title,
-                            heading_path=list(last_unit.heading_path),
-                            images=list(last_unit.images),
-                            tables=list(last_unit.tables),
-                            annotations=list(last_unit.annotations),
-                            properties=dict(last_unit.properties),
-                        )
+                    units[-1].text = _append_comments(units[-1].text, comment_text)
 
             owned_image_ids = {id(image) for unit in units for image in unit.images}
             owned_table_ids = {id(table) for unit in units for table in unit.tables}
@@ -1101,17 +1194,19 @@ def read_docx(
                 units[0].tables.extend(unowned_tables)
                 units[0].annotations.extend(annotations)
 
-            # When extract_annotations=True, don't set document.full_text so
-            # full_text is computed from unit texts, ensuring consistency
             properties: dict[str, JsonValue] = {
                 "docx.paragraph_count": len(paragraphs),
                 "docx.sections": cast(JsonValue, body_analysis.sections),
+                "document.full_text": full_text,
             }
-            if not extract_annotations:
-                properties["document.full_text"] = body_analysis.full_text
 
             yield ExtractedDocument(
-                format="docx",
+                format=(
+                    "docm"
+                    if path and path.lower().endswith((".docm", ".dotm"))
+                    else "docx"
+                ),
+                tables_of_contents=_tables_of_contents_with_text(ctx, body_analysis),
                 source=source_metadata(path),
                 metadata=metadata,
                 units=units,
@@ -1121,5 +1216,5 @@ def read_docx(
             ctx.close()
     except ExtractionError:
         raise
-    except (KeyError, ET.ParseError, OSError, ValueError, UnicodeDecodeError) as exc:
+    except PACKAGE_ERRORS as exc:
         raise ExtractionFailedError("Failed to extract DOCX file", cause=exc) from exc

@@ -62,3 +62,19 @@ var_from_named_expr_nested = {
 list_target = {key: value for [key, value] in rows}
 nested_list_target = {key: value for _, [key, value] in rows}
 unbound_key = {v3: value for [key, value] in rows}  # B035: 15, "v3"
+
+# A tuple of constants is just as static as a bare constant key.
+tuple_key = {(1, "a"): i for i in range(3)}  # B035: 13, (1, "a")
+empty_tuple_key = {(): i for i in range(3)}  # B035: 19, ()
+nested_tuple_key = {(-1, (2, 3)): i for i in range(3)}  # B035: 20, (-1, (2, 3))
+single_tuple_key = {(1,): i for i in range(3)}  # B035: 20, (1,)
+
+# OK - a tuple key that varies with the loop variable
+varying_tuple_key = {(i, "a"): i for i in range(3)}
+named_tuple_key = {(CONST_KEY_VAR, i): i for i in range(3)}
+
+# Complex literals are represented as addition or subtraction.
+complex_key = {1 + 2j: i for i in range(3)}  # B035: 15, 1 + 2j
+complex_tuple = {(-1 - 2j,): i for i in range(3)}  # B035: 17, (-1 - 2j,)
+varying_real = {i + 2j: i for i in range(3)}
+varying_imag = {1 + i * 2j: i for i in range(3)}

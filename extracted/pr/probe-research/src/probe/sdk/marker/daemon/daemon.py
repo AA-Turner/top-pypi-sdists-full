@@ -103,7 +103,7 @@ PROBE_ON_TAIL = ", then type `/probe on`"
 DAEMON_DOWN_AGENT_AUTO = (
     "The Probe daemon is {reason}, so it can't file this chat's runs ({waiting}). Switch this chat to inline now "
     "(`probe session state inline`) and file them yourself: set its project with `probe session project set "
-    "<project>` (the researcher's project, or one that fits from `probe project list`; create one only when none "
+    "<project>` (the researcher's project, or one that fits from `probe project suggest`; create one only when none "
     "fits). Then end your reply to the researcher with this line, as written: \"{footer}\""
 )
 #: `DAEMON_DOWN_AGENT_AUTO` while no run waits yet (the refusal of a Probe write): nothing is filed yet, so the line
@@ -111,7 +111,7 @@ DAEMON_DOWN_AGENT_AUTO = (
 DAEMON_DOWN_AGENT_AUTO_NONE_WAITING = (
     "The Probe daemon is {reason}, so it can't record or file this chat ({waiting}). Switch this chat to inline now "
     "(`probe session state inline`) and record it yourself; before a run starts, set its project with `probe "
-    "session project set <project>` (the researcher's project, or one that fits from `probe project list`; create one "
+    "session project set <project>` (the researcher's project, or one that fits from `probe project suggest`; create one "
     "only when none fits). Then end your reply to the researcher with this line, as written: \"{footer}\""
 )
 DAEMON_DOWN_AGENT_MANUAL = (

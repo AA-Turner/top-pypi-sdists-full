@@ -1,6 +1,6 @@
 Metadata-Version: 2.5
 Name: centrifuge-python
-Version: 0.7.0
+Version: 0.7.1
 Summary: WebSocket SDK for Centrifugo (and any Centrifuge-based server) on top of Python asyncio library
 Author: Alexander Emelin (Centrifugal Labs LTD), Katant Savelev
 License-Expression: MIT
@@ -29,7 +29,7 @@ Requires-Dist: protobuf<8.0.0,>=5.29.6
 Requires-Dist: websockets<18.0.0,>=15.0
 Provides-Extra: dev
 Requires-Dist: pre-commit~=4.6; extra == 'dev'
-Requires-Dist: ruff~=0.16.1; extra == 'dev'
+Requires-Dist: ruff~=0.17.8; extra == 'dev'
 Provides-Extra: proto
 Requires-Dist: grpcio-tools~=1.71.0; extra == 'proto'
 Description-Content-Type: text/markdown

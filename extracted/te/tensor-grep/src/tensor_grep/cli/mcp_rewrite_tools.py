@@ -9,6 +9,11 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from tensor_grep.cli._index_lock import WriteAuthorization, file_identity
+from tensor_grep.cli.apply_rollback import (
+    checkpoint_ids,
+    python_checkpoint_supported,
+    roll_back_failed_apply,
+)
 from tensor_grep.cli.mcp_arg_validation import unsupported_ast_language_message
 from tensor_grep.cli.mcp_artifact_guard import (
     _authorize_artifact_write_path as _authorize_artifact_write_path,
@@ -49,6 +54,7 @@ from tensor_grep.cli.mcp_rewrite_digest import (
 from tensor_grep.cli.mcp_rewrite_digest import (
     _stamp_plan_digest as _stamp_plan_digest,
 )
+from tensor_grep.cli.process_containment import ContainmentUnsupportedError
 from tensor_grep.cli.runtime_paths import batch_override_error
 from tensor_grep.io.confined import read_confined
 
@@ -171,6 +177,8 @@ def _rewrite_error_payload(
     error: dict[str, Any] = {"code": code, "message": message}
     if details:
         error["details"] = details
+    if retryable is None and code == "internal_error":
+        retryable = False
     if retryable is not None:
         error["retryable"] = retryable
     payload["error"] = error
@@ -185,6 +193,18 @@ def _rewrite_error(message: str, *, code: str, retryable: bool | None = None) ->
             indent=2,
         )
     )
+
+
+_APPLY_STARTED_HINT = (
+    'Files may already have been modified; check them and run tg_rewrite(action="plan") '
+    "again before applying."
+)
+
+
+def _started_apply_error(message: str, *, code: str) -> str:
+    """Every error from an apply that started: it may have written, however it ended."""
+    message = f"{message.rstrip('.')}. {_APPLY_STARTED_HINT}"
+    return _rewrite_error(message, code=code, retryable=False)
 
 
 def _mcp_validation_commands_allowed() -> bool:
@@ -215,6 +235,9 @@ def _classify_native_rewrite_failure(
       pattern is likely valid.
     - ``invalid_input``: preserved historical fallback for unrecognized
       non-zero exits (treated as a request problem, not retryable).
+
+    These pairs describe plan and diff runs. A started apply is never retryable, whatever
+    the code, because it may have written (see ``_started_apply_error``).
     """
     haystack = str(stderr).casefold()
     if any(token in haystack for token in _REWRITE_INTERNAL_ERROR_SIGNATURES):
@@ -332,12 +355,19 @@ def _sanitize_inline_rules_error(exc: BaseException) -> str:
     return "Invalid inline rules specification"
 
 
+def _coded_error(message: str, code: str) -> dict[str, Any]:
+    error: dict[str, Any] = {"code": code, "message": message}
+    if code == "internal_error":
+        error["retryable"] = False
+    return error
+
+
 def _audit_manifest_error(message: str, *, code: str) -> str:
     payload = _envelope_base(
         routing_backend="AuditManifest",
         routing_reason="audit-manifest-verify",
     )
-    payload["error"] = {"code": code, "message": message}
+    payload["error"] = _coded_error(message, code)
     return json.dumps(payload, indent=2)
 
 
@@ -346,7 +376,7 @@ def _audit_history_error(message: str, *, code: str) -> str:
         routing_backend="AuditManifest",
         routing_reason="audit-manifest-history",
     )
-    payload["error"] = {"code": code, "message": message}
+    payload["error"] = _coded_error(message, code)
     return json.dumps(payload, indent=2)
 
 
@@ -355,7 +385,7 @@ def _audit_diff_error(message: str, *, code: str) -> str:
         routing_backend="AuditManifest",
         routing_reason="audit-manifest-diff",
     )
-    payload["error"] = {"code": code, "message": message}
+    payload["error"] = _coded_error(message, code)
     return json.dumps(payload, indent=2)
 
 
@@ -365,7 +395,7 @@ def _review_bundle_error(message: str, *, code: str, routing_reason: str) -> str
         routing_reason=routing_reason,
         include_schema_version=False,
     )
-    payload["error"] = {"code": code, "message": message}
+    payload["error"] = _coded_error(message, code)
     return json.dumps(payload, indent=2)
 
 
@@ -384,9 +414,7 @@ def _ruleset_scan_error(
     )
     payload["ruleset"] = ruleset
     payload["path"] = str(Path(path).expanduser())
-    payload["error"] = {"code": code, "message": message}
-    if retryable:
-        payload["error"]["retryable"] = True
+    payload["error"] = {"code": code, "message": message, "retryable": retryable}
     payload["incomplete"] = {
         "status": True,
         "cause": "error",
@@ -577,6 +605,8 @@ def _run_rewrite_subprocess(
     stdout_is_diagnostic: bool = False,
     write_authorization: WriteAuthorization | None = None,
     primary_authorization: dict[str, Any] | None = None,
+    trusted_local_apply: bool = False,
+    applying: bool | None = None,
 ) -> subprocess.CompletedProcess[str]:
     import sys
 
@@ -612,13 +642,18 @@ def _run_rewrite_subprocess(
             ),
             check=False,
             env=env,
-            require_full_tree=(
-                write_authorization is not None or "--apply" in command or "--index" in command
+            # Full tree: no descendant may write after we give up. A trusted local apply without
+            # validation commands runs only tg's own steps, like native `tg run --apply`.
+            require_full_tree=not trusted_local_apply
+            and (
+                write_authorization is not None
+                or ("--apply" in command if applying is None else applying)
+                or "--index" in command
             ),
             decode_output=False,
         )
-    except subprocess.TimeoutExpired as exc:
-        raise OSError("MCP rewrite subprocess exceeded its deadline") from exc
+    except (subprocess.TimeoutExpired, RuntimeError) as exc:  # both mean the child had started
+        raise ChildProcessError("MCP rewrite subprocess exceeded its deadline or cleanup") from exc
     stderr = decode_diagnostic_output(completed.stderr)
     if stdout_is_diagnostic:
         stdout = decode_diagnostic_output(completed.stdout)
@@ -643,30 +678,46 @@ def _execute_rewrite_json_command(
     command: list[str],
     write_authorization: WriteAuthorization | None = None,
     primary_authorization: dict[str, Any] | None = None,
+    *,
+    trusted_local_apply: bool = False,
+    applying: bool = False,
 ) -> str:
+
+    def unusable(message: str) -> str:
+        if applying:
+            return _started_apply_error(message, code="invalid_output")
+        return _rewrite_error(message, code="invalid_output")
+
     try:
         completed = _self._run_rewrite_subprocess(
             command,
             write_authorization=write_authorization,
             primary_authorization=primary_authorization,
+            trusted_local_apply=trusted_local_apply,
+            applying=applying,
         )
     except FileNotFoundError as exc:
         _log_tool_exception("rewrite_subprocess", exc)
         return _rewrite_error(
             "Rewrite command binary not found.", code="unavailable", retryable=True
         )
-    except OSError as exc:
+    except ContainmentUnsupportedError as exc:
         _log_tool_exception("rewrite_subprocess", exc)
         return _rewrite_error(
-            f"Failed to execute rewrite command: {_safe_exception_class_name(exc)}",
+            "Rewrite command not started: durable process-tree containment is unavailable on "
+            "this platform, so retrying cannot succeed; the native `tg run --apply` works here.",
             code="execution_failed",
-            retryable=True,
+            retryable=False,
         )
+    except OSError as exc:
+        _log_tool_exception("rewrite_subprocess", exc)
+        message = f"Failed to execute rewrite command: {_safe_exception_class_name(exc)}"
+        if applying and isinstance(exc, ChildProcessError):
+            return _started_apply_error(message, code="execution_failed")
+        return _rewrite_error(message, code="execution_failed", retryable=True)
     except UnicodeDecodeError as exc:
         _log_tool_exception("rewrite_subprocess_utf8", exc)
-        return _rewrite_error(
-            "Rewrite command produced invalid UTF-8 JSON output.", code="invalid_output"
-        )
+        return unusable("Rewrite command produced invalid UTF-8 JSON output.")
 
     if completed.returncode != 0:
         stderr = completed.stderr or ""
@@ -674,34 +725,34 @@ def _execute_rewrite_json_command(
             stderr,
             returncode=completed.returncode,
         )
-        return _rewrite_error(
-            _extract_rewrite_error_message(
-                stderr,
-                f"Rewrite command failed with exit code {completed.returncode}.",
-                code=code,
-            ),
-            code=code,
-            retryable=retryable,
-        )
+        fallback = f"Rewrite command failed with exit code {completed.returncode}."
+        message = _extract_rewrite_error_message(stderr, fallback, code=code)
+        if applying:
+            # An unrecognized exit may be a failed post-write check: do not blame the input.
+            message = fallback if code == "invalid_input" else message
+            return _started_apply_error(message, code=code)
+        return _rewrite_error(message, code=code, retryable=retryable)
 
     stdout = (completed.stdout or "").strip()
     if not stdout:
-        return _rewrite_error("Rewrite command produced no JSON output.", code="invalid_output")
+        return unusable("Rewrite command produced no JSON output.")
 
-    try:
+    try:  # deep nesting can exhaust the stack in any of these steps, not only the parse
         payload = json.loads(stdout)
-    except json.JSONDecodeError as exc:
+        if not isinstance(payload, dict):
+            return unusable("Rewrite command returned non-object JSON.")
+        if applying and isinstance(error := payload.get("error"), dict):
+            error["message"] = f"{error.get('message', '')} {_APPLY_STARTED_HINT}".lstrip()
+            error["retryable"] = False
+        if primary_authorization is not None:
+            payload = json.loads(
+                _restore_primary_rewrite_paths(json.dumps(payload), primary_authorization)
+            )
+        _record_generated_audit_manifest(payload)
+        return _normalize_rewrite_json_payload(payload)
+    except (json.JSONDecodeError, RecursionError) as exc:
         _log_tool_exception("rewrite_subprocess_json", exc)
-        return _rewrite_error(
-            "Rewrite command produced invalid JSON output.", code="invalid_output"
-        )
-
-    if primary_authorization is not None:
-        payload = json.loads(
-            _restore_primary_rewrite_paths(json.dumps(payload), primary_authorization)
-        )
-    _record_generated_audit_manifest(payload)
-    return _normalize_rewrite_json_payload(payload)
+        return unusable("Rewrite command produced invalid JSON output.")
 
 
 def _execute_embedded_rewrite_json(
@@ -738,23 +789,21 @@ def _execute_embedded_rewrite_json(
         # malformed pattern (not retryable) from an IO/internal failure (retryable).
         _log_tool_exception("embedded_rewrite_execution", exc)
         code, retryable = _classify_native_rewrite_failure(exc, returncode=1)
-        return _rewrite_error(
-            f"Embedded rewrite {mode} failed: {_safe_exception_class_name(exc)}",
-            code=code,
-            retryable=retryable,
-        )
+        message = f"Embedded rewrite {mode} failed: {_safe_exception_class_name(exc)}"
+        if mode == "apply":
+            return _started_apply_error(message, code=code)
+        return _rewrite_error(message, code=code, retryable=retryable)
 
     try:
         payload = json.loads(stdout)
-    except json.JSONDecodeError as exc:
+        _record_generated_audit_manifest(payload)
+        return _normalize_rewrite_json_payload(payload)
+    except (json.JSONDecodeError, RecursionError) as exc:
         _log_tool_exception("embedded_rewrite_json", exc)
-        return _rewrite_error(
-            "Embedded rewrite command produced invalid JSON output.",
-            code="invalid_output",
-        )
-
-    _record_generated_audit_manifest(payload)
-    return _normalize_rewrite_json_payload(payload)
+        message = "Embedded rewrite command produced invalid JSON output."
+        if mode == "apply":
+            return _started_apply_error(message, code="invalid_output")
+        return _rewrite_error(message, code="invalid_output")
 
 
 def _normalize_apply_result_payload(payload: dict[str, Any]) -> dict[str, Any]:
@@ -1003,6 +1052,7 @@ def execute_rewrite_apply_json(
     expected_match_count: int | None = None,
     allow_validation_commands: bool = False,
     primary_authorization: dict[str, Any] | None = None,
+    trusted_local_cli: bool = False,
 ) -> tuple[str, int]:
     from tensor_grep.cli.apply_policy import (
         PolicyCommandsNotAllowedError,
@@ -1121,11 +1171,16 @@ def execute_rewrite_apply_json(
         except FileNotFoundError as exc:
             _log_tool_exception("load_apply_policy", exc)
             return _rewrite_error("Policy file not found.", code="not_found"), 1
-        except PathConfinementError as exc:
-            return _rewrite_error(str(exc), code="invalid_input"), 1
+        except PathConfinementError:
+            return _rewrite_error(
+                "policy must stay within the searched path as a regular file, and the searched path "
+                "inside the current directory or TG_MCP_ROOT (refused)",
+                code="invalid_input",
+            ), 1
         except ValueError as exc:
             _log_tool_exception("execute_rewrite_apply_json", exc)
             return _rewrite_error("Invalid policy path", code="invalid_input"), 1
+        undecoded = confined_policy
         try:
             policy_payload = _decode_json_object(policy_bytes.decode("utf-8"))
             baseline_input: tuple[Path, dict[str, object]] | None = None
@@ -1151,6 +1206,7 @@ def execute_rewrite_apply_json(
                                 }
                             ],
                         ) from exc
+                    undecoded = baseline_path
                     baseline_input = (
                         baseline_path,
                         _decode_json_object(baseline_bytes.decode("utf-8")),
@@ -1163,8 +1219,17 @@ def execute_rewrite_apply_json(
                 _payload=policy_payload,
                 _baseline_input=baseline_input,
             )
-        except PathConfinementError as exc:
-            return _rewrite_error(str(exc), code="invalid_input"), 1
+        except PathConfinementError:
+            # Only the baseline read above can refuse here.
+            return _rewrite_error(
+                "policy.ruleset_scan.baseline must be a regular file inside the policy file's "
+                "folder (refused)",
+                code="invalid_input",
+            ), 1
+        except UnicodeDecodeError as exc:  # PowerShell can save UTF-16
+            _log_tool_exception("load_apply_policy", exc)
+            message = f"Policy validation failed: {undecoded.name} is not valid UTF-8."
+            return _rewrite_error(message, code="invalid_policy"), 1
         except PolicyCommandsNotAllowedError as exc:
             # Audit HIGH (RCE): a policy file that carries lint_cmd/test_cmd is refused
             # on the gate-off surface with the same code as the direct-param rejection,
@@ -1267,20 +1332,31 @@ def execute_rewrite_apply_json(
                 ),
                 1,
             )
-        if checkpoint:
-            try:
-                from tensor_grep.cli.checkpoint_store import create_checkpoint
+    # The native binary cannot create a checkpoint off Windows: Python does, for a policy too.
+    # A rollback policy also needs the checkpoint's id when the apply fails; an audit manifest
+    # records only a checkpoint that native tg made.
+    rolls_back = loaded_policy is not None and loaded_policy.on_failure == "rollback"
+    python_checkpoint = checkpoint and (
+        native_tg is None
+        or (loaded_policy is not None and sys.platform != "win32")
+        or (rolls_back and audit_manifest is None and python_checkpoint_supported())
+    )
+    earlier_checkpoints = checkpoint_ids(path) if rolls_back and not python_checkpoint else set()
+    if python_checkpoint:
+        try:
+            from tensor_grep.cli.checkpoint_store import create_checkpoint
 
-                checkpoint_payload = create_checkpoint(path).__dict__
-            except Exception as exc:
-                _log_tool_exception("create_checkpoint", exc)
-                return (
-                    _rewrite_error(
-                        f"Failed to create checkpoint: {_safe_exception_class_name(exc)}",
-                        code="checkpoint",
-                    ),
-                    1,
-                )
+            checkpoint_payload = create_checkpoint(path).__dict__
+        except Exception as exc:
+            _log_tool_exception("create_checkpoint", exc)
+            return (
+                _rewrite_error(
+                    f"Failed to create checkpoint: {_safe_exception_class_name(exc)}",
+                    code="checkpoint",
+                ),
+                1,
+            )
+    if native_tg is None:
         rewrite_json = _self._execute_embedded_rewrite_json(
             pattern=pattern,
             replacement=replacement,
@@ -1289,6 +1365,9 @@ def execute_rewrite_apply_json(
             mode="apply",
         )
     else:
+        # A policy's commands run in this process after the apply, never in the native child.
+        native_lint_cmd = None if loaded_policy is not None else lint_cmd
+        native_test_cmd = None if loaded_policy is not None else test_cmd
         command = _build_rewrite_command(
             pattern=pattern,
             replacement=replacement,
@@ -1296,22 +1375,31 @@ def execute_rewrite_apply_json(
             path=path,
             mode="apply",
             verify=verify,
-            checkpoint=checkpoint,
+            checkpoint=checkpoint and not python_checkpoint,
             audit_manifest=audit_manifest,
             audit_signing_key=audit_signing_key,
-            lint_cmd=None if loaded_policy is not None else lint_cmd,
-            test_cmd=None if loaded_policy is not None else test_cmd,
+            lint_cmd=native_lint_cmd,
+            test_cmd=native_test_cmd,
             native_binary=native_tg,
         )
         rewrite_json = _execute_rewrite_json_command(
             command,
             write_authorization=manifest_auth,
             primary_authorization=primary_authorization,
+            applying=True,
+            trusted_local_apply=(
+                trusted_local_cli
+                and primary_authorization is None
+                and native_lint_cmd is None
+                and native_test_cmd is None
+            ),
         )
     rewrite_payload = json.loads(rewrite_json)
     if checkpoint_payload is not None:
         rewrite_payload["checkpoint"] = checkpoint_payload
     if rewrite_payload.get("error"):
+        if rolls_back:
+            roll_back_failed_apply(rewrite_payload, checkpoint_payload, path, earlier_checkpoints)
         return json.dumps(rewrite_payload, indent=2), 1
     # M12: normalize applied_edits and checkpoint timestamp/id before returning.
     rewrite_payload = _normalize_apply_result_payload(rewrite_payload)
@@ -1335,9 +1423,9 @@ def execute_rewrite_apply_json(
         payload["error"] = {
             "code": "policy_evaluation_failed",
             "message": (
-                "Policy evaluation failed after rewrite application. "
-                "Edits may have already been applied."
+                f"Policy evaluation failed after rewrite application. {_APPLY_STARTED_HINT}"
             ),
+            "retryable": False,
         }
         return json.dumps(payload, indent=2), 1
 

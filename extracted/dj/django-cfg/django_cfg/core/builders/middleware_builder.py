@@ -94,6 +94,9 @@ class MiddlewareBuilder:
         if self.config.visitor_geo.level != "off":
             middleware.append(VISITOR_GEO_MIDDLEWARE)
 
+        if self.config.form_checks:  # outside CORS and CSRF: their own answers must not carry the mark's "known"
+            middleware.append('django_cfg.modules.django_form_check.middleware.FormCheckMiddleware')
+
         # Default middleware (includes CorsMiddleware)
         middleware.extend(DEFAULT_MIDDLEWARE)
 
@@ -159,6 +162,12 @@ class MiddlewareBuilder:
         # Extension middleware (from extensions/apps/)
         # Extensions define middleware via middleware_classes or get_middleware_classes()
         middleware.extend(self._get_extension_middleware())
+
+        # Installed extensions the config lists: first a start without a needed secret is refused
+        if self.config.extensions:
+            middleware.append("django_cfg.extensions.runtime.ExtensionSecretsMiddleware")
+            for extension in self.config.extensions:
+                middleware.extend(extension.middleware())
 
         # Tailwind CSS middleware (browser reload in development)
         # Note: Must be after middleware that encodes responses (like GZipMiddleware)

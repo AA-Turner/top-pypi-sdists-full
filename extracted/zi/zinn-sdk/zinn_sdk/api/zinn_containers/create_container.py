@@ -110,7 +110,11 @@ def sync_detailed(
     organisations excepted). One free app per account: a second app on the $0 `ctr_free` plan is refused
     with `409 free_one` (upgrade the free app, or create the new app on a paid plan), and a free app is
     refused with `409 free_ip_limit` once accounts that signed up from the same IP hold 3 live free apps
-    (30 days; a paid plan is never limited). The app gets a unique `slug` and the address `host`.
+    (30 days; a paid plan is never limited). The app gets a unique `slug` and the address `host`. The
+    same request sent again by the same person within 60 seconds (its answer was lost) answers `201`
+    with the app it already made and creates nothing. `location` picks where it runs, on every plan. A
+    location that cannot take the plan is refused with `400 LOCATION_FULL`, `LOCATION_TOO_BIG`,
+    `LOCATION_CLOSED` or `LOCATION_UNKNOWN`.
 
     Args:
         org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:
@@ -152,7 +156,11 @@ def sync(
     organisations excepted). One free app per account: a second app on the $0 `ctr_free` plan is refused
     with `409 free_one` (upgrade the free app, or create the new app on a paid plan), and a free app is
     refused with `409 free_ip_limit` once accounts that signed up from the same IP hold 3 live free apps
-    (30 days; a paid plan is never limited). The app gets a unique `slug` and the address `host`.
+    (30 days; a paid plan is never limited). The app gets a unique `slug` and the address `host`. The
+    same request sent again by the same person within 60 seconds (its answer was lost) answers `201`
+    with the app it already made and creates nothing. `location` picks where it runs, on every plan. A
+    location that cannot take the plan is refused with `400 LOCATION_FULL`, `LOCATION_TOO_BIG`,
+    `LOCATION_CLOSED` or `LOCATION_UNKNOWN`.
 
     Args:
         org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:
@@ -189,7 +197,11 @@ async def asyncio_detailed(
     organisations excepted). One free app per account: a second app on the $0 `ctr_free` plan is refused
     with `409 free_one` (upgrade the free app, or create the new app on a paid plan), and a free app is
     refused with `409 free_ip_limit` once accounts that signed up from the same IP hold 3 live free apps
-    (30 days; a paid plan is never limited). The app gets a unique `slug` and the address `host`.
+    (30 days; a paid plan is never limited). The app gets a unique `slug` and the address `host`. The
+    same request sent again by the same person within 60 seconds (its answer was lost) answers `201`
+    with the app it already made and creates nothing. `location` picks where it runs, on every plan. A
+    location that cannot take the plan is refused with `400 LOCATION_FULL`, `LOCATION_TOO_BIG`,
+    `LOCATION_CLOSED` or `LOCATION_UNKNOWN`.
 
     Args:
         org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:
@@ -229,7 +241,11 @@ async def asyncio(
     organisations excepted). One free app per account: a second app on the $0 `ctr_free` plan is refused
     with `409 free_one` (upgrade the free app, or create the new app on a paid plan), and a free app is
     refused with `409 free_ip_limit` once accounts that signed up from the same IP hold 3 live free apps
-    (30 days; a paid plan is never limited). The app gets a unique `slug` and the address `host`.
+    (30 days; a paid plan is never limited). The app gets a unique `slug` and the address `host`. The
+    same request sent again by the same person within 60 seconds (its answer was lost) answers `201`
+    with the app it already made and creates nothing. `location` picks where it runs, on every plan. A
+    location that cannot take the plan is refused with `400 LOCATION_FULL`, `LOCATION_TOO_BIG`,
+    `LOCATION_CLOSED` or `LOCATION_UNKNOWN`.
 
     Args:
         org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:

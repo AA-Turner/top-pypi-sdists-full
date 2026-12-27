@@ -4,7 +4,7 @@ from __future__ import annotations as _annotations
 
 import uuid
 from abc import ABC, abstractmethod
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Any, Generic
 
 from typing_extensions import TypeVar
@@ -76,8 +76,12 @@ class InMemoryStorage(Storage[ContextT]):
             return None
 
         task = self.tasks[task_id]
-        if history_length and 'history' in task:
-            task['history'] = task['history'][-history_length:]
+        if history_length is not None and 'history' in task:
+            # A copy: the limit is for this answer, the stored task keeps its whole history.
+            # Zero asks for no messages, and `[-0:]` would be all of them.
+            history = task['history'][-history_length:] if history_length > 0 else []
+            task = task.copy()
+            task['history'] = history
         return task
 
     async def submit_task(self, context_id: str, message: Message) -> Task:
@@ -89,7 +93,7 @@ class InMemoryStorage(Storage[ContextT]):
         message['task_id'] = task_id
         message['context_id'] = context_id
 
-        task_status = TaskStatus(state='submitted', timestamp=datetime.now().isoformat())
+        task_status = TaskStatus(state='submitted', timestamp=datetime.now(timezone.utc).isoformat())
         task = Task(id=task_id, context_id=context_id, status=task_status, history=[message])
         self.tasks[task_id] = task
 
@@ -104,7 +108,7 @@ class InMemoryStorage(Storage[ContextT]):
     ) -> Task:
         """Update the state of a task."""
         task = self.tasks[task_id]
-        task['status'] = TaskStatus(state=state, timestamp=datetime.now().isoformat())
+        task['status'] = TaskStatus(state=state, timestamp=datetime.now(timezone.utc).isoformat())
 
         if new_artifacts:
             if 'artifacts' not in task:

@@ -459,6 +459,7 @@ def handle_tool_call(name: str, args: dict) -> dict:
                 args.get("root") or args.get("cwd") or args.get("workspace_dir")
                 or args.get("project_path") or ""
             ) or (fget("_workspace_root", _workspace_root)() or ""),
+            consume=True,
         )
     except Exception:
         _bound_conv, _bound_exact, _bound_reason = "", False, "resolver_error"
@@ -515,7 +516,7 @@ def handle_tool_call(name: str, args: dict) -> dict:
                         with open(abs_path, "rb") as _dfh:
                             _dsha = hashlib.sha256(_dfh.read()).hexdigest()
                         _dkey = f"{cache_sym or '*'}:{args.get('start_line') or ''}:{args.get('end_line') or ''}"
-                        _dsid = fget("_mcp_session_id", _mcp_session_id)()
+                        _dsid = fget("_delivered_session_id", _delivered_session_id)()
                         _delta = check_read_delta(_dsid, abs_path, _dkey, _dsha, text_out)
                         if _delta is not None:
                             result = dict(result)
@@ -537,7 +538,7 @@ def handle_tool_call(name: str, args: dict) -> dict:
                     if not fget("AgentFirewall", AgentFirewall).is_cache_hit_header(text_out):
                         try:
                             fget("AgentFirewall", AgentFirewall).record_cache(
-                                session_id=fget("_mcp_session_id", _mcp_session_id)(),
+                                session_id=fget("_delivered_session_id", _delivered_session_id)(),
                                 file_path=abs_path,
                                 content=text_out,
                                 symbol=cache_sym,
@@ -555,7 +556,7 @@ def handle_tool_call(name: str, args: dict) -> dict:
                                     with open(abs_path, "r", encoding="utf-8", errors="replace") as fh:
                                         raw_text = fh.read()
                                     _store_baseline(
-                                        fget("_mcp_session_id", _mcp_session_id)(),
+                                        fget("_delivered_session_id", _delivered_session_id)(),
                                         abs_path,
                                         raw_text,
                                         mtime_ns=st.st_mtime_ns,
@@ -1821,10 +1822,20 @@ def _anti_stuck_mark(tool_name: str, tool_args: Any, result: Any) -> Any:
             fget("_FAILED_CALLS", _FAILED_CALLS).popitem(last=False)
     if repeat < 2:
         return result
+    is_null_drop = any(
+        k in str(error_text or "").lower()
+        for k in ("received null", "is not a valid dictionary", "arrived as null")
+    )
+    extra_hint = (
+        " For backslash/regex-heavy edits, write the snippet to a temp file and retry with "
+        "replacement_file + start_line/end_line."
+        if is_null_drop
+        else ""
+    )
     note = (
         f"[TokenSafe Anti-Stuck] This exact {tool_name} call has now failed {repeat}x in a row "
         "with the same result: repeating it cannot succeed. Change the call — follow the "
-        "'Next:' step in the error when there is one."
+        f"'Next:' step in the error when there is one.{extra_hint}"
     )
     marked = dict(result) if isinstance(result, dict) else {"isError": True}
     content = [dict(b) if isinstance(b, dict) else b for b in (marked.get("content") or [])]

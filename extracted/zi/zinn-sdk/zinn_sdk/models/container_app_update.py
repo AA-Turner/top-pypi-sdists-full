@@ -39,6 +39,10 @@ class ContainerAppUpdate:
         health_email (bool | Unset): Turn the weekly health e-mail for this app on or off. Cuts no new release.
         pr_previews (bool | Unset): Turn preview deploys per pull request on or off. Cuts no new release. Off also
             removes the app's open preview apps at once.
+        maintenance (bool | Unset): Maintenance mode on or off (ZDQ-04 S4). Only the app's addresses move: on, they
+            answer the "down for maintenance" page (503, `Retry-After: 300`, noindex) while the app keeps running; off, they
+            point back at the app. Cuts no new release and restarts nothing. A stopped app keeps its paused page; a sleeping
+            app is not woken by visitors.
     """
 
     name: str | Unset = UNSET
@@ -51,6 +55,7 @@ class ContainerAppUpdate:
     processes: list[ContainerAppUpdateProcessesItem] | Unset = UNSET
     health_email: bool | Unset = UNSET
     pr_previews: bool | Unset = UNSET
+    maintenance: bool | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -85,6 +90,8 @@ class ContainerAppUpdate:
 
         pr_previews = self.pr_previews
 
+        maintenance = self.maintenance
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update({})
@@ -108,6 +115,8 @@ class ContainerAppUpdate:
             field_dict["health_email"] = health_email
         if pr_previews is not UNSET:
             field_dict["pr_previews"] = pr_previews
+        if maintenance is not UNSET:
+            field_dict["maintenance"] = maintenance
 
         return field_dict
 
@@ -155,6 +164,8 @@ class ContainerAppUpdate:
 
         pr_previews = d.pop("pr_previews", UNSET)
 
+        maintenance = d.pop("maintenance", UNSET)
+
         container_app_update = cls(
             name=name,
             port=port,
@@ -166,6 +177,7 @@ class ContainerAppUpdate:
             processes=processes,
             health_email=health_email,
             pr_previews=pr_previews,
+            maintenance=maintenance,
         )
 
         container_app_update.additional_properties = d

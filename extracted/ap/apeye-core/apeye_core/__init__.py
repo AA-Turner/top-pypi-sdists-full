@@ -81,7 +81,7 @@ if TYPE_CHECKING:
 __author__: str = "Dominic Davis-Foster"
 __copyright__: str = "2020-2022 Dominic Davis-Foster"
 __license__: str = "BSD 3-Clause License"
-__version__: str = "1.1.5"
+__version__: str = "1.2.0"
 __email__: str = "dominic@davis-foster.co.uk"
 
 __all__ = ["URL", "URLPath", "Domain", "URLType", "URLPathType"]
@@ -119,24 +119,24 @@ class URLPath(pathlib.PurePosixPath):
 		"""
 
 		if not hasattr(self, "_root") and hasattr(self, "_load_parts"):
-			self._load_parts()  # type: ignore[attr-defined]
+			self._load_parts()
 
 		try:
-			return self._str  # type: ignore
+			return self._str  # type: ignore[has-type]
 		except AttributeError:
 			if hasattr(self, "_parts"):
-				parts = self._parts  # type: ignore[attr-defined]
+				parts = self._parts
 			else:
 				parts = self._tail  # type: ignore[attr-defined]
 
-			self._str = self._format_parsed_parts(self._drv, self._root, parts) or ''  # type: ignore
+			self._str = self._format_parsed_parts(self._drv, self._root, parts) or ''  # type: ignore[attr-defined]
 			return self._str
 
 	def __repr__(self) -> str:
 		return super().__repr__()
 
 	@classmethod
-	def _format_parsed_parts(cls, drv, root, parts):
+	def _format_parsed_parts(cls, drv: str, root: str, parts: List[str]) -> str:
 
 		if drv or root:
 			if sys.version_info > (3, 12):
@@ -155,7 +155,7 @@ class URLPath(pathlib.PurePosixPath):
 
 		return self.root == '/'
 
-	def joinpath(self: URLPathType, *args) -> URLPathType:
+	def joinpath(self: URLPathType, *args) -> URLPathType:  # noqa: PRM002
 		"""
 		Combine this :class:`~.apeye.url.URLPath` with one or several arguments.
 
@@ -352,6 +352,8 @@ class URL(os.PathLike):
 		"""
 		Construct a new :class:`~apeye.url.URL` object for the given child of this :class:`~apeye.url.URL`.
 
+		:param key:
+
 		:rtype:
 
 		.. versionchanged:: 0.7.0
@@ -374,6 +376,8 @@ class URL(os.PathLike):
 		.. versionadded:: 1.1.0  (private)
 
 		Except for the final path element any queries and fragments are ignored.
+
+		:param args:
 
 		:returns: A new :class:`~.apeye.url.URL` representing either a subpath
 			(if all arguments are relative paths) or a totally different path
@@ -420,12 +424,14 @@ class URL(os.PathLike):
 		return new_path
 
 	def joinurl(self: URLType, *args) -> URLType:
-		"""
+		r"""
 		Construct a new :class:`~apeye.url.URL` object by combining the given arguments with this instance's path part.
 
 		.. versionadded:: 1.1.0
 
 		Except for the final path element any queries and fragments are ignored.
+
+		:param \*args:
 
 		:returns: A new :class:`~.apeye.url.URL` representing either a subpath
 			(if all arguments are relative paths) or a totally different path
@@ -443,7 +449,7 @@ class URL(os.PathLike):
 
 		return f"{self.netloc}{self.path}"
 
-	def __eq__(self, other) -> bool:
+	def __eq__(self, other) -> bool:  # noqa: MAN001,PRM002
 		"""
 		Return ``self == other``.
 
@@ -463,31 +469,31 @@ class URL(os.PathLike):
 		else:
 			return NotImplemented
 
-	def __lt__(self, other):
+	def __lt__(self, other) -> bool:  # noqa: MAN001
 		if isinstance(other, URL):
 			return self._parts_port < other._parts_port
 		else:
 			return NotImplemented
 
-	def __le__(self, other):
+	def __le__(self, other) -> bool:  # noqa: MAN001
 		if isinstance(other, URL):
 			return self._parts_port <= other._parts_port
 		else:
 			return NotImplemented
 
-	def __gt__(self, other):
+	def __gt__(self, other) -> bool:  # noqa: MAN001
 		if isinstance(other, URL):
 			return self._parts_port > other._parts_port
 		else:
 			return NotImplemented
 
-	def __ge__(self, other):
+	def __ge__(self, other) -> bool:  # noqa: MAN001
 		if isinstance(other, URL):
 			return self._parts_port >= other._parts_port
 		else:
 			return NotImplemented
 
-	def strict_compare(self, other) -> bool:
+	def strict_compare(self, other) -> bool:  # noqa: MAN001,PRM002
 		"""
 		Return ``self ≡ other``, comparing the scheme, netloc, path, fragment and query parameters.
 
@@ -565,7 +571,7 @@ class URL(os.PathLike):
 				self.scheme,
 				self.netloc,
 				self.path.with_name(name),
-				**kwargs,  # type: ignore
+				**kwargs,  # type: ignore[arg-type]
 				)
 
 	def with_suffix(self: URLType, suffix: str, inherit: bool = True) -> URLType:
@@ -594,7 +600,7 @@ class URL(os.PathLike):
 				self.scheme,
 				self.netloc,
 				self.path.with_suffix(suffix),
-				**kwargs,  # type: ignore
+				**kwargs,  # type: ignore[arg-type]
 				)
 
 	@property
@@ -726,15 +732,15 @@ class Domain(NamedTuple):
 	suffix: str
 
 	@property
-	def registered_domain(self):
+	def registered_domain(self) -> str:
 		"""
 		Joins the domain and suffix fields with a dot, if they're both set.
 
 		.. code-block:: python
 
-			>>> URL('https://forums.bbc.co.uk').domain.registered_domain
+			>>> URL("https://forums.bbc.co.uk").domain.registered_domain
 			'bbc.co.uk'
-			>>> URL('https://localhost:8080').domain.registered_domain
+			>>> URL("https://localhost:8080").domain.registered_domain
 			''
 		"""
 		if self.domain and self.suffix:
@@ -742,15 +748,15 @@ class Domain(NamedTuple):
 		return ''
 
 	@property
-	def fqdn(self):
+	def fqdn(self) -> str:
 		"""
 		Returns a Fully Qualified Domain Name, if there is a proper domain/suffix.
 
 		.. code-block:: python
 
-			>>> URL('https://forums.bbc.co.uk/path/to/file').domain.fqdn
+			>>> URL("https://forums.bbc.co.uk/path/to/file").domain.fqdn
 			'forums.bbc.co.uk'
-			>>> URL('https://localhost:8080').domain.fqdn
+			>>> URL("https://localhost:8080").domain.fqdn
 			''
 		"""
 		if self.domain and self.suffix:
@@ -765,10 +771,10 @@ class Domain(NamedTuple):
 
 		.. code-block:: python
 
-			>>> URL('https://127.0.0.1/path/to/file').domain.ipv4
+			>>> URL("https://127.0.0.1/path/to/file").domain.ipv4
 			IPv4Address('127.0.0.1')
-			>>> URL('https://127.0.0.1.1/path/to/file').domain.ipv4
-			>>> URL('https://256.1.1.1').domain.ipv4
+			>>> URL("https://127.0.0.1.1/path/to/file").domain.ipv4
+			>>> URL("https://256.1.1.1").domain.ipv4
 		"""
 
 		if not (self.suffix or self.subdomain) and _tld.IP_RE.match(self.domain):

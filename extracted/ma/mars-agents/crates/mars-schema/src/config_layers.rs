@@ -16,7 +16,9 @@ use crate::append_instructions::{
 use crate::config::AgentOverlay;
 use crate::disabled_models::{DisabledModel, DisabledModelTarget, LabIndex};
 use crate::model_policy::{ModelEntry, ModelPolicyRule, ModelsItem};
-use crate::model_rules::{MatchedModelPolicy, MatchedPolicies, ModelName, PolicyLayer, rules};
+use crate::model_rules::{
+    AliasSettings, MatchedModelPolicy, MatchedPolicies, ModelName, PolicyLayer, rules,
+};
 use crate::models::{CachedModel, DEFAULT_CATALOG_PROVIDERS, provider_filter};
 
 /// The file name a package's alias text is reported under: the lock holds the aliases of the
@@ -113,15 +115,34 @@ impl ConfigLayers {
 
     /// The rules of each layer that are about `model`, ordered by precedence: higher file first,
     /// and within each file its entries before its `model-policies`. The highest file that sets
-    /// `[settings] model-policies` replaces the ones below it.
-    pub fn match_policies(&self, agent: &AgentRules<'_>, model: ModelName<'_>) -> MatchedPolicies {
+    /// `[settings] model-policies` replaces the ones below it. A model chosen by an alias takes the
+    /// rules for that alias and what it sets itself, never another's of the same model; one named
+    /// by its ID takes those of every alias that resolves to it.
+    pub fn match_policies(
+        &self,
+        agent: &AgentRules<'_>,
+        model: ModelName<'_>,
+        aliases: &AliasView<'_>,
+    ) -> MatchedPolicies {
+        let names = resolving_alias_names(aliases.merged, model, aliases.rows);
+        let own: Vec<&str> = match model.alias {
+            Some(alias) => vec![alias],
+            None => names.iter().map(String::as_str).collect(),
+        };
+        let alias_settings =
+            AliasSettings::first_of(own.iter().filter_map(|name| aliases.merged.get(*name)));
         if model.id.is_empty() {
-            return MatchedPolicies::default();
+            return MatchedPolicies {
+                alias_settings,
+                aliases: names,
+                ..Default::default()
+            };
         }
         let overlay = self
             .agent_lines(agent.name)
             .rev()
             .flat_map(|(file, lines)| rules(&lines.entries, &lines.policies, file));
+        let profile = rules(agent.entries, agent.policies, agent.file);
         let settings = self
             .0
             .iter()
@@ -129,25 +150,24 @@ impl ConfigLayers {
             .find_map(|layer| Some((layer.policies.as_deref()?, layer.file.as_deref())))
             .into_iter()
             .flat_map(|(policies, file)| rules([], policies, file));
+        let is_alias = |name: &str| own.contains(&name);
         MatchedPolicies {
-            overlay: MatchedModelPolicy::of(PolicyLayer::Overlay, overlay, model),
-            profile: MatchedModelPolicy::of(
-                PolicyLayer::Profile,
-                rules(agent.entries, agent.policies, agent.file),
-                model,
-            ),
-            settings: MatchedModelPolicy::of(PolicyLayer::Settings, settings, model),
+            overlay: MatchedModelPolicy::of(PolicyLayer::Overlay, overlay, model, is_alias),
+            profile: MatchedModelPolicy::of(PolicyLayer::Profile, profile, model, is_alias),
+            settings: MatchedModelPolicy::of(PolicyLayer::Settings, settings, model, is_alias),
+            alias_settings,
+            aliases: names,
         }
     }
 
-    /// The `append_instructions` of a launch of `agent` on `model`, in the order they are
-    /// appended: `[settings]`, every alias that resolves to the model (by name, a text two of
-    /// them hold once), the agent, then the `matched` entries and rules.
+    /// The `append_instructions` of a launch of `agent` on the model `matched` is for, in the order
+    /// they are appended: `[settings]`, every alias that resolves to the model (by name, a text two
+    /// of them hold once), the agent, then the matched entries and rules. `dependency` is
+    /// [`AliasView::dependency`].
     pub fn instructions(
         &self,
         agent: &AgentRules<'_>,
-        model: ModelName<'_>,
-        aliases: &AliasView<'_>,
+        dependency: &IndexMap<String, ModelAlias>,
         matched: &MatchedPolicies,
     ) -> ResolvedInstructions {
         let mut resolved = ResolvedInstructions::fold(self.0.iter().filter_map(|layer| {
@@ -159,8 +179,8 @@ impl ConfigLayers {
             })
         }));
         let mut seen = HashSet::new();
-        for name in resolving_alias_names(aliases.merged, model, aliases.rows) {
-            let mut alias = self.alias_instructions(name, aliases.dependency);
+        for name in &matched.aliases {
+            let mut alias = self.alias_instructions(name, dependency);
             alias.pieces.retain(|piece| seen.insert(piece.text.clone()));
             resolved.extend(alias);
         }
@@ -334,10 +354,12 @@ pub fn resolve_append_instructions(
             return Ok(Vec::new());
         }
     }
-    let model = ModelName {
-        id: &named.id,
-        alias: named.alias.map(|_| token),
-    };
+    let model = ModelName::new(
+        &named.id,
+        named.provider_constraint.as_deref(),
+        named.alias.map(|_| token),
+        &rows,
+    );
     let agent = launch.agent.as_ref();
     let profile = agent.and_then(|agent| agent.fields.as_ref());
     let entries: Vec<ModelEntry> = profile
@@ -360,9 +382,8 @@ pub fn resolve_append_instructions(
     Ok(layers
         .instructions(
             &agent,
-            model,
-            &aliases,
-            &layers.match_policies(&agent, model),
+            aliases.dependency,
+            &layers.match_policies(&agent, model, &aliases),
         )
         .pieces)
 }

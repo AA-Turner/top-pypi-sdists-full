@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import datetime
 from collections.abc import Mapping
 from typing import Any, TypeVar, cast
 
@@ -7,6 +8,7 @@ from attrs import define as _attrs_define
 from attrs import field as _attrs_field
 
 from ..models.container_app_crash_type_0_kind import ContainerAppCrashType0Kind
+from ..types import UNSET, Unset
 
 T = TypeVar("T", bound="ContainerAppCrashType0")
 
@@ -18,18 +20,21 @@ class ContainerAppCrashType0:
     image ran a command, not a web server); `health_check`: our liveness check stopped it because nothing answered on
     `port` (or `health_path`), whatever exit code that stop left; `out_of_memory`: stopped for using more memory than
     the plan has; `starting`: first run, up for under two minutes and not answering yet (still booting, not a fault);
-    `not_listening`: it runs but nothing answers on `port`; `image_pull`: the image could not be downloaded; `other`:
-    the cluster's own `reason`.
+    `not_listening`: it runs but nothing answers on `port`; `image_pull`: the image could not be downloaded;
+    `waiting_room`: our server has no free place for it (`reason` is `full` or `maintenance`, `since` when the wait
+    began), no fault of the app, which starts by itself; `other`: the cluster's own `reason`.
 
         Attributes:
             kind (ContainerAppCrashType0Kind):
             exit_code (int | None):
             reason (str):
+            since (datetime.datetime | Unset): `waiting_room` only.
     """
 
     kind: ContainerAppCrashType0Kind
     exit_code: int | None
     reason: str
+    since: datetime.datetime | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -40,6 +45,10 @@ class ContainerAppCrashType0:
 
         reason = self.reason
 
+        since: str | Unset = UNSET
+        if not isinstance(self.since, Unset):
+            since = self.since.isoformat()
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
@@ -49,6 +58,8 @@ class ContainerAppCrashType0:
                 "reason": reason,
             }
         )
+        if since is not UNSET:
+            field_dict["since"] = since
 
         return field_dict
 
@@ -66,10 +77,18 @@ class ContainerAppCrashType0:
 
         reason = d.pop("reason")
 
+        _since = d.pop("since", UNSET)
+        since: datetime.datetime | Unset
+        if isinstance(_since, Unset):
+            since = UNSET
+        else:
+            since = datetime.datetime.fromisoformat(_since)
+
         container_app_crash_type_0 = cls(
             kind=kind,
             exit_code=exit_code,
             reason=reason,
+            since=since,
         )
 
         container_app_crash_type_0.additional_properties = d

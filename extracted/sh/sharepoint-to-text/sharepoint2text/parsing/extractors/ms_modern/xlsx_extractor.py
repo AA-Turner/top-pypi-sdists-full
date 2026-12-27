@@ -10,25 +10,42 @@ Extracts text content and metadata from Microsoft Excel spreadsheet files.
 import datetime
 import io
 import logging
+import posixpath
 import shutil
+import struct
 import tempfile
 import zipfile
+from collections.abc import Iterable, Sequence
 from pathlib import Path
 from typing import Any, Generator, cast
 
 from openpyxl import load_workbook  # type: ignore[import-untyped]
-from openpyxl.worksheet.worksheet import Worksheet  # type: ignore[import-untyped]
-from pyxlsb import open_workbook  # type: ignore[import-untyped]
+from pyxlsb import BIFF12Reader, biff12, open_workbook  # type: ignore[import-untyped]
 
+from sharepoint2text.parsing import _defused_xml as ET
 from sharepoint2text.parsing.exceptions import (
     ExtractionError,
     ExtractionFailedError,
     ExtractionFileEncryptedError,
 )
 from sharepoint2text.parsing.extractors._model import source_metadata
+from sharepoint2text.parsing.extractors._spreadsheet import (
+    _append_cell_comments,
+    _cell_address,
+)
 from sharepoint2text.parsing.extractors.ms_modern.ooxml_namespaces import (
+    _CP_KEYWORDS,
+    _CP_LASTMODIFIEDBY,
+    _CP_REVISION,
+    _DC_CREATOR,
+    _DC_DESCRIPTION,
+    _DC_SUBJECT,
+    _DC_TITLE,
+    _DCTERMS_CREATED,
+    _DCTERMS_MODIFIED,
     A_BLIP_XLSX,
     ANCHOR_TYPES,
+    DC_NS_B,
     EMU_PER_PIXEL,
     R_EMBED_XLSX,
     XDR_BLIPFILL,
@@ -39,12 +56,19 @@ from sharepoint2text.parsing.extractors.ms_modern.ooxml_namespaces import (
 )
 from sharepoint2text.parsing.extractors.ms_modern.ooxml_shared import (
     OOXMLZipContext,
+    get_element_text,
     get_image_content_type,
     get_image_pixel_dimensions,
 )
 from sharepoint2text.parsing.extractors.util.encryption import is_ooxml_encrypted
 from sharepoint2text.parsing.extractors.util.zip_bomb import validate_zip_bytesio
+from sharepoint2text.parsing.extractors.util.zip_utils import (
+    PACKAGE_ERRORS,
+    parse_relationships,
+    read_zip_xml_root,
+)
 from sharepoint2text.parsing.models import (
+    Annotation,
     CellValue,
     ContentUnit,
     DocumentMetadata,
@@ -112,44 +136,46 @@ def _is_table_name_row(row: list[Any]) -> bool:
 # =============================================================================
 
 
-def _read_sheet_data(ws: Worksheet) -> list[list[Any]]:
-    """Read and trim sheet data in one pass over worksheet rows."""
+def _pad_rows(rows: list[list[Any]], width: int) -> None:
+    """Normalize typed values and pad only the final data rectangle."""
+    for index, values in enumerate(rows):
+        del values[width:]
+        if index:
+            values = [_get_cell_value(value) for value in values]
+        if len(values) < width:
+            values.extend([None] * (width - len(values)))
+        rows[index] = values
+    if rows:
+        rows[0] = [
+            str(value) if _is_cell_non_empty(value) else f"Unnamed: {index}"
+            for index, value in enumerate(rows[0])
+        ]
+
+
+def _read_sheet_data(source: Iterable[Sequence[Any]]) -> list[list[Any]]:
+    """Retain variable-width rows until the last populated column is known."""
     rows: list[list[Any]] = []
-    last_data_row = 0
-    last_data_col = 0
+    height = width = 0
+    for index, row in enumerate(source):
+        end = len(row)
+        while end and row[end - 1] is None:
+            end -= 1
+        if not end:
+            continue
+        # A distant formatted cell can leave a long tail of empty rows.
+        if index > len(rows):
+            rows.extend([] for _ in range(index - len(rows)))
+        rows.append(list(row[:end]))
+        # Preserve internal whitespace without counting it towards the extent.
+        while end and not _is_cell_non_empty(row[end - 1]):
+            end -= 1
+        if end:
+            height = len(rows)
+            width = max(width, end)
 
-    for row in ws.iter_rows(values_only=True):
-        normalized_row = list(row)
-        row_last_data_col = 0
-        for idx in range(len(normalized_row) - 1, -1, -1):
-            if _is_cell_non_empty(normalized_row[idx]):
-                row_last_data_col = idx + 1
-                break
-
-        rows.append(normalized_row)
-        if row_last_data_col > 0:
-            last_data_row = len(rows)
-            if row_last_data_col > last_data_col:
-                last_data_col = row_last_data_col
-
-    if last_data_row == 0 or last_data_col == 0:
-        return []
-
-    trimmed_rows = [row[:last_data_col] for row in rows[:last_data_row]]
-    headers = [
-        (
-            f"Unnamed: {i}"
-            if val is None or (isinstance(val, str) and not val.strip())
-            else str(val)
-        )
-        for i, val in enumerate(trimmed_rows[0])
-    ]
-
-    all_rows: list[list[Any]] = [headers]
-    for row in trimmed_rows[1:]:
-        all_rows.append([_get_cell_value(val) for val in row])
-
-    return all_rows
+    del rows[height:]
+    _pad_rows(rows, width)
+    return rows
 
 
 def _format_sheet_as_text(all_rows: list[list[Any]]) -> str:
@@ -183,48 +209,49 @@ def _format_sheet_as_text(all_rows: list[list[Any]]) -> str:
 # =============================================================================
 
 
-def _extract_metadata_from_workbook(wb: Any) -> DocumentMetadata:
-    """Extract document metadata from an openpyxl workbook properties object."""
-    props = wb.properties
+def _excel_metadata(archive: zipfile.ZipFile, namespace: str) -> DocumentMetadata:
+    """Read only authored core properties, avoiding library defaults for missing fields."""
+    try:
+        root = read_zip_xml_root(archive, "docProps/core.xml")
+    except KeyError:
+        return DocumentMetadata()
+    except (ValueError, ET.ParseError) as error:
+        logger.warning(
+            "Ignoring invalid workbook metadata",
+            extra={"error_type": type(error).__name__},
+        )
+        return DocumentMetadata()
 
-    extra_properties: dict[str, JsonValue] = {}
-    if props.lastModifiedBy:
-        extra_properties["xlsx.last_modified_by"] = str(props.lastModifiedBy)
-    if props.revision:
-        extra_properties["xlsx.revision"] = str(props.revision)
-    metadata = DocumentMetadata(
-        title=props.title or None,
-        subject=props.description or None,
-        author=props.creator or None,
-        created=(
-            props.created.isoformat()
-            if isinstance(props.created, datetime.datetime)
-            else None
-        ),
-        modified=(
-            props.modified.isoformat()
-            if isinstance(props.modified, datetime.datetime)
-            else None
-        ),
+    return _core_metadata(root, namespace)
+
+
+def _core_metadata(root: ET.Element, namespace: str) -> DocumentMetadata:
+    """Map authored Excel core properties to standard and format-specific fields."""
+    properties: dict[str, JsonValue] = {}
+    for key, tag in (
+        ("description", _DC_DESCRIPTION),
+        ("last_modified_by", _CP_LASTMODIFIEDBY),
+        ("revision", _CP_REVISION),
+    ):
+        if value := get_element_text(root, tag):
+            properties[f"{namespace}.{key}"] = value
+    keywords = get_element_text(root, _CP_KEYWORDS) or ""
+    created = get_element_text(root, _DCTERMS_CREATED)
+    modified = get_element_text(root, _DCTERMS_MODIFIED)
+    return DocumentMetadata(
+        title=get_element_text(root, _DC_TITLE),
+        subject=get_element_text(root, _DC_SUBJECT),
+        author=get_element_text(root, _DC_CREATOR),
+        created=created.removesuffix("Z") if created else None,
+        modified=modified.removesuffix("Z") if modified else None,
         keywords=[
             item.strip()
-            for item in str(props.keywords or "").replace(";", ",").split(",")
+            for item in keywords.replace(";", ",").split(",")
             if item.strip()
         ],
-        language=props.language or None,
-        properties=extra_properties,
+        language=get_element_text(root, f"{DC_NS_B}language"),
+        properties=properties,
     )
-    return metadata
-
-
-def _read_metadata(file_like: io.BytesIO) -> DocumentMetadata:
-    """Extract document metadata from XLSX core properties."""
-    file_like.seek(0)
-    wb = load_workbook(file_like, read_only=True, data_only=True)
-    try:
-        return _extract_metadata_from_workbook(wb)
-    finally:
-        wb.close()
 
 
 # =============================================================================
@@ -298,8 +325,11 @@ def _extract_images_from_zip(
                             try:
                                 width = int(ext.get("cx", "0")) // EMU_PER_PIXEL
                                 height = int(ext.get("cy", "0")) // EMU_PER_PIXEL
-                            except ValueError:
-                                pass
+                            except ValueError as exc:
+                                logger.warning(
+                                    "Ignoring invalid XLSX image dimensions",
+                                    extra={"error_type": type(exc).__name__},
+                                )
 
                         # Get caption and description
                         caption, description = "", ""
@@ -353,13 +383,18 @@ def _extract_images_from_zip(
                         )
 
                     except (KeyError, ValueError, OSError) as e:
-                        logger.debug("Failed to extract image from drawing: %s", e)
+                        logger.warning(
+                            "Failed to extract image from drawing",
+                            extra={"error_type": type(e).__name__},
+                        )
 
             if sheet_images:
                 images_by_sheet[sheet_idx] = sheet_images
 
     except (zipfile.BadZipFile, KeyError, ValueError, OSError) as e:
-        logger.debug("Failed to extract images from XLSX: %s", e)
+        logger.warning(
+            "Failed to extract images from XLSX", extra={"error_type": type(e).__name__}
+        )
     finally:
         ctx.close()
 
@@ -390,13 +425,89 @@ def _read_content(file_like: io.BytesIO) -> list[ContentUnit]:
     return sheets
 
 
+def _sheet_comments(archive: zipfile.ZipFile, sheet_path: str) -> list[Annotation]:
+    """Follow internal comments relationships, even when sheet numbers differ."""
+    folder, filename = posixpath.split(sheet_path)
+    rels = posixpath.join(folder, "_rels", filename + ".rels")
+    if rels not in archive.NameToInfo:
+        return []
+    try:
+        for rel in parse_relationships(read_zip_xml_root(archive, rels)):
+            if (
+                not rel["type"].endswith("/comments")
+                or rel["target_mode"] == "External"
+            ):
+                continue
+            target = posixpath.normpath(posixpath.join(folder, rel["target"])).lstrip(
+                "/"
+            )
+            if target.endswith(".bin"):
+                return _binary_comments(archive, target)
+            return _xml_comments(read_zip_xml_root(archive, target))
+    except (KeyError, ValueError, ET.ParseError, struct.error) as error:
+        logger.warning(
+            "Ignoring invalid worksheet comments",
+            extra={"error_type": type(error).__name__},
+        )
+    return []
+
+
+def _xml_comments(root: ET.Element) -> list[Annotation]:
+    """Collect all text runs and resolve author IDs for traditional Excel comments."""
+    authors = [author.text for author in root.findall("{*}authors/{*}author")]
+    comments = []
+    for comment in root.findall("{*}commentList/{*}comment"):
+        author_id = int(comment.get("authorId", "-1"))
+        author = authors[author_id] if 0 <= author_id < len(authors) else None
+        text = "".join(run.text or "" for run in comment.findall("{*}text//{*}t"))
+        comments.append(Annotation("comment", text, author or None, comment.get("ref")))
+    return comments
+
+
+def _binary_string(data: bytes, offset: int = 0) -> str:
+    """Read an XLSB length-prefixed UTF-16 string without rich-text formatting runs."""
+    (length,) = struct.unpack_from("<I", data, offset)
+    start = offset + struct.calcsize("<I")
+    return data[start : start + length * 2].decode("utf-16le")
+
+
+def _binary_comments(archive: zipfile.ZipFile, target: str) -> list[Annotation]:
+    """Read author, cell range and rich string records from an XLSB comments part."""
+    authors: list[str] = []
+    comments: list[Annotation] = []
+    current: Annotation | None = None
+    with archive.open(target) as stream:
+        reader = BIFF12Reader(stream)
+        while (tag := reader.read_id()) is not None:
+            size = reader.read_len()
+            if size is None:
+                break
+            data = stream.read(size)
+            if tag == biff12.AUTHOR:
+                authors.append(_binary_string(data))
+            elif tag == biff12.COMMENT:
+                author_id, row, _, column, _ = struct.unpack_from("<IIIII", data)
+                author = authors[author_id] if author_id < len(authors) else None
+                current = Annotation(
+                    "comment", author=author or None, target=_cell_address(row, column)
+                )
+            elif tag == biff12.TEXT and current is not None:
+                current.text = _binary_string(data, offset=1)  # Skip rich string flags.
+            elif tag == biff12.COMMENT_END and current is not None:
+                comments.append(current)
+                current = None
+    return comments
+
+
 def _read_content_from_workbook(wb: Any, sheet_names: list[str]) -> list[ContentUnit]:
     """Read all sheets from an openpyxl workbook and extract content."""
     sheets: list[ContentUnit] = []
 
     for sheet_number, sheet_name in enumerate(sheet_names, start=1):
         ws = wb[sheet_name]
-        all_rows = _read_sheet_data(ws)
+        # A single formatted cell can otherwise pad every row to column XFD.
+        ws.reset_dimensions()
+        all_rows = _read_sheet_data(ws.iter_rows(values_only=True))
         text = _format_sheet_as_text(all_rows)
 
         # Skip first row if it's just a table name
@@ -409,6 +520,8 @@ def _read_content_from_workbook(wb: Any, sheet_names: list[str]) -> list[Content
                 number=sheet_number,
                 kind="sheet",
                 title=str(sheet_name),
+                properties={"xlsx.hidden": ws.sheet_state != "visible"},
+                annotations=_sheet_comments(wb._archive, ws._worksheet_path),
                 text=str(sheet_name) + "\n" + text.strip(),
                 tables=[
                     Table(
@@ -445,6 +558,32 @@ def _read_xlsb_sheet(workbook: Any, sheet_index: int, sheet_name: str) -> Conten
     )
 
 
+# BrtBundleSh begins with a little-endian 32-bit sheet visibility value.
+_XLSB_VISIBILITY_BYTES = 4
+
+
+def _xlsb_visibility(archive: zipfile.ZipFile) -> list[bool]:
+    """Read the leading visibility field that pyxlsb skips in each BrtBundleSh."""
+    states: list[bool] = []
+    with archive.open("xl/workbook.bin") as stream:
+        reader = BIFF12Reader(stream)
+        while True:
+            record_id = reader.read_id()
+            if record_id is None or record_id == biff12.SHEETS_END:
+                break
+            length = reader.read_len()
+            if length is None:
+                break
+            if record_id == biff12.SHEET:
+                state = stream.read(min(length, _XLSB_VISIBILITY_BYTES))
+                if len(state) != _XLSB_VISIBILITY_BYTES:
+                    break
+                states.append(bool(int.from_bytes(state, "little")))
+                length -= len(state)
+            stream.seek(length, io.SEEK_CUR)
+    return states
+
+
 def _read_xlsb(file_like: io.BytesIO, path: str | None = None) -> ExtractedDocument:
     """Extract row-accurate worksheet content from an XLSB workbook."""
     with tempfile.TemporaryDirectory() as temp_directory:
@@ -455,20 +594,34 @@ def _read_xlsb(file_like: io.BytesIO, path: str | None = None) -> ExtractedDocum
 
         with open_workbook(str(workbook_path)) as workbook:
             sheet_names = [str(name) for name in workbook.sheets]
+            sheet_paths = [
+                posixpath.join("xl", path).lstrip("/") for _, path in workbook._sheets
+            ]
             sheets = [
                 _read_xlsb_sheet(workbook, sheet_index, sheet_name)
                 for sheet_index, sheet_name in enumerate(sheet_names, start=1)
             ]
 
+    with zipfile.ZipFile(file_like) as archive:
+        metadata = _excel_metadata(archive, "xlsb")
+        for sheet, sheet_path in zip(sheets, sheet_paths):
+            sheet.annotations = _sheet_comments(archive, sheet_path)
+        for unit, hidden in zip(sheets, _xlsb_visibility(archive)):
+            unit.properties["xlsb.hidden"] = hidden
     return ExtractedDocument(
         format="xlsb",
+        metadata=metadata,
         source=source_metadata(path),
         units=sheets,
     )
 
 
 def read_xlsx(
-    file_like: io.BytesIO, path: str | None = None, *, ignore_images: bool = False
+    file_like: io.BytesIO,
+    path: str | None = None,
+    *,
+    ignore_images: bool = False,
+    extract_annotations: bool = False,
 ) -> Generator[ExtractedDocument, Any, None]:
     """
     Extract all relevant content from an Excel XLSX or XLSB file.
@@ -480,6 +633,7 @@ def read_xlsx(
         file_like: BytesIO object containing the XLSX or XLSB file data.
         path: Optional path to the source file for metadata.
         ignore_images: If True, skip image extraction.
+        extract_annotations: Include cell comments in sheet text.
     """
     try:
         file_like.seek(0)
@@ -493,11 +647,22 @@ def read_xlsx(
             validate_zip_bytesio(file_like, source="read_xlsb")
             file_like.seek(0)
             content = _read_xlsb(file_like, path=path)
-            logger.debug(
-                "Extracted XLSB: sheets=%d, rows=%d",
-                len(content.units),
-                sum(len(unit.tables[0].rows) for unit in content.units if unit.tables),
-            )
+            if logger.isEnabledFor(logging.DEBUG):
+                logger.debug(
+                    "Extracted XLSB",
+                    extra={
+                        "sheet_count": len(content.units),
+                        "row_count": sum(
+                            (
+                                len(unit.tables[0].rows)
+                                for unit in content.units
+                                if unit.tables
+                            )
+                        ),
+                    },
+                )
+            if extract_annotations:
+                _append_cell_comments(content.units)
             yield content
             return
 
@@ -505,13 +670,18 @@ def read_xlsx(
         validate_zip_bytesio(file_like, source="read_xlsx")
 
         file_like.seek(0)
+        with zipfile.ZipFile(file_like) as archive:
+            metadata = _excel_metadata(archive, "xlsx")
+        file_like.seek(0)
         wb = load_workbook(file_like, read_only=True, data_only=True)
         try:
-            metadata = _extract_metadata_from_workbook(wb)
             sheet_names = list(wb.sheetnames)
             sheets = _read_content_from_workbook(wb, sheet_names)
         finally:
             wb.close()
+
+        if extract_annotations:
+            _append_cell_comments(sheets)
 
         if not ignore_images:
             file_like.seek(0)
@@ -520,14 +690,17 @@ def read_xlsx(
                 if sheet_idx < len(sheets):
                     sheets[sheet_idx].images = sheet_images
 
-        total_rows = sum(len(unit.tables[0].rows) for unit in sheets if unit.tables)
-        total_images = sum(len(sheet.images) for sheet in sheets)
-        logger.debug(
-            "Extracted XLSX: sheets=%d, rows=%d, images=%d",
-            len(sheets),
-            total_rows,
-            total_images,
-        )
+        if logger.isEnabledFor(logging.DEBUG):
+            logger.debug(
+                "Extracted XLSX",
+                extra={
+                    "sheet_count": len(sheets),
+                    "row_count": sum(
+                        len(unit.tables[0].rows) for unit in sheets if unit.tables
+                    ),
+                    "image_count": sum(len(sheet.images) for sheet in sheets),
+                },
+            )
 
         source_format = Path(path).suffix.lower().lstrip(".") if path else "xlsx"
         yield ExtractedDocument(
@@ -538,5 +711,5 @@ def read_xlsx(
         )
     except ExtractionError:
         raise
-    except (zipfile.BadZipFile, KeyError, ValueError, OSError) as exc:
+    except PACKAGE_ERRORS as exc:
         raise ExtractionFailedError("Failed to extract XLSX file", cause=exc) from exc

@@ -189,6 +189,7 @@ from agent_runtimes.sessions.authors import (
     stamp_asked,
 )
 from agent_runtimes.sessions.capability import ulid_or_refused
+from agent_runtimes.sessions.presence import PRESENCE_KEY, SessionPresence
 from agent_runtimes.types import AgentRecordSpec, AgentSpec
 from agent_runtimes.voice import VOICE_INTERRUPTED_EVENT, VOICE_SAY_EVENT
 from agent_runtimes.voice import heard as heard_input
@@ -743,6 +744,22 @@ _REQUEST_POSTER: "contextvars.ContextVar[Optional[Caller]]" = contextvars.Contex
     "session_request_poster", default=None
 )
 
+#: The channel the current request says it posts from (`sessions.presence.channel_asked`):
+#: set by the route, read as a turn starts; ``""`` for none said.
+_REQUEST_CHANNEL: "contextvars.ContextVar[str]" = contextvars.ContextVar(
+    "session_request_channel", default=""
+)
+
+
+def set_request_channel(said: Optional[str]) -> None:
+    """Say the channel the current request posts from, as its client said
+    it (`sessions.presence.CHANNEL_HEADER`): read for the session's presence
+    as a turn starts. Never who the poster is: that is their token's.
+    """
+    from agent_runtimes.sessions.presence import channel_asked
+
+    _REQUEST_CHANNEL.set(channel_asked(said) if said else "")
+
 
 def _may_join(caller: Caller) -> bool:
     """Whether a caller is somebody who joins a session they did not open: a
@@ -794,6 +811,48 @@ def request_poster(live: "LiveSession") -> Caller:
         The turn's poster.
     """
     return _REQUEST_POSTER.get() or live.opened_by
+
+
+#: What a run of anybody who is not signed in carries into the agent: AG-UI's
+#: own input (`RunAgentInput`) and the model it names, which is checked against
+#: what the agent offers. Nothing else of the body: what turns the agent's
+#: skills, tools or identities on or off is the agent's, shared by every
+#: conversation with it, and no visitor's to set.
+VISITORS_RUN_KEYS = frozenset(
+    {
+        "threadId",
+        "runId",
+        "parentRunId",
+        "state",
+        "messages",
+        "tools",
+        "context",
+        "forwardedProps",
+        "model",
+    }
+)
+
+
+def run_body_of(body: Mapping[str, Any], poster: Any) -> Dict[str, Any]:
+    """The run a poster's body carries: whole for a person signed in or the
+    machine itself; for anybody else (a visitor, an embed's or a host's, a
+    channel, a principal) only :data:`VISITORS_RUN_KEYS`.
+
+    Parameters
+    ----------
+    body : Mapping
+        The AG-UI run as the chat sent it.
+    poster : Caller
+        Who posts the turn (`request_poster`).
+
+    Returns
+    -------
+    dict
+        The run's body, as the agent is given it.
+    """
+    if getattr(poster, "kind", "") in ("person", "local"):
+        return dict(body)
+    return {key: value for key, value in body.items() if key in VISITORS_RUN_KEYS}
 
 
 # --- the session ----------------------------------------------------------------
@@ -1792,6 +1851,8 @@ class LiveSession:
         # Who posted it: the person's messages of the turn are theirs.
         author = author_of(request_poster(self))
         self._turn_poster_uid = str(request_poster(self).uid or "")
+        # Who is in the session now: its poster, from where they posted.
+        self.seen_posting(author)
         # What the conversation said before it: the rest is told as it ends.
         before = self.said_ids()
 
@@ -2117,6 +2178,68 @@ class LiveSession:
             The AG-UI ids of its messages.
         """
         return {str(said.get("id") or "") for said in thread_of(self.messages)}
+
+    def presence_role(self, caller: Caller) -> str:
+        """The role a caller is present with in the session
+        (`sessions.presence`): ``owner`` for the agent's owner — the machine
+        itself, an owner who joined it, the account the agent runs for —
+        ``collaborator`` for anybody else (somebody it is shared with, a
+        person's own session of another account's agent, a channel's
+        writer). The ui socket says an opener's role from the platform's own
+        owner check; this is what a post with no socket is said as.
+
+        Parameters
+        ----------
+        caller : Caller
+            Who is present.
+
+        Returns
+        -------
+        str
+            ``owner`` or ``collaborator``.
+        """
+        from agent_runtimes.agents.callers import runtime_owner_uid
+        from agent_runtimes.agents.principal import deployment_of, owner_of
+        from agent_runtimes.sessions.presence import COLLABORATOR, OWNER
+
+        if caller.kind == "local":
+            return OWNER
+        if caller.kind != "person" or not caller.uid:
+            return COLLABORATOR
+        if caller.uid in self._joiners:
+            return OWNER
+        if caller.uid in self._guests:
+            return COLLABORATOR
+        deployment = deployment_of(self.instance)
+        owner = owner_of(deployment) if deployment else runtime_owner_uid()
+        return OWNER if owner and owner == caller.uid else COLLABORATOR
+
+    def seen_posting(self, author: Optional[Dict[str, Any]]) -> None:
+        """Say the poster of the turn starting is in the session
+        (`sessions.presence.SessionPresence.posted`), from the channel their
+        request said (`set_request_channel`) or their channel token's place.
+        A caller stamped no author (a visitor, an embed, a host) is nobody
+        presence names. Never fails the turn.
+        """
+        if not author:
+            return
+        from agent_runtimes.sessions.presence import channel_of_author
+
+        try:
+            poster = request_poster(self)
+            PRESENCE.posted(
+                self.uid,
+                author,
+                PRESENCE.role_of(self.uid, str(author.get("uid") or ""))
+                or self.presence_role(poster),
+                channel_of_author(author, _REQUEST_CHANNEL.get()),
+            )
+        except Exception as error:  # noqa: BLE001 - presence never fails a turn
+            logger.warning(
+                "Session %s: its poster's presence was not said: %s",
+                self.uid,
+                redact(str(error)),
+            )
 
     def tell_said(self, before: Set[str], author: Optional[Dict[str, Any]]) -> None:
         """Tell everybody connected to the session each message a turn added:
@@ -3353,6 +3476,8 @@ class LiveSession:
             raise SessionRefused(409, self._waiting_for())
         self._may_go_on()
         self._turn_poster_uid = str(request_poster(self).uid or "")
+        # Who is in the session now: its poster, from where they posted.
+        self.seen_posting(author_of(request_poster(self)))
         turn = ChatTurn(
             live=self,
             asked=asked,
@@ -3622,6 +3747,8 @@ class LiveSession:
         # it again.
         from agent_runtimes.models.offered import run_model_refusal
 
+        # A visitor's run carries AG-UI's input, never the agent's switches.
+        body = run_body_of(body, request_poster(self))
         not_offered = run_model_refusal(self.agent_id, body.get("model"))
         if not_offered:
             raise SessionRefused(400, not_offered)
@@ -4148,6 +4275,20 @@ _KEEPING: "set[asyncio.Future[None]]" = set()
 #: (``/api/v1/agents/ui``, `agent_runtimes.routes.agentspecs`).
 UI_HUB = UiHub()
 
+
+def _tell_presence(session_uid: str, people: List[Dict[str, Any]]) -> None:
+    """Tell everybody connected to a session who is in it now: a ``meta``
+    op on its ui socket, of id ``presence``, its body ``{presence: [...]}``
+    (`sessions.presence`), the whole list each time.
+    """
+    UI_HUB.emit(MetaOp(scope=session_uid, id=PRESENCE_KEY, body={PRESENCE_KEY: people}))
+
+
+#: Who is in each session of this runtime now, and from where
+#: (`sessions.presence`): its ui sockets and the turns posted, told on the
+#: session's ui socket as it changes.
+PRESENCE = SessionPresence(tell=_tell_presence)
+
 #: The files the pages of this runtime's sessions uploaded:
 #: by conversation and ref, for whoever uploaded them, each with a signed url
 #: (``/api/v1/agents/files``, `agent_runtimes.routes.agentspecs`).
@@ -4294,8 +4435,9 @@ def session_of(uid: str) -> Optional[LiveSession]:
 
 def forget_sessions() -> None:
     """Forget every session, and the code it was given to run (a test)."""
-    global UI_HUB, UI_FILES
+    global UI_HUB, UI_FILES, PRESENCE
     UI_HUB = UiHub()
+    PRESENCE = SessionPresence(tell=_tell_presence)
     UI_FILES = UiFiles(secrets.token_bytes(32), max_file=MAX_FILE_BYTES)
     _SESSIONS.clear()
     _SERVED.clear()
@@ -4684,6 +4826,7 @@ __all__ = [
     "QUESTION_DISPLAY_TYPE",
     "STEP_DISPLAY_TYPE",
     "SAID_KEY",
+    "PRESENCE",
     "UI_HUB",
     "WINDOW_MESSAGE",
     "LiveSession",
@@ -4713,6 +4856,7 @@ __all__ = [
     "scope_for",
     "scope_of",
     "session_of",
+    "set_request_channel",
     "spend_budget",
     "refused_by_budget",
     "SESSION_BUDGETS",

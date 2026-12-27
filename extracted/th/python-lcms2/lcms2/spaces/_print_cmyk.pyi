@@ -11,8 +11,6 @@ __all__ = ["PrintCMYKSpace", "print_cmyk"]
 
 class PrintCMYKSpace(ColorSpace):
     name: str
-    n_channels: int
-    icc_colour_space_signature: bytes
     has_rendering_intents: bool
     condition: str
     tac: Any

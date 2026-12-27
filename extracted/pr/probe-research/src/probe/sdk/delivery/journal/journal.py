@@ -123,6 +123,7 @@ class Journal(_JournalParts):
         *,
         context: dict | None = None,
         attribution: str = "ambient",
+        surface: str | None = None,
     ):
         # In full: the watch entry, the capture record and the service read it from folders of their own.
         self.dir = (Path(directory).expanduser() if directory else default_dir()).absolute()
@@ -159,6 +160,8 @@ class Journal(_JournalParts):
         if attribution not in ("ambient", "backfill"):
             raise ValueError("invalid outbox attribution")
         self.attribution = attribution
+        #: The surface its writes are typed on (a `Surface`), stamped on each op and sent with it; None: none named.
+        self.surface = surface
         self.receipt_enabled = self.dir.name == DELIVERY_NAMESPACE
         self.intents_dir = self.dir / "intents"
         self.receipts_dir = self.dir / "receipts"
@@ -213,30 +216,30 @@ class Journal(_JournalParts):
         self.op_ceiling: int | None = None
 
     @classmethod
-    def for_receipts(cls, directory=None, *, context=None, attribution="backfill") -> Journal:
+    def for_receipts(cls, directory=None, *, context=None, attribution="backfill", surface=None) -> Journal:
         """New operations live outside every pre-receipt worker's ops directory."""
         base = Path(directory).expanduser() if directory else default_dir()
         if base.name != DELIVERY_NAMESPACE:
             base = base / DELIVERY_NAMESPACE
-        return cls(base, context=context, attribution=attribution)
+        return cls(base, context=context, attribution=attribution, surface=surface)
 
     def get_receipt_queue(self) -> Journal:
         """This queue's receipt namespace (`for_receipts`), whose writes keep this queue's key as its own do
         (`key_keeper`, plan D6.2): every receipt write of a credential queue goes through here."""
-        queue = self.for_receipts(self.dir, context=self.context, attribution=self.attribution)
+        queue = self.for_receipts(self.dir, context=self.context, attribution=self.attribution, surface=self.surface)
         queue.key_keeper = self.key_keeper
         queue.uploader_slot = self.uploader_slot  # its writes hold the same uploader slot (D19b)
         return queue
 
     @classmethod
     def for_credential(
-        cls, directory=None, fingerprint: str = "", *, context=None, attribution="ambient"
+        cls, directory=None, fingerprint: str = "", *, context=None, attribution="ambient", surface=None
     ) -> Journal:
         """The queue of one credential (see `CREDENTIAL_NAMESPACE`)."""
         base = Path(directory).expanduser() if directory else default_dir()
         if not fingerprint or not re.fullmatch(r"[0-9a-f]{16}", fingerprint):
             raise ValueError("a credential queue needs a 16-hex fingerprint")
-        return cls(base / CREDENTIAL_NAMESPACE / fingerprint, context=context, attribution=attribution)
+        return cls(base / CREDENTIAL_NAMESPACE / fingerprint, context=context, attribution=attribution, surface=surface)
 
     @property
     def outbox_root(self) -> Path:
@@ -254,14 +257,14 @@ class Journal(_JournalParts):
         if self.receipt_enabled:
             return [self]
         out = [self]
-        child = self.for_receipts(self.dir, context=self.context, attribution=self.attribution)
+        child = self.for_receipts(self.dir, context=self.context, attribution=self.attribution, surface=self.surface)
         if child.dir.exists():
             out.append(child)
         if self.dir.parent.name != CREDENTIAL_NAMESPACE:
             for path in _credential_queue_dirs(self.dir):
-                queue = Journal(path, context=self.context, attribution=self.attribution)
+                queue = Journal(path, context=self.context, attribution=self.attribution, surface=self.surface)
                 out.append(queue)
-                receipts = self.for_receipts(path, context=self.context, attribution=self.attribution)
+                receipts = self.for_receipts(path, context=self.context, attribution=self.attribution, surface=self.surface)
                 if receipts.dir.exists():
                     out.append(receipts)
         return out
@@ -372,7 +375,7 @@ class Journal(_JournalParts):
     def outbox_queues(self) -> "list[Journal]":
         """Every queue of the outbox this one belongs to: the root, its receipt
         namespace, and each credential queue (#2035) with its own."""
-        root = Journal(self.outbox_root, context=self.context, attribution=self.attribution)
+        root = Journal(self.outbox_root, context=self.context, attribution=self.attribution, surface=self.surface)
         return root.namespaces()
 
     def worker_alive(self) -> bool:

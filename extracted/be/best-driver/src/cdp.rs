@@ -31,6 +31,7 @@ pub struct CdpConnection {
     event_tx: broadcast::Sender<CdpEvent>,
     closed: Arc<AtomicBool>,
     close_tx: watch::Sender<bool>,
+    worker_ua_overrides: std::sync::Mutex<HashMap<String, Value>>,
 }
 
 async fn mark_closed(
@@ -175,7 +176,35 @@ impl CdpConnection {
             event_tx,
             closed,
             close_tx,
+            worker_ua_overrides: std::sync::Mutex::new(HashMap::new()),
         }))
+    }
+
+    /// Sets or clears a dynamic UA override scoped to `target_id`'s worker targets.
+    pub fn set_worker_ua_override(&self, target_id: &str, params: Option<Value>) {
+        if let Ok(mut g) = self.worker_ua_overrides.lock() {
+            match params {
+                Some(v) => {
+                    g.insert(target_id.to_string(), v);
+                }
+                None => {
+                    g.remove(target_id);
+                }
+            }
+        }
+    }
+
+    /// Resolves the worker UA override for `parent_id` (or the sole active override when a
+    /// service/shared worker reports no `parentId`).
+    pub fn worker_ua_override_for(&self, parent_id: Option<&str>) -> Option<Value> {
+        let g = self.worker_ua_overrides.lock().ok()?;
+        if let Some(pid) = parent_id.filter(|s| !s.is_empty()) {
+            return g.get(pid).cloned();
+        }
+        if g.len() == 1 {
+            return g.values().next().cloned();
+        }
+        None
     }
 
     /// Returns `true` while the underlying browser CDP WebSocket is open.

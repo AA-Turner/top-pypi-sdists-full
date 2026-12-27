@@ -1,9 +1,9 @@
 Metadata-Version: 2.4
 Name: deepparse
-Version: 1.0.0
+Version: 1.0.2
 Summary: A library for parsing multinational street addresses using deep learning.
 Home-page: https://deepparse.org/
-Download-URL: https://github.com/GRAAL-Research/deepparse/archive/v1.0.0.zip
+Download-URL: https://github.com/GRAAL-Research/deepparse/archive/v1.0.2.zip
 Author: Marouane Yassine, David Beauchemin
 Author-email: marouane.yassine.1@ulaval.ca, david.beauchemin.5@ulaval.ca
 License: MIT
@@ -45,7 +45,7 @@ Requires-Dist: model2vec; extra == "model2vec"
 Provides-Extra: app
 Requires-Dist: fastapi[all]>=0.109.1; extra == "app"
 Requires-Dist: uvicorn>=0.22.0; extra == "app"
-Requires-Dist: sentry-sdk[fastapi]>=2.0.0; extra == "app"
+Requires-Dist: sentry-sdk[fastapi]<4,>=3.0.1; extra == "app"
 Requires-Dist: python-decouple>=3.8; extra == "app"
 Requires-Dist: model2vec; extra == "app"
 Provides-Extra: all
@@ -54,7 +54,7 @@ Requires-Dist: pyarrow; extra == "all"
 Requires-Dist: model2vec; extra == "all"
 Requires-Dist: fastapi[all]>=0.109.1; extra == "all"
 Requires-Dist: uvicorn>=0.22.0; extra == "all"
-Requires-Dist: sentry-sdk[fastapi]>=2.0.0; extra == "all"
+Requires-Dist: sentry-sdk[fastapi]<4,>=3.0.1; extra == "all"
 Requires-Dist: python-decouple>=3.8; extra == "all"
 Requires-Dist: black; extra == "all"
 Requires-Dist: pylint; extra == "all"

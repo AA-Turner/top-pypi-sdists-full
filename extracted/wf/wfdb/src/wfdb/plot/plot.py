@@ -3,6 +3,7 @@ import warnings
 
 import numpy as np
 
+from wfdb._optional import import_optional
 from wfdb.io.record import rdrecord
 from wfdb.io.signal_values import ExpandedSignals, RecordData
 from wfdb.io.util import downround, upround
@@ -241,7 +242,7 @@ def plot_items(
     ...                 figsize=(10, 4), ecg_grids='all')
 
     """
-    import matplotlib.pyplot as plt
+    plt = import_optional("matplotlib.pyplot", "plot", "Plotting")
 
     # Convert signal to a list if needed
     signal = _expand_channels(signal)
@@ -412,7 +413,7 @@ def _create_figure(n_subplots, sharex, sharey, figsize):
     axes : list
         The information needed for each subplot.
     """
-    import matplotlib.pyplot as plt
+    plt = import_optional("matplotlib.pyplot", "plot", "Plotting")
 
     fig, axes = plt.subplots(
         nrows=n_subplots, ncols=1, sharex=sharex, sharey=sharey, figsize=figsize
@@ -1051,7 +1052,7 @@ def _plot_segmented_record(
     record, *, time_units="samples", title=None, figsize=None, return_fig=False
 ):
     """Plot loaded segments on one master-record timeline without rereading."""
-    import matplotlib.pyplot as plt
+    plt = import_optional("matplotlib.pyplot", "plot", "Plotting")
 
     factors = {"samples": 1, "seconds": 1, "minutes": 60, "hours": 3600}
     if time_units not in factors:
@@ -1265,14 +1266,19 @@ def _get_wfdb_plot_items(record, annotation, plot_sym, plot_aux=False):
     # Get annotation attributes
     if annotation:
         # Get channels
-        ann_chans = set(annotation.chan)
-        n_ann_chans = max(ann_chans) + 1
+        chan = annotation.chan
+        if chan is None:
+            # write_annotations also puts annotations without channels on channel 0
+            chan = np.zeros(len(annotation.sample), dtype="int")
+        ann_chans = set(chan)
+        # There are no annotation channels if the annotation is empty
+        n_ann_chans = max(ann_chans, default=-1) + 1
 
         # Indices for each channel
         chan_inds = n_ann_chans * [np.empty(0, dtype="int")]
 
-        for chan in ann_chans:
-            chan_inds[chan] = np.where(annotation.chan == chan)[0]
+        for ch in ann_chans:
+            chan_inds[ch] = np.where(chan == ch)[0]
 
         ann_samp = [annotation.sample[ci] for ci in chan_inds]
 

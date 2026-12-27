@@ -88,10 +88,11 @@ def sync_detailed(
 ) -> Response[Error | SignMarketplaceListingNdaResponse201]:
     """Sign a listing's NDA for your organisation.
 
-     Send the `locale` and `shown_sha256` you were shown; the engine recomputes the text and refuses a
-    mismatch (409 `textChanged`). Records the signer, organisation, time, IP address, browser and both
-    hashes. A member of several organisations names one with `org_id` (or `X-Zinn-Org`). Audited as
-    `marketplace.deal_room.nda_signed`. Signing again returns the existing signature.
+     Requires `billing.payment.manage` in your organisation. Send the `locale` and `shown_sha256` you
+    were shown; the engine recomputes the text and refuses a mismatch (409 `textChanged`). Records the
+    signer, organisation, time, IP address, browser and both hashes. A member of several organisations
+    names one with `org_id` (or `X-Zinn-Org`). Audited as `marketplace.deal_room.nda_signed`. Signing
+    again returns the existing signature.
 
     Args:
         listing_id (UUID):
@@ -125,10 +126,11 @@ def sync(
 ) -> Error | SignMarketplaceListingNdaResponse201 | None:
     """Sign a listing's NDA for your organisation.
 
-     Send the `locale` and `shown_sha256` you were shown; the engine recomputes the text and refuses a
-    mismatch (409 `textChanged`). Records the signer, organisation, time, IP address, browser and both
-    hashes. A member of several organisations names one with `org_id` (or `X-Zinn-Org`). Audited as
-    `marketplace.deal_room.nda_signed`. Signing again returns the existing signature.
+     Requires `billing.payment.manage` in your organisation. Send the `locale` and `shown_sha256` you
+    were shown; the engine recomputes the text and refuses a mismatch (409 `textChanged`). Records the
+    signer, organisation, time, IP address, browser and both hashes. A member of several organisations
+    names one with `org_id` (or `X-Zinn-Org`). Audited as `marketplace.deal_room.nda_signed`. Signing
+    again returns the existing signature.
 
     Args:
         listing_id (UUID):
@@ -157,10 +159,11 @@ async def asyncio_detailed(
 ) -> Response[Error | SignMarketplaceListingNdaResponse201]:
     """Sign a listing's NDA for your organisation.
 
-     Send the `locale` and `shown_sha256` you were shown; the engine recomputes the text and refuses a
-    mismatch (409 `textChanged`). Records the signer, organisation, time, IP address, browser and both
-    hashes. A member of several organisations names one with `org_id` (or `X-Zinn-Org`). Audited as
-    `marketplace.deal_room.nda_signed`. Signing again returns the existing signature.
+     Requires `billing.payment.manage` in your organisation. Send the `locale` and `shown_sha256` you
+    were shown; the engine recomputes the text and refuses a mismatch (409 `textChanged`). Records the
+    signer, organisation, time, IP address, browser and both hashes. A member of several organisations
+    names one with `org_id` (or `X-Zinn-Org`). Audited as `marketplace.deal_room.nda_signed`. Signing
+    again returns the existing signature.
 
     Args:
         listing_id (UUID):
@@ -192,10 +195,11 @@ async def asyncio(
 ) -> Error | SignMarketplaceListingNdaResponse201 | None:
     """Sign a listing's NDA for your organisation.
 
-     Send the `locale` and `shown_sha256` you were shown; the engine recomputes the text and refuses a
-    mismatch (409 `textChanged`). Records the signer, organisation, time, IP address, browser and both
-    hashes. A member of several organisations names one with `org_id` (or `X-Zinn-Org`). Audited as
-    `marketplace.deal_room.nda_signed`. Signing again returns the existing signature.
+     Requires `billing.payment.manage` in your organisation. Send the `locale` and `shown_sha256` you
+    were shown; the engine recomputes the text and refuses a mismatch (409 `textChanged`). Records the
+    signer, organisation, time, IP address, browser and both hashes. A member of several organisations
+    names one with `org_id` (or `X-Zinn-Org`). Audited as `marketplace.deal_room.nda_signed`. Signing
+    again returns the existing signature.
 
     Args:
         listing_id (UUID):

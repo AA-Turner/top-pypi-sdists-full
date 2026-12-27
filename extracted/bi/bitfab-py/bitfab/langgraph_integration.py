@@ -18,8 +18,9 @@ from bitfab.replay_failures import (
     keeping_replay_failures,
 )
 from bitfab.unrecorded_tools import (
-    RECORDED_OR_PLACEHOLDER,
+    RECORDED_OR_LIVE,
     MockToolsOnReplay,
+    fails_when_unrecorded,
     mocks_tool,
     no_recorded_result,
     placeholder_when_unrecorded,
@@ -550,7 +551,9 @@ class BitfabLangGraphIntegration:
             not has_matching_override
             and expects_recorded_output
             and not mock_entry
-            and self._mock_tools_on_replay != RECORDED_OR_PLACEHOLDER
+            and fails_when_unrecorded(
+                self._mock_tools_on_replay, replay_context.get("mock_strategy")
+            )
         ):
             raise RuntimeError(
                 no_recorded_result(
@@ -636,6 +639,7 @@ class BitfabLangGraphIntegration:
             placeholder_when_unrecorded=placeholder_when_unrecorded(
                 self._mock_tools_on_replay
             ),
+            runs_when_unrecorded=self._mock_tools_on_replay == RECORDED_OR_LIVE,
             match_arguments=True,
         )
 

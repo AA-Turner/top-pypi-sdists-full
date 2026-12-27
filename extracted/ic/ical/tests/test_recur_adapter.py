@@ -11,9 +11,12 @@ import pytest
 from ical.calendar import Calendar
 from ical.calendar_stream import IcsCalendarStream
 from ical.event import Event
-from ical.recur_adapter import FilteredRecurrenceIterable
+from ical.exceptions import CalendarParseError
+from ical.recur_adapter import FilteredRecurrenceIterable, items_by_uid, RecurAdapter
 from ical.store import EventStore
-from ical.timeline import generic_timeline
+from ical.timeline import generic_timeline, materialize_timeline
+from ical.types.duration import Duration
+from ical.types.period import Period
 from ical.types.recur import Recur, RecurrenceId
 
 _ICS = """BEGIN:VCALENDAR
@@ -401,6 +404,57 @@ def test_dst_fallback_fold_exclusion(excluded_fold: int, kept_fold: int) -> None
     assert len(kept) == 1
     assert isinstance(kept[0], datetime.datetime)
     assert kept[0].fold == kept_fold
+
+
+def test_floating_recurrence_id_excludes_only_fold0() -> None:
+    """A floating RECURRENCE-ID matches fold=0 only per RFC 5545 §3.3.5."""
+    ny = zoneinfo.ZoneInfo("America/New_York")
+    fold0 = datetime.datetime(2026, 11, 1, 1, 30, tzinfo=ny, fold=0)
+    fold1 = datetime.datetime(2026, 11, 1, 1, 30, tzinfo=ny, fold=1)
+
+    kept = list(
+        FilteredRecurrenceIterable([fold0, fold1], [RecurrenceId("20261101T013000")])
+    )
+    assert kept == [fold1]
+    assert isinstance(kept[0], datetime.datetime)
+    assert kept[0].fold == 1
+
+
+def test_floating_and_utc_recurrence_ids_target_distinct_folds() -> None:
+    """Skipping floating match on fold=1 still checks UTC instant overrides."""
+    ny = zoneinfo.ZoneInfo("America/New_York")
+    fold0 = datetime.datetime(2026, 11, 1, 1, 30, tzinfo=ny, fold=0)
+    fold1 = datetime.datetime(2026, 11, 1, 1, 30, tzinfo=ny, fold=1)
+
+    kept = list(
+        FilteredRecurrenceIterable(
+            [fold0, fold1],
+            [RecurrenceId("20261101T013000"), RecurrenceId("20261101T063000Z")],
+        )
+    )
+    assert kept == []
+
+
+def test_floating_recurrence_id_timeline_across_dst_fallback() -> None:
+    """Floating RECURRENCE-ID on timeline_tz replaces fold=0 and keeps fold=1."""
+    ny = zoneinfo.ZoneInfo("America/New_York")
+    calendar = _ics_cal(
+        "fallback-floating-rid",
+        "SUMMARY:Hourly\n"
+        "DTSTART;TZID=America/New_York:20261101T003000\n"
+        "DTEND;TZID=America/New_York:20261101T010000\n"
+        "RRULE:FREQ=HOURLY;COUNT=4",
+        "SUMMARY:Edited\n"
+        "RECURRENCE-ID:20261101T013000\n"
+        "DTSTART;TZID=America/New_York:20261101T013000\n"
+        "DTEND;TZID=America/New_York:20261101T020000",
+    )
+    assert [(ev.start.isoformat(), ev.summary) for ev in calendar.timeline_tz(ny)] == [
+        ("2026-11-01T00:30:00-04:00", "Hourly"),
+        ("2026-11-01T01:30:00-04:00", "Edited"),
+        ("2026-11-01T01:30:00-05:00", "Hourly"),
+        ("2026-11-01T02:30:00-05:00", "Hourly"),
+    ]
 
 
 def test_boundary_overflow_recurrence_id_does_not_crash() -> None:
@@ -1087,3 +1141,354 @@ def test_this_and_future_recurring_segment_ignores_earlier_and_same_bounds(
         (5, "Later"),
         (6, "Later"),
     ]
+
+
+def test_unknown_rscale_hides_overrides() -> None:
+    """Overrides of a series that can't be expanded stay stored but leave the timeline."""
+    calendar = Calendar()
+    calendar.events.extend(
+        [
+            Event(
+                uid="series",
+                summary="Yearly",
+                dtstart=datetime.date(2024, 3, 24),
+                rrule=Recur.from_rrule("RSCALE=X-UNKNOWN;FREQ=YEARLY"),
+            ),
+            Event(
+                uid="series",
+                summary="Moved",
+                dtstart=datetime.date(2025, 3, 15),
+                recurrence_id="20250314",
+            ),
+        ]
+    )
+    assert [event.dtstart for event in calendar.timeline] == [
+        datetime.date(2024, 3, 24)
+    ]
+    assert len(calendar.events) == 2
+
+
+def test_hebrew_rscale_applies_overrides() -> None:
+    """Overrides of a series a calendar system can expand replace their instance."""
+    calendar = Calendar()
+    calendar.events.extend(
+        [
+            Event(
+                uid="series",
+                summary="Purim",
+                dtstart=datetime.date(2024, 3, 24),
+                rrule=Recur.from_rrule("RSCALE=HEBREW;FREQ=YEARLY;COUNT=2"),
+            ),
+            Event(
+                uid="series",
+                summary="Moved",
+                dtstart=datetime.date(2025, 3, 15),
+                recurrence_id="20250314",
+            ),
+        ]
+    )
+    assert [(event.dtstart, event.summary) for event in calendar.timeline] == [
+        (datetime.date(2024, 3, 24), "Purim"),
+        (datetime.date(2025, 3, 15), "Moved"),
+    ]
+
+
+@pytest.mark.parametrize(
+    "method_line",
+    ["", "METHOD:REQUEST\r\n"],
+    ids=["no-method", "method-request"],
+)
+def test_undated_event_omitted_from_timeline(method_line: str) -> None:
+    """An Event without DTSTART stays in cal.events and is omitted from timeline queries (#1057)."""
+    cal = IcsCalendarStream.calendar_from_ics(
+        f"BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//T//T//EN\r\n{method_line}"
+        "BEGIN:VEVENT\r\nUID:no-dtstart\r\nDTSTAMP:20260101T000000Z\r\n"
+        "SUMMARY:No start\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n"
+    )
+    assert len(cal.events) == 1
+    assert cal.events[0].dtstart is None
+
+    tl = cal.timeline_tz(datetime.UTC)
+    start = datetime.datetime(2026, 1, 1, 0, 0, tzinfo=datetime.UTC)
+    end = datetime.datetime(2026, 1, 2, 0, 0, tzinfo=datetime.UTC)
+    assert list(tl) == []
+    assert list(generic_timeline(cal.events, datetime.UTC)) == []
+    assert list(tl.overlapping(start, end)) == []
+    assert list(tl.included(start, end)) == []
+    assert list(tl.at_instant(start)) == []
+    assert list(tl.on_date(datetime.date(2026, 1, 1))) == []
+    assert list(tl.start_after(start)) == []
+    assert list(tl.active_after(start)) == []
+    assert list(materialize_timeline(tl, start, stop=end)) == []
+
+
+def test_undated_event_skipped_while_dated_events_preserved() -> None:
+    """Undated events do not prevent dated events from appearing in order on the timeline."""
+    cal = Calendar(
+        events=[
+            Event(uid="undated", summary="No start"),
+            Event(
+                uid="second",
+                summary="Second",
+                dtstart=datetime.datetime(2026, 10, 2, 9, 0, tzinfo=datetime.UTC),
+                dtend=datetime.datetime(2026, 10, 2, 10, 0, tzinfo=datetime.UTC),
+            ),
+            Event(
+                uid="first",
+                summary="First",
+                dtstart=datetime.datetime(2026, 10, 1, 9, 0, tzinfo=datetime.UTC),
+                dtend=datetime.datetime(2026, 10, 1, 10, 0, tzinfo=datetime.UTC),
+            ),
+        ]
+    )
+    assert len(cal.events) == 3
+    assert [ev.summary for ev in cal.timeline_tz(datetime.UTC)] == ["First", "Second"]
+
+
+def test_undated_single_instance_override_preserves_master() -> None:
+    """An undated RECURRENCE-ID override is omitted without deleting the master occurrence."""
+    cal = _ics_cal(
+        "undated-ov",
+        "SUMMARY:Master\nDTSTART:20261001T090000Z\nDTEND:20261001T100000Z\n"
+        "RRULE:FREQ=DAILY;COUNT=3",
+        "SUMMARY:Undated Override\nRECURRENCE-ID:20261002T090000Z",
+    )
+    assert len(cal.events) == 2
+    assert [
+        (ev.start.isoformat(), ev.summary) for ev in cal.timeline_tz(datetime.UTC)
+    ] == [
+        ("2026-10-01T09:00:00+00:00", "Master"),
+        ("2026-10-02T09:00:00+00:00", "Master"),
+        ("2026-10-03T09:00:00+00:00", "Master"),
+    ]
+
+
+def test_undated_this_and_future_override_preserves_master_and_dated_override() -> None:
+    """An undated THISANDFUTURE override neither crashes nor supersedes a dated one."""
+    cal = _ics_cal(
+        "undated-taf",
+        "SUMMARY:Master\nDTSTART:20261001T090000Z\nDTEND:20261001T100000Z\n"
+        "RRULE:FREQ=DAILY;COUNT=3",
+        "SUMMARY:Dated Future\nSEQUENCE:1\n"
+        "RECURRENCE-ID;RANGE=THISANDFUTURE:20261002T090000Z\n"
+        "DTSTART:20261002T110000Z\nDTEND:20261002T120000Z",
+        "SUMMARY:Undated Future\nSEQUENCE:2\n"
+        "RECURRENCE-ID;RANGE=THISANDFUTURE:20261002T090000Z",
+    )
+    assert [
+        (ev.start.isoformat(), ev.summary) for ev in cal.timeline_tz(datetime.UTC)
+    ] == [
+        ("2026-10-01T09:00:00+00:00", "Master"),
+        ("2026-10-02T11:00:00+00:00", "Dated Future"),
+        ("2026-10-03T11:00:00+00:00", "Dated Future"),
+    ]
+
+
+def test_orphan_undated_this_and_future_omitted() -> None:
+    """A standalone RANGE=THISANDFUTURE Event without DTSTART yields an empty timeline."""
+    cal = _ics_cal(
+        "undated-taf-orphan",
+        "SUMMARY:Orphan Undated Future\n"
+        "RECURRENCE-ID;RANGE=THISANDFUTURE:20261003T090000Z",
+    )
+    assert len(cal.events) == 1
+    assert list(cal.timeline_tz(datetime.UTC)) == []
+
+
+@pytest.mark.parametrize(
+    "vevents",
+    [
+        ("RRULE:FREQ=DAILY;COUNT=2",),
+        ("RDATE:20261002T090000Z",),
+        (
+            "SUMMARY:Master\nDTSTART:20261001T090000Z\nDTEND:20261001T100000Z\n"
+            "RRULE:FREQ=DAILY;COUNT=3",
+            "SUMMARY:Stray Undated\nRECURRENCE-ID:20261002T090000Z\n"
+            "RRULE:FREQ=DAILY;COUNT=2",
+        ),
+    ],
+    ids=["rrule-only", "rdate-only", "stray-rrule-override"],
+)
+def test_undated_recurring_event_raises_calendar_parse_error(
+    vevents: tuple[str, ...],
+) -> None:
+    """Recurring Events without DTSTART still fail with CalendarParseError."""
+    cal = _ics_cal("undated-recurring", *vevents)
+    with pytest.raises(
+        CalendarParseError, match="Event must have a start date to be recurring"
+    ):
+        list(cal.timeline_tz(datetime.UTC))
+
+
+def test_items_by_uid_missing_uid_raises() -> None:
+    """items_by_uid raises a component-generic ValueError when UID is None."""
+    event = Event.model_construct(uid=None)
+    with pytest.raises(ValueError, match="Component must have a UID"):
+        items_by_uid([event])
+
+
+@pytest.mark.parametrize(
+    ("uid", "dtstart", "dtend", "expected_dur", "expected_day2_end"),
+    [
+        pytest.param(
+            "flt-spring",
+            "20260308T010000",
+            "20260308T043000",
+            datetime.timedelta(hours=2, minutes=30),
+            datetime.datetime(2026, 3, 9, 3, 30),
+            id="starts-on-spring-forward",
+        ),
+        pytest.param(
+            "flt-before-spring",
+            "20260307T010000",
+            "20260307T043000",
+            datetime.timedelta(hours=3, minutes=30),
+            datetime.datetime(2026, 3, 8, 5, 30),
+            id="day-before-spring-forward",
+        ),
+        pytest.param(
+            "flt-fall",
+            "20261101T000000",
+            "20261101T030000",
+            datetime.timedelta(hours=4),
+            datetime.datetime(2026, 11, 2, 4, 0),
+            id="starts-on-fall-back",
+        ),
+    ],
+)
+def test_floating_recurring_dtend_uses_viewer_tzinfo_across_dst(
+    uid: str,
+    dtstart: str,
+    dtend: str,
+    expected_dur: datetime.timedelta,
+    expected_day2_end: datetime.datetime,
+) -> None:
+    """Floating recurring DTEND keeps exact elapsed duration in viewer's tzinfo across DST."""
+    ny = zoneinfo.ZoneInfo("America/New_York")
+    cal = _ics_cal(
+        uid,
+        f"SUMMARY:{uid}\nDTSTART:{dtstart}\nDTEND:{dtend}\nRRULE:FREQ=DAILY;COUNT=2",
+    )
+    occs = list(cal.timeline_tz(ny))
+    assert [ev.timespan_of(ny).duration for ev in occs] == [expected_dur, expected_dur]
+    assert occs[1].dtend == expected_day2_end
+
+
+def test_recurring_nominal_p1d_across_spring_forward() -> None:
+    """Recurring TZID DURATION:P1D spans 23h on spring-forward day."""
+    ny = zoneinfo.ZoneInfo("America/New_York")
+    cal_spring = _ics_cal(
+        "rec-p1d-spring",
+        "SUMMARY:Nominal\nDTSTART;TZID=America/New_York:20260307T000000\n"
+        "DURATION:P1D\nRRULE:FREQ=DAILY;COUNT=3",
+    )
+    assert [ev.timespan_of(ny).duration for ev in cal_spring.timeline_tz(ny)] == [
+        datetime.timedelta(hours=24),
+        datetime.timedelta(hours=23),
+        datetime.timedelta(hours=24),
+    ]
+
+
+def test_recurring_nominal_p1d_fall_back_and_active_after() -> None:
+    """Recurring TZID DURATION:P1D spans 25h on fall-back and active_after does not skip it."""
+    ny = zoneinfo.ZoneInfo("America/New_York")
+    cal_fall = _ics_cal(
+        "rec-p1d-fall",
+        "SUMMARY:Nominal Fall\nDTSTART;TZID=America/New_York:20261031T000000\n"
+        "DURATION:P1D\nRRULE:FREQ=DAILY;COUNT=3",
+    )
+    occs_fall = list(cal_fall.timeline_tz(ny))
+    assert [ev.timespan_of(ny).duration for ev in occs_fall] == [
+        datetime.timedelta(hours=24),
+        datetime.timedelta(hours=25),
+        datetime.timedelta(hours=24),
+    ]
+    # Query during the 25th hour of the fall-back day (23:30 EST): must not skip Nov 1.
+    active = list(
+        cal_fall.timeline_tz(ny).active_after(
+            datetime.datetime(2026, 11, 1, 23, 30, tzinfo=ny)
+        )
+    )
+    assert active[0].dtstart == datetime.datetime(2026, 11, 1, 0, 0, tzinfo=ny)
+
+
+def test_floating_period_rdate_exact_duration_across_fallback() -> None:
+    """Floating RDATE;VALUE=PERIOD with /PT2H computes exact 2h in viewer's tzinfo."""
+    ny = zoneinfo.ZoneInfo("America/New_York")
+    cal = _ics_cal(
+        "flt-period",
+        "SUMMARY:Period\nDTSTART:20261101T003000\n"
+        "RDATE;VALUE=PERIOD:20261101T003000/PT2H",
+    )
+    occs = list(cal.timeline_tz(ny))
+    assert len(occs) == 1
+    span = occs[0].timespan_of(ny)
+    assert span.duration == datetime.timedelta(hours=2)
+    assert span.end.isoformat() == "2026-11-01T01:30:00-05:00"
+    assert span.end.fold == 1
+
+
+@pytest.mark.parametrize(
+    ("period", "expected_end"),
+    [
+        pytest.param(
+            Period(
+                start=datetime.datetime(2026, 6, 17, 9, 0, tzinfo=datetime.UTC),
+                duration=datetime.timedelta(hours=2),
+            ),
+            datetime.datetime(2026, 6, 17, 15, 0, tzinfo=datetime.UTC),
+            id="duration-period",
+        ),
+        pytest.param(
+            Period(
+                start=datetime.datetime(2026, 6, 17, 9, 0, tzinfo=datetime.UTC),
+                end=datetime.datetime(2026, 6, 17, 11, 0, tzinfo=datetime.UTC),
+            ),
+            datetime.datetime(2026, 6, 17, 15, 0, tzinfo=datetime.UTC),
+            id="explicit-end-period",
+        ),
+    ],
+)
+def test_recur_adapter_shift_dt_preserves_period_span(
+    period: Period, expected_end: datetime.datetime
+) -> None:
+    """Shifting a Period RDATE forward preserves its span instead of inverting dtend."""
+    event = Event(
+        uid="shift-period",
+        dtstart=datetime.datetime(2026, 6, 15, 9, 0, tzinfo=datetime.UTC),
+        duration=datetime.timedelta(hours=1),
+        rdate=[period],
+    )
+    adapter = RecurAdapter(
+        event,
+        tzinfo=datetime.UTC,
+        shift_dt=lambda dt: dt + datetime.timedelta(hours=4),
+    )
+    item = adapter.get(period.start).item
+    assert item.dtstart == datetime.datetime(2026, 6, 17, 13, 0, tzinfo=datetime.UTC)
+    assert item.dtend == expected_end
+
+
+def test_recur_adapter_shift_dt_preserves_nominal_period_duration_across_dst() -> None:
+    """Shifting a nominal P1D Period RDATE onto spring-forward preserves wall-clock end."""
+    ny = zoneinfo.ZoneInfo("America/New_York")
+    period_start = datetime.datetime(2026, 3, 7, 9, 0, tzinfo=ny)
+    period = Period(start=period_start, duration=Duration(nominal_days=1))
+    event = Event(
+        uid="shift-period-dst",
+        dtstart=datetime.datetime(2026, 3, 6, 9, 0, tzinfo=ny),
+        duration=datetime.timedelta(hours=1),
+        rdate=[period],
+    )
+    adapter = RecurAdapter(
+        event,
+        tzinfo=ny,
+        shift_dt=lambda dt: (
+            datetime.datetime(2026, 3, 8, 1, 0, tzinfo=ny)
+            if isinstance(dt, datetime.datetime)
+            else dt
+        ),
+    )
+    item = adapter.get(period_start).item
+    assert item.dtstart == datetime.datetime(2026, 3, 8, 1, 0, tzinfo=ny)
+    assert item.dtend == datetime.datetime(2026, 3, 9, 1, 0, tzinfo=ny)

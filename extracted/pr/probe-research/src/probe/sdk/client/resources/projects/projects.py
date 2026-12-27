@@ -73,6 +73,7 @@ class ProjectsMixin:
         *,
         kind: str,
         workspace_id: str | None = None,
+        group: str | None = None,
         description: str | None = None,
         document: str | None = None,
         tags: list[str] | None = None,
@@ -98,6 +99,9 @@ class ProjectsMixin:
         computer and the create sent again; with no home (or after `probe
         workspace use --clear`) it raises ``WorkspaceRequired``. A pin naming a
         deleted workspace is dropped and the create sent once more the same way.
+
+        ``group`` is the topic it shares with similar projects; a name the team does
+        not have makes a new group, whose color the server picks.
 
         Creation is always explicit: there is no get-or-create. A caller that
         does not know whether the project exists asks :meth:`resolve_project`
@@ -138,6 +142,8 @@ class ProjectsMixin:
             is_computer_workspace = workspace_id is not None
         if workspace_id is not None:
             body["workspace_id"] = workspace_id
+        if group is not None:
+            body["group"] = group
         if description is not None:
             body["description"] = description
         if document is not None:

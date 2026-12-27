@@ -43,6 +43,7 @@
 #include <mma.h>
 
 #include "_tkv_aux_meta.h"
+#include "_tkv_pdl.cuh"
 #include "_tkv_radix_select.cuh"
 #include "_tkv_sparse_index_args.h"
 #include "_turbo_attn_mma_core.cuh"
@@ -2705,26 +2706,41 @@ __device__ __forceinline__ void index_key_store(const TqIndexKeyStoreArgs& a)
 {
     const int lane = threadIdx.x & 31;
     const int r = (int)blockIdx.x * TQ_TOPK_WARPS + ((int)threadIdx.x >> 5);
-    if (r >= a.n) {
-        return;
-    }
-    int page;
+    const bool valid = r < a.n;
+    tkv_pdl_wait();
+    int page = -1;
+    int pos_in_page = 0;
     float x[4];
-    const __nv_bfloat16* src = (const __nv_bfloat16*)a.rows + (size_t)r * (size_t)a.rows_s0;
+    const __nv_bfloat16* src = valid ? ((const __nv_bfloat16*)a.rows + (size_t)r * (size_t)a.rows_s0) : nullptr;
     if (a.index_view != nullptr) {
-        const int64_t slot = a.slots_is_i64 ? ((const int64_t*)a.slots)[r]
-                                            : (int64_t)((const int*)a.slots)[r];
-        if (slot < 0) {
+        uint2 raw2 = make_uint2(0u, 0u);
+        __nv_bfloat16* pg_base = nullptr;
+        bool write_ok = false;
+        if (valid) {
+            const int64_t slot = a.slots_is_i64 ? ((const int64_t*)a.slots)[r]
+                                                : (int64_t)((const int*)a.slots)[r];
+            if (slot >= 0) {
+                page = (int)(slot / a.ratio);
+                pos_in_page = (int)(slot - (int64_t)page * a.ratio);
+                if (page >= 0 && page < a.num_pages) {
+                    raw2 = *(const uint2*)(src + 4 * lane);
+                    pg_base = (__nv_bfloat16*)a.index_view + (size_t)page * (size_t)a.index_s0;
+                    *(uint2*)(pg_base + (size_t)pos_in_page * (size_t)a.index_s1 + 4 * lane) = raw2;
+                    write_ok = true;
+                }
+            }
+        }
+        // Multi-token single-CTA verify (1 < n <= TQ_TOPK_WARPS): multiple tokens may
+        // land on the same page, so ensure all raw_key writes in the CTA are visible
+        // before any warp mean-pools its page.
+        if (a.n > 1 && a.n <= TQ_TOPK_WARPS) {
+            __threadfence_block();
+            __syncthreads();
+        }
+        if (!write_ok) {
+            tkv_pdl_launch_dependents();
             return;
         }
-        page = (int)(slot / a.ratio);
-        const int pos_in_page = (int)(slot - (int64_t)page * a.ratio);
-        if (page < 0 || page >= a.num_pages) {
-            return;
-        }
-        const uint2 raw2 = *(const uint2*)(src + 4 * lane);
-        __nv_bfloat16* pg_base = (__nv_bfloat16*)a.index_view + (size_t)page * (size_t)a.index_s0;
-        *(uint2*)(pg_base + (size_t)pos_in_page * (size_t)a.index_s1 + 4 * lane) = raw2;
         const __nv_bfloat162* rbf = reinterpret_cast<const __nv_bfloat162*>(&raw2);
         const float2 rlo = __bfloat1622float2(rbf[0]);
         const float2 rhi = __bfloat1622float2(rbf[1]);
@@ -2761,8 +2777,13 @@ __device__ __forceinline__ void index_key_store(const TqIndexKeyStoreArgs& a)
             x[j] = __bfloat162float(__float2bfloat16(x[j] * rstd * w[j]));
         }
     } else {
+        if (!valid) {
+            tkv_pdl_launch_dependents();
+            return;
+        }
         page = a.pages[r];
         if (page < 0 || page >= a.num_pages) {
+            tkv_pdl_launch_dependents();
             return;
         }
         const float2 lo = __bfloat1622float2(*(const __nv_bfloat162*)(src + 4 * lane));
@@ -2811,6 +2832,7 @@ __device__ __forceinline__ void index_key_store(const TqIndexKeyStoreArgs& a)
     if ((lane & (TQ_INDEX_S8_GROUP / 4 - 1)) == 0) {
         ((float*)(slot + TQ_INDEX_MAX_DIM))[lane / (TQ_INDEX_S8_GROUP / 4)] = scale;
     }
+    tkv_pdl_launch_dependents();
 }
 
 // Two resident CTAs: the staged queries plus the key tile hold about a third
@@ -3426,6 +3448,11 @@ __global__ __launch_bounds__(TQ_TOPK_THREADS, TQ_INDEX_MIN_CTAS) void tq_sparse_
     float* q_hw = q8 != nullptr ? (float*)(q8 + (size_t)rows_pad * TQ_INDEX_S8_SLOT)
                                 : q_unscale + TQ_INDEX_MAX_ROWS;
     const int S = a.ring_n;
+    // Pre-wait setup above only touched step-plan metadata; wait on prior
+    // key_store / q_norm before reading queries or pooled keys, then allow
+    // select_verify to launch its pre-wait SMEM histogram zeroing concurrently.
+    tkv_pdl_wait();
+    tkv_pdl_launch_dependents();
     for (int i = 0; i < S - 1; ++i) {
         if (t0 + i < t1) {
             const int pg = tile_page(a, row, start, t0 + i, max_live);
@@ -3671,37 +3698,111 @@ __global__ __launch_bounds__(TQ_TOPK_THREADS, 4) void tq_sparse_index_select_ver
 #if defined(__CUDA_ARCH__) && __CUDA_ARCH__ >= 800
     extern __shared__ __align__(128) unsigned char tq_sel_smem[];
     __shared__ tq_select::Shared sh;
-    __shared__ PersistState s_st;
     const int t = (int)blockIdx.x;
     const int c = (int)blockIdx.y;
     const int C = (int)gridDim.y;
     if (t >= a.num_tokens) {
         return;
     }
+    const int tid = (int)threadIdx.x;
     const int row = a.row_of[t];
     const int lv = table_live(a, t);
     constexpr int kSmemKeyCap =
         (44 * 1024 - TQ_TOPK_MAX_BINS * (int)sizeof(unsigned int)) / (int)sizeof(unsigned int);
+    constexpr int l0_bins = 1 << TQ_TOPK_L0_BITS;
+    constexpr int l0_shift = 32 - TQ_TOPK_L0_BITS;
+    constexpr unsigned int l0_mask = (unsigned int)(l0_bins - 1);
     unsigned int* hist = (unsigned int*)tq_sel_smem;
     unsigned int* smem_keys = hist + TQ_TOPK_MAX_BINS;
 
     if (C == 1 || lv <= kSmemKeyCap) {
         if (c > 0) {
+            tkv_pdl_launch_dependents();
             return;
         }
         if (lv <= a.k) {
             emit_all_live(a, t, row);
+            tkv_pdl_launch_dependents();
             return;
         }
-        persist_select<true>(a, t, row, /*r=*/0, /*m=*/1, hist, sh, s_st, /*l0_summed=*/false,
-                             smem_keys, kSmemKeyCap);
+        const float* srow = a.scores + (size_t)t * (size_t)a.sc_s0;
+        const PageEmitter emit{&a, t, row};
+        if (lv <= kSmemKeyCap) {
+            // Pre-wait: zero level-0 histogram in SMEM concurrently with score_verify tail.
+            uint4* h4 = (uint4*)hist;
+            for (int b4 = tid; b4 < (l0_bins >> 2); b4 += TQ_TOPK_THREADS) {
+                h4[b4] = make_uint4(0u, 0u, 0u, 0u);
+            }
+            tkv_pdl_wait();
+            tkv_pdl_launch_dependents();
+            __syncthreads();
+            constexpr unsigned int zero_bin = 1u << (TQ_TOPK_L0_BITS - 1);
+            unsigned int zero_cnt = 0u;
+            if (((uintptr_t)srow & 15u) == 0u) {
+                const int n4 = lv >> 2;
+                const float4* s4 = (const float4*)srow;
+                uint4* k4 = (uint4*)smem_keys;
+                for (int i4 = tid; i4 < n4; i4 += TQ_TOPK_THREADS) {
+                    const float4 fv = s4[i4];
+                    const uint4 kv = make_uint4(tq_select::key_of(fv.x), tq_select::key_of(fv.y),
+                                                tq_select::key_of(fv.z), tq_select::key_of(fv.w));
+                    k4[i4] = kv;
+                    const unsigned int b0 = (kv.x >> l0_shift) & l0_mask;
+                    const unsigned int b1 = (kv.y >> l0_shift) & l0_mask;
+                    const unsigned int b2 = (kv.z >> l0_shift) & l0_mask;
+                    const unsigned int b3 = (kv.w >> l0_shift) & l0_mask;
+                    if (b0 == zero_bin) ++zero_cnt; else atomicAdd(&hist[b0], 1u);
+                    if (b1 == zero_bin) ++zero_cnt; else atomicAdd(&hist[b1], 1u);
+                    if (b2 == zero_bin) ++zero_cnt; else atomicAdd(&hist[b2], 1u);
+                    if (b3 == zero_bin) ++zero_cnt; else atomicAdd(&hist[b3], 1u);
+                }
+                const int tail_i = (n4 << 2) + tid;
+                if (tail_i < lv) {
+                    const unsigned int kv = tq_select::key_of(srow[tail_i]);
+                    smem_keys[tail_i] = kv;
+                    const unsigned int bt = (kv >> l0_shift) & l0_mask;
+                    if (bt == zero_bin) ++zero_cnt; else atomicAdd(&hist[bt], 1u);
+                }
+            } else {
+                for (int i = tid; i < lv; i += TQ_TOPK_THREADS) {
+                    const unsigned int kv = tq_select::key_of(srow[i]);
+                    smem_keys[i] = kv;
+                    const unsigned int bt = (kv >> l0_shift) & l0_mask;
+                    if (bt == zero_bin) ++zero_cnt; else atomicAdd(&hist[bt], 1u);
+                }
+            }
+            #pragma unroll
+            for (int off = 16; off > 0; off >>= 1) {
+                zero_cnt += __shfl_xor_sync(0xFFFFFFFFu, zero_cnt, off);
+            }
+            if ((tid & 31) == 0 && zero_cnt != 0u) {
+                atomicAdd(&hist[zero_bin], zero_cnt);
+            }
+            __syncthreads();
+            const int kept = smem_radix_select_emit(
+                smem_keys, lv, a.k, hist, sh, /*l0_ready=*/true,
+                [&](int rank, int local_i, unsigned int) { emit(rank, local_i); });
+            __syncthreads();
+            finish_token(a, t, row, kept);
+            return;
+        }
+        // Single-CTA wide context (C == 1 and lv > kSmemKeyCap, e.g. tight
+        // workspace or k > 2048): do not stage into SMEM; run direct global
+        // radix select so we never overrun smem_keys[kSmemKeyCap].
+        tkv_pdl_wait();
+        tkv_pdl_launch_dependents();
+        const ScratchEntries entries{srow};
+        const tq_select::Threshold th = tq_select::descend(entries, lv, a.k, hist, sh);
+        const int kept = tq_select::emit_index_order(
+            entries, lv, th, sh, [&](int rank, int local_i, unsigned int) { emit(rank, local_i); });
+        __syncthreads();
+        finish_token(a, t, row, kept);
         return;
     }
 
     // Wide context (lv > 9,216, e.g. 128k): chunk c of C selects its local top-k
     // (skew-proof: always emits <= k survivors per chunk even if all top-k are in
     // chunk 0 or chunk C-1).
-    const int tid = (int)threadIdx.x;
     const int tiles = (lv + TQ_INDEX_COLS - 1) / TQ_INDEX_COLS;
     const int c0 = (int)(((long long)tiles * c) / C) * TQ_INDEX_COLS;
     const int c1e = (int)(((long long)tiles * (c + 1)) / C) * TQ_INDEX_COLS;
@@ -3712,8 +3813,18 @@ __global__ __launch_bounds__(TQ_TOPK_THREADS, 4) void tq_sparse_index_select_ver
     unsigned int* slot = surv_base + ((size_t)t * (size_t)C + (size_t)c) * slot_w;
     if (span <= 0) {
         if (tid == 0) slot[2 * a.k] = 0u;
+        tkv_pdl_launch_dependents();
         return;
     }
+    if (span > a.k && span <= kSmemKeyCap) {
+        // Pre-wait: zero level-0 histogram in SMEM concurrently with score_verify tail.
+        uint4* h4 = (uint4*)hist;
+        for (int b4 = tid; b4 < (l0_bins >> 2); b4 += TQ_TOPK_THREADS) {
+            h4[b4] = make_uint4(0u, 0u, 0u, 0u);
+        }
+    }
+    tkv_pdl_wait();
+    tkv_pdl_launch_dependents();
     const float* srow = a.scores + (size_t)t * (size_t)a.sc_s0 + c0;
     if (span <= a.k) {
         for (int i = tid; i < span; i += TQ_TOPK_THREADS) {
@@ -3725,15 +3836,8 @@ __global__ __launch_bounds__(TQ_TOPK_THREADS, 4) void tq_sparse_index_select_ver
     }
     if (span <= kSmemKeyCap) {
         // Load chunk once into SMEM via float4 + fused level-0 histogram.
-        constexpr int l0_bins = 1 << TQ_TOPK_L0_BITS;
-        constexpr int l0_shift = 32 - TQ_TOPK_L0_BITS;
-        constexpr unsigned int l0_mask = (unsigned int)(l0_bins - 1);
-        constexpr unsigned int zero_bin = 1u << (TQ_TOPK_L0_BITS - 1);
-        uint4* h4 = (uint4*)hist;
-        for (int b4 = tid; b4 < (l0_bins >> 2); b4 += TQ_TOPK_THREADS) {
-            h4[b4] = make_uint4(0u, 0u, 0u, 0u);
-        }
         __syncthreads();
+        constexpr unsigned int zero_bin = 1u << (TQ_TOPK_L0_BITS - 1);
         unsigned int zero_cnt = 0u;
         if (((uintptr_t)srow & 15u) == 0u) {
             const int n4 = span >> 2;
@@ -3804,7 +3908,7 @@ __global__ __launch_bounds__(TQ_TOPK_THREADS, 4) void tq_sparse_index_select_ver
 // Non-cooperative verify merge kernel (Kernel 2b of the verify path):
 // Merges C chunks' <= C * k survivors in SMEM (vectorized uint4 loads via
 // 16-byte aligned slot_w = 2 * k + 4) and emits final sorted IDs/CSR.
-// Early-exits in ~1 us when lv <= 9,216 (already finished in 2a).
+// Early-exits before tkv_pdl_wait when lv <= 9,216 (0 us critical-path cost at 16k).
 __global__ __launch_bounds__(TQ_TOPK_THREADS, 4) void tq_sparse_index_merge_verify_kernel(const __grid_constant__ TqIndexScoreArgs a)
 {
 #if defined(__CUDA_ARCH__) && __CUDA_ARCH__ >= 800
@@ -3818,6 +3922,7 @@ __global__ __launch_bounds__(TQ_TOPK_THREADS, 4) void tq_sparse_index_merge_veri
     constexpr int kSmemKeyCap =
         (44 * 1024 - TQ_TOPK_MAX_BINS * (int)sizeof(unsigned int)) / (int)sizeof(unsigned int);
     if (lv <= kSmemKeyCap) {
+        tkv_pdl_launch_dependents();
         return;
     }
     const int tid = (int)threadIdx.x;
@@ -3833,14 +3938,17 @@ __global__ __launch_bounds__(TQ_TOPK_THREADS, 4) void tq_sparse_index_merge_veri
     constexpr int l0_bins = 1 << TQ_TOPK_L0_BITS;
     constexpr int l0_shift = 32 - TQ_TOPK_L0_BITS;
     constexpr unsigned int l0_mask = (unsigned int)(l0_bins - 1);
-    constexpr unsigned int zero_bin = 1u << (TQ_TOPK_L0_BITS - 1);
+    // Pre-wait: zero level-0 histogram in SMEM concurrently with select_verify tail.
     uint4* h4 = (uint4*)hist;
     for (int b4 = tid; b4 < (l0_bins >> 2); b4 += TQ_TOPK_THREADS) {
         h4[b4] = make_uint4(0u, 0u, 0u, 0u);
     }
+    tkv_pdl_wait();
+    tkv_pdl_launch_dependents();
     __syncthreads();
 
     int total = 0;
+    constexpr unsigned int zero_bin = 1u << (TQ_TOPK_L0_BITS - 1);
     unsigned int zero_cnt = 0u;
     const bool k_aligned4 = ((a.k & 3) == 0);
     for (int c = 0; c < C; ++c) {

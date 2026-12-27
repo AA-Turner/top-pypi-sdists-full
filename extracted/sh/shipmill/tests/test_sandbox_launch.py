@@ -16,21 +16,24 @@ import shipmill
 from shipmill.agents import AgentsConfig
 from shipmill.autonomy import Hold
 from shipmill.cli import _parser
+from shipmill.commands.gate import STATE_FILES
+from shipmill.domain.gate.gate_records import Action
 from shipmill.domain.gate.prompt import gate_paragraph, headless_paragraph
 from shipmill.domain.gate.session_launch import HEADLESS_DENIED, HEADLESS_TOOLS, SANDBOX_REFUSED
 from shipmill.domain.items.origin import GATE_ENV as GATE_SESSION
 from shipmill.domain.items.origin import SESSION_ENV
 from shipmill.errors import ReleaseError
-from shipmill.gate import RECORD, STATE_FILES, Action, state_dir
 from shipmill.host.claude_session import ClaudeCli
-from shipmill.host.git import Git
+from shipmill.host.git import Git, state_dir
 from shipmill.host.sandbox import DEFAULT_DOMAINS, DENIED, GH_CONFIG, TOKEN_CACHES, Where, launch, project_folder
 from shipmill.host.session_sandbox import Sandboxer, sandbox_for, trusted_sandbox
 from shipmill.launchd import build, cli_fix, read_job
 from shipmill.policy.roles import GATE_MAINTAINER as MAINTAINER
 from shipmill.policy.sandbox import Domain, SandboxConfig, SandboxPath
+from shipmill.store.launches import RECORD
 
 from . import source_tree
+from .gate_wiring import asked
 from .prompt_text import prompt
 from .test_app import APP_ID, REPO
 from .test_gate import ISSUES, NO_PRUNE, NOW, FakeClaude, bg
@@ -668,9 +671,8 @@ def test_s087_19_without_sandbox_a_headless_launch_is_the_one_before_this_spec(c
 
 
 def test_s087_19_gate_sandbox_turns_the_sandbox_on(checkout: Git, home: Path) -> None:
-    parser = _parser()
-    assert parser.parse_args(["gate", REPO, "--sandbox"]).sandbox is True
-    assert parser.parse_args(["gate", REPO]).sandbox is False
+    assert asked(["gate", REPO, "--sandbox"]).sandbox is True
+    assert asked(["gate", REPO]).sandbox is False
     claude = FakeClaude()
     tick(checkout, headless(), claude, sandboxer(checkout, home))
     [sandbox] = claude.sandboxes
@@ -693,8 +695,7 @@ def test_s087_19_launchd_sandbox_writes_the_flag_into_the_job(tmp_path: Path) ->
     job = build(REPO, tmp_path / "gate", "shipmill@latest", [], tmp_path, path, nothing, sandbox=True)
     args = plistlib.loads(job.document)["ProgramArguments"]
     assert args[args.index("--refresh") + 1] == "--sandbox"
-    parsed = _parser().parse_args(args[args.index("--repo") :])
-    assert parsed.command == "gate" and parsed.sandbox is True
+    assert asked(args[args.index("--repo") :]).sandbox is True
     plain = build(REPO, tmp_path / "gate", "shipmill@latest", [], tmp_path, path, nothing)
     assert "--sandbox" not in plistlib.loads(plain.document)["ProgramArguments"]
     assert _parser().parse_args(["launchd", REPO, "--sandbox"]).sandbox is True

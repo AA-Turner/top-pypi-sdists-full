@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: aiocsv
-Version: 1.4.2
+Version: 1.4.3
 Author-email: Mikołaj Kuranowski <mkuranowski+pypackages@gmail.com>
 Project-URL: Homepage, https://github.com/MKuranowski/aiocsv
 Keywords: async,asynchronous,csv,tsv

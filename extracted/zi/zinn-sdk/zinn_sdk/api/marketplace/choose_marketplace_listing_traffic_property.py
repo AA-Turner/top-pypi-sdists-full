@@ -83,10 +83,10 @@ def sync_detailed(
 ) -> Response[Error | MarketplaceTrafficVerification]:
     """Pick the GA4 property that measures this listing's site, and read its traffic.
 
-     Accepted only when one of the property's web streams measures the listing's own host (`www.` aside)
-    — otherwise `422 hostMismatch`. Reads sessions and total users for the last 30 and 90 whole days
-    (ending yesterday) and shows them on the public listing as GA4 verified traffic. Bounded: two Google
-    calls plus one report.
+     Requires `marketplace.sell` in the seller's organisation. Accepted only when one of the property's
+    web streams measures the listing's own host (`www.` aside) — otherwise `422 hostMismatch`. Reads
+    sessions and total users for the last 30 and 90 whole days (ending yesterday) and shows them on the
+    public listing as GA4 verified traffic. Bounded: two Google calls plus one report.
 
     Args:
         listing_id (UUID):
@@ -120,10 +120,10 @@ def sync(
 ) -> Error | MarketplaceTrafficVerification | None:
     """Pick the GA4 property that measures this listing's site, and read its traffic.
 
-     Accepted only when one of the property's web streams measures the listing's own host (`www.` aside)
-    — otherwise `422 hostMismatch`. Reads sessions and total users for the last 30 and 90 whole days
-    (ending yesterday) and shows them on the public listing as GA4 verified traffic. Bounded: two Google
-    calls plus one report.
+     Requires `marketplace.sell` in the seller's organisation. Accepted only when one of the property's
+    web streams measures the listing's own host (`www.` aside) — otherwise `422 hostMismatch`. Reads
+    sessions and total users for the last 30 and 90 whole days (ending yesterday) and shows them on the
+    public listing as GA4 verified traffic. Bounded: two Google calls plus one report.
 
     Args:
         listing_id (UUID):
@@ -152,10 +152,10 @@ async def asyncio_detailed(
 ) -> Response[Error | MarketplaceTrafficVerification]:
     """Pick the GA4 property that measures this listing's site, and read its traffic.
 
-     Accepted only when one of the property's web streams measures the listing's own host (`www.` aside)
-    — otherwise `422 hostMismatch`. Reads sessions and total users for the last 30 and 90 whole days
-    (ending yesterday) and shows them on the public listing as GA4 verified traffic. Bounded: two Google
-    calls plus one report.
+     Requires `marketplace.sell` in the seller's organisation. Accepted only when one of the property's
+    web streams measures the listing's own host (`www.` aside) — otherwise `422 hostMismatch`. Reads
+    sessions and total users for the last 30 and 90 whole days (ending yesterday) and shows them on the
+    public listing as GA4 verified traffic. Bounded: two Google calls plus one report.
 
     Args:
         listing_id (UUID):
@@ -187,10 +187,10 @@ async def asyncio(
 ) -> Error | MarketplaceTrafficVerification | None:
     """Pick the GA4 property that measures this listing's site, and read its traffic.
 
-     Accepted only when one of the property's web streams measures the listing's own host (`www.` aside)
-    — otherwise `422 hostMismatch`. Reads sessions and total users for the last 30 and 90 whole days
-    (ending yesterday) and shows them on the public listing as GA4 verified traffic. Bounded: two Google
-    calls plus one report.
+     Requires `marketplace.sell` in the seller's organisation. Accepted only when one of the property's
+    web streams measures the listing's own host (`www.` aside) — otherwise `422 hostMismatch`. Reads
+    sessions and total users for the last 30 and 90 whole days (ending yesterday) and shows them on the
+    public listing as GA4 verified traffic. Bounded: two Google calls plus one report.
 
     Args:
         listing_id (UUID):

@@ -18,6 +18,7 @@ def _get_kwargs(
     org_id: UUID | Unset = UNSET,
     kind: ListEmailMarketingColdRepliesKind | Unset = UNSET,
     unread: ListEmailMarketingColdRepliesUnread | Unset = UNSET,
+    from_email: str | Unset = UNSET,
     mailbox_id: UUID | Unset = UNSET,
     sequence_id: UUID | Unset = UNSET,
     cursor: str | Unset = UNSET,
@@ -41,6 +42,8 @@ def _get_kwargs(
         json_unread = unread.value
 
     params["unread"] = json_unread
+
+    params["from_email"] = from_email
 
     json_mailbox_id: str | Unset = UNSET
     if not isinstance(mailbox_id, Unset):
@@ -111,6 +114,7 @@ def sync_detailed(
     org_id: UUID | Unset = UNSET,
     kind: ListEmailMarketingColdRepliesKind | Unset = UNSET,
     unread: ListEmailMarketingColdRepliesUnread | Unset = UNSET,
+    from_email: str | Unset = UNSET,
     mailbox_id: UUID | Unset = UNSET,
     sequence_id: UUID | Unset = UNSET,
     cursor: str | Unset = UNSET,
@@ -127,6 +131,7 @@ def sync_detailed(
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         kind (ListEmailMarketingColdRepliesKind | Unset):
         unread (ListEmailMarketingColdRepliesUnread | Unset):
+        from_email (str | Unset):
         mailbox_id (UUID | Unset):
         sequence_id (UUID | Unset):
         cursor (str | Unset):
@@ -143,6 +148,7 @@ def sync_detailed(
         org_id=org_id,
         kind=kind,
         unread=unread,
+        from_email=from_email,
         mailbox_id=mailbox_id,
         sequence_id=sequence_id,
         cursor=cursor,
@@ -161,6 +167,7 @@ def sync(
     org_id: UUID | Unset = UNSET,
     kind: ListEmailMarketingColdRepliesKind | Unset = UNSET,
     unread: ListEmailMarketingColdRepliesUnread | Unset = UNSET,
+    from_email: str | Unset = UNSET,
     mailbox_id: UUID | Unset = UNSET,
     sequence_id: UUID | Unset = UNSET,
     cursor: str | Unset = UNSET,
@@ -177,6 +184,7 @@ def sync(
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         kind (ListEmailMarketingColdRepliesKind | Unset):
         unread (ListEmailMarketingColdRepliesUnread | Unset):
+        from_email (str | Unset):
         mailbox_id (UUID | Unset):
         sequence_id (UUID | Unset):
         cursor (str | Unset):
@@ -194,6 +202,7 @@ def sync(
         org_id=org_id,
         kind=kind,
         unread=unread,
+        from_email=from_email,
         mailbox_id=mailbox_id,
         sequence_id=sequence_id,
         cursor=cursor,
@@ -206,6 +215,7 @@ async def asyncio_detailed(
     org_id: UUID | Unset = UNSET,
     kind: ListEmailMarketingColdRepliesKind | Unset = UNSET,
     unread: ListEmailMarketingColdRepliesUnread | Unset = UNSET,
+    from_email: str | Unset = UNSET,
     mailbox_id: UUID | Unset = UNSET,
     sequence_id: UUID | Unset = UNSET,
     cursor: str | Unset = UNSET,
@@ -222,6 +232,7 @@ async def asyncio_detailed(
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         kind (ListEmailMarketingColdRepliesKind | Unset):
         unread (ListEmailMarketingColdRepliesUnread | Unset):
+        from_email (str | Unset):
         mailbox_id (UUID | Unset):
         sequence_id (UUID | Unset):
         cursor (str | Unset):
@@ -238,6 +249,7 @@ async def asyncio_detailed(
         org_id=org_id,
         kind=kind,
         unread=unread,
+        from_email=from_email,
         mailbox_id=mailbox_id,
         sequence_id=sequence_id,
         cursor=cursor,
@@ -254,6 +266,7 @@ async def asyncio(
     org_id: UUID | Unset = UNSET,
     kind: ListEmailMarketingColdRepliesKind | Unset = UNSET,
     unread: ListEmailMarketingColdRepliesUnread | Unset = UNSET,
+    from_email: str | Unset = UNSET,
     mailbox_id: UUID | Unset = UNSET,
     sequence_id: UUID | Unset = UNSET,
     cursor: str | Unset = UNSET,
@@ -270,6 +283,7 @@ async def asyncio(
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         kind (ListEmailMarketingColdRepliesKind | Unset):
         unread (ListEmailMarketingColdRepliesUnread | Unset):
+        from_email (str | Unset):
         mailbox_id (UUID | Unset):
         sequence_id (UUID | Unset):
         cursor (str | Unset):
@@ -288,6 +302,7 @@ async def asyncio(
             org_id=org_id,
             kind=kind,
             unread=unread,
+            from_email=from_email,
             mailbox_id=mailbox_id,
             sequence_id=sequence_id,
             cursor=cursor,

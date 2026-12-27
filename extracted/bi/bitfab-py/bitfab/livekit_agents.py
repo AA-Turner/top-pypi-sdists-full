@@ -93,8 +93,9 @@ from bitfab.stable_ids import stable_ids, stable_uuid
 from bitfab.stream_finalization import StreamFinalizationError
 from bitfab.timestamp import RecordedClock, recorded_clock
 from bitfab.unrecorded_tools import (
-    RECORDED_OR_PLACEHOLDER,
+    RECORDED_OR_LIVE,
     MockToolsOnReplay,
+    fails_when_unrecorded,
     mocks_tool,
     no_recorded_result,
     placeholder_when_unrecorded,
@@ -835,6 +836,7 @@ class _SessionRecorder:
             ),
             instrumentation=INSTRUMENTATION,
             placeholder_when_unrecorded=self._integration._placeholder_when_unrecorded(),
+            runs_when_unrecorded=self._integration._runs_when_unrecorded(),
             match_arguments=True,
         )
         async def execute(_arguments: dict[str, Any]) -> Any:
@@ -1438,7 +1440,8 @@ class BitfabLiveKitIntegration:
         which returns their recorded results without running; a mocked tool
         call with no recording fails the replay item, unless
         ``mock_tools_on_replay`` is ``"recorded-or-placeholder"``, which answers
-        it with a placeholder result. The agent's ``on_enter`` does not run
+        it with a placeholder result, or ``"recorded-or-live"``, which runs the
+        live tool. The agent's ``on_enter`` does not run
         during a replay. A turn recorded inside a LiveKit job replays inside a
         stand-in job with the recorded job ID and dispatch metadata, so
         builders that read ``get_job_context().job.metadata`` get the same call
@@ -1667,8 +1670,8 @@ class BitfabLiveKitIntegration:
         Tool calls run live unless ``mock_tools_on_replay`` mocks them, which
         answers those of a recorded call from the recording. A mocked tool call
         with no recording fails the item unless ``mock_tools_on_replay`` is
-        ``"recorded-or-placeholder"``. Seeded scenarios have no recording, so
-        their tools run live. Needs the LiveKit CLI (``lk``) signed in to the
+        ``"recorded-or-placeholder"`` or ``"recorded-or-live"``. Seeded
+        scenarios have no recording, so their tools run live. Needs the LiveKit CLI (``lk``) signed in to the
         agent's project. On Python below 3.12 the call trace does not hold the
         turns' tool calls, so there is nothing to answer them from. This API
         may change before it is stable.
@@ -2504,6 +2507,9 @@ class BitfabLiveKitIntegration:
     def _placeholder_when_unrecorded(self) -> Callable[[], str] | None:
         return placeholder_when_unrecorded(self._mock_tools_on_replay)
 
+    def _runs_when_unrecorded(self) -> bool:
+        return self._mock_tools_on_replay == RECORDED_OR_LIVE
+
     def _recording_trace_function_key(self) -> str:
         session = subtree.current_session()
         return session.label if session is not None else self._trace_function_key
@@ -2545,7 +2551,9 @@ class BitfabLiveKitIntegration:
             not has_matching_override
             and expects_recorded_output
             and not mock_entry
-            and self._mock_tools_on_replay != RECORDED_OR_PLACEHOLDER
+            and fails_when_unrecorded(
+                self._mock_tools_on_replay, replay_context.get("mock_strategy")
+            )
         ):
             raise RuntimeError(
                 no_recorded_result(

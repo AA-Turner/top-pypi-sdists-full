@@ -10,17 +10,30 @@ import math
 import random
 from collections.abc import Callable, Mapping
 from copy import deepcopy
-from typing import Any, Literal, cast
+from typing import Any, Literal, TypeVar, cast
 
 import cv2
 import numpy as np
 import torch
-from albucore import clip, pad3d, remap3d, resize3d, warp_affine3d
+from albucore import (
+    ImageInputT,
+    add,
+    apply_uint8_lut,
+    clip,
+    mean,
+    multiply_add,
+    pad3d,
+    remap3d,
+    resize3d,
+    std,
+    warp_affine3d,
+)
 from albucore.tensor_bridge import numpy_to_tensor_storage, tensor_to_numpy_storage
 from numpy.typing import NDArray
 
 from albumentations.augmentations.geometric import functional as fgeometric
 from albumentations.augmentations.utils import cycle_to_channels, fit_fill, handle_empty_array, round_fill
+from albumentations.core.memory_layout import c_order_copy
 from albumentations.core.type_definitions import NUM_VOLUME_DIMENSIONS, VolumeType
 from albumentations.core.utils import get_volume_shape
 
@@ -812,6 +825,29 @@ def cutout3d(
     return volume
 
 
+_VolumeT = TypeVar("_VolumeT", bound=np.ndarray | torch.Tensor)
+
+
+def transpose_axes_3d(volume: _VolumeT, order: tuple[int, int, int], *, batched: bool = False) -> _VolumeT:
+    """Reorder the depth, height and width axes of a volume or mask, preserving the optional channel axis."""
+    if isinstance(volume, torch.Tensor):
+        start = volume.ndim - 3
+        return cast("_VolumeT", volume.permute(*range(start), start + order[0], start + order[1], start + order[2]))
+    if batched:
+        axes = (0, order[0] + 1, order[1] + 1, order[2] + 1)
+        return cast("_VolumeT", volume.transpose(axes if volume.ndim == 4 else (*axes, 4)))
+    return cast("_VolumeT", volume.transpose(order if volume.ndim == 3 else (*order, 3)))
+
+
+def keypoints_transpose_axes_3d(keypoints: np.ndarray, order: tuple[int, int, int]) -> np.ndarray:
+    """Permute XYZ coordinates according to a depth, height and width permutation, preserving extra columns."""
+    result = keypoints.copy()
+    for destination, source in enumerate(reversed(order)):
+        if destination != 2 - source:
+            result[:, destination] = keypoints[:, 2 - source]
+    return result
+
+
 def rotate90_3d(
     volume: VolumeType,
     rot90_count: Literal[0, 1, 2, 3],
@@ -1197,6 +1233,260 @@ def shuffle_tiles_within_shape_groups_3d(
             mapping[old_idx] = new_idx
 
     return mapping
+
+
+def _uint8_percentiles(data: NDArray[np.uint8], percentiles: tuple[float, float]) -> np.ndarray:
+    ranks = (np.asarray(percentiles, dtype=np.float64) / 100) * (data.size - 1)
+    # calcHist stores counts in float32, where integers through 2**24 are exact.
+    values = data.reshape(-1, 1)
+    if values.size <= 2**24:
+        counts = cv2.calcHist([values], [0], None, [256], [0, 256]).ravel()
+    else:
+        counts = np.bincount(values.ravel(), minlength=256)
+    cumulative = np.cumsum(counts, dtype=np.int64)
+    left = np.floor(ranks).astype(np.int64)
+    lower = np.searchsorted(cumulative, left, side="right")
+    upper = np.searchsorted(cumulative, np.ceil(ranks).astype(np.int64), side="right")
+    return np.rint(lower + (ranks - left) * (upper - lower)).astype(np.uint8)
+
+
+def _half_percentiles(data: NDArray[np.float16], percentiles: tuple[float, float]) -> np.ndarray:
+    counts = np.zeros(65536, dtype=np.int64)
+    bits = data.view(np.uint16)
+    for chunk in np.nditer(bits, flags=("external_loop", "buffered"), buffersize=32768):
+        bin_counts = np.bincount(chunk)
+        counts[: bin_counts.size] += bin_counts
+
+    # Negative half codes run in reverse numerical order. Accumulate both halves without an index table.
+    negatives = counts[32768:][::-1]
+    nonnegative = counts[:32768]
+    np.cumsum(negatives, out=negatives)
+    np.cumsum(nonnegative, out=nonnegative)
+    negative_count = int(negatives[-1])
+    nonnegative += negative_count
+
+    ranks = (np.asarray(percentiles, dtype=np.float64) / 100) * (data.size - 1)
+    lower_ranks = np.floor(ranks).astype(np.int64)
+    upper_ranks = np.ceil(ranks).astype(np.int64)
+    neighbors = np.stack((lower_ranks, upper_ranks))
+    codes = np.where(
+        neighbors < negative_count,
+        65535 - np.searchsorted(negatives, neighbors, side="right"),
+        np.searchsorted(nonnegative, neighbors, side="right"),
+    )
+    lower, upper = codes.astype(np.uint16).view(np.float16).astype(np.float64)
+    return (lower + (ranks - lower_ranks) * (upper - lower)).astype(np.float16)
+
+
+def _discrete_percentile_cutoffs(
+    data: NDArray[np.uint8] | NDArray[np.float16],
+    percentiles: tuple[float, float],
+    axis: tuple[int, ...] | None,
+    channel_axis: int,
+) -> np.ndarray:
+    if data.dtype == np.uint8:
+        image = cast("NDArray[np.uint8]", data)
+        if axis is None:
+            return _uint8_percentiles(image, percentiles)
+        return np.stack(
+            [_uint8_percentiles(channel, percentiles) for channel in np.moveaxis(image, channel_axis, 0)], axis=1
+        )
+
+    half = cast("NDArray[np.float16]", data)
+    if axis is None:
+        return _half_percentiles(half, percentiles)
+    return np.stack([_half_percentiles(channel, percentiles) for channel in np.moveaxis(half, channel_axis, 0)], axis=1)
+
+
+def _partition_half_percentiles(
+    data: NDArray[np.float16],
+    percentiles: tuple[float, float],
+    channel_axis: int | None,
+) -> np.ndarray:
+    rows = (
+        data.ravel()
+        if channel_axis is None
+        else np.moveaxis(data, channel_axis, 0).reshape(data.shape[channel_axis], -1)
+    )
+    ranks = (np.asarray(percentiles, dtype=np.float64) / 100) * (rows.shape[-1] - 1)
+    lower_ranks = np.floor(ranks).astype(np.int64)
+    upper_ranks = np.ceil(ranks).astype(np.int64)
+    clipped_ranks = np.concatenate((lower_ranks, upper_ranks))
+    neighbors = np.partition(rows, clipped_ranks, axis=-1)[..., clipped_ranks].astype(np.float64)
+    lower, upper = np.split(neighbors, 2, axis=-1)
+    return (lower + (ranks - lower_ranks) * (upper - lower)).astype(np.float16).T
+
+
+def clip_percentiles(
+    volume: ImageInputT,
+    percentiles: tuple[float, float],
+    scope: Literal["volume", "channel"],
+) -> ImageInputT:
+    """Clip only the tails of each chosen intensity distribution."""
+    if percentiles == (0, 100):
+        return volume
+    tensor_input = isinstance(volume, torch.Tensor)
+    data: VolumeType = tensor_to_numpy_storage(volume) if isinstance(volume, torch.Tensor) else volume
+    if not data.size:
+        return volume
+
+    channel_axis = 0 if tensor_input else -1
+    axis = None if scope == "volume" else (1, 2, 3) if tensor_input else (0, 1, 2)
+    if data.dtype == np.uint8:
+        cutoffs = _discrete_percentile_cutoffs(cast("NDArray[np.uint8]", data), percentiles, axis, channel_axis)
+    elif (
+        data.dtype == np.float16
+        and data.size >= 524_288
+        and (axis is None or data.size // data.shape[channel_axis] >= 131_072)
+    ):
+        # At this size the bounded histogram scratch fits within the ordinary percentile copy budget.
+        cutoffs = _discrete_percentile_cutoffs(cast("NDArray[np.float16]", data), percentiles, axis, channel_axis)
+    elif data.dtype == np.float16:
+        cutoffs = _partition_half_percentiles(
+            cast("NDArray[np.float16]", data), percentiles, channel_axis if axis is not None else None
+        )
+    else:
+        cutoffs = np.percentile(data, percentiles, axis=axis).astype(data.dtype)
+
+    lower, upper = cutoffs
+    if tensor_input and axis is not None:
+        lower, upper = lower.reshape(-1, 1, 1, 1), upper.reshape(-1, 1, 1, 1)
+    result = np.clip(data, lower, upper)
+    return cast("ImageInputT", numpy_to_tensor_storage(result) if tensor_input else result)
+
+
+def _add_half_intensity_offset(volume: torch.Tensor, offset: np.ndarray) -> torch.Tensor:
+    # Apply the offset before rounding to half, especially when subtracting nearly equal values.
+    return volume.float().add_(numpy_to_tensor_storage(np.asarray(offset, dtype=np.float32))).clamp_(0, 1).half()
+
+
+def _std_shift_tensor_channels(volume: torch.Tensor, factor: float) -> torch.Tensor:
+    if not volume.numel():
+        return volume
+    maximum = 255 if volume.dtype == torch.uint8 else 1
+    deviations = tensor_to_numpy_storage(std(volume, axis="per_channel", eps=0, layout="CDHW"))
+    offsets = np.clip(deviations * factor, -maximum, maximum)
+    if volume.dtype == torch.float16:
+        return _add_half_intensity_offset(volume, offsets.reshape(-1, 1, 1, 1))
+    result = add(volume, offsets, layout="CDHW")
+    return result.clamp_(0, 1) if volume.dtype != torch.uint8 and result is not volume else result
+
+
+def std_shift_intensity(volume: ImageInputT, factor: float, scope: Literal["volume", "channel"]) -> ImageInputT:
+    """Add a population-standard-deviation-scaled offset and clip in the original dtype."""
+    if factor == 0:
+        return volume
+
+    if isinstance(volume, torch.Tensor) and scope == "channel" and volume.shape[0] > 1:
+        return cast("ImageInputT", _std_shift_tensor_channels(volume, factor))
+
+    tensor_input = isinstance(volume, torch.Tensor)
+    data: VolumeType = tensor_to_numpy_storage(volume) if isinstance(volume, torch.Tensor) else volume
+    if not data.size:
+        return volume
+    axis: Literal["per_channel", "global"] = (
+        "per_channel" if scope == "channel" and not tensor_input and data.shape[-1] > 1 else "global"
+    )
+    maximum = 255 if data.dtype == np.uint8 else 1
+    deviation = std(data, axis=axis, eps=0)
+    offset = np.clip(np.asarray(deviation) * factor, -maximum, maximum)
+    if data.dtype == np.float16:
+        half_result = _add_half_intensity_offset(numpy_to_tensor_storage(data), np.asarray(offset))
+        return cast("ImageInputT", half_result if tensor_input else tensor_to_numpy_storage(half_result))
+    array = add(data, offset)
+    if array is data:
+        return volume
+    if data.dtype != np.uint8:
+        clip(array, out=array)
+    return cast("ImageInputT", numpy_to_tensor_storage(array) if tensor_input else array)
+
+
+def fixed_mean_contrast(volume: ImageInputT, factor: float, clip_to_input_bounds: bool) -> ImageInputT:
+    """Scale contrast around the global volume mean and clip the result in the input dtype."""
+    if factor == 1:
+        return volume
+
+    tensor_input = isinstance(volume, torch.Tensor)
+    data = tensor_to_numpy_storage(volume) if isinstance(volume, torch.Tensor) else volume
+    if not data.size:
+        return volume
+
+    center = float(mean(data))
+    result: VolumeType
+    if data.dtype == np.uint8:
+        lower, upper = (int(data.min()), int(data.max())) if clip_to_input_bounds else (0, 255)
+        table = center + factor * (np.arange(256, dtype=np.float64) - center)
+        np.rint(table, out=table)
+        result = apply_uint8_lut(cast("NDArray[np.uint8]", data), table.clip(lower, upper).astype(np.uint8))
+    else:
+        # Keep the mean's rounding residual in the affine offset without widening the voxel buffer.
+        working_center = np.float32(center)
+        offset = center + factor * (float(working_center) - center)
+        if data.dtype == np.float16:
+            work = tensor_to_numpy_storage(numpy_to_tensor_storage(data).float())
+            np.subtract(work, working_center, out=work)
+        else:
+            work = np.subtract(data, working_center, dtype=np.float32)
+        multiply_add(work, factor, offset, out=work)
+        if clip_to_input_bounds:
+            np.clip(work, data.min(), data.max(), out=work)
+        else:
+            clip(work, out=work)
+        if data.dtype == np.float16:
+            rounded = numpy_to_tensor_storage(work).half()
+            return cast("ImageInputT", rounded if tensor_input else tensor_to_numpy_storage(rounded))
+        result = work
+    return cast("ImageInputT", numpy_to_tensor_storage(result) if tensor_input else result)
+
+
+def shuffle_patches_3d(
+    volume: ImageInputT,
+    patch_size: tuple[int, int, int],
+    starts: tuple[tuple[int, int, int], ...],
+    rng: np.random.Generator,
+) -> ImageInputT:
+    """Shuffle each channel independently within disjoint cuboids, sharing permutations across batch items."""
+    output: VolumeType | torch.Tensor
+    if isinstance(volume, torch.Tensor):
+        output = volume.clone()
+        data = np.moveaxis(tensor_to_numpy_storage(output), -4, -1)
+    else:
+        output = volume.copy() if volume.flags.c_contiguous else c_order_copy(volume)
+        data = output
+    if data.ndim == NUM_VOLUME_DIMENSIONS:
+        data = data[None]
+    depth, height, width = patch_size
+    voxels = depth * height * width
+    for z, y, x in starts:
+        patch = data[:, z : z + depth, y : y + height, x : x + width]
+        for channel in range(patch.shape[-1]):
+            values = patch[..., channel]
+            order = rng.permutation(voxels)
+            values[...] = values.reshape(len(data), voxels)[:, order].reshape(values.shape)
+    return cast("ImageInputT", output)
+
+
+def swap_patches_3d(
+    volume: ImageInputT,
+    patch_size: tuple[int, int, int],
+    starts: tuple[tuple[int, int, int], tuple[int, int, int]],
+) -> ImageInputT:
+    """Exchange disjoint cuboids across all channels and batch items without modifying the source."""
+    first, second = starts
+    dz, dy, dx = patch_size
+    z1, y1, x1 = first
+    z2, y2, x2 = second
+    left = (slice(z1, z1 + dz), slice(y1, y1 + dy), slice(x1, x1 + dx))
+    right = (slice(z2, z2 + dz), slice(y2, y2 + dy), slice(x2, x2 + dx))
+    if isinstance(volume, torch.Tensor):
+        result = volume.clone()
+        result[..., *left] = volume[..., *right]
+        result[..., *right] = volume[..., *left]
+        return cast("ImageInputT", result)
+    output = volume.copy() if volume.flags.c_contiguous else c_order_copy(volume)
+    output[..., *left, :] = volume[..., *right, :]
+    output[..., *right, :] = volume[..., *left, :]
+    return cast("ImageInputT", output)
 
 
 def swap_tiles_on_volume(

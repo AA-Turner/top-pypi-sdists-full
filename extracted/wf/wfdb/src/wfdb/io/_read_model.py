@@ -138,6 +138,8 @@ def _check_read_inputs(length, n_sig, start, stop, channels, physical, resolutio
         raise ValueError(
             "Input channels must all be lower than the total number of channels"
         )
+    if len(set(channels)) != len(channels):
+        raise ValueError("channels must not contain duplicates")
     if resolution not in (64, 32, 16, 8):
         raise ValueError("return_res must be one of the following: 64, 32, 16, 8")
     if physical and resolution == 8:
@@ -206,7 +208,8 @@ def _dac_values(values, formats, gains, baselines, expanded, resolution):
     if expanded:
         converted = []
         for array, fmt, gain, baseline in zip(values, formats, gains, baselines):
-            if fmt == "0":
+            # A channel absent from every segment in the window has no format
+            if fmt in (None, "0"):
                 converted.append(np.full(array.shape, np.nan, dtype=dtype))
                 continue
             missing = array == _signal._digi_nan(fmt)
@@ -216,12 +219,17 @@ def _dac_values(values, formats, gains, baselines, expanded, resolution):
             physical[missing] = np.nan
             converted.append(physical)
         return converted
-    if "0" in formats:
+    if "0" in formats or None in formats:
         missing = np.zeros(values.shape, dtype=bool)
         for index, fmt in enumerate(formats):
             missing[:, index] = (
-                True if fmt == "0" else values[:, index] == _signal._digi_nan(fmt)
+                True
+                if fmt in (None, "0")
+                else values[:, index] == _signal._digi_nan(fmt)
             )
+        # Such a channel has no calibration either
+        gains = [1 if gain is None else gain for gain in gains]
+        baselines = [0 if base is None else base for base in baselines]
     else:
         missing = values == _signal._digi_nan(formats)
     converted = values.astype(dtype, copy=False)
@@ -277,11 +285,8 @@ def _metadata_for_view(fields, signals, comments, kind, layout):
                 format=signal.fmt,
                 samples_per_frame=_plain_int(signal.samps_per_frame),
                 byte_offset=_plain_int(signal.byte_offset),
-                adc_res=(
-                    _signal._default_adc_res(signal.fmt)
-                    if signal.adc_res in (None, 0)
-                    else _plain_int(signal.adc_res)
-                ),
+                # An ADC resolution that is not given, or 0, is unknown
+                adc_res=_plain_int(signal.adc_res) or None,
                 adc_zero=_plain_int(signal.adc_zero),
                 init_value=_plain_int(signal.init_value),
                 checksum=_plain_int(signal.checksum),

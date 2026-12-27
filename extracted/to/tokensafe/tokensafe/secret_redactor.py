@@ -364,9 +364,22 @@ class SecretRedactor:
             return 0, []
         total = 0
         detected: List[str] = []
-        for key in ("messages", "system", "tools"):
-            if key in payload:
-                total += cls._redact_value(payload[key], 0, detected)
+        for key in ("messages", "system", "tools", "input", "instructions"):
+            if key not in payload:
+                continue
+            val = payload[key]
+            if isinstance(val, str):
+                if len(val) > 100_000:
+                    continue
+                cleaned, count, types = cls.redact_text(val)
+                if count > 0:
+                    payload[key] = cleaned
+                    total += count
+                    for name in types:
+                        if name not in detected:
+                            detected.append(name)
+            else:
+                total += cls._redact_value(val, 0, detected)
         return total, detected
 
     @classmethod

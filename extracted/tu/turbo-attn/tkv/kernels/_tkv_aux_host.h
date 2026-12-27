@@ -746,9 +746,13 @@ inline void sparse_index_score(const TopkVariant& v,
       if (best_n > 0) {
         a.ring = (int)slot;
         a.ring_n = best_n;
-        const int64_t avail = (resident >= 96) ? (resident - 64) : resident;
+        // Pick 1 balanced wave across all SMs (sm_count = resident / 2 on sm_120 where
+        // TQ_INDEX_MIN_CTAS = 2, capped at col_tiles) so no SMs sit idle at 128k without
+        // creating a partial second wave (e.g. 256 CTAs on 170 SMs).
+        const int64_t one_wave = std::max<int64_t>(128, resident / 2);
         const int64_t s_ctas = std::max<int64_t>(
-            1, std::min<int64_t>(std::min<int64_t>(avail / groups, (int64_t)col_tiles), 128));
+            1, std::min<int64_t>(std::min<int64_t>(one_wave / groups, (int64_t)col_tiles),
+                                 (int64_t)col_tiles));
         v.launch(kTopkIndexScoreVerify, dim3((int)groups, (int)s_ctas), dim3(v.m.threads),
                  best_smem, stream, a);
         a.persist = 1;

@@ -8,8 +8,8 @@
 
 """Generate Python-native deployment artefacts from a ``DeploymentContract``.
 
-Apps provide ~20% customisation (ports, secrets, config); this module
-generates ~80% boilerplate for Python/uv apps: the runtime-stage fragment
+An app gives its ports, secrets and config. This module writes the rest for a
+Python/uv app: the runtime-stage fragment
 (``Dockerfile.runtime``, the canonical artefact), a reference uv builder
 stage, an optional composed full Dockerfile, the container manifest JSON and
 the Compose fragment. The Kubernetes objects come from the scalo-service
@@ -23,13 +23,12 @@ timestamps/random ids) so golden snapshots and CI drift-diffs are stable.
 """
 
 import json
-from pathlib import Path
 
 from scalo.deployment.addon import ADDON_ARCHES
 
 from .contract import DeploymentContract, ImageProfile, OciLabels, PortContract, condition_holds, condition_text
 from .contract_identity import ContractIdentity
-from .native_deps import NativeDepsContract
+from .native_deps import NativeDepsContract, sources_list_stem
 from .registry import DEFAULT_UV_IMAGE
 
 # ============================================================================
@@ -123,8 +122,7 @@ def _cmd_line(contract: DeploymentContract) -> str:
     """Build the ``CMD [...]`` line, or empty string when no args."""
     if not contract.entrypoint_args:
         return ""
-    args = ", ".join(f'"{a}"' for a in contract.entrypoint_args)
-    return f"\nCMD [{args}]"
+    return f"\nCMD {json.dumps(contract.entrypoint_args, ensure_ascii=False)}"
 
 
 def _addon_stages(contract: DeploymentContract) -> str:
@@ -176,20 +174,61 @@ def _shell_quote(value: str) -> str:
     return "'" + value.replace("'", "'\\''") + "'"
 
 
+# Network tools a development image keeps for debugging.
+_DEV_NETWORK_TOOLS = ("curl", "netcat-openbsd", "iputils-ping")
+
+
+# Prints the fingerprint of each primary key in gpg's colon listing.
+_PRIMARY_KEYS = "awk -F: '/^(pub|sub):/ { kind = $1 } /^fpr:/ && kind == \"pub\" { print $10 }'"
+
+
+def _apt_key_stage(contract: DeploymentContract) -> str:
+    """Return the stage that fetches and checks each APT repo's signing key, or empty with no repo.
+
+    A stage of its own, so the fetch adds no curl or gnupg to the runtime image.
+    """
+    repos = contract.native_deps.apt_repos
+    if not repos:
+        return ""
+    parts = [
+        "# The APT repositories' signing keys. curl and gnupg stay in this stage.\n",
+        f"FROM {contract.effective_base_image()} AS apt-keys\n",
+        "RUN apt-get update && apt-get install -y --no-install-recommends \\\n",
+        "    ca-certificates curl gnupg",
+    ]
+    for repo in repos:
+        # Download to a file rather than piping into gpg: `sh` has no pipefail,
+        # so `curl ... | gpg` discards curl's exit status and a failed fetch
+        # leaves an empty keyring instead of failing the build (hadolint DL4006).
+        parts.append(f" \\\n    && curl -fsSL {repo.key_url} -o /tmp/repo-key.asc")
+        if repo.key_fingerprint:
+            # APT trusts every key in the keyring, so its one primary key must be the pinned one.
+            # The file may hold other keys, or another key with the pinned one bound as its subkey.
+            # A gpg home for each repo, because an import merges a key's subkeys into the copy there.
+            parts.append(
+                ' \\\n    && GNUPGHOME="$(mktemp -d)" && export GNUPGHOME \\\n'
+                "    && gpg --batch --import /tmp/repo-key.asc \\\n"
+                f"    && gpg --batch --output {repo.keyring} --export {repo.key_fingerprint} \\\n"
+                f"    && gpg --show-keys --with-colons {repo.keyring} > /tmp/repo-key.info \\\n"
+                f'    && test "$({_PRIMARY_KEYS} /tmp/repo-key.info)" = "{repo.key_fingerprint}"'
+            )
+        else:
+            parts.append(f" \\\n    && gpg --dearmor -o {repo.keyring} /tmp/repo-key.asc")
+    parts.append(" \\\n    && rm -rf /var/lib/apt/lists/*\n\n")
+    return "".join(parts)
+
+
 def _build_apt_block(deps: NativeDepsContract, profile: ImageProfile) -> str:
     """Build the apt-get RUN block from native deps contract and image profile.
 
-    When the contract names custom APT repos, emits the GPG key download,
-    sources list entry, and repo-specific packages. A repo with no codename
-    takes the contract's distro release. Development profile adds diagnostic tools.
+    When the contract names custom APT repos, emits the copy of each signing key
+    from the ``apt-keys`` stage, the sources list entry, and the repo's packages.
+    A repo with no codename takes the contract's distro release. The development
+    profile adds diagnostic tools.
     """
-    is_dev = profile == ImageProfile.DEVELOPMENT
-
-    base_pkgs = ["ca-certificates", "curl", "netcat-openbsd", "iputils-ping"]
-    if deps.apt_repos:
-        base_pkgs.append("gnupg")
-    if is_dev:
-        base_pkgs.extend(_DEV_TOOLS)
+    base_pkgs = ["ca-certificates"]
+    if profile == ImageProfile.DEVELOPMENT:
+        base_pkgs.extend((*_DEV_NETWORK_TOOLS, *_DEV_TOOLS))
 
     if deps.is_empty():
         return (
@@ -204,32 +243,16 @@ def _build_apt_block(deps: NativeDepsContract, profile: ImageProfile) -> str:
             runtime_pkgs.extend(repo.packages)
     runtime_pkgs.extend(deps.apt_packages)
 
-    parts: list[str] = []
+    parts = [f"COPY --from=apt-keys {repo.keyring} {repo.keyring}\n" for repo in deps.apt_repos]
     parts.append("# Runtime shared libraries for dynamically-linked extensions.\n")
     parts.append("RUN apt-get update && apt-get install -y --no-install-recommends \\\n")
     parts.append(f"    {' '.join(base_pkgs)} \\\n")
 
     for repo in deps.apt_repos:
-        keyring_stem = Path(repo.keyring).stem or "custom-repo"
-        # Download to a file rather than piping into gpg: `sh` has no pipefail,
-        # so `curl ... | gpg` discards curl's exit status and a failed fetch
-        # leaves an empty keyring instead of failing the build (hadolint DL4006).
-        parts.append(f"    && curl -fsSL {repo.key_url} -o /tmp/repo-key.asc \\\n")
-        if repo.key_fingerprint:
-            # Assert the key is the pinned one BEFORE it is trusted. Written to a
-            # file and grepped rather than piped, for the same exit-status reason.
-            parts.append(
-                "    && gpg --show-keys --with-colons --with-fingerprint /tmp/repo-key.asc \\\n"
-                "       > /tmp/repo-key.info \\\n"
-                f'    && grep -q "^fpr:::::::::{repo.key_fingerprint}:" /tmp/repo-key.info \\\n'
-                "    && rm -f /tmp/repo-key.info \\\n"
-            )
         parts.append(
-            f"    && gpg --dearmor -o {repo.keyring} /tmp/repo-key.asc \\\n"
-            "    && rm -f /tmp/repo-key.asc \\\n"
             f'    && echo "deb [signed-by={repo.keyring}] \\\n'
             f'       {repo.url} {repo.codename or deps.distro_codename} main" \\\n'
-            f"       > /etc/apt/sources.list.d/{keyring_stem}.list \\\n"
+            f"       > /etc/apt/sources.list.d/{sources_list_stem(repo)}.list \\\n"
         )
 
     parts.append("    && apt-get update")
@@ -271,7 +294,6 @@ def generate_dockerfile(
     The header carries a ``# License`` line and a ``# Copyright`` line only when
     ``oci_labels.licenses`` and ``oci_labels.copyright`` are set.
     """
-    binary = contract.binary()
     profile_label = _profile_label(contract.image_profile)
 
     header = (
@@ -284,7 +306,7 @@ def generate_dockerfile(
         f"# Generated by scalo.deployment.generate_dockerfile()\n"
         f"# Schema version: {contract.schema_version}\n"
         f"# Source contract: {contract.app_name}::deployment::contract()\n"
-        f"# Regenerate with: `{binary} generate-artefacts`\n"
+        f"# Regenerate by calling scalo.deployment.generate_dockerfile() on that contract\n"
         f"\n"
     )
 
@@ -395,6 +417,22 @@ def generate_container_manifest(
 # ============================================================================
 
 
+def _liveness_check(contract: DeploymentContract) -> list[str]:
+    """Return the command the image and the compose fragment both check liveness with.
+
+    bash builtins only, because a production image has no HTTP client. Any
+    status but a 2xx or 3xx exits 1. The path is an argument, so the shell
+    and printf never read what is in it.
+    """
+    port = contract.metrics_port
+    script = (
+        f"exec 3<>/dev/tcp/localhost/{port}"
+        f" && printf 'GET %s HTTP/1.1\\r\\nHost: localhost:{port}\\r\\nConnection: close\\r\\n\\r\\n' \"$1\" >&3"
+        " && read -r _ code _ <&3 && [[ $code = [23]?? ]]"
+    )
+    return ["bash", "-c", script, "health", contract.health.liveness_path]
+
+
 def generate_runtime_stage(
     contract: DeploymentContract,
     *,
@@ -431,15 +469,13 @@ def generate_runtime_stage(
         # Compose honours it. Contract-gated so a cluster-only image can drop
         # the dead weight.
         healthcheck = (
-            f"# Shell form maps any curl failure to exit 1, the only unhealthy status Docker defines.\n"
-            f"# hadolint ignore=DL3025\n"
             f"HEALTHCHECK --interval=30s --timeout=3s --start-period=5s --retries=3 \\\n"
-            f"    CMD curl -sf http://localhost:{contract.metrics_port}"
-            f"{contract.health.liveness_path} > /dev/null || exit 1\n"
+            f"    CMD {json.dumps(_liveness_check(contract))}\n"
             f"\n"
         )
 
     return (
+        f"{_apt_key_stage(contract)}"
         f"{_addon_stages(contract)}"
         f"# --- Runtime stage (generated by scalo deployment contract) ---\n"
         f"FROM {contract.effective_base_image()} AS runtime\n"
@@ -549,19 +585,17 @@ def generate_builder_stage(contract: DeploymentContract) -> str:
 def generate_dockerignore(contract: DeploymentContract) -> str:
     """Generate a ``.dockerignore`` for the build context.
 
-    Less critical here than usual because the builder uses explicit ``COPY``
-    paths rather than ``COPY . .``, so junk cannot land in an image layer by
-    accident. It still matters: the whole context is transferred to the
-    daemon on every build, and a local ``.venv`` or ``.git`` makes that
-    transfer far bigger than the handful of files actually copied.
+    The builder copies all of ``src/``, so a secret there is in the image unless
+    this excludes it. The legacy builder also sends the whole context to the
+    daemon on every build, ``.venv`` and ``.git`` included.
     """
     _ = contract  # uniform generator signature; output is contract-independent
     return (
         "# AUTOGENERATED -- do not edit by hand.\n"
         "# Generated by scalo.deployment.generate_dockerignore()\n"
         "#\n"
-        "# The builder COPYs explicit paths, so this is about the size of the\n"
-        "# context sent to the daemon, not about what ends up in the image.\n"
+        "# The builder COPYs all of src/, so a file there is in the image unless\n"
+        "# a line below excludes it.\n"
         "\n"
         "# VCS\n"
         ".git\n"
@@ -569,13 +603,13 @@ def generate_dockerignore(contract: DeploymentContract) -> str:
         ".gitattributes\n"
         "\n"
         "# Local Python environments and caches\n"
-        ".venv\n"
+        "**/.venv\n"
         "venv\n"
-        "__pycache__\n"
-        "*.py[cod]\n"
-        ".mypy_cache\n"
-        ".ruff_cache\n"
-        ".pytest_cache\n"
+        "**/__pycache__\n"
+        "**/*.py[cod]\n"
+        "**/.mypy_cache\n"
+        "**/.ruff_cache\n"
+        "**/.pytest_cache\n"
         ".coverage\n"
         "coverage.xml\n"
         "htmlcov\n"
@@ -586,11 +620,13 @@ def generate_dockerignore(contract: DeploymentContract) -> str:
         "*.egg-info\n"
         "\n"
         "# Secrets and local overrides -- must never reach the daemon\n"
-        ".env\n"
-        ".env.*\n"
-        "!.env.sample\n"
-        "*.pem\n"
-        "*.key\n"
+        "# A pattern with no **/ matches at the context root only.\n"
+        "**/.env\n"
+        "**/.env.*\n"
+        "!**/.env.example\n"
+        "!**/.env.sample\n"
+        "**/*.pem\n"
+        "**/*.key\n"
         "\n"
         "# Editor / OS noise\n"
         ".idea\n"
@@ -600,7 +636,10 @@ def generate_dockerignore(contract: DeploymentContract) -> str:
         "# Docs and CI are not needed to build the wheel\n"
         "docs\n"
         "*.md\n"
-        "!README.md\n"
+        "!README*.md\n"
+        "!LICENSE*.md\n"
+        "!COPYING*.md\n"
+        "!NOTICE*.md\n"
     )
 
 
@@ -635,16 +674,13 @@ def generate_compose_fragment(contract: DeploymentContract) -> str:
     parts.append(f'    expose:\n      - "{contract.metrics_port}"\n')
     parts.append(_published_ports(contract))
 
-    parts.append("    volumes:\n")
-    parts.append(f"      - ./config/{contract.config_filename()}:{contract.config_mount_path}:ro\n")
+    if contract.config_mount_path:
+        parts.append("    volumes:\n")
+        parts.append(f"      - ./config/{contract.config_filename()}:{contract.config_mount_path}:ro\n")
 
-    parts.append(
-        f"    healthcheck:\n"
-        f'      test: ["CMD", "curl", "-sf", "http://localhost:{contract.metrics_port}{contract.health.liveness_path}"]\n'
-        f"      interval: 10s\n"
-        f"      timeout: 3s\n"
-        f"      retries: 5\n"
-    )
+    # The image's own check. `$$` keeps compose from interpolating the shell's `$code`.
+    check = json.dumps(["CMD", *_liveness_check(contract)]).replace("$", "$$")
+    parts.append(f"    healthcheck:\n      test: {check}\n      interval: 10s\n      timeout: 3s\n      retries: 5\n")
 
     # Compose is a supported production target for small environments, and an
     # unlimited service on a single box is how one container takes the host
@@ -660,9 +696,9 @@ def generate_compose_fragment(contract: DeploymentContract) -> str:
     )
 
     if contract.entrypoint_args:
-        args = ", ".join(f'"{a}"' for a in contract.entrypoint_args)
         # Appended to the image's ENTRYPOINT, which names the binary.
-        parts.append(f"    command: [{args}]\n")
+        args = json.dumps(contract.entrypoint_args, ensure_ascii=False).replace("$", "$$")
+        parts.append(f"    command: {args}\n")
 
     return "".join(parts)
 

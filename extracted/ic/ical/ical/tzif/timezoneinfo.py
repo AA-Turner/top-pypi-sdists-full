@@ -9,7 +9,6 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from typing import Any, TypeVar
-import calendar
 import contextlib
 import datetime
 import logging
@@ -20,7 +19,7 @@ from importlib import resources
 
 from . import extended_timezones
 from .model import TimezoneInfo
-from .tz_rule import Rule, RuleDate, RuleOccurrence, _add_clamped
+from .tz_rule import Rule, RuleDate, RuleOccurrence, _add_clamped, _rule_date_for_year
 from .tzif import read_tzif, read_tzif_rule
 
 __all__ = [
@@ -40,9 +39,9 @@ class TimezoneInfoError(Exception):
 
 
 @cache
-def _read_system_timezones() -> set[str]:
+def _read_system_timezones() -> frozenset[str]:
     """Read and cache the set of system and tzdata timezones."""
-    return zoneinfo.available_timezones()
+    return frozenset(zoneinfo.available_timezones())
 
 
 @cache
@@ -57,7 +56,7 @@ def _find_tzfile(key: str) -> str | None:
 
 
 @cache
-def _read_tzdata_timezones() -> set[str]:
+def _read_tzdata_timezones() -> frozenset[str]:
     """Returns the set of valid timezones from tzdata only."""
     try:
         with (
@@ -65,9 +64,9 @@ def _read_tzdata_timezones() -> set[str]:
             .joinpath("zones")
             .open("r", encoding="utf-8") as zones_file
         ):
-            return {line.strip() for line in zones_file.readlines()}
+            return frozenset(line.strip() for line in zones_file)
     except ModuleNotFoundError:
-        return set()
+        return frozenset()
 
 
 def _iana_key_to_resource(key: str) -> tuple[str, str]:
@@ -156,14 +155,10 @@ _ZERO = datetime.timedelta(0)
 @cache
 def _get_rule_date_transition(rule_date: RuleDate, year: int) -> datetime.datetime:
     """Compute and cache the transition date for a RuleDate in a given year."""
-    first_weekday, days_in_month = calendar.monthrange(year, rule_date.month)
-    # POSIX day_of_week is 0=Sunday..6=Saturday; calendar uses 0=Monday..6=Sunday.
-    target_weekday = (rule_date.day_of_week - 1) % 7
-    day = 1 + (target_weekday - first_weekday) % 7 + 7 * (rule_date.week_of_month - 1)
-    # Week 5 means the last occurrence of the weekday, which falls back to week 4 in 4-occurrence months.
-    if day > days_in_month:
-        day -= 7
-    return _add_clamped(datetime.datetime(year, rule_date.month, day), rule_date.time)
+    date = _rule_date_for_year(rule_date, year)
+    return _add_clamped(
+        datetime.datetime(date.year, date.month, date.day), rule_date.time
+    )
 
 
 class TzInfo(datetime.tzinfo):
@@ -336,28 +331,26 @@ def resolve_tzinfo(
 
 
 @cache
-def _extended_timezones() -> set[str]:
-    """Return the set of extended timezones."""
-    return set(extended_timezones.EXTENDED_TIMEZONES.keys())
+def native_timezones() -> frozenset[str]:
+    """Return the frozenset of native system and tzdata timezones (excluding extended timezones)."""
+    return _read_system_timezones() | _read_tzdata_timezones()
 
 
-def native_timezones() -> set[str]:
-    """Return the set of native system and tzdata timezones (excluding extended timezones)."""
-    result = set(_read_system_timezones())
-    result |= _read_tzdata_timezones()
-    return result
+@cache
+def _available_timezones_extended() -> frozenset[str]:
+    """Return native and extended timezones combined."""
+    return native_timezones().union(extended_timezones.EXTENDED_TIMEZONES)
 
 
-def available_timezones(*, include_extended: bool = False) -> set[str]:
-    """Return a set of all available timezones.
+def available_timezones(*, include_extended: bool = False) -> frozenset[str]:
+    """Return a frozenset of all available timezones.
 
     This includes system timezones, tzdata timezones, and extended timezones
     when `include_extended` is True.
     """
-    result = native_timezones()
     if include_extended:
-        result |= _extended_timezones()
-    return result
+        return _available_timezones_extended()
+    return native_timezones()
 
 
 # Preload all timezone POSIX rules on import so async callers running calendar

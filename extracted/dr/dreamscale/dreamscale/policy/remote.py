@@ -583,6 +583,10 @@ class AsyncRemotePolicy:
             or getattr(self._connection.session, "live_link_video_obs", False) is not True
             or not video_obs_enabled_by_env()
             or transport_mode not in (LIVE_LINK_PROTOCOL, "wss_tunnel")
+            or (
+                transport_mode == LIVE_LINK_PROTOCOL
+                and getattr(transport, "supports_livelink_video_obs", False) is not True
+            )
             or required_cap not in getattr(transport, "capabilities", ())
         ):
             return None

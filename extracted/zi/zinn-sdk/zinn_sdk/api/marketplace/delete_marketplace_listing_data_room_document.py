@@ -65,7 +65,8 @@ def sync_detailed(
 ) -> Response[Any | Error]:
     """Take a document out of your listing's data room (seller).
 
-     The stored object and its row go. Audited as `marketplace.data_room.document_removed`.
+     Requires `marketplace.sell` in the seller's organisation. The stored object and its row go. Audited
+    as `marketplace.data_room.document_removed`.
 
     Args:
         listing_id (UUID):
@@ -99,7 +100,8 @@ def sync(
 ) -> Any | Error | None:
     """Take a document out of your listing's data room (seller).
 
-     The stored object and its row go. Audited as `marketplace.data_room.document_removed`.
+     Requires `marketplace.sell` in the seller's organisation. The stored object and its row go. Audited
+    as `marketplace.data_room.document_removed`.
 
     Args:
         listing_id (UUID):
@@ -128,7 +130,8 @@ async def asyncio_detailed(
 ) -> Response[Any | Error]:
     """Take a document out of your listing's data room (seller).
 
-     The stored object and its row go. Audited as `marketplace.data_room.document_removed`.
+     Requires `marketplace.sell` in the seller's organisation. The stored object and its row go. Audited
+    as `marketplace.data_room.document_removed`.
 
     Args:
         listing_id (UUID):
@@ -160,7 +163,8 @@ async def asyncio(
 ) -> Any | Error | None:
     """Take a document out of your listing's data room (seller).
 
-     The stored object and its row go. Audited as `marketplace.data_room.document_removed`.
+     Requires `marketplace.sell` in the seller's organisation. The stored object and its row go. Audited
+    as `marketplace.data_room.document_removed`.
 
     Args:
         listing_id (UUID):

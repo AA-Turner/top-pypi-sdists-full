@@ -351,7 +351,7 @@ def discover_source_files(
         blob_shas maps each accepted path to its GitHub blob SHA for
         incremental diff.
     """
-    import pathspec
+    from .. import ignore_lines
 
     max_files = get_max_index_files(max_files)
     max_size = get_max_file_size(max_size)
@@ -360,8 +360,7 @@ def discover_source_files(
     gitignore_spec = None
     if gitignore_content:
         try:
-            gitignore_spec = pathspec.PathSpec.from_lines(
-                "gitignore",
+            gitignore_spec = ignore_lines.from_lines(
                 gitignore_content.split("\n")
             )
         except Exception:
@@ -372,7 +371,7 @@ def discover_source_files(
     extra_spec = None
     if effective_extra:
         try:
-            extra_spec = pathspec.PathSpec.from_lines("gitignore", effective_extra)
+            extra_spec = ignore_lines.from_lines(effective_extra)
         except Exception:
             pass
 
@@ -985,6 +984,7 @@ async def index_repo(
             git_head="" if failed else current_tree_sha,
             imports=file_imports,
             file_blob_shas=blob_shas,
+            replace_newer=True,
         )
         record_coverage(len(source_file_list), len(no_symbols_files), failed, rebuilt=True)
 

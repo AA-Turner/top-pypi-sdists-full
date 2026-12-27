@@ -387,14 +387,24 @@ fn passthrough_non_ascii_chord_key_is_swallowed_whole_or_folded() {
     assert!(!session.route_bytes(&[0x02, kanji[0]]));
     assert!(!session.route_bytes(&kanji[1..]));
     assert!(!session.prefix_pending, "the character ends the chord");
+    let shown = session.flash.as_ref().map(|f| f.text.clone());
     assert!(
-        session
-            .flash
-            .as_deref()
-            .is_some_and(|f| f.contains("ASCII")),
-        "the hint names the fix: {:?}",
-        session.flash
+        shown.as_deref().is_some_and(|f| f.contains("ASCII")),
+        "the hint names the fix: {shown:?}"
     );
+    // A second hint late in the first one's life gets its own lifetime,
+    // and still clears.
+    for _ in 0..super::super::Flash::POLLS {
+        session.age_flash();
+    }
+    assert!(!session.route_bytes(&[0x02]));
+    assert!(!session.route_bytes("中".as_bytes()));
+    for _ in 0..super::super::Flash::POLLS {
+        session.age_flash();
+    }
+    assert!(session.flash.is_some(), "the second hint is still up");
+    session.age_flash();
+    assert!(session.flash.is_none(), "and then clears");
     assert!(!session.route_bytes("日本".as_bytes()));
     // Fullwidth ｄ (U+FF44) after the prefix is prefix d: detach.
     let mut chord = vec![0x02];
@@ -741,4 +751,78 @@ fn a_continue_on_a_held_dead_pane_leaves_keyboard_reporting_off() {
     let host = host_bytes();
     assert!(!host.contains("\x1b[>5u"), "{host:?}");
     assert!(!host.contains("\x1b[>4;2m"), "{host:?}");
+}
+
+const PANE_HOST_STATE: &[u8] =
+    b"\x1b]0;PANETITLE\x07\x1b]4;1;#00ff00;200;#010203\x07\x1b]22;wait\x1b\\";
+const SET_AGAIN: [&str; 3] = [
+    "\x1b]2;PANETITLE\x07",
+    "\x1b]4;200;#010203\x07",
+    "\x1b]22;wait\x1b\\",
+];
+
+fn state_session(tag: &str) -> Session {
+    let (_rx, mut session) = scripted_passthrough(tag, &[]);
+    session.emulator = render::PaneEmulator::shadow(80, 23);
+    let event = TmuxNotification::Output {
+        pane_id: "%0".to_string(),
+        data: PANE_HOST_STATE.to_vec(),
+        generation: None,
+    };
+    session.handle_event(&event, &mut StatusDirty::dirty());
+    session
+}
+
+fn set_again(what: &str) {
+    let host = HOST_BYTES.with_borrow(|host| String::from_utf8_lossy(host).into_owned());
+    for set in SET_AGAIN {
+        assert!(host.contains(set), "{what}: {set:?} missing in {host:?}");
+    }
+}
+
+/// Every return from a stop sets the pane's title, palette and pointer again,
+/// with a resize redraw between.
+#[test]
+fn each_stop_and_fg_sets_the_panes_host_state_again() {
+    let mut session = state_session("pt-state-stop");
+    for cycle in 1..=3 {
+        HOST_BYTES.with_borrow_mut(Vec::clear);
+        session.resume_after_stop();
+        set_again(&format!("cycle {cycle}"));
+        session.redraw_at_grid((80, 24), true);
+    }
+}
+
+/// So does a switch back to the pane.
+#[test]
+fn a_switch_back_sets_the_panes_host_state_again() {
+    let mut session = state_session("pt-state-switch");
+    session.switch_to_pane("%1");
+    HOST_BYTES.with_borrow_mut(Vec::clear);
+    session.switch_to_pane("%0");
+    set_again("switch");
+}
+
+/// Resets, queries and split chunks in the record.
+#[test]
+fn the_host_state_record_follows_resets() {
+    let restored = |chunks: &[&[u8]]| {
+        let mut modes = reporting::HostModes::default();
+        for chunk in chunks {
+            modes.feed(chunk);
+        }
+        String::from_utf8(modes.restore()).expect("utf-8")
+    };
+    assert_eq!(
+        restored(&[b"\x1b]4;20", b"0;red\x1b", b"\\"]),
+        "\x1b]4;200;red\x07"
+    );
+    assert_eq!(restored(&[b"\x1b]4;200;?\x07\x1b]4;3;red\x07"]), "");
+    assert_eq!(
+        restored(&[b"\x1b]4;20;red;21;blue\x07\x1b]104;20\x07"]),
+        "\x1b]4;21;blue\x07"
+    );
+    assert_eq!(restored(&[b"\x1b]4;20;red\x07\x1b]104\x07"]), "");
+    assert_eq!(restored(&[b"\x1b]22;wait\x07\x1b]22;\x07"]), "");
+    assert_eq!(restored(&[b"\x1b]4;20;red\x07\x1b]22;wait\x07\x1bc"]), "");
 }

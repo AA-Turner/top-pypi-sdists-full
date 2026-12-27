@@ -74,6 +74,8 @@ _HOMES = {
     "_queued_origin": "probe.sdk.delivery.transport.headers",
     "queued_origin_scope": "probe.sdk.delivery.transport.headers",
     "_write_origin_header": "probe.sdk.delivery.transport.headers",
+    "get_queued_surface": "probe.sdk.delivery.transport.headers",
+    "use_queued_surface": "probe.sdk.delivery.transport.headers",
     "_DEVICE_REPORTING_SURFACES": "probe.sdk.delivery.transport.headers",
     "_device_headers_for": "probe.sdk.delivery.transport.headers",
     # probe.sdk.delivery.transport.notices

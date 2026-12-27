@@ -508,6 +508,11 @@ class DjangoRQConfig(BaseModel):
             # Config not available yet or import error - skip demo task
             pass
 
+        # Jobs of the installed extensions the config lists. Not in a try: they run, or the project says why not
+        from django_cfg.core.state import get_current_config as current_config
+        for extension in getattr(current_config(), "extensions", None) or []:
+            all_schedules.extend(extension.schedules())
+
         # Auto-discover schedules from extensions
         try:
             from django_cfg.core.state import get_current_config
@@ -583,6 +588,15 @@ class DjangoRQConfig(BaseModel):
                 schedules.extend(config.indexnow.get_rq_schedules())
             except Exception:
                 pass
+
+        if getattr(config, 'form_checks', None):
+            schedules.extend(config.form_checks[0].get_rq_schedules())  # one job looks at all of them
+
+        # Leads that wait for the CRM. Not hidden when it fails: a lead would wait for ever.
+        from django_cfg.modules.django_leads.__cfg__ import receivers_of
+
+        for receiver in list(receivers_of(config).values())[:1]:  # one job looks at all of them
+            schedules.extend(receiver.get_rq_schedules())
 
         # Notion lead outbox sweeper, when django_notion is enabled
         if getattr(config, 'notion', None):

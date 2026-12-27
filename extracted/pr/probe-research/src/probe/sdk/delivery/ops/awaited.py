@@ -15,6 +15,7 @@ import time
 from typing import TYPE_CHECKING, Any, Callable, Iterator, NoReturn
 
 from probe.foundation.compat.compat import StrEnum
+from probe.foundation.idempotency import read_path
 
 from ... import errors
 from ...routes import UNPLACED_PROJECT
@@ -24,6 +25,7 @@ from .ops import (AFTER_KEY, CATALOG_HOST, CATALOG_MANIFEST, CHILD_CREATE_KIND, 
                   ORDER_ONLY_KINDS, READ_AFTER_KEY, READ_LANE_PREFIX, WAITS_FOR_RUN_KEY,
                   get_dataset_lane)
 from .dataset_refs import ANY_DATASET, get_read_datasets, get_registered_dataset
+from .thread_refs import get_thread_names
 
 if TYPE_CHECKING:
     from ..journal.journal import Journal
@@ -55,7 +57,7 @@ _EDGE_ENDS = ("source", "target")
 #: `decision add`'s route: a target of type `experiment` is an id or a slug the route resolves.
 _DECISIONS = re.compile(r"^/v1/projects/[^/]+/decisions$")
 #: The paths whose path or body may name a project or experiment slug: every other route is never read for one.
-_NAMING_PREFIXES = ("/v1/projects", "/v1/workspaces/")
+_NAMING_PREFIXES = ("/v1/projects", "/v1/workspaces/", "/v1/threads/")
 #: How long a settled create's entry is kept beside the queue for writes still bound to it: past a day's transient
 #: budget and a day's dead-letter retry with days spare, as a key's life is (`KEY_TTL_SECONDS`).
 SETTLED_ENTRY_SECONDS = 7 * 24 * 3600
@@ -127,7 +129,7 @@ def get_created_scope(method: str, path: str, body: Any) -> dict | None:
 def can_name_scope(path: str) -> bool:
     """Whether a write to ``path`` may name a project or experiment by slug (`get_named_scopes`): a cheap test, so
     no file is read for any other write."""
-    bare = str(path or "").partition("?")[0]
+    bare = read_path(str(path or ""))
     return bare.startswith(_NAMING_PREFIXES) or bare == EDGES_PATH
 
 
@@ -151,7 +153,9 @@ def get_named_scopes(path: str, body: Any) -> list[tuple[str, tuple[str, ...]]]:
     for ref, kinds in named:
         if ref and ref != UNPLACED_PROJECT and not _UUID.fullmatch(ref):
             found[ref] = tuple(dict.fromkeys((*found.get(ref, ()), *kinds)))
-    return list(found.items())
+    # Each kind on its own: a newer experiment Probe refused must not hide the project still to be created.
+    return [*found.items(), *((slug, kind) for slug in get_thread_names(str(path or ""), body)
+                                if not _UUID.fullmatch(slug) for kind in (PROJECT, EXPERIMENT))]
 
 
 def get_run_home_scopes(create: dict) -> list[tuple[str, tuple[str, ...]]]:

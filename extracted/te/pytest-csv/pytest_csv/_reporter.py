@@ -17,25 +17,28 @@
 # ----------------------------------------------------------------------
 
 import csv
+import math
 import os
 
 import pytest
-import six
+
+from .column import *
+
+# Columns that are omitted when tests are only collected.
+RESULT_COLUMNS = {STATUS, SUCCESS, MESSAGE, DURATION, DURATION_FORMATTED, PROPERTIES, PROPERTIES_AS_COLUMNS, WORKER}
 
 
-class CSVReporter(object):
-    def __init__(self,
-                 csv_path,
-                 columns,
-                 delimiter,
-                 quote_char):
+class CSVReporter:
+    def __init__(self, csv_path, columns, delimiter, quote_char):
         self._csv_path = csv_path
         self._columns = columns
         self._delimiter = delimiter
         self._quote_char = quote_char
         self._rows = []
+        self._written = False
+        self._indexes = {}
 
-    @pytest.mark.hookwrapper
+    @pytest.hookimpl(hookwrapper=True)
     def pytest_runtest_makereport(self, item, call):
         outcome = yield
         report = outcome.get_result()
@@ -43,53 +46,78 @@ class CSVReporter(object):
         if report.when != 'call' and report.passed:
             return
 
-        report._csv_rows = {column_id: dict(column(item, report)) if callable(column) else {column_id: str(column)}
-                            for column_id, column in six.iteritems(self._columns)}
+        if not self._indexes:
+            self._indexes = {item: index for index, item in enumerate(item.session.items)}
+        report._csv_index = self._indexes.get(item, math.inf)
+        report._csv_outcome = report.outcome
+        report._csv_rows = {
+            column_id: dict(column(item, report)) if callable(column) else {column_id: str(column)}
+            for column_id, column in self._columns.items()
+        }
 
+    # After the terminal reporter, which changes the outcome of the tests containing failed subtests.
+    @pytest.hookimpl(trylast=True)
     def pytest_runtest_logreport(self, report):
         rows = getattr(report, '_csv_rows', None)
         if rows is not None:
-            self._rows.append(rows)
+            if report.outcome != report._csv_outcome:
+                for column_id in (STATUS, SUCCESS, MESSAGE):
+                    # These builtin columns do not use the item, which is not available with pytest-xdist.
+                    if self._columns.get(column_id) is BUILTIN_COLUMNS_REGISTRY[column_id]:
+                        rows[column_id] = dict(self._columns[column_id](None, report))
+            self._rows.append((report._csv_index, rows))
         elif report.when == '???':
-            # A worker crashed, and xdist called logreport with a fake report the master generated
-            rows = {}
-            for column_id, column in six.iteritems(self._columns):
-                if callable(column):
-                    try:
-                        column_val = dict(column(None, report))  # The item isn't available - the master doesn't run collection
-                    except Exception:
-                        column_val = {}
-                else:
-                    column_val = {column_id: str(column)}
-                rows[column_id] = column_val
-            self._rows.append(rows)
+            # A worker crashed, and xdist called logreport with a fake report. The item is not available.
+            self._rows.append((math.inf, self._make_partial_row(None, report)))
+
+    def pytest_collection_finish(self, session):
+        if session.config.option.collectonly:
+            self._rows = [(index, self._make_partial_row(item, None)) for index, item in enumerate(session.items)]
+
+    def _make_partial_row(self, item, report):
+        row = {}
+        for column_id, column in self._columns.items():
+            if not callable(column):
+                row[column_id] = {column_id: str(column)}
+            elif report is None and column_id in RESULT_COLUMNS:
+                row[column_id] = {}
+            else:
+                try:
+                    row[column_id] = dict(column(item, report))
+                except Exception:
+                    # Custom columns may not support a missing item or report.
+                    row[column_id] = {}
+        return row
 
     def pytest_sessionfinish(self, session):
-        if not self._rows or hasattr(session.config, 'slaveinput'):
+        if not self._rows or hasattr(session.config, 'workerinput'):
             return
 
         directory = os.path.dirname(self._csv_path)
         if directory and not os.path.exists(directory):
             os.makedirs(directory)
 
-        headers = {column_id: list(sorted(set(header
-                                              for row in self._rows
-                                              for header in six.iterkeys(row[column_id]))))
-                   for column_id in six.iterkeys(self._columns)}
+        # With pytest-xdist, tests are reported in the order they finish.
+        rows = [row for _, row in sorted(self._rows, key=lambda row: row[0])]
 
-        with open(self._csv_path, 'w', newline='') as out:
+        headers = {
+            column_id: list(sorted(set(header for row in rows for header in row[column_id])))
+            for column_id in self._columns
+        }
+
+        with open(self._csv_path, 'w', newline='', encoding='utf-8') as out:
             writer = csv.writer(out, delimiter=self._delimiter, quotechar=self._quote_char, quoting=csv.QUOTE_MINIMAL)
 
-            writer.writerow([header
-                             for column_id in six.iterkeys(self._columns)
-                             for header in headers[column_id]])
+            writer.writerow([header for column_id in self._columns for header in headers[column_id]])
 
-            for row in self._rows:
-                writer.writerow([row[column_id].get(header, '')
-                                 for column_id in six.iterkeys(self._columns)
-                                 for header in headers[column_id]])
+            for row in rows:
+                writer.writerow(
+                    [row[column_id].get(header, '') for column_id in self._columns for header in headers[column_id]]
+                )
 
+        self._written = True
         session.config.hook.pytest_csv_written(csv_path=self._csv_path)
 
     def pytest_terminal_summary(self, terminalreporter):
-        terminalreporter.write_sep('-', 'CSV report: %s' % self._csv_path)
+        if self._written:
+            terminalreporter.write_sep('-', f'CSV report: {self._csv_path}')

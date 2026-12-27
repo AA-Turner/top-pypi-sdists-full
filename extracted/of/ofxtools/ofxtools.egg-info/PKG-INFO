@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: ofxtools
-Version: 1.2.1
+Version: 1.4.0
 Summary: Library for working with Open Financial Exchange (OFX) data
 Author-email: Christopher Singley <csingley@gmail.com>
 License-Expression: GPL-3.0-only
@@ -22,11 +22,11 @@ Classifier: Operating System :: OS Independent
 Classifier: Natural Language :: English
 Classifier: Programming Language :: Python
 Classifier: Programming Language :: Python :: 3 :: Only
-Classifier: Programming Language :: Python :: 3.10
 Classifier: Programming Language :: Python :: 3.11
 Classifier: Programming Language :: Python :: 3.12
 Classifier: Programming Language :: Python :: 3.13
-Requires-Python: >=3.10
+Classifier: Programming Language :: Python :: 3.14
+Requires-Python: >=3.11
 Description-Content-Type: text/x-rst
 License-File: LICENSE
 Provides-Extra: net
@@ -37,9 +37,10 @@ Requires-Dist: pytest-cov; extra == "dev"
 Requires-Dist: coverage; extra == "dev"
 Requires-Dist: coveralls; extra == "dev"
 Requires-Dist: mypy==2.5.0; extra == "dev"
+Requires-Dist: pyright==1.1.414; extra == "dev"
 Requires-Dist: ruff==0.17.8; extra == "dev"
 Requires-Dist: ipdb; extra == "dev"
-Requires-Dist: types-pytz; extra == "dev"
+Requires-Dist: keyring; extra == "dev"
 Requires-Dist: types-requests; extra == "dev"
 Dynamic: license-file
 
@@ -128,7 +129,7 @@ a `bug tracker`_.
 
 Installation Dependencies
 -------------------------
-``ofxtools`` requires Python version 3.10+, and depends only on the standard
+``ofxtools`` requires Python version 3.11+, and depends only on the standard
 library (no external dependencies).
 
 

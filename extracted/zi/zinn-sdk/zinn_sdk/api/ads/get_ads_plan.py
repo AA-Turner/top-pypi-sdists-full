@@ -95,9 +95,11 @@ def sync_detailed(
     `managed_spend_usd` is the sum of the monthly ceilings set now (`null` when a ceiling's currency has
     no stored FX rate). `addons` counts the Extra-accounts (+10) and Extra-spend (+$25k) blocks applied.
     `overage.automatic` is the Agency plan: spend above the allowance is billed on the renewal at +$99
-    per extra $25k (`overage.blocks`, `overage.usd_minor`). `click_shield.source` is `hosting` when a
-    Zinn® hosting plan includes it free, `addon` when bought, `plan`, `staff` or `none`. Plans are
-    bought through the cart like any plan (`listInAppCatalogPlans`, `product_line=zinn_ads`).
+    per extra $25k (`overage.blocks`, `overage.usd_minor`), in the subscription's own currency
+    (`overage.price_minor`, `overage.block_minor`, `overage.currency`). `click_shield.source` is
+    `hosting` when a Zinn® hosting plan includes it free, `addon` when bought, `plan`, `staff` or
+    `none`. Plans are bought through the cart like any plan (`listInAppCatalogPlans`,
+    `product_line=zinn_ads`).
 
     Args:
         org_id (UUID | Unset):
@@ -136,9 +138,11 @@ def sync(
     `managed_spend_usd` is the sum of the monthly ceilings set now (`null` when a ceiling's currency has
     no stored FX rate). `addons` counts the Extra-accounts (+10) and Extra-spend (+$25k) blocks applied.
     `overage.automatic` is the Agency plan: spend above the allowance is billed on the renewal at +$99
-    per extra $25k (`overage.blocks`, `overage.usd_minor`). `click_shield.source` is `hosting` when a
-    Zinn® hosting plan includes it free, `addon` when bought, `plan`, `staff` or `none`. Plans are
-    bought through the cart like any plan (`listInAppCatalogPlans`, `product_line=zinn_ads`).
+    per extra $25k (`overage.blocks`, `overage.usd_minor`), in the subscription's own currency
+    (`overage.price_minor`, `overage.block_minor`, `overage.currency`). `click_shield.source` is
+    `hosting` when a Zinn® hosting plan includes it free, `addon` when bought, `plan`, `staff` or
+    `none`. Plans are bought through the cart like any plan (`listInAppCatalogPlans`,
+    `product_line=zinn_ads`).
 
     Args:
         org_id (UUID | Unset):
@@ -172,9 +176,11 @@ async def asyncio_detailed(
     `managed_spend_usd` is the sum of the monthly ceilings set now (`null` when a ceiling's currency has
     no stored FX rate). `addons` counts the Extra-accounts (+10) and Extra-spend (+$25k) blocks applied.
     `overage.automatic` is the Agency plan: spend above the allowance is billed on the renewal at +$99
-    per extra $25k (`overage.blocks`, `overage.usd_minor`). `click_shield.source` is `hosting` when a
-    Zinn® hosting plan includes it free, `addon` when bought, `plan`, `staff` or `none`. Plans are
-    bought through the cart like any plan (`listInAppCatalogPlans`, `product_line=zinn_ads`).
+    per extra $25k (`overage.blocks`, `overage.usd_minor`), in the subscription's own currency
+    (`overage.price_minor`, `overage.block_minor`, `overage.currency`). `click_shield.source` is
+    `hosting` when a Zinn® hosting plan includes it free, `addon` when bought, `plan`, `staff` or
+    `none`. Plans are bought through the cart like any plan (`listInAppCatalogPlans`,
+    `product_line=zinn_ads`).
 
     Args:
         org_id (UUID | Unset):
@@ -211,9 +217,11 @@ async def asyncio(
     `managed_spend_usd` is the sum of the monthly ceilings set now (`null` when a ceiling's currency has
     no stored FX rate). `addons` counts the Extra-accounts (+10) and Extra-spend (+$25k) blocks applied.
     `overage.automatic` is the Agency plan: spend above the allowance is billed on the renewal at +$99
-    per extra $25k (`overage.blocks`, `overage.usd_minor`). `click_shield.source` is `hosting` when a
-    Zinn® hosting plan includes it free, `addon` when bought, `plan`, `staff` or `none`. Plans are
-    bought through the cart like any plan (`listInAppCatalogPlans`, `product_line=zinn_ads`).
+    per extra $25k (`overage.blocks`, `overage.usd_minor`), in the subscription's own currency
+    (`overage.price_minor`, `overage.block_minor`, `overage.currency`). `click_shield.source` is
+    `hosting` when a Zinn® hosting plan includes it free, `addon` when bought, `plan`, `staff` or
+    `none`. Plans are bought through the cart like any plan (`listInAppCatalogPlans`,
+    `product_line=zinn_ads`).
 
     Args:
         org_id (UUID | Unset):

@@ -59,6 +59,7 @@ from ..trajectory.model import (
     RouteOppositePose,
     RouteRoadsidePose,
     TrajectoryVertex,
+    near_side_to_centre,
     placed_against_entity,
 )
 from ..route.active import lane_place
@@ -67,6 +68,7 @@ from ..trajectory.resolve import (
     resolve_along_lane,
     resolve_position,
     road_height,
+    road_height_near,
 )
 from ..utils.clearance import HIDDEN_BELOW_M
 from .base import BaseAction, TickTiming
@@ -159,6 +161,11 @@ _PENDING_LIFT_M: float = 0.5
 def standing_props() -> list[str]:
     """The names of the props standing now."""
     return list(_STANDING.keys())
+
+
+def standing_prop(name: str) -> Optional["carla.Actor"]:
+    """The actor of the prop *name* standing now; ``None`` for none."""
+    return _STANDING.get(name)
 
 
 def prop_name(actor_id: int) -> Optional[str]:
@@ -942,8 +949,13 @@ class SpawnAction(BaseAction):
         half_width: float,
     ) -> Optional[tuple[float, float, float, float]]:
         """:meth:`_place` for the place *at*: shifted along *lane_given*
-        where given, else along the lane *at* is on."""
+        where given, else along the lane *at* is on.  A roadside place
+        written to the thing's near side is out by its half extent across
+        the route (*half_length* x *half_width*, as it is spawned, #4288)."""
         position = at.position
+        if isinstance(position, RouteRoadsidePose):
+            roadside: RouteRoadsidePose = position
+            position = near_side_to_centre(roadside, half_length, half_width)
         # An entity parked under the map (spawned hidden, not brought in yet)
         # is not in the scene: nothing is placed against it, as against one
         # not in the world -- unless brought in on this very frame, which the
@@ -963,7 +975,7 @@ class SpawnAction(BaseAction):
         # crosswalk or roadside route pose) is on the road surface under it,
         # as a trajectory's vertex is (#3441).
         if z0 is None:
-            due_z = _road_z(world, x0, y0, _height_hint(position, reference))
+            due_z = road_height_near(world, x0, y0, _height_hint(position, reference))
         else:
             due_z = float(z0)
         due_yaw = 0.0
@@ -1010,7 +1022,7 @@ class SpawnAction(BaseAction):
                 further: Lanelet2Pose = on
                 x1, y1, z1, yaw1 = resolve_position(further, reference.pose)
                 if z1 is None:
-                    there_z = _road_z(world, x1, y1, due_z)
+                    there_z = road_height_near(world, x1, y1, due_z)
                 else:
                     there_z = float(z1)
                 there_yaw = 0.0
@@ -1155,20 +1167,6 @@ def _height_hint(
         return float(reference.pose(against).z)
     except ValueError:
         return 0.0
-
-
-def _road_z(world: "carla.World", x: float, y: float, hint: float) -> float:
-    """The road surface's height under CARLA ``(x, y)``, read near *hint*
-    (:func:`~..trajectory.resolve.road_height`, as a trajectory reads a vertex
-    without a height); *hint* where CARLA has no road there."""
-    try:
-        carla_map = run_carla_map(world)
-    except (AttributeError, RuntimeError):
-        return hint
-    surface = road_height(carla_map)(x, y, hint)
-    if surface is None:
-        return hint
-    return float(surface)
 
 
 def _along_lane(

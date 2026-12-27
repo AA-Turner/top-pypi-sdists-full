@@ -255,24 +255,18 @@ def summarize_file_changes(targets: list[dict]) -> list[dict]:
 
 # ── Template filters ────────────────────────────────────────────────
 
-# Readable on GitHub's light and dark backgrounds.
-_GREEN = '#2da44e'
-_RED = '#e5534b'
-
-
-def _colored(text: str, color: str) -> str:
-    """Text in a color. GitHub removes styles from comments, so it is a math
-    expression; the backticks keep Markdown from changing the TeX."""
-    return rf"$`\color{{{color}}}{{\textsf{{{text}}}}}`$"
+# Posted comments keep loading these files from main: do not move or remove them.
+_IMAGES = 'https://raw.githubusercontent.com/membrowse/membrowse-action/main/comment-action/images'
+_UP = f'<img src="{_IMAGES}/up.svg" alt="▲" height="10">'
+_DOWN = f'<img src="{_IMAGES}/down.svg" alt="▼" height="10">'
 
 
 def colored_delta(region: dict) -> str:
-    """A region's change: a green triangle up for growth, a red one down for
-    shrinkage (the colors of a git diff), and the number of bytes."""
-    size = f"{abs(region['delta']):,} B"
-    if region['delta'] > 0:
-        return _colored(f"▲ {size}", _GREEN)
-    return _colored(f"▼ {size}", _RED)
+    """A region's change: a red triangle up for growth, a green one down for
+    shrinkage, and the number of bytes. The triangles are images because the
+    GitHub mobile app shows colored text (a math expression) as its source."""
+    triangle = _UP if region['delta'] > 0 else _DOWN
+    return f"{triangle} {abs(region['delta']):,} B"
 
 
 def size_str(size: int) -> str:
@@ -289,13 +283,27 @@ _NEARLY_FULL = 90
 _ALMOST_NO_SPACE = 95
 
 
+def percent_str(percent: float) -> str:
+    """A region's utilization with two decimals. 0% and 100% are kept for
+    exactly empty and exactly full regions: a value that would only round to
+    one of them is shown as 0.01%, 99.99% or 100.01%."""
+    if percent in (0, 100):
+        return f"{percent:.0f}%"
+    text = f"{percent:.2f}%"
+    if text == '0.00%':
+        return '0.01%'
+    if text == '100.00%':
+        return '99.99%' if percent < 100 else '100.01%'
+    return text
+
+
 def utilization(region: dict) -> str:
     """How full a region is, marked yellow or red when close to its limit;
     empty without a limit."""
     if not region.get('limit_size'):
         return ''
     percent = region['utilization_pct']
-    text = f"{percent:.1f}%"
+    text = percent_str(percent)
     if percent >= _ALMOST_NO_SPACE:
         return f":red_circle: {text}"
     if percent >= _NEARLY_FULL:

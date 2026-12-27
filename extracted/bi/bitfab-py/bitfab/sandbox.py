@@ -25,6 +25,8 @@ SANDBOX_FIXTURE_PREFIX = "sandbox:"
 NO_RECORDING = "no-recording"
 STARTED_EMPTY = "empty"
 STARTED_WITH_NOTHING = (NO_RECORDING, STARTED_EMPTY)
+RECORDING_TRACE_KEY = "recordingTraceId"
+SANDBOXES_WITH_RECORDING_CHECK = ("Browserbase",)
 
 
 @dataclass(frozen=True)
@@ -164,7 +166,12 @@ class Sandbox:
 
 @dataclass(frozen=True)
 class LiveSandbox(Sandbox):
-    pass
+    recording_trace_id: str | None = None
+    load_recording: Callable[[], bool] | None = None
+
+
+def serves_recording_in_seed(sandbox: Sandbox) -> bool:
+    return isinstance(sandbox, LiveSandbox) and sandbox.recording_trace_id is not None
 
 
 def is_live_sandbox(sandbox: Sandbox) -> bool:
@@ -179,6 +186,7 @@ def _as_stored(_start_ctx: SandboxStartCtx, value: Any) -> Any:
 class SandboxStoreBinding:
     read: Callable[[str], dict[str, Any] | None]
     write: Callable[[dict[str, Any]], Any]
+    read_saved: Callable[[str], dict[str, Any] | None] | None = None
 
     def write_states(self, states: dict[str, Any]) -> None:
         if states:
@@ -239,6 +247,24 @@ class SandboxSession:
                 await run()
             except Exception as error:
                 self.fail(error)
+
+    def has_work_at_item_end(self) -> bool:
+        with self._lock:
+            return bool(self._at_item_end)
+
+    def load_linked_recordings(self) -> None:
+        for sandbox in self.sandboxes:
+            if (
+                isinstance(sandbox, LiveSandbox)
+                and sandbox.recording_trace_id is not None
+                and sandbox.load_recording is not None
+            ):
+                sandbox.load_recording()
+
+    def saved_state(self, name: str) -> Any:
+        if self.store is None or self.store.read_saved is None:
+            return None
+        return (self.store.read_saved(name) or {}).get("state")
 
     def fail(self, error: BaseException) -> None:
         with self._lock:
@@ -633,6 +659,39 @@ def sandbox_active(name: str) -> bool:
         return False
     ctx = _replay_context.get()
     return bool(ctx and ctx.get("db_branch_lease"))
+
+
+def sandbox_has_recording(name: str) -> bool:
+    """Whether the sandbox named ``name`` has a recording to answer from in the current replay item or ``seed_trace`` call.
+
+    Ask it before you choose between the sandbox and a stand-in of your own.
+    It is true when the original trace, or the trace its recording is linked
+    to with ``recording_trace_id``, recorded calls the sandbox can serve. It
+    is false when there are none, when the sandbox is off, and outside a
+    replay or a seed. When the linked trace cannot be read or has no
+    recording, it returns true and the replay item fails with an error naming
+    that trace, so a broken link is never mistaken for having no recording.
+
+    Args:
+        name: The sandbox's name. Only ``"Browserbase"`` for now.
+
+    Raises:
+        ValueError: For any other name.
+    """
+    if name not in SANDBOXES_WITH_RECORDING_CHECK:
+        raise ValueError(
+            f"sandbox_has_recording cannot check {name!r}. It takes "
+            f"{', '.join(repr(n) for n in SANDBOXES_WITH_RECORDING_CHECK)}."
+        )
+    session = current_session()
+    sandbox = session.find_named(name) if session is not None else None
+    if not isinstance(sandbox, LiveSandbox) or sandbox.load_recording is None:
+        return False
+    try:
+        return sandbox.load_recording()
+    except Exception as error:
+        fail_replay_item(error)
+        return True
 
 
 def sandbox_state(name: str) -> Any:

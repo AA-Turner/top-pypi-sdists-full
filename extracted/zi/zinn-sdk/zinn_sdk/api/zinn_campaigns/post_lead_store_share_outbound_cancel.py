@@ -103,8 +103,11 @@ def sync_detailed(
     `request_id` of the calling project that is still `queued` or `sent` becomes `cancelled` (with
     `reason`, default `cancelled`) and every sequence step not yet sent stops; a step already sent is
     not recalled. Rows of another project, unknown ids and rows already ended or cancelled are left as
-    they are and counted `unchanged`, so a repeat call cancels 0. A later reply on a cancelled row is
-    still reported through `/outbound/status`. Audited (`leadstore.outbound.cancel`). At most 5000 ids.
+    they are and counted `unchanged`, so a repeat call cancels 0. The reasons `unsubscribed`,
+    `complained`, `opt_out` and `erased` are a person's own request: the address of every named row,
+    ended rows included, also goes on the shared stop list for all projects. Any other reason never
+    does. A later reply on a cancelled row is still reported through `/outbound/status`. Audited
+    (`leadstore.outbound.cancel`). At most 5000 ids.
 
     Args:
         project (PostLeadStoreShareOutboundCancelProject):
@@ -148,8 +151,11 @@ def sync(
     `request_id` of the calling project that is still `queued` or `sent` becomes `cancelled` (with
     `reason`, default `cancelled`) and every sequence step not yet sent stops; a step already sent is
     not recalled. Rows of another project, unknown ids and rows already ended or cancelled are left as
-    they are and counted `unchanged`, so a repeat call cancels 0. A later reply on a cancelled row is
-    still reported through `/outbound/status`. Audited (`leadstore.outbound.cancel`). At most 5000 ids.
+    they are and counted `unchanged`, so a repeat call cancels 0. The reasons `unsubscribed`,
+    `complained`, `opt_out` and `erased` are a person's own request: the address of every named row,
+    ended rows included, also goes on the shared stop list for all projects. Any other reason never
+    does. A later reply on a cancelled row is still reported through `/outbound/status`. Audited
+    (`leadstore.outbound.cancel`). At most 5000 ids.
 
     Args:
         project (PostLeadStoreShareOutboundCancelProject):
@@ -188,8 +194,11 @@ async def asyncio_detailed(
     `request_id` of the calling project that is still `queued` or `sent` becomes `cancelled` (with
     `reason`, default `cancelled`) and every sequence step not yet sent stops; a step already sent is
     not recalled. Rows of another project, unknown ids and rows already ended or cancelled are left as
-    they are and counted `unchanged`, so a repeat call cancels 0. A later reply on a cancelled row is
-    still reported through `/outbound/status`. Audited (`leadstore.outbound.cancel`). At most 5000 ids.
+    they are and counted `unchanged`, so a repeat call cancels 0. The reasons `unsubscribed`,
+    `complained`, `opt_out` and `erased` are a person's own request: the address of every named row,
+    ended rows included, also goes on the shared stop list for all projects. Any other reason never
+    does. A later reply on a cancelled row is still reported through `/outbound/status`. Audited
+    (`leadstore.outbound.cancel`). At most 5000 ids.
 
     Args:
         project (PostLeadStoreShareOutboundCancelProject):
@@ -231,8 +240,11 @@ async def asyncio(
     `request_id` of the calling project that is still `queued` or `sent` becomes `cancelled` (with
     `reason`, default `cancelled`) and every sequence step not yet sent stops; a step already sent is
     not recalled. Rows of another project, unknown ids and rows already ended or cancelled are left as
-    they are and counted `unchanged`, so a repeat call cancels 0. A later reply on a cancelled row is
-    still reported through `/outbound/status`. Audited (`leadstore.outbound.cancel`). At most 5000 ids.
+    they are and counted `unchanged`, so a repeat call cancels 0. The reasons `unsubscribed`,
+    `complained`, `opt_out` and `erased` are a person's own request: the address of every named row,
+    ended rows included, also goes on the shared stop list for all projects. Any other reason never
+    does. A later reply on a cancelled row is still reported through `/outbound/status`. Audited
+    (`leadstore.outbound.cancel`). At most 5000 ids.
 
     Args:
         project (PostLeadStoreShareOutboundCancelProject):

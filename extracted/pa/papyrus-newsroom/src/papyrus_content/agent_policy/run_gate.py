@@ -49,7 +49,7 @@ class RunDecision:
     reason_code: str | None = None     # not_adopted, disabled, rung_off or paused when nothing starts
     reason: str | None = None          # the same in words, for the run record and the person reading it
     state: Any = field(default=None, compare=False, repr=False)   # the policy as read for this run: the run's gate answers come from it
-    paid: bool | None = None           # the registered definition's `paid`; None when no definition says, which the spend brake counts as paid (PPY-9376f8)
+    paid: bool | None = None           # the registered definition's `paid`, with a free one confirmed (``paid_of``); None when nothing says, which the spend brake counts as paid (PPY-9376f8)
     definition: Any = field(default=None, compare=False, repr=False)   # the registered copy of the agent's definition (``registered_definition``), for the context the run loads (PPY-dd0653)
 
     def run_fields(self) -> dict[str, Any]:
@@ -69,6 +69,17 @@ def registered_paid(row: dict[str, Any]) -> bool | None:
             return None
     paid = definition.get("paid") if isinstance(definition, dict) else None
     return paid if isinstance(paid, bool) else None
+
+
+def paid_of(client, row: dict[str, Any], request: dict[str, Any]) -> bool | None:
+    """Whether this run is paid work. ``paid: false`` counts when it is confirmed for the automation as it stands and the run is of its own procedure
+    (``free_work.py``); otherwise the answer is None, which the spend brake counts as paid."""
+    paid = registered_paid(row)
+    if paid is not False:
+        return paid
+    from .free_work import confirmed_by
+
+    return False if request.get("procedureKey") == row.get("procedureKey") and confirmed_by(client, row) else None
 
 
 def registered_definition(row: dict[str, Any]) -> dict[str, Any] | None:
@@ -132,7 +143,7 @@ class PolicyGate:
         from ..engine_follow_ups import engine_follow_up_of
 
         if engine_follow_up_of(request):
-            return self._decide_engine_follow_up()
+            return self.decide_by_the_sites_pause(paid=False)
         automation_id = (request.get("trigger") or {}).get("automationId")
         if not automation_id:
             return RunDecision(False, reason_code=NOT_ADOPTED, reason="This run names no automation, so no responsibility is adopted for it.")
@@ -150,14 +161,14 @@ class PolicyGate:
             raise PolicyUnreadable(f"The agent policy could not be read: {type(error).__name__}: {error}") from error
         decision = decide_start(state, responsibility, {})
         if decision.start:
-            return RunDecision(True, responsibility, decision.rung, decision.policy_version, state=state, paid=registered_paid(row), definition=registered_definition(row))
+            return RunDecision(True, responsibility, decision.rung, decision.policy_version, state=state, paid=paid_of(self._client, row, request), definition=registered_definition(row))
         code = PAUSED if decision.reason_code == "paused" else RUNG_OFF
         return RunDecision(False, responsibility, decision.rung, decision.policy_version, code, decision.reason)
 
-    def _decide_engine_follow_up(self) -> RunDecision:
-        """One of the engine's own follow-ups (engine_follow_ups.py): no agent is adopted for it and no rung applies; only the site's pause stops it.
+    def decide_by_the_sites_pause(self, *, paid: bool) -> RunDecision:
+        """Work no agent is adopted for, so no rung applies and only the site's pause stops it: one of the engine's own follow-ups (engine_follow_ups.py), or a job (``JobGate``).
 
-        It is free work: it locks and hands a Delivery over, or records a review's deadline, and calls no model. It says ``paid=False`` so the spend brake never holds it at the AI
+        A follow-up is free work: it locks and hands a Delivery over, or records a review's deadline, and calls no model. It says ``paid=False`` so the spend brake never holds it at the AI
         budget (a registered definition is what usually says it, and the engine has none): held there, a scheduled send waits for the next cycle and its Delivery sits Overdue."""
         try:
             state = self._policy.read(self._tenant_id)
@@ -166,4 +177,17 @@ class PolicyGate:
         site = state.document.get("site", {})
         if site.get("paused"):
             return RunDecision(False, reason_code=PAUSED, reason=f"The site is paused: {site.get('pausedReason')}")
-        return RunDecision(True, state=state, paid=False)
+        return RunDecision(True, state=state, paid=paid)
+
+
+class JobGate:
+    """The gate for a job a person started through the staff door (``job_kinds``). It reads the site's policy for its pause and its budget. Whether the job is paid is its registered
+    kind's to say, never the wake's."""
+
+    def __init__(self, policy: Gate, *, paid: bool):
+        self._policy, self._paid = policy, paid
+
+    def decide(self, request: dict) -> RunDecision:
+        if not isinstance(self._policy, PolicyGate):
+            return self._policy.decide(request)
+        return self._policy.decide_by_the_sites_pause(paid=self._paid)

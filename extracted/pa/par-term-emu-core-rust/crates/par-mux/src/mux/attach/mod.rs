@@ -379,6 +379,10 @@ fn outcome_result(outcome: PumpOutcome, path: &std::path::Path) -> Result<(), At
     }
 }
 
+/// How long a query's replies are waited for before a split one is read as
+/// typing.
+pub(crate) const REPLY_WAIT: Duration = Duration::from_secs(2);
+
 /// How the pump ended.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum PumpOutcome {
@@ -396,6 +400,24 @@ enum PumpOutcome {
 /// default lives in `Chords::with_defaults`).
 #[cfg(test)]
 pub(crate) const C_B: u8 = 0x02;
+
+/// The status line's transient cue. A new one starts its own count.
+struct Flash {
+    text: String,
+    polls: u32,
+}
+
+impl Flash {
+    /// Its lifetime in pump polls (~1 s at POLL = 16 ms).
+    const POLLS: u32 = 60;
+
+    fn new(text: impl Into<String>) -> Self {
+        Self {
+            text: text.into(),
+            polls: 0,
+        }
+    }
+}
 
 /// The live attach session: owns the connection, the target pane, and the
 /// status-line state, and runs the byte/key pump.
@@ -480,7 +502,7 @@ struct Session {
     /// A transient confirmation cue drawn once on the status row and
     /// cleared on the next redraw cycle (`config reloaded`, or the
     /// reload's failure text).
-    flash: Option<String>,
+    flash: Option<Flash>,
     /// Bracketed-paste tracking over the raw stdin stream: pasted bytes
     /// skip the prefix scan.
     paste: PasteTracker,
@@ -637,6 +659,8 @@ impl Session {
                     data
                 };
                 write_host(data);
+                self.reporting.row.saw_output();
+                self.draw_owed_status();
                 // The startup repaint flood (the daemon's re-fit repaint
                 // after the handshake's size report lands, amplified by
                 // ConPTY) can wipe the one-shot startup status draw. Output
@@ -736,9 +760,9 @@ impl Session {
                     Some(folded) => Some(folded),
                     None => {
                         self.prefix_pending = false;
-                        self.flash = Some(format!(
+                        self.flash = Some(Flash::new(format!(
                             "prefix {ch}: chords are ASCII keys (switch the input method to ASCII)"
-                        ));
+                        )));
                         self.draw_status();
                         None
                     }
@@ -815,9 +839,19 @@ impl Session {
         }
     }
 
+    /// One pump poll of the flash's lifetime.
+    fn age_flash(&mut self) {
+        if let Some(flash) = self.flash.as_mut() {
+            flash.polls += 1;
+            if flash.polls > Flash::POLLS {
+                self.flash = None;
+            }
+        }
+    }
+
     /// Flash that a chord needs render mode's surfaces.
     fn render_mode_only(&mut self, what: &str) {
-        self.flash = Some(format!("{what}: render mode only"));
+        self.flash = Some(Flash::new(format!("{what}: render mode only")));
         self.draw_status();
     }
 }
@@ -1263,6 +1297,9 @@ pub(crate) fn passthrough_replay(
     reset_tabs: bool,
 ) -> Vec<u8> {
     let mut out = passthrough_host_reset(cols, reset_tabs);
+    // A cursor save left by another pane, on either screen, reads as none:
+    // the replay plants the ones this pane holds.
+    out.extend_from_slice(b"\x1b[?47h\x1b[H\x1b7\x1b[?47l\x1b[H\x1b7");
     // The replay scrolls its history away from the pane's last row, so that
     // row has to be the bottom of the scroll region. No final newline: on
     // that row it would scroll the screen by a line.

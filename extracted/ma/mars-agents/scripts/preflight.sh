@@ -17,6 +17,8 @@ case "$MODE" in
   full)
     cd "$ROOT_DIR"
     run_step cargo fmt --check
+    run_step cargo xtask check
+    run_step cargo test -p xtask
     run_step cargo clippy --all-targets -- -D warnings
     if [[ "${CI:-}" == "true" ]]; then
       run_step cargo test

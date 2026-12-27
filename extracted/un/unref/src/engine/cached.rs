@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use rayon::prelude::*;
-use rustc_hash::FxHashSet;
+use rustc_hash::{FxHashMap, FxHashSet};
 use twox_hash::XxHash3_64;
 
 use crate::cache::{Cache, Entry};
@@ -18,6 +18,7 @@ use crate::models::{Finding, Rule};
 use crate::modules::{Directories, ModuleName, module_name, resolve};
 use crate::references::{FileReads, Owner};
 use crate::resolver::Resolver;
+use crate::timings::Timings;
 
 use super::{Project, Uses, search_path};
 
@@ -67,18 +68,20 @@ pub(super) fn write(
     external: ExternalInputs,
     findings: &[Finding],
 ) {
-    let mut modules = project
+    let module_keys: Vec<u64> = project
         .files
-        .iter()
+        .par_iter()
         .zip(&project.sources)
         .zip(&project.names)
-        .peekable();
+        .map(|((path, source), name)| module_key(path, source, name))
+        .collect();
+    let mut modules = project.files.iter().zip(module_keys).peekable();
     let names: Vec<_> = files
         .iter()
         .enumerate()
         .filter_map(|(index, file)| {
-            let ((path, source), name) = modules.next_if(|((path, _), _)| *path == file)?;
-            Some((index, module_key(path, source, name)))
+            let (_, key) = modules.next_if(|(path, _)| *path == file)?;
+            Some((index, key))
         })
         .collect();
     entry.write(&(keys, names, external, findings));
@@ -88,10 +91,10 @@ pub(super) fn write(
 /// apart from the lines of definitions. Compare all the facts at their previous lines,
 /// after caching the new ones. A difference in serialization order just costs a miss.
 fn edited_lines(cache: &Cache, path: &Path, old: u64, key: &mut u64) -> Option<BTreeMap<u32, u32>> {
-    let before = cache.entry(path, old).read_bytes()?;
+    let before = cache.source(path, old)?;
     let mut facts = analyze_file(path, Some((cache, key))).ok()?;
     let previous = postcard::from_bytes::<FileFacts>(&before).ok()?;
-    // The interface hash includes the new lines. Compare the underlying facts below.
+    // The interface hash can depend on the order of the maps. Compare the underlying facts below.
     facts.interface = previous.interface;
     let definitions = previous.definitions;
     let mut lines = BTreeMap::new();
@@ -122,10 +125,15 @@ pub(super) fn read(
     roots: &[PathBuf],
     files: &[Arc<Path>],
     keys: &mut Vec<u64>,
+    timings: &mut Timings,
 ) -> Option<Vec<Finding>> {
-    let bytes = entry.read_bytes()?;
+    let Some(bytes) = entry.read_bytes() else {
+        timings.note("no earlier check to reuse");
+        return None;
+    };
     let (previous, rest) = postcard::take_from_bytes::<Vec<u64>>(&bytes).ok()?;
     if previous.len() != files.len() {
+        timings.note("files added or removed");
         return None;
     }
     *keys = files
@@ -133,18 +141,18 @@ pub(super) fn read(
         .map(|path| Some(cache.source_key(path, &std::fs::read(path).ok()?)))
         .collect::<Option<_>>()?;
 
-    // Only try a single edit. For larger changes analyze the files in parallel as usual.
-    let mut edits = (0..files.len()).filter(|&i| previous[i] != keys[i]);
-    let edit = if let Some(index) = edits.next() {
-        if edits.next().is_some() {
-            return None;
-        }
-        let path = &files[index];
-        let lines = edited_lines(cache, path, previous[index], &mut keys[index])?;
-        Some((path, lines))
-    } else {
-        None
-    };
+    let changed = previous.iter().zip(&*keys).filter(|(old, new)| old != new);
+    timings.note(format!("changed: {}", changed.count()));
+
+    // The first edit that changes the facts of its file stops the rest. The facts that were found
+    // by then are in the cache for the full check.
+    let edits: FxHashMap<&Path, BTreeMap<u32, u32>> = files
+        .par_iter()
+        .zip(&previous)
+        .zip(keys.par_iter_mut())
+        .filter(|((_, previous), key)| *previous != &**key)
+        .map(|((path, previous), key)| Some((&**path, edited_lines(cache, path, *previous, key)?)))
+        .collect::<Option<_>>()?;
     let (names, rest) = postcard::take_from_bytes::<Vec<(usize, u64)>>(rest).ok()?;
     let directories = Directories::default();
     if !names.par_iter().all(|&(index, key)| {
@@ -163,18 +171,20 @@ pub(super) fn read(
         return None;
     }
     let mut findings: Vec<Finding> = postcard::from_bytes(rest).ok()?;
-    if let Some((path, lines)) = edit {
+    if !edits.is_empty() {
         for finding in &mut findings {
             // A reveal can quote the location of a read in any file, looked up from its source.
             if finding.code == Rule::RevealedUsage {
                 return None;
             }
-            if finding.path == **path {
+            if let Some(lines) = edits.get(&*finding.path) {
                 // An unused module stays at 1:1 and can change the order of findings.
                 if finding.code == Rule::UnusedModule {
                     return None;
                 }
+                // A name is on one line.
                 finding.line = *lines.get(&finding.line)?;
+                finding.end_line = finding.line;
             }
         }
         entry.write(&(keys, names, external, &findings));

@@ -65,7 +65,7 @@ _REDACTION_MARKER = re.compile(r"(?i)^[<\[{(]\s*redacted\b[^>\]})]*[>\]})]$")
 
 def _normalize_key(key: str) -> str:
     """`setCookie`, `SET-COOKIE` and `set_cookie` are one name."""
-    separated = re.sub(r"([A-Z]+)([A-Z][a-z])", r"\1_\2", key)
+    separated = re.sub(r"(?<=[A-Z])([A-Z][a-z])", r"_\1", key)  # never `[A-Z]+` first: it took a long name squared
     separated = re.sub(r"([a-z0-9])([A-Z])", r"\1_\2", separated)
     return re.sub(r"[^a-z0-9]+", "_", separated.lower()).strip("_")
 
@@ -126,6 +126,11 @@ def is_sensitive_key(key: str) -> bool:
     return _is_sensitive_key(key)
 
 
+def _make_name_check() -> Callable[[str], bool]:
+    """`is_sensitive_key` for one pass over every word of a text: each word is read once, and forgotten with the pass."""
+    return functools.lru_cache(maxsize=65_536)(is_sensitive_key)
+
+
 def _is_sensitive_key(key: str) -> bool:
     # Generated dictionary-key placeholders are labels, not credential fields.
     # Re-scrubbing them must not erase their already-scrubbed sibling values.
@@ -151,7 +156,8 @@ def _is_sensitive_key(key: str) -> bool:
 
 #: URL-shaped spans INSIDE a larger string: `TransportError("GET https://h/x?token=S: boom")` has no scheme at
 #: position 0, so parsing the whole value as a URL left its token.
-_EMBEDDED_URL = re.compile(r"(?<![A-Za-z0-9+.-])[A-Za-z][A-Za-z0-9+.-]*://[^\s'\"<>]+")
+_URL_START = re.compile(r"(?<![A-Za-z0-9+.-])[A-Za-z][A-Za-z0-9+.-]*://(?=[^\s'\"<>])")
+_EMBEDDED_URL = re.compile(_URL_START.pattern + r"[^\s'\"<>]+")
 
 
 def _scrub_url(url: str, *, is_typed: bool = False) -> str:
@@ -259,11 +265,11 @@ def _scrub_steps(
     return clean
 
 
-def _scrub_addresses(value: str, *, is_typed: bool = False) -> str:
-    """The first passes: the credentials in addresses and `Authorization` headers."""
+def _scrub_addresses(value: str, *, is_typed: bool = False, known: dict[tuple[bool, str], str] | None = None) -> str:
+    """The first passes: the credentials in addresses and `Authorization` headers. `known`: `scrub_embedded_url`."""
     from .escaped_secrets import scrub_embedded_url
 
-    value = _EMBEDDED_URL.sub(lambda m: scrub_embedded_url(m.group(0), is_typed=is_typed), value)
+    value = _EMBEDDED_URL.sub(lambda m: scrub_embedded_url(m.group(0), is_typed=is_typed, known=known), value)
     return _AUTH_VALUE.sub(lambda m: m.group(1) + "<redacted>", value)
 
 
@@ -276,7 +282,7 @@ def _scrub_prose(
     from .credential_scan.events import _replaced
     from .credential_scan.nested import find_nested_start
 
-    scrubbed = _scrub_addresses(value)
+    scrubbed = _scrub_addresses(value, known=loop.addresses)
     scrubbed, _ = _replaced(scrubbed, scan(
         scrubbed, _decode=should_decode, should_read_markdown=False, should_read_escaped=False))
     out: list[str] = []
@@ -409,8 +415,9 @@ def _find_rests(value: str, keys: list[Finding]) -> Iterator[tuple[int, int]]:
             if escape[0][0] == "&":
                 yield escape.end() - 1, end  # `&amp` was read as the key's own, up to its `;`
     cursor = 0
+    is_sensitive = _make_name_check()
     for key in _ESCAPED_KEY.finditer(value):
-        if key.start() < cursor or not is_sensitive_key(key["key"]):
+        if key.start() < cursor or not is_sensitive(key["key"]):
             continue
         name = _ESCAPED_NAME.match(value, key.start())
         if name is None or read_pair_count(name) or not (pair := _ESCAPED_KEYED_VALUE.match(value, key.start())):
@@ -429,11 +436,12 @@ def _find_escaped_values(text: str, names: Iterable[re.Match[str]]) -> Iterator[
     from .credential_scan.decoding import _MARKDOWN_ESCAPE
 
     cursor = 0
+    is_sensitive = _make_name_check()
     for key in names:
         if key["q"] and (key.start() < cursor or not _ESCAPED_NAME.match(text, key.start())):
             key = _ESCAPED_KEY.match(text, key.start("key")) or key  # the quote before it was the last value's
         start = key.start()
-        if start < cursor or not is_sensitive_key(key["key"]):
+        if start < cursor or not is_sensitive(key["key"]):
             continue
         is_name_new = "\\" in key["key"] or _AFTER_MARKER.search(text, max(0, start - _MARKER_REACH), start)
         if is_name_new or _plain_word_key(key["key"]):
@@ -552,11 +560,13 @@ def default_scrub(value: Any, *, key: str = "") -> Any:
 #: A key `is_sensitive_key` could accept, up to its separator. Case-insensitive and a SUPERSET: every sensitive spelling
 #: (`apiKey`, `X-Amz-Signature`, `hub_token`, `AWS_ACCESS_KEY_ID`) contains one of these stems, and the exact test runs
 #: on whatever this finds.
-_SENSITIVE_KEY_HINT = re.compile(
+_KEY_STEM = re.compile(
     r"(?i)(?:token|secret|passw|pwd|credential|cookie|authorization|sig"
     r"|api[^a-z0-9]*key|private[^a-z0-9]*key|aws[^a-z0-9]*access|wandb)"
-    r"[A-Za-z0-9_.\\-]*[\"']?\s*[:=]"
 )
+_SENSITIVE_KEY_HINT = re.compile(_KEY_STEM.pattern + r"[A-Za-z0-9_.\\-]*[\"']?\s*[:=]")
+#: What follows a stem in it, with or without the separator.
+_AFTER_STEM = re.compile(r"(?i)[A-Za-z0-9_.\\-]*(?P<separator>[\"']?\s*[:=])?")
 
 #: How far before its separator a sensitive key can start, and how far past it
 #: a value can run, for the exact `_KEYED_VALUE` test around a hint. Accepted

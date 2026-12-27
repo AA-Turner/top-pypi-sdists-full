@@ -77,9 +77,9 @@ def sync_detailed(
 ) -> Response[Error | MarketplaceListing]:
     """Start a Zinn®.
 
-     Creates a draft. The listing type's CURRENT schema version is stamped onto it here, once, and never
-    moved — tightening the type's schema later must not retroactively invalidate what was authored under
-    the old one (trap 2).
+     Requires `marketplace.sell` in the seller's organisation. Creates a draft. The listing type's
+    CURRENT schema version is stamped onto it here, once, and never moved — tightening the type's schema
+    later must not retroactively invalidate what was authored under the old one (trap 2).
 
     ⛔ The Zinner® must be `approved`. our policy makes `under_review` the anti-fraud gate rather than a
     formality, and an account that can author listings while under review has walked straight through
@@ -118,9 +118,9 @@ def sync(
 ) -> Error | MarketplaceListing | None:
     """Start a Zinn®.
 
-     Creates a draft. The listing type's CURRENT schema version is stamped onto it here, once, and never
-    moved — tightening the type's schema later must not retroactively invalidate what was authored under
-    the old one (trap 2).
+     Requires `marketplace.sell` in the seller's organisation. Creates a draft. The listing type's
+    CURRENT schema version is stamped onto it here, once, and never moved — tightening the type's schema
+    later must not retroactively invalidate what was authored under the old one (trap 2).
 
     ⛔ The Zinner® must be `approved`. our policy makes `under_review` the anti-fraud gate rather than a
     formality, and an account that can author listings while under review has walked straight through
@@ -154,9 +154,9 @@ async def asyncio_detailed(
 ) -> Response[Error | MarketplaceListing]:
     """Start a Zinn®.
 
-     Creates a draft. The listing type's CURRENT schema version is stamped onto it here, once, and never
-    moved — tightening the type's schema later must not retroactively invalidate what was authored under
-    the old one (trap 2).
+     Requires `marketplace.sell` in the seller's organisation. Creates a draft. The listing type's
+    CURRENT schema version is stamped onto it here, once, and never moved — tightening the type's schema
+    later must not retroactively invalidate what was authored under the old one (trap 2).
 
     ⛔ The Zinner® must be `approved`. our policy makes `under_review` the anti-fraud gate rather than a
     formality, and an account that can author listings while under review has walked straight through
@@ -193,9 +193,9 @@ async def asyncio(
 ) -> Error | MarketplaceListing | None:
     """Start a Zinn®.
 
-     Creates a draft. The listing type's CURRENT schema version is stamped onto it here, once, and never
-    moved — tightening the type's schema later must not retroactively invalidate what was authored under
-    the old one (trap 2).
+     Requires `marketplace.sell` in the seller's organisation. Creates a draft. The listing type's
+    CURRENT schema version is stamped onto it here, once, and never moved — tightening the type's schema
+    later must not retroactively invalidate what was authored under the old one (trap 2).
 
     ⛔ The Zinner® must be `approved`. our policy makes `under_review` the anti-fraud gate rather than a
     formality, and an account that can author listings while under review has walked straight through

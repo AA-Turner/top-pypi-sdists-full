@@ -13,7 +13,11 @@ from .base import (
     unquote,
 )
 from .rr import RdataParseError
-from .validator import ValidationReason, ValueValidator
+from .validator import (
+    ValidationReason,
+    ValueValidator,
+    values_required_validator,
+)
 
 
 class TlsaValueValidator(ValueValidator):
@@ -35,7 +39,7 @@ class TlsaValueValidator(ValueValidator):
                             validator_id=self.id,
                         )
                     )
-            except ValueError:
+            except (ValueError, TypeError):
                 reasons.append(
                     ValidationReason(
                         f'invalid certificate_usage "{value["certificate_usage"]}"',
@@ -52,7 +56,7 @@ class TlsaValueValidator(ValueValidator):
                             validator_id=self.id,
                         )
                     )
-            except ValueError:
+            except (ValueError, TypeError):
                 reasons.append(
                     ValidationReason(
                         f'invalid selector "{value["selector"]}"',
@@ -69,7 +73,7 @@ class TlsaValueValidator(ValueValidator):
                             validator_id=self.id,
                         )
                     )
-            except ValueError:
+            except (ValueError, TypeError):
                 reasons.append(
                     ValidationReason(
                         f'invalid matching_type "{value["matching_type"]}"',
@@ -220,6 +224,7 @@ class TlsaValueBestPracticeValidator(ValueValidator):
 
 class TlsaValue(EqualityTupleMixin, dict):
     VALIDATORS = [
+        values_required_validator,
         TlsaValueValidator('tlsa-value', sets={'legacy'}),
         TlsaValueRfcValidator('tlsa-value-rfc', sets={'strict'}),
         TlsaValueBestPracticeValidator(
@@ -268,7 +273,7 @@ class TlsaValue(EqualityTupleMixin, dict):
                 selector,
                 matching_type,
                 certificate_association_data,
-            ) = value.split(' ')
+            ) = value.split(None, 3)
         except ValueError:
             raise RdataParseError()
         try:
@@ -283,7 +288,10 @@ class TlsaValue(EqualityTupleMixin, dict):
             matching_type = int(matching_type)
         except ValueError:
             pass
-        certificate_association_data = unquote(certificate_association_data)
+        # whitespace is allowed within the hex data, RFC 6698 section 2.2
+        certificate_association_data = unquote(
+            ''.join(certificate_association_data.split())
+        )
         return {
             'certificate_usage': certificate_usage,
             'selector': selector,

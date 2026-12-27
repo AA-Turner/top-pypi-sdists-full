@@ -149,17 +149,8 @@ class DecisionPage:
 
 
 def is_decisions_off(exc: BaseException) -> bool:
-    """Is this the team switch's 403 (`decisions_off`), in either shape the server may send it?"""
-    if not isinstance(exc, errors.RosError) or exc.status != 403:
-        return False
-    message = getattr(exc, "server_message", None)
-    detail = exc.detail
-    codes = (
-        getattr(message, "code", None),
-        detail.get("code") if isinstance(detail, Mapping) else None,
-        detail if isinstance(detail, str) else None,
-    )
-    return DECISIONS_OFF in codes
+    """Is this the team switch's 403 (`decisions_off`)?"""
+    return errors.is_switched_off(exc, DECISIONS_OFF)
 
 
 class DecisionsMixin:

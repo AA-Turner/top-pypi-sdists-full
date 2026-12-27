@@ -42,7 +42,7 @@ from contextvars import ContextVar
 from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, TypeGuard
 
 from scalo._env_compat import control_flag, control_var
 from scalo._ignored import note_ignored
@@ -560,9 +560,14 @@ def _otel_span(name: str, fields: Mapping[str, Any]) -> contextlib.AbstractConte
     return _scrubbed_otel_span(trace.get_tracer("scalo"), name, attributes)
 
 
+def _scrubs_as_layered(scrubber: _Scrubber) -> TypeGuard[LayeredScrubber]:
+    """Return whether ``scrubber`` is a :class:`LayeredScrubber` with nothing overriding its ``scrub``."""
+    return isinstance(scrubber, LayeredScrubber) and getattr(scrubber.scrub, "__func__", None) is LayeredScrubber.scrub
+
+
 def _cut_scrubs(scrubber: _Scrubber) -> tuple[Callable[[str], str], Callable[[str], str]]:
     """Return the scrubs for the text before a cut and past it, which count no match that isn't logged or counts again."""
-    if isinstance(scrubber, LayeredScrubber) and getattr(scrubber.scrub, "__func__", None) is LayeredScrubber.scrub:
+    if _scrubs_as_layered(scrubber):
         return scrubber._scrub_before_cut, scrubber._scrub_uncounted
     # A scrub() of the caller's own can mask more.
     return scrubber.scrub, scrubber.scrub
@@ -704,7 +709,8 @@ def _text_writer(stream, config: WriterConfig, **kwargs: Any) -> LogWriter:
 
     def report(dropped: Mapping[str, int]) -> str:
         counts = ", ".join(f"{level}={count}" for level, count in dropped.items())
-        return f"{datetime.now(UTC).isoformat()} | WARNING  | scalo.logger - {_DROPPED_MESSAGE}: {counts}\n"
+        now = datetime.now(UTC).isoformat(timespec="milliseconds").replace("+00:00", "Z")
+        return f"{now} | WARNING  | scalo.logger - {_DROPPED_MESSAGE}: {counts}\n"
 
     return LogWriter(
         stream,
@@ -718,7 +724,6 @@ def _text_writer(stream, config: WriterConfig, **kwargs: Any) -> LogWriter:
 def _add_emoji_to_record(
     use_emojis: bool,
     convert_to_text: bool = False,
-    allow_all: bool = False,
     mask_sensitive: bool = True,
     masking_level: str = "simple",
     rate_limit_filter: ThrottleFilter | None = None,
@@ -732,7 +737,6 @@ def _add_emoji_to_record(
     Args:
         use_emojis: Whether to add emojis to log records
         convert_to_text: Convert emojis to ASCII text (for machine-readable logs)
-        allow_all: Allow all emojis without filtering (pass-through user emojis)
         mask_sensitive: With no ``scrubber``, False builds one that scrubs no text.
         masking_level: With no ``scrubber``, the legacy selector ``setup()`` maps
             to a :class:`ScrubConfig`: ``"simple"`` leaves PII out.
@@ -750,6 +754,12 @@ def _add_emoji_to_record(
         scrubber = resolve_scrubber(mask_sensitive=mask_sensitive, masking_level=masking_level)
     log_levels = getattr(getattr(scrubber, "config", None), "log_levels", None)
     before_cut, past_cut = _cut_scrubs(scrubber)
+    # Either method of a caller's own can mask more or less, and except_fields leaves some fields as they are.
+    scans_all_text = (
+        _scrubs_as_layered(scrubber)
+        and getattr(scrubber.scrub_value, "__func__", None) is LayeredScrubber.scrub_value
+        and not scrubber.config.except_fields
+    )
 
     def _gated(level_name: str) -> bool:
         """Return True when text at this level is scrubbed."""
@@ -762,6 +772,28 @@ def _add_emoji_to_record(
     def _scrub_fields(extra: Mapping[Any, Any], level_name: str) -> Any:
         """Return the record's fields as scrubbed JSON-native data, a credential name's value masked at every level."""
         return _scrubbed_fields(scrubber, extra, names_only=not _gated(level_name))
+
+    def _scrub_together(message: str, extra: Mapping[Any, Any], level_name: str) -> tuple[str, dict[Any, Any]] | None:
+        """Scrub the message among the fields, so a ``type`` that says card masks its number.
+
+        None leaves the message and the fields to be scrubbed separately.
+        """
+        # Under observe_only the fields' scan leaves text uncounted.
+        observed = getattr(getattr(scrubber, "config", None), "observe_only", False)
+        if not isinstance(scrubber, ValueScrubber) or not _gated(level_name) or observed:
+            return None
+        # No credential name or type matches a blank key.
+        key = " "
+        while key in extra:
+            key += " "
+        try:
+            text = message if scans_all_text else before_cut(message)
+            scrubbed = _scrub_fields({key: escape_surrogates(text), **extra}, level_name)
+            # Fields with names that mask alike are withheld whole, the message with them.
+            text = scrubbed.pop(key)
+        except Exception:
+            return None
+        return (text, scrubbed) if isinstance(text, str) else None
 
     def _scrub_exception_chain(exc: BaseException | None, level_name: str) -> bool:
         """Scrub the string args of ``exc``, its causes, contexts and group members, in place.
@@ -862,8 +894,9 @@ def _add_emoji_to_record(
 
         level_name = record["level"].name
         capped = _capped(record, level_name)
+        together = _scrub_together(capped.message, capped.fields, level_name)
         try:
-            record["message"] = _scrub_str(capped.message, level_name)
+            record["message"] = _scrub_str(capped.message, level_name) if together is None else together[0]
         except Exception as exc:
             record["message"] = f"<message not logged: {type(exc).__name__} while scrubbing it>"
 
@@ -876,7 +909,7 @@ def _add_emoji_to_record(
         except Exception as exc:
             fields.exception_text = f"<traceback not logged: {type(exc).__name__} while rendering it>"
         try:
-            fields.update(_scrub_fields(capped.fields, level_name))
+            fields.update(_scrub_fields(capped.fields, level_name) if together is None else together[1])
         except Exception as exc:
             fields.clear()
             fields["<fields not logged>"] = type(exc).__name__
@@ -903,18 +936,9 @@ def _add_emoji_to_record(
 
         # Then handle emojis
         if use_emojis:
-            if allow_all:
-                # Allow all emojis - pass through unchanged, just add level emoji
-                emoji = LOG_LEVEL_EMOJIS.get(record["level"].name, "")
-                if emoji:
-                    record["message"] = f"{emoji} {record['message']}"
-                # User emojis in message pass through unchanged
-            else:
-                # Filtered mode - only add CHARS-POLICY approved emojis
-                emoji = LOG_LEVEL_EMOJIS.get(record["level"].name, "")
-                if emoji:
-                    record["message"] = f"{emoji} {record['message']}"
-                # Note: We don't strip user emojis, but we don't add non-approved ones
+            emoji = LOG_LEVEL_EMOJIS.get(record["level"].name, "")
+            if emoji:
+                record["message"] = f"{emoji} {record['message']}"
         elif convert_to_text:
             # Convert any emojis in message to ASCII text
             record["message"] = emojis_to_text(record["message"])
@@ -1215,7 +1239,7 @@ def setup(
     settings=None,
     color_scheme="solarized",
     use_emojis=None,
-    allow_all_emojis=False,
+    allow_all_emojis=False,  # noqa: V107 -- a caller that still passes it keeps working
     mask_sensitive=None,
     masking_level=None,
     rate_limit_sec=None,
@@ -1241,9 +1265,7 @@ def setup(
             - None (default): Auto-detect terminal Unicode support, use CHARS-POLICY approved emojis
             - True: Force permitted emojis on (CHARS-POLICY.md approved only)
             - False: Add no emojis
-        allow_all_emojis: Allow all emojis without filtering (off by default, requires use_emojis=True)
-            When True, user-provided emojis in log messages pass through unchanged.
-            When False, only CHARS-POLICY.md approved emojis are added by logger.
+        allow_all_emojis: Does nothing.
         mask_sensitive: Mask sensitive data in logs (default: True)
             - None (default): masking on; ``logging.mask_sensitive_data`` does not reach ``setup()``
             - True: Enable masking of passwords, tokens, API keys, etc.
@@ -1278,8 +1300,7 @@ def setup(
               duration, pattern version)
 
             The scrub config carries ``metrics_enabled`` and
-            ``metrics_type_cardinality_cap``, but nothing could honour them
-            until there was a way to hand a manager in::
+            ``metrics_type_cardinality_cap``, which apply to a manager given here::
 
                 from scalo.metrics import create_metrics
                 metrics = create_metrics("my-app")
@@ -1322,8 +1343,8 @@ def setup(
               ``LOG_THROTTLE_RATE``, off unless ``LOG_THROTTLE_ENABLED`` is
               ``1`` or ``true``
 
-    The stdlib ``boto3``, ``botocore``, ``s3transfer``, ``urllib3``, ``httpx``
-    and ``httpcore`` loggers are raised to WARNING whatever ``level`` is,
+    The stdlib ``boto3``, ``botocore``, ``s3transfer``, ``urllib3``, ``httpx``,
+    ``httpx2``, ``httpcore`` and ``httpcore2`` loggers are raised to WARNING whatever ``level`` is,
     because botocore writes secret values to DEBUG and httpx writes every
     request URL, signed query string included, to INFO. An app that needs
     their output sets the level itself after this call.
@@ -1399,10 +1420,6 @@ def setup(
     if use_emojis is None:
         use_emojis = not ci_mode and _is_interactive_console()
 
-    # If allow_all_emojis is True but use_emojis is False, warn and disable
-    if allow_all_emojis and not use_emojis:
-        allow_all_emojis = False  # Can't allow all if emojis disabled
-
     # Sensitive data masking (default: enabled). Retained for backwards
     # compatibility -- _add_emoji_to_record will prefer `resolved_scrubber`
     # but we keep these flags wired to honour the legacy call signature.
@@ -1441,14 +1458,13 @@ def setup(
                 level=resolved_level,
                 format=_fixed_format(""),
                 colorize=False,
-                # loguru still renders its own traceback, which no scalo sink
-                # writes; diagnose would add a repr of every local to that work.
+                # loguru renders its own traceback, which no scalo sink writes.
+                # diagnose would add a repr of every local to that work.
                 diagnose=False,
                 enqueue=False,
                 filter=_add_emoji_to_record(
                     False,
                     convert_to_text=True,
-                    allow_all=False,
                     mask_sensitive=mask_sensitive,
                     masking_level=masking_level,
                     rate_limit_filter=rate_limit_filter,
@@ -1466,12 +1482,11 @@ def setup(
                 level=resolved_level,
                 format=console_format,
                 colorize=False,
-                diagnose=False,  # see note above: diagnose values bypass scrub
+                diagnose=False,
                 enqueue=enqueue,
                 filter=_add_emoji_to_record(
                     False,  # No emojis in CI
                     convert_to_text=True,
-                    allow_all=False,
                     mask_sensitive=mask_sensitive,
                     masking_level=masking_level,
                     rate_limit_filter=rate_limit_filter,
@@ -1487,12 +1502,11 @@ def setup(
                 level=resolved_level,
                 format=console_format,
                 colorize=False,
-                diagnose=False,  # see note above: diagnose values bypass scrub
+                diagnose=False,
                 enqueue=False,
                 filter=_add_emoji_to_record(
                     False,  # No emojis in CI
                     convert_to_text=True,
-                    allow_all=False,
                     mask_sensitive=mask_sensitive,
                     masking_level=masking_level,
                     rate_limit_filter=rate_limit_filter,
@@ -1510,11 +1524,10 @@ def setup(
                 level=resolved_level,
                 format=console_format,
                 colorize=use_color,
-                diagnose=False,  # see note above: diagnose values bypass scrub
+                diagnose=False,
                 enqueue=False,
                 filter=_add_emoji_to_record(
                     use_emojis,
-                    allow_all=allow_all_emojis,
                     mask_sensitive=mask_sensitive,
                     masking_level=masking_level,
                     rate_limit_filter=rate_limit_filter,
@@ -1539,12 +1552,11 @@ def setup(
             encoding="utf-8",
             # A lone surrogate is written as `\udc80`, where strict encoding dropped the record.
             errors="backslashreplace",
-            diagnose=False,  # see note above: diagnose values bypass scrub
+            diagnose=False,
             enqueue=enqueue,
             filter=_add_emoji_to_record(
                 False,
                 convert_to_text=True,
-                allow_all=False,
                 mask_sensitive=mask_sensitive,
                 masking_level=masking_level,
                 rate_limit_filter=rate_limit_filter,
@@ -1584,15 +1596,11 @@ def setup(
     return logger
 
 
-# NOTE: get_logger() removed - just use 'from scalo.logger import logger' instead
-# Loguru's logger is a singleton and uses module context for naming automatically
-
 # ============================================================================
-# Smart Auto-Configuration (Zero-Config Pattern)
+# Setup on import
 # ============================================================================
-# Only auto-configure if explicitly requested.
-# Opt-in: set <PREFIX>_AUTO_LOGGER_CONFIG=1 (keeps <PREFIX>_NO_LOGGER_CONFIG as
-# override); with no env prefix both names are bare.
+# Off unless <PREFIX>_AUTO_LOGGER_CONFIG=1, and <PREFIX>_NO_LOGGER_CONFIG overrides that.
+# With no env prefix both names are bare.
 
 if control_flag("AUTO_LOGGER_CONFIG") and not control_flag("NO_LOGGER_CONFIG"):
     # Smart defaults (auto-detects terminal, RFC 3339, emojis), but no span

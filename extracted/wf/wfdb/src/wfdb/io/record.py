@@ -29,7 +29,7 @@ from wfdb.io._coreio import (
     _split_path,
     warn_deprecated_pn_dir,
 )
-from wfdb.io._deprecation import deprecated_legacy_name
+from wfdb.io._deprecation import deprecated_internal_method, deprecated_legacy_name
 from wfdb.io.archive import WFDBArchive, archive_for_writing, is_archive_path
 from wfdb.io.header import _decode_header_bytes
 from wfdb.io.headers import (
@@ -381,11 +381,8 @@ def _check_field_value(
 
     # Record specification fields
     elif field == "record_name":
-        # Allow letters, digits, hyphens, and underscores.
-        if re.fullmatch(r"[-\w]+", item) is None:
-            raise ValueError(
-                "record_name must only comprise of letters, digits, hyphens, and underscores."
-            )
+        if _header._RECORD_NAME.fullmatch(item) is None:
+            raise ValueError(f"record_name {_header._RECORD_NAME_RULE}")
     elif field == "n_seg":
         if item <= 0:
             raise ValueError("n_seg must be a positive integer")
@@ -461,8 +458,8 @@ def _check_field_value(
                 if item[ch] < 0:
                     raise ValueError("byte_offset values must be non-negative integers")
             elif field == "adc_gain":
-                if item[ch] <= 0:
-                    raise ValueError("adc_gain values must be positive")
+                if not 0 < item[ch] < math.inf:
+                    raise ValueError("adc_gain values must be positive finite numbers")
             elif field == "baseline":
                 # Original WFDB library 10.5.24 only has 4 bytes for baseline.
                 if item[ch] < -2147483648 or item[ch] > 2147483648:
@@ -470,6 +467,8 @@ def _check_field_value(
                         "baseline values must be between -2147483648 (-2^31) and 2147483647 (2^31 -1)"
                     )
             elif field == "units":
+                if item[ch] == "":
+                    raise ValueError("units strings may not be empty.")
                 if re.search(r"\s", item[ch]):
                     raise ValueError("units strings may not contain whitespaces.")
             elif field == "adc_res":
@@ -490,17 +489,28 @@ def _check_field_value(
                 if len(set(item)) != len(item):
                     raise ValueError("sig_name strings must be unique.")
 
-    # Segment specification fields and comments
+    elif field == "comments":
+        for comment in item:
+            if comment.startswith("#"):
+                print(
+                    "Note: comment strings do not need to begin with '#'. This library adds them automatically."
+                )
+            if re.search("[\t\n\r\f\v]", comment):
+                raise ValueError(
+                    "comments may not contain tabs or newlines (they may contain spaces and underscores)."
+                )
+
+    # Segment specification fields
     elif field in _header.SEGMENT_SPECS.index:
         for ch in range(len(item)):
             if field == "seg_name":
-                # Segment names must be alphanumerics or just a single '~'
+                # Segment names are record names, or '~' for a null segment
                 if item[ch] == "~":
                     continue
-                accepted_string = re.match(r"[-\w]+", item[ch])
-                if not accepted_string or accepted_string.string != item[ch]:
+                if _header._RECORD_NAME.fullmatch(item[ch]) is None:
                     raise ValueError(
-                        "Non-null segment names may only contain alphanumerics and dashes. Null segment names must be set to '~'"
+                        f"Non-null segment names {_header._RECORD_NAME_RULE}. "
+                        "Null segment names must be set to '~'"
                     )
             elif field == "seg_len":
                 # For records with more than 1 segment, the first
@@ -510,16 +520,6 @@ def _check_field_value(
                 if item[ch] < min_len:
                     raise ValueError(
                         "seg_len values must be positive integers. Only seg_len[0] may be 0 to indicate a layout segment"
-                    )
-            # Comment field
-            elif field == "comments":
-                if item[ch].startswith("#"):
-                    print(
-                        "Note: comment strings do not need to begin with '#'. This library adds them automatically."
-                    )
-                if re.search("[\t\n\r\f\v]", item[ch]):
-                    raise ValueError(
-                        "comments may not contain tabs or newlines (they may contain spaces and underscores)."
                     )
 
 
@@ -903,7 +903,7 @@ class BaseRecord:
             lookup=lookup,
         )
 
-    def check_read_inputs(
+    def _check_read_inputs(
         self, sampfrom, sampto, channels, physical, smooth_frames, return_res
     ):
         """Ensure that input read parameters (from rdsamp) are valid for the record.
@@ -967,6 +967,8 @@ class BaseRecord:
         self.base_date, self.base_time = _adjust_time(
             self.base_date, self.base_time, self.fs, sampfrom
         )
+
+    check_read_inputs = deprecated_internal_method(_check_read_inputs)
 
 
 class Record(BaseRecord, _header.HeaderMixin, _signal.SignalMixin):
@@ -1469,6 +1471,7 @@ class Record(BaseRecord, _header.HeaderMixin, _signal.SignalMixin):
         kind: str | None = None,
         layout: str | None = None,
         signal_alignment: str | None = None,
+        header_encoding: str = "classic",
     ) -> None:
         """Write this record's current signal values to a destination path.
 
@@ -1490,6 +1493,8 @@ class Record(BaseRecord, _header.HeaderMixin, _signal.SignalMixin):
             Alignment of the selected values. Required when any channel has
             nonzero skew. This does not shift samples. Either value has no
             effect when the record has no skew.
+        header_encoding : {"classic", "json"}, optional
+            The encoding of the header file, as for ``write_record``.
 
         Returns
         -------
@@ -1502,10 +1507,17 @@ class Record(BaseRecord, _header.HeaderMixin, _signal.SignalMixin):
             kind=kind,
             layout=layout,
             signal_alignment=signal_alignment,
+            header_encoding=header_encoding,
         )
 
     @deprecated_legacy_name("Record.wrsamp", "Record.write")
-    def wrsamp(self, expanded=False, write_dir="", wfdb_archive=None):
+    def wrsamp(
+        self,
+        expanded=False,
+        write_dir="",
+        wfdb_archive=None,
+        header_encoding="classic",
+    ):
         """Write a WFDB header file and any associated dat files from this object.
 
         With ``expanded=False``, an existing ``d_signal`` is written. If it is
@@ -1569,6 +1581,8 @@ class Record(BaseRecord, _header.HeaderMixin, _signal.SignalMixin):
             existing archive at that path. A relative path is relative to
             `write_dir`. A WFDBArchive must be opened in write mode, and is left
             open.
+        header_encoding : {"classic", "json"}, optional
+            The encoding of the header file.
 
         Returns
         -------
@@ -1587,6 +1601,7 @@ class Record(BaseRecord, _header.HeaderMixin, _signal.SignalMixin):
 
         """
         check_cloud_write(write_dir, wfdb_archive)
+        _header._check_header_encoding(header_encoding)
         if self.n_sig is None:
             raise ValueError(
                 "n_sig must be set before calling Record.wrsamp(); "
@@ -1607,7 +1622,11 @@ class Record(BaseRecord, _header.HeaderMixin, _signal.SignalMixin):
             if self.n_sig and self.file_name:
                 self._warn_about_replacing_other_files(write_dir)
             with staged_cloud_write(write_dir, self.record_name + ".hea") as staging:
-                self.wrsamp(expanded=expanded, write_dir=staging)
+                self.wrsamp(
+                    expanded=expanded,
+                    write_dir=staging,
+                    header_encoding=header_encoding,
+                )
             return
 
         if getattr(self, "source_segments", None) is not None:
@@ -1624,7 +1643,10 @@ class Record(BaseRecord, _header.HeaderMixin, _signal.SignalMixin):
             writable.set_d_features(expanded=expanded)
             writable.set_defaults()
             writable.wrsamp(
-                expanded=expanded, write_dir=write_dir, wfdb_archive=wfdb_archive
+                expanded=expanded,
+                write_dir=write_dir,
+                wfdb_archive=wfdb_archive,
+                header_encoding=header_encoding,
             )
             return
 
@@ -1661,7 +1683,9 @@ class Record(BaseRecord, _header.HeaderMixin, _signal.SignalMixin):
         self.skew = skew_to_write
 
         try:
-            _write_prepared_files(self, expanded, write_dir, wfdb_archive)
+            _write_prepared_files(
+                self, expanded, write_dir, wfdb_archive, header_encoding
+            )
         finally:
             self.skew = skew
             if converted:
@@ -2062,7 +2086,13 @@ class MultiRecord(BaseRecord, _header.MultiHeaderMixin):
             return None
         return tuple(views)
 
-    def wrsamp(self, expanded=False, write_dir="", wfdb_archive=None):
+    def wrsamp(
+        self,
+        expanded=False,
+        write_dir="",
+        wfdb_archive=None,
+        header_encoding="classic",
+    ):
         """Write a multi-segment header and the headers and dat files of its segments.
 
         Without `wfdb_archive`, the files are written into a temporary folder
@@ -2102,6 +2132,8 @@ class MultiRecord(BaseRecord, _header.MultiHeaderMixin):
             pass a `wfdb.io.archive.WFDBArchive` opened in write mode
             instead. It is left open, and the archive is saved when it is
             closed.
+        header_encoding : {"classic", "json"}, optional
+            The encoding of every header file written.
 
         Returns
         -------
@@ -2127,9 +2159,14 @@ class MultiRecord(BaseRecord, _header.MultiHeaderMixin):
 
         """
         check_cloud_write(write_dir, wfdb_archive)
+        _header._check_header_encoding(header_encoding)
         if is_cloud_path(write_dir):
             with staged_cloud_write(write_dir, self.record_name + ".hea") as staging:
-                self.wrsamp(expanded=expanded, write_dir=staging)
+                self.wrsamp(
+                    expanded=expanded,
+                    write_dir=staging,
+                    header_encoding=header_encoding,
+                )
             return
 
         # Validate the segments before writing anything.
@@ -2139,7 +2176,7 @@ class MultiRecord(BaseRecord, _header.MultiHeaderMixin):
         if wfdb_archive is not None:
             # An archive opened from a path is discarded if writing fails
             with archive_for_writing(wfdb_archive, write_dir) as archive:
-                self._write_segments(expanded, write_dir, archive)
+                self._write_segments(expanded, write_dir, archive, header_encoding)
             return
 
         # Write the files into a temporary directory first, and move them into
@@ -2149,10 +2186,12 @@ class MultiRecord(BaseRecord, _header.MultiHeaderMixin):
         with tempfile.TemporaryDirectory(
             dir=write_dir or os.curdir, prefix=".wfdb-"
         ) as staging:
-            self._write_segments(expanded, staging, None)
+            self._write_segments(expanded, staging, None, header_encoding)
             _move_files_into_place(staging, write_dir or os.curdir)
 
-    def _write_segments(self, expanded, write_dir, wfdb_archive):
+    def _write_segments(
+        self, expanded, write_dir, wfdb_archive, header_encoding="classic"
+    ):
         """Write the multi-segment header, and the files of each segment.
 
         Parameters
@@ -2163,6 +2202,8 @@ class MultiRecord(BaseRecord, _header.MultiHeaderMixin):
             The directory in which to write the files.
         wfdb_archive : WFDBArchive or None
             The archive to write the files into, if any.
+        header_encoding : {"classic", "json"}, optional
+            The encoding of the header files.
 
         Returns
         -------
@@ -2170,13 +2211,20 @@ class MultiRecord(BaseRecord, _header.MultiHeaderMixin):
 
         """
         # Perform field validity and cohesion checks, and write the header file.
-        self.wrheader(write_dir=write_dir, wfdb_archive=wfdb_archive)
+        self.wrheader(
+            write_dir=write_dir,
+            wfdb_archive=wfdb_archive,
+            header_encoding=header_encoding,
+        )
         # Perform record validity and cohesion checks, and write the associated
         # segments. Empty segments ('~') have no files.
         for seg in self.segments:
             if seg is not None:
                 seg.wrsamp(
-                    expanded=expanded, write_dir=write_dir, wfdb_archive=wfdb_archive
+                    expanded=expanded,
+                    write_dir=write_dir,
+                    wfdb_archive=wfdb_archive,
+                    header_encoding=header_encoding,
                 )
 
     def _check_segment_signals(self, expanded):
@@ -3359,9 +3407,9 @@ def _read_segment_headers(record, dir_name, pn_dir, wfdb_archive):
         for s in record.seg_name
     ]
     # Fill in the sig_name attribute
-    record.sig_name = record.get_sig_name()
+    record.sig_name = record._get_sig_name()
     # Fill in the sig_segments attribute
-    record.sig_segments = record.get_sig_segments()
+    record.sig_segments = record._get_sig_segments()
 
 
 def _parse_header_content(header_content):
@@ -4058,6 +4106,8 @@ def _rdrecord(
             wanted_sig_names=channel_names,
             record_sig_names=reference_record.sig_name,
         )
+        if len(set(channels)) != len(channels):
+            raise ValueError("channel_names must not contain duplicates")
         if missing_channels == "ignore" and not channels:
             raise ValueError("None of the requested channel names are present")
 
@@ -4065,7 +4115,7 @@ def _rdrecord(
         channels = list(range(record.n_sig))
 
     # Ensure that input fields are valid for the record
-    record.check_read_inputs(
+    record._check_read_inputs(
         sampfrom, sampto, channels, physical, smooth_frames, return_res
     )
 
@@ -4281,7 +4331,7 @@ def _rdrecord(
 
     # Perform dtype conversion if necessary
     if isinstance(record, Record) and record.n_sig > 0:
-        record.convert_dtype(physical, return_res, smooth_frames)
+        record._convert_dtype(physical, return_res, smooth_frames)
 
     record._read_source = _ReadSource(
         source_header, sampfrom, sampto, tuple(channels), signal_header
@@ -4454,7 +4504,7 @@ def iter_dataframes(
                     record = segmented.multi_to_single(
                         physical=False, return_res=resolution, expanded=False
                     )
-                    record.convert_dtype(False, resolution, True)
+                    record._convert_dtype(False, resolution, True)
                     mask = _digital_missing_mask(record, False, segmented)
                     del segmented
                 else:
@@ -4969,10 +5019,7 @@ def wfdbtime(record_name, input_times, pn_dir=None):
     for times in input_times:
         if times == "e":
             sample_num = record.sig_len
-            sample_time = float(sample_num / record.fs)
-            seconds = float(sample_time) % 60
-            minutes = int(float(sample_time) // 60)
-            hours = int(float(sample_time) // 60 // 60)
+            hours, minutes, seconds = _split_elapsed_time(sample_num / record.fs)
         else:
             if times.startswith("s"):
                 sample_num = int(times[1:])
@@ -4991,20 +5038,18 @@ def wfdbtime(record_name, input_times, pn_dir=None):
                 except TypeError:
                     raise Exception("No start date or time provided in the record.")
                 total_seconds = elapsed_time.total_seconds()
-                sample_num = "s" + str(int(elapsed_time.total_seconds() * record.fs))
-                hours = int(total_seconds // 60 // 60)
-                minutes = int(total_seconds // 60)
-                out_time = f"{hours:02}:{minutes:02}:{total_seconds:06.3f}"
+                # Round half up, as WFDB's strtim does
+                sample_num = f"s{math.floor(total_seconds * record.fs + 0.5)}"
+                hours, minutes, seconds = _split_elapsed_time(total_seconds)
+                out_time = f"{hours:02}:{minutes:02}:{seconds:06.3f}"
                 out_date = f"[{out_date.strftime('%H:%M:%S.%f %d/%m/%Y')}]"
                 print(f"{sample_num:>12}{out_time:>24}{out_date:>32}")
-                break
+                continue
             else:
                 new_times = times
                 times_split = [t if t != "" else "0" for t in times.split(":")]
             if len(times_split) == 1:
-                seconds = float(new_times) % 60
-                minutes = int(float(new_times) // 60)
-                hours = int(float(new_times) // 60 // 60)
+                hours, minutes, seconds = _split_elapsed_time(float(new_times))
             elif len(times_split) == 2:
                 seconds = float(times_split[1])
                 minutes = int(times_split[0])
@@ -5019,13 +5064,36 @@ def wfdbtime(record_name, input_times, pn_dir=None):
                 raise Exception("Minutes not in correct format")
         out_time = f"{hours:02}:{minutes:02}:{seconds:06.3f}"
         out_date = _get_date_from_time(start_time, hours, minutes, seconds, out_time)
-        if not times.startswith("s"):
-            sample_num = int(
-                sum(x * 60**i for i, x in enumerate([seconds, minutes, hours]))
-                * record.fs
+        if not times.startswith("s") and times != "e":
+            total_seconds = sum(
+                x * 60**i for i, x in enumerate([seconds, minutes, hours])
             )
+            sample_num = math.floor(total_seconds * record.fs + 0.5)
         sample_num = "s" + str(sample_num)
         print(f"{sample_num:>12}{out_time:>24}{out_date:>32}")
+
+
+def _split_elapsed_time(total_seconds):
+    """Split a number of seconds into hours, minutes and seconds.
+
+    Parameters
+    ----------
+    total_seconds : float
+        The elapsed time in seconds.
+
+    Returns
+    -------
+    hours : int
+        The number of whole hours.
+    minutes : int
+        The number of whole minutes after the hours, from 0 to 59.
+    seconds : float
+        The remaining seconds, less than 60.
+
+    """
+    minutes, seconds = divmod(total_seconds, 60)
+    hours, minutes = divmod(int(minutes), 60)
+    return hours, minutes, seconds
 
 
 def _get_date_from_time(start_time, hours, minutes, seconds, out_time):
@@ -5146,7 +5214,7 @@ def _warn_about_replacing_other_files(record_name, file_names, write_dir):
         )
 
 
-def _write_model_header(writer, expanded, write_dir, archive):
+def _write_model_header(writer, expanded, write_dir, archive, header_encoding):
     """Write a model header from its current fields without encoder methods."""
     values = vars(writer)
     header_fields = {
@@ -5182,7 +5250,7 @@ def _write_model_header(writer, expanded, write_dir, archive):
         )
 
     return _header._write_checked_single_header(
-        header_fields, expanded, validate, write_dir, archive
+        header_fields, expanded, validate, write_dir, archive, header_encoding
     )
 
 
@@ -5196,7 +5264,9 @@ def _write_model_dats(writer, snapshot, expanded, write_dir, archive):
     _signal._write_dat_files(snapshot, digital, expanded, write_dir, archive)
 
 
-def _write_prepared_files(writer, expanded, write_dir, wfdb_archive):
+def _write_prepared_files(
+    writer, expanded, write_dir, wfdb_archive, header_encoding="classic"
+):
     """Write checked header and signal files from prepared encoder fields."""
     # A layout header with no signal files has only a header to write.
     has_signal_files = writer.n_sig > 0 and (
@@ -5222,14 +5292,18 @@ def _write_prepared_files(writer, expanded, write_dir, wfdb_archive):
         writer._warn_about_replacing_other_files(write_dir)
     with archive_for_writing(wfdb_archive, write_dir) as archive:
         if isinstance(writer, _WriteModel):
-            snapshot = _write_model_header(writer, expanded, write_dir, archive)
+            snapshot = _write_model_header(
+                writer, expanded, write_dir, archive, header_encoding
+            )
         else:
-            snapshot = writer._write_checked_header(write_dir, expanded, archive)
+            snapshot = writer._write_checked_header(
+                write_dir, expanded, archive, header_encoding
+            )
         if has_signal_files:
             if isinstance(writer, _WriteModel):
                 _write_model_dats(writer, snapshot, expanded, write_dir, archive)
             else:
-                writer.wr_dats(
+                writer._wr_dats(
                     expanded=expanded,
                     write_dir=write_dir,
                     wfdb_archive=archive,
@@ -5629,6 +5703,12 @@ def _write_adc_gain_baseline(fmt, pmin, pmax):
         baseline = int(np.ceil(baseline) if pmin > 0 else np.floor(baseline))
         if dmin != baseline:
             gain = (dmin - baseline) / pmin
+        elif pmin != 0:
+            # pmin is less than one digital step from 0, so rounding could
+            # put a sample outside [dmin, dmax]. Map pmax to dmax.
+            if pmin < 0:
+                baseline = dmin + 1
+            gain = (dmax - baseline) / pmax
 
     if baseline > _signal.MAX_I32:
         gain = (_signal.MAX_I32 - dmin) / abs(pmin)
@@ -5925,8 +6005,10 @@ class _WriteModel:
         refresh_features: bool = False,
         signed_checksums: bool = False,
         formats_explicit: bool = False,
+        header_encoding: str = "classic",
     ) -> None:
         """Validate, prepare, and encode this model without a Record adapter."""
+        _header._check_header_encoding(header_encoding)
         self.record_name = name
         self.file_name = _destination_file_names(self.file_name, name, self.n_sig)
         expanded = self.layout == "expanded"
@@ -6009,7 +6091,7 @@ class _WriteModel:
                 )
         if signed_checksums and self.checksums_from_values:
             self.checksum = [(value + 32768) % 65536 - 32768 for value in self.checksum]
-        self._write_files(write_dir, archive_path)
+        self._write_files(write_dir, archive_path, header_encoding)
 
     def _adc_values_for_write(self, expanded):
         """Convert the selected physical arrays without a Record method."""
@@ -6130,18 +6212,24 @@ class _WriteModel:
             if digital is not None:
                 _validate_encoded_digital_values_for_write(digital, self.fmt, expanded)
 
-    def _write_files(self, write_dir: str, archive_path) -> None:
+    def _write_files(self, write_dir: str, archive_path, header_encoding: str) -> None:
         """Write the prepared model through the shared low-level encoders."""
         check_cloud_write(write_dir, archive_path)
         if is_cloud_path(write_dir):
             if self.n_sig and self.file_name:
                 self._warn_about_replacing_other_files(write_dir)
             with staged_cloud_write(write_dir, self.record_name + ".hea") as staging:
-                self._write_files(staging, None)
+                self._write_files(staging, None, header_encoding)
             return
 
         self._check_writable_formats()
-        _write_prepared_files(self, self.layout == "expanded", write_dir, archive_path)
+        _write_prepared_files(
+            self,
+            self.layout == "expanded",
+            write_dir,
+            archive_path,
+            header_encoding,
+        )
 
     def _check_writable_formats(self) -> None:
         """Reject unsupported formats before physical-to-digital conversion."""
@@ -6201,6 +6289,7 @@ def write_record(
     adc_gain: list[float] | tuple[float, ...] | None = None,
     baseline: list[int] | tuple[int, ...] | None = None,
     annotations: "Mapping[str, Annotation] | None" = None,
+    header_encoding: str = "classic",
 ) -> None:
     """Write the current values of a ``Record`` or ``RecordData`` to ``path``.
 
@@ -6248,6 +6337,10 @@ def write_record(
         An archive is saved only if everything is written; separate files
         are written one at a time, so a failure while writing them, such as
         a full disk, can leave the record without some of its annotations.
+    header_encoding : {"classic", "json"}, optional
+        The encoding of the header file: the classic text lines (the default)
+        or JSON. JSON headers hold the same fields, but cannot be read by
+        versions of WFDB software that predate them.
 
     Returns
     -------
@@ -6301,6 +6394,7 @@ def write_record(
             adc_gain=adc_gain,
             baseline=baseline,
             annotations=annotations,
+            header_encoding=header_encoding,
         )
         return
     if isinstance(record, MultiRecord):
@@ -6352,7 +6446,13 @@ def write_record(
         record, selected_field, selected_layout, signal_alignment
     )
     _write_model_and_annotations(
-        model, record_name, write_dir, stem, archive_path, annotations
+        model,
+        record_name,
+        write_dir,
+        stem,
+        archive_path,
+        annotations,
+        header_encoding=header_encoding,
     )
 
 
@@ -6375,6 +6475,7 @@ def wrsamp(
     base_datetime=None,
     write_dir="",
     wfdb_archive=None,
+    header_encoding="classic",
 ):
     """Write a single segment WFDB record with a header and any dat files.
 
@@ -6436,6 +6537,8 @@ def wrsamp(
         existing archive at that path. A relative path is relative to
         `write_dir`. A WFDBArchive must be opened in write mode, and is left
         open.
+    header_encoding : {"classic", "json"}, optional
+        The encoding of the header file, as for ``write_record``.
 
     Returns
     -------
@@ -6469,8 +6572,8 @@ def wrsamp(
 
     """
     # Check for valid record name
-    if "." in record_name:
-        raise Exception("Record name must not contain '.'")
+    if _header._RECORD_NAME.fullmatch(record_name) is None:
+        raise ValueError(f"record_name {_header._RECORD_NAME_RULE}")
     # Check input field combinations
     signal_list = [p_signal, d_signal, e_p_signal, e_d_signal]
     signals_set = sum(1 for var in signal_list if var is not None)
@@ -6570,7 +6673,12 @@ def wrsamp(
         expanded = False
 
     # Write the record files - header and associated dat
-    record.wrsamp(write_dir=write_dir, expanded=expanded, wfdb_archive=wfdb_archive)
+    record.wrsamp(
+        write_dir=write_dir,
+        expanded=expanded,
+        wfdb_archive=wfdb_archive,
+        header_encoding=header_encoding,
+    )
 
 
 @deprecated_legacy_name("dl_database", "download_records")

@@ -326,6 +326,27 @@ class TestRecord(TestCase):
         self.assertTrue(f'{encoded}.{zone.name}', record.fqdn)
         self.assertTrue(f'{utf8}.{zone.decoded_name}', record.decoded_fqdn)
 
+    def test_utf8_sigma(self):
+        zone = Zone('example.com.', [])
+        for name, encoded, decoded in (
+            ('ΑΣ', 'xn--mxa0b', 'ασ'),
+            ('ΑΣ.foo', 'xn--mxa0b.foo', 'ασ.foo'),
+            ('foo.ΑΣ', 'foo.xn--mxa0b', 'foo.ασ'),
+            # lowercase ς is a different name
+            ('ας', 'xn--mxa8a', 'ας'),
+        ):
+            record = Record.new(
+                zone,
+                name,
+                {'ttl': 30, 'type': 'CNAME', 'value': f'www.{name}.'},
+            )
+            self.assertEqual(encoded, record.name)
+            self.assertEqual(decoded, record.decoded_name)
+            # targets are encoded the same way
+            self.assertEqual(f'www.{encoded}.', record.value)
+            # and match what the whole name encodes to
+            self.assertEqual(record.fqdn, idna_encode(f'{name}.{zone.name}'))
+
     def test_utf8_values(self):
         zone = Zone('unit.tests.', [])
         utf8 = 'гэрбүл.mn.'
@@ -1189,6 +1210,14 @@ class TestRecord(TestCase):
         # edge cases
         self.assertEqual(None, unquote(None))
         self.assertEqual('', unquote(''))
+        self.assertEqual('"', unquote('"'))
+        self.assertEqual("'", unquote("'"))
+        self.assertEqual('x', unquote('x'))
+        # edge cases with broken quoting
+        self.assertEqual(f'"{s}', unquote(f'"{s}'))
+        self.assertEqual(f"'{s}", unquote(f"'{s}"))
+        self.assertEqual(f"{s}'", unquote(f"{s}'"))
+        self.assertEqual(f'"{s}\'', unquote(f'"{s}\''))
 
     def test_otodns_backcompat(self):
         octo = {'answer': 42}

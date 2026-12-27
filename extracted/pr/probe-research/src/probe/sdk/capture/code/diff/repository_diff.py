@@ -10,16 +10,14 @@ from collections.abc import Iterable
 from dataclasses import dataclass, field, replace
 from typing import Any
 
-from .....generated.code_state import MAX_CODE_DIFF_BYTES
+from .....generated.code_state import MAX_CODE_DIFF_BYTES, MAX_FILE_BYTES, OVER_1_MB
 from ....held_files import CodeHolds, FileHolds, HeldFile, HoldCause, is_block_policy_on, make_path_hold, mask_path
 from ..code import _printable
 from .changed_file import (
     ADDED,
     DELETED,
-    MAX_FILE_BYTES,
     MAX_LARGE_TEXT_BYTES,
     MODIFIED,
-    OVER_1_MB,
     RENAMED,
     ChangedFile,
     LargeFileBudget,

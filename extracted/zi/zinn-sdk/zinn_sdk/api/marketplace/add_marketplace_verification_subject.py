@@ -77,9 +77,10 @@ def sync_detailed(
 ) -> Response[Error | MarketplaceVerificationSubject]:
     """Add a natural person to the identity file.
 
-     One person on the individual track. On the company track, the person authorised to act plus **each
-    beneficial owner over 25%** — a holding below that threshold is refused rather than recorded,
-    because a person on a file whose presence nobody can later explain is worse than an absent one.
+     Requires `marketplace.sell` in the seller's organisation. One person on the individual track. On the
+    company track, the person authorised to act plus **each beneficial owner over 25%** — a holding
+    below that threshold is refused rather than recorded, because a person on a file whose presence
+    nobody can later explain is worse than an absent one.
 
     Args:
         body (MarketplaceVerificationSubjectCreate):
@@ -110,9 +111,10 @@ def sync(
 ) -> Error | MarketplaceVerificationSubject | None:
     """Add a natural person to the identity file.
 
-     One person on the individual track. On the company track, the person authorised to act plus **each
-    beneficial owner over 25%** — a holding below that threshold is refused rather than recorded,
-    because a person on a file whose presence nobody can later explain is worse than an absent one.
+     Requires `marketplace.sell` in the seller's organisation. One person on the individual track. On the
+    company track, the person authorised to act plus **each beneficial owner over 25%** — a holding
+    below that threshold is refused rather than recorded, because a person on a file whose presence
+    nobody can later explain is worse than an absent one.
 
     Args:
         body (MarketplaceVerificationSubjectCreate):
@@ -138,9 +140,10 @@ async def asyncio_detailed(
 ) -> Response[Error | MarketplaceVerificationSubject]:
     """Add a natural person to the identity file.
 
-     One person on the individual track. On the company track, the person authorised to act plus **each
-    beneficial owner over 25%** — a holding below that threshold is refused rather than recorded,
-    because a person on a file whose presence nobody can later explain is worse than an absent one.
+     Requires `marketplace.sell` in the seller's organisation. One person on the individual track. On the
+    company track, the person authorised to act plus **each beneficial owner over 25%** — a holding
+    below that threshold is refused rather than recorded, because a person on a file whose presence
+    nobody can later explain is worse than an absent one.
 
     Args:
         body (MarketplaceVerificationSubjectCreate):
@@ -169,9 +172,10 @@ async def asyncio(
 ) -> Error | MarketplaceVerificationSubject | None:
     """Add a natural person to the identity file.
 
-     One person on the individual track. On the company track, the person authorised to act plus **each
-    beneficial owner over 25%** — a holding below that threshold is refused rather than recorded,
-    because a person on a file whose presence nobody can later explain is worse than an absent one.
+     Requires `marketplace.sell` in the seller's organisation. One person on the individual track. On the
+    company track, the person authorised to act plus **each beneficial owner over 25%** — a holding
+    below that threshold is refused rather than recorded, because a person on a file whose presence
+    nobody can later explain is worse than an absent one.
 
     Args:
         body (MarketplaceVerificationSubjectCreate):

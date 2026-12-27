@@ -188,6 +188,8 @@ class EntityType(StrEnum):
     DATASET = "dataset"
     SOURCE = "source"
     CHECKPOINT = "checkpoint"
+    # One research thread, `thread:<uuid>` or `thread:PROJECT#12`; its card is the whole thread.
+    THREAD = "thread"
 
 
 # Its OWN type rather than a reuse of `EntityType.EXPERIMENT`: those strings coincide, but "dedupe by
@@ -253,7 +255,8 @@ class BrowseMode(StrEnum):
     `files` (Shared, or one workspace's), the data catalog's `datasets`,
     `checkpoints` and `sources`, a workspace's `branches`, the team's
     `people` (with user ids), agent `sessions` (newest first), `decisions`
-    (oldest first), or project `plans` (last saved first)."""
+    (oldest first), project `plans` (last saved first), or research `threads`
+    (open, in progress, then resolved)."""
 
     PROJECTS = "projects"
     RUNS = "runs"
@@ -274,6 +277,8 @@ class BrowseMode(StrEnum):
     DECISIONS = "decisions"
     #: Each project's plan, last saved first (`GET /v1/plans`).
     PLANS = "plans"
+    #: Research threads: open, in progress, then resolved (`GET /v1/threads`, `GET /v1/projects/{P}/threads`).
+    THREADS = "threads"
 
 
 #: The browse modes that list work people made, so take `owner`, `since`, `until` and `order="recent"`

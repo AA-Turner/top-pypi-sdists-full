@@ -299,6 +299,9 @@ def test_transform_rejects_shell_plots_before_rendering(monkeypatch: pytest.Monk
         (r'SELECT * FROM orders \x .| df', 'explorer'),
         (r'SELECT * FROM orders .| df \x', 'explorer'),
         (r'SELECT * FROM orders .| df \G', 'expanded'),
+        (r'SELECT * FROM orders .| df \G;', 'expanded'),
+        (r'SELECT * FROM orders .| df \x;', 'explorer'),
+        (r'SELECT * FROM orders \G; .| df', 'expanded'),
     ],
 )
 def test_parse_polars_transform_returns_output_mode(command: str, output_mode: OutputMode) -> None:
@@ -366,6 +369,7 @@ def test_parse_polars_transform_ignores_non_suffix_markers(command: str) -> None
         ('SELECT 1 .> export.parquet .| df', 'must follow'),
         ('SELECT 1 .| df .> export.parquet \\x', 'cannot use special display terminators'),
         ('SELECT 1 .| df .> export.parquet \\G', 'cannot use special display terminators'),
+        ('SELECT 1 .| df \\G; .> export.parquet', 'cannot use special display terminators'),
         ('SELECT 1 .| df .| df', 'only one ".|"'),
         ('SELECT 1 .> first.parquet .> second.parquet', 'only one ".>"'),
         ('SELECT 1 .> ;', 'require a destination path'),
@@ -744,6 +748,32 @@ def test_run_polars_transform_preserves_cursor_temporal_values(
     fallback = values in ('invalid', 'mixed')
     expected = [(str(value) if fallback and value is not None else value, 'String' if fallback else dtype) for (value,) in rows]
     assert result == SQLResult(header=['value', 'dtype'], rows=expected)
+
+
+@pytest.mark.parametrize(
+    ('header', 'expected'),
+    [
+        (['id', 'name', 'id'], ['id', 'name', 'id_1']),
+        (['id', 'id', 'id'], ['id', 'id_1', 'id_2']),
+        (['id', 'id', 'id_1'], ['id', 'id_2', 'id_1']),
+        (['id_1', 'id', 'id'], ['id_1', 'id', 'id_2']),
+        (['id', 'ID', 'name'], ['id', 'ID', 'name']),
+    ],
+)
+@pytest.mark.parametrize('from_cursor', [True, False])
+@pytest.mark.parametrize('rows', [[(1, 2, 3), (4, 5, 6)], []])
+def test_run_polars_transform_numbers_repeated_columns(
+    header: list[str], expected: list[str], from_cursor: bool, rows: list[tuple[int, int, int]]
+) -> None:
+    pl = pytest.importorskip('polars')
+    cursor = MagicMock(spec=Cursor)
+    cursor.description = [(name, FIELD_TYPE.LONG, None, None, None, None, True) for name in header]
+    cursor.__iter__.return_value = iter(rows)
+    transform = PolarsTransform('SELECT * FROM a JOIN b', 'df', compile('df', '<test>', 'eval'), pl, None)
+
+    result = run_polars_transform(transform, [SQLResult(header=header, rows=cursor if from_cursor else rows)])
+
+    assert result == SQLResult(header=expected, rows=rows)
 
 
 def test_run_polars_transform_infers_bigint_without_field_metadata() -> None:
